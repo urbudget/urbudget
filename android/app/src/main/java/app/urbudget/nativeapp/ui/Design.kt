@@ -686,6 +686,33 @@ internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> 
     } }
 }
 
+/**
+ * A screen of its own opened from deep inside a page (arranging the budget's categories): a window of
+ * its own, so it covers the whole app (the app's side beside the assistant), drawn under the system
+ * bars in the app's theme. Back calls [onDismiss]; its own sheets and dialogs still rise over it.
+ */
+@Composable
+internal fun ScreenWindow(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val dark = ur.dark
+    PanelWindow(LocalAppArea.current) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        SideEffect {
+            window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
+        }
+        androidx.activity.compose.BackHandler(onBack = onDismiss)
+        FollowLanguage {
+            val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+            androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 6 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200))) {
+                Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = ReadableWidth).fillMaxSize()) { content() }
+                }
+            }
+        }
+    }
+}
+
 /** The same form in the pane beside a list on a large screen (ListDetail), rather than over the screen. */
 @Composable
 internal fun FormPane(onDismiss: () -> Unit, content: @Composable () -> Unit) {

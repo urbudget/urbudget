@@ -116,6 +116,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     var addingGroup by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<String?>(null) }
     var deletingGroup by remember { mutableStateOf<String?>(null) }
+    var arranging by remember { mutableStateOf<ArrangeStart?>(null) }
     val toast = LocalToast.current
     BackHandler(filter != "all") { filter = "all" }
     // The marks are for finding the rows: once a category is opened they've done that.
@@ -185,7 +186,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         if (category != null) CategorySheet(category, budget, total, summary, month, vm, assignOnOpen, close = { openCategory = null },
             move = { direction -> moving = MoveRequest(id, direction) },
             transactions = { target -> openCategory = null; onTransactions(target) },
-            payCard = { account -> openCategory = null; onPayCard(account) })
+            payCard = { account -> openCategory = null; onPayCard(account) },
+            arrange = { openCategory = null; arranging = ArrangeStart("categories", "category:$id") })
     }
     Row(Modifier.fillMaxSize()) {
     Box(if (docked) Modifier.width(split!!.list).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
@@ -201,7 +203,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                         // Expanding keeps Hidden folded; folding folds it too.
                         collapsed = if (names.all { it in collapsed }) listOf(HiddenGroup) else (names + HiddenGroup).distinct()
                     },
-                    addCategory = { adding = "" }, addGroup = { addingGroup = true }, planMonth = { planning = true })
+                    addCategory = { adding = "" }, addGroup = { addingGroup = true }, arrange = { arranging = ArrangeStart() }, planMonth = { planning = true })
             }
         }, center = { MonthSwitcher(shownMonth, month, onMonth) }, actions = bar)
         PageProgress(page)
@@ -346,7 +348,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                                         toast(hiddenToast, true)
                                     }
                                 }
-                                "up", "down" -> moveGroup(budget, vm, group.name, action == "up")
+                                "reorder" -> arranging = ArrangeStart("groups", "group:${group.name}")
                             }
                         })) }
                 }
@@ -389,6 +391,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     if (addingGroup) NewGroupDialog(budget, vm) { addingGroup = false }
     renaming?.let { group -> RenameGroupDialog(group, budget, vm) { renaming = null } }
     deletingGroup?.let { group -> DeleteGroupDialog(group, budget, vm) { deletingGroup = null } }
+    arranging?.let { start -> ArrangeCategoriesScreen(budget, vm, start) { arranging = null } }
 }
 
 /**
@@ -441,22 +444,6 @@ internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: 
 
 /** A request to move money: the category it starts from, and whether money goes to or comes from another. */
 internal data class MoveRequest(val category: String, val direction: String)
-
-private fun moveGroup(budget: JSONObject, vm: BudgetViewModel, group: String, up: Boolean) {
-    val groups = orderedGroups(budget) { !it.optBoolean("hidden") }
-    val index = groups.indexOfFirst { it.first == group }
-    if (index < 0) return
-    val target = if (up) index - 1 else index + 1
-    if (target !in groups.indices) return
-    // groupBefore places the group before another; after the last group is the end ("").
-    val before = if (up) groups[target].first else groups.getOrNull(target + 1)?.first
-    val categories = groups[index].second
-    val first = categories.first()
-    withCurrentBudget(budget, vm) {
-        vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "organizeCategory").put("id", first.text("id")).put("group", group)
-            .put("beforeId", categories.getOrNull(1)?.text("id") ?: JSONObject.NULL).put("groupBefore", before ?: JSONObject.NULL)))
-    }
-}
 
 /**
  * The month in the middle of the top bar, with the months either side a tap away. It names [shown], the
@@ -590,7 +577,8 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
 
 @Composable
 private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilter: (String) -> Unit, counts: Map<String, Int>, showHidden: Boolean,
-                      setHidden: (Boolean) -> Unit, allCollapsed: Boolean, toggleAll: () -> Unit, addCategory: () -> Unit, addGroup: () -> Unit, planMonth: () -> Unit) {
+                      setHidden: (Boolean) -> Unit, allCollapsed: Boolean, toggleAll: () -> Unit, addCategory: () -> Unit, addGroup: () -> Unit, arrange: () -> Unit,
+                      planMonth: () -> Unit) {
     UrMenu(open, close) {
         BudgetViews.forEach { (id, label) ->
             val count = counts[id] ?: 0
@@ -611,6 +599,7 @@ private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilte
             onClick = { toggleAll(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.category_new)) }, leadingIcon = { Icon(Icons.Outlined.Add, null) }, onClick = { addCategory(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.group_new)) }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = { addGroup(); close() })
+        UrMenuItem(text = { Text(stringResource(R.string.arrange_title)) }, leadingIcon = { Icon(Icons.Outlined.SwapVert, null) }, onClick = { arrange(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.month_note_income)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Notes, null) }, onClick = { planMonth(); close() })
     }
 }
@@ -634,9 +623,8 @@ private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>,
                     UrMenu(menuOpen, { menuOpen = false }) {
                         UrMenuItem(text = { Text(stringResource(R.string.category_add)) }, leadingIcon = { Icon(Icons.Outlined.Add, null) }, onClick = { menu("add"); menuOpen = false })
                         UrMenuItem(text = { Text(stringResource(R.string.group_rename)) }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu("rename"); menuOpen = false })
+                        UrMenuItem(text = { Text(stringResource(R.string.arrange_reorder_groups)) }, leadingIcon = { Icon(Icons.Outlined.SwapVert, null) }, onClick = { menu("reorder"); menuOpen = false })
                         if (rows.isNotEmpty()) {
-                            UrMenuItem(text = { Text(stringResource(R.string.common_move_up)) }, leadingIcon = { Icon(Icons.Outlined.ArrowUpward, null) }, onClick = { menu("up"); menuOpen = false })
-                            UrMenuItem(text = { Text(stringResource(R.string.common_move_down)) }, leadingIcon = { Icon(Icons.Outlined.ArrowDownward, null) }, onClick = { menu("down"); menuOpen = false })
                             UrMenuItem(text = { Text(stringResource(R.string.group_hide_all)) }, leadingIcon = { Icon(Icons.Outlined.VisibilityOff, null) }, onClick = { menu("hide"); menuOpen = false })
                         }
                         MenuDivider()

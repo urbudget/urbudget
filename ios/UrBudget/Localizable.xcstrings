@@ -51,12 +51,102 @@
         }
       }
     },
+    "Arrange" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ترتيب"
+          }
+        }
+      }
+    },
+    "Arrange all categories" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ترتيب كل الفئات"
+          }
+        }
+      }
+    },
+    "Arrange categories" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ترتيب الفئات"
+          }
+        }
+      }
+    },
+    "Arranged the categories." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رُتّبت الفئات."
+          }
+        }
+      }
+    },
+    "Current group" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المجموعة الحالية"
+          }
+        }
+      }
+    },
+    "Drag ≡ to move a category, even into another group. Tap categories to move several at once." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسحب ≡ لنقل فئة، ولو إلى مجموعة أخرى. انقر الفئات لنقل عدة فئات معًا."
+          }
+        }
+      }
+    },
+    "Drag ≡ to put the groups in order. Their categories go with them." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسحب ≡ لترتيب المجموعات. تنتقل فئاتها معها."
+          }
+        }
+      }
+    },
     "Finishing sign-in with ChatGPT…" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "جارٍ إكمال تسجيل الدخول عبر ChatGPT…"
+          }
+        }
+      }
+    },
+    "Groups" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المجموعات"
+          }
+        }
+      }
+    },
+    "Hidden categories keep their places." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تبقى الفئات المخفية في أماكنها."
           }
         }
       }
@@ -111,12 +201,126 @@
         }
       }
     },
+    "Move %@ to" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نقل ⁨%@⁩ إلى"
+          }
+        }
+      }
+    },
+    "Move %lld categories to" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "نقل %lld فئة إلى"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "نقل فئة واحدة إلى"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "نقل فئتين إلى"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "نقل %lld فئات إلى"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "نقل %lld فئة إلى"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "نقل %lld فئة إلى"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Move %lld category to"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Move %lld categories to"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Move to group…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نقل إلى مجموعة…"
+          }
+        }
+      }
+    },
     "Needs a sync plan" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "تحتاج إلى اشتراك مزامنة"
+          }
+        }
+      }
+    },
+    "New group" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مجموعة جديدة"
+          }
+        }
+      }
+    },
+    "No categories" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا فئات"
+          }
+        }
+      }
+    },
+    "No categories yet. Drag one here." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا فئات فيها بعد. اسحب فئة إلى هنا."
           }
         }
       }
@@ -10530,16 +10734,6 @@
         }
       }
     },
-    "Drag the handles. Hidden categories stay at the end." : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اسحب المقابض. تبقى الفئات المخفية في النهاية."
-          }
-        }
-      }
-    },
     "Due" : {
       "localizations" : {
         "ar" : {
@@ -15095,16 +15289,6 @@
         }
       }
     },
-    "Move %@" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "نقل ⁨%@⁩"
-          }
-        }
-      }
-    },
     "Move down" : {
       "localizations" : {
         "ar" : {
@@ -15269,16 +15453,6 @@
         }
       }
     },
-    "Move to another group" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "نقل إلى مجموعة أخرى"
-          }
-        }
-      }
-    },
     "Move up" : {
       "localizations" : {
         "ar" : {
@@ -15327,16 +15501,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "نُقل من فئة محذوفة"
-          }
-        }
-      }
-    },
-    "Moved the category to %@." : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "نُقلت الفئة إلى ⁨%@⁩."
           }
         }
       }
@@ -19375,32 +19539,12 @@
         }
       }
     },
-    "Reorder categories" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "إعادة ترتيب الفئات"
-          }
-        }
-      }
-    },
     "Reorder groups" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "إعادة ترتيب المجموعات"
-          }
-        }
-      }
-    },
-    "Reordered the groups." : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أُعيد ترتيب المجموعات."
           }
         }
       }
@@ -25410,6 +25554,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "رسائلك، وما يظهر على الشاشة، والملفات التي ترفقها، وتفاصيل الميزانية التي يبحث عنها المساعد ليجيبك تُرسَل إلى ⁨%@⁩. وتحكم شروطه وسياسة الخصوصية لديه طريقة معالجتها والاحتفاظ بها."
+          }
+        }
+      }
+    },
+    "Your new arrangement isn’t saved." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُحفظ ترتيبك الجديد."
           }
         }
       }

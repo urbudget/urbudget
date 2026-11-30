@@ -80,6 +80,13 @@ struct RootView: View {
         guard !store.loading, store.budget == nil, !welcomePreview,
               let library = try? await store.service("library_snapshot") else { return }
         let usable = library.rows("entries").filter { ["", "active"].contains($0.text("lifecycle")) }
+        #if DEBUG
+        // `-sample` on a fresh Simulator starts on the sample budget, so a `-open` route has a budget to show.
+        if usable.isEmpty, ProcessInfo.processInfo.arguments.contains("-sample") {
+            store.createBudget(name: String(localized: "Sample budget"), currency: "USD", sample: true)
+            return
+        }
+        #endif
         guard let next = usable.max(by: { $0.text("lastOpened") < $1.text("lastOpened") }) else { return }
         store.openBudget(id: next.text("id"))
     }

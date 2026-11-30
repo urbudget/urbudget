@@ -445,6 +445,36 @@
     <string name="category_move_money_for">Move money for %1$s</string>
     <string name="group_hid_categories">Hid the categories in %1$s. Find them under Hidden categories.</string>
     <string name="group_new">New group</string>
+    <string name="arrange_title">Arrange categories</string>
+    <string name="arrange_tab_categories">Categories</string>
+    <string name="arrange_tab_groups">Groups</string>
+    <string name="arrange_categories_hint">Drag ≡ to move a category, even into another group. Tap categories to move several at once.</string>
+    <string name="arrange_groups_hint">Drag ≡ to put the groups in order. Their categories go with them.</string>
+    <string name="arrange_group_empty">No categories yet. Drag one here.</string>
+    <string name="arrange_no_categories">No categories</string>
+    <string name="arrange_hidden_note">Hidden categories keep their places.</string>
+    <string name="arrange_saved">Arranged the categories.</string>
+    <string name="arrange_discard_message">Your new arrangement isn\'t saved.</string>
+    <string name="arrange_reorder_groups">Reorder groups</string>
+    <string name="arrange_drag_named">Drag to move %1$s</string>
+    <string name="arrange_clear">Clear</string>
+    <string name="arrange_all">Arrange all categories</string>
+    <plurals name="arrange_selected">
+        <item quantity="one">%1$s selected</item>
+        <item quantity="other">%1$s selected</item>
+    </plurals>
+    <plurals name="arrange_category_count">
+        <item quantity="one">%1$s category</item>
+        <item quantity="other">%1$s categories</item>
+    </plurals>
+    <string name="move_to_group">Move to group…</string>
+    <string name="move_to_group_named">Move %1$s to</string>
+    <plurals name="move_to_group_count">
+        <item quantity="one">Move %1$s category to</item>
+        <item quantity="other">Move %1$s categories to</item>
+    </plurals>
+    <string name="move_to_group_current">Current group</string>
+    <string name="moved_to_group">Moved %1$s to %2$s.</string>
     <string name="group_actions_for">Actions for group %1$s</string>
     <string name="group_rename">Rename group</string>
     <string name="group_hide_all">Hide all categories</string>
@@ -531,7 +561,6 @@
     <string name="category_moves_this_month">Moves this month</string>
     <string name="category_actions">Category actions</string>
     <string name="category_details">Name, group &amp; note</string>
-    <string name="category_organize">Move or reorder</string>
     <string name="category_moves_menu">Money moves this month</string>
     <string name="category_money_moves">Money moves</string>
     <string name="category_show">Show category</string>
@@ -618,11 +647,6 @@
     <string name="deleted_named">Deleted %1$s.</string>
     <string name="delete_named">Delete %1$s</string>
     <string name="name_label">Name</string>
-    <string name="organize_end_of_group">End of group</string>
-    <string name="organize_keep_group_position">Keep group position</string>
-    <string name="organize_end_of_groups">End of groups</string>
-    <string name="organize_place_before">Place before</string>
-    <string name="organize_place_group_before">Place group before</string>
     <string name="unassigned_available_to_assign">Available to assign</string>
     <string name="unassigned_ready">Unassigned: ready for a job</string>
     <string name="unassigned_still_needed">%1$s still needed this month</string>

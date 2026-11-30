@@ -363,3 +363,49 @@ final class AppFeedbackTests: XCTestCase {
         XCTAssertEqual(parts.queryItems, [URLQueryItem(name: "subject", value: "UrBudget feedback (iOS 1.0.2)")])
     }
 }
+
+/// The Arrange screen's model, as Android's (ArrangeModelTest): what it lists, what a drag or Move to group does, what Done saves.
+final class ArrangementTests: XCTestCase {
+    private let budget: JSON = [
+        "categories": [
+            ["id": "rent", "name": "Rent", "group": "Bills"], ["id": "gym", "name": "Gym", "group": "Bills", "hidden": true],
+            ["id": "phone", "name": "Phone", "group": "Bills"], ["id": "food", "name": "Food", "group": "Everyday"], ["id": "fun", "name": "Fun", "group": "Wants"],
+        ],
+        "categoryOrder": ["phone", "rent", "gym", "fun", "food"],
+        "groupOrder": ["Everyday", "Bills", "Kids", "Wants"],
+    ]
+
+    private func names(_ groups: [ArrangeGroup]) -> [String] { groups.map { "\($0.name): \($0.categories.map(\.id).joined(separator: ","))" } }
+
+    func testItListsGroupsInOrderWithShownCategoriesAndEmptyGroups() {
+        XCTAssertEqual(names(Arrangement.of(budget)), ["Everyday: food", "Bills: phone,rent", "Kids: ", "Wants: fun"])
+    }
+
+    func testACategoryDraggedPastAHeadingJoinsThatGroup() throws {
+        let lines = Arrangement.lines(Arrangement.of(budget))
+        XCTAssertEqual(lines.map(\.id), ["group:Everyday", "category:food", "group:Bills", "category:phone", "category:rent", "group:Kids", "group:Wants", "category:fun"])
+        // A list's move puts rows before the destination: rent to just under Kids's heading.
+        let down = try XCTUnwrap(Arrangement.moving(lines, from: [4], to: 6))
+        XCTAssertEqual(names(Arrangement.groups(down)), ["Everyday: food", "Bills: phone", "Kids: rent", "Wants: fun"])
+        let up = try XCTUnwrap(Arrangement.moving(lines, from: [7], to: 6))
+        XCTAssertEqual(names(Arrangement.groups(up))[2], "Kids: fun")
+    }
+
+    func testOnlyCategoriesMoveAndNeverAboveTheFirstHeading() {
+        let lines = Arrangement.lines(Arrangement.of(budget))
+        XCTAssertNil(Arrangement.moving(lines, from: [1], to: 0))
+        XCTAssertNil(Arrangement.moving(lines, from: [2], to: 5))
+        XCTAssertNil(Arrangement.moving(lines, from: [3], to: 3))
+    }
+
+    func testMoveToGroupPutsTheSelectionAtTheEndAndCanMakeAGroup() {
+        let groups = Arrangement.of(budget)
+        XCTAssertEqual(names(Arrangement.moved(groups, ids: ["fun", "phone"], to: "Everyday")), ["Everyday: food,phone,fun", "Bills: rent", "Kids: ", "Wants: "])
+        XCTAssertEqual(names(Arrangement.moved(groups, ids: ["rent"], to: "Subscriptions")).last, "Subscriptions: rent")
+    }
+
+    func testDoneSavesEveryGroupInOrder() {
+        let action = Arrangement.action([ArrangeGroup(name: "Bills", categories: [ArrangeCategory(id: "rent", name: "Rent")]), ArrangeGroup(name: "Kids", categories: [])])
+        XCTAssertEqual(action, ["type": "arrangeCategories", "groups": [["name": "Bills", "categories": ["rent"]], ["name": "Kids", "categories": []]]])
+    }
+}
