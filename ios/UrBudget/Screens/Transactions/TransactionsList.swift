@@ -366,6 +366,8 @@ struct TransactionsList: View {
     /// older Xcode (CI's 26.6) type-checks each in reasonable time.
     private var decorated: some View {
         list
+            // Messages stand above a selection's actions, where the tab bar was.
+            .toastFloor()
             .barTitle(Text(screenTitle), large: target.account.isEmpty && target.category.isEmpty && !selecting)
             .barSubtitle(selectionTotal)
             .searchable(text: $search, prompt: "Payee, category, memo, amount")

@@ -120,8 +120,7 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
     val page = rememberPage(vm, AccountsPage, languageKey() to today, budget, summary) { accountSections(budget, summary, today) }
     val sections = page.value
     val undo = stringResource(R.string.common_undo)
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val toasts = LocalToasts.current
     val loans = LocalLoanActions.current
     fun move(line: AccountLine, section: AccountSection, delta: Int) {
         val index = section.lines.indexOfFirst { it.id == line.id }
@@ -137,11 +136,8 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
             line.balance != 0L -> Words[R.string.account_closed_with_balance, line.name, line.balanceText]
             else -> Words[R.string.account_closed_toast, line.name]
         }
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            if (snackbar.showSnackbar(message, actionLabel = undo, withDismissAction = true, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed)
-                vm.upsert("accounts", JSONObject().put("id", line.id).put("archived", !archived))
-        }
+        // Its Undo puts this account back as it was, whatever has changed since.
+        toasts?.show(message, ToastAction(undo, undo = true) { vm.upsert("accounts", JSONObject().put("id", line.id).put("archived", !archived)) })
     }
     Box(Modifier.fillMaxSize()) {
         GlassTop(Modifier.fillMaxSize(), top = {
@@ -188,7 +184,6 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
                 }
             }
         } }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp))
     }
 }
 

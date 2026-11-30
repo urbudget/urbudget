@@ -88,8 +88,8 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
     var clearing by remember { mutableStateOf(false) }
     val keepCard = remember { mutableStateMapOf<String, Boolean>() }
     // Said above the review's own bar: what an edit did to the other rows, with Undo for that alone.
-    val snack = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val toasts = remember { Toasts() }
+    val toastBackdrop = rememberToastBackdrop()
     val undoLabel = stringResource(R.string.common_undo)
     LaunchedEffect(budget, resolved, attempt) {
         error = null; previewFailed = false; loading = true
@@ -242,7 +242,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
         PageProgress(heldFor(loading))
         Box(Modifier.weight(1f).fillMaxWidth()) {
         // A row decided moves from one section to the next with a fade, and the rest slide to their places.
-        LazyColumn(Modifier.fillMaxSize().testTag("sms-review-list"), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 0.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize().toastBackdrop(toastBackdrop).testTag("sms-review-list"), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 0.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(key = "head") { Box(pageItem()) {
                 SectionTitle(stringResource(R.string.sms_review_title), countText(R.plurals.sms_message_count, batch.messages.size)) {
                     Box {
@@ -306,7 +306,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                 }
             }
         }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).testTag("sms-same-name-said")) { UrSnackbar(it) }
+        ToastHost(toasts, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 10.dp).testTag("sms-same-name-said"), toastBackdrop)
         }
         // The decision stays in reach: what this adds, what it does to each balance, and what else it settles.
         // A line of it coming or going as rows are ticked eases the list above to its new room.
@@ -364,10 +364,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
             var same: SmsSameName? = null
             change { b -> smsSameName(smsEdited(b, item, record, budget), item, fields, record.text("payee"), category).also { same = it }.batch }
             same?.let { s -> smsSameNameSaid(s, record.text("payee"))?.let { message ->
-                scope.launch {
-                    snack.currentSnackbarData?.dismiss()
-                    if (snack.showSnackbar(message, undoLabel, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) changeNow.value(s::undo)
-                }
+                toasts.show(message, ToastAction(undoLabel, undo = true) { changeNow.value(s::undo) })
             } }
             // Counted against the template that read it, if one did, and its payee learned for the next texts.
             if (fields.isNotEmpty()) edited(item, fields, record.text("payee"), category)
