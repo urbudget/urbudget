@@ -1,6 +1,11 @@
 package app.urbudget.nativeapp.ui
 
 import app.urbudget.nativeapp.smsCreditLimit
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -90,6 +95,15 @@ private object AccountSectionMemory {
     fun set(budget: String, value: Set<String>) { folded[budget] = value }
 }
 
+/** Where the Accounts page keeps what it shows. */
+private const val AccountsPage = "accounts"
+
+/** Works the Accounts page out ahead while another is open (App.kt), as the page itself keeps it. */
+internal fun warmAccounts(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, language: Any?) {
+    val today = LocalDate.now().toString()
+    vm.warm(AccountsPage, language to today, listOf(budget, summary)) { accountSections(budget, summary, today) }
+}
+
 /**
  * Accounts on a phone: cash, credit, tracking and closed accounts, each kind a card with its total.
  * A tap opens the account's transactions; a long press, its actions.
@@ -100,7 +114,11 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
     val currency = budget.text("currency")
     val identity = remember { vm.state.value.budgetIdentity.orEmpty() }
     var folded by remember(identity) { mutableStateOf(AccountSectionMemory.get(identity)) }
-    val sections = rememberPrepared(budget, summary, languageKey()) { accountSections(budget, summary, LocalDate.now().toString()) }
+    // Opens on the accounts as last worked out (or as worked out ahead, App.kt), updated in place.
+    // As of a day: what's to approve and what needs a category are counted to today.
+    val today = LocalDate.now().toString()
+    val page = rememberPage(vm, AccountsPage, languageKey() to today, budget, summary) { accountSections(budget, summary, today) }
+    val sections = page.value
     val undo = stringResource(R.string.common_undo)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -128,11 +146,12 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
     Box(Modifier.fillMaxSize()) {
         GlassTop(Modifier.fillMaxSize(), top = {
             PhoneTopBar(stringResource(R.string.tab_accounts), actions = { RoundIconButton(Icons.Outlined.Add, stringResource(R.string.account_add), add); bar() })
-        }) {
+            PageProgress(page)
+        }) { PageContent(page) {
             PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
                 if (summary != null) item(key = "networth", contentType = "networth") {
                     val worth = summary.optLong("netWorth")
-                    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).clip(RoundedCornerShape(18.dp)).background(ur.surface).padding(horizontal = 18.dp, vertical = 14.dp),
+                    Row(pageItem().fillMaxWidth().padding(bottom = 4.dp).clip(RoundedCornerShape(18.dp)).background(ur.surface).padding(horizontal = 18.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.net_worth), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
@@ -141,14 +160,16 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
                         Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(28.dp), tint = ur.accent)
                     }
                 }
+                page.error?.let { message -> item(key = "error") { PageError(message, page.retry, pageItem().padding(vertical = 8.dp)) } }
                 when {
-                    sections == null -> item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp), color = ur.accent) }
-                    sections.isEmpty() -> item(key = "empty") { EmptyState(stringResource(R.string.accounts_empty_title), stringResource(R.string.accounts_empty_detail), stringResource(R.string.account_add), add) }
+                    // Worked out quickly, the accounts come in with nothing before them; only a slow first time shows the spinner.
+                    sections == null -> if (page.error == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) }
+                    sections.isEmpty() -> item(key = "empty") { Box(pageItem()) { EmptyState(stringResource(R.string.accounts_empty_title), stringResource(R.string.accounts_empty_detail), stringResource(R.string.account_add), add) } }
                 }
                 sections.orEmpty().forEach { section ->
                     val isOpen = section.key !in folded
                     item(key = "section:${section.key}", contentType = "section") {
-                        Box(Modifier.padding(top = 6.dp, bottom = 6.dp)) {
+                        Box(pageItem().padding(top = 6.dp, bottom = 6.dp)) {
                             FoldingHeader(section.name, isOpen, {
                                 folded = if (isOpen) folded + section.key else folded - section.key
                                 AccountSectionMemory.set(identity, folded)
@@ -156,7 +177,8 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
                         }
                     }
                     if (isOpen) itemsIndexed(section.lines, key = { _, line -> "account:${line.id}" }, contentType = { _, _ -> "account" }) { index, line ->
-                        AccountRow(line, Modifier.cardSegment(index, section.lines.size, cardFill()), divider = index < section.lines.lastIndex,
+                        // A row acts on the account as drawn (its menu moves, closes, reconciles it): not while that's being replaced.
+                        AccountRow(line, pageItem().cardSegment(index, section.lines.size, cardFill()).heldBack(page), divider = index < section.lines.lastIndex,
                             open = { open(line.account) }, edit = { edit(line.account) }, reconcile = { reconcile(line.account) },
                             loan = if (line.loan && loans != null) ({ loans.plan(line.account) }) else null,
                             moveUp = if (index > 0) ({ move(line, section, -1) }) else null,
@@ -165,7 +187,7 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
                     }
                 }
             }
-        }
+        } }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp))
     }
 }
@@ -181,8 +203,11 @@ private fun AccountRow(line: AccountLine, modifier: Modifier, divider: Boolean, 
             iconFill = when { outside -> ur.zeroSoft; line.kind == "cash" -> ur.positiveSoft; line.kind == "credit" -> ur.accentSoft; else -> ur.zeroSoft },
             titleColor = if (outside) ur.text2 else ur.text, onClick = open, onLongClick = { menu = true }, divider = divider, trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (line.needsCategory > 0) AttentionDot()
-                    if (line.approvals > 0) CountBadge(line.approvals)
+                    // A mark coming or going eases in beside the balance rather than popping.
+                    AnimatedVisibility(line.needsCategory > 0, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) { AttentionDot() }
+                    val approvals = remember { intArrayOf(0) }
+                    if (line.approvals > 0) approvals[0] = line.approvals
+                    AnimatedVisibility(line.approvals > 0, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) { CountBadge(approvals[0]) }
                     Text(line.balanceText, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1,
                         color = when { outside -> ur.muted; line.balance < 0 -> ur.negative; else -> ur.text })
                 }
@@ -368,7 +393,8 @@ internal fun ReconcileDialog(account: JSONObject, budget: JSONObject, summary: J
             DateField(date, { date = it; preview = null; loading = false }, stringResource(R.string.reconcile_statement_date))
             Text(stringResource(R.string.reconcile_help), color = ur.muted, style = MaterialTheme.typography.bodySmall)
         }
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent)
+        // The check is usually back in a moment: only a slow one shows the line, in a slot that's always there.
+        PageProgress(heldFor(loading))
         preview?.let {
             if (it == 0L) Notice(stringResource(R.string.reconcile_match), tone = "positive", icon = Icons.Outlined.Lock)
             else Notice(stringResource(R.string.reconcile_adjustment, money(it, currency)), tone = "attention", icon = Icons.Outlined.WarningAmber)

@@ -970,10 +970,14 @@ final class AssistantController {
                 throw error
             }
             guard threadId == id else { return }
-            place(outcome["proposal"])
-            if !outcome["patch"].isNull {
-                notice = String(localized: "Proposal applied")
-                successes += 1
+            // The card folds to what became of it, and the notice comes down over the
+            // conversation, both moving there rather than snapping.
+            withAnimation(.snappy) {
+                place(outcome["proposal"])
+                if !outcome["patch"].isNull {
+                    notice = String(localized: "Proposal applied")
+                    successes += 1
+                }
             }
             try await loadThread(id)
         }
@@ -987,7 +991,7 @@ final class AssistantController {
             let id = threadId
             do {
                 let outcome = try await call("assistant_undo_commit", proposalParams(id, proposal), changesBudget: true)
-                if threadId == id { place(outcome["proposal"]) }
+                if threadId == id { withAnimation(.snappy) { place(outcome["proposal"]) } }
             } catch {
                 // Whether it can still be undone is read again before the error shows.
                 if threadId == id { try? await loadThread(id) }

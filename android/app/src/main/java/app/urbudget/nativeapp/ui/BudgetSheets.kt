@@ -852,27 +852,24 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
     val toast = LocalToast.current
     val option = quickAssignModes.first { it.id == mode }
     val params = remember(budget, month, mode) { quickAssignParams(budget, month, mode) }
-    var preview by remember(budget, month, mode) { mutableStateOf<JSONObject?>(null) }
-    var failed by remember(budget, month, mode) { mutableStateOf<String?>(null) }
-    val jobs = rememberPreviewJobs(budget, month, mode)
-    LaunchedEffect(params) { jobs.track(vm.query("workflow", params.copyJson().put("previewMonth", month), onError = { failed = it }) { preview = it }) }
-    val rows by produceState<List<QuickRow>?>(null, preview) {
-        val result = preview ?: return@produceState
-        value = withContext(Dispatchers.Default) {
-            val before = summary.rows("categories").associateBy { it.text("id") }
-            val after = result.optJSONObject("summary")?.rows("categories")?.associateBy { it.text("id") }.orEmpty()
-            val ranks = orderedGroups(budget).flatMap { it.second }.mapIndexed { i, c -> c.text("id") to i }.toMap()
-            budget.rows("categories").mapNotNull { c ->
-                val id = c.text("id")
-                val b = before[id]?.optLong("assigned") ?: 0
-                val a = after[id]?.optLong("assigned") ?: b
-                if (a == b) null else QuickRow(id, c.text("name"), b, a, before[id]?.optLong("available") ?: 0, after[id]?.optLong("available") ?: 0, c.text("paymentAccountId").isNotBlank())
-            }.sortedBy { ranks[it.id] ?: Int.MAX_VALUE }
-        }
+    // The preview, and the rows it changes, for this month and option: kept, so opening it again shows
+    // it at once; after an edit the last one stands in (and can't be applied) until it's worked out again.
+    val quick = rememberPage(vm, "quickAssign", month to mode, budget, summary) {
+        val result = vm.await("workflow", params.copyJson().put("previewMonth", month)).getOrThrow()
+        val before = summary.rows("categories").associateBy { it.text("id") }
+        val after = result.optJSONObject("summary")?.rows("categories")?.associateBy { it.text("id") }.orEmpty()
+        val ranks = orderedGroups(budget).flatMap { it.second }.mapIndexed { i, c -> c.text("id") to i }.toMap()
+        result.optJSONObject("summary") to budget.rows("categories").mapNotNull { c ->
+            val id = c.text("id")
+            val b = before[id]?.optLong("assigned") ?: 0
+            val a = after[id]?.optLong("assigned") ?: b
+            if (a == b) null else QuickRow(id, c.text("name"), b, a, before[id]?.optLong("available") ?: 0, after[id]?.optLong("available") ?: 0, c.text("paymentAccountId").isNotBlank())
+        }.sortedBy { ranks[it.id] ?: Int.MAX_VALUE }
     }
-    val after = preview?.optJSONObject("summary")
+    val failed = quick.error
+    val after = quick.value?.first
     val visible = remember(budget) { budget.rows("categories").count { !it.optBoolean("hidden") } }
-    val list = rows
+    val list = quick.value?.second
     val assigns = list?.filter { it.after > it.before }?.sumOf { it.after - it.before } ?: 0
     val returns = list?.filter { it.after < it.before }?.sumOf { it.before - it.after } ?: 0
     val apply = {
@@ -890,8 +887,10 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                 Text(remember(mode, month, languageKey()) { explain(mode, month) }, color = ur.text2, style = MaterialTheme.typography.bodyMedium)
                 Text(countText(R.plurals.quick_visible_categories, visible, monthLabel(month)), Modifier.padding(top = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
             }
-            failed?.let { item(key = "error") { FormError(it) } }
-            if (list == null && failed == null) item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
+            // A slow preview says so in a line that's always there; a first one has its rows' room meanwhile.
+            item(key = "progress") { PageProgress(quick) }
+            failed?.let { item(key = "error") { PageError(it, quick.retry) } }
+            if (list == null && failed == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
             if (list != null && after != null) {
                 item(key = "figures") {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).padding(14.dp)) {
@@ -924,7 +923,7 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
         }
         val count = list?.size ?: 0
         PrimaryButton(if (count == 0) stringResource(R.string.quick_nothing_to_apply) else countText(R.plurals.quick_apply_to, count), apply,
-            Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp), enabled = count > 0, color = if (mode in resets) ur.negative else ur.accent)
+            Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp), enabled = count > 0 && quick.current, color = if (mode in resets) ur.negative else ur.accent)
     }
 }
 

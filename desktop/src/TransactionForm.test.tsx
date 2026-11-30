@@ -180,7 +180,9 @@ it("ignores repeated submission while the transaction is saving", async () => {
   fireEvent.submit(form);
   fireEvent.submit(form);
   expect(save).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "Saving…" })).toHaveProperty("disabled", true);
+  // Disabled at once; it says it's saving only once that's slow, not for a quick save.
+  expect(screen.getByRole("button", { name: "Update transaction" })).toHaveProperty("disabled", true);
+  expect((await screen.findByRole("button", { name: "Saving…" })).hasAttribute("disabled")).toBe(true);
   await act(async () => finish());
   await waitFor(() => expect(screen.getByRole("button", { name: "Update transaction" })).toHaveProperty("disabled", false));
 });

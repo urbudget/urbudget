@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext } from "react";
 import { api } from "./bridge";
 import { accountType, isLoanType } from "./accounts";
-import { activeFormat, errorText, shiftMonth } from "./format";
+import { activeFormat, shiftMonth } from "./format";
+import { usePageData } from "./ui";
 import {
   parseMoney,
   today,
@@ -106,25 +107,21 @@ export type Projection = { projection: LoanProjection | null; error: string };
 /**
  * The loan's payments from `start` until it's paid off (loans.rs's project), with `extra` on
  * top of each and `lump` once with the first. Nothing to project when nothing is owed; a
- * payment too small to cover the interest comes back as `error`.
+ * payment too small to cover the interest comes back as `error`. Only ever the projection or
+ * the error for these very figures: while they're worked out (a few ms), neither, and the
+ * header says nothing rather than "—", which means it can't be. Kept per loan (`of`, its
+ * account) and plan (ui/page.tsx), so the same figures again show at once.
  */
-export function useProjection(owed: number, terms: LoanTerms | undefined, start: string, extra = 0, lump = 0): Projection {
-  const [result, setResult] = useState<(Projection & { key: string }) | null>(null);
-  const key = JSON.stringify([owed, terms, start, extra, lump]);
-  useEffect(() => {
-    if (!terms || owed <= 0) return;
-    let live = true;
-    Promise.resolve()
-      .then(() => api.projectLoan(owed, terms, start, extra, lump))
-      .then(
-        (projection) => live && setResult({ key, projection, error: "" }),
-        (e) => live && setResult({ key, projection: null, error: errorText(e) }),
-      );
-    return () => {
-      live = false;
-    };
-  }, [key]);
-  return terms && owed > 0 && result?.key === key ? result : { projection: null, error: "" };
+export function useProjection(of: string, owed: number, terms: LoanTerms | undefined, start: string, extra = 0, lump = 0): Projection {
+  const on = !!terms && owed > 0;
+  const page = usePageData<LoanProjection>(
+    "loanProjection",
+    [of, extra, lump],
+    on ? () => api.projectLoan(owed, terms!, start, extra, lump) : null,
+    [owed, JSON.stringify(terms ?? null), start],
+  );
+  if (!on) return { projection: null, error: "" };
+  return { projection: page.current && !page.error ? (page.data ?? null) : null, error: page.error ?? "" };
 }
 
 /** What a loan's header, the inspector and the account menu can open. App provides them. */

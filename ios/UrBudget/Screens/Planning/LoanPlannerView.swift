@@ -40,7 +40,8 @@ private struct LoanEditorRequest: Identifiable { var id: String }
 struct LoanPlannerView: View {
     @Environment(BudgetStore.self) private var store
     @State private var editing: LoanEditorRequest?
-    @State private var payoffs: [String: String] = [:]
+    /// When each loan is paid off, kept so the rows open with it rather than growing a line each.
+    @State private var payoffs = Loaded<[String: String]>()
 
     init() {}
 
@@ -73,7 +74,7 @@ struct LoanPlannerView: View {
         .navigationTitle("Loan planner")
         .inlineTitle()
         .sheet(item: $editing) { LoanEditor(accountId: $0.id) }
-        .task(id: store.version) { await loadPayoffs(lines) }
+        .loadPage("loans", version: DayVersion(store.version), into: $payoffs) { await loadPayoffs(lines) }
     }
 
     private func row(_ line: LoanLine, _ currency: String) -> some View {
@@ -82,7 +83,7 @@ struct LoanPlannerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.name).foregroundStyle(Color.primary)
                 Text(line.subtitle).font(.footnote).foregroundStyle(Color.secondary)
-                if let payoff = payoffs[line.id] {
+                if let payoff = payoffs.value?[line.id] {
                     Text(payoff).font(.footnote).foregroundStyle(line.owed == 0 ? Color.urPositive : .secondary)
                 }
             }
@@ -96,21 +97,21 @@ struct LoanPlannerView: View {
     }
 
     /// When each loan with details is paid off at its current payment, from the shared engine.
-    private func loadPayoffs(_ lines: [LoanLine]) async {
-        guard let budget = store.budget else { return }
+    private func loadPayoffs(_ lines: [LoanLine]) async -> [String: String] {
+        guard let budget = store.budget else { return [:] }
         let today = Dates.today
         var found: [String: String] = [:]
         for line in lines {
             guard let terms = line.terms else { continue }
             if line.owed == 0 { found[line.id] = String(localized: "Paid off"); continue }
             let start = await Task.detached(priority: .utility) { LoanMath.nextPayment(budget, accountId: line.id, today: today) }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return found }
             if let projection = try? await store.planningPure("loanProjection", ["balance": .int(line.owed), "terms": terms, "start": .string(start)]) {
                 let month = Dates.shortMonthLabel(String(projection.text("payoffDate").prefix(7)))
                 found[line.id] = String(localized: "Paid off \(month)")
             }
         }
-        if !Task.isCancelled { payoffs = found }
+        return found
     }
 }
 
@@ -172,6 +173,9 @@ struct LoanEditor: View {
     @State private var by = ""
     @State private var start: String?
     @State private var plan: (key: LoanPlanKey, base: LoanOutcome?, scenario: LoanOutcome?)?
+    /// The plan on screen has been behind what's typed for a moment: only then does a spinner say
+    /// it's being worked out, rather than one flashing with every pause in typing.
+    @State private var slowPlan = false
     @State private var needed: (key: LoanNeededKey, outcome: LoanOutcome)?
     @State private var imported: JSON?
     @State private var error: String?
@@ -235,6 +239,7 @@ struct LoanEditor: View {
             if !Task.isCancelled { start = next }
         }
         .task(id: planKey) { await project() }
+        .whenSlow(planKey != nil && owed > 0 && plan?.key != planKey, $slowPlan)
         .task(id: neededKey) { await solve() }
         .task {
             // A loan imported from YNAB may carry its terms; offer them while nothing is saved.
@@ -287,7 +292,8 @@ struct LoanEditor: View {
                 scenario = .failure(BudgetStore.readable(error))
             }
         }
-        if !Task.isCancelled { plan = (key, base, scenario) }
+        // What the changes save comes and goes in place, and the figures move to the new plan.
+        if !Task.isCancelled { withAnimation(plan == nil ? nil : .snappy) { plan = (key, base, scenario) } }
     }
 
     /// The payment that clears what's left by the chosen date; the difference becomes the extra.
@@ -348,9 +354,9 @@ struct LoanEditor: View {
             if fresh, let message = current?.base?.failure { FormErrorView(message: message) }
             if fresh, changed && left > 0, let message = current?.scenario?.failure { FormErrorView(message: message) }
             if let base {
-                results(base: base, then: then, paidNow: paidNow, fees: fees, updating: !fresh, currency: currency)
-            } else if termsValue != nil && owed > 0 && !fresh {
-                Section { ProgressView().frame(maxWidth: .infinity) }
+                results(base: base, then: then, paidNow: paidNow, fees: fees, updating: !fresh && slowPlan, currency: currency)
+            } else if termsValue != nil && owed > 0 && !fresh && slowPlan {
+                Section { ProgressRow() }
             }
             Section {
                 if saved != nil {
@@ -372,9 +378,7 @@ struct LoanEditor: View {
                     }
             }
             ToolbarItem(placement: .confirmationAction) {
-                if saving {
-                    ProgressView()
-                } else {
+                SlowSpinner(busy: saving) {
                     Button("Save", action: save).fontWeight(.semibold).disabled(termsValue == nil || saved != nil && !dirty)
                 }
             }
@@ -574,6 +578,7 @@ struct LoanEditor: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, 4)
+                .contentTransition(.numericText())
                 .accessibilityElement(children: .combine)
             }
             .listRowBackground(Color.urPositive.opacity(0.12))
@@ -591,7 +596,9 @@ struct LoanEditor: View {
             HStack {
                 changed ? Text("Current plan and with changes") : Text("Current plan")
                 Spacer()
-                if updating { ProgressView().controlSize(.small) }
+                // The last plan stays while the next is worked out (it's a calculator: what's typed
+                // changes it), with this in the header's corner once that takes a while.
+                ProgressMark(busy: updating, label: "Calculating", after: .zero)
             }
         }
     }
@@ -896,9 +903,7 @@ struct LoanPaymentSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
+                    SlowSpinner(busy: saving) {
                         Button("Pay", action: save).fontWeight(.semibold).disabled(sources.isEmpty || (pad.cents ?? 0) <= 0)
                     }
                 }

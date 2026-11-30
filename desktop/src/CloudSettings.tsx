@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Cloud as CloudIcon, CloudOff, Copy, LoaderCircle, Lock, Plus, RefreshCw } from "lucide-react";
+import { Cloud as CloudIcon, CloudOff, Copy, Lock, Plus, RefreshCw } from "lucide-react";
 import { cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
 import { errorText, formatDate } from "./format";
 import { Modal } from "./forms";
 import { SyncConflicts } from "./SyncConflicts";
-import { useToast } from "./ui";
+import { BusyLabel, BusySpinner, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
 import { localDate, localDateTime, msg, t, tc, tn } from "./i18n";
 import "./cloud.css";
 
@@ -57,7 +57,7 @@ function Confirm({
             }
           }}
         >
-          {busy && <LoaderCircle size={14} className="spin" />} {label}
+          <BusySpinner busy={busy} /> {label}
         </button>
       </div>
     </Modal>
@@ -83,7 +83,7 @@ function DeleteAccount({ cloud: state }: { cloud: Cloud }) {
           try { state.setStatus(await cloud.deleteAccount(confirm)); setOpen(false); }
           catch (e) { setError(errorText(e)); }
           finally { setBusy(false); }
-        }}>{busy ? t("Deleting…") : t("Delete account and cloud data")}</button>
+        }}><BusyLabel busy={busy} idle={t("Delete account and cloud data")} working={t("Deleting…")} /></button>
       </div>
     </Modal>}
   </>;
@@ -134,7 +134,7 @@ function SignIn({ cloud: state }: { cloud: Cloud }) {
           <span className="inline-field">
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" disabled={busy} required />
             <button className="primary" disabled={busy || !email.includes("@")}>
-              {busy && <LoaderCircle size={14} className="spin" />} {t("Email me a code")}
+              <BusySpinner busy={busy} /> {t("Email me a code")}
             </button>
           </span>
         </label>
@@ -156,7 +156,7 @@ function SignIn({ cloud: state }: { cloud: Cloud }) {
               autoFocus
             />
             <button className="primary" disabled={busy || (reviewAccess ? code.length < 24 : code.length !== 6)}>
-              {busy && <LoaderCircle size={14} className="spin" />} {t("Sign in")}
+              <BusySpinner busy={busy} /> {t("Sign in")}
             </button>
             <button type="button" className="link-button" disabled={busy} onClick={() => { setSent(false); setCode(""); setReviewAccess(false); }}>
               {t("Use another email")}
@@ -225,7 +225,7 @@ function UnlockSync({ cloud: state, onDone, reset }: { cloud: Cloud; onDone: Unl
         </button>
       </p>
     );
-  if (!info) return <LoaderCircle size={16} className="spin" />;
+  if (!info) return <SlowSpinner label={t("Sync")} />;
   return info.exists ? <Locked cloud={state} secret={info.secret} onDone={onDone} reset={reset} /> : <TurnOnSync cloud={state} onDone={onDone} taken={load} />;
 }
 
@@ -253,7 +253,7 @@ function TurnOnSync({ cloud: state, onDone, taken }: { cloud: Cloud; onDone: Unl
     <div className="passphrase">
       <div>
         <button className="primary" disabled={busy} onClick={() => void turnOn()}>
-          {busy && <LoaderCircle size={14} className="spin" />} {t("Turn on sync")}
+          <BusySpinner busy={busy} /> {t("Turn on sync")}
         </button>
       </div>
       <small className="muted">{t("You'll get a recovery code to keep somewhere safe.")}</small>
@@ -375,7 +375,7 @@ function Locked({ cloud: state, secret, onDone, reset }: { cloud: Cloud; secret:
         )}
         <div>
           <button className="primary" disabled={busy || !(passphrase ? typed.length >= 8 : codeTyped(typed))}>
-            {busy && <LoaderCircle size={14} className="spin" />} {t("Unlock sync")}
+            <BusySpinner busy={busy} /> {t("Unlock sync")}
           </button>
         </div>
         {state.status?.credentialStore && (
@@ -473,7 +473,7 @@ function AddDevice({ close, added }: { close: () => void; added: () => void }) {
       ) : expired ? (
         <p>{t("This code has expired.")}</p>
       ) : !offer ? (
-        <LoaderCircle size={16} className="spin" />
+        <SlowSpinner label={t("Add a device")} />
       ) : (
         <div className="pairing">
           <p>{t("Scan this code with the new phone, or type its characters on the new computer where it asks to unlock sync.")}</p>
@@ -607,7 +607,7 @@ function MoveToNewSync({ cloud: state }: { cloud: Cloud }) {
                 {t("Cancel")}
               </button>
               <button className="primary" disabled={busy || (needsPassphrase && passphrase.length < 8)}>
-                {busy && <LoaderCircle size={14} className="spin" />} {t("Move to the new sync")}
+                <BusySpinner busy={busy} /> {t("Move to the new sync")}
               </button>
             </div>
           </form>
@@ -640,42 +640,27 @@ export function SyncSettings({
   manageBudgets?: () => void;
 }) {
   const toast = useToast();
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [overviewError, setOverviewError] = useState("");
-  const overviewRequest = useRef(0);
   const [confirm, setConfirm] = useState<null | { title: string; text: ReactNode; label: string; danger?: boolean; action: () => Promise<void> }>(null);
   const [adding, setAdding] = useState(false);
   /** A recovery code this computer holds until the person says they've saved it. */
   const [recoveryCode, setRecoveryCode] = useState("");
   const [busyId, setBusyId] = useState("");
   const [reviewing, setReviewing] = useState<BudgetSync | null>(null);
-  /** The devices that sync with the account, this computer first. Null until they're known. */
-  const [devices, setDevices] = useState<SyncDevice[] | null>(null);
-  const [devicesError, setDevicesError] = useState("");
-  const devicesRequest = useRef(0);
   const status = state.status;
   const email = status?.email;
-  const currentEmail = useRef(email);
-  currentEmail.current = email;
   const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
-  const loadOverview = useCallback(() => {
-    if (!email) return;
-    const request = ++overviewRequest.current;
-    const current = () => request === overviewRequest.current && email === currentEmail.current;
-    setOverviewError("");
-    void cloud
-      .overview()
-      .then((next) => { if (current()) setOverview(next); })
-      .catch((e) => { if (current()) setOverviewError(errorText(e)); });
-  }, [email]);
+  // The account's plan and sync, kept per account (ui/page.tsx): the page opens again on them at
+  // once, reading them afresh in place, rather than a spinner each time it's opened.
+  const read = usePageData<Overview>("cloudOverview", email ?? "", email ? () => cloud.overview() : null, [], { service: true });
+  const overview = read.data ?? null;
+  const overviewError = read.error ?? "";
+  const loadOverview = read.reload;
   useEffect(() => {
-    setOverview(null);
-    setOverviewError("");
-    loadOverview();
+    if (!email) return;
     // Coming back from the browser (after subscribing) shows the new plan.
     window.addEventListener("focus", loadOverview);
-    return () => { overviewRequest.current++; window.removeEventListener("focus", loadOverview); };
-  }, [loadOverview]);
+    return () => window.removeEventListener("focus", loadOverview);
+  }, [email]);
   // A code made here that nobody confirmed saving is shown again, whenever this page opens:
   // the app may have closed, or the answer that carried it may have been lost.
   const unsaved = status?.sync.recoveryUnsaved === true;
@@ -693,22 +678,13 @@ export function SyncSettings({
    *  sync off or locked on this computer, or sync on. */
   const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !subscribed ? "plan" : !status?.sync.unlocked ? "locked" : "on";
   const on = phase === "on";
-  // The list is asked for while sync is on here, and again after a device is added.
-  const loadDevices = useCallback(() => {
-    if (!on || !email) return;
-    const request = ++devicesRequest.current;
-    setDevicesError("");
-    void cloud.syncDevices().then(
-      (answer) => { if (request === devicesRequest.current) setDevices(answer.devices); },
-      (e) => { if (request === devicesRequest.current) setDevicesError(errorText(e)); },
-    );
-  }, [on, email]);
-  useEffect(() => {
-    setDevices(null);
-    setDevicesError("");
-    loadDevices();
-    return () => { devicesRequest.current++; };
-  }, [loadDevices]);
+  // The list is asked for while sync is on here, and again after a device is added; kept per
+  // account, so the panel opens on it. The devices that sync with the account, this computer
+  // first. Null until they're known.
+  const deviceList = usePageData<SyncDevice[]>("syncDevices", email ?? "", on && email ? async () => (await cloud.syncDevices()).devices : null, [], { service: true });
+  const devices = deviceList.data ?? null;
+  const devicesError = deviceList.error ?? "";
+  const loadDevices = deviceList.reload;
   // While the page is open the list follows each sync pass: a device added or cut off from
   // another one, and when each last synced.
   const passAt = report?.at;
@@ -723,7 +699,7 @@ export function SyncSettings({
     return (
       <section className="panel">
         <h2>{t("Account")}</h2>
-        <LoaderCircle size={16} className="spin" />
+        <SlowSpinner label={t("Account")} />
       </section>
     );
   const older = status.sync.protocol !== 2;
@@ -832,7 +808,7 @@ export function SyncSettings({
         ))}
       </span>
       <span className="sync-actions">
-        {busyId === b.id && <LoaderCircle size={14} className="spin" />}
+        <BusySpinner busy={busyId === b.id} />
         {b.state === "local_only" && (
           <button className="secondary" disabled={!!busyId} onClick={() => void act(b.id, () => (status.sync.protocol === 2 ? cloud.syncAdd([b.id]) : cloud.syncTrack([b.id])))}>
             {t("Sync this budget")}
@@ -978,7 +954,6 @@ export function SyncSettings({
                     label: t("Sign out"),
                     action: async () => {
                       state.setStatus(await cloud.signOut());
-                      setOverview(null);
                     },
                   })
                 }
@@ -1019,24 +994,27 @@ export function SyncSettings({
           </div>
         </section>
       ) : (
-        (phase === "locked" || on) &&
-        (plan?.endsAt || plan?.status === "past_due") && (
-          <section className="panel">
-            <h2>{tc("subscription", "Plan")}</h2>
-            <div className="sync-line">
-              <span>
-                {plan.endsAt
-                  ? t("Your plan ends on {date}.", { date: formatDate(plan.endsAt.slice(0, 10)) })
-                  : t("The last payment didn't go through; sync keeps working while it's retried. Update your card under Manage account.")}
-              </span>
-              <span className="sync-actions">
-                <button className="secondary" onClick={manageAccount}>
-                  {t("Manage account")}
-                </button>
-              </span>
-            </div>
-          </section>
-        )
+        // Known once the account is read: it opens then, rather than pushing what's below down.
+        <Reveal open={(phase === "locked" || on) && !!(plan?.endsAt || plan?.status === "past_due")}>
+          {(phase === "locked" || on) &&
+          (plan?.endsAt || plan?.status === "past_due") && (
+            <section className="panel">
+              <h2>{tc("subscription", "Plan")}</h2>
+              <div className="sync-line">
+                <span>
+                  {plan.endsAt
+                    ? t("Your plan ends on {date}.", { date: formatDate(plan.endsAt.slice(0, 10)) })
+                    : t("The last payment didn't go through; sync keeps working while it's retried. Update your card under Manage account.")}
+                </span>
+                <span className="sync-actions">
+                  <button className="secondary" onClick={manageAccount}>
+                    {t("Manage account")}
+                  </button>
+                </span>
+              </div>
+            </section>
+          )}
+        </Reveal>
       )}
 
       <section className="panel sync-panel">
@@ -1057,7 +1035,7 @@ export function SyncSettings({
             </button>
           </p>
         ) : phase === "loading" ? (
-          <LoaderCircle size={16} className="spin" />
+          <SlowSpinner label={t("Sync")} />
         ) : phase === "locked" ? (
           <UnlockSync cloud={state} onDone={unlockedHere} reset={() => askReset(true)} />
         ) : (
@@ -1066,7 +1044,7 @@ export function SyncSettings({
               <span>{line}</span>
               <span className="sync-actions">
                 <button className="secondary" disabled={state.syncing} onClick={() => void state.syncNow()}>
-                  <RefreshCw size={14} className={state.syncing ? "spin" : ""} /> {t("Sync now")}
+                  <BusySpinner busy={!!state.syncing} icon={RefreshCw} /> {t("Sync now")}
                 </button>
               </span>
             </div>
@@ -1077,11 +1055,14 @@ export function SyncSettings({
       {on && (
         <section className="panel">
           <h2>{t("Devices")}</h2>
-          {!!devices?.length && (
-            <ul className="setting-list device-list" aria-label={t("Devices")}>
-              {devices.map(deviceRow)}
-            </ul>
-          )}
+          {/* Read as the page opens: the list opens when it's in, rather than the panel jumping taller. */}
+          <Reveal open={!!devices?.length}>
+            {!!devices?.length && (
+              <ul className="setting-list device-list" aria-label={t("Devices")}>
+                {devices.map(deviceRow)}
+              </ul>
+            )}
+          </Reveal>
           {/* An account on the older sync has no list to show: nothing is said about it. */}
           {devicesError && !devices && !older && (
             <p className="muted sync-footer">

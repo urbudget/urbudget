@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import { editableAmount, errorText, evaluateAmount, money } from "../format";
 import type { Budget } from "../types";
-import { CategoryPicker, Menu, READY_TO_ASSIGN } from "../ui";
+import { CategoryPicker, Menu, READY_TO_ASSIGN, growFrom } from "../ui";
+import { useLasted } from "../useSteady";
 import type { CardMessage, CardRow, Proposal, Revision } from "./api";
 import { localDateTime, ltr, t, tc, tn } from "../i18n";
 
@@ -435,6 +436,20 @@ export const ProposalCard = memo(function ProposalCard({
     waiting.current = null;
     setLocal(null);
   }, [choosing]);
+  // Applied or set aside, the card folds to its line, and a finished one opens to its rows, by
+  // easing to its new height rather than snapping, which made the conversation jump.
+  const height = useRef(0);
+  const shape = `${folded} ${open}`;
+  const lastShape = useRef(shape);
+  useLayoutEffect(() => {
+    const el = card.current;
+    if (!el) return;
+    if (lastShape.current !== shape) height.current = growFrom(el, height.current, 220);
+    else if (!el.getAnimations?.().length) height.current = el.offsetHeight;
+    lastShape.current = shape;
+  });
+  // Applying usually takes a moment: the button's spinner only once it's taking longer.
+  const slow = useLasted(busy);
   useLayoutEffect(() => {
     // The keyboard goes back to the pencil of the row whose editor closed, unless it has gone
     // somewhere else meanwhile.
@@ -621,7 +636,7 @@ export const ProposalCard = memo(function ProposalCard({
    */
   const button = (action: string, main: boolean): ReactNode => {
     const look = main ? "primary small" : "secondary small";
-    const icon = (usual: ReactNode) => (busy && main ? <LoaderCircle size={13} className="spin" aria-hidden /> : usual);
+    const icon = (usual: ReactNode) => (slow && main ? <LoaderCircle size={13} className="spin" aria-hidden /> : usual);
     switch (action) {
       case "apply":
       case "applyToImport": {

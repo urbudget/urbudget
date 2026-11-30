@@ -197,7 +197,7 @@ it("opens the budget after its loading screen, calling the same hooks either way
   expect(screen.getByRole("grid", { name: "Monthly plan" })).toBeTruthy();
 });
 
-it("keeps the editor mounted but blocks stale assignments while recalculating", async () => {
+it("keeps the editor mounted and its place while recalculating, and applies what's typed meanwhile", async () => {
   const view = render(<App />);
   const amount = screen.getByLabelText("Assigned to Groceries");
   fireEvent.focus(amount);
@@ -206,12 +206,35 @@ it("keeps the editor mounted but blocks stale assignments while recalculating", 
   state.display = true;
   view.rerender(<App />);
   expect(screen.getByLabelText("Assigned to Groceries")).toBe(amount);
-  expect(view.container.querySelector(".page-scroll")?.hasAttribute("inert")).toBe(true);
-  // A quick recalculation (most edits) doesn't flash the banner; a slow one says why the page is blocked.
+  // A quick recalculation (most edits) neither flashes the banner nor makes the page inert, which
+  // would take focus from the field; a slow one says why the page is blocked, and blocks it.
+  const page = view.container.querySelector(".page-scroll")!;
+  expect(page.hasAttribute("inert")).toBe(false);
   expect(screen.queryByRole("status")).toBeNull();
-  expect((await screen.findByRole("status")).textContent).toContain("Updating");
+  // What's typed before then isn't lost: it goes into the draft the totals are worked out from.
   fireEvent.blur(amount);
-  expect(state.edit).not.toHaveBeenCalled();
+  expect(state.edit).toHaveBeenCalledTimes(1);
+  expect((await screen.findByRole("status")).textContent).toContain("Updating");
+  expect(page.hasAttribute("inert")).toBe(true);
+});
+
+it("applies a second amount typed while the first is still being worked out", () => {
+  const view = render(<App />);
+  const groceries = screen.getByLabelText("Assigned to Groceries");
+  fireEvent.focus(groceries);
+  fireEvent.change(groceries, { target: { value: "50" } });
+  fireEvent.blur(groceries);
+  expect(state.edit).toHaveBeenCalledTimes(1);
+  // The first amount's totals are being worked out: the next one typed goes in all the same.
+  state.calculated = false;
+  state.display = true;
+  view.rerender(<App />);
+  const again = screen.getByLabelText("Assigned to Groceries");
+  fireEvent.focus(again);
+  fireEvent.change(again, { target: { value: "75" } });
+  fireEvent.blur(again);
+  expect(state.edit).toHaveBeenCalledTimes(2);
+  expect(document.activeElement === again || !view.container.querySelector(".page-scroll")!.hasAttribute("inert")).toBe(true);
 });
 
 it("removes stale financial controls after a calculation failure and offers calculation retry", () => {

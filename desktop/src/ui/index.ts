@@ -19,3 +19,31 @@ export { TooltipLayer } from "./Tooltip";
 export { useVirtualRows } from "./virtual";
 export { usePinned } from "./pinned";
 export { HeaderSlot, HeaderSlotElements } from "./headerSlot";
+export { Reveal, moving, useExit } from "./Reveal";
+export { growFrom } from "./grow";
+export { useFlip } from "./flip";
+export { useHeldView } from "./held";
+export {
+  BusyLabel,
+  BusySpinner,
+  Held,
+  PageProgress,
+  PageProgressSlot,
+  Placeholder,
+  SLOW_MS,
+  SlowSpinner,
+  WARM_AFTER,
+  forgetPages,
+  keepEra,
+  keepPage,
+  keepPagesFor,
+  keptPage,
+  useChanged,
+  useKeptRoom,
+  useOpenWhenReady,
+  usePageData,
+  warmPage,
+  type PageData,
+  type PageOptions,
+  type WarmOptions,
+} from "./page";

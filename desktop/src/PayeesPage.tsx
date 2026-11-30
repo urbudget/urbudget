@@ -5,7 +5,7 @@ import { api } from "./bridge";
 import { normalizePayee, ruleChanges, ruleFor } from "./bankNames";
 import { payeeIndex } from "./payees";
 import { newestFirst } from "./order";
-import { CategoryPicker, Combobox, PayeeInput, READY_TO_ASSIGN, Tabs, useToast, useVirtualRows } from "./ui";
+import { CategoryPicker, Combobox, PayeeInput, READY_TO_ASSIGN, Reveal, Tabs, useToast, useVirtualRows } from "./ui";
 import { errorText, formatDate, money, tone } from "./format";
 import { Cols, tableWidth, useColumns } from "./ui/columns";
 import { id, type Budget } from "./types";
@@ -262,7 +262,8 @@ function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: 
             </small>
           </div>
 
-          <BankNames budgetId={budgetId} budget={budget} edit={edit} transform={transform} undo={undo} payee={current.name} />
+          {/* Another payee is another set of names: what opens and folds in it starts afresh. */}
+          <BankNames key={current.name} budgetId={budgetId} budget={budget} edit={edit} transform={transform} undo={undo} payee={current.name} />
 
           <form
             className="field"
@@ -278,11 +279,12 @@ function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: 
                 <Pencil size={14} /> {exists(newName) && newName.trim() !== current.name ? t("Merge") : t("Rename")}
               </button>
             </div>
-            {exists(newName) && newName.trim() !== current.name && (
+            {/* Notes that come and go as the fields change open and fold, rather than jumping what's below. */}
+            <Reveal key={current.name} open={exists(newName) && newName.trim() !== current.name}>
               <small className="help warning-text">
                 {t("{name} already exists, so this merges the two.", { name: newName.trim() })}
               </small>
-            )}
+            </Reveal>
           </form>
 
           <div className="field">
@@ -303,11 +305,13 @@ function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: 
                 {t("Merge")}
               </button>
             </div>
-            {mergeInto && usage && (
-              <small className="help">
-                {t("Moves {usage} from {from} to {to}.", { usage: describeUsage(usage), from: current.name, to: mergeInto })}
-              </small>
-            )}
+            <Reveal key={current.name} open={!!mergeInto && !!usage}>
+              {mergeInto && usage && (
+                <small className="help">
+                  {t("Moves {usage} from {from} to {to}.", { usage: describeUsage(usage), from: current.name, to: mergeInto })}
+                </small>
+              )}
+            </Reveal>
           </div>
 
           <div className="payee-recent">
@@ -399,19 +403,23 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
   return (
     <div className="field bank-names">
       <span>{t("Bank names")}</span>
-      {rules.length > 0 && (
-        <ul className="bank-name-list" aria-label={t("Bank names for {payee}", { payee })}>
-          {rules.map((r) => (
-            <li key={r.id}>
-              <span>{t("“{match}”", { match: r.match })}</span>
-              {r.categoryId && <small className="muted">{categoryName(r.categoryId)}</small>}
-              <button className="icon-button" aria-label={t("Remove bank name {match}", { match: r.match })} onClick={() => remove(r.id, r.match)}>
-                <X size={12} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* The first name added, and the offer to apply it to earlier transactions, open rather than
+          jumping the rest down. */}
+      <Reveal open={rules.length > 0}>
+        {rules.length > 0 && (
+          <ul className="bank-name-list" aria-label={t("Bank names for {payee}", { payee })}>
+            {rules.map((r) => (
+              <li key={r.id}>
+                <span>{t("“{match}”", { match: r.match })}</span>
+                {r.categoryId && <small className="muted">{categoryName(r.categoryId)}</small>}
+                <button className="icon-button" aria-label={t("Remove bank name {match}", { match: r.match })} onClick={() => remove(r.id, r.match)}>
+                  <X size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Reveal>
       <form
         className="inline-form"
         aria-label={t("Add a bank name")}
@@ -450,19 +458,21 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
           ))}
         </ul>
       )}
-      {pending > 0 && (
-        <button
-          className="secondary bank-apply"
-          onClick={() =>
-            void reapply(
-              pending,
-              rules.map((r) => r.id),
-            )
-          }
-        >
-          {tn(pending, "Apply to {count} earlier transaction", "Apply to {count} earlier transactions", { count: num(pending) })}
-        </button>
-      )}
+      <Reveal open={pending > 0}>
+        {pending > 0 && (
+          <button
+            className="secondary bank-apply"
+            onClick={() =>
+              void reapply(
+                pending,
+                rules.map((r) => r.id),
+              )
+            }
+          >
+            {tn(pending, "Apply to {count} earlier transaction", "Apply to {count} earlier transactions", { count: num(pending) })}
+          </button>
+        )}
+      </Reveal>
       <small className="help">
         {t("Bank files name the same place in different ways. A bank payee that contains one of these, ignoring case and punctuation, is named {payee}.", { payee })}
       </small>

@@ -107,8 +107,10 @@ it("previews an option with the budget's numbers and applies it only when confir
   expect(screen.getByRole("button", { name: /Underfunded/ }).textContent).toContain("No change");
 
   fireEvent.click(row);
-  const dialog = screen.getByRole("dialog", { name: "Quick assign: Spent last month" });
-  await within(dialog).findByRole("button", { name: "Apply to 2 categories" });
+  // It opens once the figures are in, so it never opens empty and grows.
+  const dialog = await screen.findByRole("dialog", { name: "Quick assign: Spent last month" });
+  expect(dialog.textContent).not.toContain("Working out the changes");
+  expect(within(dialog).getByRole("button", { name: "Apply to 2 categories" })).toHaveProperty("disabled", false);
   expect(dialog.textContent).toContain(`what it spent in ${monthOnly(shiftMonth(month, -1))}`);
   // Unassigned after: 1,000.00 less the 100.00 it assigns.
   expect(dialog.textContent).toContain("900.00 SAR");
@@ -142,7 +144,7 @@ it("makes a reset look like one: Cancel has focus and overspending is called out
   const { onApply } = setup();
   await screen.findByText("+100.00 SAR");
   fireEvent.click(screen.getByRole("button", { name: /Reset assigned amounts/ }));
-  const dialog = screen.getByRole("dialog", { name: "Quick assign: Reset assigned amounts" });
+  const dialog = await screen.findByRole("dialog", { name: "Quick assign: Reset assigned amounts" });
   expect(document.activeElement?.textContent).toBe("Cancel");
   expect((await within(dialog).findByRole("button", { name: "Apply to 3 categories" })).className).toBe("danger");
   expect(within(dialog).getByRole("alert").textContent).toContain("3 categories end up overspent");
@@ -182,7 +184,7 @@ it("uses the resulting native RTA and future shortage when returned funds are st
   await screen.findByText("−50.00 SAR");
   expect(api.autoAssignResult).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: /Reset available amounts/ }));
-  const dialog = screen.getByRole("dialog");
+  const dialog = await screen.findByRole("dialog");
   await within(dialog).findByRole("button", { name: "Apply to 1 category" });
   const unassigned = [...dialog.querySelectorAll(".qa-stats > div")].find((node) => node.querySelector("span")?.textContent === "Unassigned");
   expect(unassigned?.querySelector("strong")?.textContent).toBe("0.00 SAR");
@@ -213,4 +215,48 @@ it("does not invent Available amounts when the resulting summary is incomplete",
   expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", true);
   expect(screen.queryByRole("table", { name: "Changes by category" })).toBeNull();
   expect(onApply).not.toHaveBeenCalled();
+});
+
+it("opens saying it's working out the changes when they take a while, and fills in when they're in", async () => {
+  let finish = (_: Awaited<ReturnType<typeof api.autoAssignResult>>) => {};
+  vi.mocked(api.autoAssignResult).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  setup();
+  await screen.findByText("+100.00 SAR");
+  fireEvent.click(screen.getByRole("button", { name: /Spent last month/ }));
+  // Not at once: a quick result would open the dialog complete.
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const dialog = await screen.findByRole("dialog", {}, { timeout: 1000 });
+  expect(dialog.textContent).toContain("Working out the changes");
+  // Apply already says what it changes, so it doesn't widen when the rest comes in.
+  expect(within(dialog).getByRole("button", { name: "Apply to 2 categories" })).toHaveProperty("disabled", true);
+  await act(async () => {
+    finish({ readyToAssign: 90000, assigned: 0, available: 0, activity: 0, income: 0, netWorth: 0, accounts: [], categories: [
+      { id: "groceries", assigned: 150000, available: 20000, activity: 0, carried: 0 },
+      { id: "dining", assigned: 160000, available: 50000, activity: 0, carried: 0 },
+    ] });
+  });
+  expect(dialog.textContent).not.toContain("Working out the changes");
+  expect(within(dialog).getByRole("button", { name: "Apply to 2 categories" })).toHaveProperty("disabled", false);
+});
+
+it("keeps the same categories' figures while an edit is worked out, and never shows another selection's", async () => {
+  const preview = vi.mocked(api.autoAssignPreview);
+  const props = { month, all: true, summaries: new Map(), readyToAssign: 10000, onApply: vi.fn() };
+  const b = demoBudget();
+  const view = render(<QuickAssign {...props} budget={b} ids={["groceries", "dining"]} />);
+  await screen.findByText("+100.00 SAR");
+  // An edit: a new budget, the same categories.
+  let finish = (_: Awaited<ReturnType<typeof api.autoAssignPreview>>) => {};
+  preview.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  const edited = produce(b, (d) => void (d.categories[0].note = "edited"));
+  view.rerender(<QuickAssign {...props} budget={edited} ids={["groceries", "dining"]} />);
+  expect(screen.getByRole("button", { name: /Spent last month/ }).textContent).toContain("+100.00 SAR");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    finish({ spentLastMonth: [{ id: "groceries", before: 0, after: 7000 }] });
+  });
+  expect(screen.getByRole("button", { name: /Spent last month/ }).textContent).toContain("+70.00 SAR");
+  // Another selection starts with no figures, not with these.
+  view.rerender(<QuickAssign {...props} budget={edited} ids={["rent"]} />);
+  expect(screen.getByRole("button", { name: /Spent last month/ }).textContent).not.toContain("SAR");
 });

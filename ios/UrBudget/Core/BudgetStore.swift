@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// What the screens draw: one committed budget, its month's figures, and the history flags.
 struct BudgetSnapshot: Sendable {
@@ -12,6 +13,9 @@ struct BudgetSnapshot: Sendable {
     var revision: String
     var undoAvailable: Bool
     var redoAvailable: Bool
+    /// The budget was replaced whole (a backup imported or restored, unsaved changes put back):
+    /// the same library entry, but nothing any page kept of it still holds.
+    var replaced = false
 }
 
 /// The serial boundary around the shared engine and the SQLite store, as Android's BudgetRepository
@@ -122,7 +126,9 @@ actor BudgetRepository {
             let fresh = try load()
             do { try replace(with: budget) } catch { throw Conflict(snapshot: fresh, message: Self.isConflict(error) ? nil : error.localizedDescription) }
         }
-        return try load()
+        var snapshot = try load()
+        snapshot.replaced = true
+        return snapshot
     }
 
     private func replace(with budget: JSON) throws {
@@ -261,11 +267,16 @@ actor BudgetRepository {
         if !request.has("expectedToken") && !token.isEmpty { request["expectedToken"] = .string(token) }
         do {
             let value = try NativeCore.service(method, request)
-            return (value, try load())
+            var snapshot = try load()
+            snapshot.replaced = Self.replacesBudget.contains(method)
+            return (value, snapshot)
         } catch where Self.isConflict(error) {
             throw Conflict(snapshot: try load())
         }
     }
+
+    /// Services that put a whole other budget in the open one's place.
+    private static let replacesBudget: Set<String> = ["restore_backup_file", "commit_budget"]
 
     /// The revision of the open budget, for services that check it themselves.
     var revision: String { token }
@@ -363,6 +374,11 @@ final class BudgetStore {
     /// Changes whenever the budget does, so screens can key derived models on it cheaply.
     private(set) var version = 0
     private(set) var identity: String?
+    /// Counts the times the open budget was replaced whole (`BudgetSnapshot.replaced`).
+    private(set) var generation = 0
+    /// Who what pages keep belongs to (`PageKeep`): this budget, as it has been since it was
+    /// opened or last replaced whole. Another budget, or this one replaced, is another owner.
+    var pageOwner: String? { identity.map { "\($0)#\(generation)" } }
     /// The published budget's storage revision. A review screen (bank or YNAB import) passes the
     /// revision it showed as `expectedToken`, so the commit is refused if the budget changed since.
     private(set) var revision = ""
@@ -493,12 +509,29 @@ final class BudgetStore {
     }
 
     private func publish(_ snapshot: BudgetSnapshot) {
+        // An edit, an undo or a change from sync moves what's on screen to its new place (a row
+        // in or out, a figure rolling, a notice going) rather than snapping. The budget's first
+        // showing, another budget and another month just show: they're a new page, not a change
+        // to this one (Budget brings another month in itself).
+        let change = budget != nil && snapshot.budget != nil && snapshot.identity == identity && snapshot.month == month && !snapshot.replaced
+        if change {
+            withAnimation(.snappy) { take(snapshot) }
+        } else {
+            take(snapshot)
+        }
+    }
+
+    private func take(_ snapshot: BudgetSnapshot) {
+        if snapshot.replaced && snapshot.identity == identity { generation += 1 }
+        identity = snapshot.identity
+        // What pages kept of the last budget (or of this one before it was replaced) goes before
+        // anything of this one is drawn.
+        PageKeep.shared.follow(snapshot.budget == nil ? nil : pageOwner)
         if snapshot.version != version { budget = snapshot.budget }
         summary = snapshot.summary
         calculationError = snapshot.calculationError
         month = snapshot.month
         version = snapshot.version
-        identity = snapshot.identity
         revision = snapshot.revision
         undoAvailable = snapshot.undoAvailable
         redoAvailable = snapshot.redoAvailable

@@ -536,6 +536,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val investmentActions = remember(holdingsSetup) { InvestmentActions(connection = { openPage("Interactive Brokers") }, setup = holdingsSetup, holdings = { holdingsFor = it }) }
     // Its accounts sync by themselves once a day when the app opens, where this device has the token.
     DailyIbkrSync(budget, vm, toast)
+    if (budget != null && !state.loading) WarmPages(vm, budget, state.summary, state.month,
+        tab, registerOpen = tab == 1 && accountFilter.isEmpty() && categoryFilter.isEmpty())
     CompositionLocalProvider(LocalToast provides toast, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
         LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant,
         LocalImportSaid provides importSaid) {
@@ -556,7 +558,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         }
         Box(Modifier.widthIn(max = pageWidth).fillMaxSize()) {
         when {
-            state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = ur.accent)
+            state.loading -> DelayedSpinner(Modifier.fillMaxSize())
             morePage == "Account & sync" && budget == null -> GlassTop(Modifier.fillMaxSize(), top = {
                 PhoneTopBar(pageTitle("Account & sync"), onBack = { morePage = ""; tab = 0 })
             }) { CloudScreen(vm) { morePage = "Budget library" } }
@@ -614,7 +616,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 if (account != null) pageStates.SaveableStateProvider("holdings:$openId") {
                     HoldingsScreen(account, budget, vm, onBack = { holdingsFor = "" }, bar = common)
                 }
-            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$rangeFrom|$rangeThrough|$rangeSearch" else "tab:$tab") { when (tab) {
+            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$rangeFrom|$rangeThrough|$rangeSearch" else "tab:$tab") {
+                when (tab) {
                 0 -> BudgetScreen(budget, state.summary, state.month, vm::selectMonth, vm, common,
                     onTransactions = { target -> openRegister(target, 0) },
                     onPayCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, addAccount = { openEditor("account") }, showing = showing)
@@ -855,6 +858,21 @@ private fun TabButton(index: Int, active: Boolean, onTab: (Int) -> Unit, modifie
     }
 }
 
+/**
+ * Works the main pages out ahead, a moment after the app (or the budget, or its month) settles, so
+ * opening one shows its content at once: Reports' overview, Accounts, the whole register's first view
+ * and the budget's months either side of the one shown. A page that's open isn't worked out ahead:
+ * it does its own work.
+ */
+@Composable
+private fun WarmPages(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, month: String, tab: Int, registerOpen: Boolean) {
+    val language = languageKey()
+    LaunchedEffect(budget, month, language, tab == 3) { warmReportsOverview(vm, budget, month, language, open = tab == 3) }
+    LaunchedEffect(budget, summary, language, tab == 2) { if (tab != 2) warmAccounts(vm, budget, summary, language) }
+    LaunchedEffect(budget, language, registerOpen) { if (!registerOpen) warmRegister(vm, budget, language) }
+    LaunchedEffect(budget, summary, month, language, tab == 0) { warmBudgetMonths(vm, budget, summary, month, language, open = tab == 0) }
+}
+
 /** "+ Transaction" floats above the tab bar, and shrinks to its plus while a list scrolls down. */
 @Composable
 private fun AddButton(expanded: Boolean, onClick: () -> Unit) {
@@ -867,12 +885,16 @@ private fun AddButton(expanded: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** A thin bar while an edit is being saved; it reads the busy flag itself. */
+/**
+ * A thin bar while an edit is being saved; it reads the busy flag itself. Most saves are done in a
+ * moment, so only one that takes a while shows it: a run of quick edits never flickers the bar.
+ */
 @Composable
 private fun BusyBar(vm: BudgetViewModel, modifier: Modifier) {
-    val flow = remember(vm) { vm.state.map { it.busy }.distinctUntilChanged() }
-    val busy by flow.collectAsStateWithLifecycle(remember(vm) { vm.state.value.busy })
-    if (busy) LinearProgressIndicator(modifier.fillMaxWidth().statusBarsPadding().height(2.dp), color = ur.accent, trackColor = ur.bg)
+    // Not while the budget first loads: the page's spinner says that, and one indicator is enough.
+    val flow = remember(vm) { vm.state.map { it.busy && !it.loading }.distinctUntilChanged() }
+    val busy by flow.collectAsStateWithLifecycle(remember(vm) { vm.state.value.let { it.busy && !it.loading } })
+    BusyProgress(busy, modifier.statusBarsPadding().padding(top = 2.dp))
 }
 
 /** The ⋯ menu: undo, redo, the budget library and Settings. It follows only the undo, redo and busy flags. */

@@ -16,8 +16,9 @@ import { today, type Account, type Budget, type Category, type LoanTerms } from 
 import { t, tc } from "./i18n";
 import "./loans.css";
 
+// Nothing while the projection is worked out (a few ms): "—" says it can't be.
 const payoff = (owed: number, plan: Projection) =>
-  owed === 0 ? tc("status", "Paid off") : plan.projection ? monthName(plan.projection.payoffDate.slice(0, 7), "short") : "—";
+  owed === 0 ? tc("status", "Paid off") : plan.projection ? monthName(plan.projection.payoffDate.slice(0, 7), "short") : plan.error ? "—" : "";
 
 /**
  * Where a loan stands, over its register: what's owed, the rate and payment, when it's paid
@@ -31,7 +32,7 @@ export function LoanHeader({ budget, account, balance }: { budget: Budget; accou
   const loanType = account.kind === "tracking" && isLoanType(type);
   const owed = owedOn(balance);
   const start = useMemo(() => nextPayment(budget, account.id), [budget.transactions, account.id]);
-  const plan = useProjection(owed, terms, start);
+  const plan = useProjection(account.id, owed, terms, start);
   if (!terms) {
     if (!loanType || account.archived || !actions) return null;
     return (
@@ -73,7 +74,7 @@ export function LoanHeader({ budget, account, balance }: { budget: Budget; accou
         </div>
         <div>
           <dt>{t("Interest to pay")}</dt>
-          <dd>{plan.projection ? money(plan.projection.totalInterest) : owed ? "—" : money(0)}</dd>
+          <dd>{plan.projection ? money(plan.projection.totalInterest) : !owed ? money(0) : plan.error ? "—" : ""}</dd>
         </div>
       </dl>
       {actions && owed > 0 && (
@@ -133,7 +134,7 @@ function CategoryLoan({
   const actions = useLoanActions();
   const owed = owedOn(balance);
   const start = useMemo(() => nextPayment(budget, account.id), [budget.transactions, account.id]);
-  const plan = useProjection(owed, terms, start);
+  const plan = useProjection(account.id, owed, terms, start);
   const targeted = category.target === terms.monthlyPayment && category.goal?.goal_type === "DEBT";
   // A monthly debt payment target (TargetFields' "Monthly debt payment"), as the target editor saves one.
   const useAsTarget = () => {

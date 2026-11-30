@@ -169,7 +169,7 @@ it("says when the payment doesn't cover the interest", async () => {
 it("only shows a projection or error for the current loan inputs", async () => {
   const pending: { resolve: (value: LoanProjection) => void; reject: (error: Error) => void }[] = [];
   api.projectLoan.mockImplementation(() => new Promise<LoanProjection>((resolve, reject) => pending.push({ resolve, reject })));
-  const { result, rerender } = renderHook(({ owed, extra }) => useProjection(owed, terms, "2026-10-20", extra), {
+  const { result, rerender } = renderHook(({ owed, extra }) => useProjection("loan", owed, terms, "2026-10-20", extra), {
     initialProps: { owed: 1200000, extra: 0 },
   });
   await waitFor(() => expect(pending).toHaveLength(1));
@@ -186,6 +186,8 @@ it("only shows a projection or error for the current loan inputs", async () => {
   expect(result.current).toEqual({ projection: null, error: "" });
   await act(async () => pending[2].reject(new Error("Current projection failed")));
   expect(result.current.error).toBe("Current projection failed");
+  // Never the last projection beside the error.
+  expect(result.current.projection).toBeNull();
 
   rerender({ owed: 1100000, extra: 60000 });
   expect(result.current).toEqual({ projection: null, error: "" });

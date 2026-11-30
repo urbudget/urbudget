@@ -146,6 +146,10 @@ struct AssistantView: View {
     @State private var scroll = AssistantScroll()
     /// Going to the conversation's end, again until it's there (`toEnd`).
     @State private var settling: Task<Void, Never>?
+    /// Loading has taken a moment: only then does the bar's spinner show.
+    /// The assistant's status, or a file being attached, has taken a moment: only then does it say so.
+    @State private var slowStatus = false
+    @State private var slowAttach = false
     @FocusState private var composing: Bool
     @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 36
 
@@ -196,6 +200,10 @@ struct AssistantView: View {
                         noticeBar
                         quietBar
                     }
+                    // A notice comes down over the conversation and goes back up, rather than
+                    // the conversation jumping under it.
+                    .animation(.snappy, value: controller.notice)
+                    .animation(.snappy, value: controller.quiet.line)
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) { composer }
                 // In a sheet it doesn't take the window's "no scroll bars".
@@ -432,13 +440,8 @@ struct AssistantView: View {
                     Text("The assistant couldn't be loaded.").font(.subheadline)
                     Button("Try again") { controller.refresh() }
                         .buttonStyle(.bordered)
-                } else {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Checking the assistant…").font(.footnote).foregroundStyle(Color.secondary)
-                    }
-                    .padding(.top, 4)
-                    .accessibilityElement(children: .combine)
+                } else if slowStatus {
+                    ProgressRow("Checking the assistant…", small: true).padding(.top, 4)
                 }
             } else if !controller.ready {
                 Button("Set up assistant") { settingsShown = true }
@@ -470,6 +473,7 @@ struct AssistantView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .whenSlow(controller.status == nil && !controller.statusFailed, $slowStatus)
     }
 
     /// Questions to start with, put in the message field in the app's language.
@@ -679,13 +683,14 @@ struct AssistantView: View {
             Button("Done") { close() }
         }
         ToolbarItem(placement: .principal) {
-            HStack(spacing: 6) {
-                Text("Assistant").font(.headline)
-                if !controller.busy.subtracting(["send", "models", "status"]).isEmpty {
-                    ProgressView().controlSize(.mini).accessibilityLabel("Loading")
+            // The spinner stands just after the name, outside it, so the name stays centred; and
+            // only for loading that lasts, not for each quick read of the conversation.
+            let loading = !controller.busy.subtracting(["send", "models", "status"]).isEmpty
+            Text("Assistant").font(.headline)
+                .overlay(alignment: .trailing) {
+                    ProgressMark(busy: loading).alignmentGuide(.trailing) { $0[.leading] - 6 }
                 }
-            }
-            .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .combine)
         }
         ToolbarItemGroup(placement: .trailingBar) {
             Button { historyShown = true } label: { Image(systemName: "clock.arrow.circlepath") }
@@ -753,6 +758,7 @@ struct AssistantView: View {
             .padding(.leading, 16)
             .padding(.trailing, 8)
             .background(Color.groupedBackground)
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 
@@ -839,11 +845,15 @@ struct AssistantView: View {
     /// Above the field in a conversation that can't be carried on as things stand: the
     /// assistant couldn't be loaded, a sign-in is under way or needed, there's no key, or the
     /// conversation has grown long. Each has the one action that helps, not just a greyed Send.
+    private var bannerKind: AssistantComposerBanner? {
+        let started = !controller.entries.isEmpty || !(controller.thread?.text("continuedFrom") ?? "").isEmpty
+        return AssistantComposerBanner.of(started: started, status: controller.status, statusFailed: controller.statusFailed, signingIn: controller.signingIn,
+                                          long: controller.thread?.flag("long") == true)
+    }
+
     @ViewBuilder
     private var composerBanner: some View {
-        let started = !controller.entries.isEmpty || !(controller.thread?.text("continuedFrom") ?? "").isEmpty
-        switch AssistantComposerBanner.of(started: started, status: controller.status, statusFailed: controller.statusFailed, signingIn: controller.signingIn,
-                                          long: controller.thread?.flag("long") == true, running: controller.running) {
+        switch bannerKind {
         case .notLoaded:
             AssistantBanner(text: String(localized: "The assistant couldn't be loaded."), action: String(localized: "Try again"),
                             busy: controller.busy.contains("refresh")) { controller.refresh() }
@@ -858,8 +868,10 @@ struct AssistantView: View {
                 settingsShown = true
             }
         case .long:
+            // It stays while a reply is written, its button waiting, rather than going and coming
+            // back with every reply.
             AssistantBanner(text: String(localized: "This conversation is getting long, so replies are slower and use more of your plan or key."),
-                            action: String(localized: "Continue in a new conversation"), busy: controller.busy.contains("continue")) {
+                            action: String(localized: "Continue in a new conversation"), busy: controller.busy.contains("continue") || controller.running) {
                 controller.continueInNew()
             }
         case nil:
@@ -918,7 +930,8 @@ struct AssistantView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             composerBanner
-            if !controller.attachments.isEmpty || controller.busy.contains("attach") {
+            // A file being attached shows only once that takes a moment; a quick one just arrives.
+            if !controller.attachments.isEmpty || slowAttach {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(controller.attachments.enumerated()), id: \.offset) { _, file in
@@ -927,12 +940,8 @@ struct AssistantView: View {
                                 controller.removeAttachment(file.text("id"))
                             }
                         }
-                        if controller.busy.contains("attach") {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text("Attaching…").font(.footnote).foregroundStyle(Color.secondary)
-                            }
-                            .padding(.horizontal, 10)
+                        if slowAttach {
+                            ProgressRow("Attaching…", small: true).padding(.horizontal, 10)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -986,6 +995,12 @@ struct AssistantView: View {
         }
         .padding(.vertical, 8)
         .background(.bar)
+        // A banner, an attachment or what goes with the message makes room for itself, and the
+        // conversation above moves up with it.
+        .animation(.snappy, value: bannerKind)
+        .animation(.snappy, value: controller.attachments.count)
+        .animation(.snappy, value: slowAttach)
+        .whenSlow(controller.busy.contains("attach"), $slowAttach)
     }
 
     private func composerIcon(_ symbol: String) -> some View {
@@ -1009,15 +1024,15 @@ private struct AssistantWorkingRow: View {
         let doing = activity.isEmpty || activity.hasSuffix("…") ? activity : activity + "…"
         let thinking = controller.thinking
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(doing.isEmpty ? String(localized: "Working…") : doing).font(.footnote).foregroundStyle(Color.secondary)
-            }
+            // A reply always takes a while: this shows from the start, with what it's doing.
+            ProgressRow(text: Text(doing.isEmpty ? String(localized: "Working…") : doing), small: true)
             // The latest line of its thinking: one line, however long it thinks.
             if !thinking.isEmpty {
                 Text("Thinking: \(thinking)").font(.caption).foregroundStyle(Color.secondary).lineLimit(1).truncationMode(.tail)
+                    .transition(.opacity)
             }
         }
+        .animation(.snappy, value: thinking.isEmpty)
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(doing.isEmpty ? String(localized: "The assistant is working") : doing)

@@ -20,6 +20,8 @@ struct AssistantImportReview: View {
     /// The budget revision the rows were checked against.
     @State private var previewRevision: String?
     @State private var loading = false
+    /// The file has taken a moment to read: only then is there a spinner.
+    @State private var slow = false
     @State private var saving = false
     @State private var error: String?
     @State private var started = false
@@ -41,9 +43,7 @@ struct AssistantImportReview: View {
                 } footer: {
                     Text("Bring in the transactions your bank exported. You check every row, and how it matches what you already entered, before anything is saved.")
                 }
-                if loading {
-                    HStack { Spacer(); ProgressView(); Spacer() }
-                }
+                if loading && slow { ProgressRow() }
                 if let error { FormErrorView(message: error) }
                 if let rows, let summary {
                     Section {
@@ -85,6 +85,7 @@ struct AssistantImportReview: View {
                 account = accounts.contains { $0.text("id") == suggested } ? suggested : accounts.first?.text("id") ?? ""
             }
             .task(id: "\(account)|\(flipSigns)") { await preview() }
+            .whenSlow(loading, $slow)
         }
     }
 

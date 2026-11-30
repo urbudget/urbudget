@@ -51,11 +51,20 @@ class BudgetViewModel internal constructor(application: Application, private val
     val state: StateFlow<BudgetUiState> = mutableState.asStateFlow()
     private val operations = Channel<Pair<Boolean, suspend () -> Unit>>(Channel.UNLIMITED)
     private val queryWorkers = Semaphore(2)
+    /** Queries made for work done ahead (PageWarmer) wait for this, never for the pages' own two. */
+    private val backgroundWorkers = Semaphore(1)
     private val refreshQueued = AtomicBoolean(false)
     var operationFailureEpoch = 0L; private set
     private var retryOperation: (suspend () -> Unit)? = null
-    /** Display models screens build off the main thread, kept so revisiting a tab shows them at once. */
-    internal val screenCache = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    /** What each page last showed, so coming back to one opens on it at once (PageKeep.kt). */
+    internal val pages = PageKeep()
+    /** The main pages, worked out ahead while another is open, into [pages]. */
+    internal val warmer = PageWarmer(viewModelScope, pages)
+    /** How many times the open budget's content has been replaced whole under its identity: part of every page's scope. */
+    @Volatile internal var replacements = 0
+        private set
+    /** A replacement (a restored backup, a sync reset) has been made: the next snapshot published is of new content. */
+    private val replacing = AtomicBoolean(false)
 
     init {
         viewModelScope.launch {
@@ -89,11 +98,20 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     fun afterPending(action: () -> Unit) { enqueue(showBusy = false) { withContext(Dispatchers.Main) { action() } } }
 
-    private suspend fun publish(snapshot: BudgetSnapshot) = withContext(Dispatchers.Main.immediate) {
+    private suspend fun publish(snapshot: BudgetSnapshot, replaced: Boolean = false) = withContext(Dispatchers.Main.immediate) {
         traced("vm.publish") {
             // Configure before emission so the first frame and amount editors use this
             // snapshot's preferences. Unchanged loads/month changes reuse the same object.
             if (snapshot.budget !== mutableState.value.budget) snapshot.budget?.let(Money::configure)
+            // Pages open on what they last showed, but never on another budget's: opening a different
+            // budget forgets them, and what was being worked out ahead, so its first frames can't be the
+            // last one's. So does replacing this one's content whole (an import, a restored backup, a sync
+            // reset), which keeps its identity.
+            val replacement = replacing.getAndSet(false) || replaced
+            if (snapshot.identity != mutableState.value.budgetIdentity || replacement) {
+                if (replacement) replacements++
+                pages.forget(); warmer.forget()
+            }
             retryOperation = null
             mutableState.update { it.copy(budget = snapshot.budget, summary = snapshot.summary, reports = snapshot.reports,
                 month = snapshot.month, undoAvailable = snapshot.undoAvailable, recoveryAvailable = snapshot.recoveryAvailable, redoAvailable = snapshot.redoAvailable, budgetIdentity = snapshot.identity, budgetRevision = snapshot.revision, error = null, loading = false) }
@@ -101,6 +119,8 @@ class BudgetViewModel internal constructor(application: Application, private val
     }
 
     fun notifyError(message: String) { mutableState.update { it.copy(error = message) } }
+    /** A service called outside this model (Account & sync's own calls) has replaced the budget's content whole: what's published next is new. */
+    fun replacedElsewhere() { replacing.set(true); refresh() }
     fun dismissError() { mutableState.update { it.copy(error = null, exportFailure = null) } }
     fun retry() { retryOperation?.let { enqueue(operation = it) } ?: refresh() }
     fun createBudget(name: String, currency: String, sample: Boolean = false, localOnly: Boolean = sample, template: String? = null, onSuccess: () -> Unit = {}) = enqueue {
@@ -109,7 +129,7 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun importBudget(json: String) {
         val shown = state.value
         val guard = repository.replacementGuard(shown.budget, shown.budgetIdentity)
-        enqueue { publish(repository.importBudget(json, guard)) }
+        enqueue { publish(repository.importBudget(json, guard), replaced = true) }
     }
     fun hasExport(): Boolean = repository.hasExport()
     /**
@@ -128,7 +148,8 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun exportSaid() { mutableState.update { it.copy(exported = false) } }
     /** Blocks on the engine: for tests and workers. */
     internal fun exportBudget(): String? = repository.exportBudget()
-    fun selectMonth(month: String) = enqueue { publish(repository.selectMonth(month)) }
+    // Going to another month saves nothing, so it doesn't flash the bar that says an edit is being saved.
+    fun selectMonth(month: String) = enqueue(showBusy = false) { publish(repository.selectMonth(month)) }
     private var consumedSyncReport: String? = null
     @Synchronized fun refreshAfterSync(report: JSONObject) {
         val encoded = report.toString()
@@ -149,7 +170,7 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun restorePreviousBudget() {
         val shown = state.value
         val guard = repository.replacementGuard(shown.budget, shown.budgetIdentity)
-        enqueue { publish(repository.restoreRecovery(guard)) }
+        enqueue { publish(repository.restoreRecovery(guard), replaced = true) }
     }
     fun editBudget(transform: (JSONObject) -> Unit) {
         val shown = state.value
@@ -183,6 +204,7 @@ class BudgetViewModel internal constructor(application: Application, private val
                     NativeServices.read(method, request, scope)
                 } else NativeServices.call(method, request)
                 if (method in setOf("sync_now", "sync_resolve")) syncReport = result as? JSONObject
+                if (NativeServicePolicy.replaces(method)) replacing.set(true)
                 if (!independent) publish(repository.load())
                 withContext(Dispatchers.Main) {
                     if (active()) {
@@ -236,12 +258,12 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     /** `anyRevision`: the reply still counts after an edit to the same budget (it doesn't depend on its transactions). */
     fun query(method: String, params: JSONObject = JSONObject(), onError: (String) -> Unit = { notifyError(it) }, anyRevision: Boolean = false,
-              callback: (JSONObject) -> Unit): Job {
+              background: Boolean = false, callback: (JSONObject) -> Unit): Job {
         val shown = state.value
         // Capture published data before scheduling; query work never occupies the write queue.
         // Parameters and published budgets are read-only after passing them to this method.
         return viewModelScope.launch(Dispatchers.Default) {
-            suspend fun ask(at: BudgetUiState): Any? = queryWorkers.withPermit {
+            suspend fun ask(at: BudgetUiState): Any? = (if (background) backgroundWorkers else queryWorkers).withPermit {
                 ensureActive()
                 repository.querySnapshot(method, params, at.budget, if (anyRevision) null else at.budgetRevision)
             }

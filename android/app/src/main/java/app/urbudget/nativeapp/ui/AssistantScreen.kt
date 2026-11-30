@@ -5,6 +5,18 @@ import app.urbudget.nativeapp.PageRequests
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
@@ -323,40 +335,61 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                 if (onClose != null) IconButton(onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.assistant_close), tint = ur.text) }
             }
         }
-        if (state.busy.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent)
-        state.notice?.let { notice ->
+        // A notice, or a line about something done unasked that failed, folds open over the conversation and
+        // shut again, keeping its words as it goes, so the conversation slides rather than jumps for it.
+        val notices = remember(controller) { AssistantNotices() }
+        state.notice?.let { notices.notice = it }
+        state.quiet?.let { notices.quiet = it }
+        AnimatedVisibility(state.notice != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(notice, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Text(state.notice ?: notices.notice, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 IconButton(controller::dismissNotice) { Icon(Icons.Outlined.Close, stringResource(R.string.assistant_dismiss_notice)) }
             }
         }
         // Something done unasked failed (reading the conversation again, a refresh on coming back): a line here, not a dialog.
-        state.quiet?.let { quiet ->
+        AnimatedVisibility(state.quiet != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             Row(Modifier.padding(horizontal = 16.dp).testTag("assistant-quiet"), verticalAlignment = Alignment.CenterVertically) {
-                Text(quiet, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = ur.warning)
+                Text(state.quiet ?: notices.quiet, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = ur.warning)
                 IconButton(controller::dismissQuiet) { Icon(Icons.Outlined.Close, stringResource(R.string.assistant_dismiss_notice)) }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (continuedFrom.isNotEmpty()) item(key = "continued", contentType = "note") {
-                Text(stringResource(R.string.assistant_continued_from, continuedFrom), style = MaterialTheme.typography.labelMedium.own, color = ur.muted)
+                Text(stringResource(R.string.assistant_continued_from, continuedFrom), pageItem(), style = MaterialTheme.typography.labelMedium.own, color = ur.muted)
             }
-            if (!started && !opening) item(key = "start", contentType = "start") {
+            if (!started && !opening) item(key = "start", contentType = "start") { Column(pageItem()) {
                 Text(stringResource(R.string.assistant_empty_title), style = MaterialTheme.typography.headlineSmall, color = ur.text)
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.assistant_empty_detail), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
-                // Each state its own: still finding out, couldn't find out, not set up, ready to ask.
-                if (state.status == null && !state.statusFailed) Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = ur.accent)
+                // Each state its own: still finding out, couldn't find out, not set up, ready to ask. One gives
+                // way to the next in place, the start screen growing to the prompts rather than jumping to them.
+                val stage = when {
+                    state.status == null && !state.statusFailed -> "checking"
+                    state.status == null -> "failed"
+                    !ready -> "setup"
+                    else -> "ready"
+                }
+                // Finding out quickly, the start screen just shows the answer, as a page's first look does;
+                // only once "Checking" has been seen does the answer take its place with a fade.
+                val checkingSeen = heldFor(stage == "checking")
+                val seen = remember { booleanArrayOf(false) }
+                if (checkingSeen) seen[0] = true
+                AnimatedContent(stage, transitionSpec = {
+                    if (initialState == "checking" && !seen[0]) (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                    else (fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
+                }, contentAlignment = Alignment.TopStart, label = "assistant start") { shown -> when (shown) {
+                // Finding out is quick: the line saying so shows only if it takes a moment, though its room is kept.
+                "checking" -> Row(Modifier.padding(top = 16.dp).alpha(if (heldFor(true)) 1f else 0f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DelayedSpinner(size = 16.dp)
                     Text(stringResource(R.string.assistant_checking), Modifier.testTag("assistant-checking"), style = MaterialTheme.typography.labelLarge, color = ur.text2)
                 }
-                else if (state.status == null) Column(Modifier.padding(top = 12.dp)) {
+                "failed" -> Column(Modifier.padding(top = 12.dp)) {
                     Text(stringResource(R.string.assistant_not_loaded), style = MaterialTheme.typography.bodyMedium, color = ur.text)
                     TextButton(controller::refresh, Modifier.offset(x = (-12).dp), enabled = "refresh" !in state.busy) { Text(stringResource(R.string.assistant_try_again)) }
                 }
-                else if (!ready) FilledTonalButton({ settings = true }, Modifier.padding(top = 12.dp)) { Text(stringResource(R.string.assistant_set_up)) }
-                else Column(Modifier.fillMaxWidth().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                "setup" -> FilledTonalButton({ settings = true }, Modifier.padding(top = 12.dp)) { Text(stringResource(R.string.assistant_set_up)) }
+                else -> Column(Modifier.fillMaxWidth().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // Where this phone reads bank texts, those come first: what's waiting, and whether the accounts agree with the bank.
                     val prompts = (if (bankTexts) listOf(R.string.assistant_prompt_bank_waiting, R.string.assistant_prompt_bank_balance) else emptyList()) +
                         listOf(R.string.assistant_prompt_where, R.string.assistant_prompt_cover, R.string.assistant_prompt_report)
@@ -371,10 +404,11 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                         }
                     }
                 }
-            }
+                } }
+            } }
             itemsIndexed(rows, key = { _, row -> "${state.threadId}:${row.first}" }, contentType = { _, row -> row.second.first().text("kind") }) { _, row ->
                 val entry = row.second.first()
-                when (AssistantEntryKind.of(entry)) {
+                Box(pageItem()) { when (AssistantEntryKind.of(entry)) {
                     AssistantEntryKind.Proposal -> entry.optJSONObject("proposal")?.let { proposal ->
                         val id = proposal.text("id")
                         // Only the card being changed waits; its ticks show at once and go to the core together.
@@ -456,15 +490,16 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                     }
                     // A kind of entry this app doesn't know: `assistantRows` leaves those out.
                     null -> {}
-                }
+                } }
             }
             // The reply being written stands where its entry will, under the same key, so the list holds still when one becomes the other.
-            if (writing) item(key = "${state.threadId}:${entries.size}", contentType = "assistant") { AssistantLiveReply(controller) }
+            if (writing) item(key = "${state.threadId}:${entries.size}", contentType = "assistant") { Box(pageItem()) { AssistantLiveReply(controller) } }
             // What it's doing now, while no words are arriving: the lookup under way, and the latest line of its thinking.
             if (state.running) item(key = "working", contentType = "working") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(pageItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = ur.accent)
+                        // A reply always takes a while; the spinner still waits out a quick start, as every one does.
+                        DelayedSpinner(size = 16.dp)
                         Text(state.activity?.let { "$it\u2026" } ?: stringResource(R.string.assistant_working), Modifier.testTag("assistant-activity"),
                             style = MaterialTheme.typography.labelLarge, color = ur.text2)
                     }
@@ -472,11 +507,11 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                 }
             }
             else if (interrupted) item(key = "interrupted", contentType = "working") {
-                TextButton({ retry() }, enabled = "send" !in state.busy) { Text(stringResource(R.string.assistant_continue_reply)) }
+                TextButton({ retry() }, pageItem(), enabled = "send" !in state.busy) { Text(stringResource(R.string.assistant_continue_reply)) }
             }
             // The core's words, already in the app's language: each sends its own message.
             if (next.isNotEmpty()) item(key = "next", contentType = "next") {
-                FlowRow(Modifier.testTag("assistant-next"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(pageItem().testTag("assistant-next"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     next.forEach { step ->
                         AssistChip({ ask(step.text("prompt")) }, label = { Text(step.text("text"), style = LocalTextStyle.current.own) }, enabled = canSend)
                     }
@@ -491,19 +526,31 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             border = BorderStroke(1.dp, ur.border), shadowElevation = 3.dp) {
             Icon(Icons.Outlined.ArrowDownward, stringResource(R.string.assistant_jump_latest), Modifier.padding(10.dp).size(20.dp), tint = ur.accent)
         }
+        // Over the conversation's top rather than above it, so the conversation doesn't move for it, and
+        // only once something has taken a moment: a quick rating or refresh never flickers it.
+        PageProgress(heldFor(state.busy.isNotEmpty()), Modifier.align(Alignment.TopCenter).offset(y = 2.dp))
         }
         // A conversation that can't be replied to as things stand gets the one thing that helps, not just a greyed Send.
-        if (started) when {
-            state.status == null -> if (state.statusFailed) AssistantBanner(stringResource(R.string.assistant_not_loaded), stringResource(R.string.assistant_try_again), "refresh" !in state.busy, controller::refresh)
-            !ready && state.status?.text("provider") == "chatgpt" -> {
-                if (signingIn) AssistantBanner(stringResource(R.string.assistant_sign_in_waiting), stringResource(R.string.assistant_cancel_sign_in), true, controller::cancelSignIn)
-                else AssistantBanner(stringResource(R.string.assistant_sign_in_browser), stringResource(R.string.assistant_continue_chatgpt), true) { SignInService.start(context); controller.signIn() }
-            }
-            !ready -> AssistantBanner(null, stringResource(R.string.assistant_set_up), true) { settings = true }
+        // One banner gives way to the next, or to none, in place: the conversation above eases to the room it leaves.
+        val banner = if (!started) null else when {
+            state.status == null -> if (state.statusFailed) "failed" else null
+            !ready && state.status?.text("provider") == "chatgpt" -> if (signingIn) "waiting" else "signIn"
+            !ready -> "setup"
             // Long enough that each reply is slower and costs more: it can be carried on in a new conversation.
-            state.thread?.optBoolean("long") == true && !state.running ->
-                AssistantBanner(stringResource(R.string.assistant_long), stringResource(R.string.assistant_continue_new), "open" !in state.busy, controller::continueInNew)
+            // It stays while a reply is written, only its button waiting, rather than going and coming back with each reply.
+            state.thread?.optBoolean("long") == true -> "long"
+            else -> null
         }
+        AnimatedContent(banner, transitionSpec = {
+            (fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
+        }, contentAlignment = Alignment.BottomCenter, label = "assistant banner") { shown -> when (shown) {
+            "failed" -> AssistantBanner(stringResource(R.string.assistant_not_loaded), stringResource(R.string.assistant_try_again), "refresh" !in state.busy, controller::refresh)
+            "waiting" -> AssistantBanner(stringResource(R.string.assistant_sign_in_waiting), stringResource(R.string.assistant_cancel_sign_in), true, controller::cancelSignIn)
+            "signIn" -> AssistantBanner(stringResource(R.string.assistant_sign_in_browser), stringResource(R.string.assistant_continue_chatgpt), true) { SignInService.start(context); controller.signIn() }
+            "setup" -> AssistantBanner(null, stringResource(R.string.assistant_set_up), true) { settings = true }
+            "long" -> AssistantBanner(stringResource(R.string.assistant_long), stringResource(R.string.assistant_continue_new), "open" !in state.busy && !state.running, controller::continueInNew)
+            else -> Spacer(Modifier.fillMaxWidth())
+        } }
         // What goes with the next message. Each part can be taken off on its own, and a new message starts with them all again.
         val next = sending()
         val here = next.place?.let { at ->
@@ -514,8 +561,9 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
         // Where the user is goes unasked, so alone it's said only where a message can go: under "sign in" or "set up" it was a
         // line about a message that can't be sent yet. Anything the user put with the message is always said.
         val added = state.attachments.isNotEmpty() || next.selected.isNotEmpty() || next.import != null || composer.selectedOf != null
-        if (added || here != null && (ready || state.status == null)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 4.dp).testTag("assistant-with")) {
+        // The line comes and goes by folding, so the field under it and the conversation over it move smoothly.
+        AnimatedVisibility(added || here != null && (ready || state.status == null), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Column(Modifier.fillMaxWidth().animateContentSize().padding(horizontal = 12.dp).padding(top = 4.dp).testTag("assistant-with")) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.assistant_with_message), Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium, color = ur.muted)
                     state.attachments.forEach { file -> WithPart(Money.own(file.text("name"))) { controller.removeAttachment(file.text("id")) } }
@@ -643,10 +691,9 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
         }) { changing = null }
     }
     if (contextPicker) Dialog(onDismissRequest = { contextPicker = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val transactions by produceState<List<JSONObject>?>(null, budget) {
-            value = null
-            value = withContext(Dispatchers.Default) { budget.rows("transactions").sortedByDescending { it.text("date") } }
-        }
+        // Sorted on a worker; never another snapshot's, since what's picked is sent as it's shown.
+        val sorted = rememberPage(vm, "assistant:transactions", Unit, budget) { budget.rows("transactions").sortedByDescending { it.text("date") } }
+        val transactions = sorted.value?.takeIf { sorted.current }
         val selected = composer.selected
         val selectedIds = remember(selected) { selected.toSet() }
         // On a wide window it keeps the pages' readable width rather than the window's.
@@ -654,7 +701,8 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             Column(Modifier.padding(16.dp)) {
                 Text(stringResource(R.string.assistant_transactions_to_discuss), style = MaterialTheme.typography.titleLarge)
                 Text(stringResource(R.string.assistant_select_up_to), style = MaterialTheme.typography.bodySmall)
-                if (transactions == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                // A slow sort says so in a line that's always there, so the list under it never moves for it.
+                PageProgress(sorted.slow)
                 LazyColumn(Modifier.weight(1f)) {
                     items(transactions.orEmpty(), key = { it.text("id") }) { row ->
                         val id = row.text("id")
@@ -690,9 +738,18 @@ private fun AssistantLiveReply(controller: AssistantController) {
 private fun AssistantThinking(controller: AssistantController) {
     val line by remember(controller) { controller.state.map { it.thinking }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(remember(controller) { controller.state.value.thinking })
-    if (line.isNotEmpty()) Text(stringResource(R.string.assistant_thinking, line), Modifier.testTag("assistant-thinking"),
-        style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // The line folds open when thinking starts and shut when it ends, keeping its last words as it goes,
+    // so the reply under way doesn't hop a line.
+    val last = remember(controller) { AssistantNotices() }
+    if (line.isNotEmpty()) last.thinking = line
+    AnimatedVisibility(line.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Text(stringResource(R.string.assistant_thinking, line.ifEmpty { last.thinking }), Modifier.testTag("assistant-thinking"),
+            style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
+
+/** The words the panel's lines last had, for each to keep while it folds away. */
+private class AssistantNotices { var notice = ""; var quiet = ""; var thinking = "" }
 
 /** Brings the conversation's list to its very end: to its last item, then down to that item's foot however tall it is. */
 private suspend fun LazyListState.toEnd(last: Int) {
@@ -852,7 +909,8 @@ internal fun AssistantProposalCard(proposal: JSONObject, currency: String, busy:
         val onLine = if (finished) ProposalCards.lineButtons(proposal, undoable) else emptyList()
         // A line of text buttons is as tall as a finger needs, with its words in its middle: where one ends the card, it is most of the card's foot.
         val endsInButtons = if (opened) buttons.size > 1 else onLine.isNotEmpty()
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (endsInButtons) 4.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Applied, opened, folded or turned to another page of rows, the card eases to its new height, and the conversation under it with it.
+        Column(Modifier.animateContentSize().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (endsInButtons) 4.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // The card's words are the assistant's or the budget's, in whatever language: each reads in its own direction, from the card's start.
             val own = LocalTextStyle.current.card
             if (finished) Column {
@@ -1195,7 +1253,7 @@ private fun AssistantSteps(steps: List<JSONObject>) {
     val shown = if (open) steps else steps.filterIndexed { i, step -> i == steps.lastIndex || step.optBoolean("failed") }
     val more = steps.size - shown.size
     // What was looked up is a note beside the conversation: smaller and quieter than a reply's words or a card's title.
-    Column(Modifier.fillMaxWidth().testTag("assistant-steps"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth().animateContentSize().testTag("assistant-steps"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         shown.forEachIndexed { index, step ->
             val failed = step.optBoolean("failed")
             // The latest line says how many more there are, and is the button that shows them: tall enough to tap, though its words are small.

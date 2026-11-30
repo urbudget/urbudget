@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { TargetFields, type TargetMonthContext } from "./TargetFields";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
@@ -38,13 +38,18 @@ export function TargetEditor({
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState("");
   const has = category.target > 0;
-  useEffect(() => {
-    if (!open) return;
-    setAmount(has ? editableAmount(category.target) : "");
-    setGoal(category.goal ?? newGoal());
-    setChanged(false);
-    setError("");
-  }, [open, category.id]);
+  // Filled in as it opens, in the same render, so its first frame isn't an empty form.
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  const opening = open ? category.id : null;
+  if (openedFor !== opening) {
+    setOpenedFor(opening);
+    if (opening) {
+      setAmount(has ? editableAmount(category.target) : "");
+      setGoal(category.goal ?? newGoal());
+      setChanged(false);
+      setError("");
+    }
+  }
   const update = (fn: (c: Category) => void) =>
     edit((d) => {
       const c = d.categories.find((x) => x.id === category.id);
@@ -131,7 +136,12 @@ export function TargetEditor({
 /** The category's notes, saved when the field loses focus. */
 export function CategoryNotes({ category, edit }: { category: Category; edit: Edit }) {
   const [text, setText] = useState(category.note ?? "");
-  useEffect(() => setText(category.note ?? ""), [category.id, category.note]);
+  // Another category's notes replace these in the same render, never a frame later.
+  const [shownFor, setShownFor] = useState({ id: category.id, note: category.note });
+  if (shownFor.id !== category.id || shownFor.note !== category.note) {
+    setShownFor({ id: category.id, note: category.note });
+    setText(category.note ?? "");
+  }
   return (
     <label className="category-notes">
       {t("Notes")}

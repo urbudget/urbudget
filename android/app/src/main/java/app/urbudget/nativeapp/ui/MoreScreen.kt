@@ -43,7 +43,7 @@ internal fun MoreScreen(page: String, navigate: (String) -> Unit, budget: JSONOb
         "Payees & rules" -> PayeesPage(budget, vm, edit)
         "Settings & data" -> SettingsPage(navigate, budget, vm, exportFile, importFile, restore, edit)
         else -> PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom)) {
-            item {
+            item(key = "pages") {
                 ListCard {
                     morePages.forEachIndexed { index, item -> ListRow(stringResource(item.title), subtitle = stringResource(item.detail), icon = item.icon, onClick = { navigate(item.key) }, divider = index < morePages.lastIndex) }
                 }
@@ -101,12 +101,17 @@ private fun schedulesModel(budget: JSONObject, today: LocalDate): SchedulesModel
  */
 @Composable
 private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String, JSONObject?) -> Unit) {
-    val model = rememberPrepared(budget, languageKey()) { schedulesModel(budget, LocalDate.now()) }
+    // Opens on the schedules as last worked out, updated in place; another day's or language's never stand in.
+    val today = LocalDate.now()
+    val page = rememberPage(vm, "schedules", languageKey() to today, budget) { schedulesModel(budget, today) }
+    val model = page.value
     var deleting by remember { mutableStateOf<ScheduleItem?>(null) }
     fun apply(line: ScheduleItem, skip: Boolean) = withCurrentBudget(budget, vm) {
         vm.runCommand("applySchedules", JSONObject().put("through", LocalDate.now().toString()).put("selected", line.id).put("skip", skip))
     }
-    PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom)) {
+    PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom)) {
+        // Under the page's bar: where a slow update says so, the same height whether it shows or not.
+        item(key = "schedules:progress") { PageProgress(page) }
         item(key = "schedules:actions") {
             Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryButton(stringResource(R.string.schedule_add), { edit("schedule", null) }, Modifier.weight(1f), icon = Icons.Outlined.Add)
@@ -115,13 +120,15 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
             }
         }
         when {
-            model == null -> item(key = "schedules:loading") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
+            model == null -> item(key = "schedules:loading") {
+                page.error?.let { PageError(it, page.retry) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(240.dp))
+            }
             model.lines.isEmpty() -> item(key = "schedules:empty") {
-                EmptyState(stringResource(R.string.schedules_empty_title), stringResource(R.string.schedules_empty_detail), stringResource(R.string.schedule_add)) { edit("schedule", null) }
+                Box(pageItem()) { EmptyState(stringResource(R.string.schedules_empty_title), stringResource(R.string.schedules_empty_detail), stringResource(R.string.schedule_add)) { edit("schedule", null) } }
             }
             else -> {
                 item(key = "schedules:summary") {
-                    ListCard(Modifier.padding(bottom = 8.dp)) {
+                    ListCard(pageItem().padding(bottom = 8.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row {
                                 Figure(stringResource(R.string.page_scheduled), if (model.summary.paused > 0) stringResource(R.string.schedules_active_paused, "${model.summary.active}", "${model.summary.paused}")
@@ -137,17 +144,20 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
                 }
                 item(key = "schedules:help") {
                     Text(stringResource(R.string.schedules_help),
-                        Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                        pageItem().padding(start = 4.dp, end = 4.dp, bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 }
+                page.error?.let { message -> item(key = "schedules:error") { PageError(message, page.retry, pageItem().padding(bottom = 8.dp)) } }
                 itemsIndexed(model.lines, key = { _, line -> "schedule:${line.id}" }, contentType = { _, _ -> "schedule" }) { index, line ->
-                    ScheduleRow(line, Modifier.cardSegment(index, model.lines.size, cardFill()), index < model.lines.lastIndex,
+                    // Entered, skipped or paused, a schedule slides to its new place among the rest. Its menu
+                    // acts on the schedule as drawn: not while that's being replaced.
+                    ScheduleRow(line, pageItem().cardSegment(index, model.lines.size, cardFill()).heldBack(page), index < model.lines.lastIndex,
                         edit = { edit("schedule", line.schedule) }, enter = { apply(line, false) }, skip = { apply(line, true) },
                         pause = { withCurrentBudget(budget, vm) { vm.upsert("schedules", JSONObject().put("id", line.id).put("paused", !line.paused)) } },
                         delete = { deleting = line })
                 }
             }
         }
-    }
+    } }
     deleting?.let { line ->
         AlertDialog(onDismissRequest = { deleting = null }, containerColor = ur.surface, title = { Text(stringResource(R.string.schedule_delete_title)) },
             text = { Text(stringResource(R.string.schedule_delete_message, line.title)) },

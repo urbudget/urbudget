@@ -106,7 +106,7 @@ struct BankFileImportView: View {
                     review(preview)
                 } else if stage == .review {
                     AppList {
-                        HStack(spacing: 10) { ProgressView(); Text("Checking the lines against your budget…").foregroundStyle(Color.secondary) }
+                        if slow { ProgressRow("Checking the lines against your budget…") }
                         if let error { FormErrorView(message: error) }
                     }
                     .groupedList()
@@ -143,11 +143,7 @@ struct BankFileImportView: View {
             "sheet": sheet.map(JSON.string) ?? .null, "session": session ?? .null,
             "decisions": .object(Dictionary(uniqueKeysWithValues: decisions.map { (String($0.key), JSON.string($0.value)) }))])
         .onAppear(perform: begin)
-        .task(id: busy) {
-            guard busy else { slow = false; return }
-            try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled { slow = busy }
-        }
+        .whenSlow(busy, $slow)
         .onChange(of: store.revision) { _, now in
             // Sync, Undo or another screen changed the budget: read the file and check the rows again against it.
             guard session != nil, !saving else { return }
@@ -167,8 +163,8 @@ struct BankFileImportView: View {
             .disabled(saving)
         }
         ToolbarItem(placement: .confirmationAction) {
-            if saving || (slow && session != nil) {
-                ProgressView()
+            if slow && (saving || session != nil) {
+                ProgressMark(busy: true, label: "Working", after: .zero)
             } else if stage == .review, let preview = shownPreview {
                 let counts = BankReview.counts(preview.rows, decisions)
                 Button(counts.importing == 1 ? "Import 1" : "Import \(counts.importing)") { importRows() }
@@ -209,12 +205,7 @@ struct BankFileImportView: View {
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 }
             }
-            if loading {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Reading the file…").foregroundStyle(Color.secondary)
-                }
-            }
+            if loading && slow { ProgressRow("Reading the file…") }
             if let error { FormErrorView(message: error) }
         }
     }
@@ -787,7 +778,7 @@ private struct LineFixSheet: View {
                     if ready {
                         Button("Done") { save(values) }.fontWeight(.semibold)
                     } else {
-                        ProgressView().accessibilityLabel(Text("Applying the last change"))
+                        ProgressMark(busy: true, label: "Applying the last change")
                     }
                 }
             }

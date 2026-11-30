@@ -401,7 +401,9 @@ internal fun statusColors(status: String): StatusColors {
 internal fun AvailablePill(amount: Long, currency: String, status: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
                            label: String? = null) {
     val colors = statusColors(status)
-    Row(modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(colors.fill)
+    // A pill that turns red or green fades to its colour.
+    val fill by androidx.compose.animation.animateColorAsState(colors.fill, androidx.compose.animation.core.tween(220), label = "pill")
+    Row(modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(fill)
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier)
         .padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         if (status == "credit") { Icon(Icons.Outlined.CreditCard, null, Modifier.size(13.dp), tint = colors.content); Spacer(Modifier.width(4.dp)) }
@@ -412,13 +414,15 @@ internal fun AvailablePill(amount: Long, currency: String, status: String, modif
 /** A target's 4dp bar: amber while short, a lighter green once funded, red when overspent. */
 @Composable
 internal fun TargetBar(progress: Int, status: String, modifier: Modifier = Modifier) {
-    val fill = when {
+    // Another month's progress grows or shrinks the bar, and its colour fades to the new one.
+    val fill by androidx.compose.animation.animateColorAsState(when {
         status == "negative" -> ur.negative
         progress >= 100 -> ur.positive.copy(alpha = .55f)
         else -> ur.warning
-    }
+    }, androidx.compose.animation.core.tween(220), label = "target")
+    val reach by androidx.compose.animation.core.animateFloatAsState(progress.coerceIn(0, 100) / 100f, androidx.compose.animation.core.tween(320), label = "target")
     Box(modifier.height(4.dp).clip(RoundedCornerShape(2.dp)).background(ur.text.copy(alpha = .08f))) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0, 100) / 100f).clip(RoundedCornerShape(2.dp)).background(fill))
+        Box(Modifier.fillMaxHeight().fillMaxWidth(reach).clip(RoundedCornerShape(2.dp)).background(fill))
     }
 }
 

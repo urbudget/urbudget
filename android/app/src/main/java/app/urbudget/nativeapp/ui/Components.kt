@@ -1,5 +1,12 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,11 +40,11 @@ import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import app.urbudget.nativeapp.ScopedResult
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
@@ -104,13 +112,18 @@ internal fun SectionTitle(title: String, subtitle: String? = null, action: (@Com
     }
 }
 
-/** "Oct 2026 ⌄": tapping opens a sheet of months, as YNAB's month header does. */
+/**
+ * "Oct 2026 ⌄": tapping opens a sheet of months, as YNAB's month header does. It names [shown], the month
+ * of the figures under it, which is [month] unless the page is still on the month it's leaving (Budget).
+ */
 @Composable
-internal fun MonthSelector(month: String, onChange: (String) -> Unit) {
+internal fun MonthSelector(month: String, onChange: (String) -> Unit, shown: String = month) {
     var picking by remember { mutableStateOf(false) }
     Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { picking = true }.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(shortMonthLabel(month), style = MaterialTheme.typography.titleLarge, color = ur.text)
+        // The next month slides in from the side its arrow is on (mirrored in Arabic); its name is the one
+        // drawn from the first frame, in the same frame as its figures.
+        SlidingLabel(shortMonthLabel(shown), shown)
         Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.month_choose), Modifier.padding(start = 2.dp), tint = ur.text)
     }
     if (picking) MonthPickerSheet(month, { onChange(it); picking = false }) { picking = false }
@@ -230,16 +243,18 @@ internal fun Choice(label: String, selected: String, choices: List<Pair<String, 
     }
     if (expanded && choices.size > 20) {
         var search by remember { mutableStateOf("") }
-        val request = remember(choices, search) { Any() }
-        val filtered by produceState<ScopedResult<List<Pair<String, String>>>?>(null, request) {
-            value = withContext(Dispatchers.Default) { ScopedResult(request, filterChoices(choices, search)) }
-        }
-        val visible = filtered?.forScope(request)
+        val filtered = rememberPrepared(choices, search) { FilteredChoices(choices, search, filterChoices(choices, search)) }
+        // While the next search is filtered, the last one's options stay where they are (never another
+        // list's), and only a slow one shows the bar, over the options so they never move for it.
+        val latest = filtered?.takeIf { it.choices === choices }
+        val visible = latest?.options
+        val filtering = latest == null || latest.search != search
         val height = screenHeight()
         UrSheet({ expanded = false }) {
             SheetHeader(label, { expanded = false }, null, null)
             SearchField(search, { search = it }, stringResource(R.string.common_search), Modifier.padding(horizontal = 16.dp), Modifier.testTag("choice-search:$label"))
-            if (visible == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+            Box {
+            PageProgress(heldFor(filtering), Modifier.padding(horizontal = 16.dp).padding(top = 6.dp).zIndex(1f))
             LazyColumn(Modifier.fillMaxWidth().height(height * .6f).testTag("choice-options:$label"), contentPadding = PaddingValues(vertical = 8.dp)) {
                 itemsIndexed(visible.orEmpty()) { _, option ->
                     Row(Modifier.fillMaxWidth().clickable { onChange(option.first); expanded = false }.padding(horizontal = 20.dp, vertical = 14.dp),
@@ -250,9 +265,13 @@ internal fun Choice(label: String, selected: String, choices: List<Pair<String, 
                 }
                 if (visible?.isEmpty() == true) item { Text(stringResource(R.string.common_no_matching_options), Modifier.padding(20.dp), color = ur.muted) }
             }
+            }
         }
     }
 }
+
+/** A long list's options that match a search, with the list and search they were found for. */
+private class FilteredChoices(val choices: List<Pair<String, String>>, val search: String, val options: List<Pair<String, String>>)
 
 internal suspend fun filterChoices(choices: List<Pair<String, String>>, search: String): List<Pair<String, String>> {
     val context = currentCoroutineContext()
@@ -296,15 +315,24 @@ internal fun DatePickerSheet(value: String, onPick: (String) -> Unit, onDismiss:
     }
 }
 
+/**
+ * What went wrong, over the form it's about. A message that comes or goes after the form is shown
+ * folds open or shut, keeping its words as it goes, so what's under it slides rather than jumps.
+ */
 @Composable
 internal fun FormError(error: String?) {
-    error?.let {
+    val last = remember { LastWords() }
+    if (error != null) last.text = error
+    AnimatedVisibility(error != null, enter = expandVertically(tween(220)) + fadeIn(tween(180, delayMillis = 40)), exit = shrinkVertically(tween(200)) + fadeOut(tween(120))) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ur.negativeSoft).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = ur.negative)
-            Text(it, color = ur.negative, style = MaterialTheme.typography.bodySmall)
+            Text(error ?: last.text, color = ur.negative, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
+
+/** The words a message last had, for it to keep while it folds away. */
+private class LastWords { var text = "" }
 
 @Composable
 internal fun EmptyState(title: String, detail: String, action: String? = null, onAction: (() -> Unit)? = null) {

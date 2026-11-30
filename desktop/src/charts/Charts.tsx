@@ -1,8 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { compactMoney, compactMoneyBy, heatLevels, linear, monthTick, niceTicks, spanTicks, squarify } from "./scale";
 import { activeFormat, monthName } from "../format";
 import { list, ltr, monthNames, rtlRun, t, weekdayNames } from "../i18n";
 import { textWidth } from "../ui/columns";
+import { useChanged } from "../ui/page";
 
 // Hand-written SVG charts. Marks follow the data-viz method: bars at most 24px wide
 // with a 4px rounded data end, 2px surface gaps between stacked segments and slices, 2px lines,
@@ -573,8 +574,85 @@ export function LineChart({
   );
 }
 
-/** A slice of a ring; `shade` is how strongly its colour is drawn (a category is a tint of its group's colour). */
-export type Slice = { key: string; label: string; value: number; color: string; shade?: number };
+/** A slice of a ring; `tint` mixes its colour toward white or black (a category is a tint of its group's colour). */
+export type Slice = { key: string; label: string; value: number; color: string; tint?: number };
+
+/** A colour mixed toward white (`tint` above 0) or black (below), solid either way. */
+export const tinted = (color: string, tint = 0) =>
+  tint ? `color-mix(in srgb, ${color} ${Math.round((1 - Math.abs(tint)) * 100)}%, ${tint > 0 ? "white" : "black"})` : color;
+
+/** A slice where it's drawn: from `a0` to `a1` radians clockwise from the top. */
+type Arc = { s: Slice; a0: number; a1: number };
+
+/** The slices round the ring, each after the one before, in proportion to their values. */
+function arcsOf(shown: Slice[]): Arc[] {
+  const total = shown.reduce((n, s) => n + s.value, 0);
+  let at = 0;
+  return shown.map((s) => {
+    const a0 = at;
+    at += (s.value / total) * Math.PI * 2;
+    return { s, a0, a1: at };
+  });
+}
+
+/**
+ * The ring `t` of the way (0 to 1) from `from` to `to`: a slice in both moves and resizes, a new
+ * one opens from nothing in its place, and one that has gone closes where it was. The slices keep
+ * one order, so none crosses another.
+ */
+export function arcsBetween(from: Arc[], to: Arc[], t: number): Arc[] {
+  if (t >= 1 || from === to) return to;
+  const keys = to.map((a) => a.s.key);
+  from.forEach((a, i) => {
+    if (keys.includes(a.s.key)) return;
+    const before = from.slice(0, i).reverse().find((b) => keys.includes(b.s.key))?.s.key;
+    keys.splice(before === undefined ? 0 : keys.indexOf(before) + 1, 0, a.s.key);
+  });
+  const was = new Map(from.map((a) => [a.s.key, a]));
+  const now = new Map(to.map((a) => [a.s.key, a]));
+  let atWas = 0,
+    atNow = 0;
+  return keys.map((key) => {
+    const a = was.get(key),
+      b = now.get(key);
+    const [s0, e0] = a ? [a.a0, a.a1] : [atWas, atWas];
+    const [s1, e1] = b ? [b.a0, b.a1] : [atNow, atNow];
+    atWas = e0;
+    atNow = e1;
+    return { s: (b ?? a)!.s, a0: s0 + (s1 - s0) * t, a1: e0 + (e1 - e0) * t };
+  });
+}
+
+/** Whether the window has asked for less motion, or can't animate at all. */
+const still = () =>
+  typeof requestAnimationFrame !== "function" || typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * The ring's arcs for these slices. New figures move the slices there from where they are drawn,
+ * over a moment; the first figures, and any under a window that asks for less motion, are drawn
+ * as they are.
+ */
+function useMovingArcs(shown: Slice[]): Arc[] {
+  const target = arcsOf(shown);
+  // The slices by what they are, so a new array of the same figures moves nothing.
+  const sign = target.map((a) => `${a.s.key}:${a.s.value}:${a.s.color}:${a.s.tint ?? 0}`).join("|");
+  const move = useRef<{ sign: string; from: Arc[]; start: number } | null>(null);
+  const drawn = useRef<Arc[]>(target);
+  const [, frame] = useState(0);
+  if (move.current?.sign !== sign) {
+    const first = !move.current;
+    move.current = { sign, from: drawn.current, start: first || still() ? -Infinity : performance.now() };
+  }
+  const p = Math.min(1, (performance.now() - move.current.start) / 450);
+  // Fast out, slow in.
+  drawn.current = p >= 1 ? target : arcsBetween(move.current.from, target, 1 - Math.pow(1 - p, 3));
+  useEffect(() => {
+    if (p >= 1) return;
+    const next = requestAnimationFrame(() => frame((n) => n + 1));
+    return () => cancelAnimationFrame(next);
+  });
+  return drawn.current;
+}
 /** The donut's total, in px, when it fits. */
 const CENTER = 17;
 /**
@@ -596,23 +674,25 @@ export function Donut({
   onSelect?: (key: string) => void;
   size?: number;
 }) {
-  const [hover, setHover] = useState<number | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  // The total fades in when it changes; the first one simply shows.
+  const totalChanged = useChanged(center.value);
   const shown = slices.filter((s) => s.value > 0);
   const total = shown.reduce((n, s) => n + s.value, 0);
   const c = size / 2,
     outer = c - 2,
     inner = outer * 0.62;
   const point = (r: number, a: number) => `${c + r * Math.sin(a)},${c - r * Math.cos(a)}`;
-  let angle = 0;
-  const arcs = shown.map((s) => {
-    const a0 = angle,
-      a1 = angle + (s.value / total) * Math.PI * 2;
-    angle = a1;
+  // New figures move the slices there from where they are, rather than redrawing the ring.
+  const drawn = useMovingArcs(shown);
+  // A slice that has gone is drawn while it closes, but isn't read out or picked.
+  const current = new Set(shown.map((s) => s.key));
+  const arcs = drawn.filter((a) => current.has(a.s.key) || a.a1 - a.a0 > 1e-4).map(({ s, a0, a1 }) => {
     const end = Math.min(a1, a0 + Math.PI * 2 - 1e-4);
     const large = end - a0 > Math.PI ? 1 : 0;
     const path = `M${point(outer, a0)}A${outer},${outer} 0 ${large} 1 ${point(outer, end)}L${point(inner, end)}A${inner},${inner} 0 ${large} 0 ${point(inner, a0)}Z`;
     const mid = (a0 + a1) / 2;
-    return { s, path, tip: { x: c + ((outer + inner) / 2) * Math.sin(mid), y: c - ((outer + inner) / 2) * Math.cos(mid) } };
+    return { s, path, gone: !current.has(s.key), tip: { x: c + ((outer + inner) / 2) * Math.sin(mid), y: c - ((outer + inner) / 2) * Math.cos(mid) } };
   });
   const share = (v: number) => `${((v / total) * 100).toFixed(1)}%`;
   // The total stays inside the hole: it breaks at its space ("1,861,797.94" over "SAR") and
@@ -620,24 +700,26 @@ export function Donut({
   const room = Math.floor(inner * 2 - 24);
   const widest = Math.max(...center.value.split(" ").map((part) => textWidth(part, CENTER, 700, true)));
   const valueSize = Math.max(11, Math.min(CENTER, Math.floor((CENTER * room) / Math.max(1, widest))));
+  const hovered = arcs.find((a) => a.s.key === hover);
   return (
     <div className="donut" style={{ width: size, height: size }}>
       <svg width={size} height={size} role="group" aria-label={label}>
-        {arcs.map((a, i) => (
+        {arcs.map((a) => (
           <path
             key={a.s.key}
             d={a.path}
-            fill={a.s.color}
-            fillOpacity={a.s.shade}
-            className={`donut-slice${arcs.length === 1 ? " whole" : ""}${hover !== null && hover !== i ? " dim" : ""}${onSelect ? " selectable" : ""}`}
-            tabIndex={0}
-            role={onSelect ? "button" : "img"}
-            aria-label={t("{label}: {amount}, {share}", { label: a.s.label, amount: format(a.s.value), share: share(a.s.value) })}
-            onPointerEnter={() => setHover(i)}
+            // The slice under the pointer comes nearer its group's own colour, as a picked one does on the phones.
+            fill={tinted(a.s.color, hover === a.s.key ? (a.s.tint ?? 0) / 2 : a.s.tint)}
+            className={`donut-slice${arcs.length === 1 ? " whole" : ""}${hover !== null && hover !== a.s.key ? " dim" : ""}${onSelect && !a.gone ? " selectable" : ""}`}
+            tabIndex={a.gone ? -1 : 0}
+            role={a.gone ? undefined : onSelect ? "button" : "img"}
+            aria-hidden={a.gone || undefined}
+            aria-label={a.gone ? undefined : t("{label}: {amount}, {share}", { label: a.s.label, amount: format(a.s.value), share: share(a.s.value) })}
+            onPointerEnter={() => setHover(a.s.key)}
             onPointerLeave={() => setHover(null)}
-            onFocus={() => setHover(i)}
+            onFocus={() => setHover(a.s.key)}
             onBlur={() => setHover(null)}
-            onClick={() => onSelect?.(a.s.key)}
+            onClick={() => !a.gone && onSelect?.(a.s.key)}
             onKeyDown={(e) => {
               if (onSelect && (e.key === "Enter" || e.key === " ")) {
                 e.preventDefault();
@@ -649,16 +731,18 @@ export function Donut({
         {!arcs.length && <circle cx={c} cy={c} r={(outer + inner) / 2} fill="none" className="donut-empty" strokeWidth={outer - inner} />}
       </svg>
       <div className="donut-center" aria-hidden>
-        <strong style={{ fontSize: valueSize, maxWidth: room }}>{center.value}</strong>
+        <strong key={center.value} className={totalChanged ? "fresh" : undefined} style={{ fontSize: valueSize, maxWidth: room }}>
+          {center.value}
+        </strong>
         <span style={{ maxWidth: room }}>{center.label}</span>
       </div>
-      {hover !== null && arcs[hover] && (
+      {hovered && (
         <Tooltip
-          x={arcs[hover].tip.x}
-          y={arcs[hover].tip.y - 20}
+          x={hovered.tip.x}
+          y={hovered.tip.y - 20}
           width={size + 200}
-          title={arcs[hover].s.label}
-          rows={[{ label: share(arcs[hover].s.value), value: format(arcs[hover].s.value), color: arcs[hover].s.color }]}
+          title={hovered.s.label}
+          rows={[{ label: share(hovered.s.value), value: format(hovered.s.value), color: hovered.s.color }]}
         />
       )}
     </div>
@@ -894,8 +978,8 @@ export function BarList({
   format,
   label,
 }: {
-  /** `shade` is how strongly a row's colour is drawn, as a slice's. */
-  rows: { key: string; label: string; value: number; detail?: string; sub?: string; color?: string; shade?: number; onSelect?: () => void; hint?: string }[];
+  /** `tint` mixes a row's colour toward white or black, as a slice's. */
+  rows: { key: string; label: string; value: number; detail?: string; sub?: string; color?: string; tint?: number; onSelect?: () => void; hint?: string }[];
   color: string;
   format: Format;
   label: string;
@@ -907,14 +991,14 @@ export function BarList({
         const content = (
           <>
             <span className="bar-list-label">
-              {r.color && <i className="key-box" style={{ background: r.color, opacity: r.shade }} />}
+              {r.color && <i className="key-box" style={{ background: tinted(r.color, r.tint) }} />}
               <span>
                 {r.label}
                 {r.sub && <small className="muted">{r.sub}</small>}
               </span>
             </span>
             <span className="bar-list-track" aria-hidden>
-              <i style={{ width: `${(Math.max(0, r.value) / max) * 100}%`, background: r.color ?? color, opacity: r.shade }} />
+              <i style={{ width: `${(Math.max(0, r.value) / max) * 100}%`, background: tinted(r.color ?? color, r.tint) }} />
             </span>
             <strong className="num">{format(r.value)}</strong>
             <span className="num muted">{r.detail}</span>

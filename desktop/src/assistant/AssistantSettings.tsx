@@ -3,7 +3,7 @@ import { Copy, LoaderCircle, X } from "lucide-react";
 import { errorText } from "../format";
 import { apply as applyPatch } from "../patch";
 import type { Budget } from "../types";
-import { useToast } from "../ui";
+import { BusySpinner, SlowSpinner, keepPage, keptPage, usePageData, useToast } from "../ui";
 import { assistant, type Model, type Provider, type Status } from "./api";
 import "./assistant.css";
 import { msg, t } from "../i18n";
@@ -82,7 +82,7 @@ function Notes({ budget, transform }: { budget: Budget; transform: (work: (budge
       >
         <input aria-label={t("Add a note")} placeholder={t("Add a note")} maxLength={NOTE} value={note} onChange={(e) => setNote(e.target.value)} />
         <button className="primary" disabled={!note.trim() || busy}>
-          {busy ? <LoaderCircle size={14} className="spin" /> : null} {t("Add a note")}
+          <BusySpinner busy={!!busy} /> {t("Add a note")}
         </button>
       </form>
     </section>
@@ -102,8 +102,24 @@ export function AssistantSettings({
   transform?: (work: (budget: Budget) => Promise<Budget>) => Promise<void>;
 } = {}) {
   const toast = useToast();
-  const [status, setStatus] = useState<Status | null>(null);
-  const [models, setModels] = useState<Model[]>([]);
+  // The assistant's settings as the panel last read them (ui/page.tsx): the page opens on them,
+  // reading them again in place.
+  const [status, setStatusNow] = useState<Status | null>(() => keptPage<Status>("assistantStatus", "") ?? null);
+  const setStatus = (next: Status | null) => {
+    if (next) keepPage("assistantStatus", "", next);
+    setStatusNow(next);
+  };
+  // The service's models, kept for each service as it's reached: its server's address, the
+  // ChatGPT account, or whether a key is in, so another of these never shows this one's list.
+  // Read again each time the page opens, as the service's list can change.
+  const reachedAs = status && [
+    status.provider,
+    status.localAddress ?? "",
+    status.account?.sub ?? "",
+    status.provider === "openai" ? status.hasOpenaiKey : status.provider === "anthropic" ? status.hasAnthropicKey : false,
+  ];
+  const listed = usePageData<Model[]>("assistantModels", reachedAs, status?.ready ? () => assistant.models() : null, [], { service: true });
+  const models = (status?.ready && listed.data) || [];
   const [key, setKey] = useState("");
   const [address, setAddress] = useState("");
   const [busy, setBusy] = useState("");
@@ -124,16 +140,11 @@ export function AssistantSettings({
   useEffect(() => {
     void assistant.status().then(setStatus).catch(fail);
   }, []);
-  useEffect(() => {
-    setModels([]);
-    if (status?.ready) void assistant.models().then(setModels).catch(() => setModels([]));
-  }, [status?.provider, status?.ready]);
-
   if (!status)
     return (
       <section className="panel">
         <h2>{t("Assistant")}</h2>
-        <LoaderCircle size={16} className="spin" />
+        <SlowSpinner label={t("Assistant")} />
       </section>
     );
   const local = status.provider === "local";
@@ -210,7 +221,7 @@ export function AssistantSettings({
                     dir="ltr"
                   />
                   <button className="primary" disabled={!address.trim() || !!busy}>
-                    {busy === "key" ? <LoaderCircle size={14} className="spin" /> : null} {t("Connect")}
+                    <BusySpinner busy={busy === "key"} /> {t("Connect")}
                   </button>
                 </form>
               )}
@@ -280,7 +291,7 @@ export function AssistantSettings({
                     autoComplete="off"
                   />
                   <button className="primary" disabled={!key.trim() || !!busy}>
-                    {busy === "key" ? <LoaderCircle size={14} className="spin" /> : null} {t("Save key")}
+                    <BusySpinner busy={busy === "key"} /> {t("Save key")}
                   </button>
                   <button
                     type="button"

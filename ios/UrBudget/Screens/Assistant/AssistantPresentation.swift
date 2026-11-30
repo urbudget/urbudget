@@ -494,14 +494,16 @@ enum AssistantComposerBanner: Equatable {
     /// Long enough that each reply is slower and costs more: continue in a new conversation.
     case long
 
-    static func of(started: Bool, status: JSON?, statusFailed: Bool, signingIn: Bool, long: Bool, running: Bool) -> AssistantComposerBanner? {
+    /// A long conversation says so while a reply is written too (its button waits meanwhile):
+    /// a banner that went with each reply and came back after it moved the composer twice a turn.
+    static func of(started: Bool, status: JSON?, statusFailed: Bool, signingIn: Bool, long: Bool) -> AssistantComposerBanner? {
         guard started else { return nil }
         guard let status else { return statusFailed ? .notLoaded : nil }
         if !status.flag("ready") {
             guard status.text("provider", "chatgpt") == "chatgpt" else { return .setUp }
             return signingIn ? .signingIn : .signIn
         }
-        return long && !running ? .long : nil
+        return long ? .long : nil
     }
 }
 

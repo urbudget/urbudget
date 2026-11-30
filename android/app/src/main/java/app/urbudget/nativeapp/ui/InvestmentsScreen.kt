@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.BankReviewRow
 import app.urbudget.nativeapp.BankReviewSummary
 import app.urbudget.nativeapp.BudgetViewModel
@@ -119,17 +121,29 @@ internal fun IbkrScreen(budget: JSONObject, vm: BudgetViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
-    var status by remember { mutableStateOf<JSONObject?>(null) }
-    var review by remember { mutableStateOf<JSONObject?>(null) }
+    // The connection and the statement's accounts are read as one page, kept, so coming back opens on
+    // them whole while they're asked for again, rather than on an empty page that fills in steps.
+    // What each action answers takes their place.
+    // Asked for again each time the page opens, over what it showed last time (which takes no taps meanwhile).
+    // Read again when the budget changes too: the statement's accounts are checked against it (and a read
+    // the budget moved under says so, and is read again on Try again).
+    val page = rememberPage(vm, "ibkr", Unit, remember { Fresh.of(Any()) }, budget) { readIbkr(vm) }
+    val read = page.value
+    val status = read?.status
+    val review = read?.review
     // The budget the review's rows were checked against.
-    var reviewBudget by remember { mutableStateOf<JSONObject?>(null) }
+    val reviewBudget = read?.reviewBudget
+    // What was last put, for the next change to build on before the page has drawn it.
+    val last = remember { arrayOfNulls<IbkrRead>(1) }
+    last[0] = read
+    fun keep(change: (IbkrRead) -> IbkrRead) { val next = change(last[0] ?: IbkrRead(null, null, null)); last[0] = next; page.put(next) }
     var query by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     // Where each new Interactive Brokers account goes: a new account, a tracking account's id, or "" for nowhere.
     var into by remember { mutableStateOf(mapOf<String, String>()) }
     var rates by remember { mutableStateOf(mapOf<String, String>()) }
     var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf("status") }
+    var busy by remember { mutableStateOf("") }
     // What's being asked about before it goes: one login, by its query id, or ("") the whole connection.
     var removing by remember { mutableStateOf<String?>(null) }
     // The request for Client Portal's query builder was copied; the folds of the setup that are open.
@@ -147,14 +161,15 @@ internal fun IbkrScreen(budget: JSONObject, vm: BudgetViewModel) {
     val fail: (String) -> Unit = { error = it; busy = "" }
     fun readReview() {
         requests.track(vm.service("ibkr_review_compact", onError = fail) { value ->
-            (value as? JSONObject)?.let { review = it; reviewBudget = vm.state.value.budget }
+            (value as? JSONObject)?.let { next -> keep { it.copy(review = next, reviewBudget = vm.state.value.budget) } }
             busy = ""
         })
     }
     fun show(value: Any?) {
         val next = value as? JSONObject
-        if (next != null) status = next
-        if (next == null || next.rows("accounts").isEmpty()) { review = null; busy = "" } else readReview()
+        val statement = next != null && next.rows("accounts").isNotEmpty()
+        keep { it.copy(status = next ?: it.status, review = if (statement) it.review else null) }
+        if (statement) readReview() else busy = ""
     }
     fun call(what: String, method: String, params: JSONObject = JSONObject(), then: (Any?) -> Unit = { show(it) }) {
         busy = what; error = null
@@ -182,8 +197,8 @@ internal fun IbkrScreen(budget: JSONObject, vm: BudgetViewModel) {
         val count = adding.size
         busy = if (fetch) "fetch" else "sync"; error = null
         bringStatement(vm, requests, fetch, links, fail) { fetched, next ->
-            fetched?.let { status = it }
-            review = next; reviewBudget = vm.state.value.budget; busy = ""; into = emptyMap()
+            keep { it.copy(status = fetched ?: it.status, review = next, reviewBudget = vm.state.value.budget) }
+            busy = ""; into = emptyMap()
             val failed = next.rows("accounts").firstOrNull { it.text("accountId").isNotEmpty() && it.text("error").isNotEmpty() }
             if (failed != null) error = failed.text("error")
             // A login that was refused is named in its own notice: nothing claims all is well.
@@ -272,72 +287,76 @@ internal fun IbkrScreen(budget: JSONObject, vm: BudgetViewModel) {
     // Accounts a broker already fills, as the budget keeps them: all there is to show without a statement.
     fun LazyListScope.filledRows() {
         if (filled.isEmpty()) return
-        item(key = "ibkr:filled-title") { SectionTitle(stringResource(R.string.ibkr_in_budget), stringResource(R.string.ibkr_in_budget_detail)) }
-        item(key = "ibkr:filled") {
+        item(key = "ibkr:filled-title") { Box(pageItem()) { SectionTitle(stringResource(R.string.ibkr_in_budget), stringResource(R.string.ibkr_in_budget_detail)) } }
+        item(key = "ibkr:filled") { Box(pageItem().heldBack(page)) {
             ListCard {
                 filled.forEachIndexed { index, (account, held) ->
                     ListRow(account.text("name"), subtitle = Money.joined(listOf(held.text("sourceAccount"), stringResource(R.string.ibkr_prices_from_date, Money.date(held.text("asOf"))))),
                         value = money(held.optLong("total"), budget.text("currency")), icon = Icons.Outlined.PieChart, divider = index < filled.lastIndex)
                 }
             }
-        }
+        } }
     }
-    LaunchedEffect(Unit) { call("status", "ibkr_status") }
     // The budget changed under the review (an edit elsewhere, a sync from another device): read it again.
-    LaunchedEffect(budget) { if (review != null && reviewBudget !== budget && busy.isEmpty()) readReview() }
-    PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (busy.isNotEmpty()) item(key = "ibkr:busy") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
-        if (busy == "connect" || busy == "fetch") item(key = "ibkr:preparing") {
+    // Only work that takes a moment shows the line; the sections under it fade and slide as they come and go.
+    val slow = heldFor(busy.isNotEmpty()) || page.slow && read != null
+    // What acts on what was read (the statement's accounts, the logins, the accounts it fills, removing
+    // them) is held back while it's read again; the setup's fields and Use a file never are.
+    PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Under the page's bar: where slow work says so, the same height whether it shows or not.
+        item(key = "ibkr:progress") { PageProgress(slow) }
+        if (busy == "connect" || busy == "fetch") item(key = "ibkr:preparing") { Box(pageItem()) {
             Text(stringResource(R.string.ibkr_preparing), Modifier.padding(horizontal = 4.dp), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
-        }
-        error?.let { item(key = "ibkr:error") { FormError(it) } }
-        // Until the first answer says whether there is a connection, nothing is shown.
-        if (status == null) Unit
+        } }
+        page.error?.let { item(key = "ibkr:read-error") { PageError(it, page.retry, pageItem()) } }
+        error?.let { item(key = "ibkr:error") { Box(pageItem()) { FormError(it) } } }
+        // Until the first answer says whether there is a connection, nothing is shown (a spinner, once it's slow).
+        if (status == null) { if (page.error == null) item(key = "ibkr:loading") { DelayedSpinner(Modifier.fillMaxWidth().height(200.dp)) } }
         else if (!connected && !hasStatement) {
             // Nothing here yet: the three steps, or a statement file.
-            item(key = "ibkr:lead") { Text(stringResource(R.string.ibkr_lead), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
-            item(key = "ibkr:setup") { setupCard() }
-            item(key = "ibkr:how") { howCard() }
-            item(key = "ibkr:file") { SecondaryButton(stringResource(R.string.ibkr_use_file), { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = busy.isEmpty(), icon = Icons.Outlined.FileOpen) }
+            item(key = "ibkr:lead") { Box(pageItem()) { Text(stringResource(R.string.ibkr_lead), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium) } }
+            item(key = "ibkr:setup") { Box(pageItem()) { setupCard() } }
+            item(key = "ibkr:how") { Box(pageItem()) { howCard() } }
+            item(key = "ibkr:file") { Box(pageItem()) { SecondaryButton(stringResource(R.string.ibkr_use_file), { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = busy.isEmpty(), icon = Icons.Outlined.FileOpen) } }
             filledRows()
         } else {
-            item(key = "ibkr:state") {
+            item(key = "ibkr:state") { Box(pageItem()) {
                 Text(stringResource(if (connected) R.string.ibkr_connected_lead else R.string.ibkr_file_lead), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-            }
-            items(refused, key = { "ibkr:refused:${it.text("query")}" }) { login ->
+            } }
+            items(refused, key = { "ibkr:refused:${it.text("query")}" }) { login -> Box(pageItem()) {
                 Notice(stringResource(R.string.ibkr_login_refused, Money.ltr(login.text("query")), login.text("error")))
-            }
+            } }
             if (hasStatement) {
-                item(key = "ibkr:accounts-title") { SectionTitle(stringResource(R.string.ibkr_at_broker)) }
-                items(accounts, key = { "ibkr:account:${it.text("id")}" }) { account ->
+                item(key = "ibkr:accounts-title") { Box(pageItem()) { SectionTitle(stringResource(R.string.ibkr_at_broker)) } }
+                items(accounts, key = { "ibkr:account:${it.text("id")}" }) { account -> Box(pageItem().heldBack(page)) {
                     val id = account.text("id")
                     IbkrAccountCard(account, names[account.text("accountId")], targets, into[id] ?: Investments.NEW, rates[id].orEmpty(), busy.isEmpty(),
                         choose = { into = into + (id to it) }, setRate = { rates = rates + (id to it) },
                         review = { reviewing = account.text("accountId") }, unlink = { unlink(account.text("accountId")) })
-                }
-                if (accounts.any { it.optJSONArray("needsRate") != null }) item(key = "ibkr:rate-note") {
+                } }
+                if (accounts.any { it.optJSONArray("needsRate") != null }) item(key = "ibkr:rate-note") { Box(pageItem()) {
                     Text(stringResource(R.string.ibkr_rate_note), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-                }
+                } }
                 accounts.firstOrNull { (it.optJSONArray("missing")?.length() ?: 0) > 0 }?.let { account ->
                     val sections = account.optJSONArray("missing")?.let { list -> (0 until list.length()).joinToString(", ") { list.optString(it) } }.orEmpty()
-                    item(key = "ibkr:missing") { Notice(stringResource(R.string.ibkr_missing, Money.ltr(sections)), tone = "info") }
+                    item(key = "ibkr:missing") { Box(pageItem()) { Notice(stringResource(R.string.ibkr_missing, Money.ltr(sections)), tone = "info") } }
                 }
             } else {
                 // Connected, with no statement fetched since the app opened: what the budget holds, and Sync.
                 filledRows()
             }
             // Without a token there is nothing to fetch: the next statement comes from a file.
-            if (adding.isNotEmpty() || connected) item(key = "ibkr:primary") {
+            if (adding.isNotEmpty() || connected) item(key = "ibkr:primary") { Box(pageItem()) {
                 if (adding.isNotEmpty()) PrimaryButton(stringResource(if (busy == "sync") R.string.ibkr_adding else R.string.ibkr_add), { bring(false) }, Modifier.fillMaxWidth(),
                     enabled = ready && busy.isEmpty() && review != null)
                 else PrimaryButton(stringResource(R.string.ibkr_sync_now), { bring(true) }, Modifier.fillMaxWidth(), enabled = busy.isEmpty(), icon = Icons.Outlined.Refresh)
-            }
-            item(key = "ibkr:file") { SecondaryButton(stringResource(R.string.ibkr_use_file), { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = busy.isEmpty(), icon = Icons.Outlined.FileOpen) }
+            } }
+            item(key = "ibkr:file") { Box(pageItem()) { SecondaryButton(stringResource(R.string.ibkr_use_file), { picker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = busy.isEmpty(), icon = Icons.Outlined.FileOpen) } }
             if (connected) {
                 // The logins, once there is more than one: each is removed on its own.
                 if (logins.size > 1) {
-                    item(key = "ibkr:logins-title") { SectionTitle(stringResource(R.string.ibkr_logins)) }
-                    item(key = "ibkr:logins") {
+                    item(key = "ibkr:logins-title") { Box(pageItem()) { SectionTitle(stringResource(R.string.ibkr_logins)) } }
+                    item(key = "ibkr:logins") { Box(pageItem().heldBack(page)) {
                         ListCard {
                             logins.forEachIndexed { index, login ->
                                 val (title, detail) = Investments.loginName(login, accounts)
@@ -347,39 +366,39 @@ internal fun IbkrScreen(budget: JSONObject, vm: BudgetViewModel) {
                                 })
                             }
                         }
-                    }
+                    } }
                 }
-                item(key = "ibkr:daily") { ListCard { SwitchRow(stringResource(R.string.ibkr_daily), preferences.ibkrDaily, preferences::setIbkrDaily) } }
+                item(key = "ibkr:daily") { Box(pageItem()) { ListCard { SwitchRow(stringResource(R.string.ibkr_daily), preferences.ibkrDaily, preferences::setIbkrDaily) } } }
                 // Someone with a second login at Interactive Brokers pastes its query and token too.
-                item(key = "ibkr:another") {
+                item(key = "ibkr:another") { Box(pageItem()) {
                     TextButton({ another = !another }, enabled = busy.isEmpty()) {
                         Text(stringResource(if (another) R.string.common_cancel else R.string.ibkr_add_login), color = ur.accent, fontWeight = FontWeight.SemiBold)
                     }
-                }
+                } }
                 if (another) {
-                    item(key = "ibkr:another-help") {
+                    item(key = "ibkr:another-help") { Box(pageItem()) {
                         Text(stringResource(R.string.ibkr_add_login_help), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    item(key = "ibkr:setup") { setupCard() }
+                    } }
+                    item(key = "ibkr:setup") { Box(pageItem()) { setupCard() } }
                 }
             } else {
                 // A statement file brought these in: a token keeps them up to date without one.
-                item(key = "ibkr:with-token") {
+                item(key = "ibkr:with-token") { Box(pageItem()) {
                     TextButton({ withToken = !withToken }, enabled = busy.isEmpty()) {
                         Text(stringResource(if (withToken) R.string.common_cancel else R.string.ibkr_with_token), color = ur.accent, fontWeight = FontWeight.SemiBold)
                     }
-                }
-                if (withToken) item(key = "ibkr:setup") { setupCard() }
+                } }
+                if (withToken) item(key = "ibkr:setup") { Box(pageItem()) { setupCard() } }
             }
-            item(key = "ibkr:how") { howCard() }
+            item(key = "ibkr:how") { Box(pageItem()) { howCard() } }
             // With several logins each is removed on its own line above; without a token there is only the statement to forget.
-            if (!connected || logins.size < 2) item(key = "ibkr:remove") {
+            if (!connected || logins.size < 2) item(key = "ibkr:remove") { Box(pageItem().heldBack(page)) {
                 TextButton({ if (connected) removing = "" else call("remove", "ibkr_disconnect") }, enabled = busy.isEmpty()) {
                     Text(stringResource(if (connected) R.string.ibkr_remove else R.string.ibkr_start_over), color = if (connected) ur.negative else ur.accent, fontWeight = FontWeight.SemiBold)
                 }
-            }
+            } }
         }
-    }
+    } }
     removing?.let { which ->
         val one = which.isNotEmpty()
         val action = stringResource(if (one) R.string.ibkr_remove_login else R.string.ibkr_remove)
@@ -524,23 +543,24 @@ internal fun IbkrDepositsReview(review: JSONObject, accountName: String, reviewe
     val scope = rememberCoroutineScope()
     val requests = rememberPreviewJobs(review)
     // The options name themselves in the interface language; the choices made so far stay.
-    val preparationKey = remember(review, reviewedBudget, budget, languageKey()) { Any() }
-    val prepared by produceState<ScopedResult<Pair<List<BankReviewRow>, BankReviewSummary>>?>(null, preparationKey) {
-        value = withContext(Dispatchers.Default) {
-            // The broker says money moved, not where from: any other account can be named as its other side.
-            val checked = reviewedBudget ?: budget
-            val rows = prepareBankReview(review.rows("rows"), checked, false, review.optJSONArray("candidateSets"),
-                Investments.others(checked, review.text("accountId")), Words[R.string.ibkr_option_no_other])
-            ScopedResult(preparationKey, rows to summarizeBankReview(rows))
-        }
+    // Rows are only ever for this review and these snapshots: decisions are made by a row's place.
+    val prepared = rememberPage(vm, "ibkr:deposits", review to languageKey(), reviewedBudget, budget) {
+        // The broker says money moved, not where from: any other account can be named as its other side.
+        val checked = reviewedBudget ?: budget
+        val rows = prepareBankReview(review.rows("rows"), checked, false, review.optJSONArray("candidateSets"),
+            Investments.others(checked, review.text("accountId")), Words[R.string.ibkr_option_no_other])
+        rows to summarizeBankReview(rows)
     }
-    val ready = prepared?.forScope(preparationKey)
+    val ready = prepared.value?.takeIf { prepared.current }
+    val preparing = prepared.error
     val rows = ready?.first
     val decisions = remember(review) { mutableStateMapOf<Int, String>() }
     val counts by rememberBankReviewCounts(rows, decisions)
     val (importing, undecided) = counts
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
+    // Matches are usually found in a moment: only a slow check, or a slow import, shows the bar.
+    val slow = heldFor(loading || rows == null)
     LazyFormDialog(stringResource(R.string.ibkr_deposits_title), close,
         confirm = if (loading) stringResource(R.string.bank_importing) else if (importing > 0) stringResource(R.string.bank_import_count, "$importing") else stringResource(R.string.common_done),
         enabled = rows != null && !loading && undecided == 0, onConfirm = {
@@ -566,7 +586,8 @@ internal fun IbkrDepositsReview(review: JSONObject, accountName: String, reviewe
                 Text(stringResource(R.string.ibkr_deposits_lead), style = MaterialTheme.typography.bodySmall, color = ur.muted)
             }
         }
-        if (loading || rows == null) item(key = "deposits:loading") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
+        item(key = "deposits:progress") { PageProgress(slow) }
+        preparing?.let { item(key = "deposits:preparing") { PageError(it, prepared.retry) } }
         error?.let { item(key = "deposits:error") { FormError(it) } }
         ready?.second?.let { bankReviewNotes(it, undecided) }
         rows?.let { suggestedTransfers(it, decisions, !loading) }
@@ -582,7 +603,7 @@ internal fun IbkrDepositsReview(review: JSONObject, accountName: String, reviewe
  * and unfolds. Without holdings there is nothing to show.
  */
 @Composable
-internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetViewModel, modifier: Modifier = Modifier) {
+internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetViewModel, visit: Any, modifier: Modifier = Modifier) {
     val accountId = account.text("id")
     val held = remember(budget, accountId) { Investments.of(budget, accountId) } ?: return
     val actions = LocalInvestmentActions.current
@@ -591,30 +612,39 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
     val gain = rememberPrepared(budget, accountId) { Investments.gain(budget, accountId) }
     val since = remember(held) { Investments.since(held) }
     val positions = remember(held) { held.rows("positions") }
-    var status by remember(accountId) { mutableStateOf<JSONObject?>(null) }
-    var review by remember(accountId) { mutableStateOf<JSONObject?>(null) }
-    var reviewBudget by remember(accountId) { mutableStateOf<JSONObject?>(null) }
     var busy by remember(accountId) { mutableStateOf(false) }
     var message by remember(accountId) { mutableStateOf<String?>(null) }
     var reviewing by remember(accountId) { mutableStateOf(false) }
     val requests = rememberPreviewJobs(accountId)
-    fun keep(next: JSONObject) { review = next.rows("accounts").firstOrNull { it.text("accountId") == accountId }; reviewBudget = vm.state.value.budget }
-    // The budget keeps what the broker listed, so the deposits still to review show with or without a
-    // statement this session; a failure to read them isn't worth a word here.
-    fun check() { requests.track(vm.service("ibkr_review_compact", onError = {}) { (it as? JSONObject)?.let(::keep) }) }
     // Only Interactive Brokers has a connection to ask about and deposits to review: an account kept
     // from a file, a bank connection or a typed value shows its figures and nothing to sync here.
     val byBroker = held.text("source") == "ibkr"
-    LaunchedEffect(accountId, byBroker) {
-        if (!byBroker) return@LaunchedEffect
-        requests.track(vm.service("ibkr_status", onError = {}) { value -> status = value as? JSONObject })
-        check()
+    // The broker's answer (whether it's connected, deposits to review) is kept, so the card comes back
+    // whole rather than growing its buttons a moment after it shows; it's asked for again each visit to
+    // the register ([visit], held by the register: the card itself comes and goes as it's scrolled).
+    // The budget keeps what the broker listed, so the deposits still to review show with or without a
+    // statement this session; a failure to read them isn't worth a word here.
+    val page = rememberPage(vm, "holdings:broker", accountId, byBroker, visit) {
+        if (!byBroker) IbkrRead(null, null, null)
+        else IbkrRead(runCatching { vm.serve("ibkr_status") as? JSONObject }.getOrNull(), null, null).let { read ->
+            val checked = vm.state.value.budget
+            val review = runCatching { vm.serve("ibkr_review_compact") as? JSONObject }.getOrNull()
+            read.copy(review = review?.rows("accounts")?.firstOrNull { it.text("accountId") == accountId }, reviewBudget = checked)
+        }
     }
-    LaunchedEffect(budget) { if (review != null && reviewBudget !== budget && !busy) check() }
+    val status = page.value?.status
+    val review = page.value?.review
+    val reviewBudget = page.value?.reviewBudget
+    val last = remember { arrayOfNulls<IbkrRead>(1) }
+    last[0] = page.value
+    fun keep(change: (IbkrRead) -> IbkrRead) { val next = change(last[0] ?: IbkrRead(null, null, null)); last[0] = next; page.put(next) }
+    fun keep(next: JSONObject) = keep { it.copy(review = next.rows("accounts").firstOrNull { row -> row.text("accountId") == accountId }, reviewBudget = vm.state.value.budget) }
+    fun check() { requests.track(vm.service("ibkr_review_compact", onError = {}) { (it as? JSONObject)?.let(::keep) }) }
+    LaunchedEffect(budget, page.current) { if (page.current && review != null && reviewBudget !== budget && !busy) check() }
     fun sync() {
         busy = true; message = null
         bringStatement(vm, requests, true, JSONArray(), { message = it; busy = false }) { fetched, next ->
-            fetched?.let { status = it }
+            if (fetched != null) keep { it.copy(status = fetched) }
             keep(next); busy = false
             val mine = review
             when {
@@ -625,8 +655,14 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
         }
     }
     val fresh = Investments.fresh(review)
+    // A sync takes a moment: only a slow one says so, on a line along the card's top, and in its button.
+    val syncing = heldFor(busy)
     ListCard(modifier) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Along the card's own top edge, inside it.
+        PageProgress(syncing, Modifier.offset(y = 2.dp))
+        // The broker's answer (whether it's connected, deposits to review) comes a moment after the card:
+        // the card grows to take its buttons in rather than pushing the register down at a jump.
+        Column(Modifier.animateContentSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row {
                 Figure(stringResource(R.string.ibkr_value), money(held.optLong("total"), currency), Modifier.weight(1f))
                 if (gain != null && since != null) Figure(stringResource(R.string.ibkr_gain_since, Money.date(since)), Money.signed(gain, currency), Modifier.weight(1f),
@@ -635,7 +671,8 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
             val stale = Investments.stale(held.text("asOf"))
             Text(listOfNotNull(stringResource(R.string.ibkr_prices_from_date, Money.date(held.text("asOf"))), if (stale) stringResource(R.string.ibkr_stale) else null).joinToString(" "),
                 style = MaterialTheme.typography.bodySmall, color = if (stale) ur.warning else ur.muted)
-            if (fresh > 0) PrimaryButton(countText(R.plurals.ibkr_review_deposits, fresh), { reviewing = true }, Modifier.fillMaxWidth(), enabled = !busy)
+            // These act on the broker's answer: not while it's being asked for again.
+            if (fresh > 0) PrimaryButton(countText(R.plurals.ibkr_review_deposits, fresh), { reviewing = true }, Modifier.fillMaxWidth(), enabled = !busy && !page.held)
             when {
                 // Kept from a file or a typed value: the next one comes the same way.
                 held.text("source") == "file" -> if (actions != null)
@@ -643,12 +680,13 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
                 held.text("source") == "manual" -> if (actions != null)
                     SecondaryButton(stringResource(R.string.holdings_update_value), { actions.setup.type(accountId) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Edit)
                 !byBroker -> Unit
+                // Its button's room, until the broker's first answer says which it is.
+                page.value == null -> if (actions != null) Placeholder(46.dp)
                 status?.optBoolean("connected") == true ->
-                    SecondaryButton(stringResource(if (busy) R.string.ibkr_syncing else R.string.ibkr_sync), ::sync, Modifier.fillMaxWidth(), enabled = !busy, icon = Icons.Outlined.Refresh)
+                    SecondaryButton(stringResource(if (syncing) R.string.ibkr_syncing else R.string.ibkr_sync), ::sync, Modifier.fillMaxWidth(), enabled = !busy && !page.held, icon = Icons.Outlined.Refresh)
                 status != null && actions != null ->
                     SecondaryButton(stringResource(R.string.ibkr_connect_here), actions.connection, Modifier.fillMaxWidth(), icon = Icons.Outlined.Link)
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent)
             message?.let { FormError(it) }
         }
         Hairline()
@@ -662,4 +700,15 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
         reviewing = false; check()
         if (count > 0) toast(Words.count(R.plurals.ibkr_deposits_added, count.toLong()), false)
     }
+}
+
+/** What the Interactive Brokers page last read: the connection, the statement's accounts and the budget they were checked against. */
+private data class IbkrRead(val status: JSONObject?, val review: JSONObject?, val reviewBudget: JSONObject?)
+
+/** The connection, and the statement's accounts when there's a statement, as the page opens on them. */
+private suspend fun readIbkr(vm: BudgetViewModel): IbkrRead {
+    val status = vm.serve("ibkr_status") as? JSONObject
+    if (status == null || status.rows("accounts").isEmpty()) return IbkrRead(status, null, null)
+    val checked = vm.state.value.budget
+    return IbkrRead(status, vm.serve("ibkr_review_compact") as? JSONObject, checked)
 }

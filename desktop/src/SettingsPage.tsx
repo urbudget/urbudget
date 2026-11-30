@@ -9,7 +9,7 @@ import { YnabFileImport } from "./YnabFileImport";
 import { YnabScreenAudit } from "./YnabScreenAudit";
 import { CommitInput } from "./forms";
 import { BudgetFormatFields } from "./BudgetFormatFields";
-import { Tabs, useToast } from "./ui";
+import { Tabs, usePageData, useToast } from "./ui";
 import { errorText, numberFormatFor } from "./format";
 import type { Theme } from "./theme";
 import type { SyncState } from "./useBudget";
@@ -83,14 +83,17 @@ function Choice<K extends keyof Prefs>({
 /** Retention is persisted natively so automatic sync/import backups follow it without a window. */
 function BackupRetention({ fail }: { fail: (e: unknown) => void }) {
   const [keep, setKeep] = usePref("keepBackups");
-  const [busy, setBusy] = useState(desktop);
+  // The window's own copy shows at once while the native one is read (ui/page.tsx keeps it); the
+  // choice waits for it only once that's slow, rather than greying out for a moment.
+  const native = usePageData<number>("backupRetention", "", desktop ? () => api.backupRetention() : null, [], { service: true });
   useEffect(() => {
-    if (!desktop) return;
-    let active = true;
-    void api.backupRetention().then((value) => { if (active) setKeep(value); })
-      .catch(fail).finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
-  }, []);
+    if (native.data !== undefined) setKeep(native.data);
+  }, [native.data]);
+  useEffect(() => {
+    if (native.error) fail(native.error);
+  }, [native.error]);
+  const [saving, setSaving] = useState(false);
+  const busy = native.slow || saving;
   return (
     <div className="setting-row">
       <span>
@@ -99,12 +102,13 @@ function BackupRetention({ fail }: { fail: (e: unknown) => void }) {
       </span>
       <select aria-label={t("Backups to keep")} value={String(keep)} disabled={busy} onChange={async (e) => {
         const value = Number(e.target.value);
-        setBusy(true);
+        setSaving(true);
         try {
           if (desktop) await api.setBackupRetention(value);
           setKeep(value);
+          if (desktop) native.set(value);
         } catch (error) { fail(error); }
-        finally { setBusy(false); }
+        finally { setSaving(false); }
       }}>
         <option value="0">{t("All of them")}</option>
         <option value="5">{tn(5, "The newest {count}", "The newest {count}")}</option>
@@ -327,11 +331,8 @@ export function SettingsPage({
   const toast = useToast();
   const [tab, setTab] = useState<Tab>(initialTab ?? "general");
   const importRef = useRef<HTMLInputElement>(null);
-  const [version, setVersion] = useState("");
+  const version = usePageData<string>("appVersion", "", desktop ? () => getVersion() : null, []).data ?? "";
   const [backingUp, setBackingUp] = useState(false);
-  useEffect(() => {
-    if (desktop) void getVersion().then(setVersion).catch(() => {});
-  }, []);
   const reveal = (path: string) => () =>
     void api.reveal(path).catch((e) => toast({ message: errorText(e), tone: "error" }));
   // A null path is a cancelled save panel.

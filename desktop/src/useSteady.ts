@@ -21,3 +21,21 @@ export function useSteady<T>(value: T, passing: (v: T) => boolean, ms = 400): T 
   }, [isPassing, ms]);
   return isPassing && !lasted ? steady.current : value;
 }
+
+/**
+ * Whether `on` has lasted `ms`: false until then, and again as soon as it's off. For a spinner or
+ * a dimmed look that's worth showing only when something is slow, from the first render on
+ * (`useSteady` shows a passing state it starts in at once).
+ */
+export function useLasted(on: boolean, ms = 400): boolean {
+  const [lasted, setLasted] = useState(false);
+  useEffect(() => {
+    if (!on) {
+      setLasted(false);
+      return;
+    }
+    const timer = setTimeout(() => setLasted(true), ms);
+    return () => clearTimeout(timer);
+  }, [on, ms]);
+  return on && lasted;
+}

@@ -245,7 +245,8 @@ private fun PositionsFileSheet(account: JSONObject, uri: Uri, budget: JSONObject
                     style = MaterialTheme.typography.bodySmall, color = ur.muted)
             }
         }
-        if (saving) item(key = "positions:saving") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
+        // Only a slow save says so, in a line that's always there, so the sheet never moves for it.
+        item(key = "positions:saving") { PageProgress(heldFor(saving)) }
         error?.let { item(key = "positions:error") { FormError(it) } }
         if (found == null) {
             if (error == null) item(key = "positions:reading") {

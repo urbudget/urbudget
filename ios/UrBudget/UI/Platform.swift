@@ -472,3 +472,111 @@ private struct ReadableWidth: ViewModifier {
 extension View {
     func readableWidth(_ maximum: CGFloat = WideLayout.readable) -> some View { modifier(ReadableWidth(maximum: maximum)) }
 }
+
+// MARK: - Taps that land away
+
+/// Something picked on a chart (a slice, a month, a day) lets go when a tap lands outside the
+/// chart: on a margin, a card's blank space, a heading. The window watches every tap without
+/// taking it from anything (`TapAwayWatcher`), and each chart compares it with its own frame.
+@MainActor @Observable
+final class TapAway {
+    struct Tap: Equatable {
+        let id: Int
+        let point: CGPoint
+    }
+
+    /// The latest tap, in window coordinates.
+    private(set) var last: Tap?
+    private var count = 0
+
+    func tapped(at point: CGPoint) {
+        count += 1
+        last = Tap(id: count, point: point)
+    }
+}
+
+private struct TapAwayKey: EnvironmentKey {
+    static let defaultValue: TapAway? = nil
+}
+
+extension EnvironmentValues {
+    var tapAway: TapAway? {
+        get { self[TapAwayKey.self] }
+        set { self[TapAwayKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Runs `action` when a tap lands outside this view.
+    func onTapAway(perform action: @escaping () -> Void) -> some View { modifier(TapAwayModifier(action: action)) }
+}
+
+private struct TapAwayModifier: ViewModifier {
+    @Environment(\.tapAway) private var taps
+    var action: () -> Void
+    @State private var frame = CGRect.null
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .onChange(of: taps?.last) { _, tap in
+                if let tap, !frame.contains(tap.point) { action() }
+            }
+    }
+}
+
+#if canImport(UIKit)
+/// Tells `TapAway` of each tap in its window. It never delays, cancels or claims a touch, so a
+/// button, a row, a scroll or a chart's own tap goes on as before.
+struct TapAwayWatcher: UIViewRepresentable {
+    var taps: TapAway
+
+    func makeUIView(context: Context) -> Probe { Probe(coordinator: context.coordinator) }
+    func updateUIView(_ view: Probe, context: Context) { context.coordinator.taps = taps }
+    func makeCoordinator() -> Coordinator { Coordinator(taps: taps) }
+
+    final class Probe: UIView {
+        let coordinator: Coordinator
+
+        init(coordinator: Coordinator) {
+            self.coordinator = coordinator
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            coordinator.watch(window)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var taps: TapAway
+        private let recognizer = UITapGestureRecognizer()
+
+        init(taps: TapAway) {
+            self.taps = taps
+            super.init()
+            recognizer.addTarget(self, action: #selector(tapped(_:)))
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.delegate = self
+        }
+
+        func watch(_ window: UIWindow?) {
+            guard recognizer.view !== window else { return }
+            recognizer.view?.removeGestureRecognizer(recognizer)
+            window?.addGestureRecognizer(recognizer)
+        }
+
+        @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let window = recognizer.view else { return }
+            taps.tapped(at: recognizer.location(in: window))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+#endif

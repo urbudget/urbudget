@@ -55,6 +55,29 @@ private func accountSections(budget: JSON, summary: JSON?) -> [AccountSection] {
     }
 }
 
+/// What the Accounts page shows: net worth (nil before the month's figures are known) and the sections.
+struct AccountsModel {
+    fileprivate var netWorth: Int64?
+    fileprivate var sections: [AccountSection]
+
+    /// Worked out from the budget as it stands; the badges read every transaction, so off the main thread.
+    static func make(budget: JSON?, summary: JSON?) -> AccountsModel {
+        AccountsModel(netWorth: summary?.long("netWorth"), sections: budget.map { accountSections(budget: $0, summary: summary) } ?? [])
+    }
+
+    @MainActor static func load(_ store: BudgetStore) async -> AccountsModel {
+        let budget = store.budget, summary = store.summary
+        return await Task.detached(priority: .userInitiated) { make(budget: budget, summary: summary) }.value
+    }
+}
+
+extension PageWarm {
+    /// Accounts, made while another tab is open, so the tab opens on its balances.
+    static func accounts(_ store: BudgetStore) -> Page? {
+        Page(name: AccountsView.page, scope: "", version: store.pageVersion) { await AccountsModel.load(store) }
+    }
+}
+
 private enum AccountsPage: Hashable { case netWorth }
 
 /// What the account form opens with: an account to edit, or nil for a new one.
@@ -82,24 +105,31 @@ struct AccountsView: View {
     @State private var addCompact = false
     @State private var launchPage: AccountsLaunch?
 
+    /// The page as last worked out: kept between visits and made ahead, so the tab opens on it.
+    @State private var model = Loaded<AccountsModel>()
+
+    static let page = "accounts"
+
     /// Debug builds open the first account's register (`-open register`) or net worth (`-open networth`) at launch.
     private enum AccountsLaunch: Hashable { case register(String), netWorth }
 
     var body: some View {
         let currency = store.currency
-        let sections = store.budget.map { accountSections(budget: $0, summary: store.summary) } ?? []
+        let sections = model.value?.sections ?? []
         NavigationStack {
             AppList {
-                if let summary = store.summary {
+                if let netWorth = model.value?.netWorth {
                     Section {
                         // Opens the Net worth report, month by month.
                         NavigationLink(value: AccountsPage.netWorth) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Net worth").font(.subheadline).foregroundStyle(Color.secondary)
-                                    Text(money(summary.long("netWorth"), currency))
+                                    Text(money(netWorth, currency))
                                         .font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                                        .foregroundStyle(summary.long("netWorth") < 0 ? Color.urNegative : .primary)
+                                        .foregroundStyle(netWorth < 0 ? Color.urNegative : .primary)
+                                        // A change from an edit or sync rolls in, as Unassigned does on Budget.
+                                        .contentTransition(.numericText(value: Double(netWorth)))
                                 }
                                 Spacer()
                                 Image(systemName: "chart.line.uptrend.xyaxis").font(.title2).foregroundStyle(Color.urAccent)
@@ -109,7 +139,7 @@ struct AccountsView: View {
                         .accessibilityHint("Shows net worth month by month")
                     }
                 }
-                if sections.isEmpty {
+                if sections.isEmpty && model.value != nil {
                     EmptyState(title: String(localized: "Add your first account"),
                                detail: String(localized: "Start with your checking or spending account and its current balance."),
                                symbol: "building.columns", action: String(localized: "Add account")) { form = AccountFormRequest() }
@@ -127,12 +157,18 @@ struct AccountsView: View {
                     } header: {
                         sectionHeader(section, open: open, currency: currency)
                     }
+                    .heldStill(model.held)
                 }
                 Color.clear.frame(height: 56).listRowBackground(Color.clear)
             }
             .groupedList()
             .tightTop()
             .readableWidth()
+            .pageProgress(model)
+            // Worked out on the spot only when nothing at all was kept or made ahead: the badges
+            // read every transaction, a few milliseconds' work, so the tab never opens empty.
+            .loadPage(Self.page, version: store.pageVersion, into: $model,
+                      instant: { AccountsModel.make(budget: store.budget, summary: store.summary) }) { await AccountsModel.load(store) }
             .shrinksAddButton($addCompact)
             .refreshable {
                 store.foreground(force: true)
@@ -155,6 +191,8 @@ struct AccountsView: View {
                 }
             }
             .onAppear {
+                guard LaunchRoute.open != nil else { return }
+                let sections = model.value?.sections ?? AccountsModel.make(budget: store.budget, summary: store.summary).sections
                 switch LaunchRoute.open {
                 case "register": launchPage = (sections.first?.lines.first?.id).map { .register($0) }
                 case "networth": launchPage = .netWorth
@@ -235,6 +273,7 @@ struct AccountsView: View {
             // The balance is never broken over two lines; a long name gives way to it.
             Text(line.balanceText).font(.body.weight(.semibold)).monospacedDigit().lineLimit(1).fixedSize().layoutPriority(1)
                 .foregroundStyle(!line.inNetWorth ? .secondary : line.balance < 0 ? Color.urNegative : .primary)
+                .contentTransition(.numericText())
         }
     }
 
@@ -405,6 +444,8 @@ struct ReconcileSheet: View {
     @State private var date = Dates.today
     @State private var preview: Int64?
     @State private var loading = false
+    /// The check has taken a moment: only then does its spinner show.
+    @State private var slow = false
     @State private var error: String?
     @State private var adjustmentId = UUID().uuidString.lowercased()
 
@@ -428,7 +469,7 @@ struct ReconcileSheet: View {
                 if !differs && preview == nil {
                     Section {
                         HStack(spacing: 12) {
-                            Button { differs = true } label: { Text("No").frame(maxWidth: .infinity) }.buttonStyle(.bordered).tint(Color.primary)
+                            Button { withAnimation(.snappy) { differs = true } } label: { Text("No").frame(maxWidth: .infinity) }.buttonStyle(.bordered).tint(Color.primary)
                             Button {
                                 balance = Money.editable(cleared)
                                 review()
@@ -448,7 +489,7 @@ struct ReconcileSheet: View {
                         Text("Mark the transactions on your statement as cleared first; any difference left becomes an adjustment.")
                     }
                 }
-                if loading { ProgressView().frame(maxWidth: .infinity) }
+                if loading && slow { ProgressRow() }
                 if let preview {
                     if preview == 0 {
                         Notice(text: String(localized: "Balances match. Cleared transactions will be locked as reconciled."), tone: "positive", icon: "lock.fill")
@@ -472,6 +513,7 @@ struct ReconcileSheet: View {
                 }
             }
         }
+        .whenSlow(loading, $slow)
         .retainingEditorDraft("reconcile", values: ["account": account, "balance": .string(balance), "date": .string(date), "differs": .bool(differs)])
         .sheetDetents([.medium, .large])
     }
@@ -488,7 +530,8 @@ struct ReconcileSheet: View {
                 defer { loading = false }
                 do {
                     let candidate = try await store.query("reconcile", params)
-                    preview = candidate.row("transactions", id: adjustmentId)?.long("amount") ?? 0
+                    // What it would do takes the place of Yes and No, rather than swapping in a frame.
+                    withAnimation(.snappy) { preview = candidate.row("transactions", id: adjustmentId)?.long("amount") ?? 0 }
                 } catch {
                     self.error = BudgetStore.readable(error)
                 }

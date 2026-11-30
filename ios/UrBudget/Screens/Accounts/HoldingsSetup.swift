@@ -301,6 +301,8 @@ struct PositionsFileSheet: View {
     @State private var rate = ""
     @State private var saving = false
     @State private var asking: AssistantRequest?
+    /// The file has taken a moment to read: only then is there a spinner.
+    @State private var slow = false
 
     private var accountId: String { account.text("id") }
     /// The currency the figures are in, when it isn't the budget's.
@@ -328,7 +330,7 @@ struct PositionsFileSheet: View {
                     }
                     figuresSection
                 } else if problem == nil {
-                    HStack(spacing: 10) { ProgressView(); Text("Reading the file…").foregroundStyle(Color.secondary) }
+                    if slow { ProgressRow("Reading the file…") }
                 } else {
                     Notice(text: String(localized: "The assistant can read other layouts: it looks at the file and proposes what the account holds for you to check."),
                            tone: "info", icon: "sparkles", action: String(localized: "Ask the assistant to read it")) { askAssistant() }
@@ -341,9 +343,7 @@ struct PositionsFileSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
+                    SlowSpinner(busy: saving) {
                         Button("Save holdings") { save() }
                             .fontWeight(.semibold)
                             .disabled(read == nil || (code != nil && givenRate == nil))
@@ -351,6 +351,7 @@ struct PositionsFileSheet: View {
                 }
             }
             .task { await load() }
+            .whenSlow(read == nil && problem == nil, $slow)
             .sheet(item: $asking) { AssistantView(request: $0) }
         }
         .interactiveDismissDisabled(saving)
@@ -532,9 +533,7 @@ struct TypedValueSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
+                    SlowSpinner(busy: saving) {
                         Button("Save value") { save() }
                             .fontWeight(.semibold)
                             .disabled(value.trimmingCharacters(in: .whitespaces).isEmpty)

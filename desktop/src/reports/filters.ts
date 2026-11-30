@@ -11,7 +11,8 @@ export type Hidden = { accounts: Set<string>; categories: Set<string> };
 const key = (budgetId: string) => `lb:reports:hidden:${budgetId}`;
 const ids = (value: unknown) => new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
 
-function load(budgetId: string): Hidden {
+/** What this budget's reports leave out, as remembered (for the overview worked out ahead, say). */
+export function hiddenIn(budgetId: string): Hidden {
   try {
     const saved = JSON.parse(localStorage.getItem(key(budgetId)) ?? "null");
     return { accounts: ids(saved?.accounts), categories: ids(saved?.categories) };
@@ -22,11 +23,11 @@ function load(budgetId: string): Hidden {
 
 /** What this budget's reports leave out, and a setter that remembers it. */
 export function useHidden(budgetId: string) {
-  const [state, setState] = useState(() => ({ budgetId, hidden: load(budgetId) }));
+  const [state, setState] = useState(() => ({ budgetId, hidden: hiddenIn(budgetId) }));
   let { hidden } = state;
   if (state.budgetId !== budgetId) {
     // Another budget opened: its reports leave out what it left out.
-    hidden = load(budgetId);
+    hidden = hiddenIn(budgetId);
     setState({ budgetId, hidden });
   }
   const change = (next: Partial<Hidden>) => {

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, LoaderCircle, MessageSquareText } from "lucide-react";
+import { AlertTriangle, MessageSquareText } from "lucide-react";
 import type { BankFixes, BankSession, Statement, StatementLine } from "../bridge";
 import type { Budget } from "../types";
-import { Tabs } from "../ui";
+import { BusyLabel, BusySpinner, Tabs, useHeldView } from "../ui";
 import { useSteady } from "../useSteady";
 import { LineTable, type LineOps } from "./LineTable";
 import { fixesFor, readings, restructure, roles, shown, withRole, type Filter } from "./model";
@@ -45,7 +45,8 @@ export function StatementGrid({
   // one that lasts, so a quick one doesn't flash it.
   const slow = useSteady(busy, (b) => b, 300);
   const [filter, setFilter] = useState<Filter>(statement.counts.attention ? "attention" : "all");
-  const lines = useMemo(() => statement.lines.filter((l) => shown(l, filter)), [statement.lines, filter]);
+  /** Choosing the tab that's open looks again (useHeldView). */
+  const [looks, setLooks] = useState(0);
   // Each tab's count, once per reading of the file rather than on every scroll.
   const counts = useMemo(() => {
     let leftOut = 0;
@@ -59,6 +60,14 @@ export function StatementGrid({
   const table = statement.format === "csv";
   const role = useMemo(() => (table ? roles(statement.headers, statement.columns) : ["date", "payee", "memo", "amount"] as const), [table, statement.headers, statement.columns]);
   const s = session.structure;
+  // A tab keeps the lines it has shown while it's open: a line fixed in Need attention stays,
+  // read, rather than vanishing from under the pointer. Read another way, it starts afresh.
+  const matching = useMemo(
+    () => (filter === "all" ? null : new Set(statement.lines.filter((l) => shown(l, filter)).map((l) => l.id))),
+    [statement.lines, filter],
+  );
+  const held = useHeldView(`${filter}\n${looks}\n${JSON.stringify(s)}`, matching);
+  const lines = useMemo(() => (held ? statement.lines.filter((l) => held.has(l.id)) : statement.lines), [statement.lines, held]);
 
   // Changes read the import as it is now. Those asked for while another applies wait for it, in
   // turn, each made against the import as the one before it left it.
@@ -251,7 +260,10 @@ export function StatementGrid({
       <Tabs
         label={t("Show lines")}
         value={filter}
-        onChange={setFilter}
+        onChange={(next) => {
+          if (next === filter) setLooks((n) => n + 1);
+          setFilter(next);
+        }}
         tabs={[
           { id: "all", label: tc("lines", "All"), count: counts.all },
           { id: "attention", label: t("Need attention"), count: counts.attention },
@@ -285,19 +297,23 @@ export function StatementGrid({
       </div>
       <div className="form-actions statement-actions">
         <span className="help" role="status">
-          {checking
-            ? t("Checking the lines against your budget…")
-            : question
-              ? t("Say whether the day or the month comes first, above, to continue.")
-              : statement.signs?.unconfirmed
-                ? t("Say how the file tells money out, above, to continue.")
-                : !statement.counts.ready
-                  ? t("No line reads yet.")
-                  : `${tn(statement.counts.ready, "{count} line reads", "{count} lines read")}${
-                      attention > 0
-                        ? ` · ${tn(attention, "{count} needs attention and won't be imported", "{count} need attention and won't be imported")}`
-                        : ""
-                    }`}
+          <BusyLabel
+            busy={!!checking}
+            working={t("Checking the lines against your budget…")}
+            idle={
+              question
+                ? t("Say whether the day or the month comes first, above, to continue.")
+                : statement.signs?.unconfirmed
+                  ? t("Say how the file tells money out, above, to continue.")
+                  : !statement.counts.ready
+                    ? t("No line reads yet.")
+                    : `${tn(statement.counts.ready, "{count} line reads", "{count} lines read")}${
+                        attention > 0
+                          ? ` · ${tn(attention, "{count} needs attention and won't be imported", "{count} need attention and won't be imported")}`
+                          : ""
+                      }`
+            }
+          />
         </span>
         {onAssistant && attention > 0 && (
           <button className="secondary" disabled={slow} onClick={onAssistant}>
@@ -310,7 +326,7 @@ export function StatementGrid({
           disabled={busy || checking || !statement.counts.ready || !!question || !!statement.signs?.unconfirmed}
           onClick={onContinue}
         >
-          {checking && <LoaderCircle size={14} className="spin" aria-hidden />}
+          <BusySpinner busy={!!checking} />
           {t("Continue to the review")}
         </button>
       </div>

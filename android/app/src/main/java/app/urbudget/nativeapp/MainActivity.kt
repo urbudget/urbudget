@@ -22,6 +22,7 @@ import java.time.LocalDate
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import app.urbudget.nativeapp.ui.ProvideLanguage
+import app.urbudget.nativeapp.ui.TapAwayHost
 import app.urbudget.nativeapp.ui.UrBudgetApp
 import app.urbudget.nativeapp.ui.UrBudgetTheme
 
@@ -51,10 +52,13 @@ class MainActivity : AppCompatActivity() {
         val model = model
         val assistant = assistant
         setContent {
-            ProvideLanguage(interfaceConfiguration ?: resources.configuration) { UrBudgetTheme { UrBudgetApp(model) } }
+            ProvideLanguage(interfaceConfiguration ?: resources.configuration) { UrBudgetTheme { TapAwayHost { UrBudgetApp(model) } } }
         }
         if (savedInstanceState == null) intent?.getStringExtra(SmsWorker.PAGE)?.let { PageRequests.page.value = it }
         if (savedInstanceState == null) takeSyncLink(intent)
+        // Debug builds: `am start -S --el slowPages 1500` makes every page load that much slower, to see a slow one;
+        // `--es failPages bank:status,ibkr` (or "all") makes the first load of those pages fail, to see a failure and its Try again.
+        intent?.let(::debugPageTiming)
         // The core's events are read by asking for them. At rest that's a few times a second while the
         // app is in front. While a reply runs it's ten times a second and carries on behind another
         // app, for as long as the process lives: the core waits only so long for the phone's answer
@@ -146,8 +150,16 @@ class MainActivity : AppCompatActivity() {
         PageRequests.page.value = "Account & sync"
     }
 
+    /** Debug builds: the page-loading switches from a start's extras, whether it opened the app or came to it open. */
+    private fun debugPageTiming(start: Intent) {
+        if (!BuildConfig.DEBUG || !(start.hasExtra("slowPages") || start.hasExtra("failPages"))) return
+        app.urbudget.nativeapp.ui.PageTiming.debugDelay = start.getLongExtra("slowPages", 0L)
+        app.urbudget.nativeapp.ui.PageTiming.debugFail = start.getStringExtra("failPages")?.split(',')?.map(String::trim)?.toSet().orEmpty()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        debugPageTiming(intent)
         intent.getStringExtra(SmsWorker.PAGE)?.let { PageRequests.page.value = it }
         takeSyncLink(intent)
         val uri = intent.data

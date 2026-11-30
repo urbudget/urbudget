@@ -149,14 +149,23 @@ final class ReportsTests: XCTestCase {
 
     func testTheStripShowsTwelveMonthsAndMarksTheReportsOwn() {
         let now = "2026-11"
-        // Up to this month for a recent period; from the period's first month for an older one.
-        XCTAssertEqual(ReportMath.stripWindow(from: "2026-11", to: "2026-11", today: now).from, "2025-12")
-        XCTAssertEqual(ReportMath.stripWindow(from: "2026-03", to: "2026-03", today: now).to, "2026-11")
-        let old = ReportMath.stripWindow(from: "2025-02", to: "2025-02", today: now)
-        XCTAssertEqual([old.from, old.to], ["2025-02", "2026-01"])
-        // A longer range shows its last twelve.
-        let long = ReportMath.stripWindow(from: "2024-01", to: "2026-06", today: now)
-        XCTAssertEqual([long.from, long.to], ["2025-07", "2026-06"])
+        // Pages of twelve counted back from this month: every month of a page shows the same twelve.
+        func window(_ from: String, _ to: String) -> [String] {
+            let w = ReportMath.stripWindow(from: from, to: to, today: now)
+            return [w.from, w.to]
+        }
+        XCTAssertEqual(window("2026-11", "2026-11"), ["2025-12", "2026-11"])
+        XCTAssertEqual(window("2025-12", "2025-12"), ["2025-12", "2026-11"])
+        XCTAssertEqual(window("2026-03", "2026-03")[1], "2026-11")
+        // An older month turns to the page it's on, and stays there while stepping inside it.
+        XCTAssertEqual(window("2025-11", "2025-11"), ["2024-12", "2025-11"])
+        XCTAssertEqual(window("2025-02", "2025-02"), ["2024-12", "2025-11"])
+        XCTAssertEqual(window("2024-12", "2024-12"), ["2024-12", "2025-11"])
+        XCTAssertEqual(window("2024-11", "2024-11"), ["2023-12", "2024-11"])
+        // A period across two pages ends the strip with it; a longer one shows its last twelve.
+        XCTAssertEqual(window("2025-09", "2025-11"), ["2024-12", "2025-11"])
+        XCTAssertEqual(window("2025-10", "2025-12"), ["2025-01", "2025-12"])
+        XCTAssertEqual(window("2024-01", "2026-06"), ["2025-07", "2026-06"])
 
         let ctx = ReportMath.parseBudget(budget([("c1", "Groceries", "Food")]), today: today)
         let months = [month("2026-08", spending: 40_000), month("2026-09", spending: 52_000), month("2026-10", spending: 50_000), month("2026-11", spending: 20_000)]
@@ -203,18 +212,20 @@ final class ReportsTests: XCTestCase {
         // The ring: Bills then Food, each largest first; a refund's net isn't a slice.
         XCTAssertEqual(view.slices.map(\.label), ["Rent", "Groceries", "Takeaway"])
         XCTAssertEqual(view.slices.map(\.color), [0, 1, 1])
-        XCTAssertEqual(view.slices.map { ($0.shade * 100).rounded() }, [100, 100, 82])
+        XCTAssertEqual(view.slices.map(\.tint), [0, 0, 0.4])
         // The list: every category by amount, with its group and its tint.
         XCTAssertEqual(view.rows.map(\.label), ["Rent", "Groceries", "Takeaway", "Power"])
         XCTAssertEqual(view.rows.map(\.note), ["Bills", "Food", "Food", "Bills"])
         XCTAssertEqual(view.rows.map(\.valueText), ["18.00", "7.00", "2.50", "-0.50"])
         XCTAssertEqual(view.rows[0].detail, "66.7%")
-        XCTAssertEqual(view.rows.map { ($0.shade * 100).rounded() }, [100, 100, 82, 82])
+        XCTAssertEqual(view.rows.map(\.tint), [0, 0, 0.4, 0.4])
         XCTAssertEqual(view.centerValue, "27.00")
         XCTAssertEqual(view.tiles.map(\.label), ["Spending", "Monthly average", "Biggest category", "Categories with spending"])
         XCTAssertEqual(view.tiles[2].value, "Rent")
         XCTAssertEqual(view.tiles[3].value, "3")
-        XCTAssertEqual(ReportMath.categoryShade(9), 0.35)
+        // Down a group they alternate lighter and darker, evenly, the first in the group's own colour.
+        XCTAssertEqual((0...4).map { ReportMath.categoryTint($0, count: 5) }, [0, 0.2, -0.15, 0.4, -0.3])
+        XCTAssertEqual(ReportMath.categoryTint(0, count: 1), 0)
         // The month against the average is by category too.
         XCTAssertEqual(ReportMath.changesView(report, ctx, group: nil, flat: true, todayMonth: "2026-11").rows.map(\.label), ["Power", "Takeaway", "Groceries"])
         // The report asks for it only where no group is open.

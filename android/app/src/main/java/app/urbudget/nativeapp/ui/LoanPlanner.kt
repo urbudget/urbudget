@@ -192,7 +192,8 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
         }
         base.error?.let { problem -> item(key = "plan:base-error") { FormError(problem) } }
         if (changed) scenario.error?.let { problem -> item(key = "plan:then-error") { FormError(problem) } }
-        if (waiting) item(key = "plan:loading") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
+        // Worked out in a moment: only a slow plan says so, in a line that's always there.
+        item(key = "plan:progress") { PageProgress(heldFor(waiting)) }
         view?.let { plan ->
             if (plan.savings.isNotEmpty()) item(key = "plan:savings") {
                 ListCard(fill = ur.positiveSoft) {

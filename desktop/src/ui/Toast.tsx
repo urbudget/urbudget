@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { t } from "../i18n";
+import { moving } from "./Reveal";
 
 export type ToastInput = {
   message: string;
@@ -12,7 +13,7 @@ export type ToastInput = {
   /** Milliseconds; errors and offers stay longer by default. */
   duration?: number;
 };
-type Item = ToastInput & { id: number };
+type Item = ToastInput & { id: number; leaving?: boolean };
 const Context = createContext<(toast: ToastInput) => void>(() => {});
 /** Shows a short message at the bottom of the window that goes away on its own. */
 export const useToast = () => useContext(Context);
@@ -32,8 +33,9 @@ function ToastItem({ item, dismiss }: { item: Item; dismiss: (id: number) => voi
   }, [paused, item.id, dismiss]);
   return (
     <div
-      className={`toast ${item.tone ?? "info"}`}
+      className={`toast ${item.tone ?? "info"}${item.leaving ? " leaving" : ""}`}
       role={item.tone === "error" ? "alert" : "status"}
+      inert={item.leaving || undefined}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
@@ -70,11 +72,16 @@ function ToastItem({ item, dismiss }: { item: Item; dismiss: (id: number) => voi
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Item[]>([]);
   const next = useRef(0);
-  const dismiss = useCallback((id: number) => setItems((list) => list.filter((t) => t.id !== id)), []);
+  // A toast that's done fades away rather than vanishing (where the window draws motion).
+  const dismiss = useCallback((id: number) => {
+    if (!moving()) return setItems((list) => list.filter((t) => t.id !== id));
+    setItems((list) => list.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
+    setTimeout(() => setItems((list) => list.filter((t) => t.id !== id)), 160);
+  }, []);
   const push = useCallback((toast: ToastInput) => {
     const id = ++next.current;
-    // Newest last; keep at most three on screen.
-    setItems((list) => [...list.slice(-2), { ...toast, id }]);
+    // Newest last; keep at most three on screen (any on their way out make room at once).
+    setItems((list) => [...list.filter((t) => !t.leaving).slice(-2), { ...toast, id }]);
   }, []);
   return (
     <Context.Provider value={push}>

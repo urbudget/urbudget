@@ -646,9 +646,10 @@ struct HoldingsPageView: View {
     @Environment(BudgetStore.self) private var store
     var account: JSON
 
-    @State private var page: JSON?
+    /// The engine's reading of the account, kept per account: the page opens on it, and reads it
+    /// again when the budget changes under it (a sync brings new days and prices).
+    @State private var page = Loaded<JSON>()
     @State private var model: HoldingsPageModel?
-    @State private var problem: String?
     @State private var period = "1y"
     /// Which line the chart draws: "value" or "gain".
     @State private var chart = "value"
@@ -658,6 +659,8 @@ struct HoldingsPageView: View {
     @State private var kind: String?
     /// Whether the share bars have grown in: they do once, not each time the list comes back into view.
     @State private var grown = false
+    /// Counts the times the page is asked to be read again (Try again).
+    @State private var attempt = 0
 
     /// From this much room the page stands in two columns.
     private static let twoColumns: CGFloat = 700
@@ -666,6 +669,8 @@ struct HoldingsPageView: View {
         GeometryReader { geometry in
             ScrollView {
                 if let model {
+                    // Read again and failed: what it showed stays, with why and Try again over it.
+                    if let problem = page.error { problemRow(problem).padding(.horizontal, 16).padding(.top, 8) }
                     if geometry.size.width >= Self.twoColumns {
                         HStack(alignment: .top, spacing: 16) {
                             LazyVStack(spacing: 12) { start(model, chartHeight: 260) }
@@ -677,6 +682,8 @@ struct HoldingsPageView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
+                        // Its rows take no taps while held (the page still scrolls).
+                        .heldStill(page.held)
                     } else {
                         LazyVStack(spacing: 12) {
                             start(model, chartHeight: 220, withMonths: false)
@@ -684,17 +691,16 @@ struct HoldingsPageView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
+                        // Its rows take no taps while held (the page still scrolls).
+                        .heldStill(page.held)
                     }
-                } else if let problem {
-                    FormErrorView(message: problem).padding(16)
-                } else {
-                    HStack(spacing: 10) { ProgressView(); Text("Loading").foregroundStyle(Color.secondary) }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 40)
+                } else if let problem = page.error {
+                    problemRow(problem).padding(16)
                 }
             }
             .background(Color.groupedBackground)
         }
+        .pageProgress(page)
         .navigationTitle(account.text("name"))
         .inlineTitle()
         .toolbar {
@@ -707,28 +713,29 @@ struct HoldingsPageView: View {
                 .accessibilityAddTraits(.isHeader)
             }
         }
-        // Read again when the budget changes under the page: a sync brings new days and prices.
-        .task(id: store.version) { await load() }
+        .loadPage("holdings.page", scope: account.text("id"), version: DayVersion(store.version), attempt: attempt, into: $page) { [id = account.text("id")] in
+            let read = try await store.query("investmentPage", ["accountId": .string(id)])
+            guard read.isObject else { throw CancellationError() }
+            return read
+        }
+        // Read again after a sync or an edit, its figures roll and its rows move to the new ones,
+        // as they do for another period; the first reading (or the one kept) just shows.
+        .onChange(of: page.stamp, initial: true) { before, _ in
+            if model == nil || before == page.stamp { rebuild() } else { withAnimation(.snappy(duration: 0.35)) { rebuild() } }
+        }
     }
 
-    private func load() async {
-        do {
-            let read = try await store.query("investmentPage", ["accountId": .string(account.text("id"))])
-            guard !Task.isCancelled else { return }
-            if read.isObject {
-                page = read
-                problem = nil
-                rebuild()
-            }
-        } catch is CancellationError {
-        } catch {
-            problem = BudgetStore.readable(error)
+    private func problemRow(_ problem: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            FormErrorView(message: problem)
+            Button("Try again") { attempt += 1 }.buttonStyle(.bordered)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The figures for the period and order chosen, written out once rather than on every redraw.
     private func rebuild() {
-        guard let page else { return }
+        guard let page = page.value else { return }
         model = HoldingsPage.model(page, period: period, sort: sort, currency: store.currency)
     }
 

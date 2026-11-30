@@ -6,7 +6,6 @@ import {
   Download,
   EyeOff,
   Landmark,
-  LoaderCircle,
   Scale,
   SlidersHorizontal,
   Telescope,
@@ -19,7 +18,7 @@ import { errorText, money, shiftMonth } from "./format";
 import { UNCATEGORIZED_CATEGORY } from "./accounting";
 import { NEEDS_CATEGORY } from "./uncategorized";
 import { groupNames } from "./categories";
-import { HeaderSlot, Popover, Tabs, useToast } from "./ui";
+import { HeaderSlot, Placeholder, PageProgress, Popover, Tabs, useKeptRoom, usePageData, useToast, warmPage, type WarmOptions } from "./ui";
 import { today, type Budget } from "./types";
 import type { RegisterFilter } from "./Register";
 import { OTHER, SERIES, firstDay, fmt, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
@@ -29,11 +28,11 @@ import { CashFlow, IncomeBreakdown, IncomeExpense } from "./reports/Income";
 import { AgeOfMoney, BalanceSheet, Balances, NetWorth } from "./reports/Wealth";
 import { Forecast } from "./reports/Forecast";
 import { Investing, type InvestmentsReport } from "./reports/Investing";
-import { Overview } from "./reports/Overview";
+import { Overview, warmOverviewCards } from "./reports/Overview";
 import { holdingAccounts } from "./reports/portfolio";
-import { chosen, useHidden } from "./reports/filters";
+import { chosen, hiddenIn, useHidden, type Hidden } from "./reports/filters";
 import { MonthStrip, PeriodBar } from "./reports/PeriodBar";
-import { defaultPeriod, groupSpending, period as periodOf, showsStrip, stripWindow, type Period } from "./reports/period";
+import { defaultPeriod, groupSpending, period as periodOf, showsStrip, stepPeriod, stripWindow, type Period } from "./reports/period";
 import { msg, t, tn, tnc, useLanguage } from "./i18n";
 import "./reports.css";
 
@@ -237,6 +236,56 @@ function loadViews(): Views {
 }
 
 type FilterGroup = { name: string; items: { id: string; label: string }[] };
+
+/** A report's figures for `filter`, as Reports keeps them (usePageData): by the filter, of the budget as it stands. */
+const FIGURES = "reports";
+const readFigures = (budget: Budget, key: string) => (signal: AbortSignal) =>
+  read<ReportData>(budget, "calculate_reports", { filter: JSON.parse(key) }, signal);
+
+/** The accounts reports can cover, in their groups, before the groups' names are put in the language in use. */
+function accountGroupsOf(budget: Budget, investing: boolean, forecasting: boolean, held: Set<string>) {
+  return [
+    { name: msg("Budget"), items: budget.accounts.filter((a) => !a.archived && a.kind !== "tracking") },
+    { name: msg("Tracking"), items: budget.accounts.filter((a) => !a.archived && a.kind === "tracking") },
+    { name: msg("Closed"), items: budget.accounts.filter((a) => a.archived) },
+  ]
+    // The forecast is of budget accounts, and the investment views of accounts with holdings.
+    .map((g) => ({ ...g, items: g.items.filter((a) => !investing || held.has(a.id)) }))
+    .filter((g) => g.items.length && (!forecasting || g.name === "Budget"));
+}
+
+/** Groups that can hold spending, in budget order, with spending that has no category as its own group. */
+function spendingGroupsOf(budget: Budget, needsCategory: string) {
+  return [...new Set([...groupNames(budget).filter((g) => budget.categories.some((c) => c.group === g && !c.paymentAccountId)), needsCategory])];
+}
+const withUncategorized = (budget: Budget, needsCategory: string): Budget["categories"] => [
+  ...budget.categories,
+  { id: UNCATEGORIZED_CATEGORY, name: needsCategory, group: needsCategory, target: 0 },
+];
+const categoryIdsOf = (budget: Budget, needsCategory: string) => {
+  const all = withUncategorized(budget, needsCategory);
+  return spendingGroupsOf(budget, needsCategory).flatMap((g) => all.filter((c) => c.group === g && !c.paymentAccountId).map((c) => c.id));
+};
+
+/** The overview's request: the six months to this one, under what the budget's reports leave out. */
+function overviewKey(budget: Budget, hidden: Hidden, thisMonth: string) {
+  const held = new Set(holdingAccounts(budget).map((a) => a.id));
+  const accounts = chosen(hidden.accounts, accountGroupsOf(budget, false, false, held).flatMap((g) => g.items.map((a) => a.id)));
+  const categories = chosen(hidden.categories, categoryIdsOf(budget, t(NEEDS_CATEGORY)));
+  const filter: ReportFilter = { from: shiftMonth(thisMonth, -5), to: thisMonth, accountIds: [...accounts], categoryIds: [...categories] };
+  return { key: JSON.stringify(filter), accounts };
+}
+
+/**
+ * Works the overview out ahead (App, once the window settles), so Reports opens on its figures:
+ * the shared report, and the investments' and forecast's own. Returns what stops it.
+ */
+export function warmReports(budget: Budget, budgetId: string, options?: WarmOptions): () => void {
+  const hidden = hiddenIn(budgetId);
+  const { key } = overviewKey(budget, hidden, today().slice(0, 7));
+  const stops = [warmPage(FIGURES, key, readFigures(budget, key), [budget], options), ...warmOverviewCards(budget, hidden, options)];
+  return () => stops.forEach((stop) => stop());
+}
 
 /**
  * The one control for which accounts and categories the reports cover. Its label says what is in
@@ -508,29 +557,15 @@ export function Reports({
   // The overview's first cards are of spending by category too, over its own six months.
   const byCategory = !view || !!view.categories;
   const own = !!view?.own;
-  const [result, setResult] = useState<{ budget: Budget; key: string; attempt: number; report?: ReportData; error?: string } | null>(null);
-  const [attempt, setAttempt] = useState(0);
 
   // Groups that can hold spending, in budget order; colours follow the group, not its rank.
   // Spending with no category reads as its own group, in the language in use.
   const needsCategory = t(NEEDS_CATEGORY);
-  const reportCategories = useMemo<Budget["categories"]>(() => [...budget.categories, {
-    id: UNCATEGORIZED_CATEGORY, name: needsCategory, group: needsCategory, target: 0,
-  }], [budget.categories, needsCategory]);
+  const reportCategories = useMemo(() => withUncategorized(budget, needsCategory), [budget.categories, needsCategory]);
   const groupOf = useMemo(() => new Map(reportCategories.map((c) => [c.id, c.group])), [reportCategories]);
   const nameOf = useMemo(() => new Map(reportCategories.map((c) => [c.id, c.name])), [reportCategories]);
-  const spendingGroups = useMemo(
-    () => [...new Set([...groupNames(budget).filter((g) => budget.categories.some((c) => c.group === g && !c.paymentAccountId)), needsCategory])],
-    [budget.categories, budget.groupOrder, needsCategory, language],
-  );
-  const accountGroups: FilterGroup[] = [
-    { name: msg("Budget"), items: budget.accounts.filter((a) => !a.archived && a.kind !== "tracking") },
-    { name: msg("Tracking"), items: budget.accounts.filter((a) => !a.archived && a.kind === "tracking") },
-    { name: msg("Closed"), items: budget.accounts.filter((a) => a.archived) },
-  ]
-    // The forecast is of budget accounts, and the investment views of accounts with holdings.
-    .map((g) => ({ ...g, items: g.items.filter((a) => !investing || held.has(a.id)) }))
-    .filter((g) => g.items.length && (!forecasting || g.name === "Budget"))
+  const spendingGroups = useMemo(() => spendingGroupsOf(budget, needsCategory), [budget.categories, budget.groupOrder, needsCategory, language]);
+  const accountGroups: FilterGroup[] = accountGroupsOf(budget, investing, forecasting, held)
     .map((g) => ({ name: t(g.name), items: g.items.map((a) => ({ id: a.id, label: a.name })) }));
   const categoryGroups: FilterGroup[] = spendingGroups.map((g) => ({
     name: g,
@@ -562,48 +597,37 @@ export function Reports({
     categoryIds: byCategory ? [...categories] : [],
   };
   const key = JSON.stringify(filter);
-  const matches = result?.budget === budget && result.key === key && result.attempt === attempt;
-  const data = matches ? result.report ?? null : null;
-  const error = matches ? result.error : undefined;
-  const loading = !data && !error;
+  // The figures for this request: what Reports last showed for it at once, even of the budget
+  // before an edit (held, and inert until they're worked out again); never another request's.
+  const figures = usePageData(FIGURES, key, own ? null : readFigures(budget, key), [budget]);
+  const data = figures.data ?? null;
+  const error = figures.error;
+  // Figures of the budget before an edit, held while they're worked out again, or after that
+  // failed (the error says so above them, with Retry): they can't be used or read out.
+  const stale = !own && !figures.current;
+  // Once these are in, the periods either side are worked out ahead, so the arrows step without waiting.
   useEffect(() => {
-    if (own) return;
-    let cancelled = false;
-    const controller = new AbortController();
-    // A report belongs to its exact snapshot and filters; new labels must never describe old figures.
-    read<ReportData>(budget, "calculate_reports", { filter: JSON.parse(key) }, controller.signal)
-      .then((r) => {
-        if (cancelled) return;
-        setResult({ budget, key, attempt, report: r });
-      })
-      .catch((e) => !cancelled && setResult({ budget, key, attempt, error: errorText(e) }));
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [budget, key, own, attempt]);
+    if (own || !figures.current || !view || view.dateless) return;
+    const stops = ([-1, 1] as const)
+      .map((delta) => stepPeriod(period, delta, thisMonth, earliest))
+      .map((next) => next && JSON.stringify({ ...filter, from: next.from, to: next.to }))
+      .filter((next): next is string => !!next)
+      .map((next) => warmPage(FIGURES, next, readFigures(budget, next), [budget], { after: 0 }));
+    return () => stops.forEach((stop) => stop());
+    // The filter and period are in the key.
+  }, [budget, key, own, figures.current, view?.id]);
+  // Another request's figures can't stand in while these are worked out: its room is kept, empty.
+  const room = useKeptRoom<HTMLDivElement>(!data && !error);
 
   // The strip's twelve months, under the report's own filters: the report's own figures when they
   // are those months. It is an extra: where they can't be had, the report shows without it.
   const stripKey = JSON.stringify({ ...filter, ...stripWindow(filter.from, filter.to, thisMonth) });
-  const [strip, setStrip] = useState<{ budget: Budget; key: string; months: ReportData["months"] } | null>(null);
   const ownStrip = stripKey === key;
-  useEffect(() => {
-    // Stepping through the months on the strip asks for nothing new: its twelve months stay the same.
-    if (!strips || ownStrip) return;
-    let cancelled = false;
-    const controller = new AbortController();
-    read<ReportData>(budget, "calculate_reports", { filter: JSON.parse(stripKey) }, controller.signal)
-      .then((r) => !cancelled && setStrip({ budget, key: stripKey, months: r.months }))
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [budget, stripKey, strips, ownStrip]);
-  const stripCurrent = ownStrip ? data?.months : strip?.budget === budget && strip.key === stripKey ? strip.months : undefined;
-  // While new months load, the last stay, dimmed.
-  const stripMonths = stripCurrent ?? strip?.months;
+  // Stepping through the months on the strip asks for nothing new: its twelve months stay the same.
+  const strip = usePageData(FIGURES, stripKey, strips && !ownStrip ? readFigures(budget, stripKey) : null, [budget]);
+  const stripMonths = ownStrip ? data?.months : strip.data?.months;
+  const stripCurrent = ownStrip ? figures.current : strip.current;
+  const stripRoom = useKeptRoom<HTMLDivElement>(strips && !stripMonths);
   // Another view, or another budget, opens with no group.
   useEffect(() => setOpenGroup(null), [view?.id, budgetId]);
   const group = view?.id === "categories" ? openGroup : null;
@@ -703,12 +727,14 @@ export function Reports({
     <>
       <LeftOut kind="accounts" groups={accountGroups} hidden={hidden.accounts} onChange={hideAccounts} note={investedNote} />
       {byCategory && <LeftOut kind="categories" groups={categoryGroups} hidden={hidden.categories} onChange={hideCategories} />}
-      {error && !own && <p className="form-error" role="alert">{error} <button className="link-button" onClick={() => setAttempt((n) => n + 1)}>{t("Retry report")}</button></p>}
+      {error && !own && <p className="form-error" role="alert">{error} <button className="link-button" onClick={figures.reload}>{t("Retry report")}</button></p>}
     </>
   );
 
   return (
     <div className="page reports-page">
+      {/* Figures being worked out again in place, when that's slow; with none yet, the spinner is where they go. */}
+      <PageProgress active={(figures.slow && !!data) || (strip.slow && !!strip.data)} />
       <div className="reports-layout">
         {/* The overview and the reports are one row of tabs in the page header. */}
         <HeaderSlot>
@@ -726,6 +752,7 @@ export function Reports({
               cards={reports}
               budget={budget}
               data={data}
+              current={figures.current}
               from={filter.from}
               to={filter.to}
               accounts={accounts}
@@ -778,7 +805,6 @@ export function Reports({
                 />
               )}
             </Filters>
-            {loading && !own && <LoaderCircle size={16} className="spin muted" aria-label={t("Updating")} />}
             <span className="spacer" />
             {!forecasting && (
               <button className="secondary export-button" onClick={() => void exportCsv()}>
@@ -786,16 +812,22 @@ export function Reports({
               </button>
             )}
           </div>
-          {strips && stripShown && (
-            <MonthStrip
-              months={stripShown}
-              label={group ? t("Spending in {group}", { group }) : t("Spending by month")}
-              from={filter.from}
-              to={filter.to}
-              today={thisMonth}
-              stale={!stripCurrent}
-              onPick={(picked) => setPeriod(periodOf("month", picked, thisMonth))}
-            />
+          {/* Another twelve months' columns can't stand in for these: until they're in, their room is kept. */}
+          {strips && (
+            <div className="month-strip-room" ref={stripRoom.ref} style={stripRoom.style}>
+              {stripShown && (
+                <MonthStrip
+                  months={stripShown}
+                  label={group ? t("Spending in {group}", { group }) : t("Spending by month")}
+                  from={filter.from}
+                  to={filter.to}
+                  today={thisMonth}
+                  stale={!stripCurrent}
+                  slow={ownStrip ? figures.slow : strip.slow}
+                  onPick={(picked) => setPeriod(periodOf("month", picked, thisMonth))}
+                />
+              )}
+            </div>
           )}
           {leftOut}
           {figure && lineQuery && (
@@ -819,12 +851,12 @@ export function Reports({
               filter={{ from: filter.from, to: filter.to, accountIds: filter.accountIds }}
               onOpenAccount={onOpenAccount}
             />
-          ) : !scope ? (error ? null : (
-            <div className="empty-state compact">
-              <LoaderCircle className="spin" />
-            </div>
-          )) : (
-            <div className={`report-body${loading ? " loading" : ""}`} key={view.id}>
+          ) : !scope ? (
+            // Room for the figures, the size the last ones took, with a spinner once they're slow.
+            error ? null : <div ref={room.ref} style={room.style}><Placeholder /></div>
+          ) : (
+            // Figures held from before an edit can't be used or read out until they're worked out again.
+            <div ref={room.ref} className={`report-body${figures.slow ? " loading" : ""}`} key={view.id} inert={stale || undefined} aria-hidden={stale || undefined}>
               {!!scope.data.categories[UNCATEGORIZED_CATEGORY] && view.categories && (
                 <p className="notice">
                   {t("{amount} of spending still needs a category. It is included in these totals.", {

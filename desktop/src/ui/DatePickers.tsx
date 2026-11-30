@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover } from "./Popover";
 import { DateInput } from "./DateInput";
@@ -24,7 +24,7 @@ export function MonthPicker({
   value: string;
   onChange: (month: string) => void;
   label?: string;
-  text?: string;
+  text?: ReactNode;
   /** The button's own class, in place of the one its kind has. */
   className?: string;
 }) {

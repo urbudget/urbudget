@@ -332,10 +332,8 @@ struct SettingsView: View {
         } label: {
             HStack {
                 rowLabel(title, detail, symbol)
-                if preparing == key {
-                    Spacer(minLength: 8)
-                    ProgressView().accessibilityLabel("Preparing \(title)")
-                }
+                Spacer(minLength: 8)
+                ProgressMark(busy: preparing == key, label: "Preparing \(title)")
             }
         }
         .disabled(!enabled || preparing != nil)

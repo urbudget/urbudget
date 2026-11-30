@@ -136,11 +136,18 @@ class ReportMathTest {
 
     @Test fun theStripShowsTwelveMonthsAndMarksTheReportsOwn() {
         val now = "2026-11"
-        // Up to this month for a recent period; from the period's first month for an older one.
+        // Pages of twelve counted back from this month: every month of a page shows the same twelve.
         assertEquals("2025-12" to "2026-11", stripWindow("2026-11", "2026-11", now))
+        assertEquals("2025-12" to "2026-11", stripWindow("2025-12", "2025-12", now))
         assertEquals("2026-11", stripWindow("2026-03", "2026-03", now).second)
-        assertEquals("2025-02" to "2026-01", stripWindow("2025-02", "2025-02", now))
-        // A longer range shows its last twelve.
+        // An older month turns to the page it's on, and stays there while stepping inside it.
+        assertEquals("2024-12" to "2025-11", stripWindow("2025-11", "2025-11", now))
+        assertEquals("2024-12" to "2025-11", stripWindow("2025-02", "2025-02", now))
+        assertEquals("2024-12" to "2025-11", stripWindow("2024-12", "2024-12", now))
+        assertEquals("2023-12" to "2024-11", stripWindow("2024-11", "2024-11", now))
+        // A period across two pages ends the strip with it; a longer one shows its last twelve.
+        assertEquals("2024-12" to "2025-11", stripWindow("2025-09", "2025-11", now))
+        assertEquals("2025-01" to "2025-12", stripWindow("2025-10", "2025-12", now))
         assertEquals("2025-07" to "2026-06", stripWindow("2024-01", "2026-06", now))
 
         val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"))), today)
@@ -186,18 +193,20 @@ class ReportMathTest {
         // The ring: Bills then Food, each largest first; a refund's net isn't a slice.
         assertEquals(listOf("Rent", "Groceries", "Takeaway"), view.slices.map { it.label })
         assertEquals(listOf(0, 1, 1), view.slices.map { it.color })
-        assertEquals(listOf(100, 100, 82), view.slices.map { Math.round(it.shade * 100) })
+        assertEquals(listOf(0f, 0f, .4f), view.slices.map { it.tint })
         // The list: every category by amount, with its group and its tint.
         assertEquals(listOf("Rent", "Groceries", "Takeaway", "Power"), view.rows.map { it.label })
         assertEquals(listOf("Bills", "Food", "Food", "Bills"), view.rows.map { it.note })
         assertEquals(listOf("18.00", "7.00", "2.50", "-0.50"), view.rows.map { it.valueText })
         assertEquals("66.7%", view.rows[0].detail)
-        assertEquals(listOf(100, 100, 82, 82), view.rows.map { Math.round(it.shade * 100) })
+        assertEquals(listOf(0f, 0f, .4f, .4f), view.rows.map { it.tint })
+        // Down a group they alternate lighter and darker, evenly, the first in the group's own colour.
+        assertEquals(listOf(0f, .2f, -.15f, .4f, -.3f), (0..4).map { categoryTint(it, 5) })
+        assertEquals(0f, categoryTint(0, 1))
         assertEquals("27.00", view.centerValue)
         assertEquals(listOf("Spending", "Monthly average", "Biggest category", "Categories with spending"), view.tiles.map { it.label })
         assertEquals("Rent", view.tiles[2].value)
         assertEquals("3", view.tiles[3].value)
-        assertEquals(0.35f, categoryShade(9))
         // The month against the average is by category too.
         assertEquals(listOf("Power", "Takeaway", "Groceries"), changesView(report, ctx, null, "2026-11", flat = true).rows.map { it.label })
         // The report asks for it only where no group is open.

@@ -157,6 +157,11 @@ final class ReportBudgetCache: @unchecked Sendable {
     private let lock = NSLock()
     private var last: (version: Int, value: ReportBudget)?
 
+    /// The budget as read for this snapshot, if it has been: what can be had without reading it now.
+    func peek(version: Int) -> ReportBudget? {
+        lock.withLock { last?.version == version ? last?.value : nil }
+    }
+
     func get(version: Int, budget: JSON?) -> ReportBudget {
         if let hit = lock.withLock({ last }), hit.version == version { return hit.value }
         let value = ReportMath.parseBudget(budget ?? [:], today: Dates.today)
@@ -308,10 +313,15 @@ private struct PushedReport: View {
 
 // MARK: Overview
 
-private struct ReportOverviewKey: Hashable {
-    var version: Int
-    var month: String
-    var attempt: Int
+extension PageWarm {
+    /// Reports' overview for the budget's month, made while another tab is open, so Reports opens
+    /// on its cards; `back` months before it for its arrow back.
+    static func reportsOverview(_ store: BudgetStore, back: Int = 0) -> Page? {
+        let month = Dates.addMonths(store.month, -back)
+        return Page(name: ReportsOverview.page, scope: month, version: DayVersion(store.version)) {
+            try await ReportsOverview.compute(store: store, month: month, cache: ReportBudgetCache())
+        }
+    }
 }
 
 /// The Reports tab's first page: the month the cards end at, then a card for each report with its
@@ -323,46 +333,59 @@ private struct ReportsOverview: View {
     /// The view each report was last on this session.
     var filters: ReportFilters
     @State private var attempt = 0
-    @State private var result: ReportScoped<ReportOverviewKey, ReportOverviewModel?>?
-    @State private var failure: ReportScoped<ReportOverviewKey, String>?
+    /// The cards for the budget's month: kept for it (made ahead while another tab was open, or on
+    /// an earlier visit), so the page opens on them, and worked out again in place after an edit.
+    /// Another month's cards never stand in.
+    @State private var overview = Loaded<ReportOverviewModel?>()
     @State private var pickingMonth = false
     /// The month under a finger on each card's small chart, by the card's report.
     @State private var picked: [String: Int] = [:]
 
+    static let page = "reports.overview"
+
     var body: some View {
-        let key = ReportOverviewKey(version: store.version, month: store.month, attempt: attempt)
-        let failed = failure?.forScope(key)
-        let current = result?.scope == key
         AppList {
             monthSection
-            if let failed {
-                Section {
-                    EmptyState(title: String(localized: "Reports unavailable"), detail: failed, symbol: "exclamationmark.triangle",
-                               action: String(localized: "Retry")) { attempt += 1 }
-                }
-            } else if let result {
-                if let model = result.value {
+            if let model = overview.value {
+                if let model {
                     Group {
                         ForEach(model.cards) { card in
                             Section { cardRows(card) }
                         }
                     }
-                    .disabled(!current)
-                    .opacity(current ? 1 : 0.55)
+                    .heldStill(overview.held)
                 }
-            } else {
-                Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 32) }
+            } else if let failed = overview.error {
+                Section {
+                    EmptyState(title: String(localized: "Reports unavailable"), detail: failed, symbol: "exclamationmark.triangle",
+                               action: String(localized: "Retry")) { attempt += 1 }
+                }
+            }
+            if overview.value != nil, let failed = overview.error {
+                // The cards stay as they were; why they couldn't be brought up to date is under them.
+                Section {
+                    Notice(text: failed, tone: "negative", icon: "exclamationmark.triangle.fill", action: String(localized: "Retry")) { attempt += 1 }
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
         }
         .groupedList()
         .tightTop()
         .environment(\.defaultMinListRowHeight, 30)
-        .toolbar {
-            if failed == nil && result != nil && !current {
-                ToolbarItem(placement: .leadingBar) { ProgressView().accessibilityLabel("Updating reports") }
-            }
+        .pageProgress(overview)
+        // The forecast card runs from today, so the day is part of what the cards are of.
+        .loadPage(Self.page, scope: store.month, version: DayVersion(store.version), attempt: attempt, into: $overview) { [month = store.month] in
+            try await Self.compute(store: store, month: month, cache: cache)
         }
-        .task(id: key) { await load(key) }
+        // New figures start with no month picked.
+        .onChange(of: overview.stamp) { picked = [:] }
+        // Once these cards are in, the months either side are worked out too, so the arrows step
+        // straight to their cards rather than through a moment of none.
+        .task(id: "\(store.month)|\(store.version)|\(overview.current)") {
+            guard overview.current else { return }
+            await workAhead()
+        }
         .sheet(isPresented: $pickingMonth) {
             MonthPickerSheet(month: store.month) { month in
                 store.selectMonth(month)
@@ -371,46 +394,36 @@ private struct ReportsOverview: View {
         }
     }
 
-    private func load(_ key: ReportOverviewKey) async {
-        let budget = store.budget
-        let version = store.version
-        guard budget != nil, version == key.version, result?.scope != key else { return }
-        let from = Dates.addMonths(key.month, -5)
-        let today = Dates.today
-        let filter: JSON = ["from": .string(from), "to": .string(key.month), "accountIds": [], "categoryIds": []]
-        do {
-            let json = try await store.query("reports", filter)
-            // The holdings' figures for the same months, and the forecast the Forecast report reads:
-            // a card whose figures can't be had is left out.
-            var portfolio: JSON?
-            if ReportInfo.hasHoldings(budget) { portfolio = await investments(from: from, to: key.month) }
-            let held = portfolio
-            let ahead = await forecast(from: today)
-            let cache = cache
-            let model = await Task.detached(priority: .userInitiated) { () -> ReportOverviewModel? in
-                let ctx = cache.get(version: version, budget: budget)
-                return ReportMath.overviewModel(ReportMath.parseReport(json), ctx, portfolio: held.map { ReportMath.parsePortfolio($0) },
-                                                forecast: ahead.map { ReportMath.parseForecast($0) }, today: today)
-            }.value
-            guard !Task.isCancelled else { return }
-            result = ReportScoped(scope: key, value: model)
-            // New figures start with no month picked.
-            picked = [:]
-        } catch {
-            guard !Task.isCancelled else { return }
-            failure = ReportScoped(scope: key, value: BudgetStore.readable(error))
+    private func workAhead() async {
+        let owner = store.pageOwner, version = DayVersion(store.version), month = store.month
+        for next in [Dates.addMonths(month, -1), Dates.addMonths(month, 1)] {
+            let kept: PageKeep.Kept<ReportOverviewModel?>? = PageKeep.shared.kept(Self.page, scope: next, owner: owner)
+            guard kept?.version != AnyHashable(version) else { continue }
+            guard let model = try? await Self.compute(store: store, month: next, cache: cache), !Task.isCancelled else { return }
+            PageKeep.shared.keep(Self.page, scope: next, version: version, owner: owner, model)
         }
     }
 
-    /// The engine's investments report for the cards' months, or nil when it can't be had.
-    private func investments(from: String, to: String) async -> JSON? {
-        try? await store.query("investmentsReport", ["from": .string(from), "to": .string(to), "accountIds": []])
-    }
-
-    /// The budget accounts' forecast for the six months ahead, as the Forecast report reads it, or nil when it can't be had.
-    private func forecast(from today: String) async -> JSON? {
-        try? await store.query("forecast", ["today": .string(today), "through": .string(ReportMath.addMonths(day: today, ReportMath.overviewMonthsAhead)),
-                                            "accountIds": []])
+    /// The overview's cards for a month of the open budget, as it stands now.
+    static func compute(store: BudgetStore, month: String, cache: ReportBudgetCache) async throws -> ReportOverviewModel? {
+        let budget = store.budget
+        let version = store.version
+        let from = Dates.addMonths(month, -5)
+        let today = Dates.today
+        let filter: JSON = ["from": .string(from), "to": .string(month), "accountIds": [], "categoryIds": []]
+        let json = try await store.query("reports", filter)
+        // The holdings' figures for the same months, and the forecast the Forecast report reads:
+        // a card whose figures can't be had is left out.
+        var portfolio: JSON?
+        if ReportInfo.hasHoldings(budget) { portfolio = try? await store.query("investmentsReport", ["from": .string(from), "to": .string(month), "accountIds": []]) }
+        let held = portfolio
+        let ahead = try? await store.query("forecast", ["today": .string(today), "through": .string(ReportMath.addMonths(day: today, ReportMath.overviewMonthsAhead)),
+                                                        "accountIds": []])
+        return await Task.detached(priority: .userInitiated) { () -> ReportOverviewModel? in
+            let ctx = cache.get(version: version, budget: budget)
+            return ReportMath.overviewModel(ReportMath.parseReport(json), ctx, portfolio: held.map { ReportMath.parsePortfolio($0) },
+                                            forecast: ahead.map { ReportMath.parseForecast($0) }, today: today)
+        }.value
     }
 
     private var monthSection: some View {
@@ -511,6 +524,7 @@ private struct ReportsOverview: View {
     @ViewBuilder private func smallChart(_ card: ReportOverviewCard, at: Int) -> some View {
         if let bars = card.bars {
             ReportMiniBars(model: bars, selected: at) { picked[card.id] = $0 }
+                .onTapAway { if picked[card.id] != nil { picked[card.id] = nil } }
             if bars.series.count > 1 {
                 ReportLegendView(items: bars.series.map { ReportLegendItem(label: $0.label, color: $0.color) })
             }
@@ -538,11 +552,43 @@ private struct ReportKey: Hashable, Sendable {
     var portfolioFilter: JSON { ["from": .string(from), "to": .string(to), "accountIds": JSON(accounts)] }
 }
 
+/// The last few reports' figures, by their exact request (kept in `PageKeep`, so another report
+/// page or a later visit has them too): stepping back to a period, or to one fetched ahead, needs
+/// no new request. A request names its snapshot, so an edit misses it.
+@MainActor private struct ReportFigures {
+    var owner: String?
+
+    subscript(key: ReportKey) -> ReportData? {
+        get { PageKeep.shared.kept("report.figures", scope: key, owner: owner, as: ReportData.self)?.value }
+        nonmutating set {
+            guard let newValue else { return }
+            // Another snapshot's figures are never asked for again.
+            PageKeep.shared.keep("report.figures", scope: key, version: key.version, owner: owner, newValue, onlyThisVersion: true)
+        }
+    }
+}
+
 private struct ReportViewKey: Hashable {
     var data: ReportKey
     var id: String
     var options: ReportOptions
     var scope: ReportScope
+
+    /// What the view is of, whatever the snapshot: a view held from an earlier snapshot of this
+    /// stands in while the new one is worked out; one of another period, filter or view never does.
+    var shows: Shows {
+        Shows(id: id, options: options, scope: scope, from: data.from, to: data.to, accounts: data.accounts, categories: data.categories)
+    }
+
+    struct Shows: Hashable {
+        var id: String
+        var options: ReportOptions
+        var scope: ReportScope
+        var from: String
+        var to: String
+        var accounts: [String]
+        var categories: [String]
+    }
 }
 
 private struct ReportForecastKey: Hashable {
@@ -651,6 +697,9 @@ private struct ReportPage: View {
     @AppStorage("reports.byCategory") private var byCategory = false
     /// The months for the strip over the report, when they aren't the report's own.
     @State private var strip: ReportScoped<ReportKey, [ReportMonth]>?
+    /// The figures on screen have been waiting on new ones for a moment: only then do they dim and
+    /// the spinner show, so stepping through periods that load quickly never flickers.
+    @State private var slow = false
     @State private var choosingPeriod = false
     @State private var chartAccounts: [String: Int]?
     @State private var payeeQuery = ""
@@ -680,6 +729,7 @@ private struct ReportPage: View {
         self.navigate = navigate
     }
 
+    private var figures: ReportFigures { ReportFigures(owner: store.pageOwner) }
     private var info: ReportInfo { ReportInfo.find(id) }
     /// The report this view belongs to.
     private var topic: ReportTopic { ReportTopic.find(info.report) }
@@ -781,11 +831,23 @@ private struct ReportPage: View {
         .inlineTitle()
         .modifier(ReportTitleMenu(enabled: group == nil, current: topic.id, holdings: hasHoldings) { next in open(next) })
         .toolbar { toolbar(key: key, viewKey: viewKey) }
+        .onChange(of: viewKey, initial: true) { _, viewKey in showAtOnce(viewKey) }
+        // The budget replaced whole under the report: nothing worked out for what it was stays.
+        .onChange(of: store.pageOwner) {
+            shown = nil
+            data = nil
+            strip = nil
+            portfolio = nil
+            forecastData = nil
+            forecastShown = nil
+        }
         .task(id: store.version) { await loadContext() }
         .task(id: ReportTaskKey(key: key, active: !isForecast && !isInvestments)) { await loadData(key) }
         .task(id: ReportTaskKey(key: key, active: wantsPortfolio)) { await loadPortfolio(key) }
         .task(id: ReportTaskKey(key: stripKey(key), active: showsStrip && stripKey(key) != key)) { await loadStrip(stripKey(key)) }
         .task(id: ReportTaskKey(key: viewKey, active: figuresReady(key))) { await buildView(viewKey) }
+        .task(id: ReportTaskKey(key: key, active: !isForecast && !isInvestments && data?.scope == key)) { await fetchAhead(key) }
+        .whenSlow(waiting(key, viewKey: viewKey), $slow, after: .milliseconds(250))
         .task(id: ReportTaskKey(key: forecastKey, active: isForecast)) { await loadForecast(forecastKey) }
         .task(id: ReportTaskKey(key: forecastViewKey, active: isForecast && forecastData?.scope == forecastKey)) { await buildForecast(forecastViewKey) }
         .onChange(of: id) {
@@ -818,16 +880,25 @@ private struct ReportPage: View {
     }
 
     @ViewBuilder private func content(key: ReportKey, viewKey: ReportViewKey, proxy: ScrollViewProxy) -> some View {
-        let report: ReportBody? = (shown?.value ?? nil).flatMap { $0.id == id ? $0 : nil }
-        let stale = report != nil && shown?.scope.data != key
+        let report: ReportBody? = shown?.scope.shows == viewKey.shows ? (shown?.value ?? nil) : nil
+        let stale = report != nil && shown?.scope != viewKey
         let failed = problem(key)
         AppList {
             filterSection(key)
             notice(key)
             if let failed, !isForecast {
-                Section {
-                    EmptyState(title: String(localized: "Report unavailable"), detail: failed, symbol: "exclamationmark.triangle",
-                               action: String(localized: "Retry report")) { attempt += 1 }
+                if report == nil {
+                    Section {
+                        EmptyState(title: String(localized: "Report unavailable"), detail: failed, symbol: "exclamationmark.triangle",
+                                   action: String(localized: "Retry report")) { attempt += 1 }
+                    }
+                } else {
+                    // The last good figures stay, with why they couldn't be brought up to date.
+                    Section {
+                        Notice(text: failed, tone: "negative", icon: "exclamationmark.triangle.fill", action: String(localized: "Retry report")) { attempt += 1 }
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 }
             }
             if let exportError {
@@ -835,32 +906,26 @@ private struct ReportPage: View {
             }
             if isForecast {
                 forecastContent
-            } else if failed == nil {
-                if let report {
-                    ReportBodyView(report: report, actions: actions(key, proxy: proxy), byGroup: $byGroup, byCategory: $byCategory,
-                                   payees: payees(report), payeeQuery: payeeQuery)
-                        .disabled(stale)
-                        .opacity(stale ? 0.55 : 1)
-                } else if shown?.scope == viewKey {
-                    Section {
-                        ContentUnavailableView("No figures for these months", systemImage: "chart.bar.xaxis",
-                                               description: Text("Choose another range or clear the filters."))
-                    }
-                } else {
-                    Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 32) }
+            } else if let report {
+                // Held while this snapshot's figures are worked out; the page's again if that fails.
+                ReportBodyView(report: report, actions: actions(key, proxy: proxy), byGroup: $byGroup, byCategory: $byCategory,
+                               payees: payees(report), payeeQuery: payeeQuery)
+                    .heldStill(stale && failed == nil)
+            } else if failed == nil && shown?.scope == viewKey {
+                Section {
+                    ContentUnavailableView("No figures for these months", systemImage: "chart.bar.xaxis",
+                                           description: Text("Choose another range or clear the filters."))
                 }
             }
         }
         .groupedList()
+        .pageProgress(updating: slow && waiting(key, viewKey: viewKey) && (isForecast ? forecastShown != nil : report != nil),
+                      starting: slow && waiting(key, viewKey: viewKey) && !isForecast && report == nil)
         .modifier(ReportSearch(enabled: id == "payees", text: $payeeQuery))
     }
 
     @ToolbarContentBuilder private func toolbar(key: ReportKey, viewKey: ReportViewKey) -> some ToolbarContent {
-        let ready = shown?.scope.data == key && shown?.scope.id == id
-        let forecastReady = forecastShown?.scope.data == forecastKey
-        let loading = isForecast ? forecastFailure?.forScope(forecastKey) == nil && !forecastReady : problem(key) == nil && !ready
         ToolbarItemGroup(placement: .trailingBar) {
-            if loading { ProgressView().accessibilityLabel("Calculating") }
             BudgetActionsMenu()
         }
     }
@@ -917,7 +982,7 @@ private struct ReportPage: View {
         let shown = ReportRange(preset: range.preset, from: key.from, to: key.to)
         let earliest = context?.earliestMonth ?? today
         let steps = ReportMath.periodKind(shown) != .all
-        ReportPeriodBar(label: ReportMath.periodLabel(shown), steps: steps,
+        ReportPeriodBar(label: ReportMath.periodLabel(shown), at: shown.from, steps: steps,
                         back: ReportMath.stepPeriod(shown, by: -1, today: today, earliest: earliest).map { previous in { filters.range = previous } },
                         forward: ReportMath.stepPeriod(shown, by: 1, today: today, earliest: earliest).map { next in { filters.range = next } },
                         choose: { choosingPeriod = true })
@@ -967,8 +1032,13 @@ private struct ReportPage: View {
     private var forecastContent: some View {
         let key = forecastKey
         let failed = forecastFailure?.forScope(key)
-        let stale = forecastShown.map { $0.scope.data != key } ?? false
-        return ReportForecastBody(model: failed == nil ? forecastShown?.value : nil, stale: stale, error: failed, ahead: $ahead,
+        // Only this forecast's months, accounts and spending stand in while it's worked out again.
+        let same = forecastShown.map { held in
+            held.scope.data.today == key.today && held.scope.data.months == key.months && held.scope.data.accounts == key.accounts
+                && held.scope.everyday == everyday
+        } ?? false
+        let stale = same && forecastShown?.scope.data != key
+        return ReportForecastBody(model: same ? forecastShown?.value : nil, stale: stale, slow: slow, error: failed, ahead: $ahead,
                                   retry: { attempt += 1 }, editEveryday: { editingEveryday = true }, useSuggested: { everyday = nil })
     }
 
@@ -1016,6 +1086,45 @@ private struct ReportPage: View {
         }
     }
 
+    /// The view for these figures, worked out here and now where everything it's made of is in
+    /// hand (figures fetched before or ahead, the budget already read): a period stepped to or a
+    /// choice made shows at once, with no frame of nothing (or of the last period) between.
+    /// Otherwise the one kept from an earlier visit stands in, held, while the tasks below work
+    /// this one out.
+    private func showAtOnce(_ viewKey: ReportViewKey) {
+        guard !isForecast, shown?.scope != viewKey else { return }
+        if let built = buildNow(viewKey) {
+            let sameView = shown.map { $0.scope.id == viewKey.id && $0.scope.options == viewKey.options } ?? false
+            withAnimation(sameView ? .smooth(duration: 0.45) : nil) { shown = ReportScoped(scope: viewKey, value: built) }
+            keepShown(owner: store.pageOwner)
+        } else if shown?.scope.shows != viewKey.shows,
+                  let kept: PageKeep.Kept<ReportScoped<ReportViewKey, ReportBody?>> = PageKeep.shared.kept("report.view", scope: viewKey.shows, owner: store.pageOwner) {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { shown = kept.value }
+        }
+    }
+
+    private func buildNow(_ viewKey: ReportViewKey) -> ReportBody?? {
+        guard viewKey.data.version == store.version, let context = cache.peek(version: viewKey.data.version) else { return nil }
+        let held = portfolio?.forScope(viewKey.data)
+        if ReportInfo.find(viewKey.id).report == ReportTopic.investments {
+            guard let held else { return nil }
+            return .some(ReportMath.investmentsView(viewKey.id, held, context, today: viewKey.scope.today))
+        }
+        guard let figures = data?.forScope(viewKey.data) ?? figures[viewKey.data] else { return nil }
+        if wantsPortfolio && held == nil && portfolioFailure?.scope != viewKey.data { return nil }
+        if data?.scope != viewKey.data { data = ReportScoped(scope: viewKey.data, value: figures) }
+        return .some(ReportMath.reportView(viewKey.id, figures, context, viewKey.scope, viewKey.options, portfolio: held))
+    }
+
+    /// The view on screen, for the next time this report opens on these filters: kept for the
+    /// budget it was worked out for, which the keep refuses if another has opened since.
+    private func keepShown(owner: String?) {
+        guard let shown else { return }
+        PageKeep.shared.keep("report.view", scope: shown.scope.shows, version: shown.scope.data.version, owner: owner, shown)
+    }
+
     private func loadContext() async {
         let version = store.version
         let budget = store.budget
@@ -1027,6 +1136,13 @@ private struct ReportPage: View {
     /// A report belongs to its exact snapshot and filters; new labels must never describe old figures.
     private func loadData(_ key: ReportKey) async {
         guard !isForecast, !isInvestments, data?.scope != key, key.version == store.version, store.budget != nil else { return }
+        // Figures in hand, fetched before or ahead, are shown at once.
+        if let held = figures[key] {
+            data = ReportScoped(scope: key, value: held)
+            return
+        }
+        // Kept for the budget asked about, before anything is awaited.
+        let kept = figures
         // Filters ticked in quick succession ask the engine once, for the last of them.
         if data != nil {
             try? await Task.sleep(for: .milliseconds(150))
@@ -1036,10 +1152,34 @@ private struct ReportPage: View {
             let json = try await store.query("reports", key.filter)
             let parsed = await Task.detached(priority: .userInitiated) { ReportMath.parseReport(json) }.value
             guard !Task.isCancelled else { return }
+            kept[key] = parsed
             data = ReportScoped(scope: key, value: parsed)
         } catch {
             guard !Task.isCancelled else { return }
             failure = ReportScoped(scope: key, value: BudgetStore.readable(error))
+        }
+    }
+
+    /// Whether what's on screen isn't yet these exact figures.
+    private func waiting(_ key: ReportKey, viewKey: ReportViewKey) -> Bool {
+        if isForecast { return forecastShown?.scope.data != forecastKey }
+        return problem(key) == nil && shown?.scope != viewKey
+    }
+
+    /// The periods either side, fetched once these figures are in, so the arrows step without waiting.
+    private func fetchAhead(_ key: ReportKey) async {
+        guard data?.scope == key, key.version == store.version, store.budget != nil else { return }
+        let today = Dates.currentMonth
+        let earliest = context?.earliestMonth ?? today
+        let shown = ReportRange(preset: range.preset, from: key.from, to: key.to)
+        for delta in [-1, 1] {
+            guard let next = ReportMath.stepPeriod(shown, by: delta, today: today, earliest: earliest) else { continue }
+            let nextKey = ReportKey(version: key.version, from: next.from, to: next.to, accounts: key.accounts, categories: key.categories, attempt: key.attempt)
+            let kept = figures
+            guard kept[nextKey] == nil, let json = try? await store.query("reports", nextKey.filter), !Task.isCancelled else { continue }
+            let parsed = await Task.detached(priority: .utility) { ReportMath.parseReport(json) }.value
+            guard !Task.isCancelled else { return }
+            kept[nextKey] = parsed
         }
     }
 
@@ -1073,6 +1213,9 @@ private struct ReportPage: View {
 
     private func buildView(_ viewKey: ReportViewKey) async {
         guard shown?.scope != viewKey, viewKey.data.version == store.version else { return }
+        // Whose figures these are, before anything is awaited: another budget opened meanwhile
+        // gets none of them.
+        let owner = store.pageOwner
         let budget = store.budget
         let cache = cache
         let held = portfolio?.forScope(viewKey.data)
@@ -1082,16 +1225,23 @@ private struct ReportPage: View {
             let built = await Task.detached(priority: .userInitiated) {
                 ReportMath.investmentsView(viewKey.id, held, cache.get(version: viewKey.data.version, budget: budget), today: viewKey.scope.today)
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, owner == store.pageOwner else { return }
             shown = ReportScoped(scope: viewKey, value: built)
+            keepShown(owner: owner)
             return
         }
         guard let figures = data?.forScope(viewKey.data) else { return }
         let built = await Task.detached(priority: .userInitiated) {
             ReportMath.reportView(viewKey.id, figures, cache.get(version: viewKey.data.version, budget: budget), viewKey.scope, viewKey.options, portfolio: held)
         }.value
-        guard !Task.isCancelled else { return }
-        shown = ReportScoped(scope: viewKey, value: built)
+        guard !Task.isCancelled, owner == store.pageOwner else { return }
+        // Another period of the same view moves to its figures (the ring turns, bars grow and
+        // shrink, rows slide); another view or a group opened appears as it is.
+        let sameView = shown.map { $0.scope.id == viewKey.id && $0.scope.options == viewKey.options } ?? false
+        withAnimation(sameView ? .smooth(duration: 0.45) : nil) {
+            shown = ReportScoped(scope: viewKey, value: built)
+        }
+        keepShown(owner: owner)
     }
 
     private func loadForecast(_ key: ReportForecastKey) async {
@@ -1199,20 +1349,41 @@ private struct ReportFiltersSheet: View {
 /// arrows to the one before and the one after.
 private struct ReportPeriodBar: View {
     var label: String
+    /// The period's first month, which says whether a new one is later or earlier.
+    var at: String
     /// Whether the period steps at all: all dates has no before or after.
     var steps: Bool
     var back: (() -> Void)?
     var forward: (() -> Void)?
     var choose: () -> Void
+    @Environment(\.layoutDirection) private var direction
+    /// The period shown before this one.
+    @State private var was: String
+
+    init(label: String, at: String, steps: Bool, back: (() -> Void)?, forward: (() -> Void)?, choose: @escaping () -> Void) {
+        self.label = label
+        self.at = at
+        self.steps = steps
+        self.back = back
+        self.forward = forward
+        self.choose = choose
+        _was = State(initialValue: at)
+    }
 
     var body: some View {
+        // A later period comes in from the end and an earlier one from the start, as the arrows point.
+        let later = at >= was
+        let shift: CGFloat = (later ? 1 : -1) * (direction == .rightToLeft ? -18 : 18)
         HStack(spacing: 4) {
             Button(action: choose) {
                 HStack(spacing: 5) {
                     Text(label).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                        .id(label)
+                        .transition(.asymmetric(insertion: .offset(x: shift).combined(with: .opacity), removal: .opacity.animation(.easeOut(duration: 0.08))))
                     Image(systemName: "chevron.down").font(.footnote.weight(.bold))
                 }
                 .foregroundStyle(Color.primary)
+                .animation(.smooth(duration: 0.28), value: label)
             }
             .accessibilityHint("Chooses another period")
             Spacer(minLength: 8)
@@ -1230,6 +1401,7 @@ private struct ReportPeriodBar: View {
             }
         }
         .buttonStyle(.borderless)
+        .onChange(of: at) { _, now in was = now }
     }
 }
 
@@ -1476,13 +1648,16 @@ private struct ReportDrillView: View {
     @Environment(BudgetStore.self) private var store
     var request: ReportDrillRequest
     var cache: ReportBudgetCache
-    @State private var model: ReportScoped<Int, ReportDrillModel>?
-    @State private var error: String?
+    /// The transactions, kept per request, so going back to a figure opens on them.
+    @State private var model = Loaded<ReportDrillModel>()
+    /// Counts the times the transactions are asked for again (Try again).
+    @State private var attempt = 0
     @State private var editing: TransactionEditorRequest?
     @State private var search = ""
+    private var error: String? { model.error }
 
     var body: some View {
-        let drill = model?.value
+        let drill = model.value
         let query = search.trimmingCharacters(in: .whitespaces)
         let lines = (drill?.lines ?? []).filter {
             query.isEmpty || $0.payee.localizedCaseInsensitiveContains(query) || $0.detail.localizedCaseInsensitiveContains(query)
@@ -1502,7 +1677,10 @@ private struct ReportDrillView: View {
                 }
             }
             if let error {
-                Section { FormErrorView(message: error) }
+                Section {
+                    FormErrorView(message: error)
+                    Button("Try again") { attempt += 1 }
+                }
             }
             if let drill {
                 Section {
@@ -1515,16 +1693,16 @@ private struct ReportDrillView: View {
                         Button { open(line, drill) } label: { row(line) }
                     }
                 }
-            } else if error == nil {
-                Section { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24) }
+                .heldStill(model.held)
             }
         }
         .groupedList()
+        .pageProgress(model)
         .searchable(text: $search, prompt: "Search these transactions")
         .navigationTitle(request.target.title)
         .inlineTitle()
         .cover(item: $editing) { TransactionEditor(request: $0) }
-        .task(id: store.version) { await load() }
+        .loadPage("report.drill", scope: request, version: store.version, attempt: attempt, into: $model) { try await load() }
     }
 
     /// Where the register shows the figure's transactions (Android's registerTarget): its category
@@ -1579,33 +1757,26 @@ private struct ReportDrillView: View {
         }
     }
 
-    private func load() async {
+    private func load() async throws -> ReportDrillModel {
         let version = store.version
-        guard let budget = store.budget, model?.scope != version else { return }
+        guard let budget = store.budget else { throw CancellationError() }
         let request = request
         let cache = cache
-        do {
-            let built: ReportDrillModel
-            if request.target.dimension == "income" {
-                // The engine's details cover spending; income lines come from the same snapshot here.
-                built = await Task.detached(priority: .userInitiated) {
-                    ReportMath.incomeDrill(budget, cache.get(version: version, budget: budget), payee: request.target.key,
-                                           fromMonth: request.from, toMonth: request.to, accounts: Set(request.accounts))
-                }.value
-            } else {
-                let json = try await store.query("reportDetails", request.params)
-                built = await Task.detached(priority: .userInitiated) {
-                    ReportMath.drillFromDetails(json.array, budget, cache.get(version: version, budget: budget),
-                                                from: request.target.from ?? ReportMath.firstDay(request.from),
-                                                to: request.target.to ?? ReportMath.lastDay(request.to), accounts: Set(request.accounts))
-                }.value
-            }
-            guard !Task.isCancelled else { return }
-            model = ReportScoped(scope: version, value: built)
-            error = nil
-        } catch {
-            guard !Task.isCancelled else { return }
-            self.error = BudgetStore.readable(error)
+        let built: ReportDrillModel
+        if request.target.dimension == "income" {
+            // The engine's details cover spending; income lines come from the same snapshot here.
+            built = await Task.detached(priority: .userInitiated) {
+                ReportMath.incomeDrill(budget, cache.get(version: version, budget: budget), payee: request.target.key,
+                                       fromMonth: request.from, toMonth: request.to, accounts: Set(request.accounts))
+            }.value
+        } else {
+            let json = try await store.query("reportDetails", request.params)
+            built = await Task.detached(priority: .userInitiated) {
+                ReportMath.drillFromDetails(json.array, budget, cache.get(version: version, budget: budget),
+                                            from: request.target.from ?? ReportMath.firstDay(request.from),
+                                            to: request.target.to ?? ReportMath.lastDay(request.to), accounts: Set(request.accounts))
+            }.value
         }
+        return built
     }
 }

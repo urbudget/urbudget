@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
-import { DateInput } from "./ui";
+import { DateInput, usePageData } from "./ui";
 import { Legend, LinesChart } from "./charts/Charts";
 import { accountType } from "./accounts";
 import { monthTick } from "./charts/scale";
-import { editableAmount, errorText, evaluateAmount, formatDate, money, monthName } from "./format";
+import { editableAmount, evaluateAmount, formatDate, money, monthName } from "./format";
 import { nextPayment, owedOn, percent, rateIn, useProjection } from "./Planning";
 import { today, type Account, type Budget, type LoanProjection, type LoanTerms } from "./types";
 import { t, tn } from "./i18n";
@@ -33,7 +33,7 @@ const CURRENT = "var(--muted)";
 const CHANGED = "var(--accent)";
 
 /** The balance after each payment, current plan against the changes, from today's balance. */
-function PayoffChart({ owed, start, base, scenario }: { owed: number; start: number; base: LoanProjection | null; scenario: LoanProjection | null }) {
+function PayoffChart({ owed, start, base, scenario, trying }: { owed: number; start: number; base: LoanProjection | null; scenario: LoanProjection | null; trying: boolean }) {
   const longest = [base, scenario].reduce<LoanProjection | null>(
     (a, p) => (p && (!a || p.schedule.length > a.schedule.length) ? p : a),
     null,
@@ -67,7 +67,8 @@ function PayoffChart({ owed, start, base, scenario }: { owed: number; start: num
               : monthTick(k.slice(0, 7), i > 1 ? keys[i - 1].slice(0, 7) : undefined)
         }
       />
-      {base && scenario && (
+      {/* Kept while the changes' plan is worked out again at each keystroke, so the chart doesn't jump. */}
+      {base && (scenario || trying) && (
         <Legend
           items={[
             { label: t("Current plan"), color: CURRENT, line: true, dashed: true },
@@ -146,35 +147,34 @@ export function LoanPlanner({
   const firstThisMonth = start.slice(0, 7) === today().slice(0, 7);
   const lump = firstThisMonth ? (oneOff ?? 0) : 0;
   const left = firstThisMonth ? owed : Math.max(0, owed - (oneOff ?? 0));
-  const base = useProjection(owed, terms, start);
+  const base = useProjection(account.id, owed, terms, start);
   const changed = !!extra || !!oneOff;
-  const scenario = useProjection(changed ? left : 0, terms, start, extra ?? 0, lump);
+  // The plan being tried is its own: another one-off or extra never shows this one's figures.
+  const scenario = useProjection(`${account.id}:try:${oneOff ?? 0}`, changed ? left : 0, terms, start, extra ?? 0, lump);
   // The payment that clears what's left by the chosen date; the difference becomes the extra.
-  const neededKey = JSON.stringify([by, left, lump, start, terms]);
-  const [neededResult, setNeeded] = useState<{ key: string; amount: number; error: string } | null>(null);
-  const needed = by && left > 0 && neededResult?.key === neededKey ? neededResult : null;
+  const termsKey = JSON.stringify(terms);
+  const byDate = usePageData<number>(
+    "loanByDate",
+    [account.id, by, left, lump],
+    by && left > 0 ? () => api.loanPaymentByDate(left, terms, start, by, lump) : null,
+    [start, termsKey],
+  );
+  const needed = by && left > 0 && (byDate.current || byDate.error) ? { amount: byDate.data ?? 0, error: byDate.error ?? "" } : null;
   useEffect(() => {
-    if (!by || left <= 0) return;
-    let live = true;
-    Promise.resolve()
-      .then(() => api.loanPaymentByDate(left, terms, start, by, lump))
-      .then(
-        (amount) => {
-          if (!live) return;
-          setNeeded({ key: neededKey, amount, error: "" });
-          const more = amount - terms.monthlyPayment;
-          setExtraText(more > 0 ? editableAmount(more) : "");
-        },
-        (e) => live && setNeeded({ key: neededKey, amount: 0, error: errorText(e) }),
-      );
-    return () => {
-      live = false;
-    };
-  }, [neededKey]);
+    if (!byDate.current || byDate.data === undefined) return;
+    const more = byDate.data - terms.monthlyPayment;
+    setExtraText(more > 0 ? editableAmount(more) : "");
+    // Once for each date and amounts it's worked out for.
+  }, [byDate.current, byDate.data, by, left, lump, termsKey]);
   const now = base.projection;
   const then = changed && left > 0 ? scenario.projection : null;
   // Paid off now: the one-off alone clears the loan, with any interest and fees it brings.
   const paidNow = changed && (then ? then.months === 1 && (oneOff ?? 0) >= then.schedule[0].payment : left === 0);
+  // The changes' plan is worked out again at each keystroke (a few ms). Its savings keep their
+  // place meanwhile, saying nothing rather than the last figures, so the planner doesn't fold up
+  // and open again under the field being typed in.
+  const working = changed && left > 0 && !then && !scenario.error;
+  const saved = then || paidNow;
   const fees = accountType(account, balance) === "mortgage" ? t("Escrow") : t("Fees");
   // Each plan's figures; the total includes what's owed now (a one-off payment is part of it).
   const rows = [
@@ -254,19 +254,19 @@ export function LoanPlanner({
           {scenario.error}
         </p>
       )}
-      {now && (then || paidNow) && (
-        <div className="loan-savings">
+      {now && (saved || working) && (
+        <div className="loan-savings" aria-busy={!saved || undefined}>
           <div>
             <span>{t("Interest saved")}</span>
-            <strong>{money(now.totalInterest - (then?.totalInterest ?? 0))}</strong>
+            <strong>{saved ? money(now.totalInterest - (then?.totalInterest ?? 0)) : "\u00a0"}</strong>
           </div>
           <div>
             <span>{t("Time saved")}</span>
-            <strong>{span(now.months - (then?.months ?? 0))}</strong>
+            <strong>{saved ? span(now.months - (then?.months ?? 0)) : "\u00a0"}</strong>
           </div>
           <div>
             <span>{t("Paid off")}</span>
-            <strong>{paidNow || !then ? t("Now") : monthName(then.payoffDate.slice(0, 7))}</strong>
+            <strong>{!saved ? "\u00a0" : paidNow || !then ? t("Now") : monthName(then.payoffDate.slice(0, 7))}</strong>
           </div>
         </div>
       )}
@@ -290,7 +290,7 @@ export function LoanPlanner({
           </tbody>
         </table>
       )}
-      <PayoffChart owed={owed} start={left} base={now} scenario={then} />
+      <PayoffChart owed={owed} start={left} base={now} scenario={then} trying={changed && left > 0} />
       {(then ?? now) && <Schedule projection={(then ?? now)!} fees={fees} />}
       <p className="help">
         {t("Only a sandbox: nothing here changes your budget or the loan's details. Interest compounds monthly and each charge is rounded to the cent, so a lender's own figures may differ a little.")}

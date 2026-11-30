@@ -9,6 +9,7 @@ import { categoryMoves } from "./moves";
 import { CategoryLoans } from "./LoanHeader";
 import type { Budget, Category, Summary } from "./types";
 import type { TargetMonthContext } from "./TargetFields";
+import { Reveal } from "./ui";
 import { t, tn } from "./i18n";
 
 /**
@@ -306,6 +307,8 @@ export function BudgetInspector({
   const sentenceNeeded = oneTarget?.amount != null && oneTarget.amount === totals.needed;
   const oneMoves = one && s ? categoryMoves(budget, one.id, month, s.assigned) : [];
   const MOVES_SHOWN = 5;
+  // What an assignment brings or takes away opens and folds; another selection simply shows its own.
+  const chosen = ids.join(",");
   return (
     <>
       <div className="inspector-head">
@@ -366,12 +369,12 @@ export function BudgetInspector({
             <dd>{money(one.target)}</dd>
           </div>
         )}
-        {totals.needed > 0 && !sentenceNeeded && (
+        <Reveal key={chosen} open={totals.needed > 0 && !sentenceNeeded}>
           <div>
             <dt>{t("Still needed")}</dt>
             <dd className="warning-text">{money(totals.needed)}</dd>
           </div>
-        )}
+        </Reveal>
         {s && (s.upcoming ?? 0) > 0 && (
           <div>
             <dt>{t("Upcoming this month")}</dt>
@@ -379,20 +382,22 @@ export function BudgetInspector({
           </div>
         )}
       </dl>
-      {oneTarget && (
-        // A balance with no date isn't short this month: "more needed eventually" is no warning.
-        <p className={`target-status${oneTarget.amount === null ? "" : oneState?.status === "underfunded" ? " short" : " later"}`}>
-          {oneTarget.amount === null ? <CircleCheck size={14} /> : oneState?.status === "underfunded" ? <TriangleAlert size={14} /> : <Target size={14} />}
-          <span>
-            {oneTarget.amount !== null
-              ? targetLine(oneTarget, <strong>{money(oneTarget.amount)}</strong>)
-              : targetSentence(oneTarget)}
-          </span>
-        </p>
-      )}
-      {totals.available < 0 && (
+      <Reveal key={`target ${chosen}`} open={!!oneTarget} className="target-reveal">
+        {oneTarget && (
+          // A balance with no date isn't short this month: "more needed eventually" is no warning.
+          <p className={`target-status${oneTarget.amount === null ? "" : oneState?.status === "underfunded" ? " short" : " later"}`}>
+            {oneTarget.amount === null ? <CircleCheck size={14} /> : oneState?.status === "underfunded" ? <TriangleAlert size={14} /> : <Target size={14} />}
+            <span>
+              {oneTarget.amount !== null
+                ? targetLine(oneTarget, <strong>{money(oneTarget.amount)}</strong>)
+                : targetSentence(oneTarget)}
+            </span>
+          </p>
+        )}
+      </Reveal>
+      <Reveal key={`overspent ${chosen}`} open={totals.available < 0}>
         <p className="notice error">{t("Overspent. Select the Available amount to cover it from another category.")}</p>
-      )}
+      </Reveal>
       {/* A loan's payment category: the loan it pays, and paying it (LoanHeader.tsx). */}
       {one && !targetOpen && (
         <CategoryLoans
@@ -417,20 +422,22 @@ export function BudgetInspector({
           onApply={(mode, label, change, asOfMonth) => onAutoAssign(mode, label, ids, false, change, asOfMonth)}
         />
       )}
-      {one && oneMoves.length > 0 && (
-        <section className="recent-moves">
-          <h3>{t("Moves this month")}</h3>
-          <MoveList
-            lines={allCategoryMoves ? oneMoves : oneMoves.slice(-MOVES_SHOWN)}
-            label={t("{name} moves this month", { name: one.name })}
-          />
-          {oneMoves.length > MOVES_SHOWN && (
-            <button className="link-button" onClick={() => setAllCategoryMoves(!allCategoryMoves)}>
-              {allCategoryMoves ? t("Show fewer") : t("Show all {count}", { count: oneMoves.length })}
-            </button>
-          )}
-        </section>
-      )}
+      <Reveal key={`moves ${chosen}`} open={!!one && oneMoves.length > 0}>
+        {one && oneMoves.length > 0 && (
+          <section className="recent-moves">
+            <h3>{t("Moves this month")}</h3>
+            <MoveList
+              lines={allCategoryMoves ? oneMoves : oneMoves.slice(-MOVES_SHOWN)}
+              label={t("{name} moves this month", { name: one.name })}
+            />
+            {oneMoves.length > MOVES_SHOWN && (
+              <button className="link-button" onClick={() => setAllCategoryMoves(!allCategoryMoves)}>
+                {allCategoryMoves ? t("Show fewer") : t("Show all {count}", { count: oneMoves.length })}
+              </button>
+            )}
+          </section>
+        )}
+      </Reveal>
       {one && (
         <>
           <CategoryNotes category={one} edit={edit} />

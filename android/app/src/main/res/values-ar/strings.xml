@@ -287,6 +287,11 @@
     <string name="common_review">مراجعة</string>
     <string name="common_approve">اعتماد</string>
     <string name="common_apply">تطبيق</string>
+    <!-- The notice that counted transactions to approve, for a moment once the last of them is approved, before it folds away. -->
+    <string name="transactions_all_approved">اعتُمدت المعاملات كلها</string>
+    <!-- The register filtered to those needing approval, once none are left. -->
+    <string name="transactions_all_approved_detail">لا شيء بانتظار الاعتماد.</string>
+    <string name="transactions_show_all">عرض كل المعاملات</string>
     <plurals name="transactions_to_approve">
         <item quantity="zero">لا معاملات بانتظار الاعتماد</item>
         <item quantity="one">معاملة واحدة بانتظار الاعتماد</item>
@@ -1512,6 +1517,10 @@
 
     <!-- Account and sync -->
     <string name="common_try_again">حاول مرة أخرى.</string>
+    <!-- A page's Try again, beside why its content couldn't be had. -->
+    <string name="page_try_again">إعادة المحاولة</string>
+    <!-- What a screen reader hears of a page's content while it's being replaced. -->
+    <string name="page_updating">جارٍ التحديث</string>
     <string name="common_continue">متابعة</string>
     <string name="billing_cancelled">أُلغي الشراء.</string>
     <string name="billing_pending">الدفع قيد الانتظار، وسيُكمله Google Play؛ استعد المشتريات عند اكتماله.</string>

@@ -31,6 +31,16 @@
         }
       }
     },
+    "All transactions approved" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعتُمدت المعاملات كلها"
+          }
+        }
+      }
+    },
     "Applying the last change" : {
       "localizations" : {
         "ar" : {
@@ -117,6 +127,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "غير منزَّلة"
+          }
+        }
+      }
+    },
+    "Nothing is waiting for approval." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا شيء بانتظار الاعتماد."
           }
         }
       }
@@ -257,6 +277,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "بعد الانتقال، يحتاج كل جهاز يزامن هذا الحساب إلى إصدار حديث من UrBudget (الإصدار 1.0.11 أو أحدث على الكمبيوتر). يُطلب من الإصدارات الأقدم تحديث UrBudget قبل أن تزامن مرة أخرى، وتبقى الميزانيات المحفوظة عليها."
+          }
+        }
+      }
+    },
+    "Show all transactions" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض كل المعاملات"
           }
         }
       }
@@ -24567,6 +24597,16 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "Updating" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ التحديث"
           }
         }
       }

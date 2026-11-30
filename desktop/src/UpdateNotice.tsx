@@ -2,6 +2,7 @@ import { Download, LoaderCircle, RefreshCw } from "lucide-react";
 import { usePref } from "./prefs";
 import type { Updates } from "./updates";
 import { t } from "./i18n";
+import { textWidth } from "./ui/columns";
 
 /** At 100%, Windows still needs to confirm that the package is ready. */
 const downloading = (share: number | null, store: boolean) =>
@@ -45,7 +46,12 @@ export function UpdateChip({
       ) : (
         <Download size={13} />
       )}
-      <span className="header-label">
+      {/* While it downloads, room for its longest words ("100%"), so the count going up doesn't
+          nudge the title bar's other buttons each time it gains a digit. */}
+      <span
+        className="header-label"
+        style={updates.phase === "downloading" ? { minWidth: textWidth(downloading(1, updates.channel === "microsoftStore"), 12, 400, true), fontVariantNumeric: "tabular-nums" } : undefined}
+      >
         {updates.phase === "downloading"
           ? downloading(updates.progress, updates.channel === "microsoftStore")
           : t("Update")}

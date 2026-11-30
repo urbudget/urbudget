@@ -1270,12 +1270,64 @@ it("waits quietly for a remembered conversation, offering nothing that would sen
   vi.mocked(assistant.thread).mockReturnValue(new Promise((resolve) => (arrive = resolve)));
   panel();
   await messageBox();
-  expect(screen.getByText("Loading…")).toBeTruthy();
+  // Said once it's taking a while, not flashed for a conversation that opens at once.
+  expect(screen.queryByText("Opening…")).toBeNull();
+  expect(await screen.findByText("Opening…")).toBeTruthy();
   expect(screen.queryByText("What would you like to do?")).toBeNull();
   expect(screen.queryByRole("button", { name: "Cover the overspent category" })).toBeNull();
   await act(async () => arrive({ id: "t_9", title: "Hi", running: false, entries: [hello] }));
   expect(await screen.findByText("Hi there")).toBeTruthy();
-  expect(screen.queryByText("Loading…")).toBeNull();
+  expect(screen.queryByText("Opening…")).toBeNull();
+});
+
+it("opens again on the settings and conversation it last read, reading them afresh in place", async () => {
+  vi.mocked(assistant.status).mockResolvedValue(ready);
+  remembered();
+  panel();
+  expect(await screen.findByText("Hi there")).toBeTruthy();
+  cleanup();
+  // Closed and opened again: there at once, though both are being read again.
+  vi.mocked(assistant.status).mockReturnValue(new Promise(() => {}));
+  let arrive: (view: Awaited<ReturnType<typeof assistant.thread>>) => void = () => {};
+  vi.mocked(assistant.thread).mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+  panel();
+  expect(screen.getByText("Hi there")).toBeTruthy();
+  expect(screen.getByLabelText("Message the assistant")).toBeTruthy();
+  // Held as kept until it's read again: nothing in it can be used meanwhile.
+  const feed = document.querySelector(".assistant-feed")!;
+  expect(feed.hasAttribute("inert")).toBe(true);
+  await act(async () => arrive({ id: "t_9", title: "Hi", running: false, entries: [hello, { kind: "assistant", text: "Hello again", index: 1 }] }));
+  expect(screen.getByText("Hello again")).toBeTruthy();
+  expect(feed.hasAttribute("inert")).toBe(false);
+});
+
+it("opens again on a card as it was left, applied, not offering Apply", async () => {
+  const { handlers } = await withCard();
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(handlers.onApply).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Apply" })).toBeNull());
+  cleanup();
+  // Opened again while the conversation is read again: the kept card is the applied one.
+  vi.mocked(assistant.thread).mockReturnValue(new Promise(() => {}));
+  panel();
+  expect(screen.getByLabelText(`Proposal: ${proposal.title}`)).toBeTruthy();
+  expect([...document.querySelectorAll(".assistant-feed button")].some((b) => b.textContent === "Apply")).toBe(false);
+});
+
+it("keeps the last conversation, held, with a way to try again when reading it again fails", async () => {
+  vi.mocked(assistant.status).mockResolvedValue(ready);
+  remembered();
+  panel();
+  expect(await screen.findByText("Hi there")).toBeTruthy();
+  cleanup();
+  vi.mocked(assistant.thread).mockRejectedValueOnce("The file can't be read.").mockResolvedValue({ id: "t_9", title: "Hi", running: false, entries: [hello] });
+  panel();
+  expect(await screen.findByText("This conversation couldn't be loaded.")).toBeTruthy();
+  expect(screen.getByText("Hi there")).toBeTruthy();
+  expect(document.querySelector(".assistant-feed")!.hasAttribute("inert")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.queryByText("This conversation couldn't be loaded.")).toBeNull());
+  expect(document.querySelector(".assistant-feed")!.hasAttribute("inert")).toBe(false);
 });
 
 it("says when a conversation can't be loaded, and keeps it to try again", async () => {
@@ -1296,7 +1348,8 @@ it("says when a conversation can't be loaded, and keeps it to try again", async 
 it("says when the assistant can't be loaded, and tries again", async () => {
   vi.mocked(assistant.status).mockRejectedValueOnce("The settings can't be read.").mockResolvedValue(ready);
   panel();
-  expect(screen.getByText("Checking the assistant…")).toBeTruthy();
+  // Checking is quick: the panel says so only once it takes a while.
+  expect(screen.queryByText("Checking the assistant…")).toBeNull();
   expect(await screen.findByText("The assistant couldn't be loaded.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await messageBox()).toBeTruthy();

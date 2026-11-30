@@ -7,6 +7,8 @@ struct UrBudgetApp: App {
     @State private var store = BudgetStore()
     @State private var sync = SyncCoordinator()
     @State private var appStore = AppStoreSubscription()
+    /// Taps that land away from a chart let go of what's picked on it (UI/Platform.swift).
+    @State private var tapAway = TapAway()
     @AppStorage("theme") private var theme = "system"
     /// Unit tests open their own temporary library; the app's must stay closed.
     private let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -36,6 +38,8 @@ struct UrBudgetApp: App {
                 .environment(store)
                 .environment(sync)
                 .environment(appStore)
+                .environment(\.tapAway, tapAway)
+                .background(TapAwayWatcher(taps: tapAway))
                 // The app's language, with Western digits in counts and other numbers, as budgets write them.
                 .environment(\.locale, .app)
                 .tint(.urAccent)
@@ -68,6 +72,8 @@ struct RootView: View {
     @State private var newTransaction: TransactionEditorRequest?
     /// Account & sync, over whatever is on screen, for a sync code the Camera opened the app with.
     @State private var showingSyncLink = false
+    /// The library has taken a moment to open: only then is there a spinner.
+    @State private var slowStart = false
 
     /// Opens the budget this device used last when none is open and the library has one.
     private func openAnotherBudget() async {
@@ -81,7 +87,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if store.loading {
-                ProgressView().controlSize(.large)
+                Color.clear.pageProgress(updating: false, starting: slowStart).whenSlow(store.loading, $slowStart)
             } else if store.budget == nil {
                 WelcomeView(openLibrary: { showingLibrary = true })
             } else {
@@ -459,6 +465,12 @@ struct MainTabs: View {
 
     private var tabs: some View {
         tabView
+            // The main pages are worked out a moment after the budget or its month settles, while
+            // another is open, so each opens on its content the first time too.
+            .task(id: "\(store.pageOwner ?? "")|\(store.month)|\(store.budget != nil)") {
+                guard store.budget != nil else { return }
+                await PageWarm.run(PageWarm.pages(store), owner: store.pageOwner)
+            }
             .measuringWidth($width)
             .environment(\.windowWidth, width)
             .background {

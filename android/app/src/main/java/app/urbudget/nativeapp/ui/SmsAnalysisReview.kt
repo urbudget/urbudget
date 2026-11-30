@@ -3,6 +3,7 @@ package app.urbudget.nativeapp.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -237,10 +238,12 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
     val skippedTitle = countText(R.plurals.sms_not_transactions, skipped.size)
     Column(Modifier.fillMaxSize().testTag("sms-review-page")) {
         // Checking against the budget shows above the list, in room that's always there: no row moves for it.
-        Box(Modifier.fillMaxWidth().height(4.dp)) { if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("sms-review-checking"), color = ur.accent) }
+        // A quick check says nothing.
+        PageProgress(heldFor(loading))
         Box(Modifier.weight(1f).fillMaxWidth()) {
+        // A row decided moves from one section to the next with a fade, and the rest slide to their places.
         LazyColumn(Modifier.fillMaxSize().testTag("sms-review-list"), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 0.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item(key = "head") {
+            item(key = "head") { Box(pageItem()) {
                 SectionTitle(stringResource(R.string.sms_review_title), countText(R.plurals.sms_message_count, batch.messages.size)) {
                     Box {
                         IconButton({ menu = true }, enabled = !saving) { Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.common_more_actions), tint = ur.text) }
@@ -250,9 +253,9 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                         }
                     }
                 }
-            }
+            } }
             error?.let { message ->
-                item(key = "error") {
+                item(key = "error") { Box(pageItem()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         FormError(message)
                         // The check against the budget failed, so nothing can be added: it's tried again from here.
@@ -260,7 +263,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                             Text(stringResource(R.string.assistant_try_again), color = ur.accent, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                }
+                } }
             }
             // With rows ready to add, Add is the page's button and setting up is the list's, a quieter one.
             if (candidates.isNotEmpty()) smsSetupSection(candidates, plans, budget, accounts, typeNames, !saving, ::ticked,
@@ -268,19 +271,19 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
             rowSection("asking", askingTitle, askingDetail, asking, askingRows, names, prepared, ::decision, ::ticked, shown, !saving, actions,
                 tickAll = { tickAll(asking, it) }, fromDay = { fromDay = ready })
             if (choosing.isNotEmpty()) {
-                item(key = "choose") { SectionTitle(stringResource(R.string.sms_section_choose), stringResource(R.string.sms_section_choose_detail)) }
+                item(key = "choose") { Box(pageItem()) { SectionTitle(stringResource(R.string.sms_section_choose), stringResource(R.string.sms_section_choose_detail)) } }
                 transfers.forEach { (key, group) ->
-                    item(key = "transfer:$key") {
+                    item(key = "transfer:$key") { Box(pageItem()) {
                         // Remembered for what names these transfers, when anything does.
                         val keep = (keepCard[key] != false).takeIf { smsOtherKeys(group).isNotEmpty() }
                         SmsTransferChoice(group, budget, accounts, keep, { keepCard[key] = it }, { editing = it }, { newForTransfer(group) },
                             { change { b -> b.copy(dismissed = b.dismissed + group.map { it.index }) } }) { chooseOther(group, it) }
-                    }
+                    } }
                 }
-                itemsIndexed(singles, key = { _, it -> "single:${it.index}" }) { i, item ->
+                itemsIndexed(singles, key = { _, it -> "single:${it.index}" }) { i, item -> Box(pageItem()) {
                     if (item.transaction == null) SmsUnclearRow(item, i, singles.size, { editing = item.index }) { actions.dismiss(item.index) }
                     else SmsTransactionRow(item, names, null, null, null, item.index in shown, !saving, actions, canDismiss = true)
-                }
+                } }
             }
             rowSection("ready", readyTitle, null, readyShown, readyDays, names, prepared, ::decision, ::ticked, shown, !saving, actions,
                 tickAll = { tickAll(ready, it) }, fromDay = { fromDay = ready })
@@ -288,25 +291,26 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                 tickAll = { tickAll(holds, it) }, fromDay = { fromDay = holds })
             // What changes nothing in the budget is handled without a question, and open to look at.
             if (existing.isNotEmpty() || skipped.isNotEmpty()) {
-                item(key = "handled") {
+                item(key = "handled") { Box(pageItem()) {
                     Column(Modifier.padding(top = 4.dp)) { ListCard(Modifier.testTag("sms-handled")) {
                         ListRow(countText(R.plurals.sms_handled, existing.size + skipped.size), subtitle = handledSummary(existing.size, skipped), onClick = { others = !others }, chevron = false,
                             trailing = { Text(stringResource(if (others) R.string.sms_hide else R.string.sms_show), color = ur.accent, fontWeight = FontWeight.SemiBold) })
                     } }
-                }
+                } }
                 if (others && existing.isNotEmpty()) rowSection("known", knownTitle, knownDetail, existing, existingRows, names, prepared, ::decision, ::ticked, shown, !saving, actions)
                 if (others && skipped.isNotEmpty()) {
-                    item(key = "skipped") { SectionTitle(skippedTitle, null) }
-                    itemsIndexed(skipped, key = { _, it -> "skip:${it.index}" }) { i, item ->
+                    item(key = "skipped") { Box(pageItem()) { SectionTitle(skippedTitle, null) } }
+                    itemsIndexed(skipped, key = { _, it -> "skip:${it.index}" }) { i, item -> Box(pageItem()) {
                         SmsUnclearRow(item, i, skipped.size, { editing = item.index }, null)
-                    }
+                    } }
                 }
             }
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).testTag("sms-same-name-said")) { UrSnackbar(it) }
         }
         // The decision stays in reach: what this adds, what it does to each balance, and what else it settles.
-        Column(Modifier.fillMaxWidth().background(ur.bg).navigationBarsPadding().padding(horizontal = Gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // A line of it coming or going as rows are ticked eases the list above to its new room.
+        Column(Modifier.fillMaxWidth().animateContentSize().background(ur.bg).navigationBarsPadding().padding(horizontal = Gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (balances.first.isNotEmpty()) SmsBalances(balances.first, balances.second, currency)
             val caption = listOfNotNull(
                 if (undecided > 0) countText(R.plurals.sms_undecided, undecided) else null,
@@ -551,7 +555,7 @@ private fun LazyListScope.rowSection(key: String, title: String?, detail: String
     if (rows.isEmpty()) return
     // Two or more rows to tick are ticked or unticked together, or from a day on.
     val tickable = rows.filter { it.needs == null }
-    title?.let { item(key = key) { SectionTitle(it, detail, if (tickAll == null || tickable.size < 2) null else { {
+    title?.let { item(key = key) { Box(pageItem()) { SectionTitle(it, detail, if (tickAll == null || tickable.size < 2) null else { {
         Row(verticalAlignment = Alignment.CenterVertically) {
             fromDay?.let { pick ->
                 IconButton(pick, Modifier.testTag("sms-tick-from:$key"), enabled = enabled) {
@@ -563,17 +567,17 @@ private fun LazyListScope.rowSection(key: String, title: String?, detail: String
                 Text(stringResource(if (any) R.string.sms_untick_all else R.string.sms_tick_all), color = ur.accent, fontWeight = FontWeight.SemiBold)
             }
         }
-    } }) } }
+    } }) } } }
     groups.forEach { (day, group) ->
-        if (day.isNotBlank()) item(key = "$key-day:$day") {
+        if (day.isNotBlank()) item(key = "$key-day:$day") { Box(pageItem()) {
             Text(Money.joined(listOf(Money.date(day), Words.count(R.plurals.sms_transaction_count, group.size.toLong()))), Modifier.padding(top = 2.dp).testTag("sms-day:$day"),
                 style = MaterialTheme.typography.labelLarge, color = ur.muted)
-        }
-        itemsIndexed(group, key = { _, it -> "$key:${it.index}" }) { _, item ->
+        } }
+        itemsIndexed(group, key = { _, it -> "$key:${it.index}" }) { _, item -> Box(pageItem()) {
             val row = prepared?.get(item.index)
             SmsTransactionRow(item, names, row, row?.let { decision(item.index, it) }, if (item.needs == null) ticked(item) && row?.locked != true else null,
                 item.index in shown, enabled && row != null && !row.locked, actions)
-        }
+        } }
     }
 }
 
@@ -684,7 +688,8 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
     val amount = item.amount
     val transfer = t.text("transferAccountId").ifBlank { null }?.let { names.accounts[it] }
     val category = t.text("categoryId").ifBlank { null }?.let { names.categories[it] }
-    Column(Modifier.cardSegment(0, 1, cardFill()).testTag("sms-row:${item.index}")) {
+    // What opens or closes inside a row (its text shown, the choice of a match, a chip) grows or shrinks it smoothly.
+    Column(Modifier.cardSegment(0, 1, cardFill()).animateContentSize().testTag("sms-row:${item.index}")) {
         Row(Modifier.padding(start = if (ticked != null) 4.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
             if (ticked != null) {
                 // Said aloud as what it adds: a bare tick names nothing.

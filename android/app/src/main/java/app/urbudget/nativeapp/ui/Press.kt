@@ -19,6 +19,8 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -51,7 +53,7 @@ internal object SoftPress : IndicationNodeFactory {
 }
 
 private class SoftPressNode(private val source: InteractionSource) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
-    private val wash = Animatable(0f)
+    private var wash = Animatable(0f)
     private var focused = false
     private var running: Job? = null
 
@@ -63,11 +65,26 @@ private class SoftPressNode(private val source: InteractionSource) : Modifier.No
                     is PressInteraction.Press -> { presses += interaction; to(1f, 90) }
                     is PressInteraction.Release -> { presses -= interaction.press; if (presses.isEmpty()) settle() }
                     is PressInteraction.Cancel -> { presses -= interaction.press; if (presses.isEmpty()) settle() }
-                    is FocusInteraction.Focus -> { focused = true; if (presses.isEmpty()) to(FOCUS, 150) }
+                    // Only keyboard focus shows: focus that comes some other way (a screen reader, a
+                    // row the list hands it to) would otherwise stay washed while taps land elsewhere.
+                    is FocusInteraction.Focus -> if (currentValueOf(LocalInputModeManager).inputMode == InputMode.Keyboard) {
+                        focused = true
+                        if (presses.isEmpty()) to(FOCUS, 150)
+                    }
                     is FocusInteraction.Unfocus -> { focused = false; if (presses.isEmpty()) to(0f, 200) }
                 }
             }
         }
+    }
+
+    /**
+     * Let go of a press or focus that ends with the node: the interactions that would end them
+     * arrive after it stops listening, and a row the list recycles would come back still washed.
+     */
+    override fun onDetach() {
+        running = null
+        focused = false
+        wash = Animatable(0f)
     }
 
     private fun to(target: Float, millis: Int) {

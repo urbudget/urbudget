@@ -28,20 +28,20 @@ import org.json.JSONObject
 internal fun LazyListScope.smsSetupSection(candidates: List<SmsSetupCandidate>, plans: Map<String, SmsSetupPlan>, budget: JSONObject, accounts: List<Pair<String, String>>,
                                            typeNames: Map<String, String>, enabled: Boolean, adds: (SmsItem) -> Boolean, answer: (String, SmsSetupPlan) -> Unit,
                                            edit: (String) -> Unit, apply: (() -> Unit)?) {
-    item(key = "setup") {
+    item(key = "setup") { Box(pageItem()) {
         if (accounts.isEmpty()) SectionTitle(stringResource(R.string.sms_setup_title), stringResource(R.string.sms_setup_detail))
         else SectionTitle(stringResource(R.string.sms_setup_title_more), stringResource(R.string.sms_setup_more_detail))
-    }
+    } }
     candidates.forEach { c ->
-        item(key = "setup:${c.key}") {
+        item(key = "setup:${c.key}") { Box(pageItem()) {
             val plan = plans.getValue(c.key)
             val opening = smsOpening(smsSetupMembers(c.key, candidates, plans), adds, smsPlanLimit(plan))
             SmsSetupRow(c, plan, opening, candidates, plans, budget, accounts, typeNames[plan.type].orEmpty(), enabled, { answer(c.key, it) }) { edit(c.key) }
-        }
+        } }
     }
-    if (apply != null) item(key = "setup-apply") {
+    if (apply != null) item(key = "setup-apply") { Box(pageItem()) {
         SecondaryButton(smsSetupAction(plans), apply, Modifier.fillMaxWidth().testTag("sms-setup-apply"), enabled = enabled, color = ur.accent)
-    }
+    } }
 }
 
 /** "Set up 3 accounts", or, with none to make, applying the choices. */

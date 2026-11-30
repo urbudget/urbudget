@@ -7,6 +7,8 @@ struct AssistantReportView: View {
     var report: JSON
     @Environment(\.dismiss) private var dismiss
     @State private var blocks: [AssistantMarkdownBlock]?
+    /// The report has taken a moment to lay out: only then is there a spinner.
+    @State private var slow = false
     @State private var share: AssistantSheetItem<URL>?
     @State private var error: String?
 
@@ -28,10 +30,12 @@ struct AssistantReportView: View {
                         }
                     }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .background(Color.groupedBackground)
+            .pageProgress(updating: false, starting: blocks == nil && slow)
+            .whenSlow(blocks == nil, $slow)
             .navigationTitle(report.text("title"))
             .inlineTitle()
             .toolbar {
@@ -175,7 +179,7 @@ struct AssistantReplyReportForm: View {
                     if reference != nil {
                         Button("Done") { dismiss() }.fontWeight(.semibold)
                     } else if controller.busy.contains("reportReply") {
-                        ProgressView()
+                        ProgressMark(busy: true, label: "Working", after: .zero)
                     } else {
                         Button("Send report") {
                             controller.reportReply(text: text, reason: AssistantReportDetails.reason(reason, details: details)) { reference = $0 }

@@ -302,18 +302,72 @@ func attempt(_ message: Binding<String?>, _ action: () throws -> Void) {
     }
 }
 
-/// A sheet's Save button, a spinner while it saves.
+/// A sheet's Save button, a spinner while it saves (once the save has lasted a moment).
 struct SaveButton: View {
     var title = String(localized: "Save")
     var saving: Bool
     var action: () -> Void
 
     var body: some View {
-        if saving {
-            ProgressView()
-        } else {
-            Button(title, action: action).fontWeight(.semibold)
+        SlowSpinner(busy: saving) { Button(title, action: action).fontWeight(.semibold) }
+    }
+}
+
+// MARK: - Work that takes a moment
+
+extension View {
+    /// Sets `slow` once `busy` has lasted a moment, and clears it as soon as `busy` ends. Most
+    /// saves are done before then, so a screen looks busy (a spinner, greyed out) only for work
+    /// that takes long enough to notice, and a quick save doesn't flash it on its way to closing.
+    func whenSlow(_ busy: Bool, _ slow: Binding<Bool>, after delay: Duration = .milliseconds(300)) -> some View {
+        task(id: busy) {
+            guard busy else { slow.wrappedValue = false; return }
+            try? await Task.sleep(for: delay)
+            if !Task.isCancelled { slow.wrappedValue = true }
         }
+    }
+
+    /// Holds a form still while it saves: it takes no taps from the start, and greys only once the
+    /// save has lasted a moment, so a quick one doesn't flash the whole form grey before it closes.
+    func lockedWhileSaving(_ saving: Bool) -> some View { modifier(SavingLock(saving: saving)) }
+}
+
+private struct SavingLock: ViewModifier {
+    var saving: Bool
+    @State private var slow = false
+
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(!saving)
+            .disabled(saving && slow)
+            .whenSlow(saving, $slow)
+    }
+}
+
+/// A control (Save, Pay, a filled button's words) that gives way to a spinner while `busy`, once
+/// that has lasted a moment. It keeps its room meanwhile, unseen, so nothing beside it moves, and
+/// it takes no taps until the work is done.
+struct SlowSpinner<Content: View>: View {
+    var busy: Bool
+    /// The spinner's colour: white on a filled button.
+    var tint: Color?
+    @ViewBuilder var content: Content
+    @State private var slow = false
+
+    init(busy: Bool, tint: Color? = nil, @ViewBuilder content: () -> Content) {
+        self.busy = busy
+        self.tint = tint
+        self.content = content()
+    }
+
+    var body: some View {
+        let shown = busy && slow
+        content
+            .opacity(shown ? 0 : 1)
+            .overlay { if shown { ProgressView().tint(tint) } }
+            .allowsHitTesting(!busy)
+            .animation(.easeInOut(duration: 0.15), value: shown)
+            .whenSlow(busy, $slow)
     }
 }
 

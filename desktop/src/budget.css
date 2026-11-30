@@ -52,8 +52,20 @@
   padding-top: var(--gutter);
   background: var(--bg);
 }
-.budget-pinned > .notice {
+.budget-pinned > .notice,
+.budget-pinned > .reveal > div > .notice {
   margin: 0 0 10px;
+}
+/* A category's Available pill fades to another month's colour. */
+.available {
+  transition:
+    background-color 0.2s var(--ease),
+    color 0.2s var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .available {
+    transition: none;
+  }
 }
 /* Spending that needs a category (uncategorized.ts): the attention colour the register's labels
    use, as a faint wash with a hairline of it, the count, what it costs, and the way to them. */
@@ -176,6 +188,8 @@
   flex-direction: column;
 }
 .stats dd {
+  /* The widest of the month's figures (BudgetPage), so a figure gaining a digit moves nothing. */
+  min-width: var(--stat-width, 0px);
   margin: 2px 0 0;
   font-size: 16px;
   font-weight: 600;
@@ -324,6 +338,15 @@
   height: 100%;
   border-radius: inherit;
   background: var(--warning);
+  /* Assigning fills the meter to its new length, and its colour turns as it gets there. */
+  transition:
+    width 0.3s var(--ease),
+    background-color 0.3s var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .target-bar i {
+    transition: none;
+  }
 }
 .target-bar.funded i {
   background: color-mix(in srgb, var(--positive) 50%, transparent);
@@ -477,6 +500,11 @@
   background: var(--surface);
   border-inline-start: 1px solid var(--border);
 }
+/* Taller than the window, the inspector scrolls; its parts keep their height rather than
+   squeezing (a button shrank as a section opened below it). */
+.inspector > * {
+  flex-shrink: 0;
+}
 .inspector-head {
   display: flex;
   justify-content: space-between;
@@ -503,6 +531,18 @@
 }
 .inspector .detail-list {
   margin: 0;
+}
+/* What comes and goes in the inspector folds with the gap above it. */
+.inspector > .reveal {
+  --reveal-gap: 12px;
+}
+/* The target's sentence sits closer to the figures above it (.target-status's own -4px, which
+   the reveal's clipping would cut off). */
+.inspector > .reveal.target-reveal.open {
+  margin-block-start: -4px;
+}
+.inspector > .reveal.target-reveal > div > .target-status {
+  margin-top: 0;
 }
 .inspector .notice {
   margin: 0;
@@ -1071,6 +1111,12 @@ button.available:hover {
   color: var(--text-2);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+  transition: opacity 0.2s var(--ease);
+}
+/* After a change, the last figures stay while the new ones are worked out, dimmed only once
+   that's taking a while (QuickAssign). */
+.quick-assign.stale .quick-amount {
+  opacity: 0.5;
 }
 /* Assigning more is the notable direction; giving money back to Unassigned stays quiet. */
 .quick-amount.up {
@@ -1139,6 +1185,14 @@ button.available:hover {
   margin: -6px 0 0;
   color: var(--muted);
   font-size: 12px;
+}
+/* The figures, once worked out: they keep the dialog's spacing inside the reveal they open in. */
+.qa-dialog > .reveal {
+  --reveal-gap: 12px;
+}
+.qa-result {
+  display: grid;
+  gap: 12px;
 }
 .qa-loading {
   display: flex;
@@ -1490,4 +1544,13 @@ button.available:hover {
   margin: 0;
   padding: 2px 14px;
   overflow: auto;
+}
+
+/* Cash age that couldn't be worked out again: the last figure, and a small mark that says why. */
+.age-problem {
+  width: 18px;
+  height: 18px;
+  margin-inline-start: 4px;
+  color: var(--warning);
+  vertical-align: -3px;
 }

@@ -8,6 +8,9 @@ import SwiftUI
 /// the broker's value. Nothing here is worked out by the app but the gain, which is those
 /// changes added up.
 enum Investments {
+    /// Where the connection's status, as last read on this device, is kept for every screen that shows it (`PageKeep`).
+    static let statusPage = "ibkr.status"
+
     /// The budget extra that holds every account's holdings.
     static let key = "investments"
     /// Where a new Interactive Brokers account goes unless the person says otherwise.
@@ -326,18 +329,30 @@ struct HoldingsCard: View {
     /// outside its list, where a lazy row's own destination would be lost.
     var open: () -> Void = {}
 
-    @State private var status: JSON?
-    /// This account in the statement at hand this session, with its deposits to review.
-    @State private var reviewed: JSON?
-    @State private var reviewedRevision = ""
-    @State private var gain: Int64?
+    /// What the card asks for beyond the budget, kept per account so a later visit opens on it
+    /// rather than the card growing a row once it has asked again.
+    @State private var facts = Loaded<CardFacts>()
     @State private var busy = false
     @State private var message: String?
 
-    private struct Key: Equatable {
-        var account: String
-        var version: Int
+    /// The gain, the connection as it stands, and this account in the statement at hand this
+    /// session, with its deposits to review (and the budget revision they were checked against).
+    private struct CardFacts {
+        var gain: Int64?
+        var status: JSON?
+        var reviewed: JSON?
+        var reviewedRevision = ""
     }
+
+    /// The connection is this device's, not the account's: until this card has asked, it starts
+    /// from what any card (or the Interactive Brokers screen) last found, so Sync or Connect is
+    /// there from the first frame.
+    private var status: JSON? {
+        facts.value?.status ?? PageKeep.shared.kept(Investments.statusPage, scope: "", owner: store.pageOwner, as: JSON.self)?.value
+    }
+    private var reviewed: JSON? { facts.value?.reviewed }
+    private var reviewedRevision: String { facts.value?.reviewedRevision ?? "" }
+    private var gain: Int64? { facts.value?.gain }
 
     private var accountId: String { account.text("id") }
     /// Only Interactive Brokers has a connection to ask about and deposits to review: an account
@@ -382,7 +397,8 @@ struct HoldingsCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .task(id: Key(account: accountId, version: store.version)) { await refresh() }
+        // What arrives after the card is up the first time (the gain, Sync, deposits to review) makes room for itself.
+        .loadPage("holdings.card", scope: accountId, version: DayVersion(store.version), refresh: .everyVisit, into: $facts) { try await refresh() }
     }
 
     /// "Prices from 2026-11-13", and that they're a few days old when they are.
@@ -450,26 +466,28 @@ struct HoldingsCard: View {
     /// The gain, off the main thread, the connection as it stands, and the deposits still to
     /// review: the budget keeps what the broker listed, so they show with or without a statement
     /// this session.
-    private func refresh() async {
-        guard let budget = store.budget else { return }
+    private func refresh() async throws -> CardFacts {
+        guard let budget = store.budget else { throw CancellationError() }
         let id = accountId
-        let total = await Task.detached(priority: .userInitiated) { Investments.gain(budget, account: id) }.value
-        guard !Task.isCancelled else { return }
-        gain = total
-        guard byBroker, !busy, let current = try? await store.service("ibkr_status"), !Task.isCancelled else { return }
-        status = current
-        do { try await check() } catch { reviewed = nil }
+        var next = facts.value ?? CardFacts()
+        next.gain = await Task.detached(priority: .userInitiated) { Investments.gain(budget, account: id) }.value
+        guard byBroker, !busy, let current = try? await store.service("ibkr_status") else { return next }
+        PageKeep.shared.keep(Investments.statusPage, scope: "", version: store.version, owner: store.pageOwner, current)
+        next.status = current
+        let revision = store.revision
+        if let all = try? await store.service("ibkr_review_compact") {
+            next.reviewed = all.rows("accounts").first { $0.text("accountId") == accountId }
+            next.reviewedRevision = revision
+        } else {
+            next.reviewed = nil
+        }
+        return next
     }
 
-    /// This account in the statement at hand, against the budget as it is now.
-    @discardableResult
+    /// This account in the statement at hand, against the budget as it is now. The card itself
+    /// catches up as the sync's changes reach the budget (`refresh`).
     private func check() async throws -> JSON? {
-        let revision = store.revision
-        let all = try await store.service("ibkr_review_compact")
-        let mine = all.rows("accounts").first { $0.text("accountId") == accountId }
-        reviewed = mine
-        reviewedRevision = revision
-        return mine
+        try await store.service("ibkr_review_compact").rows("accounts").first { $0.text("accountId") == accountId }
     }
 
     private func sync() {
@@ -479,7 +497,7 @@ struct HoldingsCard: View {
         let name = account.text("name")
         Task {
             do {
-                status = try await store.service("ibkr_fetch")
+                _ = try await store.service("ibkr_fetch")
                 _ = try await store.service("ibkr_apply", ["links": []], changesBudget: true)
                 let mine = try await check()
                 if let problem = mine?.text("error"), !problem.isEmpty {

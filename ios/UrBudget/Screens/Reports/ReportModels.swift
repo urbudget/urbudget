@@ -36,8 +36,8 @@ struct ReportSlice: Identifiable, Hashable, Sendable {
     var value: Int64
     var valueText: String
     var color: Int
-    /// How strongly its colour is drawn: a category is a tint of its group's colour.
-    var shade: Double = 1
+    /// Mixes its colour toward white (above 0) or black (below): a category is a tint of its group's colour.
+    var tint: Double = 0
     var id: String { key }
 }
 
@@ -51,8 +51,8 @@ struct ReportBarRow: Identifiable, Hashable, Sendable {
     var drill = false
     /// A line under its name: a currency's own amount, or a category's group.
     var note: String? = nil
-    /// How strongly its colour is drawn: a category is a tint of its group's colour.
-    var shade: Double = 1
+    /// As a slice's: a category is a tint of its group's colour.
+    var tint: Double = 0
     var id: String { key }
 }
 
@@ -550,22 +550,30 @@ extension ReportMath {
         }
     }
 
-    /// How strongly a category's colour is drawn on the ring of every category: its group's
-    /// colour, lighter the further down its group it comes.
-    static func categoryShade(_ rank: Int) -> Double { Swift.max(0.35, 1 - 0.18 * Double(rank)) }
+    /// A category's tint of its group's colour on the ring of every category: 0 is the colour
+    /// itself, above it mixed toward white, below toward black. Down the group's order they
+    /// alternate lighter and darker, spread evenly over the group, so neighbours never look alike,
+    /// every one is drawn solid, and a category keeps its tint from one period to the next.
+    static func categoryTint(_ place: Int, count: Int) -> Double {
+        guard place > 0, count > 1 else { return 0 }
+        let step = Double((place + 1) / 2)
+        return place % 2 == 1 ? 0.4 * step / Double(count / 2) : -0.3 * step / Double((count - 1) / 2)
+    }
 
     /// Where spending went, every category on one ring: the groups in the budget's order, each
     /// group's categories largest first and in tints of the group's colour, so the ring still reads
     /// by group. The list under it ranks the categories, each with its group.
     static func flatCategoryView(_ data: ReportData, _ ctx: ReportBudget, today: String) -> ReportCategoryModel {
         let totals = totalsBy(data.categories, ctx, group: nil, flat: true)
-        struct Row { var key: String; var label: String; var group: String; var value: Int64; var color: Int; var shade: Double }
+        struct Row { var key: String; var label: String; var group: String; var value: Int64; var color: Int; var tint: Double }
         var ringed: [Row] = []
         for group in ctx.spendingGroups {
-            let inGroup = totals.entries.filter { ctx.groupOf[$0.key] == group && $0.value != 0 }.reportSorted(descending: { $0.value })
-            for (rank, entry) in inGroup.enumerated() {
-                ringed.append(Row(key: entry.key, label: ctx.nameOf[entry.key] ?? entry.key, group: group, value: entry.value,
-                                  color: ctx.colorOf(group), shade: categoryShade(rank)))
+            // Each category keeps its place in the group, and its tint, from one period to the next.
+            let order = groupOrder(ctx, group: group, reported: totals.keys)
+            for (place, id) in order.enumerated() {
+                guard let value = totals[id], value != 0 else { continue }
+                ringed.append(Row(key: id, label: ctx.nameOf[id] ?? id, group: group, value: value, color: ctx.colorOf(group),
+                                  tint: categoryTint(place, count: order.count)))
             }
         }
         let rows = ringed.reportSorted(descending: { $0.value })
@@ -584,12 +592,12 @@ extension ReportMath {
         return ReportCategoryModel(
             group: nil, flat: true, tiles: tiles,
             slices: ringed.filter { $0.value > 0 }.map {
-                ReportSlice(key: $0.key, label: $0.label, value: $0.value, valueText: ctx.money($0.value), color: $0.color, shade: $0.shade)
+                ReportSlice(key: $0.key, label: $0.label, value: $0.value, valueText: ctx.money($0.value), color: $0.color, tint: $0.tint)
             },
             centerValue: ctx.money(total), centerLabel: String(localized: "Spent"),
             rows: rows.map {
                 ReportBarRow(key: $0.key, label: $0.label, valueText: ctx.money($0.value), detail: share($0.value, total), color: $0.color,
-                             fraction: Double(Swift.max(0, $0.value)) / Double(most), drill: true, note: $0.group, shade: $0.shade)
+                             fraction: Double(Swift.max(0, $0.value)) / Double(most), drill: true, note: $0.group, tint: $0.tint)
             },
             help: help,
             changes: data.months.count >= 2 ? changesView(data, ctx, group: nil, flat: true, todayMonth: String(today.prefix(7))) : nil)
@@ -610,13 +618,18 @@ extension ReportMath {
     }
 
     /// Where spending went, by group or by category within one group, with the last month against the average.
-    static func categoryView(_ data: ReportData, _ ctx: ReportBudget, group: String?, today: String) -> ReportCategoryModel {
+    /// A group's categories in the budget's order, then any the report has that the budget doesn't
+    /// list (such as spending with no category).
+    private static func groupOrder(_ ctx: ReportBudget, group: String, reported: [String]) -> [String] {
         var order: [String] = []
-        if let group {
-            var seen = Set<String>()
-            for category in ctx.categories where category.group == group && !category.payment && seen.insert(category.id).inserted { order.append(category.id) }
-            for id in data.categories.keys where ctx.groupOf[id] == group && seen.insert(id).inserted { order.append(id) }
-        }
+        var seen = Set<String>()
+        for category in ctx.categories where category.group == group && !category.payment && seen.insert(category.id).inserted { order.append(category.id) }
+        for id in reported where ctx.groupOf[id] == group && seen.insert(id).inserted { order.append(id) }
+        return order
+    }
+
+    static func categoryView(_ data: ReportData, _ ctx: ReportBudget, group: String?, today: String) -> ReportCategoryModel {
+        let order = group.map { groupOrder(ctx, group: $0, reported: data.categories.keys) } ?? []
         var rank: [String: Int] = [:]
         for (index, id) in order.enumerated() { rank[id] = index }
         func categoryColor(_ id: String) -> Int {
@@ -632,7 +645,10 @@ extension ReportMath {
         }.filter { $0.value != 0 }.reportSorted(descending: { $0.value })
         let total = rows.map(\.value).reportSum
         let other = rows.filter { $0.color == ReportColors.other && $0.value > 0 }
+        // The ring keeps the budget's order, so each slice stays in its place from one period to the next; the list ranks them.
+        let ringOrder = group != nil ? order : ctx.spendingGroups
         var slices = rows.filter { $0.color != ReportColors.other && $0.value > 0 }
+            .sorted { (ringOrder.firstIndex(of: $0.key) ?? .max) < (ringOrder.firstIndex(of: $1.key) ?? .max) }
             .map { ReportSlice(key: $0.key, label: $0.label, value: $0.value, valueText: ctx.money($0.value), color: $0.color) }
         if !other.isEmpty {
             let sum = other.map(\.value).reportSum
@@ -1490,8 +1506,9 @@ extension ReportMath {
         if !apart.isEmpty {
             statement.append(ReportFigureRow(key: "h:apart", title: String(localized: "Not counted in net worth"), style: .section))
             for line in apart {
+                // Under their own heading, not a group's: rows of their own, not a group's.
                 statement.append(ReportFigureRow(key: "x:\(line.account.id)", title: "\(line.account.name) · \(line.section.lowercased())",
-                                                 value: ctx.money(line.end), subtitle: subtitle(line.start, line.end, nil), style: .child))
+                                                 value: ctx.money(line.end), subtitle: subtitle(line.start, line.end, nil)))
             }
         }
         let mixed = lines.contains { $0.section == overdrawn || $0.section == inCredit }

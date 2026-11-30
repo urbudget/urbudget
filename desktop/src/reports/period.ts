@@ -121,12 +121,18 @@ export const defaultPeriod = (month: string, today: string, single: boolean): Pe
   single ? period("month", month, today) : monthsEnding(12, month);
 
 /**
- * The twelve months the strip shows for a report's months: the twelve up to this month, or for an
- * earlier period, the twelve that start with it.
+ * The twelve months the strip shows for a report's months. They are pages of twelve counted back
+ * from this month, so stepping through the months of one page leaves the strip where it is and
+ * only crossing into the page before turns it. A period across two pages ends the strip with it,
+ * and one longer than twelve months shows its last twelve.
  */
 export function stripWindow(from: string, to: string, today: string): { from: string; to: string } {
-  const end = Math.min(index(today), Math.max(index(to), index(from) + 11));
-  return { from: at(end - 11), to: at(end) };
+  const now = index(today),
+    start = index(from),
+    last = Math.min(index(to), now);
+  if (last - start + 1 > 12) return { from: at(last - 11), to: at(last) };
+  const end = now - 12 * Math.floor((now - last) / 12);
+  return start >= end - 11 ? { from: at(end - 11), to: at(end) } : { from: at(last - 11), to: at(last) };
 }
 
 /** How a single month's spending compares with the month before it on the strip, in words. */

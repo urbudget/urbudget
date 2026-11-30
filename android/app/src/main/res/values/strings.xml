@@ -290,6 +290,11 @@
     <string name="common_review">Review</string>
     <string name="common_approve">Approve</string>
     <string name="common_apply">Apply</string>
+    <!-- The notice that counted transactions to approve, for a moment once the last of them is approved, before it folds away. -->
+    <string name="transactions_all_approved">All transactions approved</string>
+    <!-- The register filtered to those needing approval, once none are left. -->
+    <string name="transactions_all_approved_detail">Nothing is waiting for approval.</string>
+    <string name="transactions_show_all">Show all transactions</string>
     <plurals name="transactions_to_approve">
         <item quantity="one">%1$s transaction to approve</item>
         <item quantity="other">%1$s transactions to approve</item>
@@ -1340,6 +1345,10 @@
 
     <!-- Account and sync -->
     <string name="common_try_again">Try again.</string>
+    <!-- A page's Try again, beside why its content couldn't be had. -->
+    <string name="page_try_again">Try again</string>
+    <!-- What a screen reader hears of a page's content while it's being replaced. -->
+    <string name="page_updating">Updating</string>
     <string name="common_continue">Continue</string>
     <string name="billing_cancelled">Purchase cancelled.</string>
     <string name="billing_pending">Payment is pending. Google Play will finish it; restore purchases when it completes.</string>

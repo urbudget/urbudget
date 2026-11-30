@@ -19,8 +19,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.R
 
@@ -37,17 +35,6 @@ internal fun Modifier.cardSegment(index: Int, count: Int, fill: Color): Modifier
 /** A card's fill: white on the grey page, grey on a sheet's white. */
 @Composable
 internal fun cardFill(): Color = if (LocalSheet.current) ur.surface2 else ur.surface
-
-/**
- * A display model built on a worker from `keys`. While a new one builds, the previous one stays
- * on screen; null only until the first is ready.
- */
-@Composable
-internal fun <T> rememberPrepared(vararg keys: Any?, build: suspend () -> T): T? {
-    val latest by rememberUpdatedState(build)
-    val result by produceState<T?>(null, *keys) { value = withContext(Dispatchers.Default) { latest() } }
-    return result
-}
 
 /** A count in a small accent pill, as the desktop's account badges show transactions to approve. */
 @Composable

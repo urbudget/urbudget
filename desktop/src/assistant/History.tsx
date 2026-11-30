@@ -1,8 +1,8 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
-import { Check, LoaderCircle, MessageSquareText, Trash2 } from "lucide-react";
+import { Check, MessageSquareText, Trash2 } from "lucide-react";
 import { formatDate } from "../format";
 import { formatCount, t } from "../i18n";
-import { Popover, type Anchor } from "../ui";
+import { Popover, SlowSpinner, usePageData, type Anchor } from "../ui";
 import { assistant, type Listing, type Usage } from "./api";
 
 /** A moment ("2026-10-16T10:00:00Z") as the day it was here, in the budget's date format. */
@@ -47,19 +47,18 @@ export function History({
   /** Asked for only: whoever hosts this asks the user first. */
   onDelete: () => void;
 }) {
+  // Opened again, even after the panel was closed, it shows the list it had while it reads it
+  // afresh (kept by ui/page.tsx), rather than a spinner and then the list, which also resized it
+  // each time. The first time, it says it's reading only if that takes a while.
+  const list = usePageData<Listing[]>("assistantThreads", "", open ? () => assistant.threads() : null, [], { service: true });
   /** Null until they have been read, and while they couldn't be. */
-  const [threads, setThreads] = useState<Listing[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const threads = list.data ?? null;
+  const failed = !!list.error && !threads;
   const [query, setQuery] = useState("");
-  const read = () => {
-    setFailed(false);
-    return assistant.threads().then(setThreads, () => setFailed(true));
-  };
+  const read = list.reload;
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    setThreads(null);
-    void read();
   }, [open]);
 
   const wanted = query.trim().toLocaleLowerCase();
@@ -90,13 +89,13 @@ export function History({
             failed ? (
               <div className="assistant-history-note" role="alert">
                 {t("The conversations couldn't be loaded.")}
-                <button className="link-button" onClick={() => void read()}>
+                <button className="link-button" onClick={read}>
                   {t("Try again")}
                 </button>
               </div>
             ) : (
-              <div className="assistant-history-note" role="status">
-                <LoaderCircle size={13} className="spin" aria-hidden /> {t("Loading…")}
+              <div className="assistant-history-note">
+                <SlowSpinner size={13} label={t("Conversations")} />
               </div>
             )
           ) : threads.length === 0 ? (

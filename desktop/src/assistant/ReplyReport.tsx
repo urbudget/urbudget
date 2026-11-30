@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { LoaderCircle } from "lucide-react";
 import { Modal } from "../forms";
+import { BusyLabel, BusySpinner } from "../ui";
 import { errorText } from "../format";
 import { assistant, type Provider } from "./api";
 import { t } from "../i18n";
@@ -110,7 +110,7 @@ export function ReplyReport({ text, details: about = "", close }: { text: string
           <div className="form-actions">
             <button type="button" className="secondary" disabled={busy} onClick={close}>{t("Cancel")}</button>
             <button className="primary" disabled={busy || !excerpt.trim() || excerpt.trim().length > 4000 || reason.trim().length > REASON}>
-              {busy && <LoaderCircle size={14} className="spin" />} {busy ? t("Sending…") : t("Send report")}
+              <BusySpinner busy={busy} /> <BusyLabel busy={busy} idle={t("Send report")} working={t("Sending…")} />
             </button>
           </div>
         </form>

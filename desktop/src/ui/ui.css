@@ -255,6 +255,8 @@
   gap: 8px;
   transform: translateX(-50%);
   pointer-events: none;
+  /* They move up out of the way of a bar over the bottom of the page, and back, rather than leap. */
+  transition: bottom 0.18s var(--ease);
 }
 .toast {
   display: flex;
@@ -302,6 +304,121 @@
   from {
     opacity: 0;
     transform: translateY(8px);
+  }
+}
+/* Done: it fades and sinks away (Toast's dismiss keeps it for this). */
+.toast.leaving {
+  pointer-events: none;
+  animation: toast-out 0.16s ease-in forwards;
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* Reveal: what comes or goes opens and folds, so what's below eases to its place rather than
+   jumping. A container that spaces its children with a gap sets --reveal-gap on its reveals: a
+   folded one pulls back by that much, so the gap folds with it instead of closing at the end. */
+.reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-block-start: calc(-1 * var(--reveal-gap, 0px));
+  opacity: 0;
+  transition:
+    grid-template-rows 0.24s var(--ease),
+    margin-block-start 0.24s var(--ease),
+    opacity 0.18s var(--ease);
+}
+.reveal.open {
+  grid-template-rows: 1fr;
+  margin-block-start: 0;
+  opacity: 1;
+}
+.reveal > div {
+  --reveal-gap: 0px;
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    transition: none;
+  }
+}
+
+/* Loading (page.tsx). The window's one progress line sits in a slot under the page header that
+   takes no room: it lies over the top of the page rather than pushing it down. */
+.page-progress-slot {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: 10;
+}
+.page-progress {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s var(--ease);
+}
+.page-progress.on {
+  opacity: 1;
+}
+.page-progress > i {
+  position: absolute;
+  inset-block: 0;
+  width: 30%;
+  background: var(--accent);
+  border-radius: 2px;
+  animation: page-progress 1.2s ease-in-out infinite;
+}
+@keyframes page-progress {
+  from {
+    inset-inline-start: -30%;
+  }
+  to {
+    inset-inline-start: 100%;
+  }
+}
+/* A spinner for something slow keeps its room from the start, and shows once it has waited. */
+.slow-spinner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  visibility: hidden;
+  opacity: 0;
+}
+.slow-spinner.shown {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.2s var(--ease);
+}
+/* Content held from before: laid out as what it wraps (page.tsx's Held). */
+.held {
+  display: contents;
+}
+/* Room for content on its way, with the spinner in its middle. */
+.page-placeholder {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* A still line, rather than one running along. */
+  .page-progress > i {
+    width: 100%;
+    inset-inline-start: 0;
+    animation: none;
+    opacity: 0.6;
+  }
+  .page-progress,
+  .slow-spinner.shown {
+    transition: none;
   }
 }
 

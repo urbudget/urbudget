@@ -1,4 +1,5 @@
 import {
+  cloneElement,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -15,7 +16,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronD
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
 import { errorText, formatDate, money, tone } from "./format";
-import { Menu, Tabs, startEdge, usePinned, useToast, type MenuItem } from "./ui";
+import { Menu, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
 import { useLearnPayee } from "./useLearnPayee";
 import { useCategoryCreator } from "./NewCategory";
 import { textWidth, useColumns } from "./ui/columns";
@@ -367,7 +368,8 @@ export function TransactionsPage({
   // transactions are a tab away. Coming here for particular transactions opens on them.
   const held = !!account && !!holdingsOf(budget, account.id);
   const [view, setView] = useState<"holdings" | "transactions">(register.initialFilter ? "transactions" : "holdings");
-  useEffect(() => setView(register.initialFilter ? "transactions" : "holdings"), [accountId, register.initialFilter]);
+  // Before the frame is drawn, so another account never shows a frame of the last one's view.
+  useLayoutEffect(() => setView(register.initialFilter ? "transactions" : "holdings"), [accountId, register.initialFilter]);
   const views = held && (
     <Tabs<"holdings" | "transactions">
       label={t("View")}
@@ -380,8 +382,12 @@ export function TransactionsPage({
       className="account-views"
     />
   );
+  // The balances share the widest one's width, so one gaining a digit doesn't push the rest along.
+  const statWidth = {
+    "--stat-width": `${Math.max(...[balance, summary?.cleared ?? 0, summary?.uncleared ?? 0, left ?? 0].map((n) => textWidth(money(n), 16, 600, true)))}px`,
+  } as CSSProperties;
   const balances = (
-            <div className="register-summary">
+            <div className="register-summary" style={statWidth}>
               <div className="stat">
                 <span>{account ? t("Working balance") : t("Net worth")}</span>
                 <strong className={tone(balance)}>
@@ -565,7 +571,9 @@ export function Register({
   // once they apply: see the focus effect below.
   const reset = useRef<Filters | null>(null);
   const focus = useRef<string[] | null>(null);
-  useEffect(() => {
+  // These and the scroll below are put back before the frame is drawn: another account showed a
+  // frame of the last one's filters and scroll (often an empty register) first.
+  useLayoutEffect(() => {
     reset.current = fromInitial(initialFilter, budget);
     focus.current = initialFilter?.select?.length ? initialFilter.select : initialFilter?.focus ? [initialFilter.focus] : null;
     setFilters(reset.current);
@@ -577,7 +585,7 @@ export function Register({
   }, [accountId, initialFilter]);
   const query = useDeferredValue(filters.text.trim().toLowerCase());
   const { from, to } = filterRange(filters);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSelected(new Set());
     scroller.current?.scrollTo?.({ top: 0 });
     setScrollTop(0);
@@ -1277,19 +1285,29 @@ export function Register({
     setEditing(null);
     setAdding(true);
   };
-  const approveButton = (r: Row) =>
-    r.t.approved === false && (
+  // Once approved, the dot shrinks away (.approve.gone) rather than vanishing: the same element
+  // stays, out of reach and out of the accessibility tree, so its change can be animated.
+  const approveButton = (r: Row) => {
+    const waiting = r.t.approved === false;
+    return (
       <button
-        className="approve"
-        title={t("Waiting for approval: click to approve (A)")}
-        aria-label={t("Approve {payee} {date}", { payee: r.payee, date: r.t.date })}
-        onClick={() =>
-          edit((b) => {
-            b.transactions.find((x) => x.id === r.t.id)!.approved = true;
-          })
+        className={`approve${waiting ? "" : " gone"}`}
+        disabled={!waiting}
+        tabIndex={waiting ? undefined : -1}
+        aria-hidden={waiting ? undefined : true}
+        title={waiting ? t("Waiting for approval: click to approve (A)") : undefined}
+        aria-label={waiting ? t("Approve {payee} {date}", { payee: r.payee, date: r.t.date }) : undefined}
+        onClick={
+          waiting
+            ? () =>
+                edit((b) => {
+                  b.transactions.find((x) => x.id === r.t.id)!.approved = true;
+                })
+            : undefined
         }
       />
     );
+  };
   const clearButton = (r: Row) => (
     <button
       className={`clear-button ${r.status}`}
@@ -1321,6 +1339,7 @@ export function Register({
       initial={initial}
       reverse={reverse}
       onLines={initial ? setEditLines : undefined}
+      openFrom={initial ? rowHeight : 0}
       focus={focus}
       available={available}
       onCreateCategory={categories.create}
@@ -1346,6 +1365,7 @@ export function Register({
   );
   const bulkBar = (
     <BulkBar
+      key="bulk"
       budget={budget}
       count={chosen.length}
       totals={chosenTotals}
@@ -1357,6 +1377,24 @@ export function Register({
       onAsk={onAsk && (() => onAsk(chosen))}
     />
   );
+  // A change to the transactions or schedules (one entered, skipped, added, deleted or saved from
+  // the editor) moves rows: they glide to their new places. Another account, filter or order
+  // just shows its rows.
+  const seen = useRef({ transactions: budget.transactions, schedules: budget.schedules, filters, sort, accountId });
+  const edited =
+    (seen.current.transactions !== budget.transactions || seen.current.schedules !== budget.schedules) &&
+    seen.current.filters === filters &&
+    seen.current.sort === sort &&
+    seen.current.accountId === accountId;
+  useFlip(scroller, edited);
+  // What was on screen, once it is (a render can run twice before it shows).
+  useLayoutEffect(() => {
+    seen.current = { transactions: budget.transactions, schedules: budget.schedules, filters, sort, accountId };
+  });
+  // When the selection ends, the bar as it last was drops away rather than vanishing.
+  const barShown = useExit(chosen.length > 0);
+  const lastBar = useRef<typeof bulkBar | null>(null);
+  if (chosen.length) lastBar.current = bulkBar;
   return (
     <section
       className={`register${all ? " all" : ""}${chosen.length ? " has-selection" : ""}${showMemo ? "" : " no-memo"}${showFlag ? "" : " no-flag"}${compact ? " compact" : ""}${!all && !shownColumns.includes("balance") ? " no-balance" : ""}`}
@@ -1480,6 +1518,7 @@ export function Register({
               return (
                 <div
                   key={item.key}
+                  data-flip={item.key}
                   role="row"
                   className={`reg-row upcoming${u.s.paused ? " paused" : ""}`}
                   title={u.s.paused ? t("Scheduled · {often} · Paused", { often }) : t("Scheduled · {often}", { often })}
@@ -1596,7 +1635,7 @@ export function Register({
                   ? t(NEEDS_CATEGORY)
                   : (categoryNames.get(s.categoryId ?? "") ?? noCategory(onBudget(item.r.t.accountId) ? s.amount : null));
               return (
-                <div key={item.key} role="row" className="reg-row split-line">
+                <div key={item.key} data-flip={item.key} role="row" className="reg-row split-line">
                   <span role="cell" />
                   <span role="cell" className="flag-cell" />
                   <span role="cell" />
@@ -1632,6 +1671,7 @@ export function Register({
               <div
                 key={r.key}
                 id={`reg-${r.key}`}
+                data-flip={r.key}
                 role="row"
                 aria-selected={picked}
                 className={`reg-row${picked ? " selected" : ""}${cursor === r.key ? " cursor" : ""}${tx.approved === false ? " unapproved" : ""}${future ? " future" : ""}`}
@@ -1862,7 +1902,7 @@ export function Register({
           save={(names) => edit((b) => setFlagNames(b, names))}
         />
       )}
-      {chosen.length > 0 && bulkBar}
+      {barShown && (chosen.length > 0 ? bulkBar : lastBar.current && cloneElement(lastBar.current, { leaving: true }))}
       {categories.dialog}
     </section>
   );

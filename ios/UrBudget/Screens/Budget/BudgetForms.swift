@@ -19,16 +19,15 @@ struct FormSheet<Content: View>: View {
                 content
                 if let error { FormErrorView(message: error) }
             }
-            .disabled(saving)
+            .lockedWhileSaving(saving)
             .navigationTitle(title)
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.lockedWhileSaving(saving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
+                    SlowSpinner(busy: saving) {
                         Button(confirm, role: destructive ? .destructive : nil) {
+                            guard !saving else { return }
                             saving = true
                             error = nil
                             Task {

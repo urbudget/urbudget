@@ -71,7 +71,7 @@ import {
 import { TransactionsPage } from "./Register";
 import { demoBudget } from "./demo";
 import { configureFormat } from "./format";
-import { ToastProvider } from "./ui";
+import { ToastProvider, forgetPages } from "./ui";
 
 afterEach(() => {
   cleanup();
@@ -516,7 +516,9 @@ it("waits for the page, says when it can't be read, and shows an account never v
   expect(within(section).queryByText("Value")).toBeNull();
   await act(async () => answer(brokerPage()));
   expect(within(section).getByText("Gain over 1 year")).toBeTruthy();
+  // Each part starts as a window would, with nothing kept from the last.
   cleanup();
+  forgetPages();
 
   engine.error = new Error("The engine is busy.");
   render(<Header start={budget()} />);
@@ -525,6 +527,7 @@ it("waits for the page, says when it can't be read, and shows an account never v
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Gain over 1 year")).toBeTruthy();
   cleanup();
+  forgetPages();
 
   // Before the first value there are no periods: the value, and nothing to chart.
   engine.page = { ...brokerPage(), days: [], values: [], gains: [], periods: [], dayChange: null, monthly: [] };

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ByCategory, ByPayee, SpendingCalendar, categoryShade, flatCategories } from "./Spending";
+import { ByCategory, ByPayee, SpendingCalendar, categoryTint, flatCategories } from "./Spending";
 import type { Scope } from "./shared";
 
 afterEach(cleanup);
@@ -71,11 +71,13 @@ function categoryScope(show = vi.fn()): Scope {
 it("puts every category on one ring in tints of its group's colour, and ranks them all beside it", () => {
   const { ring, rows } = flatCategories(categoryScope().data.categories, categoryScope());
   // The ring keeps each group's categories together, largest first; the list is by amount.
-  expect(ring.map((r) => [r.label, r.color, Math.round(r.shade! * 100)])).toEqual([
-    ["Rent", "blue", 100], ["Power", "blue", 82], ["Groceries", "orange", 100], ["Takeaway", "orange", 82],
+  expect(ring.map((r) => [r.label, r.color, r.tint])).toEqual([
+    ["Rent", "blue", 0], ["Power", "blue", 0.4], ["Groceries", "orange", 0], ["Takeaway", "orange", 0.4],
   ]);
   expect(rows.map((r) => [r.label, r.sub])).toEqual([["Rent", "Bills"], ["Groceries", "Food"], ["Takeaway", "Food"], ["Power", "Bills"]]);
-  expect(categoryShade(9)).toBe(0.35);
+  // Down a group they alternate lighter and darker, evenly, the first in the group's own colour.
+  expect([0, 1, 2, 3, 4].map((p) => categoryTint(p, 5))).toEqual([0, 0.2, -0.15, 0.4, -0.3]);
+  expect(categoryTint(0, 1)).toBe(0);
 });
 
 it("switches the ring between groups and categories, and remembers which", () => {

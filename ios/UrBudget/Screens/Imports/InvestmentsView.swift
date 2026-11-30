@@ -9,11 +9,23 @@ import UniformTypeIdentifiers
 /// device shows it. A statement saved from Client Portal as a file reads the same way.
 struct InvestmentsView: View {
     @Environment(BudgetStore.self) private var store
-    @State private var status: JSON?
-    /// The last statement's accounts against the budget (`ibkr_review_compact`), and the budget
-    /// revision they were checked against.
-    @State private var review: JSON?
-    @State private var reviewRevision = ""
+    /// The connection, and the last statement's accounts against the budget, kept so the screen
+    /// opens on them rather than building itself again each visit.
+    @State private var connection = Loaded<Connection>()
+    /// Counts the times the connection is asked to be read again (Try again).
+    @State private var statusReads = 0
+
+    /// The connection as it stands, with the last statement's accounts against the budget
+    /// (`ibkr_review_compact`) and the budget revision they were checked against.
+    private struct Connection {
+        var status: JSON
+        var review: JSON?
+        var reviewRevision = ""
+    }
+
+    private var status: JSON? { connection.value?.status }
+    private var review: JSON? { connection.value?.review }
+    private var reviewRevision: String { connection.value?.reviewRevision ?? "" }
     @State private var query = ""
     @State private var token = ""
     /// Where each account that fills nothing yet goes: `Investments.newAccount`, a tracking
@@ -36,6 +48,8 @@ struct InvestmentsView: View {
     @State private var removingLogin: IdentifiedText?
     /// The request for Client Portal's query builder was copied.
     @State private var copied = false
+    /// What's running has taken a moment: only then does the screen say it's checking.
+    @State private var slow = false
     /// Sync once a day when the app opens (Investments.dailySync).
     @AppStorage(Investments.dailyKey) private var daily = true
 
@@ -60,12 +74,14 @@ struct InvestmentsView: View {
         let targets = targets
         let adding = Investments.adding(accounts, into: into, targets: targets)
         AppList {
-            if let error { FormErrorView(message: error) }
+            // A connection that couldn't be read again keeps what it showed, with why under the bar.
+            if let error = error ?? (status != nil ? connection.error : nil) { FormErrorView(message: error) }
             if status == nil {
-                if busy {
-                    HStack(spacing: 10) { ProgressView(); Text("Checking the connection…").foregroundStyle(Color.secondary) }
-                } else {
-                    Button("Try again") { loadStatus() }
+                if let problem = connection.error {
+                    FormErrorView(message: problem)
+                    Button("Try again") { statusReads += 1 }
+                } else if connection.slow {
+                    ProgressRow("Checking the connection…")
                 }
             } else if accounts.isEmpty {
                 if connected {
@@ -107,7 +123,9 @@ struct InvestmentsView: View {
         .groupedList()
         .navigationTitle("Interactive Brokers")
         .inlineTitle()
-        .task { if status == nil { loadStatus() } }
+        .whenSlow(busy, $slow)
+        .pageProgress(updating: status != nil && connection.slow)
+        .loadPage("investments", version: statusReads, refresh: .everyVisit, into: $connection) { try await read(try await store.service("ibkr_status")) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.xml, .text, .data]) { read($0) }
         .sheet(item: $deposits) { request in
             DepositsReview(request: request) { recheck() }
@@ -215,10 +233,8 @@ struct InvestmentsView: View {
             }
             .disabled(!hasStore || busy || !pasted)
             if working == "connect" {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Interactive Brokers is preparing your statement. This can take a minute.").font(.footnote).foregroundStyle(Color.secondary)
-                }
+                // It does take a while, so this says so from the start.
+                ProgressRow("Interactive Brokers is preparing your statement. This can take a minute.", small: true)
             }
         } header: {
             SetupStepHeader(number: 3, title: String(localized: "Paste both here"))
@@ -448,7 +464,7 @@ struct InvestmentsView: View {
                 bring(fetch: adding.isEmpty && connected)
             } label: {
                 HStack(spacing: 8) {
-                    if working == "sync" { ProgressView() }
+                    if working == "sync" { ProgressMark(busy: true, label: "Syncing…", after: .zero) }
                     Text(adding.isEmpty ? (working == "sync" ? String(localized: "Syncing…") : String(localized: "Sync now"))
                                         : (working == "sync" ? String(localized: "Adding…") : String(localized: "Add to my budget")))
                         .fontWeight(.semibold)
@@ -479,26 +495,46 @@ struct InvestmentsView: View {
     }
 
     /// Takes a status in, and the statement it holds against the budget.
+    /// The statement is checked before anything changes, so the connection and its accounts show
+    /// together rather than the screen building itself in two steps.
+    private func read(_ next: JSON) async throws -> Connection {
+        // Every screen that shows the connection starts from this one (an account's holdings card).
+        PageKeep.shared.keep(Investments.statusPage, scope: "", version: store.version, owner: store.pageOwner, next)
+        guard !next.rows("accounts").isEmpty else { return Connection(status: next) }
+        let revision = store.revision
+        do {
+            return Connection(status: next, review: try await store.service("ibkr_review_compact"), reviewRevision: revision)
+        } catch {
+            self.error = BudgetStore.readable(error)
+            return Connection(status: next)
+        }
+    }
+
     private func show(_ next: JSON) async throws {
-        status = next
-        if next.rows("accounts").isEmpty { review = nil } else { _ = try await check() }
+        let read = try await read(next)
+        withAnimation(.snappy) { connection.put(read) }
+    }
+
+    /// The connection with what changed in it (a fetch's status, a new check of the statement).
+    private func update(_ change: (inout Connection) -> Void) {
+        guard var next = connection.value else { return }
+        change(&next)
+        withAnimation(.snappy) { connection.put(next) }
     }
 
     @discardableResult
     private func check() async throws -> JSON {
         let revision = store.revision
         let next = try await store.service("ibkr_review_compact")
-        review = next
-        reviewRevision = revision
+        update {
+            $0.review = next
+            $0.reviewRevision = revision
+        }
         return next
     }
 
     private func recheck() {
         run("check") { _ = try await check() }
-    }
-
-    private func loadStatus() {
-        run("status") { try await show(try await store.service("ibkr_status")) }
     }
 
     private func connect() {
@@ -544,10 +580,14 @@ struct InvestmentsView: View {
         let links = Investments.links(accounts, into: into, rates: rates, targets: targets)
         let count = Investments.adding(accounts, into: into, targets: targets).count
         run("sync") {
-            if fetch { status = try await store.service("ibkr_fetch") }
+            if fetch {
+                let fetched = try await store.service("ibkr_fetch")
+                update { $0.status = fetched }
+            }
             _ = try await store.service("ibkr_apply", ["links": .array(links)], changesBudget: true)
             let next = try await check()
-            status = try await store.service("ibkr_status")
+            let current = try await store.service("ibkr_status")
+            update { $0.status = current }
             if let failed = next.rows("accounts").first(where: { !$0.text("accountId").isEmpty && !$0.text("error").isEmpty }) {
                 error = failed.text("error")
             } else if count > 0 {
@@ -628,6 +668,8 @@ struct DepositsReview: View {
     @State private var decisions: [Int: String] = [:]
     @State private var problem: String?
     @State private var importing = false
+    /// The matches have taken a moment to check: only then is there a spinner.
+    @State private var slow = false
 
     var body: some View {
         let counts = rows.map { BankReview.counts($0, decisions) } ?? (importing: 0, undecided: 0)
@@ -651,7 +693,7 @@ struct DepositsReview: View {
                         Text(BankReview.matchingNote)
                     }
                 } else if problem == nil {
-                    HStack(spacing: 10) { ProgressView(); Text("Checking matches…").foregroundStyle(Color.secondary) }
+                    if slow { ProgressRow("Checking matches…") }
                 }
             }
             .groupedList()
@@ -660,9 +702,7 @@ struct DepositsReview: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(importing) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if importing {
-                        ProgressView()
-                    } else {
+                    SlowSpinner(busy: importing) {
                         Button("Import \(counts.importing)") { submit(count: counts.importing) }
                             .fontWeight(.semibold)
                             .disabled(rows == nil || counts.undecided > 0 || counts.importing == 0)
@@ -670,6 +710,7 @@ struct DepositsReview: View {
                 }
             }
             .task { await prepare() }
+            .whenSlow(rows == nil && problem == nil, $slow)
         }
         .interactiveDismissDisabled(importing)
     }

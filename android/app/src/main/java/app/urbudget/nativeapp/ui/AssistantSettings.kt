@@ -75,7 +75,7 @@ internal fun AssistantSettingsDialog(controller: AssistantController, vm: Budget
                                 "saving" -> R.string.assistant_sign_in_saving
                                 else -> R.string.assistant_sign_in_waiting
                             }))
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            PageProgress(heldFor(true))
                             OutlinedButton(controller::cancelSignIn) { Text(stringResource(R.string.assistant_cancel_sign_in)) }
                         } else if (ready) OutlinedButton(controller::signOut, enabled = "signOut" !in state.busy) { Text(stringResource(R.string.assistant_sign_out)) }
                         else {

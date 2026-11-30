@@ -138,6 +138,15 @@
   box-shadow: var(--shadow);
   transition: border-color 0.12s var(--ease);
 }
+/* A card's figure, note and chart, laid out as the card's own. */
+.report-card-shown {
+  display: contents;
+}
+/* A card waiting for its figures keeps a loaded card's height: its figure's line, its note's,
+   and an empty bar where the chart goes, each the size of what replaces it. */
+.report-card-waiting .split-bar {
+  visibility: hidden;
+}
 .report-card:hover {
   border-color: var(--border-strong);
 }
@@ -189,6 +198,17 @@
 .report-card-note {
   color: var(--muted);
   font-size: 12px;
+}
+/* Why a card's figures couldn't be read, on its note's one line. */
+.report-card-error {
+  display: flex;
+  gap: 6px;
+  color: var(--negative);
+  white-space: nowrap;
+}
+.report-card-error span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .report-card .spark {
   margin-top: 12px;
@@ -331,8 +351,11 @@
   gap: 12px;
   transition: opacity 0.15s;
 }
+/* Figures held from before an edit dim once working them out again is slow (usePageData's `slow`). */
 .report-body.loading {
   opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.2s var(--ease);
 }
 .report-tiles {
   display: grid;
@@ -554,6 +577,8 @@
 .bar-list-track i {
   display: block;
   height: 100%;
+  /* New figures grow or shrink the bar from where it was. */
+  transition: width 0.45s cubic-bezier(0.2, 0.7, 0.3, 1);
   border-start-start-radius: 0;
   border-start-end-radius: 4px;
   border-end-end-radius: 4px;
@@ -642,9 +667,33 @@
   background: var(--surface-2);
   font-weight: 600;
 }
-.report-table .child-line td:first-child {
-  padding-inline-start: 30px;
+/* A group's own rows (its categories, a section's accounts and holdings) sit in under it, a step
+   smaller and quieter, on a line that joins them to it under the group's chevron; at the last of
+   them the line stops short. The group's name is weightier than theirs. */
+.report-table .group-line td:first-child,
+.report-table .group-line .link-button {
+  font-weight: 600;
+}
+.report-table .child-line td {
   color: var(--text-2);
+  font-size: 12.5px;
+}
+.report-table .child-line td:first-child {
+  position: relative;
+  padding-inline-start: 40px;
+}
+.report-table .child-line td:first-child::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-start: 18px;
+  width: 2px;
+  background: var(--border-strong);
+  content: "";
+}
+.report-table .child-line:not(:has(+ .child-line)) td:first-child::before {
+  bottom: 10px;
+  border-radius: 0 0 1px 1px;
 }
 /* A sentence across a table's columns: it wraps, where the cells around it never do. */
 .report-table .note-row td {
@@ -677,7 +726,6 @@
 .report-table .group-line .link-button {
   padding: 0;
   color: var(--text);
-  font-weight: 500;
 }
 
 /* Magnitude in one hue: five steps from the first series colour toward the surface. */
@@ -1162,6 +1210,45 @@ rect.heat-cell.selectable {
   flex: none;
 }
 
+/* A new period's name slides in from the way the arrows point; the old one is gone at once. */
+.period-text {
+  display: inline-block;
+}
+.period-text.from-end {
+  animation: period-from-end 0.26s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+.period-text.from-start {
+  animation: period-from-start 0.26s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+@keyframes period-from-end {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+@keyframes period-from-start {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+}
+[dir="rtl"] .period-text.from-end {
+  animation-name: period-from-start;
+}
+[dir="rtl"] .period-text.from-start {
+  animation-name: period-from-end;
+}
+
+/* A figure that has just changed fades in where the last one was. */
+.fresh {
+  animation: fresh-figure 0.22s ease-out;
+}
+@keyframes fresh-figure {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Twelve months of spending over a report; a column goes to its month */
 .month-strip {
   display: flex;
@@ -1170,6 +1257,11 @@ rect.heat-cell.selectable {
 }
 .month-strip.stale {
   opacity: 0.55;
+  transition: opacity 0.2s var(--ease);
+}
+/* Room for the strip before its first columns are in: as tall as it will be. */
+.month-strip-room:empty {
+  min-height: 71px;
 }
 .month-strip-columns {
   display: flex;
@@ -1203,6 +1295,11 @@ rect.heat-cell.selectable {
   border-radius: 4px 4px 0 0;
   background: var(--series-other);
   opacity: 0.55;
+  /* A new period moves the columns and the marking rather than redrawing them. */
+  transition:
+    height 0.4s cubic-bezier(0.2, 0.7, 0.3, 1),
+    background-color 0.2s,
+    opacity 0.2s;
 }
 .month-strip-columns button.on {
   color: var(--text);
@@ -1227,4 +1324,16 @@ rect.heat-cell.selectable {
 /* The Group / Category switch beside a panel's title */
 .report-panel .panel-title > .num > .tabs {
   vertical-align: middle;
+}
+
+/* A window that asks for less motion gets the new figures as they are. */
+@media (prefers-reduced-motion: reduce) {
+  .period-text,
+  .fresh {
+    animation: none;
+  }
+  .month-strip-columns i,
+  .bar-list-track i {
+    transition: none;
+  }
 }

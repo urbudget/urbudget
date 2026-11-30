@@ -63,11 +63,8 @@ struct WelcomeView: View {
                     TemplatePicker(selection: $template)
                     // The one thing this screen is for, so it's the one filled button on it.
                     Button(action: create) {
-                        HStack(spacing: 8) {
-                            if store.busy { ProgressView().tint(.white) }
-                            Text("Create my budget").fontWeight(.semibold)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                        SlowSpinner(busy: store.busy, tint: .white) { Text("Create my budget").fontWeight(.semibold) }
+                            .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)

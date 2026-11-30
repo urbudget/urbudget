@@ -133,6 +133,8 @@ struct YnabImportView: View {
     @State private var previewRevision = ""
     @State private var fileError: String?
     @State private var reading = false
+    /// The export has taken a moment to read: only then is there a spinner.
+    @State private var slowReading = false
     @State private var confirmReplace = false
     @State private var generation = 0
     /// Export files opened from another app (Files, Mail, AirDrop), read when the screen appears.
@@ -202,6 +204,7 @@ struct YnabImportView: View {
         }
         .task { await loadTokens(initial: true) }
         .task(id: credentialKey) { await loadPlans() }
+        .whenSlow(reading, $slowReading)
         .onReceive(NotificationCenter.default.publisher(for: .urbudgetHostEvent)) { note in
             if let event = note.hostEvent, event.name == "ynab-import-progress", busy { progress = event.payload.string }
         }
@@ -213,7 +216,8 @@ struct YnabImportView: View {
         }
         ToolbarItem(placement: .confirmationAction) {
             if busy {
-                ProgressView()
+                // An import takes a while, and says where it's up to under the bar.
+                ProgressMark(busy: true, label: "Importing…", after: .zero)
             } else if let differences {
                 Button("Import anyway") { accept(differences) }.fontWeight(.semibold).disabled(store.revision != reviewRevision)
             } else if let conflicts {
@@ -245,10 +249,7 @@ struct YnabImportView: View {
         }
         if busy {
             Section {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(progress ?? String(localized: "Importing…")).foregroundStyle(Color.secondary)
-                }
+                ProgressRow(text: Text(progress ?? String(localized: "Importing…")))
             }
         }
     }
@@ -321,7 +322,7 @@ struct YnabImportView: View {
             } else {
                 LabeledContent("Plan") {
                     if loadingPlans {
-                        ProgressView()
+                        ProgressMark(busy: true)
                     } else {
                         Text(plansError != nil ? "No plans to show" : "Paste your token to choose a plan").foregroundStyle(Color.secondary)
                     }
@@ -473,9 +474,7 @@ struct YnabImportView: View {
         } footer: {
             Text("A full YNAB API export (.json) can be imported too.")
         }
-        if reading {
-            HStack(spacing: 10) { ProgressView(); Text("Reading the export…").foregroundStyle(Color.secondary) }
-        }
+        if reading && slowReading { ProgressRow("Reading the export…") }
         if let fileError { FormErrorView(message: fileError) }
         if let preview { previewContent(preview, fromFiles: !json) }
     }

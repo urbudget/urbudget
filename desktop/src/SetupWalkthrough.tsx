@@ -43,7 +43,7 @@ import {
   type SetupPreview,
 } from "./setup";
 import { useBudgetTemplates } from "./TemplatePicker";
-import { useToast } from "./ui";
+import { SlowSpinner, useToast } from "./ui";
 import type { Budget, BudgetTemplate, Summary } from "./types";
 import "./setup.css";
 
@@ -409,7 +409,7 @@ function CategoryChoice({
         <>
           {/* The set alone: its chips below say what it holds. "No categories" isn't offered: Skip setup does that. */}
           <select className="setup-set" aria-label={t("Categories")} value={templateId} disabled={!templates} onChange={(e) => onTemplate(e.target.value)}>
-            {!templates && <option value={templateId}>{t("Loading…")}</option>}
+            {!templates && <option value={templateId} />}
             {(templates ?? [])
               .filter((x) => x.groups.length)
               .map((x) => (
@@ -690,7 +690,7 @@ function AssignPlan({
   onToSpare: (on: boolean) => void;
   format: Money;
 }) {
-  if (!plan) return failed ? null : <p className="muted" role="status">{t("Working it out…")}</p>;
+  if (!plan) return failed ? null : <p className="muted"><SlowSpinner size={14}>{t("Working it out…")}</SlowSpinner></p>;
   const { total, left, short, cards, toCards, owed, cardsShort } = sums(plan);
   const sparing = spared(plan, toSpare) > 0;
   const funded = plan.rows.filter((row) => row.amount > 0);
@@ -1288,8 +1288,8 @@ export function SetupWalkthrough({
   if (session.mode === "draft") return <DraftSetup onBudget={(step) => onSession({ mode: "budget", step })} {...shared} />;
   if (!budget)
     return (
-      <p className="setup muted" role="status">
-        {t("Opening your budget…")}
+      <p className="setup muted">
+        <SlowSpinner size={14}>{t("Opening your budget…")}</SlowSpinner>
       </p>
     );
   return <BudgetSetup key={budgetId} budget={budget} budgetId={budgetId} summary={summary} edit={edit} start={session.step} {...shared} />;

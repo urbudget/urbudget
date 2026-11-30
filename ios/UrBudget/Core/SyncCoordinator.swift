@@ -12,6 +12,10 @@ final class SyncCoordinator {
     /// The latest account and sync status (`cloud_status`), for badges and the sync screen.
     private(set) var status: JSON?
     private(set) var syncing = false
+    /// Set once a sync has lasted a moment, and cleared as it ends. Most passes are over in a
+    /// fraction of a second, every thirty while the app is open: a status line or spinner that
+    /// showed each of them would blink on its own every half minute.
+    private(set) var showsSyncing = false
     private(set) var pending = false
     /// A sync code the phone's own Camera opened the app with (`urbudget://…`), until Account &
     /// sync has acted on it.
@@ -45,7 +49,7 @@ final class SyncCoordinator {
     enum Standing { case paused, syncing, attention, idle, offline, waiting, onDevice, synced }
 
     var standing: Standing {
-        Self.standing(unlocked: unlocked, enabled: status?["sync"]["enabled"].bool == true, syncing: syncing, pending: pending, report: lastReport)
+        Self.standing(unlocked: unlocked, enabled: status?["sync"]["enabled"].bool == true, syncing: showsSyncing, pending: pending, report: lastReport)
     }
 
     nonisolated static func standing(unlocked: Bool, enabled: Bool, syncing: Bool, pending: Bool, report: JSON?) -> Standing {
@@ -186,7 +190,15 @@ final class SyncCoordinator {
         guard let store, !syncing else { return lastReport ?? [:] }
         syncing = true
         lastAttempt = Date()
-        defer { syncing = false }
+        let shows = Task { [weak self] in
+            guard (try? await Task.sleep(for: .milliseconds(600))) != nil, let self, self.syncing else { return }
+            self.showsSyncing = true
+        }
+        defer {
+            shows.cancel()
+            syncing = false
+            showsSyncing = false
+        }
         let report: JSON
         do { report = try await store.service("sync_now") }
         catch { await refreshStatus(); throw error }

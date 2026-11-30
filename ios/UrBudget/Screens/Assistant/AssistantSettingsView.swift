@@ -62,7 +62,8 @@ struct AssistantSettingsView: View {
                     } label: {
                         HStack {
                             Text("Refresh available models")
-                            if controller.busy.contains("models") { Spacer(); ProgressView() }
+                            Spacer()
+                            ProgressMark(busy: controller.busy.contains("models"))
                         }
                     }
                     .disabled(controller.busy.contains("models"))
@@ -199,10 +200,8 @@ struct AssistantSettingsView: View {
                     .foregroundStyle(Color.secondary)
             }
             if signingIn {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(signInStage(status?.text("signInPhase") ?? "")).foregroundStyle(Color.secondary)
-                }
+                // Signing in waits on a page in the browser: this says where it's got to from the start.
+                ProgressRow(text: Text(signInStage(status?.text("signInPhase") ?? "")))
                 Button("Cancel sign-in", role: .cancel) { controller.cancelSignIn() }
             } else if ready {
                 Button("Sign out", role: .destructive) { signingOut = true }
@@ -262,7 +261,8 @@ struct AssistantSettingsView: View {
                 } label: {
                     HStack {
                         Text(checking ? "Checking key…" : "Verify and save key").fontWeight(.semibold)
-                        if checking { Spacer(); ProgressView() }
+                        Spacer()
+                        ProgressMark(busy: checking)
                     }
                 }
                 .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || checking)

@@ -15,14 +15,17 @@ struct RegisterIndex: Sendable {
         var approved: Bool
         var categories: Set<String>
         var flag: String
-        var search: [String]
+        /// What a search looks in (payee, memo, date, accounts, categories and splits, the amount),
+        /// folded once here, a line each, so a search is plain substring matching: quick enough to
+        /// run as it's typed on the main thread.
+        var search: String
         /// Which lines need a category (desktop's uncategorized rule), by split index.
         var needsCategory: Set<Int>
 
         func amount(for account: String) -> Int64 { account.isEmpty ? amount : accountAmounts[account] ?? 0 }
     }
 
-    struct Filter: Equatable, Sendable {
+    struct Filter: Hashable, Sendable {
         var account = ""
         var status = ""
         var category = ""
@@ -47,9 +50,30 @@ struct RegisterIndex: Sendable {
         Set(entries.lazy.filter { !$0.approved && (account.isEmpty || $0.accountAmounts[account] != nil) }.map(\.id))
     }
 
+    /// The transactions waiting for approval in an account's register (or all), read from the
+    /// budget as it stands rather than from an index of an earlier snapshot.
+    static func awaitingApproval(in budget: JSON, account: String = "") -> Set<String> {
+        Set(budget.rows("transactions").lazy
+            .filter { !$0.flag("approved", true) && (account.isEmpty || accountIds($0).contains(account)) }
+            .map { $0.text("id") })
+    }
+
+    /// The accounts whose registers show a transaction: its own, and those it transfers to.
+    static func accountIds(_ t: JSON) -> Set<String> {
+        var ids: Set<String> = [t.text("accountId")]
+        if !t.text("transferAccountId").isEmpty { ids.insert(t.text("transferAccountId")) }
+        for part in t.rows("splits") where !part.text("transferAccountId").isEmpty { ids.insert(part.text("transferAccountId")) }
+        return ids
+    }
+
+    /// Text as a search compares it: case and accents aside.
+    static func folded(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
     func matching(_ filter: Filter) -> [Entry] {
         if filter.invalidAmount { return [] }
-        let terms = filter.search.split(whereSeparator: \.isWhitespace).map(String.init)
+        let terms = filter.search.split(whereSeparator: \.isWhitespace).map { Self.folded(String($0)) }
         var found = entries.filter { row in
             if !filter.only.isEmpty && !filter.only.contains(row.id) { return false }
             if !filter.account.isEmpty && row.accountAmounts[filter.account] == nil { return false }
@@ -72,8 +96,9 @@ struct RegisterIndex: Sendable {
             let size = row.amount(for: filter.account).magnitude
             if let minimum = filter.minimum, size < minimum.magnitude { return false }
             if let maximum = filter.maximum, size > maximum.magnitude { return false }
-            // Every word must appear in some field.
-            return terms.allSatisfy { term in row.search.contains { $0.localizedCaseInsensitiveContains(term) } }
+            // Every word must appear in some field. The fields are a line each, and a word has no
+            // line break in it, so a word never matches across two of them.
+            return terms.allSatisfy { row.search.contains($0) }
         }
         switch filter.order {
         case "oldest": found.sort { $0.date < $1.date }
@@ -93,9 +118,7 @@ struct RegisterIndex: Sendable {
         let uncategorized = Uncategorized(budget: budget)
         entries = budget.rows("transactions").map { t in
             let splits = t.rows("splits")
-            var accountIds: Set<String> = [t.text("accountId")]
-            if !t.text("transferAccountId").isEmpty { accountIds.insert(t.text("transferAccountId")) }
-            for part in splits where !part.text("transferAccountId").isEmpty { accountIds.insert(part.text("transferAccountId")) }
+            let accountIds = Self.accountIds(t)
             var needs: Set<Int> = []
             var tags: Set<String> = []
             for (index, part) in splits.enumerated() {
@@ -117,9 +140,9 @@ struct RegisterIndex: Sendable {
                 transaction: t, id: t.text("id"), date: t.text("date"), created: t.text("createdAt"),
                 payeeOrder: t.text("payee").lowercased(), amount: amount, accountAmounts: amounts, status: t.text("status"),
                 accountStatuses: statuses, approved: t.flag("approved", true), categories: tags, flag: t.text("flag"),
-                search: [t.text("payee"), t.text("memo"), t.text("date"), accounts[t.text("accountId")] ?? "",
-                         accounts[t.text("transferAccountId")] ?? "", splitWords, Money.editable(Int64(amount.magnitude)),
-                         money(Int64(amount.magnitude), currency)],
+                search: Self.folded([t.text("payee"), t.text("memo"), t.text("date"), accounts[t.text("accountId")] ?? "",
+                                     accounts[t.text("transferAccountId")] ?? "", splitWords, Money.editable(Int64(amount.magnitude)),
+                                     money(Int64(amount.magnitude), currency)].joined(separator: "\n")),
                 needsCategory: needs)
         }
     }

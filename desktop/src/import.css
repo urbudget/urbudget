@@ -179,6 +179,10 @@
 .bank-import .form-actions .help {
   margin-inline-end: auto;
 }
+/* Its count changes as rows are chosen: even digits keep the buttons beside it still. */
+.import-go {
+  font-variant-numeric: tabular-nums;
+}
 .import-review tr.muted td {
   color: var(--muted);
 }
@@ -362,6 +366,15 @@
 }
 .bank-sync-details .notice {
   margin: 0;
+}
+/* Its notices open together once the bank's answer is in (Reveal), spaced as the rest. */
+.bank-sync-details > .reveal {
+  --reveal-gap: 12px;
+}
+.bank-sync-notices-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 .bank-sync-details .form-actions {
   justify-content: flex-end;

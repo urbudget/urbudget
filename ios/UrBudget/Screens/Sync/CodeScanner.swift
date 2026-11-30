@@ -20,7 +20,8 @@ struct CodeScannerSheet: View {
             Group {
                 switch camera {
                 case .asking:
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).appGround()
+                    // Asking for the camera is usually answered at once: a spinner only if it isn't.
+                    ProgressMark(busy: true).frame(maxWidth: .infinity, maxHeight: .infinity).appGround()
                 case .ready where !typing:
                     scanner
                 default:

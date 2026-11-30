@@ -1,8 +1,8 @@
 // The category templates a new budget can start with (budget_templates.rs in the engine), as a
 // select with the chosen one's description and groups under it.
-import { useEffect, useState } from "react";
 import { api } from "./bridge";
-import { getLanguage, t, useLanguage, type Language } from "./i18n";
+import { t, useLanguage } from "./i18n";
+import { usePageData } from "./ui";
 import type { BudgetTemplate } from "./types";
 
 /** The template a new budget starts on, the engine's first. */
@@ -10,16 +10,11 @@ export const DEFAULT_TEMPLATE = "everyday";
 /** The template with no categories. */
 export const EMPTY_TEMPLATE = "empty";
 
-/** The templates in the language in use; null while they load (or if they can't). */
+/** The templates in the language in use (ui/page.tsx keeps them per language); null while they load (or if they can't). */
 export function useBudgetTemplates(): BudgetTemplate[] | null {
-  const language = useLanguage();
-  const [loaded, setLoaded] = useState<{ language: Language; list: BudgetTemplate[] } | null>(null);
-  useEffect(() => {
-    let active = true;
-    api.budgetTemplates().then((list) => { if (active) setLoaded({ language: getLanguage(), list }); }, () => {});
-    return () => { active = false; };
-  }, [language]);
-  return loaded?.language === language ? loaded.list : null;
+  // Another language reads them again: the engine writes them in it.
+  useLanguage();
+  return usePageData<BudgetTemplate[]>("budgetTemplates", "", () => api.budgetTemplates(), []).data ?? null;
 }
 
 /** The chosen template, asked when the budget is made so its names are in the language in use. */
@@ -46,7 +41,8 @@ export function TemplateSelect({ value, onChange, templates, withEmpty = false, 
     <div className="field template-select">
       {caption && <span>{t("Categories")}</span>}
       <select aria-label={t("Categories")} value={value} disabled={!templates} onChange={(e) => onChange(e.target.value)}>
-        {!templates && <option value={value}>{t("Loading…")}</option>}
+        {/* Until they're read (a few ms), the select is there, empty, rather than saying so. */}
+        {!templates && <option value={value} />}
         {shown.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
       </select>
       {chosen && (

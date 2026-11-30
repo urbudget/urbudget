@@ -372,6 +372,7 @@ private struct ReportHeatPanel: View {
         .padding(.vertical, 6)
         .sensoryFeedback(.selection, trigger: day)
         .onChange(of: heat.days) { day = -1 }
+        .onTapAway { if day != -1 { day = -1 } }
     }
 
     /// The chosen day ("Thursday 2026-10-01 · 12.00 spent"), or how to choose one.
@@ -441,13 +442,24 @@ private struct ReportTableRows: View {
     @ViewBuilder private func line(_ row: ReportFigureRow) -> some View {
         if let expand = row.expand, let kids = children[expand], !kids.isEmpty {
             DisclosureGroup {
-                ForEach(kids) { ReportFigureRowView(row: $0) }
+                // A group and its own rows read as one block on their line: no rule between them, only after the last.
+                ForEach(kids) { kid in
+                    ReportFigureRowView(row: kid, last: kid.id == kids.last?.id)
+                        .listRowSeparator(.hidden, edges: kid.id == kids.last?.id ? .top : .all)
+                }
             } label: {
                 ReportFigureRowView(row: row)
             }
         } else {
-            ReportFigureRowView(row: row)
+            let last = row.style == .child && !followedByChild.contains(row.id)
+            ReportFigureRowView(row: row, last: last)
+                .listRowSeparator(.hidden, edges: row.style == .child ? (last ? .top : .all) : followedByChild.contains(row.id) ? .bottom : [])
         }
+    }
+
+    /// The rows another of a group's rows comes after.
+    private var followedByChild: Set<ReportFigureRow.ID> {
+        Set(zip(rows, rows.dropFirst()).filter { $0.1.style == .child }.map { $0.0.id })
     }
 }
 
@@ -759,10 +771,13 @@ private struct ReportPerformanceBody: View {
         Section {
             ReportFold(rows: model.accounts) { row in
                 DisclosureGroup {
-                    ForEach(model.details[row.key] ?? []) { ReportFigureRowView(row: $0) }
+                    // The account's figures and its link read as one block on their line, as a group's categories do.
+                    ForEach(model.details[row.key] ?? []) { ReportFigureRowView(row: $0).listRowSeparator(.hidden) }
                     NavigationLink(value: ReportNav.holdings(row.key)) {
-                        Text("Performance and holdings").foregroundStyle(Color.urAccent).padding(.leading, 14)
+                        Text("Performance and holdings").foregroundStyle(Color.urAccent).padding(.leading, 20)
+                            .overlay(alignment: .topLeading) { ReportGuide(last: true) }
                     }
+                    .listRowSeparator(.hidden, edges: .top)
                 } label: {
                     ReportFigureRowView(row: row)
                 }
@@ -880,7 +895,10 @@ private struct ReportInvestmentIncomeBody: View {
 /// The forecast's body: what's known ahead, the line with everyday spending, and what's coming up.
 struct ReportForecastBody: View {
     var model: ReportForecastModel?
+    /// Held from an earlier snapshot while the new one is worked out: it takes no taps.
     var stale: Bool
+    /// Nothing to show yet, for long enough to say so.
+    var slow = false
     var error: String?
     @Binding var ahead: Int
     var retry: () -> Void
@@ -888,7 +906,7 @@ struct ReportForecastBody: View {
     var useSuggested: () -> Void
 
     var body: some View {
-        if let model { ReportTilesSection(tiles: model.tiles).disabled(stale).opacity(stale ? 0.55 : 1) }
+        if let model { ReportTilesSection(tiles: model.tiles).heldStill(stale && error == nil) }
         Section {
             Picker("Months ahead", selection: $ahead) {
                 Text("3 months").tag(3)
@@ -916,13 +934,20 @@ struct ReportForecastBody: View {
                     .accessibilityHint("Changes the spending the forecast assumes")
                     if let suggestion = model.suggestion { Button(suggestion, action: useSuggested) }
                 }
-                .disabled(stale)
-                .opacity(stale ? 0.55 : 1)
+                .heldStill(stale && error == nil)
+                // Worked out again and failed: the last forecast stays, with why under it.
+                if let error {
+                    FormErrorView(message: error)
+                    Button("Retry forecast", action: retry)
+                }
             } else if let error {
                 FormErrorView(message: error)
                 Button("Retry forecast", action: retry)
             } else {
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+                // The chart's room, kept while the forecast is worked out, so it arrives without
+                // pushing what's under it; a spinner in it only once that takes a while.
+                Color.clear.frame(height: 180)
+                    .overlay { if slow { ProgressRow() } }
             }
         } header: {
             ReportSectionHeader(title: String(localized: "Balance ahead"))

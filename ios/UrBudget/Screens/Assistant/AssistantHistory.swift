@@ -105,8 +105,10 @@ struct AssistantContextPicker: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Binding var selected: [String]
-    @State private var rows: [AssistantContextRow]?
+    /// The transactions to choose from, kept so the picker opens on them.
+    @State private var listed = Loaded<[AssistantContextRow]>()
     @State private var search = ""
+    private var rows: [AssistantContextRow]? { listed.value }
 
     static let limit = AssistantSelection.limit
 
@@ -118,7 +120,7 @@ struct AssistantContextPicker: View {
             AppList {
                 Section {
                     if rows == nil {
-                        ProgressView().frame(maxWidth: .infinity)
+                        if listed.slow { ProgressRow() }
                     } else if shown.isEmpty {
                         Text(query.isEmpty ? "No transactions yet" : "No matching transactions").foregroundStyle(Color.secondary)
                     }
@@ -159,9 +161,9 @@ struct AssistantContextPicker: View {
                     Button("Done (\(selected.count))") { dismiss() }.fontWeight(.semibold)
                 }
             }
-            .task(id: store.version) {
+            .loadPage("assistant.context", version: store.version, into: $listed) {
                 let budget = store.budget ?? [:]
-                rows = await Task.detached(priority: .userInitiated) { AssistantContextRow.rows(budget) }.value
+                return await Task.detached(priority: .userInitiated) { AssistantContextRow.rows(budget) }.value
             }
         }
     }

@@ -699,11 +699,16 @@ enum ReportMath {
     /// The views with the strip of months over them: the ones that say where a period's spending went.
     static func showsStrip(_ view: String) -> Bool { view == "categories" || view == "payees" || view == "calendar" }
 
-    /// The twelve months the strip shows for a report's months: the twelve up to this month, or
-    /// for an earlier period, the twelve that start with it.
+    /// The twelve months the strip shows for a report's months. They are pages of twelve counted
+    /// back from this month, so stepping through the months of one page leaves the strip where it
+    /// is and only crossing into the page before turns it. A period across two pages ends the strip
+    /// with it, and one longer than twelve months shows its last twelve.
     static func stripWindow(from: String, to: String, today: String) -> (from: String, to: String) {
-        let end = Swift.min(monthIndex(today), Swift.max(monthIndex(to), monthIndex(from) + 11))
-        return (month(at: end - 11), month(at: end))
+        let now = monthIndex(today), start = monthIndex(from)
+        let last = Swift.min(monthIndex(to), now)
+        if last - start + 1 > 12 { return (month(at: last - 11), month(at: last)) }
+        let end = now - 12 * ((now - last) / 12)
+        return start >= end - 11 ? (month(at: end - 11), month(at: end)) : (month(at: last - 11), month(at: last))
     }
 
     /// The strip over a report: each month's spending (or, while a group is open, that group's),
