@@ -220,37 +220,26 @@ struct BudgetPlanningForm: View {
     }
 }
 
-/// Moves a category to another group (or a new one), at the end of it.
+/// Moves a category to another group (or a new one), at the end of it, as soon as one is picked;
+/// `arrange` opens the whole arrangement instead, for anything finer.
 struct MoveToGroupForm: View {
     @Environment(BudgetStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     var categoryId: String
-    @State private var group = ""
-    @State private var newGroup = ""
+    var arrange: (() -> Void)?
 
     var body: some View {
-        let groups = store.budget.map(groupNames) ?? []
-        let current = store.budget?.row("categories", id: categoryId)
-        let target = group == "__new" ? newGroup.trimmingCharacters(in: .whitespaces) : group
-        let name = current?.text("name")
-        let shown = name ?? String(localized: "category")
-        FormSheet(title: String(localized: "Move \(shown)"), confirm: String(localized: "Move"),
-                  enabled: !target.isEmpty && target != current?.text("group")) {
-            try await store.committingWorkflow(["type": "organizeCategory", "id": .string(categoryId), "group": .string(target), "beforeId": .null])
-            if let name {
+        let budget = store.budget ?? [:]
+        let current = budget.row("categories", id: categoryId)
+        let name = current?.text("name") ?? ""
+        let shown = Dictionary(grouping: budget.rows("categories").filter { !$0.flag("hidden") }) { $0.text("group", "Everyday") }
+        MoveToGroupPicker(title: String(localized: "Move \(name) to"), groups: groupNames(budget).map { ($0, shown[$0]?.count ?? 0) },
+                          current: current?.text("group"), arrange: arrange) { target in
+            store.workflow(["type": "organizeCategory", "id": .string(categoryId), "group": .string(target), "beforeId": .null]) {
                 store.showToast(String(localized: "Moved \(name) to \(target)."), undo: true)
-            } else {
-                store.showToast(String(localized: "Moved the category to \(target)."), undo: true)
             }
-        } content: {
-            Picker("Group", selection: $group) {
-                ForEach(groups, id: \.self) { Text($0).tag($0) }
-                Text("New group…").tag("__new")
-            }
-            .pickerStyle(.inline)
-            if group == "__new" { TextField("New group name", text: $newGroup).wordsCapitalized() }
+            dismiss()
         }
-        .sheetDetents([.medium, .large])
-        .onAppear { if group.isEmpty { group = current?.text("group") ?? groups.first ?? "" } }
     }
 }
 

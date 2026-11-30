@@ -404,6 +404,41 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             }
             b.extra.insert("groupOrder".into(), json!(groups));
         }
+        // The whole arrangement at once, as the phones' Arrange screen saves it: every group in its
+        // order with its categories in theirs. A category it doesn't list (a hidden one, or one
+        // another device added meanwhile) keeps its group and stays after the one it followed; a
+        // group it doesn't list keeps its place after the listed ones.
+        "arrangeCategories" => {
+            let listed = action["groups"].as_array().ok_or_else(|| t!("Choose how to arrange the categories."))?;
+            let mut names: Vec<String> = Vec::new();
+            let mut placed: Vec<String> = Vec::new();
+            let mut seen_ids = HashSet::new();
+            for group in listed {
+                let name = group["name"].as_str().unwrap_or_default().trim();
+                if name.is_empty() || name.len() > 200 { return Err(t!("Enter a category group name.")); }
+                if names.iter().any(|n| n == name) { return Err(t!("Two groups have the same name.")); }
+                names.push(name.into());
+                for id in group["categories"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    let Some(category) = b.categories.iter_mut().find(|c| c.id == id) else { continue };
+                    if !seen_ids.insert(id.to_owned()) { continue; }
+                    category.group = name.into();
+                    placed.push(id.into());
+                }
+            }
+            let mut old: Vec<String> = b.extra.get("categoryOrder").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+            for c in &b.categories { if !old.contains(&c.id) { old.push(c.id.clone()); } }
+            let mut order = placed;
+            for (i, id) in old.iter().enumerate() {
+                if order.contains(id) || !b.categories.iter().any(|c| &c.id == id) { continue; }
+                let at = old[..i].iter().rev().find_map(|before| order.iter().position(|o| o == before)).map_or(0, |p| p + 1);
+                order.insert(at, id.clone());
+            }
+            b.extra.insert("categoryOrder".into(), json!(order));
+            let mut groups = names;
+            let previous = b.extra.get("groupOrder").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned);
+            for g in previous.chain(b.categories.iter().map(|c| c.group.clone())) { if !groups.contains(&g) { groups.push(g); } }
+            b.extra.insert("groupOrder".into(), json!(groups));
+        }
         "renameGroup" => {
             let from = strarg(action, "from")?;
             let to = strarg(action, "to")?.trim();
@@ -1190,6 +1225,34 @@ mod tests {
         let renamed = apply(changed, &json!({"type":"renameGroup","from":"Everyday","to":"Living"})).unwrap();
         assert_eq!(renamed.categories.iter().find(|c| c.id == "food").unwrap().group, "Living");
         assert!(renamed.extra["groupOrder"].as_array().unwrap().iter().all(|g| g != "Everyday"));
+    }
+    #[test]
+    fn arranging_sets_groups_and_orders_and_keeps_what_it_does_not_list_in_place() {
+        let mut b = sample();
+        for (id, group, hidden) in [("rent", "Bills", false), ("gym", "Bills", true), ("phone", "Bills", false), ("fun", "Wants", false)] {
+            let extra = json!({"hidden": hidden}).as_object().unwrap().clone();
+            b.categories.push(Category { extra, id: id.into(), name: id.into(), group: group.into(), target: 0 });
+        }
+        // The card's payment category isn't in the saved order, so it counts as last.
+        b.extra.insert("categoryOrder".into(), json!(["rent", "gym", "phone", "food", "fun"]));
+        b.extra.insert("groupOrder".into(), json!(["Bills", "Everyday", "Wants", "Old"]));
+        let arranged = apply(b, &json!({"type":"arrangeCategories","groups":[
+            {"name":"Wants","categories":["fun","phone"]},
+            {"name":" Kids ","categories":[]},
+            {"name":"Bills","categories":["rent","missing","rent"]},
+            {"name":"Everyday","categories":["food"]}]})).unwrap();
+        let group = |id: &str| arranged.categories.iter().find(|c| c.id == id).unwrap().group.clone();
+        assert_eq!((group("phone"), group("rent"), group("gym"), group("food")), ("Wants".into(), "Bills".into(), "Bills".into(), "Everyday".into()));
+        // The hidden gym stays after rent, the one it followed; the unlisted payment category after its neighbour.
+        let order: Vec<String> = serde_json::from_value(arranged.extra["categoryOrder"].clone()).unwrap();
+        let at = |id: &str| order.iter().position(|o| o == id).unwrap();
+        assert!(at("fun") < at("phone") && at("phone") < at("rent") && at("rent") < at("gym") && at("gym") < at("food"));
+        assert_eq!(order.len(), arranged.categories.len());
+        // The new empty group is kept, trimmed; groups the arrangement didn't list follow, and Living, emptied, is gone.
+        assert_eq!(arranged.extra["groupOrder"], json!(["Wants", "Kids", "Bills", "Everyday", "Old", "Credit Card Payments"]));
+        assert!(apply(arranged.clone(), &json!({"type":"arrangeCategories","groups":[{"name":"A","categories":[]},{"name":"A","categories":[]}]})).is_err());
+        assert!(apply(arranged.clone(), &json!({"type":"arrangeCategories","groups":[{"name":"  ","categories":[]}]})).is_err());
+        assert!(apply(arranged, &json!({"type":"arrangeCategories"})).is_err());
     }
     #[test]
     fn saved_payee_edits_merge_atomically_and_planning_does_not_invent_income() {

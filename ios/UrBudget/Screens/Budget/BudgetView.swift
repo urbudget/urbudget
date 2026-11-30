@@ -32,7 +32,7 @@ enum BudgetSheet: Identifiable {
     case addAccount
     case moveToGroup(String)
     case quickAssign(group: String)
-    case reorderGroups
+    case arrange(ArrangeStart)
 
     var id: String {
         switch self {
@@ -49,7 +49,7 @@ enum BudgetSheet: Identifiable {
         case .addAccount: return "addAccount"
         case .moveToGroup(let id): return "moveToGroup:\(id)"
         case .quickAssign(let group): return "quickAssign:\(group)"
-        case .reorderGroups: return "reorderGroups"
+        case .arrange(let start): return "arrange:\(start.tab):\(start.focus ?? "")"
         }
     }
 }
@@ -72,7 +72,6 @@ struct BudgetView: View {
     @State private var model: BudgetModel?
     @State private var launchEditor: TransactionEditorRequest?
     @State private var search = ""
-    @State private var reordering = false
     @State private var addCompact = false
     /// The assistant, opened from the overspent notice with its request ready.
     @State private var asking: AssistantRequest?
@@ -185,6 +184,10 @@ struct BudgetView: View {
                     sheet = .move(MoveRequest(category: first.text("id"), direction: "to"))
                 }
             case "newCategory": sheet = .newCategory(group: nil)
+            case "arrange": sheet = .arrange(ArrangeStart())
+            case "arrangeGroups": sheet = .arrange(ArrangeStart(tab: .groups))
+            case "moveToGroup":
+                if let first = store.budget?.rows("categories").first(where: { $0.text("paymentAccountId").isEmpty }) { sheet = .moveToGroup(first.text("id")) }
             case "month": sheet = .month
             case "planning": sheet = .planning
             case "edit":
@@ -205,13 +208,7 @@ struct BudgetView: View {
                 .navigationTitle(Dates.shortMonthLabel(store.month))
                 .inlineTitle()
                 .toolbar {
-                    ToolbarItem(placement: .leadingBar) {
-                        if reordering {
-                            Button("Done") { withAnimation { reordering = false } }.fontWeight(.semibold)
-                        } else {
-                            viewsMenu
-                        }
-                    }
+                    ToolbarItem(placement: .leadingBar) { viewsMenu }
                     ToolbarItem(placement: .principal) { monthSwitcher }
                     ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "budget") }
                     ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
@@ -375,8 +372,6 @@ struct BudgetView: View {
                 Section {
                     if open {
                         ForEach(rows) { row in line(row, assignedWidth, availableWidth) }
-                        .onMove { from, to in reorder(rows, in: group.name, from: from, to: to) }
-                        .moveDisabled(!reordering || group.name == HiddenGroup)
                         if rows.isEmpty && group.name != HiddenGroup {
                             Button { sheet = .newCategory(group: group.name) } label: { Label("Add a category", systemImage: "plus") }.plainRow()
                         }
@@ -388,7 +383,7 @@ struct BudgetView: View {
                 }
             }
             // Room for the last row to scroll clear of the add button.
-            if filter == "all" && search.isEmpty && !reordering {
+            if filter == "all" && search.isEmpty {
                 Section {
                     HStack(spacing: 12) {
                         Button { sheet = .newCategory(group: nil) } label: {
@@ -424,7 +419,6 @@ struct BudgetView: View {
         // Under the bar until the list is pulled down, so the plan starts at the top as on Android.
         .searchable(text: $search, prompt: "Find a category")
         .searchMinimized()
-        .reorderMode(reordering)
         .refreshable {
             store.foreground(force: true)
             await sync.syncAutomatically()
@@ -527,22 +521,12 @@ struct BudgetView: View {
                 Label(allCollapsed ? "Expand all" : "Collapse all", systemImage: allCollapsed ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
             }
             Divider()
-            Button { withAnimation { reordering = true } } label: { Label("Reorder categories", systemImage: "arrow.up.arrow.down") }
-            Button { sheet = .reorderGroups } label: { Label("Reorder groups", systemImage: "list.bullet.indent") }
+            Button { sheet = .arrange(ArrangeStart()) } label: { Label("Arrange categories", systemImage: "arrow.up.arrow.down") }
             Button { sheet = .planning } label: { Label("Month note & income", systemImage: "note.text") }
         } label: {
             Image(systemName: filter == "all" ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }
         .accessibilityLabel("Views")
-    }
-
-    private func reorder(_ rows: [CategoryRowModel], in group: String, from: IndexSet, to: Int) {
-        guard let index = from.first, rows.indices.contains(index) else { return }
-        var order = rows
-        order.move(fromOffsets: from, toOffset: to)
-        guard let position = order.firstIndex(where: { $0.id == rows[index].id }) else { return }
-        let before = order.indices.contains(position + 1) ? JSON.string(order[position + 1].id) : JSON.null
-        store.workflow(["type": "organizeCategory", "id": .string(rows[index].id), "group": .string(group), "beforeId": before])
     }
 
     private func setHidden(_ row: CategoryRowModel, _ hidden: Bool) {
@@ -562,22 +546,9 @@ struct BudgetView: View {
             store.upsertMany("categories", group.rows.map { ["id": .string($0.id), "hidden": true] }) {
                 store.showToast(String(localized: "Hid the categories in \(group.name). Find them under Hidden categories."), undo: true)
             }
-        case "up", "down": moveGroup(group.name, up: action == "up")
+        case "reorder": sheet = .arrange(ArrangeStart(tab: .groups, focus: "group:\(group.name)"))
         default: break
         }
-    }
-
-    private func moveGroup(_ group: String, up: Bool) {
-        guard let budget = store.budget else { return }
-        let groups = orderedGroups(budget) { !$0.flag("hidden") }
-        guard let index = groups.firstIndex(where: { $0.name == group }) else { return }
-        let target = up ? index - 1 : index + 1
-        guard groups.indices.contains(target), let first = groups[index].categories.first else { return }
-        // groupBefore places the group before another; after the last group is the end.
-        let before = up ? groups[target].name : (groups.indices.contains(target + 1) ? groups[target + 1].name : nil)
-        let next = groups[index].categories.count > 1 ? JSON.string(groups[index].categories[1].text("id")) : JSON.null
-        store.workflow(["type": "organizeCategory", "id": .string(first.text("id")), "group": .string(group),
-                        "beforeId": next, "groupBefore": JSON.text(orNull: before)])
     }
 
     @ViewBuilder private func sheetContent(_ request: BudgetSheet) -> some View {
@@ -611,11 +582,11 @@ struct BudgetView: View {
         case .addAccount:
             AccountForm(request: AccountFormRequest())
         case .moveToGroup(let id):
-            MoveToGroupForm(categoryId: id)
+            MoveToGroupForm(categoryId: id) { sheet = .arrange(ArrangeStart(tab: .categories, focus: "category:\(id)")) }
         case .quickAssign(let group):
             GroupQuickAssignSheet(group: group)
-        case .reorderGroups:
-            ReorderGroupsSheet()
+        case .arrange(let start):
+            ArrangeCategoriesView(start: start)
         }
     }
 }
@@ -718,9 +689,8 @@ private struct GroupHeader: View {
                         Button { action("quickAssign") } label: { Label("Quick assign…", systemImage: "wand.and.stars") }
                     }
                     Button { action("rename") } label: { Label("Rename group", systemImage: "pencil") }
+                    Button { action("reorder") } label: { Label("Reorder groups", systemImage: "arrow.up.arrow.down") }
                     if !rows.isEmpty {
-                        Button { action("up") } label: { Label("Move up", systemImage: "arrow.up") }
-                        Button { action("down") } label: { Label("Move down", systemImage: "arrow.down") }
                         Button { action("hide") } label: { Label("Hide all categories", systemImage: "eye.slash") }
                     }
                     Divider()
@@ -792,7 +762,7 @@ private struct CategoryLine: View {
             Button { page(.target) } label: { Label("Target…", systemImage: "target") }
             if !row.payment {
                 Button { page(.details) } label: { Label("Name, group & note…", systemImage: "pencil") }
-                Button(action: regroup) { Label("Move to another group", systemImage: "folder") }
+                Button(action: regroup) { Label("Move to group…", systemImage: "folder") }
                 Button(action: hide) { Label(row.hidden ? "Show category" : "Hide category", systemImage: row.hidden ? "eye" : "eye.slash") }
                 Divider()
                 Button(role: .destructive) { page(.delete) } label: { Label("Delete category…", systemImage: "trash") }
@@ -874,54 +844,3 @@ private struct UncategorizedLine: View {
     }
 }
 
-/// The groups in order, dragged into a new one; it saves as the budget's group order.
-private struct ReorderGroupsSheet: View {
-    @Environment(BudgetStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var groups: [String] = []
-    @State private var loaded = false
-    @State private var saving = false
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            AppList {
-                Section {
-                    ForEach(groups, id: \.self) { Text($0) }
-                        .onMove { groups.move(fromOffsets: $0, toOffset: $1) }
-                } footer: {
-                    Text("Drag the handles. Hidden categories stay at the end.")
-                }
-                if let error { FormErrorView(message: error) }
-            }
-            .groupedList()
-            .reorderMode(true)
-            .disabled(saving)
-            .navigationTitle("Reorder groups")
-            .inlineTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    SaveButton(saving: saving) {
-                        let order = groups
-                        attempt($error, saving: $saving) {
-                            try await store.editing { budget in
-                                // Groups the list doesn't show (empty ones waiting for a category) keep their place after these.
-                                let rest = budget["groupOrder"].array.filter { !order.contains($0.string) }
-                                budget["groupOrder"] = .array(order.map(JSON.string) + rest)
-                            }
-                            store.showToast(String(localized: "Reordered the groups."), undo: true)
-                            dismiss()
-                        }
-                    }
-                }
-            }
-        }
-        .sheetDetents([.large])
-        .onAppear {
-            guard !loaded, let budget = store.budget else { return }
-            loaded = true
-            groups = groupNames(budget)
-        }
-    }
-}
