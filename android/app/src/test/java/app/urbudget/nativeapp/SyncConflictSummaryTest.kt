@@ -25,4 +25,13 @@ class SyncConflictSummaryTest {
         assertTrue(text.contains("Transfer: Savings"))
         assertTrue(text.contains("Transfer status: Cleared"))
     }
+    @Test fun groupedMoneyIsInTheConflictedBudgetsCurrency() {
+        EnglishWords.install()
+        val value = JSONObject("""{"account":"Checking","amount":-1200,"lines":[{"category":"Food","transfer":null,"amount":-1200}],"status":"cleared","transfer":null}""")
+        val text = describeSyncConflict(value, "USD")
+        assertTrue(text.contains(Money.format(-1200, "USD")))
+        assertTrue(text.contains("Food: " + Money.format(-1200, "USD")))
+        assertNotEquals(Money.format(-1200, "USD"), Money.format(-1200, "SAR"))
+        assertFalse(text.contains(Money.format(-1200, "SAR")))
+    }
 }

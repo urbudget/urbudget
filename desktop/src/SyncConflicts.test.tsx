@@ -117,3 +117,13 @@ it("shows the source account and both reconciliation states in grouped transacti
   expect(shown).toContain("Transfer: Savings");
   expect(shown).toContain("Transfer status: Cleared");
 });
+
+it("reads amounts in the conflicted budget's currency, which may not be the open one's", () => {
+  const amount = conflicts[2];
+  expect(shownValue(amount, amount.local, "JPY")).toContain(money(-1200, { currency: "JPY" }));
+  expect(aboutText(amount, "JPY")).toContain(money(-1200, { currency: "JPY" }));
+  expect(money(-1200, { currency: "JPY" })).not.toBe(money(-1200));
+  // The screen takes it from the report.
+  render(<SyncConflicts budget={{ ...budget, currency: "JPY" }} close={() => {}} resolve={async () => {}} />);
+  expect(screen.getAllByText(new RegExp(money(-1200, { currency: "JPY" }).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).length).toBeGreaterThan(0);
+});

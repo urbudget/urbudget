@@ -2100,6 +2100,7 @@ fn report_entry(
     super::sync::BudgetSync {
         id: entry.id.clone(),
         name: entry.name.clone(),
+        currency: Some(entry.currency.clone()).filter(|c| !c.is_empty()),
         state,
         device: None,
         updated_at: None,

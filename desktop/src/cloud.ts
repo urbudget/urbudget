@@ -23,6 +23,8 @@ export type SyncConflict = {
 export type BudgetSync = {
   id: string;
   name: string;
+  /** The budget's currency, which the amounts in `conflicts` are in. */
+  currency?: string;
   state: "synced" | "uploaded" | "downloaded" | "merged" | "conflict" | "cloud_only" | "local_only" | "waiting" | "update_app" | "error" | "recovery" | "trashed" | "purged" | "queued" | "signed_out" | "evicted" | "locked" | "paused" | "subscription_required" | "deletion_conflict";
   device: string | null;
   updatedAt: string | null;

@@ -108,7 +108,10 @@ Closing either screen takes the message back (`sync_pair_cancel`).
   `Argon2id(new code, new salt)`, bound to `{accountId, keyGeneration, purpose:"recovery"}`
   (`PUT /recovery`). A new device given that code opens the copy. The secret the key was made
   from (the first code, or the passphrase) still works: only a reset retires it, and the screen
-  says so.
+  says so. If the server never answers that request, it may or may not have taken the new copy,
+  so the device keeps the new code beside the one it held. Whichever the account's recovery
+  copy turns out to be made for, once a sync or the next attempt has read it, is the one shown;
+  a refusal from the server drops the new code at once.
 - A reset clears the recovery copy with the key it belonged to.
 
 ## 7. One call unlocks

@@ -8,7 +8,9 @@
 //! Two things here make that safe to rely on:
 //! - **The code is kept until it's saved.** It goes into the vault before the request leaves
 //!   and stays until the person confirms saving it, so a crash or a lost answer doesn't lose
-//!   the only thing that unlocks a second device.
+//!   the only thing that unlocks a second device. A replacement the server never answered for
+//!   is kept beside the code it would replace, until the account says which of the two the
+//!   server holds a copy for (`replace`).
 //! - **A lost code is replaced without a reset.** A device that holds the key makes a new code
 //!   and leaves the server a *recovery copy*: the key sealed with a key stretched from that
 //!   code. The server holds the copy and its salt, neither of which opens a budget, and never
@@ -29,7 +31,13 @@ fn service(account: &str) -> String {
 /// server holds for the key this code opens (a key check, or a recovery copy), so a code is
 /// never shown once that key is gone.
 pub(super) fn keep(cloud: &Cloud, account: &str, code: &str, made_for: &str) -> Result<(), String> {
-    let kept = json!({"code":code,"for":made_for}).to_string();
+    write(cloud, account, &entry(code, made_for))
+}
+fn entry(code: &str, made_for: &str) -> Value {
+    json!({"code":code,"for":made_for})
+}
+fn write(cloud: &Cloud, account: &str, kept: &Value) -> Result<(), String> {
+    let kept = kept.to_string();
     if super::vault::store().is_some() {
         super::vault::save(&service(account), &kept)?;
     }
@@ -41,24 +49,57 @@ pub(super) fn forget(cloud: &Cloud, account: &str) -> Result<(), String> {
     cloud.kept_codes.lock().unwrap_or_else(|e| e.into_inner()).remove(account);
     Ok(())
 }
-fn kept(cloud: &Cloud, account: &str) -> Option<(String, String)> {
-    let raw = super::vault::read(&service(account))
-        .or_else(|| cloud.kept_codes.lock().unwrap_or_else(|e| e.into_inner()).get(account).cloned())?;
-    let kept: Value = serde_json::from_str(&raw).ok()?;
+/// What is kept for the account: the code held, `{code, for}`, and beside it under `sent` a
+/// replacement the server was sent and never answered for (`replace`). `Null` when nothing is.
+fn record(cloud: &Cloud, account: &str) -> Value {
+    super::vault::read(&service(account))
+        .or_else(|| cloud.kept_codes.lock().unwrap_or_else(|e| e.into_inner()).get(account).cloned())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or(Value::Null)
+}
+/// A kept code and what it was made for.
+fn pair(kept: &Value) -> Option<(String, String)> {
     Some((kept["code"].as_str()?.to_owned(), kept["for"].as_str()?.to_owned()))
+}
+/// The replacement nobody answered for, once the account's recovery copy is the one made for
+/// it: the server took it after all, and the code it replaced opens that copy no longer.
+fn taken(kept: &Value, bootstrap: &Value) -> Option<(String, String)> {
+    pair(&kept["sent"]).filter(|(_, made_for)| bootstrap["recovery"]["wrapped"].as_str() == Some(made_for.as_str()))
+}
+/// The code this device holds for the account as the server now has it: a replacement the
+/// server turned out to have taken, else the code held, whatever that one was made for.
+fn held(kept: &Value, bootstrap: &Value) -> Option<(String, String)> {
+    taken(kept, bootstrap).or_else(|| pair(kept))
+}
+/// Of what is kept, the code to show: `held`, while it still opens the account's key.
+fn shown(kept: &Value, bootstrap: &Value) -> Option<String> {
+    let (code, made_for) = held(kept, bootstrap)?;
+    [&bootstrap["check"], &bootstrap["recovery"]["wrapped"]]
+        .into_iter()
+        .any(|opens| opens.as_str() == Some(made_for.as_str()))
+        .then_some(code)
+}
+/// What stays kept once the person has saved the code shown. A replacement nobody answered
+/// for stays while the server isn't known to have taken it or not: it may yet be the only
+/// code that opens the account's recovery copy, and is shown once it is.
+fn after_saving(kept: &Value, bootstrap: &Value) -> Option<Value> {
+    (taken(kept, bootstrap).is_none() && pair(&kept["sent"]).is_some()).then(|| json!({"sent":kept["sent"]}))
+}
+/// Whether the server answered and refused, so nothing changed there. Anything else (no
+/// connection, an answer that never arrived or didn't read, a failure on the server's side)
+/// may have left the new recovery copy in place.
+fn refused(error: &str) -> bool {
+    matches!(error.split_once(": "), Some((code, _)) if !code.is_empty() && !matches!(code, "error" | "server_error")
+        && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
 }
 /// The kept code, when it was made for exactly `made_for`.
 pub(super) fn kept_for(cloud: &Cloud, account: &str, made_for: &str) -> Option<String> {
-    kept(cloud, account).filter(|(_, kept_for)| kept_for == made_for).map(|(code, _)| code)
+    pair(&record(cloud, account)).filter(|(_, kept_for)| kept_for == made_for).map(|(code, _)| code)
 }
 /// The code this device holds that the person hasn't confirmed saving, while it still opens
 /// the account's key: it made that key, or the account's recovery copy was sealed with it.
 pub(super) fn unsaved(cloud: &Cloud, account: &str, bootstrap: &Value) -> Option<String> {
-    let (code, made_for) = kept(cloud, account)?;
-    [&bootstrap["check"], &bootstrap["recovery"]["wrapped"]]
-        .into_iter()
-        .any(|held| held.as_str() == Some(made_for.as_str()))
-        .then_some(code)
+    shown(&record(cloud, account), bootstrap)
 }
 
 /// Binds the recovery copy to the account and the key generation it was made for.
@@ -123,23 +164,31 @@ pub(super) async fn replace(cloud: &Cloud, library: &Library) -> Result<Value, S
         let (account, generation) = (account.clone(), generation.clone());
         tokio::task::spawn_blocking(move || wrap(&account, &generation, &key)).await.map_err(|e| e.to_string())??
     };
-    // Kept before the request leaves, so a lost answer doesn't lose a code the server took.
+    // Kept before the request leaves, beside the code held until now: until the server answers,
+    // either may be the one that opens its copy, and a crash or a lost answer must lose neither.
     let wrapped = recovery["wrapped"].as_str().unwrap_or_default().to_owned();
-    let before = kept(cloud, &account);
-    keep(cloud, &account, &code, &wrapped)?;
+    let before = held(&record(cloud, &account), &bootstrap);
+    let mut both = before.as_ref().map_or(json!({}), |(code, made_for)| entry(code, made_for));
+    both["sent"] = entry(&code, &wrapped);
+    write(cloud, &account, &both)?;
     let sent = v2::Transport::new(cloud, String::new())?
         .json(Method::PUT, "/recovery", Some(json!({"keyGeneration":generation,"salt":recovery["salt"],"wrapped":recovery["wrapped"]})))
         .await;
     if let Err(error) = sent {
-        // Nothing changed on the server as far as this device knows: the code it held before,
-        // if any, is still the one to show. An answer lost after the server took the new copy
-        // leaves the old code kept and still valid for the key it made.
-        match before {
-            Some((code, made_for)) => keep(cloud, &account, &code, &made_for)?,
-            None => forget(cloud, &account)?,
+        // Refused, nothing changed on the server: the code held before, if any, is still the
+        // one to show. With no answer the server may have taken the new copy, and then the new
+        // code is the only one that opens it, so both stay kept. Whichever the account's
+        // recovery copy turns out to be made for is the one shown (`shown`), once a sync or
+        // the next attempt has read it.
+        if refused(&error) {
+            match before {
+                Some((code, made_for)) => keep(cloud, &account, &code, &made_for)?,
+                None => forget(cloud, &account)?,
+            }
         }
         return Err(pairing::told(error));
     }
+    keep(cloud, &account, &code, &wrapped)?;
     v2::save_recovery(library, &account, &recovery)?;
     Ok(json!(code))
 }
@@ -154,11 +203,13 @@ pub fn unsaved_code(cloud: &Cloud, library: &Library) -> Result<Value, String> {
     })
 }
 
-/// The person has saved the code: this device stops holding it.
-pub fn saved(cloud: &Cloud) -> Result<(), String> {
-    match cloud.selected_account() {
-        Some(account) => forget(cloud, &account),
-        None => Ok(()),
+/// The person has saved the code shown: this device stops holding it.
+pub fn saved(cloud: &Cloud, library: &Library) -> Result<(), String> {
+    let Some(account) = cloud.selected_account() else { return Ok(()) };
+    let state = library.lock().account_state(&account)?;
+    match after_saving(&record(cloud, &account), &state["bootstrap"]) {
+        Some(left) => write(cloud, &account, &left),
+        None => forget(cloud, &account),
     }
 }
 
@@ -210,6 +261,52 @@ mod tests {
         let (_, forged) = wrap("usr_a", "3", &[9; 32]).unwrap();
         bootstrap["recovery"] = forged;
         assert_eq!(key_from_code("usr_a", &bootstrap, &decoded(&shown)), None);
+    }
+
+    #[test]
+    fn a_replacement_nobody_answered_for_is_kept_until_the_account_says_which_code_opens_it() {
+        let account = |wrapped: &str| json!({"check":"check","recovery":{"salt":"salt","wrapped":wrapped}});
+        // The code held was a replacement itself; a new one was sent and no answer came.
+        let both = json!({"code":"OLD","for":"old-copy","sent":{"code":"NEW","for":"new-copy"}});
+        // The server kept the old copy: the old code is still the one.
+        assert_eq!(shown(&both, &account("old-copy")), Some("OLD".into()));
+        // The server took the new copy: only the new code opens it, and it is the one held.
+        assert_eq!(shown(&both, &account("new-copy")), Some("NEW".into()));
+        assert_eq!(held(&both, &account("new-copy")), Some(("NEW".into(), "new-copy".into())));
+        // Saving the old code while the server isn't known to hold the new copy keeps the new
+        // code, shown once the account turns out to hold its copy.
+        let left = after_saving(&both, &account("old-copy")).unwrap();
+        assert_eq!(shown(&left, &account("old-copy")), None);
+        assert_eq!(shown(&left, &account("new-copy")), Some("NEW".into()));
+        // Saving the new one leaves nothing.
+        assert_eq!(after_saving(&both, &account("new-copy")), None);
+        assert_eq!(after_saving(&left, &account("new-copy")), None);
+        // Nothing was held before: the code the new one replaces was saved long ago.
+        let only = json!({"sent":{"code":"NEW","for":"new-copy"}});
+        assert_eq!((shown(&only, &account("old-copy")), held(&only, &account("old-copy"))), (None, None));
+        assert_eq!(shown(&only, &account("new-copy")), Some("NEW".into()));
+        // A code the account's key was made from, kept as it always was.
+        let first = json!({"code":"FIRST","for":"check"});
+        assert_eq!(shown(&first, &account("old-copy")), Some("FIRST".into()));
+        assert_eq!(after_saving(&first, &account("old-copy")), None);
+        // A code for a key the account no longer has is never shown.
+        assert_eq!(shown(&json!({"code":"GONE","for":"another-check"}), &account("old-copy")), None);
+        assert_eq!(shown(&Value::Null, &account("old-copy")), None);
+    }
+
+    #[test]
+    fn only_a_refusal_from_the_server_means_nothing_changed_there() {
+        assert!(refused("sync_key_changed: Sync was reset on another device. Unlock sync on this device again."));
+        assert!(refused("rate_limited: Too many requests."));
+        for unknown in [
+            "OFFLINE: Sync will retry when a connection is available.",
+            "Unreadable sync response: EOF while parsing a value",
+            "server_error: Something went wrong on our side. Try again in a minute.",
+            "error: urbudget.app answered with an error (502). Try again later.",
+            "Sign in again to keep syncing.",
+        ] {
+            assert!(!refused(unknown), "{unknown}");
+        }
     }
 
     #[test]

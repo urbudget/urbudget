@@ -4,6 +4,12 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- A value recorded for an earlier day on an investment account is no longer lost when another device recorded a later one for the same account before the two synced.
+- Making a new recovery code while the connection drops no longer risks leaving you without a working one: if the code was made after all, the app shows it once it has synced.
+- When sync asks which version of a change to keep, amounts are shown in the currency of the budget it asks about, not the one that is open.
+
 ## [1.0.16] - 2026-11-26
 
 This update gets sync going again on a computer that says "Sync paused" since your account moved to the new sync.
