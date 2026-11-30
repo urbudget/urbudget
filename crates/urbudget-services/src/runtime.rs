@@ -1404,7 +1404,7 @@ impl Runtime {
             "sync_unlock" => cloud::sync::sync_unlock(&self.cloud, &self.library, text("secret")?).await,
             "sync_recovery_create" => cloud::recovery::create(&self.cloud, &self.library).await,
             "sync_recovery_unsaved" => cloud::recovery::unsaved_code(&self.cloud, &self.library),
-            "sync_recovery_saved" => { cloud::recovery::saved(&self.cloud)?; Ok(Value::Null) }
+            "sync_recovery_saved" => { cloud::recovery::saved(&self.cloud, &self.library)?; Ok(Value::Null) }
             "sync_pair_offer" => cloud::pairing::offer(&self.cloud, &self.library).await,
             "sync_pair_state" => cloud::pairing::state(&self.cloud, &text("id")?).await,
             "sync_pair_cancel" => { cloud::pairing::cancel(&self.cloud, &text("id")?).await?; Ok(Value::Null) }

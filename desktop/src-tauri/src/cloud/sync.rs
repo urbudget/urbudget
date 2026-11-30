@@ -47,8 +47,8 @@ pub fn sync_recovery_unsaved(cloud: State<'_, Cloud>, library: State<'_, Library
 }
 
 #[tauri::command]
-pub fn sync_recovery_saved(cloud: State<'_, Cloud>) -> Result<(), String> {
-    urbudget_services::cloud::recovery::saved(&cloud)
+pub fn sync_recovery_saved(cloud: State<'_, Cloud>, library: State<'_, Library>) -> Result<(), String> {
+    urbudget_services::cloud::recovery::saved(&cloud, &library)
 }
 
 #[tauri::command(async)]

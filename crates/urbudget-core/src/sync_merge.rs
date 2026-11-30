@@ -896,8 +896,9 @@ fn dedupe_payees(list: &mut Value, b: Option<&Value>, l: Option<&Value>) {
 
 /// What brokers report each account holds (`investments`), one entry per account. Nobody edits
 /// them, so when both sides brought an account's in, the later statement's stays and no one is
-/// asked, with the month snapshots only the other side had; an account one side unlinked while
-/// the other synced it stays linked. `None` when it isn't a list of entries with account ids.
+/// asked, with the month snapshots only the other side had, and the values the other side
+/// filled in for earlier days (`investments::with_values_of`); an account one side unlinked
+/// while the other synced it stays linked. `None` when it isn't a list of entries with account ids.
 fn holdings(b: Option<&Value>, l: Option<&Value>, r: Option<&Value>) -> Option<Value> {
     fn entries(v: Option<&Value>) -> Option<Vec<(String, &Value)>> {
         match v {
@@ -947,7 +948,10 @@ fn holdings(b: Option<&Value>, l: Option<&Value>, r: Option<&Value>) -> Option<V
             let kept = match three(base, local, remote) {
                 Some(pick) => pick.cloned(),
                 None => match (local, remote) {
-                    (Some(l), Some(r)) => Some(if when(r) > when(l) { r } else { l }.clone()),
+                    (Some(l), Some(r)) => {
+                        let (kept, other) = if when(r) > when(l) { (r, l) } else { (l, r) };
+                        Some(crate::investments::with_values_of(kept.clone(), base, other))
+                    }
                     (l, r) => l.or(r).cloned(),
                 },
             };
@@ -1646,7 +1650,26 @@ mod tests {
             let held = find(&merged.budget, "broker").unwrap();
             assert_eq!((held.as_of.as_str(), held.total), ("2026-12-05", 110_000));
             assert_eq!(held.snapshots.iter().map(|s| (s.month.as_str(), s.total)).collect::<Vec<_>>(), vec![("2026-10", 90_000), ("2026-11", 100_000), ("2026-12", 110_000)]);
+            // October's value is in its history too, and the account's transactions follow it:
+            // it starts at October's value and gains each month after.
+            let days = |held: &crate::investments::Holdings| held.values.iter().map(|(day, value)| (day.clone(), *value)).collect::<Vec<_>>();
+            assert_eq!(days(&held), vec![("2026-10-30".to_owned(), 90_000), ("2026-11-13".to_owned(), 100_000), ("2026-12-05".to_owned(), 110_000)]);
+            let mut written: Vec<_> = merged.budget.transactions.iter().filter(|t| t.account_id == "broker").map(|t| (t.date.as_str(), t.amount)).collect();
+            written.sort();
+            assert_eq!(written, vec![("2026-10-30", 90_000), ("2026-11-13", 10_000), ("2026-12-05", 10_000)]);
             crate::domain::validate(&merged.budget).unwrap();
+        }
+        // History the one that stays cut short stays cut: a fresh start from November on one
+        // device isn't undone by October's value still on the other, or September's filled in there.
+        let all = record(ahead.clone(), "broker", value("2026-10-30", "900")).unwrap();
+        let mut fresh = all.clone();
+        fresh.extra.insert("investments".into(), crate::investments::after_fresh_start(&all.extra["investments"], "2026-11-13"));
+        let fresh = record(fresh, "broker", value("2026-12-20", "1200")).unwrap();
+        let filled = record(all.clone(), "broker", value("2026-09-30", "800")).unwrap();
+        for (local, remote) in [(&fresh, &filled), (&filled, &fresh)] {
+            let merged = merge(Some(&all), local, remote, &Choices::new()).unwrap();
+            let held = find(&merged.budget, "broker").unwrap();
+            assert_eq!(held.values.iter().map(|(day, _)| day.as_str()).collect::<Vec<_>>(), vec!["2026-11-13", "2026-12-05", "2026-12-20"]);
         }
         // With nothing new on the other side, the entry is the one that changed, as it is.
         let merged = merge(Some(&synced), &synced, &ahead, &Choices::new()).unwrap();

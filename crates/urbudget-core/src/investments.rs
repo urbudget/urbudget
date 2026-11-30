@@ -953,6 +953,41 @@ fn thin(values: BTreeMap<String, i64>, latest: &str) -> Vec<(String, i64)> {
     out
 }
 
+/// For the sync merge, when two devices each changed an account's holdings and `kept` is the
+/// entry that stays: `kept` with the valued days only `other` added since `base`, so a value
+/// one device filled in for an earlier day isn't lost to the other's later one. A day `base`
+/// had and `kept` no longer does was dropped on purpose (thinned, or a fresh start), and stays
+/// dropped; where `kept` starts later than `base` did, its history was cut to start there, and
+/// no earlier day is taken. `kept` holds what the account is worth now, so no later day is either.
+///
+/// Only for holdings with no money in and out by day (`flows`): their values are the whole of
+/// their history. A broker statement's days come with the deposits, movements and income of
+/// the same days, which only bringing the statement in again puts together (`holdings`).
+pub fn with_values_of(mut kept: Value, base: Option<&Value>, other: &Value) -> Value {
+    let days = |v: &Value| -> Option<BTreeMap<String, i64>> {
+        v.get("values")?.as_array()?.iter().map(|pair| Some((pair.get(0)?.as_str()?.to_owned(), pair.get(1)?.as_i64()?))).collect()
+    };
+    let by_day = |v: &Value| v.get("flows").is_some_and(|flows| !flows.is_null());
+    if by_day(&kept) || by_day(other) {
+        return kept;
+    }
+    let (Some(mut all), Some(theirs)) = (days(&kept), days(other)) else { return kept };
+    let Some(latest) = all.keys().next_back().cloned() else { return kept };
+    let had = base.and_then(days).unwrap_or_default();
+    let first = all.keys().next().cloned().unwrap_or_default();
+    let cut = had.keys().next().is_some_and(|began| *began < first);
+    let before = all.len();
+    for (day, value) in theirs {
+        if day < latest && !(cut && day < first) && !had.contains_key(&day) {
+            all.entry(day).or_insert(value);
+        }
+    }
+    if all.len() > before {
+        kept["values"] = json!(thin(all, &latest));
+    }
+    kept
+}
+
 /// The id part for an account in the transactions this module writes: the account's id, or a
 /// digest of one too long to fit beside the rest.
 fn tag(account: &str) -> String {

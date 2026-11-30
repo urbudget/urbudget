@@ -491,7 +491,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     if (dialog == "removeCloud") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(R.string.cloud_remove_title)) }, text = { Text(stringResource(R.string.cloud_remove_message, pendingBudget?.text("name").orEmpty())) }, confirmButton = { TextButton({
         call("sync_remove", JSONObject().put("id", pendingBudget!!.text("id"))) { dialog = ""; vm.service("sync_now") }
     }, enabled = !busy) { Text(stringResource(R.string.common_remove)) } }, dismissButton = { TextButton({ dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
-    if (dialog == "conflict" && pendingBudget != null) SyncConflictDialog(pendingBudget!!, busy, { dialog = "" }) { keep, choices ->
+    // The amounts are in the budget that's asked about, which the report names: it may not be the one open.
+    if (dialog == "conflict" && pendingBudget != null) SyncConflictDialog(pendingBudget!!, pendingBudget!!.optString("currency").ifBlank { vm.state.value.budget?.optString("currency").orEmpty() }.ifBlank { "SAR" }, busy, { dialog = "" }) { keep, choices ->
         call("sync_resolve", JSONObject().put("id", pendingBudget!!.text("id")).put("keep", keep).put("choices", choices).put("review", pendingBudget!!.opt("review") ?: JSONObject.NULL)) { dialog = "" }
     }
     // Last, so it rises over whatever else is open.
@@ -523,7 +524,7 @@ private fun CloudCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SyncConflictDialog(entry: JSONObject, busy: Boolean, close: () -> Unit, resolve: (String, JSONObject) -> Unit) {
+private fun SyncConflictDialog(entry: JSONObject, currency: String, busy: Boolean, close: () -> Unit, resolve: (String, JSONObject) -> Unit) {
     val conflicts = remember(entry) { entry.rows("conflicts") }
     var choices by remember(entry) { mutableStateOf(mapOf<String, String>()) }
     var whole by remember { mutableStateOf("") }
@@ -537,8 +538,8 @@ private fun SyncConflictDialog(entry: JSONObject, busy: Boolean, close: () -> Un
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(Money.joined(listOf(difference.text("label"), if (difference.text("field") == "budgetVersion") stringResource(R.string.conflict_whole_budget) else difference.text("field"))), fontWeight = FontWeight.Bold)
             if (difference.optJSONObject("about")?.optBoolean("wholeBudget") == true) Text(stringResource(R.string.conflict_whole_budget_help))
-            Text(stringResource(R.string.conflict_this_device_value, describeSyncConflict(difference.opt("local"))))
-            Text(stringResource(R.string.conflict_cloud_value, describeSyncConflict(difference.opt("remote"))))
+            Text(stringResource(R.string.conflict_this_device_value, describeSyncConflict(difference.opt("local"), currency)))
+            Text(stringResource(R.string.conflict_cloud_value, describeSyncConflict(difference.opt("remote"), currency)))
             Choice(stringResource(R.string.conflict_keep), choices[difference.text("key")].orEmpty(), listOf("local" to stringResource(R.string.conflict_this_device), "cloud" to stringResource(R.string.conflict_cloud)), { choices = choices + (difference.text("key") to it) })
             }
             }
@@ -546,17 +547,18 @@ private fun SyncConflictDialog(entry: JSONObject, busy: Boolean, close: () -> Un
     }
 }
 
-internal fun describeSyncConflict(value: Any?): String {
+/** One side of a difference, as the person reads it. [currency] is the conflicted budget's. */
+internal fun describeSyncConflict(value: Any?, currency: String = "SAR"): String {
     if (value == null || value == JSONObject.NULL) return Words[R.string.conflict_deleted]
     val plan = value as? JSONObject ?: return value.toString()
     if (plan.has("amount") && (plan.has("lines") || plan.has("transfer"))) {
         fun state(value: String) = when (value) { "cleared" -> Words[R.string.status_cleared]; "reconciled" -> Words[R.string.status_reconciled]; "uncleared" -> Words[R.string.status_uncleared]; else -> value }
-        val parts = mutableListOf(plan.optString("account"), Money.format(plan.optLong("amount")))
+        val parts = mutableListOf(plan.optString("account"), Money.format(plan.optLong("amount"), currency))
         if (!plan.isNull("transfer") && plan.optString("transfer").isNotBlank()) parts.add(Words[R.string.conflict_transfer_account, plan.optString("transfer")])
         plan.optJSONArray("lines")?.let { lines -> for (i in 0 until lines.length()) {
             val line = lines.getJSONObject(i)
             val destination = if (!line.isNull("transfer")) Words[R.string.conflict_transfer_account,line.optString("transfer")] else if (!line.isNull("category")) line.optString("category") else Words[R.string.conflict_ready_to_assign]
-            parts.add(destination + ": " + Money.format(line.optLong("amount")))
+            parts.add(destination + ": " + Money.format(line.optLong("amount"), currency))
         } }
         if (plan.optString("status").isNotBlank()) parts.add(state(plan.optString("status")))
         if (plan.optString("transferStatus").isNotBlank()) parts.add(Words[R.string.conflict_transfer_status,state(plan.optString("transferStatus"))])
@@ -566,8 +568,8 @@ internal fun describeSyncConflict(value: Any?): String {
         Words[R.string.conflict_budget_counts, plan.optInt("accounts").toString(), plan.optInt("categories").toString(), plan.optInt("transactions").toString()],
         plan.optString("reason")).joinToString("\n")
     if (plan.optString("type") != "monthPlan") return value.toString()
-    val currency = plan.optString("currency", "SAR")
-    fun amount(value: Long) = Money.format(value, currency)
+    val planCurrency = plan.optString("currency", currency)
+    fun amount(value: Long) = Money.format(value, planCurrency)
     val rows = plan.optJSONArray("categories") ?: JSONArray()
     return (listOf(
         Words[R.string.conflict_month_total, amount(plan.optLong("baseTotal")), amount(plan.optLong("total"))],

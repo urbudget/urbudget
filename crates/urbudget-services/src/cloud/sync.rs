@@ -81,6 +81,10 @@ fn need(t: Tracked, local_revision: i64, base_revision: Option<u64>, remote_revi
 pub struct BudgetSync {
     pub id: String,
     pub name: String,
+    /// The budget's currency, which the amounts in `conflicts` are in: the screen that asks
+    /// may have another budget open. Absent when this device has no copy to read it from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
     /// "synced", "uploaded", "downloaded", "merged", "conflict", "cloud_only", "local_only",
     /// "waiting", "update_app" or "error".
     pub state: &'static str,
@@ -668,6 +672,7 @@ impl Engine {
             let mut entry = BudgetSync {
                 id: id.clone(),
                 name,
+                currency: local.map(|l| l.currency.clone()).filter(|c| !c.is_empty()),
                 state: "synced",
                 device: remote.map(|r| r.device.clone()).filter(|d| !d.is_empty()),
                 updated_at: remote.map(|r| r.updated_at.clone()),

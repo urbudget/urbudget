@@ -98,29 +98,33 @@ type Money = {
   status?: string;
   transferStatus?: string;
 };
+/** An amount of the budget the conflict is in, which may not be the one open: `currency` is
+ *  that budget's, and the open budget's stands in when the report doesn't say. */
+const amountIn = (value: number, currency?: string) => money(value, currency ? { currency } : undefined);
+
 /** A transaction's money: the amount, then where it went. */
-function moneyLine(m: Money) {
+function moneyLine(m: Money, currency?: string) {
   const where = (l: { category: string | null; transfer: string | null }) =>
     l.transfer ? t("Transfer: {account}", { account: l.transfer }) : (l.category ?? t("Ready to Assign"));
   const lines = m.lines ?? [];
   const to = m.transfer
     ? t("Transfer: {account}", { account: m.transfer })
     : lines.length > 1
-      ? list(lines.map((l) => `${where(l)} ${money(l.amount)}`))
+      ? list(lines.map((l) => `${where(l)} ${amountIn(l.amount, currency)}`))
       : lines[0]
         ? where(lines[0])
         : "";
-  return [m.account, typeof m.amount === "number" ? money(m.amount) : "", to,
+  return [m.account, typeof m.amount === "number" ? amountIn(m.amount, currency) : "", to,
     m.status ? t(WORDS[m.status] ?? m.status) : "",
     m.transferStatus ? t("Transfer status: {status}", {status:t(WORDS[m.transferStatus] ?? m.transferStatus)}) : "",
   ].filter(Boolean).join(" · ");
 }
 
-/** One side's version, as the person reads it. */
-export function shownValue(c: SyncConflict, v: unknown): string {
+/** One side's version, as the person reads it. `currency` is the conflicted budget's. */
+export function shownValue(c: SyncConflict, v: unknown, currency?: string): string {
   if (v && typeof v === "object" && (v as {type?: string}).type === "monthPlan") {
     const plan = v as {currency?: string; total: number; baseTotal: number; readyToAssignChange: number; moveCount: number; categories: {name: string; base: number; amount: number; delta: number}[]};
-    const amount = (value: number) => money(value, {currency: plan.currency});
+    const amount = (value: number) => amountIn(value, plan.currency ?? currency);
     return [
       t("Month total: {before} → {after}", {before: amount(plan.baseTotal), after: amount(plan.total)}),
       t("Ready to Assign change: {amount}", {amount: amount(plan.readyToAssignChange)}),
@@ -133,12 +137,12 @@ export function shownValue(c: SyncConflict, v: unknown): string {
     return v == null ? t("Deleted") : changed.length ? t("Edited: {fields}", { fields: list(changed.map(fieldLabel)) }) : t("Edited");
   }
   if (v == null) return c.field === "flag" ? t("No flag") : t("None");
-  if (c.kind === "transaction" && c.field === "amount") return moneyLine(v as Money);
+  if (c.kind === "transaction" && c.field === "amount") return moneyLine(v as Money, currency);
   if (c.kind === "schedule" && c.field === "transaction") {
     const m = v as Money;
-    return [m.payee, moneyLine(m)].filter(Boolean).join(" · ");
+    return [m.payee, moneyLine(m, currency)].filter(Boolean).join(" · ");
   }
-  if (typeof v === "number") return MONEY.has(c.field) || c.kind === "assignment" ? money(v) : String(v);
+  if (typeof v === "number") return MONEY.has(c.field) || c.kind === "assignment" ? amountIn(v, currency) : String(v);
   if (typeof v === "boolean") {
     const named = BOOLEANS[c.field]?.[v ? 0 : 1];
     return named ? t(named) : v ? t("Yes") : t("No");
@@ -152,7 +156,7 @@ export function shownValue(c: SyncConflict, v: unknown): string {
   if (Array.isArray(v))
     return v.every((x) => typeof x === "string") ? list(v as string[]) : tn(v.length, "{count} items", "{count} items");
   const flat = Object.entries(v as Record<string, unknown>).filter(([, x]) => x === null || typeof x !== "object");
-  return flat.length ? flat.map(([k, x]) => `${fieldLabel(k)}: ${MONEY.has(k) || k === "amount" ? money(Number(x)) : String(x)}`).join(" · ") : t("Edited");
+  return flat.length ? flat.map(([k, x]) => `${fieldLabel(k)}: ${MONEY.has(k) || k === "amount" ? amountIn(Number(x), currency) : String(x)}`).join(" · ") : t("Edited");
 }
 
 /** The record's name; a setting by what it's called, a month note by its month. */
@@ -163,13 +167,13 @@ function recordName(c: SyncConflict) {
 }
 
 /** What else tells the record apart. */
-export function aboutText(c: SyncConflict): string {
+export function aboutText(c: SyncConflict, currency?: string): string {
   if (c.about.wholeBudget === true) return t("This choice replaces all budget changes with the selected version.");
   const a = c.about as { date?: string | null; account?: string; amount?: number | null; month?: string; group?: string; match?: string };
   switch (c.kind) {
     case "transaction":
     case "schedule":
-      return [a.date ? (c.kind === "schedule" ? t("Next {date}", { date: formatDate(a.date) }) : formatDate(a.date)) : "", a.account, typeof a.amount === "number" ? money(a.amount) : ""]
+      return [a.date ? (c.kind === "schedule" ? t("Next {date}", { date: formatDate(a.date) }) : formatDate(a.date)) : "", a.account, typeof a.amount === "number" ? amountIn(a.amount, currency) : ""]
         .filter(Boolean)
         .join(" · ");
     case "assignment":
@@ -227,7 +231,7 @@ export function SyncConflicts({
       )}
       <ul className="sync-conflicts">
         {shown.map((c) => {
-          const about = aboutText(c);
+          const about = aboutText(c, budget.currency);
           return (
             <li key={c.key} className="sync-conflict">
               <div className="sync-conflict-record">
@@ -242,7 +246,7 @@ export function SyncConflicts({
                   <label key={side} className={`sync-conflict-option${choices[c.key] === side ? " chosen" : ""}`}>
                     <input type="radio" name={c.key} checked={choices[c.key] === side} onChange={() => setChoices({ ...choices, [c.key]: side })} />
                     <span className="sync-conflict-side">{side === "local" ? here : there}</span>
-                    <span className="sync-conflict-value">{shownValue(c, side === "local" ? c.local : c.remote)}</span>
+                    <span className="sync-conflict-value">{shownValue(c, side === "local" ? c.local : c.remote, budget.currency)}</span>
                   </label>
                 ))}
               </div>

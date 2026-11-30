@@ -12,6 +12,9 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- A value recorded for an earlier day on an investment account is no longer lost when another device recorded a later one for the same account before the two synced.
+- Making a new recovery code while the connection drops no longer risks leaving you without a working one: if the code was made after all, the app shows it once it has synced.
+- When sync asks which version of a change to keep, amounts are shown in the currency of the budget it asks about, not the one that is open.
 - Reports › Balance sheet: in a narrow window, What you own and What you owe stack instead of cutting off their shares.
 - Reports: once the assistant had loaded, its printed-report styles indented every ranked list on the Reports page and spaced its rows apart. They now apply only to the assistant's reports.
 - Reports: a custom range typed as text (a Mac has no month field) can't be applied until both months read as a month, such as 2026-11.
