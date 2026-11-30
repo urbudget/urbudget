@@ -334,8 +334,12 @@ actor BudgetRepository {
 
 /// A short message above the tab bar, with Undo for the last change when it offers it, or
 /// another action (adding a payee rule) in its place. It can also offer something more on a
-/// line of its own (categorizing an import's transactions with the assistant).
+/// line of its own (categorizing an import's transactions with the assistant). A few stand at
+/// once, the newest in front (UI/Toasts.swift).
 struct Toast: Identifiable, Equatable {
+    /// How many show at once; a fourth puts the oldest away.
+    static let most = 3
+
     let id = UUID()
     var message: String
     var undo: Bool
@@ -369,7 +373,8 @@ final class BudgetStore {
     private(set) var undoAvailable = false
     private(set) var redoAvailable = false
     var error: String?
-    var toast: Toast?
+    /// The messages showing, oldest first.
+    var toasts: [Toast] = []
 
     /// Set by the welcome screen as it creates a budget; Budget shows that budget the getting-started steps.
     @ObservationIgnored var setUpFromWelcome = false
@@ -506,7 +511,17 @@ final class BudgetStore {
     }
 
     func showToast(_ message: String, undo: Bool = false, action: ToastAction? = nil, offer: ToastAction? = nil) {
-        toast = Toast(message: message, undo: undo, action: action, offer: offer)
+        // The same words again replace the ones showing rather than stand twice.
+        var shown = toasts.filter { $0.message != message }
+        // Undo takes back the budget's last change, so once a newer change offers it, an older
+        // message's Undo would take back the wrong one.
+        if undo { for index in shown.indices { shown[index].undo = false } }
+        shown.append(Toast(message: message, undo: undo, action: action, offer: offer))
+        toasts = Array(shown.suffix(Toast.most))
+    }
+
+    func dismissToast(_ id: Toast.ID) {
+        toasts.removeAll { $0.id == id }
     }
 
     // MARK: Library and history

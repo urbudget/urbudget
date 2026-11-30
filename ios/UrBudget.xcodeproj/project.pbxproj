@@ -27,6 +27,7 @@
 		443336300626AE5BDA3A166C /* LoanPlannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A57978AC453D3CD62984C8CA /* LoanPlannerView.swift */; };
 		449118F122234C3D8584DFEA /* AssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 507FA4CD5EE5C802CE151E57 /* AssistantView.swift */; };
 		4510D7FEDF6AAD9F1FEA88AF /* Platform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2829849C07E14A9F51E1977A /* Platform.swift */; };
+		CD499B4D032278063D7386A1 /* Toasts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59AADCD9D5DA55825EFCB645 /* Toasts.swift */; };
 		45157FAB162CF964B459DBA1 /* Keypad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32A9ED63A1F8A6B4F133EA9A /* Keypad.swift */; };
 		4BF85E03BF62E33F9A850FCD /* AccountsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26426F4603D6D8EB94CA848 /* AccountsView.swift */; };
 		4F3B8883B36988DF06B1A7FA /* BankConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F21F0064BC52B433593F867 /* BankConnectionsView.swift */; };
@@ -134,6 +135,7 @@
 		265503C6F6C8D04F45F20F89 /* SyncKeySheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncKeySheets.swift; sourceTree = "<group>"; };
 		27393F60B9FC2B541B5B0842 /* SafariSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariSheet.swift; sourceTree = "<group>"; };
 		2829849C07E14A9F51E1977A /* Platform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Platform.swift; sourceTree = "<group>"; };
+		59AADCD9D5DA55825EFCB645 /* Toasts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Toasts.swift; sourceTree = "<group>"; };
 		2948BAC86CF00A05191F5463 /* JSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSON.swift; sourceTree = "<group>"; };
 		2A686E95293DE07AC64D133A /* AccountSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSyncView.swift; sourceTree = "<group>"; };
 		2CC0739B25418A2337965E5D /* DebugSyncQA.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSyncQA.swift; sourceTree = "<group>"; };
@@ -344,6 +346,7 @@
 				32A9ED63A1F8A6B4F133EA9A /* Keypad.swift */,
 				AAE8316D72650A3B8CF3D9B0 /* Pickers.swift */,
 				2829849C07E14A9F51E1977A /* Platform.swift */,
+				59AADCD9D5DA55825EFCB645 /* Toasts.swift */,
 				27393F60B9FC2B541B5B0842 /* SafariSheet.swift */,
 				7278927D6BB56458DAC34A6C /* Theme.swift */,
 				C998091BEF8F40138E8BBBFC /* WideLayout.swift */,
@@ -720,6 +723,7 @@
 				E7063078B94564F7C0761A53 /* Pickers.swift in Sources */,
 				72B3F48CA5D3319CE24F8DF4 /* PlanningMath.swift in Sources */,
 				4510D7FEDF6AAD9F1FEA88AF /* Platform.swift in Sources */,
+				CD499B4D032278063D7386A1 /* Toasts.swift in Sources */,
 				0B6F04EA55F482A342931D00 /* RegisterIndex.swift in Sources */,
 				D49FDE5A860C59EA647EF0B4 /* ReportBodies.swift in Sources */,
 				B345A1A5EFCA048D08E663C2 /* ReportCharts.swift in Sources */,
