@@ -4,6 +4,10 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [1.0.17] - 2026-11-30
+
+This update puts a report's months on the page, with a strip of months and a ring of every category over Spending, counts money borrowed from a broker as a debt, and makes sync safer for investment values and recovery codes.
+
 ### Changed
 
 - Reports: the months a report covers are on the page, not inside Filters. The period's name opens a year of months to go to, keeping the period's length (a quarter, a year or a run of months around the month chosen), the arrows beside it go to the period before and after, and Month, Quarter, Year and 12 months set how long it is; three or six months, all dates and a custom range are under More. Over Spending's Category, Payee and Calendar views, twelve small columns show each month's spending, or with a group open, that group's: a column goes to its month, and a single month says how it compares with the one before. Those views open on the budget's month.
@@ -389,7 +393,8 @@ Also
 - Quick Assign's Underfunded now funds "maintain a balance" targets.
 - Notifications are easier to read in dark mode.
 
-[Unreleased]: https://github.com/urbudget/urbudget/compare/desktop-v1.0.16...HEAD
+[Unreleased]: https://github.com/urbudget/urbudget/compare/desktop-v1.0.17...HEAD
+[1.0.17]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.17
 [1.0.16]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.16
 [1.0.15]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.15
 [1.0.14]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.14
