@@ -41,8 +41,10 @@ export function Tabs<T extends string>({
   useLayoutEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-tab="${value}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [value]);
+  // With nothing chosen among them (the value is something these tabs don't list), the first is the way in.
+  const reachable = tabs.some((t) => t.id === value) ? value : tabs[0]?.id;
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
-    const index = tabs.findIndex((t) => t.id === value);
+    const index = Math.max(0, tabs.findIndex((t) => t.id === value));
     // The arrow pointing along the row moves on: the left one, right to left.
     const [forward, back] = getDirection() === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
     const step = e.key === forward ? 1 : e.key === back ? -1 : 0;
@@ -69,7 +71,7 @@ export function Tabs<T extends string>({
           role="tab"
           data-tab={t.id}
           aria-selected={t.id === value}
-          tabIndex={t.id === value ? 0 : -1}
+          tabIndex={t.id === reachable ? 0 : -1}
           className={t.id === value ? "selected" : ""}
           onClick={() => onChange(t.id)}
         >

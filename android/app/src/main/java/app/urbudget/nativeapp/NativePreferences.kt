@@ -41,6 +41,10 @@ class NativePreferences(context: Context) {
     var typedValues: Boolean
         get() = preferences.getBoolean("typedValues", false)
         set(value) { preferences.edit().putBoolean("typedValues", value).apply() }
+    /** Reports' Category view shows every category on one ring, in place of the groups. */
+    var reportsByCategory: Boolean
+        get() = preferences.getBoolean("reportsByCategory", false)
+        set(value) { preferences.edit().putBoolean("reportsByCategory", value).apply() }
     /** Count this copy as in use on urbudget.app, anonymously, once a day (UsageCounts). */
     var usageCounts: Boolean
         get() = preferences.getBoolean("usageCounts", true)

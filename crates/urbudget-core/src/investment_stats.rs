@@ -821,6 +821,13 @@ fn made_of(held: &Holdings, month: &str, balance: i64) -> Option<Parts> {
     (month > newest && month >= priced).then(|| split(&held.as_of, kinds(&held.positions), held.cash.iter().map(|c| c.value).sum(), held.other))
 }
 
+/// What an account owed its broker at a month's end: its cash there when that is below zero, a
+/// margin loan. It is a debt beside what the account holds, not less of an asset. From the same
+/// record as `made_of`, so 0 for a month whose holdings weren't kept.
+pub fn margin(held: &Holdings, month: &str) -> i64 {
+    made_of(held, month, 0).map_or(0, |parts| (-parts.cash).max(0))
+}
+
 /// An amount in the budget's currency (`value`, in hundredths) in the account's own currency,
 /// at the rate the account's figures were turned into the budget's with, to that currency's
 /// minor units. None when the account has no rate that reads.
@@ -1941,6 +1948,41 @@ mod tests {
         // Only the accounts asked for.
         let one = portfolio(&b, &range("2026-01", "2026-11", &["trading"])).unwrap();
         assert_eq!((one.allocation.total, one.holdings.len(), one.holdings[0].accounts.len()), (1_250_000, 2, 1));
+    }
+
+    #[test]
+    fn cash_below_zero_at_a_broker_is_a_debt_beside_what_the_account_holds() {
+        let plain = reports::calculate(&fixture(), &fixture_range()).unwrap();
+        // Trading has borrowed 3,000.00 against its holdings today, and Long term had borrowed
+        // 2,000.00 at the end of 2025; neither account's balance is any different.
+        let mut b = fixture();
+        for entry in b.extra.get_mut(investments::KEY).and_then(|v| v.as_array_mut()).unwrap() {
+            match entry["accountId"].as_str() {
+                Some("trading") => entry["cash"] = json!([{"currency": "USD", "amount": "-3000", "value": -300_000}]),
+                Some("broker") => entry["snapshots"][0]["cash"] = json!(-200_000),
+                _ => {}
+            }
+        }
+        let held = investments::read(&b);
+        let of = |account: &str| held.iter().find(|h| h.account_id == account).unwrap();
+        // Known from the month's snapshot, or from today's holdings for a month from their prices' on.
+        assert_eq!((margin(of("broker"), "2025-12"), margin(of("broker"), "2026-06"), margin(of("broker"), "2026-11")), (200_000, 0, 0));
+        assert_eq!((margin(of("trading"), "2026-10"), margin(of("trading"), "2026-11")), (0, 300_000));
+        let report = reports::calculate(&b, &fixture_range()).unwrap();
+        let owed = |account: &str, amount: i64| BTreeMap::from([(account.to_string(), amount)]);
+        assert_eq!((&report.opening_margin, &report.months[9].margin, &report.months[10].margin), (&owed("broker", 200_000), &BTreeMap::new(), &owed("trading", 300_000)));
+        // The loan is owed and what it bought is owned: both sides are larger and net worth is the same.
+        let (was, now) = (&plain.months[10], &report.months[10]);
+        assert_eq!((now.assets, now.debt, now.net_worth, &now.accounts), (was.assets + 300_000, was.debt + 300_000, was.net_worth, &was.accounts));
+        for (was, now) in plain.months.iter().zip(&report.months).take(10) {
+            assert_eq!((now.assets, now.debt, now.net_worth), (was.assets, was.debt, was.net_worth), "{}", now.month);
+        }
+        // An account left out of net worth, or out of the report, adds to neither side.
+        let chosen = reports::calculate(&b, &range("2026-01", "2026-11", &["broker"])).unwrap();
+        assert!(chosen.months[10].margin.is_empty());
+        b.accounts[3].extra.insert("netWorth".into(), json!(false));
+        let left_out = reports::calculate(&b, &fixture_range()).unwrap();
+        assert_eq!((left_out.months[10].margin.len(), left_out.months[10].debt), (0, plain.months[10].debt));
     }
 
     #[test]

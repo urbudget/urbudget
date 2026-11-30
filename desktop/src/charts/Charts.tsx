@@ -573,7 +573,8 @@ export function LineChart({
   );
 }
 
-export type Slice = { key: string; label: string; value: number; color: string };
+/** A slice of a ring; `shade` is how strongly its colour is drawn (a category is a tint of its group's colour). */
+export type Slice = { key: string; label: string; value: number; color: string; shade?: number };
 /** The donut's total, in px, when it fits. */
 const CENTER = 17;
 /**
@@ -627,6 +628,7 @@ export function Donut({
             key={a.s.key}
             d={a.path}
             fill={a.s.color}
+            fillOpacity={a.s.shade}
             className={`donut-slice${arcs.length === 1 ? " whole" : ""}${hover !== null && hover !== i ? " dim" : ""}${onSelect ? " selectable" : ""}`}
             tabIndex={0}
             role={onSelect ? "button" : "img"}
@@ -892,7 +894,8 @@ export function BarList({
   format,
   label,
 }: {
-  rows: { key: string; label: string; value: number; detail?: string; sub?: string; color?: string; onSelect?: () => void; hint?: string }[];
+  /** `shade` is how strongly a row's colour is drawn, as a slice's. */
+  rows: { key: string; label: string; value: number; detail?: string; sub?: string; color?: string; shade?: number; onSelect?: () => void; hint?: string }[];
   color: string;
   format: Format;
   label: string;
@@ -904,14 +907,14 @@ export function BarList({
         const content = (
           <>
             <span className="bar-list-label">
-              {r.color && <i className="key-box" style={{ background: r.color }} />}
+              {r.color && <i className="key-box" style={{ background: r.color, opacity: r.shade }} />}
               <span>
                 {r.label}
                 {r.sub && <small className="muted">{r.sub}</small>}
               </span>
             </span>
             <span className="bar-list-track" aria-hidden>
-              <i style={{ width: `${(Math.max(0, r.value) / max) * 100}%`, background: r.color ?? color }} />
+              <i style={{ width: `${(Math.max(0, r.value) / max) * 100}%`, background: r.color ?? color, opacity: r.shade }} />
             </span>
             <strong className="num">{format(r.value)}</strong>
             <span className="num muted">{r.detail}</span>

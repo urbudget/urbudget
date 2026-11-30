@@ -79,6 +79,155 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(ReportMath.describeRange(ReportMath.customRange(from: "2025-04", to: "2026-03")), "Apr 2025 – Mar 2026")
     }
 
+    /// A report's months are a period the arrows step: a month, a calendar quarter or year, or a
+    /// run of months that slides one month at a time.
+    func testPeriodsStepByTheirOwnLength() {
+        let now = "2026-11"
+        let november = ReportMath.period(.month, containing: now, today: now)
+        XCTAssertEqual(november, ReportRange(preset: .month, from: "2026-11", to: "2026-11"))
+        XCTAssertEqual(ReportMath.periodLabel(november), "November 2026")
+        XCTAssertEqual(ReportMath.stepPeriod(november, by: -1, today: now, earliest: "2024-03"), ReportRange(preset: .month, from: "2026-10", to: "2026-10"))
+        // Nothing comes after this month.
+        XCTAssertNil(ReportMath.stepPeriod(november, by: 1, today: now, earliest: "2024-03"))
+        // A year's first month steps back into the year before.
+        XCTAssertEqual(ReportMath.stepPeriod(ReportMath.period(.month, containing: "2026-01", today: now), by: -1, today: now, earliest: "")?.from, "2025-12")
+
+        // A quarter or year under way ends at this month, and is still that quarter or year.
+        let quarter = ReportMath.period(.quarter, containing: now, today: now)
+        XCTAssertEqual(quarter, ReportRange(preset: .quarter, from: "2026-10", to: "2026-11"))
+        XCTAssertEqual(ReportMath.periodLabel(quarter), "Q4 2026")
+        XCTAssertEqual(ReportMath.periodKind(quarter), .quarter)
+        let third = ReportMath.stepPeriod(quarter, by: -1, today: now, earliest: "")
+        XCTAssertEqual(third, ReportRange(preset: .quarter, from: "2026-07", to: "2026-09"))
+        XCTAssertEqual(third.flatMap { ReportMath.stepPeriod($0, by: 1, today: now, earliest: "") }, quarter)
+        XCTAssertNil(ReportMath.stepPeriod(quarter, by: 1, today: now, earliest: ""))
+        let year = ReportMath.period(.year, containing: now, today: now)
+        XCTAssertEqual(year, ReportRange(preset: .year, from: "2026-01", to: "2026-11"))
+        XCTAssertEqual(ReportMath.periodLabel(year), "2026")
+        XCTAssertEqual(ReportMath.stepPeriod(year, by: -1, today: now, earliest: ""), ReportRange(preset: .year, from: "2025-01", to: "2025-12"))
+        // In January a year is one month long, and still a year: it steps by years.
+        let january = ReportMath.period(.year, containing: "2026-01", today: "2026-01")
+        XCTAssertEqual(january, ReportRange(preset: .year, from: "2026-01", to: "2026-01"))
+        XCTAssertEqual(ReportMath.periodKind(january), .year)
+        XCTAssertEqual(ReportMath.stepPeriod(january, by: -1, today: "2026-01", earliest: "")?.from, "2025-01")
+
+        // A run of months slides by one, and is named by its ends.
+        let twelve = ReportMath.period(.months(12), containing: now, today: now)
+        XCTAssertEqual(twelve, ReportRange(preset: .last12, from: "2025-12", to: "2026-11"))
+        XCTAssertEqual(ReportMath.periodKind(twelve), .months(12))
+        XCTAssertEqual(ReportMath.periodLabel(twelve), "Dec 2025 – Nov 2026")
+        XCTAssertEqual(ReportMath.stepPeriod(twelve, by: -1, today: now, earliest: ""), ReportRange(preset: .custom, from: "2025-11", to: "2026-10"))
+        XCTAssertNil(ReportMath.stepPeriod(twelve, by: 1, today: now, earliest: ""))
+        XCTAssertEqual(ReportMath.periodKind(ReportMath.customRange(from: "2026-03", to: "2026-03")), .month)
+        XCTAssertEqual(ReportMath.periodKind(ReportMath.rangeFor(.ytd, today: now, earliest: "")), .year)
+
+        // All dates has no before or after; nothing steps back past the first month with anything in it.
+        let all = ReportMath.rangeFor(.all, today: now, earliest: "2024-03-15")
+        XCTAssertEqual(ReportMath.periodKind(all), .all)
+        XCTAssertEqual(ReportMath.periodLabel(all), "All dates")
+        XCTAssertNil(ReportMath.stepPeriod(all, by: -1, today: now, earliest: "2024-03"))
+        let first = ReportMath.period(.month, containing: "2024-03", today: now)
+        XCTAssertNil(ReportMath.stepPeriod(first, by: -1, today: now, earliest: "2024-03-15"))
+        XCTAssertNotNil(ReportMath.stepPeriod(first, by: 1, today: now, earliest: "2024-03-15"))
+
+        // A month chosen by name keeps the period's length: the quarter or year that holds it, or as many months ending with it.
+        XCTAssertEqual(ReportMath.periodAt(november, month: "2026-03", today: now), ReportRange(preset: .month, from: "2026-03", to: "2026-03"))
+        XCTAssertEqual(ReportMath.periodAt(quarter, month: "2026-02", today: now), ReportRange(preset: .quarter, from: "2026-01", to: "2026-03"))
+        XCTAssertEqual(ReportMath.periodAt(year, month: "2025-06", today: now), ReportRange(preset: .year, from: "2025-01", to: "2025-12"))
+        XCTAssertEqual(ReportMath.periodAt(twelve, month: "2026-03", today: now), ReportRange(preset: .custom, from: "2025-04", to: "2026-03"))
+        XCTAssertEqual(ReportMath.periodAt(twelve, month: "2027-02", today: now), twelve)
+        XCTAssertEqual(ReportMath.periodAt(all, month: "2025-01", today: now), ReportRange(preset: .month, from: "2025-01", to: "2025-01"))
+        // A month is averaged over its days; this month over the days so far.
+        XCTAssertEqual(ReportMath.daysSoFar("2026-09", today: "2026-11-30"), 30)
+        XCTAssertEqual(ReportMath.daysSoFar("2028-02", today: "2026-11-30"), 29)
+        XCTAssertEqual(ReportMath.daysSoFar("2026-11", today: "2026-11-07"), 7)
+
+        // The views that say where a period's spending went open on the budget's month; the rest on twelve.
+        XCTAssertEqual(ReportMath.defaultRange(month: "2026-09", today: now, single: true), ReportRange(preset: .month, from: "2026-09", to: "2026-09"))
+        XCTAssertEqual(ReportInfo.all.map(\.id).filter(ReportMath.showsStrip), ["categories", "payees", "calendar"])
+    }
+
+    func testTheStripShowsTwelveMonthsAndMarksTheReportsOwn() {
+        let now = "2026-11"
+        // Up to this month for a recent period; from the period's first month for an older one.
+        XCTAssertEqual(ReportMath.stripWindow(from: "2026-11", to: "2026-11", today: now).from, "2025-12")
+        XCTAssertEqual(ReportMath.stripWindow(from: "2026-03", to: "2026-03", today: now).to, "2026-11")
+        let old = ReportMath.stripWindow(from: "2025-02", to: "2025-02", today: now)
+        XCTAssertEqual([old.from, old.to], ["2025-02", "2026-01"])
+        // A longer range shows its last twelve.
+        let long = ReportMath.stripWindow(from: "2024-01", to: "2026-06", today: now)
+        XCTAssertEqual([long.from, long.to], ["2025-07", "2026-06"])
+
+        let ctx = ReportMath.parseBudget(budget([("c1", "Groceries", "Food")]), today: today)
+        let months = [month("2026-08", spending: 40_000), month("2026-09", spending: 52_000), month("2026-10", spending: 50_000), month("2026-11", spending: 20_000)]
+        let october = ReportMath.stripModel(months, ctx, from: "2026-10", to: "2026-10", today: now)
+        XCTAssertEqual(october.labels, ["Aug", "Sep", "Oct", "Nov"])
+        XCTAssertEqual(october.selected, 2...2)
+        XCTAssertEqual(october.texts[2], "October 2026, 500.00")
+        XCTAssertEqual(october.note, "20.00 less than September 2026")
+        XCTAssertEqual(october.labelStep, 1)
+        XCTAssertEqual(ReportMath.stripModel(months, ctx, from: "2026-09", to: "2026-09", today: now).note, "120.00 more than August 2026")
+        // The month under way says so; a longer period has no single month to compare.
+        XCTAssertEqual(ReportMath.stripModel(months, ctx, from: now, to: now, today: now).note, "300.00 less than October 2026 so far")
+        let quarter = ReportMath.stripModel(months, ctx, from: "2026-10", to: "2026-11", today: now)
+        XCTAssertEqual(quarter.selected, 2...3)
+        XCTAssertNil(quarter.note)
+        // The first column has no month before it, and a period off the strip marks nothing.
+        XCTAssertNil(ReportMath.stripModel(months, ctx, from: "2026-08", to: "2026-08", today: now).note)
+        XCTAssertNil(ReportMath.stripModel(months, ctx, from: "2025-01", to: "2025-01", today: now).selected)
+        // While a group is open, its columns are that group's spending.
+        let food = ReportMath.parseBudget(budget([("c1", "Groceries", "Food"), ("c2", "Rent", "Bills")]), today: today)
+        let grouped = [month("2026-10", spending: 1_500, categories: ["c1": 400, "c2": 1_100]), month("2026-11", spending: 700, categories: ["c1": 700])]
+        let inFood = ReportMath.stripModel(grouped, food, from: now, to: now, today: now, group: "Food")
+        XCTAssertEqual(inFood.values, [400, 700])
+        XCTAssertEqual(inFood.note, "3.00 more than October 2026 so far")
+        XCTAssertEqual(ReportMath.stripModel(grouped, food, from: now, to: now, today: now, group: "Bills").values, [1_100, 0])
+        // Long month names are written under every second column, the last among them.
+        var wide = october
+        wide.labelStep = 2
+        XCTAssertEqual(wide.months.indices.filter(wide.labelled), [1, 3])
+    }
+
+    /// Every category on one ring: the ring keeps each group's categories together, in tints of
+    /// the group's colour; the list ranks them all, each with its group.
+    func testCategoriesShareOneRingInTheirGroupsColours() {
+        let ctx = ReportMath.parseBudget(budget([("c1", "Groceries", "Food"), ("c2", "Takeaway", "Food"), ("c3", "Rent", "Bills"), ("c4", "Power", "Bills")],
+                                                groupOrder: ["Bills", "Food"]), today: today)
+        let report = data([
+            month("2026-09", spending: 1450, categories: ["c1": 400, "c2": 50, "c3": 900, "c4": 100]),
+            month("2026-10", spending: 1250, categories: ["c1": 300, "c2": 200, "c3": 900, "c4": -150]),
+        ])
+        let view = ReportMath.flatCategoryView(report, ctx, today: today)
+        XCTAssertTrue(view.flat)
+        XCTAssertNil(view.group)
+        // The ring: Bills then Food, each largest first; a refund's net isn't a slice.
+        XCTAssertEqual(view.slices.map(\.label), ["Rent", "Groceries", "Takeaway"])
+        XCTAssertEqual(view.slices.map(\.color), [0, 1, 1])
+        XCTAssertEqual(view.slices.map { ($0.shade * 100).rounded() }, [100, 100, 82])
+        // The list: every category by amount, with its group and its tint.
+        XCTAssertEqual(view.rows.map(\.label), ["Rent", "Groceries", "Takeaway", "Power"])
+        XCTAssertEqual(view.rows.map(\.note), ["Bills", "Food", "Food", "Bills"])
+        XCTAssertEqual(view.rows.map(\.valueText), ["18.00", "7.00", "2.50", "-0.50"])
+        XCTAssertEqual(view.rows[0].detail, "66.7%")
+        XCTAssertEqual(view.rows.map { ($0.shade * 100).rounded() }, [100, 100, 82, 82])
+        XCTAssertEqual(view.centerValue, "27.00")
+        XCTAssertEqual(view.tiles.map(\.label), ["Spending", "Monthly average", "Biggest category", "Categories with spending"])
+        XCTAssertEqual(view.tiles[2].value, "Rent")
+        XCTAssertEqual(view.tiles[3].value, "3")
+        XCTAssertEqual(ReportMath.categoryShade(9), 0.35)
+        // The month against the average is by category too.
+        XCTAssertEqual(ReportMath.changesView(report, ctx, group: nil, flat: true, todayMonth: "2026-11").rows.map(\.label), ["Power", "Takeaway", "Groceries"])
+        // The report asks for it only where no group is open.
+        let scope = ReportScope(from: "2026-09", to: "2026-10", accounts: [], someCategories: false, today: today, weekStart: 1)
+        guard case .categories(let flat)? = ReportMath.reportView("categories", report, ctx, scope, ReportOptions(flat: true)),
+              case .categories(let grouped)? = ReportMath.reportView("categories", report, ctx, scope, ReportOptions(group: "Food", flat: true)) else {
+            return XCTFail("the category view")
+        }
+        XCTAssertTrue(flat.flat)
+        XCTAssertFalse(grouped.flat)
+        XCTAssertEqual(grouped.rows.map(\.label), ["Groceries", "Takeaway"])
+    }
+
     func testEarliestMonthIsTheFirstTransactionOrThisMonth() {
         let ctx = ReportMath.parseBudget(budget(transactions: [transaction("t", "2024-02-29", "a", "x", split(1))]), today: today)
         XCTAssertEqual(ctx.earliestMonth, "2024-02")
@@ -151,7 +300,10 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(view.slices.map(\.label), ["G1", "Other"])
         XCTAssertEqual(view.tiles[2].value, "G8")
         XCTAssertEqual(view.tiles[2].note, "10.00 · 66.7%")
-        XCTAssertEqual(view.tiles[0].note, "over 1 month")
+        // One month's average is a day's: September's 15.00 over its 30 days. Its total says nothing of how many months.
+        XCTAssertNil(view.tiles[0].note)
+        XCTAssertEqual(view.tiles[1].label, "Average a day")
+        XCTAssertEqual(view.tiles[1].value, "0.50")
         let trends = ReportMath.overTimeView(data([month("2026-09", spending: 1500, categories: ["c8": 1000, "c1": 500])]), ctx, byGroup: true)
         XCTAssertEqual(trends.chart.series.map(\.label), ["G1", "Other"])
     }
@@ -1000,6 +1152,65 @@ final class ReportsTests: XCTestCase {
         let owed = ReportMath.balanceSheetView(data([month("2026-10", accounts: overdrawn)], opening: opening), ctx, accounts: [], portfolio: held)
         XCTAssertTrue(owed.statement.contains { $0.key == "a:inv" })
         XCTAssertFalse(owed.statement.contains { $0.key.hasPrefix("a:inv:") })
+    }
+
+    /// Money borrowed from a broker (cash below zero there) is owed, beside all of what the account holds.
+    func testBalanceSheetCountsAMarginLoanAsADebt() throws {
+        let ctx = investingBudget()
+        var held = try portfolio()
+        // The broker lent 1,000.00 by the end: the account's balance is the same, net of it.
+        held.accounts[0].endParts?.cash = -100_000
+        held.accounts[0].endParts?.rest = 215_000
+        let last: [String: Int64] = ["chk": 500_000, "inv": 1_000_000, "pen": 100_000, "old": 0, "house": 30_000_000, "visa": -200_000]
+        let opening: [String: Int64] = ["chk": 400_000, "inv": 900_000, "pen": 0, "old": 0, "house": 30_000_000, "visa": -100_000]
+        var borrowing = month("2026-10", spending: 100_000, accounts: last)
+        borrowing.margin = ReportAmounts(["inv": 100_000])
+        var report = data([month("2026-09", spending: 100_000), borrowing], opening: opening)
+        let plain = ReportMath.balanceSheetView(data([month("2026-09", spending: 100_000), month("2026-10", spending: 100_000, accounts: last)], opening: opening),
+                                                ctx, accounts: [], portfolio: try portfolio(), current: "2026-11")
+        let view = ReportMath.balanceSheetView(report, ctx, accounts: [], portfolio: held, current: "2026-11")
+        func row(_ view: ReportBalanceSheetModel, _ key: String) -> ReportFigureRow? { view.statement.first { $0.key == key } }
+
+        // Both sides are larger by the loan, and net worth is what it was.
+        XCTAssertEqual(view.tiles.prefix(3).map(\.value), ["317,000.00", "3,000.00", "314,000.00"])
+        XCTAssertEqual(row(view, "__net"), row(plain, "__net"))
+        XCTAssertEqual(row(view, "t:Liabilities (owed)")?.subtitle, "From 1,000.00 · Change 2,000.00")
+        // The loan is a line among the debts, and the account has no cash among the assets.
+        XCTAssertEqual(row(view, "a:inv:margin")?.title, "Margin loan at Broker")
+        XCTAssertEqual(row(view, "a:inv:margin")?.value, "1,000.00")
+        XCTAssertEqual(row(view, "s:Liabilities (owed):Lines of credit")?.value, "1,000.00")
+        XCTAssertNil(row(view, "a:inv:cash"))
+        XCTAssertEqual(view.tiles[4].value, "5,000.00")
+        XCTAssertEqual(view.owe.map(\.label), ["Credit cards", "Lines of credit"])
+        // What it held at the start isn't kept, so neither is what it owed: the line says its share of what is owed.
+        XCTAssertEqual(row(view, "a:inv:margin")?.subtitle, "33.3% of liabilities")
+        XCTAssertEqual(row(view, "s:Liabilities (owed):Lines of credit")?.subtitle, "33.3% of liabilities")
+        // What it holds adds up to its balance and the loan.
+        let assets = ReportMath.balanceSheetLines(report, ctx, accounts: []).filter { !$0.debt }
+        XCTAssertEqual(ReportMath.balanceSheetParts(assets, portfolio: held).parts.filter { $0.key.hasPrefix("a:inv") }.map(\.end).reduce(0, +), 1_100_000)
+        // Borrowing to buy is no money put in: the accounts' own change is.
+        XCTAssertEqual(row(view, "note:Assets")?.title, row(plain, "note:Assets")?.title)
+
+        // The same totals without the investments report, and what was owed at the start where the report says so.
+        report.openingMargin = ReportAmounts(["inv": 50_000])
+        let whole = ReportMath.balanceSheetView(report, ctx, accounts: [], current: "2026-11")
+        XCTAssertEqual(whole.tiles.prefix(3).map(\.value), ["317,000.00", "3,000.00", "314,000.00"])
+        XCTAssertEqual(row(whole, "a:inv")?.value, "11,000.00")
+        XCTAssertEqual(row(whole, "a:inv:margin")?.subtitle, "From 500.00 · Change 500.00 · 33.3%")
+        XCTAssertEqual(row(whole, "t:Liabilities (owed)")?.subtitle, "From 1,500.00 · Change 1,500.00")
+
+        // An account that owes more than its balance still holds something: it is on both sides, not overdrawn.
+        var under = last
+        under["inv"] = -40_000
+        var deep = month("2026-10", accounts: under)
+        deep.margin = ReportAmounts(["inv": 100_000])
+        let both = ReportMath.balanceSheetLines(data([deep], opening: opening), ctx, accounts: []).first { $0.account.id == "inv" }
+        XCTAssertEqual(both.map { [$0.debt ? 1 : 0, $0.start, $0.end, $0.marginStart, $0.marginEnd] }, [0, 900_000, 60_000, 0, 100_000])
+
+        // Ending this month, the loan says what the cash is in.
+        held.accounts[0].cash = [PortfolioCash(currency: "USD", amount: "200.00", value: 20_000), PortfolioCash(currency: "EUR", amount: "-1100.00", value: -120_000)]
+        let now = ReportMath.balanceSheetView(report, ctx, accounts: [], portfolio: held, current: "2026-10")
+        XCTAssertEqual(row(now, "a:inv:margin")?.subtitle?.components(separatedBy: "\n").first, "200.00 USD · -1,100.00 EUR")
     }
 
     /// Plan section 17.2: a Balance sheet ending this month lists what is held in each investment

@@ -217,7 +217,8 @@ export function NetWorth({ scope }: { scope: Scope }) {
 /**
  * What you own and owe at the start and end of the range, with the ratios that matter: assets by
  * what the money is in, debts by account type and shown as amounts owed. An account with holdings
- * is spread over the kinds it holds, its cash and its accrued income, read with the report.
+ * is spread over the kinds it holds, its cash and its accrued income, read with the report; what
+ * it has borrowed from its broker is among the debts.
  * Accounts left out of net worth are listed apart, not in the totals.
  */
 export function BalanceSheet({ scope }: { scope: Scope }) {
@@ -267,16 +268,18 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
   const holdingLine = (r: HeldLine) =>
     [...aboutHolding(r.holding, budget.currency), several ? list(r.holding.accounts.map(accountName)) : ""].filter(Boolean).join(" · ");
   const cashOf = new Map((portfolio?.accounts ?? []).map((a) => [a.accountId, a.cash]));
-  const subLine = (l: SheetLine) => (now && l.part === "cash" ? cashByCurrency(cashOf.get(l.a.id), budget.currency) : null);
+  const subLine = (l: SheetLine) => (now && (l.part === "cash" || l.part === "margin") ? cashByCurrency(cashOf.get(l.a.id), budget.currency) : null);
   // What a row is called: an account, or the part of an investment account it is.
   const rowName = (l: SheetLine) =>
     l.part === "cash"
       ? t("Cash at {name}", { name: l.a.name })
-      : l.part === "accrued"
-        ? t("Accrued income at {name}", { name: l.a.name })
-        : l.part === "rest"
-          ? t("Since prices from {date}", { date: formatDate(l.asOf!) })
-          : l.a.name;
+      : l.part === "margin"
+        ? t("Margin loan at {name}", { name: l.a.name })
+        : l.part === "accrued"
+          ? t("Accrued income at {name}", { name: l.a.name })
+          : l.part === "rest"
+            ? t("Since prices from {date}", { date: formatDate(l.asOf!) })
+            : l.a.name;
   const about = (l: SheetLine) => `${l.part === "rest" ? ` · ${l.a.name}` : ""}${l.a.archived ? ` · ${t("closed")}` : ""}`;
   // The first column starts wide enough for its longest row, indent and padding included, so
   // two accounts' rows of one kind can be told apart; it can still be dragged to any width.

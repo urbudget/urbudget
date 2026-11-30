@@ -23,6 +23,7 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private var brokerDailyAt = store?.ibkrDailyAt ?: ""
     private var typed by mutableStateOf(store?.typedValues ?: false)
     private var counted by mutableStateOf(store?.usageCounts ?: true)
+    private var byCategory by mutableStateOf(store?.reportsByCategory ?: false)
 
     val newCleared get() = cleared
     val showNeeded get() = needed
@@ -42,6 +43,9 @@ internal class UiPreferences(private val store: NativePreferences?) {
     /** Count this copy as in use on urbudget.app, anonymously, once a day (UsageCounts). */
     val usageCounts get() = counted
 
+    /** Reports' Category view shows every category on one ring, in place of the groups. */
+    val reportsByCategory get() = byCategory
+    fun setReportsByCategory(value: Boolean) { byCategory = value; store?.reportsByCategory = value }
     fun setNewCleared(value: Boolean) { cleared = value; store?.newCleared = value }
     fun setShowNeeded(value: Boolean) { needed = value; store?.showNeeded = value }
     fun setShowUpcoming(value: Boolean) { upcoming = value; store?.showUpcoming = value }

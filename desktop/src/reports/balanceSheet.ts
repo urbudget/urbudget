@@ -5,7 +5,8 @@ import { firstDay, sum, type ReportData } from "./shared";
 
 // The balance sheet's rows: what is owned by what the money is in, and what is owed by account
 // type. An investment account's balance is spread over the kinds it holds, its cash and its
-// accrued income; every other account is one row.
+// accrued income; every other account is one row. What an investment account has borrowed from
+// its broker (cash below zero there) is a row among the debts, and no less of what it holds.
 
 // The last section on each side holds accounts on the other side of zero from their type.
 // Section names are keys (accounts.ts's sectionOf gives the same English); they're translated when shown.
@@ -22,19 +23,25 @@ export const ASSET_SECTIONS = [CASH, ...KINDS, OTHER_INVESTMENTS, msg("Property"
 export const DEBT_SECTIONS = [msg("Credit cards"), msg("Lines of credit"), msg("Mortgages"), msg("Loans"), msg("Other debts"), OVERDRAWN];
 /** The section whose money can be spent straight away: bank accounts, and cash at brokers. */
 export const LIQUID = CASH;
+/** Where money borrowed from a broker is owed: it is drawn and repaid at will, against the holdings. */
+const MARGIN = msg("Lines of credit");
 
-/** An account on the statement, as one row: debts read as what's owed, assets as what's held. */
-export type AccountLine = { a: Account; section: string; debt: boolean; start: number; end: number };
+/**
+ * An account on the statement, as one row: debts read as what's owed, assets as what's held.
+ * `margin` is what it owed its broker besides, which its balance is net of and the row is not.
+ */
+export type AccountLine = { a: Account; section: string; debt: boolean; start: number; end: number; margin: { start: number; end: number } };
 /**
  * A row of the statement: a whole account, or one part of an investment account (the holdings of
- * a kind, its cash, its accrued income, or what its balance has moved since its prices, dated
- * `asOf`). `start` is null where what the account held then isn't kept.
+ * a kind, its cash, its accrued income, what its balance has moved since its prices, dated
+ * `asOf`, or what it has borrowed from its broker). `start` is null where what the account held
+ * then isn't kept.
  */
 export type SheetLine = {
   key: string;
   a: Account;
   section: string;
-  part: "whole" | "kind" | "cash" | "accrued" | "rest";
+  part: "whole" | "kind" | "cash" | "accrued" | "rest" | "margin";
   asOf?: string;
   start: number | null;
   end: number;
@@ -44,7 +51,7 @@ export type Sheet = {
   debts: SheetLine[];
   /** Accounts left out of net worth, listed apart. */
   apart: AccountLine[];
-  /** From the accounts' balances, so they are the same however the assets are split. */
+  /** From the accounts' balances and what they owe their brokers, so they are the same however the assets are split. */
   totals: { assets: { start: number; end: number }; debts: { start: number; end: number } };
   /** Investment accounts whose start isn't known by type, and ones that couldn't be split at all. */
   startUnknown: Account[];
@@ -70,7 +77,8 @@ function pieces(parts: PortfolioParts, balance: number) {
     const section = KINDS.includes(kind.key) ? kind.key : OTHER_INVESTMENTS;
     add(`kind:${section}`, section, "kind", kind.value);
   }
-  add("cash", CASH, "cash", parts.cash);
+  // Cash below zero is borrowed: it is owed (the account's margin row), not less cash.
+  add("cash", CASH, "cash", Math.max(0, parts.cash));
   add("accrued", RECEIVABLES, "accrued", parts.accrued);
   // Whatever the parts leave of the balance, so the account's rows always add up to it.
   add("rest", OTHER_INVESTMENTS, "rest", balance - sum([...out.values()].map((p) => p.value)));
@@ -93,17 +101,19 @@ export function balanceSheet(
   const whole: AccountLine[] = accounts
     .filter((a) => (!chosen.size || chosen.has(a.id)) && a.id in last.accounts)
     .map((a) => {
-      const end = last.accounts[a.id] ?? 0,
-        start = opening[a.id] ?? 0;
+      // What the account owes its broker is a debt of its own; the rest of its balance is what it holds.
+      const margin = { start: data.openingMargin?.[a.id] ?? 0, end: last.margin?.[a.id] ?? 0 };
+      const end = (last.accounts[a.id] ?? 0) + margin.end,
+        start = (opening[a.id] ?? 0) + margin.start;
       const type = accountType(a, end);
       // The balance decides the side, as it does for net worth: an overdrawn bank account is a
       // debt and a loan in credit is an asset. Debts read as what's owed; assets as what's held.
       const debt = end === 0 ? isLiability(type) : end < 0;
       const section = debt === isLiability(type) ? sectionOf(type) : debt ? OVERDRAWN : IN_CREDIT;
       const sign = debt ? -1 : 1;
-      return { a, section, debt, start: start * sign, end: end * sign };
+      return { a, section, debt, start: start * sign, end: end * sign, margin };
     })
-    .filter((l) => l.start || l.end || !l.a.archived);
+    .filter((l) => l.start || l.end || l.margin.start || l.margin.end || !l.a.archived);
   const counted = whole.filter((l) => inNetWorth(l.a));
   const owned = counted.filter((l) => !l.debt),
     owed = counted.filter((l) => l.debt);
@@ -142,17 +152,30 @@ export function balanceSheet(
       };
     });
   });
+  // Borrowed from a broker: a row for each account that owed it at either end. Where what the
+  // account held at the start isn't known, neither is what it owed then.
+  const borrowed = counted.filter((l) => l.margin.start || l.margin.end);
+  const margins = borrowed.map((l): SheetLine => ({
+    key: `${l.a.id}:margin`,
+    a: l.a,
+    section: MARGIN,
+    part: "margin",
+    start: l.margin.start || !startUnknown.includes(l.a) ? l.margin.start : null,
+    end: l.margin.end,
+  }));
   const invested = owned.filter((l) => held.has(l.a.id));
-  const change = sum(invested.map((l) => l.end - l.start));
+  // The accounts' own change, which borrowing to buy doesn't add to.
+  const change = sum(invested.map((l) => l.end - l.margin.end - (l.start - l.margin.start)));
   const gain = sum(invested.map((l) => held.get(l.a.id)!.gain));
   const total = (ls: AccountLine[], key: "start" | "end") => sum(ls.map((l) => l[key]));
+  const owing = (key: "start" | "end") => sum(borrowed.map((l) => l.margin[key]));
   return {
     assets,
-    debts: owed.map((l) => one(l)),
+    debts: [...owed.map((l) => one(l)), ...margins],
     apart: whole.filter((l) => !inNetWorth(l.a)),
     totals: {
       assets: { start: total(owned, "start"), end: total(owned, "end") },
-      debts: { start: total(owed, "start"), end: total(owed, "end") },
+      debts: { start: total(owed, "start") + owing("start"), end: total(owed, "end") + owing("end") },
     },
     startUnknown,
     unsplit,

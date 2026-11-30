@@ -215,6 +215,62 @@ class InvestmentReportsTest {
         assertEquals(1, view.statement.count { it.style == RowStyle.Note })
     }
 
+    @Test fun moneyBorrowedFromABrokerIsOwedBesideAllOfWhatTheAccountHolds() {
+        val ctx = parseReportBudget(budget(), today)
+        // The broker lent 200.00 by the end of October: the account's balance is the same, net of it.
+        fun borrowing(change: (JSONObject) -> Unit = {}) = portfolio {
+            it.getJSONArray("accounts").getJSONObject(0).getJSONObject("endParts").put("cash", -20000).put("rest", 52000)
+            change(it)
+        }
+        val months = report.months.dropLast(1) + report.months.last().copy(margin = mapOf("ib" to 20000L))
+        val lent = report.copy(months = months)
+        val view = balanceSheetView(lent, ctx, emptySet(), borrowing())
+        fun row(view: BalanceSheetView, key: String) = view.statement.first { it.key == key }
+
+        // Both sides are larger by the loan, and net worth is what it was.
+        assertEquals(listOf("2,710.00", "250.00", "2,460.00"), view.tiles.take(3).map { it.value })
+        assertEquals("From 1,900.00 · Change 810.00", row(view, "t:Assets").subtitle)
+        assertEquals("From 100.00 · Change 150.00", row(view, "t:Liabilities").subtitle)
+        assertEquals(row(balanceSheetView(report, ctx, emptySet(), portfolio()), "__net"), row(view, "__net"))
+        // The loan is a line among the debts, and the account has no cash left among the assets.
+        assertEquals(Triple("Margin loan at Brokerage", "200.00", "From 0.00 · Change 200.00 · 80.0%"), row(view, "a:ib:margin").let { Triple(it.title, it.value, it.subtitle) })
+        assertEquals("Lines of credit" to "200.00", row(view, "s:Liabilities:Lines of credit").let { it.title to it.value })
+        assertEquals("0.00" to "From 80.00 · Change -80.00 · 0.0%", row(view, "a:ib:cash").let { it.value to it.subtitle })
+        assertEquals("620.00", view.tiles[4].value)
+        assertEquals(listOf("Credit cards", "Lines of credit"), view.owe.map { it.label })
+        // What it holds adds up to its balance and the loan.
+        val owned = sheetAssets(balanceSheetLines(lent, ctx, emptySet()).filter { !it.debt }, borrowing())
+        assertEquals(148000L, owned.parts.filter { it.account.id == "ib" }.sumOf { it.end })
+        // Borrowing to buy is no money put in: the accounts' own change is.
+        assertEquals("Investments changed by +500.00: +300.00 put in, +200.00 from markets.", view.statement.first { it.style == RowStyle.Note }.title)
+
+        // The same totals without the portfolio, and what was owed at the start where the report says so.
+        val whole = balanceSheetView(lent.copy(openingMargin = mapOf("ib" to 5000L)), ctx, emptySet())
+        assertEquals(listOf("2,710.00", "250.00", "2,460.00"), whole.tiles.take(3).map { it.value })
+        assertEquals("1,480.00" to "From 1,050.00 · Change 430.00 · 54.6%", row(whole, "a:ib").let { it.value to it.subtitle })
+        assertEquals("From 50.00 · Change 150.00 · 80.0%", row(whole, "a:ib:margin").subtitle)
+        assertEquals("From 150.00 · Change 100.00", row(whole, "t:Liabilities").subtitle)
+
+        // Where what the account held at the start isn't kept, neither is what it owed: the line says its share of what's owed.
+        val unknown = balanceSheetView(lent, ctx, emptySet(), borrowing { it.getJSONArray("accounts").getJSONObject(0).put("startParts", JSONObject.NULL) })
+        assertEquals("80.0% of liabilities", row(unknown, "a:ib:margin").subtitle)
+        assertEquals("80.0% of liabilities", row(unknown, "s:Liabilities:Lines of credit").subtitle)
+        assertEquals("From 100.00 · Change -50.00 · 20.0%", row(unknown, "s:Liabilities:Credit cards").subtitle)
+
+        // An account that owes more than its balance still holds something: it is on both sides, not overdrawn.
+        val under = lent.copy(months = months.dropLast(1) + months.last().let { it.copy(accounts = it.accounts + ("ib" to -5000L)) })
+        val both = balanceSheetLines(under, ctx, emptySet()).first { it.account.id == "ib" }
+        assertEquals(SheetLine(both.account, "Other investments", false, 100000, 15000, 0, 20000), both)
+
+        // Ending this month, the loan says what the cash is in.
+        val now = balanceSheetView(lent, ctx, emptySet(), borrowing {
+            it.getJSONArray("accounts").getJSONObject(0).put("cash", JSONArray(listOf(
+                JSONObject().put("currency", "USD").put("amount", "100.00").put("value", 10000),
+                JSONObject().put("currency", "EUR").put("amount", "-277.80").put("value", -30000))))
+        }, today)
+        assertEquals("100.00 USD · -277.80 EUR\nFrom 0.00 · Change 200.00 · 80.0%", row(now, "a:ib:margin").subtitle)
+    }
+
     @Test fun aStartThatIsntKeptShowsOnlyItsShare() {
         val ctx = parseReportBudget(budget(), today)
         val view = balanceSheetView(report, ctx, emptySet(), portfolio { it.getJSONArray("accounts").getJSONObject(0).put("startParts", JSONObject.NULL) })
