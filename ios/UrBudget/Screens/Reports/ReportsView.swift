@@ -647,6 +647,11 @@ private struct ReportPage: View {
     @State private var failure: ReportScoped<ReportKey, String>?
     @State private var shown: ReportScoped<ReportViewKey, ReportBody?>?
     @State private var byGroup = true
+    /// Spending by category in place of by group: kept, as it is how someone likes to read the ring.
+    @AppStorage("reports.byCategory") private var byCategory = false
+    /// The months for the strip over the report, when they aren't the report's own.
+    @State private var strip: ReportScoped<ReportKey, [ReportMonth]>?
+    @State private var choosingPeriod = false
     @State private var chartAccounts: [String: Int]?
     @State private var payeeQuery = ""
     @State private var ahead = 6
@@ -686,8 +691,21 @@ private struct ReportPage: View {
     /// The Investments reports are made of the engine's investments report, and the balance sheet
     /// groups what is owned with it.
     private var wantsPortfolio: Bool { isInvestments || (id == "balance" && hasHoldings) }
-    private var range: ReportRange { filters.range ?? ReportMath.defaultRange(month: store.month, today: Dates.currentMonth) }
-    private var options: ReportOptions { ReportOptions(group: group, byGroup: byGroup, chartAccounts: chartAccounts) }
+    /// The months in force: those chosen, else the budget's month for a view with the strip of
+    /// months over it, and the twelve ending with it for the rest.
+    private var range: ReportRange {
+        filters.range ?? ReportMath.defaultRange(month: store.month, today: Dates.currentMonth, single: ReportMath.showsStrip(id))
+    }
+    private var options: ReportOptions { ReportOptions(group: group, flat: byCategory, byGroup: byGroup, chartAccounts: chartAccounts) }
+    /// The views with the strip of months over them; with a group open on the Category view, the
+    /// strip is of that group's spending.
+    private var showsStrip: Bool { ReportMath.showsStrip(id) }
+
+    /// The request for the strip's twelve months, under the report's own filters.
+    private func stripKey(_ key: ReportKey) -> ReportKey {
+        let window = ReportMath.stripWindow(from: key.from, to: key.to, today: Dates.currentMonth)
+        return ReportKey(version: key.version, from: window.from, to: window.to, accounts: key.accounts, categories: key.categories, attempt: key.attempt)
+    }
 
     /// Reports that don't split by category ignore the Categories filter.
     private func currentKey() -> ReportKey {
@@ -766,6 +784,7 @@ private struct ReportPage: View {
         .task(id: store.version) { await loadContext() }
         .task(id: ReportTaskKey(key: key, active: !isForecast && !isInvestments)) { await loadData(key) }
         .task(id: ReportTaskKey(key: key, active: wantsPortfolio)) { await loadPortfolio(key) }
+        .task(id: ReportTaskKey(key: stripKey(key), active: showsStrip && stripKey(key) != key)) { await loadStrip(stripKey(key)) }
         .task(id: ReportTaskKey(key: viewKey, active: figuresReady(key))) { await buildView(viewKey) }
         .task(id: ReportTaskKey(key: forecastKey, active: isForecast)) { await loadForecast(forecastKey) }
         .task(id: ReportTaskKey(key: forecastViewKey, active: isForecast && forecastData?.scope == forecastKey)) { await buildForecast(forecastViewKey) }
@@ -782,9 +801,13 @@ private struct ReportPage: View {
         }
         .onAppear { if group == nil { filters.views[info.report] = id } }
         .sheet(isPresented: $choosingFilters, onDismiss: exportIfAsked) {
-            ReportFiltersSheet(filters: filters, range: takesRange ? range : nil, earliest: context?.earliestMonth ?? Dates.currentMonth,
-                               accountGroups: accountGroups, accountLabel: accountLabel, categoryGroups: info.categories ? categoryGroups : nil,
+            ReportFiltersSheet(filters: filters, accountGroups: accountGroups, accountLabel: accountLabel,
+                               categoryGroups: info.categories ? categoryGroups : nil,
                                categoryLabel: categoryLabel, export: isForecast ? nil : { exportAsked = true })
+        }
+        .sheet(isPresented: $choosingPeriod) {
+            ReportPeriodSheet(filters: filters, range: ReportRange(preset: range.preset, from: key.from, to: key.to),
+                              earliest: context?.earliestMonth ?? Dates.currentMonth)
         }
         .sheet(isPresented: $editingEveryday) {
             ReportEverydaySheet(current: forecastShown?.value.everyday ?? 0) { everyday = $0 }
@@ -799,7 +822,7 @@ private struct ReportPage: View {
         let stale = report != nil && shown?.scope.data != key
         let failed = problem(key)
         AppList {
-            filterSection
+            filterSection(key)
             notice(key)
             if let failed, !isForecast {
                 Section {
@@ -814,7 +837,8 @@ private struct ReportPage: View {
                 forecastContent
             } else if failed == nil {
                 if let report {
-                    ReportBodyView(report: report, actions: actions(key, proxy: proxy), byGroup: $byGroup, payees: payees(report), payeeQuery: payeeQuery)
+                    ReportBodyView(report: report, actions: actions(key, proxy: proxy), byGroup: $byGroup, byCategory: $byCategory,
+                                   payees: payees(report), payeeQuery: payeeQuery)
                         .disabled(stale)
                         .opacity(stale ? 0.55 : 1)
                 } else if shown?.scope == viewKey {
@@ -841,15 +865,15 @@ private struct ReportPage: View {
         }
     }
 
-    /// The switch between the report's views, then the one filter chip, which says what is in
-    /// force and opens the filters and the export.
-    private var filterSection: some View {
+    /// The switch between the report's views; the period, with the arrows that step it and, over
+    /// the views that say where a period's spending went, the strip of months; then the one filter
+    /// chip, which says which accounts and categories are in force and opens them and the export.
+    private func filterSection(_ key: ReportKey) -> some View {
         let views = topic.views
         let narrowed = info.categories && !filters.categories.isEmpty
-        let label = ReportMath.filterLabel(range: takesRange ? ReportMath.describeRange(range) : nil, accounts: accountLabel,
-                                           categories: narrowed ? categoryLabel : nil)
+        let label = ReportMath.filterLabel(range: nil, accounts: accountLabel, categories: narrowed ? categoryLabel : nil)
         // What moved into or out of investments in these exact filters' figures, which Spending and Income leave out.
-        let invested: Int64 = topic.leavesOutInvested ? (data?.forScope(currentKey())?.invested ?? 0) : 0
+        let invested: Int64 = topic.leavesOutInvested ? (data?.forScope(key)?.invested ?? 0) : 0
         let investedNote = ReportMath.investedNote(invested, currency: store.currency)
         return Section {
             if group == nil && views.count > 1 {
@@ -861,6 +885,7 @@ private struct ReportPage: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
+            if takesRange { periodRows(key) }
             Button { choosingFilters = true } label: {
                 ReportChip(title: String(localized: "Filters"), text: label, icon: "line.3.horizontal.decrease.circle",
                            active: !filters.accounts.isEmpty || narrowed)
@@ -882,6 +907,41 @@ private struct ReportPage: View {
             }
         } footer: {
             Text(info.blurb)
+        }
+    }
+
+    /// The period's name, which opens the other periods, and the arrows to the one before and
+    /// after; under them, where the view has it, the strip of months.
+    @ViewBuilder private func periodRows(_ key: ReportKey) -> some View {
+        let today = Dates.currentMonth
+        let shown = ReportRange(preset: range.preset, from: key.from, to: key.to)
+        let earliest = context?.earliestMonth ?? today
+        let steps = ReportMath.periodKind(shown) != .all
+        ReportPeriodBar(label: ReportMath.periodLabel(shown), steps: steps,
+                        back: ReportMath.stepPeriod(shown, by: -1, today: today, earliest: earliest).map { previous in { filters.range = previous } },
+                        forward: ReportMath.stepPeriod(shown, by: 1, today: today, earliest: earliest).map { next in { filters.range = next } },
+                        choose: { choosingPeriod = true })
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        if showsStrip {
+            let wanted = stripKey(key)
+            // The report's own months when they are the strip's; while new ones load, the last stay, dimmed.
+            let current = wanted == key ? data?.forScope(key)?.months : strip?.forScope(wanted)
+            Group {
+                if let months = current ?? strip?.value, let context {
+                    ReportMonthStrip(model: ReportMath.stripModel(months, context, from: key.from, to: key.to, today: today,
+                                                                  group: id == "categories" ? group : nil)) { month in
+                        filters.range = ReportMath.period(.month, containing: month, today: today)
+                    }
+                    .opacity(current == nil ? 0.55 : 1)
+                } else {
+                    Color.clear.frame(height: 62)
+                }
+            }
+            .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 4, trailing: 4))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -983,6 +1043,15 @@ private struct ReportPage: View {
         }
     }
 
+    /// The strip's twelve months. It is an extra: where they can't be had, the report shows without it.
+    private func loadStrip(_ key: ReportKey) async {
+        guard showsStrip, strip?.scope != key, key.version == store.version, store.budget != nil else { return }
+        guard let json = try? await store.query("reports", key.filter) else { return }
+        let parsed = await Task.detached(priority: .userInitiated) { ReportMath.parseReport(json) }.value
+        guard !Task.isCancelled else { return }
+        strip = ReportScoped(scope: key, value: parsed.months)
+    }
+
     /// The engine's investments report for these exact filters, as the forecast has its own figures.
     private func loadPortfolio(_ key: ReportKey) async {
         guard wantsPortfolio, portfolio?.scope != key, key.version == store.version, store.budget != nil else { return }
@@ -1055,13 +1124,10 @@ private struct ReportPage: View {
 
 // MARK: Sheets
 
-/// What a report is filtered by, a row each: the months (where the view takes any), the accounts
-/// and, where they apply, the categories, each opening the choices it always had; then Export CSV.
+/// What a report is filtered by, a row each: the accounts and, where they apply, the categories,
+/// each opening the choices it always had; then Export CSV. The months are on the page itself.
 private struct ReportFiltersSheet: View {
     var filters: ReportFilters
-    /// The months in force, or nil for a view that takes none.
-    var range: ReportRange?
-    var earliest: String
     var accountGroups: [ReportFilterGroup]
     var accountLabel: String
     /// The categories to choose from, or nil where they don't apply.
@@ -1070,7 +1136,6 @@ private struct ReportFiltersSheet: View {
     /// Asks for the CSV, which is made once this sheet has closed; nil for a view with none.
     var export: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
-    @State private var choosingRange = false
     @State private var choosingAccounts = false
     @State private var choosingCategories = false
 
@@ -1078,7 +1143,6 @@ private struct ReportFiltersSheet: View {
         NavigationStack {
             AppList {
                 Section {
-                    if let range { rangeRow(range) }
                     Button { choosingAccounts = true } label: {
                         row(String(localized: "Accounts"), accountLabel, "wallet.pass")
                     }
@@ -1107,9 +1171,6 @@ private struct ReportFiltersSheet: View {
             }
         }
         .sheetDetents([.medium])
-        .sheet(isPresented: $choosingRange) {
-            ReportRangeSheet(range: range ?? ReportMath.customRange(from: earliest, to: Dates.currentMonth), earliest: earliest) { filters.range = $0 }
-        }
         .sheet(isPresented: $choosingAccounts) {
             ReportFilterSheet(title: String(localized: "Accounts"), groups: accountGroups,
                               selected: Binding(get: { filters.accounts }, set: { filters.accounts = $0 }))
@@ -1117,25 +1178,6 @@ private struct ReportFiltersSheet: View {
         .sheet(isPresented: $choosingCategories) {
             ReportFilterSheet(title: String(localized: "Categories"), groups: categoryGroups ?? [],
                               selected: Binding(get: { filters.categories }, set: { filters.categories = $0 }))
-        }
-    }
-
-    /// The months: the presets in a menu, and the custom range's own sheet.
-    private func rangeRow(_ current: ReportRange) -> some View {
-        Menu {
-            ForEach(ReportRangePreset.allCases.filter { $0 != .custom }, id: \.self) { preset in
-                Button {
-                    filters.range = ReportMath.rangeFor(preset, today: Dates.currentMonth, earliest: earliest)
-                } label: {
-                    if current.preset == preset { Label(preset.label, systemImage: "checkmark") } else { Text(preset.label) }
-                }
-            }
-            Divider()
-            Button { choosingRange = true } label: {
-                Label("Custom range…", systemImage: current.preset == .custom ? "checkmark" : "calendar")
-            }
-        } label: {
-            row(String(localized: "Months"), ReportMath.describeRange(current), "calendar")
         }
     }
 
@@ -1153,7 +1195,128 @@ private struct ReportFiltersSheet: View {
     }
 }
 
-/// A custom range of whole months; the presets are in the filters' sheet.
+/// The period a report covers, over the page: its name, which opens the other periods, and the
+/// arrows to the one before and the one after.
+private struct ReportPeriodBar: View {
+    var label: String
+    /// Whether the period steps at all: all dates has no before or after.
+    var steps: Bool
+    var back: (() -> Void)?
+    var forward: (() -> Void)?
+    var choose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: choose) {
+                HStack(spacing: 5) {
+                    Text(label).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                    Image(systemName: "chevron.down").font(.footnote.weight(.bold))
+                }
+                .foregroundStyle(Color.primary)
+            }
+            .accessibilityHint("Chooses another period")
+            Spacer(minLength: 8)
+            if steps {
+                Button { back?() } label: {
+                    Image(systemName: "chevron.backward").font(.body.weight(.semibold)).frame(width: 36, height: 32)
+                }
+                .disabled(back == nil)
+                .accessibilityLabel("Previous period")
+                Button { forward?() } label: {
+                    Image(systemName: "chevron.forward").font(.body.weight(.semibold)).frame(width: 36, height: 32)
+                }
+                .disabled(forward == nil)
+                .accessibilityLabel("Next period")
+            }
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+/// The periods a report can cover: a month, quarter or year, which the arrows on the page step
+/// through; a run of months; all dates; a month to go to; or a custom range.
+private struct ReportPeriodSheet: View {
+    var filters: ReportFilters
+    /// The months in force, both ends known.
+    var range: ReportRange
+    var earliest: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var choosingMonth = false
+    @State private var choosingRange = false
+    /// A month or a custom range was chosen in a sheet over this one: this one closes after it.
+    @State private var chosen = false
+
+    var body: some View {
+        let today = Dates.currentMonth
+        let kind = ReportMath.periodKind(range)
+        // The month a new period is built around: the end of the one in force, never past this month.
+        let anchor = range.to.isEmpty || range.to > today ? today : range.to
+        NavigationStack {
+            AppList {
+                Section {
+                    choice(String(localized: "Month"), on: kind == .month) { ReportMath.period(.month, containing: anchor, today: today) }
+                    choice(String(localized: "Quarter"), on: kind == .quarter) { ReportMath.period(.quarter, containing: anchor, today: today) }
+                    choice(String(localized: "Year"), on: kind == .year) { ReportMath.period(.year, containing: anchor, today: today) }
+                } footer: {
+                    Text("The arrows beside the period go to the one before and the one after.")
+                }
+                Section {
+                    choice(String(localized: "3 months"), on: kind == .months(3)) { ReportMath.period(.months(3), containing: anchor, today: today) }
+                    choice(String(localized: "6 months"), on: kind == .months(6)) { ReportMath.period(.months(6), containing: anchor, today: today) }
+                    choice(String(localized: "12 months"), on: kind == .months(12)) { ReportMath.period(.months(12), containing: anchor, today: today) }
+                    choice(ReportRangePreset.all.label, on: kind == .all) { ReportMath.rangeFor(.all, today: today, earliest: earliest) }
+                }
+                Section {
+                    Button { choosingMonth = true } label: { Label("Go to a month…", systemImage: "calendar") }
+                    Button { choosingRange = true } label: { Label("Custom range…", systemImage: "calendar.badge.plus") }
+                }
+            }
+            .groupedList()
+            .navigationTitle("Period")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .sheetDetents([.medium, .large])
+        .sheet(isPresented: $choosingMonth, onDismiss: closeIfChosen) {
+            // The month chosen: the quarter or year it is in, or the run of months ending with it, keeping the period's length.
+            MonthPickerSheet(month: anchor) { month in
+                filters.range = ReportMath.periodAt(range, month: month, today: today)
+                chosen = true
+                choosingMonth = false
+            }
+        }
+        .sheet(isPresented: $choosingRange, onDismiss: closeIfChosen) {
+            ReportRangeSheet(range: range, earliest: earliest) {
+                filters.range = $0
+                chosen = true
+            }
+        }
+    }
+
+    private func closeIfChosen() {
+        if chosen { dismiss() }
+    }
+
+    /// A period to choose, marked when it is the one in force.
+    private func choice(_ title: String, on: Bool, _ make: @escaping () -> ReportRange) -> some View {
+        Button {
+            filters.range = make()
+            dismiss()
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                if on { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.urAccent) }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A custom range of whole months; the other periods are in the period's sheet.
 private struct ReportRangeSheet: View {
     var onApply: (ReportRange) -> Void
     @Environment(\.dismiss) private var dismiss

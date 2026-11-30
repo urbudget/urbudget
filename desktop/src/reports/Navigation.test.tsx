@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { configureFormat, shiftDate, shiftMonth } from "../format";
+import { configureFormat, monthName, shiftDate, shiftMonth } from "../format";
 import { today, type Budget } from "../types";
 
 const read = vi.hoisted(() => vi.fn());
@@ -175,15 +175,14 @@ it("says what is in force on the one filter control", async () => {
   sessionStorage.setItem("lb:reports:place", "categories");
   open(budget);
   await screen.findByRole("heading", { level: 2, name: "Spending by group" });
-  expect(filters()).toMatch(/^Filters: .+ · All accounts$/);
-  const months = filters()!.slice("Filters: ".length, -" · All accounts".length);
-  // The months, accounts and categories are changed from inside it.
+  // The months are on the page; the control is for the accounts and categories, changed from inside it.
+  expect(filters()).toBe("Filters: All accounts");
   fireEvent.click(screen.getByRole("button", { name: /^Filters:/ }));
-  expect(screen.getByRole("button", { name: `Months: ${months}` })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Months:/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Categories: All categories/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Travel" }));
   fireEvent.keyDown(document, { key: "Escape" });
-  expect(filters()).toBe(`Filters: ${months} · All accounts · 3 categories`);
+  expect(filters()).toBe("Filters: All accounts · 3 categories");
   fireEvent.click(screen.getByRole("button", { name: /Accounts: All accounts/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Tracking" }));
   // Escape closes the list of accounts, then the control itself.
@@ -191,14 +190,14 @@ it("says what is in force on the one filter control", async () => {
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("button", { name: /^Accounts:/ })).toBeNull();
   // Several accounts are counted, and which they are is still listed under the control.
-  expect(filters()).toBe(`Filters: ${months} · 2 accounts · 3 categories`);
+  expect(filters()).toBe("Filters: 2 accounts · 3 categories");
   expect(screen.getByRole("button", { name: /^Filters:/ }).className).toContain("active");
   expect(screen.getByText("Only these accounts:").parentElement!.textContent).toContain("Checking");
 
   // The choice carries to the other reports; a view shows only the parts that apply to it.
   fireEvent.click(tab("Income"));
   fireEvent.click(tab("Sources"));
-  expect(filters()).toBe(`Filters: ${months} · 2 accounts`);
+  expect(filters()).toBe("Filters: 2 accounts");
   fireEvent.click(tab("Forecast"));
   expect(filters()).toBe("Filters: All budget accounts");
   // One account left is named.
@@ -208,8 +207,58 @@ it("says what is in force on the one filter control", async () => {
   fireEvent.keyDown(document, { key: "Escape" });
   expect(filters()).toBe("Filters: Checking");
   fireEvent.click(tab("Cash age"));
-  expect(filters()).toBe(`Filters: ${months} · Checking`);
+  expect(filters()).toBe("Filters: Checking");
   expect(screen.getByRole("button", { name: "Export CSV" })).toBeTruthy();
+});
+
+/** The months figures have been asked for: the report's own, and the strip's twelve. */
+const asked = () => read.mock.calls.filter((call) => call[1] === "calculate_reports").map((call) => call[2].filter as { from: string; to: string });
+
+it("opens the views that say where a month went on the budget's month, and steps and names the period on the page", async () => {
+  const now = today().slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, i) => ({ ...report().months[0], month: shiftMonth(now, i - 11), spending: 1_000 * (i + 1) }));
+  // The report's own month, or the strip's twelve.
+  read.mockImplementation(async (_budget: unknown, command: string, args: { filter: { from: string; to: string } }) =>
+    command !== "calculate_reports" ? forecast() : { ...report(), months: args.filter.from === args.filter.to ? [months[11]] : months });
+  sessionStorage.setItem("lb:reports:place", "categories");
+  // The budget goes back three years: the arrows stop at the first month with anything in it.
+  const old = { id: "old", accountId: "checking", date: `${shiftMonth(now, -36)}-10`, amount: -1000, payee: "Shop", memo: "", approved: true,
+    status: "cleared", transferAccountId: null, transferStatus: null, splits: [{ categoryId: null, amount: -1000 }] };
+  open({ ...investingBudget(), transactions: [old] } as unknown as Budget);
+  await screen.findByRole("heading", { level: 2, name: "Spending by group" });
+  const name = () => screen.getByRole("button", { name: "Choose period" }).textContent!.trim();
+  expect(name()).toBe(monthName(now));
+  await waitFor(() => expect(screen.getByRole("group", { name: "Spending by month" })).toBeTruthy());
+  const strip = () => within(screen.getByRole("group", { name: "Spending by month" })).getAllByRole("button");
+  expect(strip()).toHaveLength(12);
+  expect(strip().map((column) => column.getAttribute("aria-pressed"))).toEqual([...Array(11).fill("false"), "true"]);
+  // This month, 12.00 against last month's 11.00.
+  expect(screen.getByText(`$10.00 more than ${monthName(shiftMonth(now, -1))} so far`)).toBeTruthy();
+  // Nothing comes after this month; the arrow before goes back one.
+  expect((screen.getByRole("button", { name: "Next period" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Previous period" }));
+  expect(name()).toBe(monthName(shiftMonth(now, -1)));
+  await waitFor(() => expect(asked()).toContainEqual(expect.objectContaining({ from: shiftMonth(now, -1), to: shiftMonth(now, -1) })));
+  // The strip's twelve months were asked for once: stepping inside them asks for the month alone.
+  expect(asked().filter((f) => f.from === shiftMonth(now, -11) && f.to === now)).toHaveLength(1);
+  // A column of the strip goes to its month.
+  fireEvent.click(strip()[5]);
+  expect(name()).toBe(monthName(shiftMonth(now, -6)));
+  // A year is this year up to this month, by its number; the arrows then step by years.
+  fireEvent.click(within(screen.getByRole("tablist", { name: "Period length" })).getByRole("tab", { name: "Year" }));
+  expect(name()).toBe(shiftMonth(now, -6).slice(0, 4));
+  // Twelve months carry to a report that draws months, where there is no strip.
+  fireEvent.click(within(screen.getByRole("tablist", { name: "Period length" })).getByRole("tab", { name: "12 months" }));
+  fireEvent.click(tab("Over time"));
+  expect(screen.queryByRole("group", { name: "Spending by month" })).toBeNull();
+  expect(name()).toMatch(/^\w{3} \d{4} – \w{3} \d{4}$/);
+  expect(asked()[asked().length - 1].from).toBe(shiftMonth(asked()[asked().length - 1].to, -11));
+  // The rest is behind one button: all dates has no before or after.
+  fireEvent.click(screen.getByRole("button", { name: "More periods: More" }));
+  fireEvent.click(screen.getByRole("option", { name: "All dates" }));
+  expect(name()).toBe("All dates");
+  expect(screen.queryByRole("button", { name: "Previous period" })).toBeNull();
+  expect(screen.getByRole("button", { name: "More periods: All dates" }).className).toContain("active");
 });
 
 it("says how much money moved into or out of investments Spending and Income leave out", async () => {

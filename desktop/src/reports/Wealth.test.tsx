@@ -174,17 +174,69 @@ it("leaves an account whole when it can't be split, and on the side its balance 
   expect(rows(plain, "Other investments")).toContainEqual(["Pension", "whole", 0, 210_000]);
   expect(plain.unsplit).toEqual([]);
 
-  // Money borrowed from the broker is a negative row among the assets.
-  const margin = portfolio();
-  margin.accounts[0].endParts = { ...margin.accounts[0].endParts!, cash: -100_000, rest: 220_000 };
-  expect(rows(sheetOf(margin), "Cash and bank")).toContainEqual(["Broker", "cash", null, -100_000]);
-
   // Below zero as a whole, it is owed, in one row, as before.
   const data = investingReport();
   data.months[2].accounts.broker = -40_000;
   const owed = sheetOf(portfolio(), data);
   expect(owed.debts.map((l) => [l.a.name, l.section, l.part, l.end])).toContainEqual(["Broker", "Overdrawn accounts", "whole", 40_000]);
   expect(owed.assets.some((l) => l.a.id === "broker")).toBe(false);
+});
+
+it("counts money borrowed from a broker as a debt, beside all of what the account holds", () => {
+  const debts = (sheet: Sheet) => sheet.debts.map((l) => [l.a.name, l.section, l.part, l.start, l.end]);
+  const of = (sheet: Sheet, id: string) => sheet.assets.filter((l) => l.a.id === id).reduce((n, l) => n + l.end, 0);
+  // The broker lent 1,000.00 by the end: the account's balance is the same, net of it.
+  const margin = portfolio();
+  margin.accounts[0].endParts = { ...margin.accounts[0].endParts!, cash: -100_000, rest: 220_000 };
+  const data = investingReport();
+  data.months[2].margin = { broker: 100_000 };
+  const sheet = sheetOf(margin, data);
+  // No cash there, the loan among the debts, and holdings that add up to the balance and the loan.
+  expect(rows(sheet, "Cash and bank")).toEqual([["Checking", "whole", 500_000, 520_000]]);
+  expect(debts(sheet)).toEqual([["Card", "Credit cards", "whole", 20_000, 30_000], ["Broker", "Lines of credit", "margin", null, 100_000]]);
+  expect(rows(sheet, "Other investments")).toContainEqual(["Broker", "rest", null, 220_000]);
+  expect(of(sheet, "broker")).toBe(1_100_000);
+  // Both sides are larger by the loan, and net worth is what it was.
+  expect(sheet.totals).toEqual({ assets: { start: 4_450_000, end: 4_880_000 }, debts: { start: 20_000, end: 130_000 } });
+  // Borrowing to buy is no money put in: the accounts' own change is.
+  expect(sheet.investments).toEqual({ change: 310_000, put: 240_000, gain: 70_000 });
+
+  // The same totals without the portfolio, the account in one row; owed at the start too, where the report says so.
+  data.openingMargin = { broker: 50_000 };
+  const whole = sheetOf(null, data);
+  expect(rows(whole, "Other investments")).toContainEqual(["Broker", "whole", 950_000, 1_100_000]);
+  expect(debts(whole)).toContainEqual(["Broker", "Lines of credit", "margin", 50_000, 100_000]);
+  expect(whole.totals).toEqual({ assets: { start: 4_500_000, end: 4_880_000 }, debts: { start: 70_000, end: 130_000 } });
+
+  // An account that owes more than its balance still holds something: it is on both sides.
+  data.months[2].accounts.broker = -40_000;
+  const under = sheetOf(null, data);
+  expect(rows(under, "Other investments")).toContainEqual(["Broker", "whole", 950_000, 60_000]);
+  expect(debts(under).map((row) => row[1])).not.toContain("Overdrawn accounts");
+
+  // Paid back by the end, the row stays for what was owed at the start.
+  const repaid = investingReport();
+  repaid.openingMargin = { broker: 50_000 };
+  expect(debts(sheetOf(null, repaid))).toContainEqual(["Broker", "Lines of credit", "margin", 50_000, 0]);
+});
+
+it("names a margin loan on the statement, with what the cash is in when the range ends this month", () => {
+  now();
+  const p = portfolioWithWhatsHeld();
+  p.accounts[0].endParts = { ...p.accounts[0].endParts!, cash: -100_000, rest: 220_000 };
+  p.accounts[0].cash = [
+    { currency: "USD", amount: "200.00", value: 20_000 },
+    { currency: "EUR", amount: "-1100.00", value: -120_000 },
+  ];
+  const data = investingReport();
+  data.months[2].margin = { broker: 100_000 };
+  render(<BalanceStatement scope={scope(data)} portfolio={p} />);
+  expect(named("Margin loan at Broker")).toEqual({ line: "200.00 USD · -1,100.00 EUR", cells: ["", "$1,000.00", "", "76.9%"] });
+  expect(named("Cash at Broker")).toBeNull();
+  expect(cells("Total assets")).toEqual(["$44,500.00", "$48,800.00", "$4,300.00", ""]);
+  expect(cells("Total liabilities")).toEqual(["$200.00", "$1,300.00", "$1,100.00", ""]);
+  expect(cells("Net worth")).toEqual(["$44,300.00", "$47,500.00", "$3,200.00", ""]);
+  expect(tile("Cash on hand")?.textContent).toContain("$5,200.00");
 });
 
 it("draws the statement by what the money is in, leaving out what isn't known", () => {

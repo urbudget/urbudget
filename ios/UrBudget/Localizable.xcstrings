@@ -1521,6 +1521,16 @@
         }
       }
     },
+    "%@ of liabilities" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⁨%@⁩ من الالتزامات"
+          }
+        }
+      }
+    },
     "%@ of spending shown" : {
       "localizations" : {
         "ar" : {
@@ -14931,16 +14941,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "الدفعة الشهرية"
-          }
-        }
-      }
-    },
-    "Months" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الأشهر"
           }
         }
       }
@@ -30807,6 +30807,16 @@
         }
       }
     },
+    "Margin loan at %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قرض بالهامش لدى ⁨%@⁩"
+          }
+        }
+      }
+    },
     "Accrued income at %@" : {
       "localizations" : {
         "ar" : {
@@ -32010,6 +32020,156 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "Quarter" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ربع السنة"
+          }
+        }
+      }
+    },
+    "Year" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السنة"
+          }
+        }
+      }
+    },
+    "Spending by" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإنفاق حسب"
+          }
+        }
+      }
+    },
+    "Q%lld %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الربع %lld من ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "The same as %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مثل ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "%@ more than %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أكثر من ⁨%2$@⁩ بمقدار ⁨%1$@⁩"
+          }
+        }
+      }
+    },
+    "%@ less than %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أقل من ⁨%2$@⁩ بمقدار ⁨%1$@⁩"
+          }
+        }
+      }
+    },
+    "%@ more than %@ so far" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أكثر من ⁨%2$@⁩ بمقدار ⁨%1$@⁩ حتى الآن"
+          }
+        }
+      }
+    },
+    "%@ less than %@ so far" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أقل من ⁨%2$@⁩ بمقدار ⁨%1$@⁩ حتى الآن"
+          }
+        }
+      }
+    },
+    "Shows this month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لعرض هذا الشهر"
+          }
+        }
+      }
+    },
+    "Chooses another period" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لاختيار فترة أخرى"
+          }
+        }
+      }
+    },
+    "Previous period" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الفترة السابقة"
+          }
+        }
+      }
+    },
+    "Next period" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الفترة التالية"
+          }
+        }
+      }
+    },
+    "The arrows beside the period go to the one before and the one after." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السهمان بجانب الفترة ينقلانك إلى الفترة السابقة والفترة التالية."
+          }
+        }
+      }
+    },
+    "Go to a month…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الانتقال إلى شهر…"
           }
         }
       }

@@ -407,6 +407,8 @@ export type Report = {
     categories: Record<string, number>;
     incomeSources: Record<string, number>;
     accounts: Record<string, number>;
+    /** What each investment account owed its broker (a margin loan): in `debt`, and in `assets` on top of its balance. */
+    margin?: Record<string, number>;
   }[];
   categories: Record<string, number>;
   incomeSources: Record<string, number>;

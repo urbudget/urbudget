@@ -351,7 +351,7 @@ enum ReportMath {
                         assets: m.long("assets"), debt: m.long("debt"), netWorth: m.long("netWorth"), inflow: m.long("inflow"),
                         outflow: m.long("outflow"), categories: ReportAmounts(json: m["categories"]),
                         incomeSources: ReportAmounts(json: m["incomeSources"]), accounts: ReportAmounts(json: m["accounts"]),
-                        market: m.long("market"), invested: m.long("invested"))
+                        market: m.long("market"), invested: m.long("invested"), margin: ReportAmounts(json: m["margin"]))
         }
         let payees = json["payees"].object.filter { $0.value.isObject }.sorted { $0.key < $1.key }
             .map { ReportPayeeSpend(name: $0.key, amount: $0.value.long("amount"), count: $0.value.long("count"),
@@ -364,7 +364,7 @@ enum ReportMath {
                           transactionCount: json.has("transactionCount") ? json.long("transactionCount") : nil,
                           ageOfMoney: json["ageOfMoney"].isNull ? nil : json.long("ageOfMoney"),
                           openingAccounts: json["openingAccounts"].isObject ? ReportAmounts(json: json["openingAccounts"]) : nil,
-                          ageOfMoneyByMonth: ages, invested: json.long("invested"))
+                          ageOfMoneyByMonth: ages, invested: json.long("invested"), openingMargin: ReportAmounts(json: json["openingMargin"]))
     }
 
     // MARK: The engine's investments report
@@ -565,6 +565,9 @@ enum ReportMath {
         let from: String?
         let to: String
         switch preset {
+        case .month: return period(.month, containing: today, today: today)
+        case .quarter: return period(.quarter, containing: today, today: today)
+        case .year: return period(.year, containing: today, today: today)
         case .thisMonth: (from, to) = (today, today)
         case .lastMonth: (from, to) = (shiftMonth(today, -1), shiftMonth(today, -1))
         case .last3: (from, to) = (shiftMonth(today, -2), today)
@@ -583,15 +586,156 @@ enum ReportMath {
         return ReportRange(preset: .custom, from: from, to: to)
     }
 
-    /// The last twelve months when the budget shows this month, else the twelve ending at the budget's month.
-    static func defaultRange(month: String, today: String) -> ReportRange {
-        month == today ? rangeFor(.last12, today: today, earliest: "") : ReportRange(preset: .custom, from: shiftMonth(month, -11), to: month)
+    /// The last twelve months when the budget shows this month, else the twelve ending at the
+    /// budget's month. With `single`, the budget's month alone: the views that answer "where did
+    /// this month go" open on it.
+    static func defaultRange(month: String, today: String, single: Bool = false) -> ReportRange {
+        if single { return period(.month, containing: month, today: today) }
+        return month == today ? rangeFor(.last12, today: today, earliest: "") : ReportRange(preset: .custom, from: shiftMonth(month, -11), to: month)
     }
 
     static func describeRange(_ range: ReportRange) -> String {
         if range.preset != .custom { return range.preset.label }
         func show(_ month: String) -> String { month.isEmpty ? "…" : monthName(month, short: true) }
         return "\(show(range.from)) – \(show(range.to))"
+    }
+
+    // MARK: Periods
+
+    /// A month as a count of months, so months add and compare as numbers.
+    static func monthIndex(_ month: String) -> Int { Dates.year(month) * 12 + Dates.monthNumber(month) - 1 }
+    static func month(at index: Int) -> String { Dates.month(year: index / 12, number: index % 12 + 1) }
+
+    /// What a range is: as it was chosen, or for a custom one, a single month or a run of months.
+    static func periodKind(_ range: ReportRange) -> ReportPeriodKind {
+        guard !range.from.isEmpty, !range.to.isEmpty else { return .all }
+        let count = monthIndex(range.to) - monthIndex(range.from) + 1
+        switch range.preset {
+        case .all: return .all
+        case .month, .thisMonth, .lastMonth: return .month
+        case .quarter: return .quarter
+        case .year, .ytd, .lastYear: return .year
+        case .last3, .last6, .last12, .custom: return count == 1 ? .month : .months(Swift.max(1, count))
+        }
+    }
+
+    /// The period of a kind that holds a month: the month, its calendar quarter or its calendar
+    /// year, or the run of months ending with it. A quarter or year still under way ends at this
+    /// month, so its averages count only months that have begun.
+    static func period(_ kind: ReportPeriodKind, containing month: String, today: String) -> ReportRange {
+        let at = monthIndex(month), now = monthIndex(today)
+        func calendar(_ preset: ReportRangePreset, _ length: Int) -> ReportRange {
+            let start = at - at % length
+            let end = start + length - 1
+            return ReportRange(preset: preset, from: self.month(at: start), to: self.month(at: start <= now ? Swift.min(end, now) : end))
+        }
+        switch kind {
+        case .month: return ReportRange(preset: .month, from: month, to: month)
+        case .quarter: return calendar(.quarter, 3)
+        case .year: return calendar(.year, 12)
+        case .months(let count):
+            let preset: ReportRangePreset = at != now ? .custom : count == 12 ? .last12 : count == 6 ? .last6 : count == 3 ? .last3 : .custom
+            return ReportRange(preset: preset, from: self.month(at: at - Swift.max(1, count) + 1), to: month)
+        case .all: return ReportRange(preset: .all, from: "", to: today)
+        }
+    }
+
+    /// The period before or after (`delta` of -1 or 1): the next month, quarter or year, or a run
+    /// of months moved by one. Nil where there is none: past this month, before the first month
+    /// with anything in it, or for all dates.
+    static func stepPeriod(_ range: ReportRange, by delta: Int, today: String, earliest: String) -> ReportRange? {
+        let kind = periodKind(range)
+        let from = monthIndex(range.from)
+        let next: ReportRange
+        switch kind {
+        case .all: return nil
+        case .month: next = period(.month, containing: month(at: from + delta), today: today)
+        case .quarter: next = period(.quarter, containing: month(at: from - from % 3 + 3 * delta), today: today)
+        case .year: next = period(.year, containing: month(at: from - from % 12 + 12 * delta), today: today)
+        case .months(let count): next = period(.months(count), containing: month(at: monthIndex(range.to) + delta), today: today)
+        }
+        // A calendar period under way is cut at this month; a run of months may not reach past it.
+        if delta > 0 && (next.from > today || (kind != .quarter && kind != .year && next.to > today)) { return nil }
+        if delta < 0 && !earliest.isEmpty && next.to < String(earliest.prefix(7)) { return nil }
+        return next
+    }
+
+    /// Where a month chosen by the period's name goes: the quarter or year that holds it while
+    /// the report is by quarters or years, as many months ending with it for a run of months
+    /// (never past this month), and otherwise the month alone.
+    static func periodAt(_ range: ReportRange, month: String, today: String) -> ReportRange {
+        switch periodKind(range) {
+        case .quarter: return period(.quarter, containing: month, today: today)
+        case .year: return period(.year, containing: month, today: today)
+        case .months(let count): return period(.months(count), containing: month > today ? today : month, today: today)
+        case .month, .all: return period(.month, containing: month, today: today)
+        }
+    }
+
+    /// The days a month's spending is averaged over: all of them, or for this month (`today` a
+    /// date, "2026-11-30"), those so far.
+    static func daysSoFar(_ month: String, today: String) -> Int {
+        let year = Dates.year(month), number = Dates.monthNumber(month)
+        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+        let days = number == 2 ? (leap ? 29 : 28) : [4, 6, 9, 11].contains(number) ? 30 : 31
+        guard today.prefix(7) == month.prefix(7), let day = Int(today.dropFirst(8).prefix(2)) else { return days }
+        return Swift.min(days, Swift.max(1, day))
+    }
+
+    /// A period by name: "October 2026", "Q4 2026", "2026", "Dec 2025 – Nov 2026" or "All dates".
+    static func periodLabel(_ range: ReportRange) -> String {
+        switch periodKind(range) {
+        case .all: return ReportRangePreset.all.label
+        case .month: return monthName(range.from)
+        case .quarter:
+            let quarter = (Dates.monthNumber(range.from) - 1) / 3 + 1
+            let year = String(Dates.year(range.from))
+            return String(localized: "Q\(quarter) \(year)")
+        case .year: return String(Dates.year(range.from))
+        case .months: return "\(monthName(range.from, short: true)) – \(monthName(range.to, short: true))"
+        }
+    }
+
+    /// The views with the strip of months over them: the ones that say where a period's spending went.
+    static func showsStrip(_ view: String) -> Bool { view == "categories" || view == "payees" || view == "calendar" }
+
+    /// The twelve months the strip shows for a report's months: the twelve up to this month, or
+    /// for an earlier period, the twelve that start with it.
+    static func stripWindow(from: String, to: String, today: String) -> (from: String, to: String) {
+        let end = Swift.min(monthIndex(today), Swift.max(monthIndex(to), monthIndex(from) + 11))
+        return (month(at: end - 11), month(at: end))
+    }
+
+    /// The strip over a report: each month's spending (or, while a group is open, that group's),
+    /// the report's own months marked, and for a single month how it compares with the one before.
+    static func stripModel(_ months: [ReportMonth], _ ctx: ReportBudget, from: String, to: String, today: String,
+                           group: String? = nil) -> ReportStripModel {
+        let keys = months.map(\.month)
+        let values = months.map { month in
+            guard let group else { return month.spending }
+            return month.categories.entries.filter { ctx.groupOf[$0.key] == group }.map(\.value).reportSum
+        }
+        let labels = keys.map(monthAbbrev)
+        let inside = keys.indices.filter { keys[$0] >= from && keys[$0] <= to }
+        var note: String?
+        if from == to, let at = keys.firstIndex(of: from), at > 0, values[at] != 0 || values[at - 1] != 0 {
+            let change = values[at] &- values[at - 1]
+            let amount = ctx.money(Int64(clamping: change.magnitude))
+            let before = monthName(keys[at - 1])
+            let partial = from == today
+            if change == 0 {
+                note = String(localized: "The same as \(before)")
+            } else if change > 0 {
+                note = partial ? String(localized: "\(amount) more than \(before) so far") : String(localized: "\(amount) more than \(before)")
+            } else {
+                note = partial ? String(localized: "\(amount) less than \(before) so far") : String(localized: "\(amount) less than \(before)")
+            }
+        }
+        return ReportStripModel(
+            months: keys, labels: labels, values: values,
+            texts: keys.indices.map { "\(monthName(keys[$0])), \(ctx.money(values[$0]))" },
+            selected: inside.first.flatMap { first in inside.last.map { first...$0 } },
+            labelStep: (labels.map(\.count).max() ?? 0) <= 3 ? 1 : 2, note: note)
     }
 
     /// An empty selection means all; a selection of only unknown ids (the empty id) means none.
@@ -803,6 +947,9 @@ struct ReportMonth: Sendable {
     var market: Int64 = 0
     /// Money moved from budget accounts into investment accounts less what came back, left out of spending and income.
     var invested: Int64 = 0
+    /// What each investment account owed its broker at the month's end (cash below zero there, a margin
+    /// loan). It is in `debt`, and in `assets` on top of the account's balance, which is net of it.
+    var margin = ReportAmounts()
 }
 
 /// A part of the holdings: a kind, an account or a currency, with its share of what they're worth.
@@ -1020,6 +1167,8 @@ struct ReportData: Sendable {
     /// The range's money moved into investment accounts less what came back: positive when more went in.
     /// It counts as neither spending nor income.
     var invested: Int64 = 0
+    /// What each investment account owed its broker just before the range starts.
+    var openingMargin = ReportAmounts()
 }
 
 struct ReportAccount: Equatable, Sendable {
@@ -1098,9 +1247,14 @@ struct ReportBudget: Sendable {
 
 enum ReportRangePreset: String, CaseIterable, Hashable, Sendable {
     case thisMonth, lastMonth, last3, last6, last12, ytd, lastYear, all, custom
+    /// A period stepped through with the arrows: one month, or a calendar quarter or year.
+    case month, quarter, year
 
     var label: String {
         switch self {
+        case .month: return String(localized: "Month")
+        case .quarter: return String(localized: "Quarter")
+        case .year: return String(localized: "Year")
         case .thisMonth: return String(localized: "This month")
         case .lastMonth: return String(localized: "Last month")
         case .last3: return String(localized: "Last 3 months")
@@ -1119,6 +1273,33 @@ struct ReportRange: Hashable, Sendable {
     var preset: ReportRangePreset
     var from: String
     var to: String
+}
+
+/// What a range is, for stepping it and naming it: one month, a calendar quarter or year, some
+/// other run of months (which slides a month at a time), or everything.
+enum ReportPeriodKind: Hashable, Sendable {
+    case month, quarter, year
+    case months(Int)
+    case all
+}
+
+/// Twelve months of spending as small columns over a report, the months it covers marked: a tap
+/// on a column goes to that month.
+struct ReportStripModel: Hashable, Sendable {
+    /// The months, oldest first, as "YYYY-MM".
+    var months: [String]
+    var labels: [String]
+    var values: [Int64]
+    /// Each column read out: "October 2026, 5,532.07".
+    var texts: [String]
+    /// The columns the report covers; nil when it covers none of them.
+    var selected: ClosedRange<Int>?
+    /// Every column is named, or every second one counted back from the last, where the names are long.
+    var labelStep = 1
+    /// How a single month compares with the one before it.
+    var note: String? = nil
+
+    func labelled(_ index: Int) -> Bool { (months.count - 1 - index) % Swift.max(1, labelStep) == 0 }
 }
 
 struct ReportFilterItem: Identifiable, Hashable, Sendable {

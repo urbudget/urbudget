@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,7 +35,6 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.FileDownload
@@ -105,7 +107,6 @@ import app.urbudget.nativeapp.balanceAccounts
 import app.urbudget.nativeapp.categoriesApply
 import app.urbudget.nativeapp.categoryFilterGroups
 import app.urbudget.nativeapp.defaultRange
-import app.urbudget.nativeapp.describeRange
 import app.urbudget.nativeapp.drillFromDetails
 import app.urbudget.nativeapp.filterLine
 import app.urbudget.nativeapp.filterSummary
@@ -118,6 +119,17 @@ import app.urbudget.nativeapp.investmentsView
 import app.urbudget.nativeapp.lastDay
 import app.urbudget.nativeapp.localeWeekStart
 import app.urbudget.nativeapp.overviewModel
+import app.urbudget.nativeapp.PeriodKind
+import app.urbudget.nativeapp.ReportMonth
+import app.urbudget.nativeapp.period
+import app.urbudget.nativeapp.periodAnchor
+import app.urbudget.nativeapp.periodAt
+import app.urbudget.nativeapp.periodKind
+import app.urbudget.nativeapp.periodLabel
+import app.urbudget.nativeapp.showsStrip
+import app.urbudget.nativeapp.stepPeriod
+import app.urbudget.nativeapp.stripModel
+import app.urbudget.nativeapp.stripWindow
 import app.urbudget.nativeapp.parseForecast
 import app.urbudget.nativeapp.parsePortfolio
 import app.urbudget.nativeapp.parseReport
@@ -169,8 +181,9 @@ private data class ViewInfo(val id: String) {
     val categories: Boolean get() = categoriesApply(id)
 }
 
-private val RangeSaver = listSaver<MonthRange, String>({ listOf(it.preset.name, it.from, it.to) },
-    { MonthRange(runCatching { RangePreset.valueOf(it[0]) }.getOrDefault(RangePreset.Custom), it[1], it[2]) })
+/** The months chosen, or nothing while each view still opens on its own. */
+private val RangeSaver = listSaver<MonthRange?, String>({ it?.let { r -> listOf(r.preset.name, r.from, r.to) } ?: emptyList() },
+    { if (it.size < 3) null else MonthRange(runCatching { RangePreset.valueOf(it[0]) }.getOrDefault(RangePreset.Custom), it[1], it[2]) })
 private val IdSetSaver = listSaver<Set<String>, String>({ it.toList() }, { it.toSet() })
 
 /** A report request: the budget snapshot (by identity), the filter, and the retry attempt. */
@@ -224,8 +237,8 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     // The open view, by its id: one of the reports there were, so a place saved before still lands on its view.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var lastViews by rememberSaveable { mutableStateOf("") }
-    // The months and accounts chosen carry from one report to the next.
-    var range by rememberSaveable(stateSaver = RangeSaver) { mutableStateOf(defaultRange(month, YearMonth.now())) }
+    // The months and accounts chosen carry from one report to the next; until some are chosen, each view opens on its own.
+    var range by rememberSaveable(stateSaver = RangeSaver) { mutableStateOf<MonthRange?>(null) }
     var accounts by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf(emptySet<String>()) }
     var categories by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf(emptySet<String>()) }
     val today = remember { LocalDate.now() }
@@ -240,7 +253,7 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     val info = place?.let { (id, _) -> ReportList.firstOrNull { it.id == id } }
     @Composable
     fun page(shown: ReportInfo, view: String, bar: @Composable RowScope.() -> Unit, back: (() -> Unit)?) =
-        ReportPage(ViewInfo(view), shown, budget, vm, bar, cache, context, today, range, { range = it }, accounts, { accounts = it }, categories, { categories = it },
+        ReportPage(ViewInfo(view), shown, budget, vm, bar, cache, context, today, month, range, { range = it }, accounts, { accounts = it }, categories, { categories = it },
             chooseView, back, openRegister, openHoldings, setUpHoldings, holdings, editTransaction)
     ListDetail(
         single = {
@@ -428,16 +441,40 @@ private fun FilterLine(text: String, active: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * What the filter's line opens: a row for the months, the accounts and (where they apply) the
- * categories, each leading to its own picker, and the export as the last row.
+ * The period a report covers, over the page: its name, which opens the other periods, and the
+ * arrows to the one before and the one after ([steps]: all dates has neither).
  */
 @Composable
-private fun FilterSheet(range: String?, accounts: String, categories: String?, onRange: () -> Unit, onAccounts: () -> Unit, onCategories: () -> Unit,
+private fun PeriodBar(label: String, steps: Boolean, back: (() -> Unit)?, forward: (() -> Unit)?, onChoose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = stringResource(R.string.period_choose), role = Role.Button, onClick = onChoose)
+                .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.padding(start = 2.dp), tint = ur.text)
+            }
+        }
+        if (steps) {
+            IconButton({ back?.invoke() }, enabled = back != null) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.period_previous), tint = if (back != null) ur.text else ur.muted.copy(alpha = .45f))
+            }
+            IconButton({ forward?.invoke() }, enabled = forward != null) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.period_next), tint = if (forward != null) ur.text else ur.muted.copy(alpha = .45f))
+            }
+        }
+    }
+}
+
+/**
+ * What the filter's line opens: a row for the accounts and (where they apply) the categories, each
+ * leading to its own picker, and the export as the last row. The months are on the page itself.
+ */
+@Composable
+private fun FilterSheet(accounts: String, categories: String?, onAccounts: () -> Unit, onCategories: () -> Unit,
                         onExport: (() -> Unit)?, onDismiss: () -> Unit) {
     UrSheet(onDismiss) {
         SheetHeader(stringResource(R.string.filters_title), onDismiss, null, null)
         ListCard(Modifier.padding(start = Gutter, end = Gutter, bottom = 28.dp)) {
-            if (range != null) ListRow(stringResource(R.string.reports_months), value = range, icon = Icons.Outlined.CalendarMonth, onClick = onRange, divider = true)
             ListRow(stringResource(R.string.tab_accounts), value = accounts, icon = Icons.Outlined.AccountBalanceWallet, onClick = onAccounts, divider = categories != null || onExport != null)
             if (categories != null) ListRow(stringResource(R.string.reports_categories_filter), value = categories, icon = Icons.Outlined.Category, onClick = onCategories, divider = onExport != null)
             if (onExport != null) ListRow(stringResource(R.string.reports_export_csv), icon = Icons.Outlined.FileDownload, onClick = onExport, chevron = false)
@@ -448,7 +485,7 @@ private fun FilterSheet(range: String?, accounts: String, categories: String?, o
 @Composable
 private fun ReportPage(
     info: ViewInfo, place: ReportInfo, budget: JSONObject, vm: BudgetViewModel, bar: @Composable RowScope.() -> Unit, cache: ReportBudgetCache, context: ReportBudget?,
-    today: LocalDate, range: MonthRange, setRange: (MonthRange) -> Unit, accounts: Set<String>, setAccounts: (Set<String>) -> Unit,
+    today: LocalDate, month: String, chosenRange: MonthRange?, setRange: (MonthRange) -> Unit, accounts: Set<String>, setAccounts: (Set<String>) -> Unit,
     categories: Set<String>, setCategories: (Set<String>) -> Unit, choose: (String) -> Unit, back: (() -> Unit)?,
     openRegister: ((RegisterTarget) -> Unit)?, openHoldings: ((String) -> Unit)?, setUpHoldings: ((String) -> Unit)?, holdings: Boolean,
     editTransaction: (JSONObject) -> Unit,
@@ -458,6 +495,9 @@ private fun ReportPage(
     val investing = place.id == INVESTMENTS_REPORT
     val needsPortfolio = investing || (info.id == "balance" && holdings)
     val thisMonth = YearMonth.from(today).toString()
+    // The months in force: those chosen, else the budget's month for a view with the strip of months over it, and the twelve ending with it for the rest.
+    val strips = showsStrip(info.id)
+    val range = chosenRange ?: defaultRange(month, YearMonth.from(today), single = strips)
     var attempt by remember { mutableIntStateOf(0) }
     // Reports that don't split by category ignore the Categories filter.
     val key = ReportKey(budget, range.from.ifEmpty { context?.earliestMonth ?: thisMonth }, range.to.ifEmpty { thisMonth }, accounts.sorted(),
@@ -473,6 +513,14 @@ private fun ReportPage(
             { error = ScopedResult(key, it.message ?: Words[R.string.reports_failed_one]) })
     }
     val current = data?.takeIf { it.scope == key }
+    // The strip's twelve months, under the report's own filters: the report's own figures when they are those months.
+    // It is an extra: where they can't be had, the report shows without it.
+    val stripKey = remember(key, thisMonth) { stripWindow(key.from, key.to, thisMonth).let { (from, to) -> key.copy(from = from, to = to) } }
+    var strip by remember { mutableStateOf<ScopedResult<List<ReportMonth>>?>(null) }
+    LaunchedEffect(stripKey, strips, stripKey == key) {
+        if (!strips || stripKey == key) return@LaunchedEffect
+        vm.await("reports", stripKey.filter()).onSuccess { json -> strip = ScopedResult(stripKey, withContext(Dispatchers.Default) { parseReport(json).months }) }
+    }
     var portfolio by remember { mutableStateOf<ScopedResult<Portfolio>?>(null) }
     LaunchedEffect(key, needsPortfolio) {
         if (!needsPortfolio) return@LaunchedEffect
@@ -494,7 +542,8 @@ private fun ReportPage(
     // The week starts where the phone's region starts it, whatever language the app is in.
     val weekStart = remember { localeWeekStart(android.content.res.Resources.getSystem().configuration.locales[0]) }
     val scope = ReportScope(key.from, key.to, accounts, info.categories && categories.isNotEmpty(), today, weekStart)
-    val options = ReportOptions(group, byGroup, chartAccounts, allocationBy)
+    val prefs = LocalPreferences.current
+    val options = ReportOptions(group, byGroup, chartAccounts, allocationBy, flat = prefs.reportsByCategory)
     val language = languageKey()
     val viewKey = ViewKey(key, info.id, options, scope, language)
     var view by remember { mutableStateOf<ScopedResult<ReportView?>?>(null) }
@@ -563,20 +612,32 @@ private fun ReportPage(
 
     // Filters
     var filterOpen by remember { mutableStateOf(false) }
+    var periodOpen by remember { mutableStateOf(false) }
+    var monthOpen by remember { mutableStateOf(false) }
     var rangeOpen by remember { mutableStateOf(false) }
     var accountsOpen by remember { mutableStateOf(false) }
     var categoriesOpen by remember { mutableStateOf(false) }
     var everydayOpen by remember { mutableStateOf(false) }
     val accountGroups = remember(context, forecast, investing) { context?.let { accountFilterGroups(it, forecast, investing) }.orEmpty() }
     val categoryGroups = remember(context) { context?.let { categoryFilterGroups(it) }.orEmpty() }
-    val rangeLabel = describeRange(range)
     val accountLabel = filterSummary(accountGroups, accounts, stringResource(if (forecast) R.string.reports_all_budget_accounts else R.string.reports_all_accounts)) {
         Words.count(R.plurals.filter_accounts, it.toLong())
     }
     val categoryLabel = filterSummary(categoryGroups, categories, stringResource(R.string.category_all)) { Words.count(R.plurals.filter_categories, it.toLong()) }
-    // The filter's line: the months where the view has them, the accounts, and the categories only when they're narrowed.
+    // The filter's line: the accounts, and the categories only when they're narrowed. The months are on the page itself.
     val ranged = rangeApplies(info.id)
-    val filterText = filterLine(rangeLabel.takeIf { ranged }, accountLabel, categoryLabel.takeIf { info.categories && categories.isNotEmpty() })
+    val filterText = filterLine(null, accountLabel, categoryLabel.takeIf { info.categories && categories.isNotEmpty() })
+    // The period as the page names and steps it, both its ends known.
+    val shownRange = MonthRange(range.preset, key.from, key.to)
+    val earliest = context?.earliestMonth ?: thisMonth
+    val stripCurrent = if (stripKey == key) current?.value?.months else strip?.forScope(stripKey)
+    // While new months load, the last stay, dimmed.
+    val stripMonths = stripCurrent ?: strip?.value
+    // While a group is open on the Category view, the strip is of that group's spending.
+    val stripGroup = group.takeIf { info.id == "categories" }
+    val stripShown = remember(stripMonths, context, key.from, key.to, language, stripGroup) {
+        if (stripMonths != null && context != null) stripModel(stripMonths, context, key.from, key.to, thisMonth, stripGroup) else null
+    }
 
     // Export: the engine writes the CSV for these exact filters, then the system asks where to save it.
     var csv by remember { mutableStateOf("") }
@@ -609,6 +670,7 @@ private fun ReportPage(
         ReportActions(
             drill = { target -> drill = DrillRequest(key, target) },
             setGroup = { group = it },
+            setFlat = { prefs.setReportsByCategory(it) },
             setByGroup = { byGroup = it },
             toggleChart = { id ->
                 val figures = data?.takeIf { it.scope == key }?.value
@@ -627,10 +689,12 @@ private fun ReportPage(
     // Nothing stays picked once the figures change.
     val pick = remember(key, info.id, shown?.value) { ChartPick() }
     val views = reportOfView(info.id)?.views.orEmpty()
-    val chromeItems = (if (views.size > 1) 3 else 2) + (if (investedText != null) 1 else 0) + (if (notice != null) 1 else 0) + (if (failed != null && !forecast) 1 else 0) + (if (exportError != null) 1 else 0)
+    val stripOn = ranged && strips
+    val chromeItems = (if (views.size > 1) 3 else 2) + (if (ranged) 1 else 0) + (if (stripOn) 1 else 0) + (if (investedText != null) 1 else 0) + (if (notice != null) 1 else 0) + (if (failed != null && !forecast) 1 else 0) + (if (exportError != null) 1 else 0)
     val jumpToPayees: () -> Unit = { payeeView?.let { v -> coroutines.launch { listState.animateScrollToItem(chromeItems + payeeListOffset(v)) } } }
     val bodyActions = remember(actions, payeeView, chromeItems) {
-        ReportActions(actions.drill, actions.setGroup, actions.setByGroup, actions.toggleChart, actions.toggleExpand, jumpToPayees, actions.setBy, actions.openHoldings, actions.setUpHoldings)
+        ReportActions(actions.drill, actions.setGroup, actions.setByGroup, actions.toggleChart, actions.toggleExpand, jumpToPayees, actions.setBy, actions.openHoldings, actions.setUpHoldings,
+            actions.setFlat)
     }
 
     GlassTop(Modifier.fillMaxSize(), top = {
@@ -645,6 +709,17 @@ private fun ReportPage(
                 // The report's views, on one switch; a report with one view has none.
                 if (views.size > 1) item(key = "views", contentType = "chrome") {
                     Segmented(views.map { id -> id to stringResource(ViewLabels[id] ?: place.name) }, info.id, choose)
+                }
+                // The period, with the arrows to the one before and after; over the views that say where a period's spending went, the strip of months.
+                if (ranged) item(key = "period", contentType = "chrome") {
+                    PeriodBar(periodLabel(shownRange), steps = periodKind(shownRange) != PeriodKind.All,
+                        back = stepPeriod(shownRange, -1, thisMonth, earliest)?.let { { setRange(it) } },
+                        forward = stepPeriod(shownRange, 1, thisMonth, earliest)?.let { { setRange(it) } }) { periodOpen = true }
+                }
+                if (stripOn) item(key = "strip", contentType = "chrome") {
+                    if (stripShown != null) MonthStrip(stripShown, Modifier.padding(top = 2.dp).graphicsLayer { alpha = if (stripCurrent == null) .55f else 1f },
+                        onPick = { setRange(period(PeriodKind.Month, it, thisMonth)) })
+                    else Spacer(Modifier.height(72.dp))
                 }
                 item(key = "filter", contentType = "chrome") {
                     Row(Modifier.fillMaxWidth()) {
@@ -683,10 +758,17 @@ private fun ReportPage(
     }
 
     // The forecast has no file to export: it looks ahead from what's scheduled.
-    if (filterOpen) FilterSheet(rangeLabel.takeIf { ranged }, accountLabel, categoryLabel.takeIf { info.categories },
-        onRange = { filterOpen = false; rangeOpen = true }, onAccounts = { filterOpen = false; accountsOpen = true }, onCategories = { filterOpen = false; categoriesOpen = true },
+    if (filterOpen) FilterSheet(accountLabel, categoryLabel.takeIf { info.categories },
+        onAccounts = { filterOpen = false; accountsOpen = true }, onCategories = { filterOpen = false; categoriesOpen = true },
         onExport = if (forecast) null else ({ filterOpen = false; exportCsv() })) { filterOpen = false }
-    if (rangeOpen) RangeSheet(range, context?.earliestMonth ?: thisMonth, { setRange(it); rangeOpen = false }) { rangeOpen = false }
+    if (periodOpen) PeriodSheet(shownRange, earliest, onPick = { setRange(it); periodOpen = false }, onMonth = { periodOpen = false; monthOpen = true },
+        onCustom = { periodOpen = false; rangeOpen = true }) { periodOpen = false }
+    // The month chosen: the quarter or year it is in, or the run of months ending with it, keeping the period's length.
+    if (monthOpen) MonthPickerSheet(periodAnchor(shownRange, thisMonth), { picked ->
+        setRange(periodAt(shownRange, picked, thisMonth))
+        monthOpen = false
+    }) { monthOpen = false }
+    if (rangeOpen) RangeSheet(shownRange, earliest, { setRange(it); rangeOpen = false }) { rangeOpen = false }
     if (accountsOpen) MultiFilterSheet(stringResource(R.string.tab_accounts), accountGroups, accounts, setAccounts) { accountsOpen = false }
     if (categoriesOpen) MultiFilterSheet(stringResource(R.string.reports_categories_filter), categoryGroups, categories, setCategories) { categoriesOpen = false }
     if (everydayOpen) forecastShown?.value?.let { v ->

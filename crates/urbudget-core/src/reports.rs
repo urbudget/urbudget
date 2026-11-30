@@ -37,6 +37,9 @@ pub struct Month {
     pub categories: BTreeMap<String, i64>,
     pub income_sources: BTreeMap<String, i64>,
     pub accounts: BTreeMap<String, i64>,
+    /// What each investment account owed its broker at the month's end (`investment_stats::margin`):
+    /// counted in `debt`, and in `assets` on top of the account's balance, which is net of it.
+    pub margin: BTreeMap<String, i64>,
 }
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +72,8 @@ pub struct Report {
     pub age_of_money: Option<i64>,
     /// Each account's balance just before the range starts (for a balance sheet's first column).
     pub opening_accounts: BTreeMap<String, i64>,
+    /// What each investment account owed its broker just before the range starts, as a month's `margin`.
+    pub opening_margin: BTreeMap<String, i64>,
     /// Age of money at the end of each month in the range (None until there is an outflow to age).
     pub age_of_money_by_month: BTreeMap<String, Option<i64>>,
 }
@@ -182,6 +187,16 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
         }
     }
     let mut balances = opening_accounts.clone();
+    // An investment account's balance is net of what it has borrowed from its broker: that loan
+    // is a debt, and the holdings it bought are assets in full.
+    let held: Vec<_> = crate::investments::read(b)
+        .into_iter()
+        .filter(|h| include(&h.account_id) && accounts.get(h.account_id.as_str()).is_some_and(|a| a.in_net_worth()))
+        .collect();
+    let margin_at = |month: &str| -> BTreeMap<String, i64> {
+        held.iter().map(|h| (h.account_id.clone(), crate::investment_stats::margin(h, month))).filter(|(_, owed)| *owed > 0).collect()
+    };
+    let opening_margin = current.checked_sub_months(Months::new(1)).map(|before| margin_at(&before.format("%Y-%m").to_string())).unwrap_or_default();
     while current <= end {
         let month = current.format("%Y-%m").to_string();
         let mut row = Month {
@@ -199,6 +214,7 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
             categories: BTreeMap::new(),
             income_sources: BTreeMap::new(),
             accounts: BTreeMap::new(),
+            margin: margin_at(&month),
         };
         while let Some(t) = pending.next_if(|t| t.date[..7] <= month[..]) {
             if let Some(n) = balances.get_mut(&t.account_id) {
@@ -300,14 +316,16 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
             }
         }
         // Accounts opted out of net worth still report their balances, but not as assets or debt.
+        // What an account owes on margin is debt, and its balance without that is what it holds.
         let counted = || {
             balances
                 .iter()
                 .filter(|(id, _)| accounts.get(id.as_str()).is_some_and(|a| a.in_net_worth()))
-                .map(|(_, n)| *n)
+                .map(|(id, n)| *n + row.margin.get(id).copied().unwrap_or(0))
         };
+        let borrowed: i64 = row.margin.values().sum();
         row.assets = counted().filter(|n| *n > 0).sum();
-        row.debt = -counted().filter(|n| *n < 0).sum::<i64>();
+        row.debt = borrowed - counted().filter(|n| *n < 0).sum::<i64>();
         row.net_worth = row.assets - row.debt;
         row.accounts = balances.clone();
         row.net_income = row.income - row.spending;
@@ -347,6 +365,7 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
         transaction_count: spending_transactions.len(),
         age_of_money,
         opening_accounts,
+        opening_margin,
         age_of_money_by_month,
     })
 }

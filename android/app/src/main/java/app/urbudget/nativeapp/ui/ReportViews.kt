@@ -93,6 +93,12 @@ import app.urbudget.nativeapp.foldRows
 import app.urbudget.nativeapp.shownRows
 import app.urbudget.nativeapp.folds
 import app.urbudget.nativeapp.rangeFor
+import app.urbudget.nativeapp.PeriodKind
+import app.urbudget.nativeapp.period
+import app.urbudget.nativeapp.periodAnchor
+import app.urbudget.nativeapp.periodKind
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import java.time.YearMonth
 
 /** Whether the figures on screen belong to an earlier request while a new one loads: they dim and stop taking taps. */
@@ -113,6 +119,8 @@ internal class ReportActions(
     val openHoldings: ((String) -> Unit)? = null,
     /** Offers the ways to keep an account up to date; with no account, the Investments page. */
     val setUpHoldings: ((String) -> Unit)? = null,
+    /** Spending by category in place of by group, on the Category view. */
+    val setFlat: (Boolean) -> Unit = {},
 )
 
 /**
@@ -293,7 +301,8 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
     val open: (String) -> Unit = { key ->
         if (key != "__other") {
             pick.key = null
-            if (v.group != null) a.drill(DrillTarget(v.rows.firstOrNull { it.key == key }?.label ?: key, "category", key)) else a.setGroup(key)
+            // A group opens its categories; a category, its transactions.
+            if (v.group != null || v.flat) a.drill(DrillTarget(v.rows.firstOrNull { it.key == key }?.label ?: key, "category", key)) else a.setGroup(key)
         }
     }
     // A row in the "Other" slice is picked with it.
@@ -306,9 +315,14 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
                 Text(stringResource(R.string.reports_all_groups), color = ur.accent, style = MaterialTheme.typography.titleMedium)
             }
             Text("/ ${v.centerLabel}", color = ur.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else PanelTitle(stringResource(R.string.reports_spending_by_group))
+        } else {
+            PanelTitle(stringResource(if (v.flat) R.string.reports_spending_by_category else R.string.reports_spending_by_group))
+            // The groups, or every category on the one ring.
+            Segmented(listOf("group" to stringResource(R.string.group_label), "category" to stringResource(R.string.category_label)), if (v.flat) "category" else "group",
+                { a.setFlat(it == "category") })
+        }
         if (v.rows.isNotEmpty()) Donut(v.slices, v.centerValue, v.centerLabel, pick.key, { pick.key = it }, if (LocalStale.current) null else open, Modifier.align(Alignment.CenterHorizontally),
-            openLabel = stringResource(if (v.group != null) R.string.chart_see_transactions else R.string.chart_see_categories))
+            openLabel = stringResource(if (v.group != null || v.flat) R.string.chart_see_transactions else R.string.chart_see_categories))
         else EmptyText(stringResource(R.string.reports_no_spending))
     }, foot = { HelpText(v.help) }) { row, divider ->
         BarRowView(row, 0, live { if (pickedRow(row.key) == true) open(row.key) else pick.key = row.key }, pickedRow(row.key))
@@ -702,21 +716,47 @@ internal fun LazyListScope.forecastBody(
 
 // ---------- Sheets ----------
 
-/** The months a report covers: presets, or a custom from and to. */
+/**
+ * The periods a report can cover: a month, quarter or year, which the arrows on the page step
+ * through; a run of months; all dates; a month to go to ([onMonth]); or a custom range ([onCustom]).
+ */
+@Composable
+internal fun PeriodSheet(range: MonthRange, earliest: String, onPick: (MonthRange) -> Unit, onMonth: () -> Unit, onCustom: () -> Unit, onDismiss: () -> Unit) {
+    val now = remember { YearMonth.now() }
+    val today = now.toString()
+    val kind = periodKind(range)
+    val anchor = periodAnchor(range, today)
+    @Composable
+    fun choice(label: String, on: Boolean, divider: Boolean, make: () -> MonthRange) =
+        ListRow(label, Modifier.semantics { selected = on }, onClick = { onPick(make()) }, chevron = false, divider = divider,
+            trailing = if (on) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
+    FormDialog(stringResource(R.string.period_title), onDismiss) {
+        ListCard {
+            choice(stringResource(R.string.period_month), kind == PeriodKind.Month, true) { period(PeriodKind.Month, anchor, today) }
+            choice(stringResource(R.string.period_quarter), kind == PeriodKind.Quarter, true) { period(PeriodKind.Quarter, anchor, today) }
+            choice(stringResource(R.string.period_year), kind == PeriodKind.Year, false) { period(PeriodKind.Year, anchor, today) }
+        }
+        HelpText(stringResource(R.string.period_arrows_help), Modifier.padding(horizontal = 4.dp))
+        ListCard {
+            choice(stringResource(R.string.period_3_months), kind == PeriodKind.Months(3), true) { period(PeriodKind.Months(3), anchor, today) }
+            choice(stringResource(R.string.period_6_months), kind == PeriodKind.Months(6), true) { period(PeriodKind.Months(6), anchor, today) }
+            choice(stringResource(R.string.period_12_months), kind == PeriodKind.Months(12), true) { period(PeriodKind.Months(12), anchor, today) }
+            choice(stringResource(R.string.range_all_dates), kind == PeriodKind.All, false) { rangeFor(RangePreset.All, now, earliest) }
+        }
+        ListCard {
+            ListRow(stringResource(R.string.period_go_to_month), onClick = onMonth, divider = true)
+            ListRow(stringResource(R.string.period_custom), onClick = onCustom)
+        }
+    }
+}
+
+/** A custom range of whole months; the other periods are in the period's sheet. */
 @Composable
 internal fun RangeSheet(range: MonthRange, earliest: String, onPick: (MonthRange) -> Unit, onDismiss: () -> Unit) {
     val now = remember { YearMonth.now() }
     var from by remember { mutableStateOf(range.from.ifEmpty { earliest }) }
     var to by remember { mutableStateOf(range.to.ifEmpty { now.toString() }) }
-    FormDialog(stringResource(R.string.reports_months), onDismiss, confirm = stringResource(R.string.common_apply), onConfirm = { onPick(customRange(from, to)) }) {
-        ListCard {
-            val presets = RangePreset.entries.filter { it != RangePreset.Custom }
-            presets.forEachIndexed { i, preset ->
-                ListRow(stringResource(preset.label), onClick = { onPick(rangeFor(preset, now, earliest)) }, chevron = false, divider = i < presets.lastIndex,
-                    trailing = if (range.preset == preset) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
-            }
-        }
-        Text(stringResource(R.string.range_custom), color = ur.text, style = MaterialTheme.typography.titleMedium)
+    FormDialog(stringResource(R.string.range_custom), onDismiss, confirm = stringResource(R.string.common_apply), onConfirm = { onPick(customRange(from, to)) }) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.weight(1f)) { MonthField(from, { from = it }, stringResource(R.string.date_from)) }
             Box(Modifier.weight(1f)) { MonthField(to, { to = it }, stringResource(R.string.move_to_label)) }

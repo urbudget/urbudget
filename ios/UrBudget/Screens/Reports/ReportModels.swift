@@ -36,6 +36,8 @@ struct ReportSlice: Identifiable, Hashable, Sendable {
     var value: Int64
     var valueText: String
     var color: Int
+    /// How strongly its colour is drawn: a category is a tint of its group's colour.
+    var shade: Double = 1
     var id: String { key }
 }
 
@@ -47,8 +49,10 @@ struct ReportBarRow: Identifiable, Hashable, Sendable {
     var color: Int?
     var fraction: Double
     var drill = false
-    /// A line under its name: a currency's own amount.
+    /// A line under its name: a currency's own amount, or a category's group.
     var note: String? = nil
+    /// How strongly its colour is drawn: a category is a tint of its group's colour.
+    var shade: Double = 1
     var id: String { key }
 }
 
@@ -118,6 +122,8 @@ struct ReportChanges: Hashable, Sendable {
 
 struct ReportCategoryModel: Hashable, Sendable {
     var group: String?
+    /// Every category on one ring, in place of the groups.
+    var flat = false
     var tiles: [ReportTile]
     var slices: [ReportSlice]
     var centerValue: String
@@ -358,20 +364,26 @@ struct ReportScope: Hashable, Sendable {
     var weekStart: Int
 }
 
-/// A report's own choices: the group drilled into, by group or total, the accounts on the chart.
+/// A report's own choices: the group drilled into, every category on one ring, by group or total,
+/// the accounts on the chart.
 struct ReportOptions: Hashable, Sendable {
     var group: String? = nil
+    var flat = false
     var byGroup = true
     var chartAccounts: [String: Int]? = nil
 }
 
 /// An account on the balance sheet: its section, its side, and balances as amounts held or owed.
+/// `marginStart` and `marginEnd` are what it owed its broker besides, which its balance is net of
+/// and `start` and `end` are not.
 struct ReportSheetLine: Equatable, Sendable {
     var account: ReportAccount
     var section: String
     var debt: Bool
     var start: Int64
     var end: Int64
+    var marginStart: Int64 = 0
+    var marginEnd: Int64 = 0
 }
 
 /// A line of the statement: an account, or the part of one that is in a section. Its start is nil
@@ -518,12 +530,12 @@ extension ReportMath {
 
     private static func chosen(_ accounts: Set<String>, _ id: String) -> Bool { accounts.isEmpty || accounts.contains(id) }
 
-    /// Totals by group, or by category within one group.
-    static func totalsBy(_ categories: ReportAmounts, _ ctx: ReportBudget, group: String?) -> ReportAmounts {
+    /// Totals by group, or by category within one group; `flat`, by category across every group.
+    static func totalsBy(_ categories: ReportAmounts, _ ctx: ReportBudget, group: String?, flat: Bool = false) -> ReportAmounts {
         var out = ReportAmounts()
         for (id, value) in categories.entries {
             guard let g = ctx.groupOf[id], !g.isEmpty else { continue }
-            let key: String? = group == nil ? g : (g == group ? id : nil)
+            let key: String? = flat ? id : group == nil ? g : (g == group ? id : nil)
             if let key { out.add(key, value) }
         }
         return out
@@ -538,9 +550,67 @@ extension ReportMath {
         }
     }
 
+    /// How strongly a category's colour is drawn on the ring of every category: its group's
+    /// colour, lighter the further down its group it comes.
+    static func categoryShade(_ rank: Int) -> Double { Swift.max(0.35, 1 - 0.18 * Double(rank)) }
+
+    /// Where spending went, every category on one ring: the groups in the budget's order, each
+    /// group's categories largest first and in tints of the group's colour, so the ring still reads
+    /// by group. The list under it ranks the categories, each with its group.
+    static func flatCategoryView(_ data: ReportData, _ ctx: ReportBudget, today: String) -> ReportCategoryModel {
+        let totals = totalsBy(data.categories, ctx, group: nil, flat: true)
+        struct Row { var key: String; var label: String; var group: String; var value: Int64; var color: Int; var shade: Double }
+        var ringed: [Row] = []
+        for group in ctx.spendingGroups {
+            let inGroup = totals.entries.filter { ctx.groupOf[$0.key] == group && $0.value != 0 }.reportSorted(descending: { $0.value })
+            for (rank, entry) in inGroup.enumerated() {
+                ringed.append(Row(key: entry.key, label: ctx.nameOf[entry.key] ?? entry.key, group: group, value: entry.value,
+                                  color: ctx.colorOf(group), shade: categoryShade(rank)))
+            }
+        }
+        let rows = ringed.reportSorted(descending: { $0.value })
+        let total = rows.map(\.value).reportSum
+        let most = Swift.max(1, rows.map(\.value).max() ?? 1)
+        let top = rows.first
+        let tiles = [
+            ReportTile(label: String(localized: "Spending"), value: ctx.money(total), note: spanNote(data)),
+            averageTile(data, ctx, total: total, today: today),
+            ReportTile(label: String(localized: "Biggest category"), value: top?.label ?? "—",
+                       note: top.map { "\(ctx.money($0.value)) · \(share($0.value, total))" }),
+            ReportTile(label: String(localized: "Categories with spending"), value: "\(rows.filter { $0.value > 0 }.count)"),
+        ]
+        let help = String(localized: "Select a category to see its transactions.") + " "
+            + String(localized: "Refunds reduce spending, so a category can be negative. The ring shows only groups or categories with net spending; the total and list include refunds.")
+        return ReportCategoryModel(
+            group: nil, flat: true, tiles: tiles,
+            slices: ringed.filter { $0.value > 0 }.map {
+                ReportSlice(key: $0.key, label: $0.label, value: $0.value, valueText: ctx.money($0.value), color: $0.color, shade: $0.shade)
+            },
+            centerValue: ctx.money(total), centerLabel: String(localized: "Spent"),
+            rows: rows.map {
+                ReportBarRow(key: $0.key, label: $0.label, valueText: ctx.money($0.value), detail: share($0.value, total), color: $0.color,
+                             fraction: Double(Swift.max(0, $0.value)) / Double(most), drill: true, note: $0.group, shade: $0.shade)
+            },
+            help: help,
+            changes: data.months.count >= 2 ? changesView(data, ctx, group: nil, flat: true, todayMonth: String(today.prefix(7))) : nil)
+    }
+
+    /// How many months the total is over; one month says nothing, its name being over the report.
+    private static func spanNote(_ data: ReportData) -> String? {
+        data.months.count == 1 ? nil : String(localized: "over \(Swift.max(1, data.months.count)) months", locale: .app)
+    }
+
+    /// Beside the total: a longer period's monthly average, or one month's average a day (this
+    /// month's, over the days so far).
+    private static func averageTile(_ data: ReportData, _ ctx: ReportBudget, total: Int64, today: String) -> ReportTile {
+        if data.months.count == 1, let month = data.months.first?.month {
+            return ReportTile(label: String(localized: "Average a day"), value: ctx.money(roundDiv(total, daysSoFar(month, today: today))))
+        }
+        return ReportTile(label: String(localized: "Monthly average"), value: ctx.money(roundDiv(total, Swift.max(1, data.months.count))))
+    }
+
     /// Where spending went, by group or by category within one group, with the last month against the average.
     static func categoryView(_ data: ReportData, _ ctx: ReportBudget, group: String?, today: String) -> ReportCategoryModel {
-        let n = Swift.max(1, data.months.count)
         var order: [String] = []
         if let group {
             var seen = Set<String>()
@@ -572,8 +642,8 @@ extension ReportMath {
         let allShare = share(total, data.spending)
         let tiles = [
             ReportTile(label: group.map { String(localized: "Spent in \($0)") } ?? String(localized: "Spending"), value: ctx.money(total),
-                       note: group != nil ? String(localized: "\(allShare) of all spending") : String(localized: "over \(n) months", locale: .app)),
-            ReportTile(label: String(localized: "Monthly average"), value: ctx.money(roundDiv(total, n))),
+                       note: group != nil ? String(localized: "\(allShare) of all spending") : spanNote(data)),
+            averageTile(data, ctx, total: total, today: today),
             ReportTile(label: group != nil ? String(localized: "Biggest category") : String(localized: "Biggest group"), value: top?.label ?? "—",
                        note: top.map { "\(ctx.money($0.value)) · \(share($0.value, total))" }),
             ReportTile(label: group != nil ? String(localized: "Categories with spending") : String(localized: "Groups with spending"),
@@ -590,16 +660,16 @@ extension ReportMath {
     }
 
     /// The last month of the range against the average of the months before it.
-    static func changesView(_ data: ReportData, _ ctx: ReportBudget, group: String?, todayMonth: String) -> ReportChanges {
+    static func changesView(_ data: ReportData, _ ctx: ReportBudget, group: String?, flat: Bool = false, todayMonth: String) -> ReportChanges {
         let all = data.months
         let months = all.last?.month == todayMonth && all.count > 2 ? Array(all.dropLast()) : all
         guard let last = months.last else { return ReportChanges(title: "", aside: "", rows: [], legend: []) }
         let earlier = months.dropLast()
-        let now = totalsBy(last.categories, ctx, group: group)
+        let now = totalsBy(last.categories, ctx, group: group, flat: flat)
         var average: [String: Double] = [:]
         var averageKeys: [String] = []
         for month in earlier {
-            for (key, value) in totalsBy(month.categories, ctx, group: group).entries {
+            for (key, value) in totalsBy(month.categories, ctx, group: group, flat: flat).entries {
                 if average[key] == nil { averageKeys.append(key) }
                 average[key, default: 0] += Double(value) / Double(earlier.count)
             }
@@ -610,7 +680,7 @@ extension ReportMath {
         let rows = keys.map { key -> Row in
             let avg = average[key] ?? 0
             let averageText = ctx.money(jround(avg))
-            return Row(key: key, label: group != nil ? (ctx.nameOf[key] ?? key) : key, value: jround(Double(now[key] ?? 0) - avg),
+            return Row(key: key, label: group != nil || flat ? (ctx.nameOf[key] ?? key) : key, value: jround(Double(now[key] ?? 0) - avg),
                        detail: String(localized: "avg \(averageText)"))
         }.filter { $0.value != 0 }.reportSorted(descending: { $0.value.magnitude }).prefix(10)
         let most = Swift.max(1, rows.map { Int64(clamping: $0.value.magnitude) }.max() ?? 1)
@@ -1113,14 +1183,18 @@ extension ReportMath {
         guard let last = data.months.last else { return [] }
         let opening = data.openingAccounts ?? ReportAmounts()
         return ctx.accounts.filter { chosen(accounts, $0.id) && last.accounts.contains($0.id) }.map { a in
-            let end = last.accounts[a.id] ?? 0
-            let start = opening[a.id] ?? 0
+            // What an investment account owes its broker is a debt of its own; the rest of its balance is what it holds.
+            let marginStart = data.openingMargin[a.id] ?? 0
+            let marginEnd = last.margin[a.id] ?? 0
+            let end = (last.accounts[a.id] ?? 0) &+ marginEnd
+            let start = (opening[a.id] ?? 0) &+ marginStart
             let type = a.type(end)
             let debt = end == 0 ? isLiability(type) : end < 0
             let section = debt == isLiability(type) ? sectionOf(type) : (debt ? overdrawn : inCredit)
             let sign: Int64 = debt ? -1 : 1
-            return ReportSheetLine(account: a, section: section, debt: debt, start: start &* sign, end: end &* sign)
-        }.filter { $0.start != 0 || $0.end != 0 || !$0.account.archived }
+            return ReportSheetLine(account: a, section: section, debt: debt, start: start &* sign, end: end &* sign,
+                                   marginStart: marginStart, marginEnd: marginEnd)
+        }.filter { $0.start != 0 || $0.end != 0 || $0.marginStart != 0 || $0.marginEnd != 0 || !$0.account.archived }
     }
 
     /// What is owned, by what the money is in. An account with holdings gives a line to each section
@@ -1142,7 +1216,8 @@ extension ReportMath {
         func amounts(_ parts: PortfolioParts, balance: Int64) -> ReportAmounts {
             var out = ReportAmounts()
             for kind in parts.byKind { out.add("k:" + sectionOf(kind: kind.key), kind.value) }
-            out.add("cash", parts.cash)
+            // Cash below zero is borrowed: it is owed (the account's margin line), not less cash.
+            out.add("cash", Swift.max(0, parts.cash))
             out.add("accrued", parts.accrued)
             out.add("rest", parts.rest)
             let apart = balance &- out.entries.map { $0.value }.reportSum
@@ -1312,18 +1387,31 @@ extension ReportMath {
         let apart = lines.filter { !$0.account.inNetWorth }
         let assets = counted.filter { !$0.debt }
         let debts = counted.filter(\.debt)
+        // Borrowed from a broker: owed by each account that owed it at either end of the range.
+        let borrowed = counted.filter { $0.marginStart != 0 || $0.marginEnd != 0 }
         let totalAssets = assets.map(\.end).reportSum
-        let totalDebts = debts.map(\.end).reportSum
+        let totalDebts = debts.map(\.end).reportSum &+ borrowed.map(\.marginEnd).reportSum
         let startAssets = assets.map(\.start).reportSum
-        let startDebts = debts.map(\.start).reportSum
+        let startDebts = debts.map(\.start).reportSum &+ borrowed.map(\.marginStart).reportSum
         let netStart = startAssets &- startDebts
         let netEnd = totalAssets &- totalDebts
         let closed = " · " + String(localized: "closed")
-        let split = balanceSheetParts(assets, portfolio: portfolio, today: last.month == current, currency: ctx.currency)
+        let today = last.month == current
+        let split = balanceSheetParts(assets, portfolio: portfolio, today: today, currency: ctx.currency)
         let owned = split.parts
-        let owed = debts.map { line in
+        var owed = debts.map { line in
             ReportSheetPart(key: "a:\(line.account.id)", title: line.account.name + (line.account.archived ? closed : ""), section: line.section,
                             start: line.start, end: line.end)
+        }
+        for line in borrowed {
+            let name = line.account.name
+            // Where what the account held at the start isn't kept, neither is what it owed then. Ending
+            // this month, the loan says what the cash is in.
+            let start: Int64? = line.marginStart != 0 || !split.noStart.contains(name) ? line.marginStart : nil
+            let cash = today ? portfolio?.accounts.first { $0.accountId == line.account.id }?.cash : nil
+            owed.append(ReportSheetPart(key: "a:\(line.account.id):margin", title: String(localized: "Margin loan at \(name)"),
+                                        section: SheetSection.linesOfCredit, start: start, end: line.marginEnd,
+                                        line: cash.flatMap { cashByCurrency($0, currency: ctx.currency) }))
         }
         // Cash on hand is the Cash and bank section, so it counts cash at brokers.
         let liquidTotal = owned.filter { liquid.contains($0.section) }.map(\.end).reportSum
@@ -1333,20 +1421,20 @@ extension ReportMath {
             let rows = order.map { s in (key: s, label: s, value: list.filter { $0.section == s }.map(\.end).reportSum) }.filter { $0.value > 0 }
             return barRows(rows, colors: { _ in nil }, total: total, ctx, drill: false)
         }
-        // A row whose start isn't known says only its share of what is owned.
-        func subtitle(_ start: Int64?, _ end: Int64, _ of: Int64?) -> String? {
+        // A row whose start isn't known says only its share of what is owned, or of what is owed.
+        func subtitle(_ start: Int64?, _ end: Int64, _ of: Int64?, owed: Bool = false) -> String? {
             guard let start else {
                 guard let of else { return nil }
                 let part = share(end, of)
-                return String(localized: "\(part) of assets")
+                return owed ? String(localized: "\(part) of liabilities") : String(localized: "\(part) of assets")
             }
             let from = ctx.money(start)
             let change = ctx.money(end &- start)
             return String(localized: "From \(from) · Change \(change)") + (of.map { " · \(share(end, $0))" } ?? "")
         }
         // A line's own words over its figures: the cash at a broker by currency.
-        func lineSubtitle(_ line: ReportSheetPart, _ of: Int64) -> String? {
-            let figures = [line.line, subtitle(line.start, line.end, of)].compactMap { $0 }
+        func lineSubtitle(_ line: ReportSheetPart, _ of: Int64, owed: Bool) -> String? {
+            let figures = [line.line, subtitle(line.start, line.end, of, owed: owed)].compactMap { $0 }
             return figures.isEmpty ? nil : figures.joined(separator: "\n")
         }
         // How the accounts with holdings changed, in one sentence under the assets.
@@ -1356,7 +1444,8 @@ extension ReportMath {
             for account in portfolio.accounts { gains[account.accountId] = account.gain }
             let invested = assets.filter { gains[$0.account.id] != nil }
             if !invested.isEmpty {
-                let moved = invested.map { $0.end &- $0.start }.reportSum
+                // The accounts' own change, which borrowing to buy doesn't add to.
+                let moved = invested.map { ($0.end &- $0.marginEnd) &- ($0.start &- $0.marginStart) }.reportSum
                 let gained = invested.map { gains[$0.account.id] ?? 0 }.reportSum
                 let change = ctx.signed(moved)
                 let put = ctx.signed(moved &- gained)
@@ -1366,7 +1455,7 @@ extension ReportMath {
         }
         var statement: [ReportFigureRow] = []
         func part(_ title: String, _ order: [String], _ list: [ReportSheetPart], _ totalLabel: String, start totalStart: Int64, end total: Int64, note: String?,
-                  held: [String: [ReportSheetPart]]) {
+                  held: [String: [ReportSheetPart]], owed: Bool = false) {
             statement.append(ReportFigureRow(key: "h:\(title)", title: title, style: .section))
             for section in order where list.contains(where: { $0.section == section }) {
                 let inSection = list.filter { $0.section == section }
@@ -1374,7 +1463,7 @@ extension ReportMath {
                 let known = inSection.compactMap { $0.start }
                 let start: Int64? = known.count == inSection.count ? known.reportSum : nil
                 let end = inSection.map(\.end).reportSum
-                statement.append(ReportFigureRow(key: "s:\(title):\(section)", title: section, value: ctx.money(end), subtitle: subtitle(start, end, total), style: .group))
+                statement.append(ReportFigureRow(key: "s:\(title):\(section)", title: section, value: ctx.money(end), subtitle: subtitle(start, end, total, owed: owed), style: .group))
                 // Today's holdings stand in for the accounts' lines of their kinds, and fold when there are many.
                 let holdings = held[section] ?? []
                 for line in holdings {
@@ -1382,7 +1471,7 @@ extension ReportMath {
                                                      fold: "fold:\(section)"))
                 }
                 for line in inSection where holdings.isEmpty || !line.kind {
-                    statement.append(ReportFigureRow(key: line.key, title: line.title, value: ctx.money(line.end), subtitle: lineSubtitle(line, total),
+                    statement.append(ReportFigureRow(key: line.key, title: line.title, value: ctx.money(line.end), subtitle: lineSubtitle(line, total, owed: owed),
                                                      style: .child))
                 }
             }
@@ -1395,7 +1484,7 @@ extension ReportMath {
         let netWorth = String(localized: "Net worth")
         part(String(localized: "Assets"), assetSections, owned, totalAssetsLabel, start: startAssets, end: totalAssets, note: investmentsNote,
              held: split.holdings)
-        part(String(localized: "Liabilities (owed)"), debtSections, owed, totalDebtsLabel, start: startDebts, end: totalDebts, note: nil, held: [:])
+        part(String(localized: "Liabilities (owed)"), debtSections, owed, totalDebtsLabel, start: startDebts, end: totalDebts, note: nil, held: [:], owed: true)
         statement.append(ReportFigureRow(key: "__net", title: netWorth, value: ctx.money(netEnd), subtitle: subtitle(netStart, netEnd, nil),
                                          tone: netEnd < 0 ? .negative : .none, style: .net))
         if !apart.isEmpty {
@@ -1906,7 +1995,9 @@ extension ReportMath {
                            portfolio: Portfolio? = nil) -> ReportBody? {
         guard !data.months.isEmpty else { return nil }
         switch id {
-        case "categories": return .categories(categoryView(data, ctx, group: options.group, today: scope.today))
+        case "categories":
+            return .categories(options.flat && options.group == nil ? flatCategoryView(data, ctx, today: scope.today)
+                               : categoryView(data, ctx, group: options.group, today: scope.today))
         case "payees": return .payees(payeeView(data, ctx))
         case "trends": return .trends(overTimeView(data, ctx, byGroup: options.byGroup))
         case "calendar": return .calendar(calendarView(data, ctx, scope))
