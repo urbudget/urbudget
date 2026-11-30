@@ -73,13 +73,6 @@
   /* Always there, so the margins hold on a Mac too (see .page-scroll). */
   overflow-y: scroll;
 }
-/* The assistant's printed reports style a .report-head of their own (report-doc.css, loaded with
-   the assistant), with a rule and a gap under it; this page's heading has neither. */
-.report-main > .report-head {
-  margin: 0;
-  padding: 0;
-  border: none;
-}
 .report-head h1 {
   margin: 0;
   font-size: 20px;
@@ -90,10 +83,10 @@
   margin: 2px 0 0;
   color: var(--muted);
 }
-/* Two panels side by side where there is room. */
+/* Two panels side by side where there is room: room for a ranked list's columns (.bar-list) in each. */
 .report-pair {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
   gap: 12px;
 }
 .report-pair > .panel {
@@ -711,12 +704,37 @@
   gap: 28px;
   margin-top: 4px;
 }
+/* A list longer than the ring has the ring at its top, staying in view while the list scrolls past. */
+.donut-layout > .donut {
+  position: sticky;
+  top: 12px;
+  align-self: start;
+}
+.donut-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.donut-list > .bar-list {
+  align-self: stretch;
+}
+/* "Show all" under the list, in line with the rows' colour keys, and clear of the note under the panel. */
+.donut-list > .link-button {
+  margin-inline-start: 4px;
+  margin-block-end: 8px;
+}
 @container (max-width: 680px) {
   .donut-layout {
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;
   }
-  .donut-layout .bar-list {
+  .donut-layout > .donut {
+    position: static;
+  }
+  .donut-layout .bar-list,
+  .donut-layout > .donut-list {
     width: 100%;
   }
 }
@@ -1112,4 +1130,101 @@ rect.heat-cell.selectable {
 }
 .scroll-anchor {
   scroll-margin-top: 16px;
+}
+
+/* The period a report covers: its name, the arrows either side, how long it is, and the rest */
+.period-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.period-step {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.period-step > button:not(.period-name) {
+  width: 30px;
+  padding: 0;
+}
+/* Wide enough for a run of months ("Dec 2025 – Nov 2026"), so the switches beside it stay put as the period changes. */
+.period-name {
+  min-width: 200px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* Arabic's months are written whole ("سبتمبر 2025 – أغسطس 2026"). */
+[dir="rtl"] .period-name {
+  min-width: 232px;
+}
+.period-bar > .tabs {
+  flex: none;
+}
+
+/* Twelve months of spending over a report; a column goes to its month */
+.month-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.month-strip.stale {
+  opacity: 0.55;
+}
+.month-strip-columns {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+}
+.month-strip-columns button {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  height: 70px;
+  padding: 4px 0 3px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.month-strip-columns button:hover {
+  background: var(--hover);
+}
+.month-strip-columns i {
+  display: block;
+  width: 60%;
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--series-other);
+  opacity: 0.55;
+}
+.month-strip-columns button.on {
+  color: var(--text);
+  font-weight: 600;
+}
+.month-strip-columns button.on i {
+  background: var(--series-1);
+  opacity: 1;
+}
+.month-strip-columns span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.month-strip-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+/* The Group / Category switch beside a panel's title */
+.report-panel .panel-title > .num > .tabs {
+  vertical-align: middle;
 }

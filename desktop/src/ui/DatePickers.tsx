@@ -19,11 +19,14 @@ export function MonthPicker({
   onChange,
   label = t("Choose month"),
   text,
+  className,
 }: {
   value: string;
   onChange: (month: string) => void;
   label?: string;
   text?: string;
+  /** The button's own class, in place of the one its kind has. */
+  className?: string;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -33,7 +36,7 @@ export function MonthPicker({
     <>
       <button
         ref={button}
-        className={text ? "month-button" : "icon-button"}
+        className={className ?? (text ? "month-button" : "icon-button")}
         aria-label={label}
         title={text ? undefined : label}
         aria-expanded={open}

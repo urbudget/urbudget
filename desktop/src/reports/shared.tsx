@@ -27,6 +27,11 @@ export type Month = {
   categories: Record<string, number>;
   incomeSources: Record<string, number>;
   accounts: Record<string, number>;
+  /**
+   * What each investment account owed its broker at the month's end (cash below zero there, a
+   * margin loan). It is in `debt`, and in `assets` on top of the account's balance, which is net of it.
+   */
+  margin?: Record<string, number>;
 };
 export type ReportData = {
   months: Month[];
@@ -49,6 +54,8 @@ export type ReportData = {
   ageOfMoneyByMonth: Record<string, number | null>;
   /** Balances just before the range starts. */
   openingAccounts?: Record<string, number>;
+  /** What each investment account owed its broker just before the range starts. */
+  openingMargin?: Record<string, number>;
 };
 
 /** Everything a report needs: the data, the budget, the filters and a way into the register. */

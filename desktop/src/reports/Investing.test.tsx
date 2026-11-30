@@ -98,10 +98,12 @@ it("shows today's holdings with no months to choose, and exports the investments
   reports();
   fireEvent.click(screen.getByRole("tab", { name: "Investments" }));
   await screen.findByRole("heading", { level: 2, name: "By account" });
-  // The filter's label names the months where the view has any.
-  expect(screen.getByRole("button", { name: /^Filters: .+ · All accounts$/ })).toBeTruthy();
+  // The period is on the page where the view has months.
+  expect(screen.getByRole("button", { name: "Choose period" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Filters: All accounts" })).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Allocation" }));
   await screen.findByText("Today's holdings. What was held on past days isn't kept.");
+  expect(screen.queryByRole("button", { name: "Choose period" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Filters: All accounts" }));
   expect(screen.getByRole("button", { name: /^Accounts:/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Months:/ })).toBeNull();

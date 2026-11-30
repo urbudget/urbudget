@@ -19,16 +19,7 @@ import { errorText, money, shiftMonth } from "./format";
 import { UNCATEGORIZED_CATEGORY } from "./accounting";
 import { NEEDS_CATEGORY } from "./uncategorized";
 import { groupNames } from "./categories";
-import {
-  DateRangePicker,
-  HeaderSlot,
-  Popover,
-  Tabs,
-  describeRange,
-  rangeFor,
-  useToast,
-  type DateRange,
-} from "./ui";
+import { HeaderSlot, Popover, Tabs, useToast } from "./ui";
 import { today, type Budget } from "./types";
 import type { RegisterFilter } from "./Register";
 import { OTHER, SERIES, firstDay, fmt, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
@@ -41,6 +32,8 @@ import { Investing, type InvestmentsReport } from "./reports/Investing";
 import { Overview } from "./reports/Overview";
 import { holdingAccounts } from "./reports/portfolio";
 import { chosen, useHidden } from "./reports/filters";
+import { MonthStrip, PeriodBar } from "./reports/PeriodBar";
+import { defaultPeriod, groupSpending, period as periodOf, showsStrip, stripWindow, type Period } from "./reports/period";
 import { msg, t, tn, tnc, useLanguage } from "./i18n";
 import "./reports.css";
 
@@ -246,8 +239,9 @@ function loadViews(): Views {
 type FilterGroup = { name: string; items: { id: string; label: string }[] };
 
 /**
- * The one control for what the reports cover. Its label says what is in force ("Last 12 months ·
- * All accounts"), and it opens the range and the account and category filters to change them.
+ * The one control for which accounts and categories the reports cover. Its label says what is in
+ * force ("All accounts · 3 categories"), and it opens the two filters to change them. The months
+ * are beside it on the page (PeriodBar).
  */
 function Filters({ label, narrowed, children }: { label: string; narrowed: boolean; children: ReactNode }) {
   const button = useRef<HTMLButtonElement>(null);
@@ -476,11 +470,10 @@ export function Reports({
     () => budget.transactions.reduce((m, t) => (t.date < m ? t.date : m), today()).slice(0, 7),
     [budget.transactions],
   );
-  const [range, setRange] = useState<DateRange>(() =>
-    month === today().slice(0, 7)
-      ? rangeFor("last12", "month", new Date(), earliest)
-      : { preset: "custom", from: shiftMonth(month, -11), to: month },
-  );
+  // The months chosen carry from one report to the next; until some are chosen, each view opens on its own.
+  const [chosenPeriod, setPeriod] = useState<Period | null>(null);
+  // The group open on the Category view: the strip of months over it shows that group's spending.
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [hidden, setHidden] = useHidden(budgetId);
   // The Investments report is there once an account has holdings.
   const held = useMemo(() => new Set(holdingAccounts(budget).map((a) => a.id)), [budget.accounts, budget.investments]);
@@ -554,12 +547,17 @@ export function Reports({
     setHidden({ accounts: new Set([...next].filter((id) => budget.accounts.some((a) => a.id === id))) });
   const hideCategories = (next: Set<string>) => setHidden({ categories: new Set([...next].filter((id) => categoryIds.includes(id))) });
 
-  // The overview covers the last six months; a view, the months chosen. Views that don't split
-  // by category ignore the Categories filter.
+  // The overview covers the last six months; a view, the months chosen, or until some are, the
+  // budget's month where the strip of months is over it and the twelve ending with it elsewhere.
+  // Views that don't split by category ignore the Categories filter.
   const thisMonth = today().slice(0, 7);
+  const strips = !!view && showsStrip(view.id);
+  const picked = chosenPeriod ?? defaultPeriod(month, thisMonth, strips);
+  // All dates runs from the first month with anything in it to this one, whatever has been added since it was chosen.
+  const period: Period = picked.kind === "all" ? { kind: "all", from: earliest, to: thisMonth } : picked;
   const filter: ReportFilter = {
-    from: view ? range.from || earliest : shiftMonth(thisMonth, -5),
-    to: view ? range.to || thisMonth : thisMonth,
+    from: view ? period.from : shiftMonth(thisMonth, -5),
+    to: view ? period.to : thisMonth,
     accountIds: [...accounts],
     categoryIds: byCategory ? [...categories] : [],
   };
@@ -584,6 +582,32 @@ export function Reports({
       controller.abort();
     };
   }, [budget, key, own, attempt]);
+
+  // The strip's twelve months, under the report's own filters: the report's own figures when they
+  // are those months. It is an extra: where they can't be had, the report shows without it.
+  const stripKey = JSON.stringify({ ...filter, ...stripWindow(filter.from, filter.to, thisMonth) });
+  const [strip, setStrip] = useState<{ budget: Budget; key: string; months: ReportData["months"] } | null>(null);
+  const ownStrip = stripKey === key;
+  useEffect(() => {
+    // Stepping through the months on the strip asks for nothing new: its twelve months stay the same.
+    if (!strips || ownStrip) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    read<ReportData>(budget, "calculate_reports", { filter: JSON.parse(stripKey) }, controller.signal)
+      .then((r) => !cancelled && setStrip({ budget, key: stripKey, months: r.months }))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [budget, stripKey, strips, ownStrip]);
+  const stripCurrent = ownStrip ? data?.months : strip?.budget === budget && strip.key === stripKey ? strip.months : undefined;
+  // While new months load, the last stay, dimmed.
+  const stripMonths = stripCurrent ?? strip?.months;
+  // Another view, or another budget, opens with no group.
+  useEffect(() => setOpenGroup(null), [view?.id, budgetId]);
+  const group = view?.id === "categories" ? openGroup : null;
+  const stripShown = group && stripMonths ? groupSpending(stripMonths, groupOf, group) : stripMonths;
 
   const colorOf = (group: string) => {
     const i = spendingGroups.indexOf(group);
@@ -632,7 +656,7 @@ export function Reports({
   const body = (s: Scope) => {
     switch (view?.id) {
       case "categories":
-        return <ByCategory scope={s} />;
+        return <ByCategory scope={s} group={openGroup} onGroup={setOpenGroup} />;
       case "payees":
         return <ByPayee scope={s} />;
       case "trends":
@@ -657,12 +681,10 @@ export function Reports({
         return null;
     }
   };
-  // What is in force, for the filter's label: the months where the view has any, the accounts,
-  // and the categories once some are left out.
+  // What is in force, for the filter's label: the accounts, and the categories once some are left out.
   const narrowedAccounts = accountGroups.some((g) => g.items.some((i) => hidden.accounts.has(i.id)));
   const narrowedCategories = byCategory && categoryGroups.some((g) => g.items.some((i) => hidden.categories.has(i.id)));
   const inForce = [
-    view && !view.dateless ? describeRange(range, "month") : "",
     shown(accountGroups, hidden.accounts, forecasting ? t("All budget accounts") : t("All accounts"), (n) => tn(n, "{count} accounts", "{count} accounts")),
     narrowedCategories ? shown(categoryGroups, hidden.categories, "", (n) => tn(n, "{count} categories", "{count} categories")) : "",
   ]
@@ -731,16 +753,8 @@ export function Reports({
             <p className="report-blurb">{t(view.blurb)}</p>
           </div>
           <div className="report-filter-row">
+            {!view.dateless && <PeriodBar period={period} today={thisMonth} earliest={earliest} onChange={setPeriod} />}
             <Filters label={inForce} narrowed={narrowedAccounts || narrowedCategories}>
-              {!view.dateless && (
-                <DateRangePicker
-                  value={range}
-                  onChange={setRange}
-                  granularity="month"
-                  earliest={earliest}
-                  label={t("Months")}
-                />
-              )}
               <MultiFilter
                 label={t("Accounts")}
                 allLabel={forecasting ? t("All budget accounts") : t("All accounts")}
@@ -772,6 +786,17 @@ export function Reports({
               </button>
             )}
           </div>
+          {strips && stripShown && (
+            <MonthStrip
+              months={stripShown}
+              label={group ? t("Spending in {group}", { group }) : t("Spending by month")}
+              from={filter.from}
+              to={filter.to}
+              today={thisMonth}
+              stale={!stripCurrent}
+              onPick={(picked) => setPeriod(periodOf("month", picked, thisMonth))}
+            />
+          )}
           {leftOut}
           {figure && lineQuery && (
           <TransactionsDialog

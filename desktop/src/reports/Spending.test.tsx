@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ByPayee, SpendingCalendar } from "./Spending";
+import { ByCategory, ByPayee, SpendingCalendar, categoryShade, flatCategories } from "./Spending";
 import type { Scope } from "./shared";
 
 afterEach(cleanup);
@@ -49,4 +49,92 @@ it("says what the weekday averages count, and what below zero means only when a 
   // A Tuesday refund bigger than that Tuesday's spending.
   calendar({ "2026-09-08": -50000, "2026-09-09": 3000 });
   expect(screen.getByText(below)).toBeTruthy();
+});
+
+/** Two groups in the budget's order, Bills then Food, with two categories each. */
+function categoryScope(show = vi.fn()): Scope {
+  const names = { c1: "Groceries", c2: "Takeaway", c3: "Rent", c4: "Power" };
+  const groups: Record<string, string> = { c1: "Food", c2: "Food", c3: "Bills", c4: "Bills" };
+  return {
+    data: { months: [{ month: "2026-09" }], categories: { c1: 700, c2: 250, c3: 1800, c4: -50 }, spending: 2700 },
+    from: "2026-09",
+    to: "2026-09",
+    budget: { categories: Object.entries(names).map(([id, name]) => ({ id, name, group: groups[id], target: 0 })) },
+    nameOf: new Map(Object.entries(names)),
+    groupOf: new Map(Object.entries(groups)),
+    spendingGroups: ["Bills", "Food"],
+    colorOf: (group: string) => (group === "Bills" ? "blue" : "orange"),
+    show,
+  } as unknown as Scope;
+}
+
+it("puts every category on one ring in tints of its group's colour, and ranks them all beside it", () => {
+  const { ring, rows } = flatCategories(categoryScope().data.categories, categoryScope());
+  // The ring keeps each group's categories together, largest first; the list is by amount.
+  expect(ring.map((r) => [r.label, r.color, Math.round(r.shade! * 100)])).toEqual([
+    ["Rent", "blue", 100], ["Power", "blue", 82], ["Groceries", "orange", 100], ["Takeaway", "orange", 82],
+  ]);
+  expect(rows.map((r) => [r.label, r.sub])).toEqual([["Rent", "Bills"], ["Groceries", "Food"], ["Takeaway", "Food"], ["Power", "Bills"]]);
+  expect(categoryShade(9)).toBe(0.35);
+});
+
+it("switches the ring between groups and categories, and remembers which", () => {
+  localStorage.clear();
+  const show = vi.fn();
+  const view = render(<ByCategory scope={categoryScope(show)} />);
+  expect(screen.getByRole("heading", { level: 2, name: "Spending by group" })).toBeTruthy();
+  expect(within(screen.getByRole("list", { name: "Spending by group" })).getAllByRole("button").map((b) => b.textContent)).toHaveLength(2);
+  fireEvent.click(within(screen.getByRole("tablist", { name: "Spending by" })).getByRole("tab", { name: "Category" }));
+  expect(screen.getByRole("heading", { level: 2, name: "Spending by category" })).toBeTruthy();
+  const list = within(screen.getByRole("list", { name: "Spending by category" }));
+  expect(list.getAllByRole("button")).toHaveLength(4);
+  expect(screen.getByText("Biggest category").parentElement!.textContent).toContain("Rent");
+  // A refund's net isn't a slice; a category opens its transactions.
+  expect(within(screen.getByRole("group", { name: "Spending by category" })).getAllByRole("button")).toHaveLength(3);
+  fireEvent.click(list.getByRole("button", { name: /Groceries/ }));
+  expect(show).toHaveBeenCalledWith({ title: "Groceries", categoryId: "c1" });
+  // It opens the same way the next time.
+  view.unmount();
+  render(<ByCategory scope={categoryScope()} />);
+  expect(screen.getByRole("heading", { level: 2, name: "Spending by category" })).toBeTruthy();
+  localStorage.clear();
+});
+
+it("averages one month by the day, and folds a long list behind Show all", () => {
+  localStorage.clear();
+  const scope = categoryScope();
+  render(<ByCategory scope={scope} />);
+  // September's 27.00 over its 30 days; the total says nothing of how many months it covers.
+  expect(screen.queryByText("Monthly average")).toBeNull();
+  expect(screen.getByText("Average a day").parentElement!.textContent).toMatch(/[^\d,.]0\.90/);
+  expect(screen.getByText("Spending").parentElement!.textContent).not.toContain("over 1 month");
+  cleanup();
+
+  // Ten categories over two months: six are listed until the rest are asked for, and the ring has them all.
+  const many = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k${i}`, 1_000 + i]));
+  const wide = {
+    ...scope,
+    data: { months: [{ month: "2026-08", categories: many }, { month: "2026-09", categories: many }], categories: many, spending: 10_045 },
+    nameOf: new Map(Object.keys(many).map((id) => [id, `Category ${id}`])),
+    groupOf: new Map(Object.keys(many).map((id) => [id, "Bills"])),
+    spendingGroups: ["Bills"],
+  } as unknown as Scope;
+  render(<ByCategory scope={wide} group="Bills" onGroup={vi.fn()} />);
+  expect(screen.getByText("Monthly average")).toBeTruthy();
+  const rows = () => within(screen.getByRole("list", { name: "Spending in Bills" })).getAllByRole("button");
+  expect(rows()).toHaveLength(6);
+  fireEvent.click(screen.getByRole("button", { name: "Show all 10" }));
+  expect(rows()).toHaveLength(10);
+  fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+  expect(rows()).toHaveLength(6);
+});
+
+it("leaves the open group to the page when the page holds it", () => {
+  localStorage.clear();
+  const onGroup = vi.fn();
+  render(<ByCategory scope={categoryScope()} group={null} onGroup={onGroup} />);
+  fireEvent.click(within(screen.getByRole("list", { name: "Spending by group" })).getByRole("button", { name: /Bills/ }));
+  expect(onGroup).toHaveBeenCalledWith("Bills");
+  // Still on the groups until the page opens one.
+  expect(screen.getByRole("heading", { level: 2, name: "Spending by group" })).toBeTruthy();
 });

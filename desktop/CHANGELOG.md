@@ -4,6 +4,19 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- Reports: the months a report covers are on the page, not inside Filters. The period's name opens a year of months to go to, keeping the period's length (a quarter, a year or a run of months around the month chosen), the arrows beside it go to the period before and after, and Month, Quarter, Year and 12 months set how long it is; three or six months, all dates and a custom range are under More. Over Spending's Category, Payee and Calendar views, twelve small columns show each month's spending, or with a group open, that group's: a column goes to its month, and a single month says how it compares with the one before. Those views open on the budget's month.
+- Reports › Spending › Category: a Group / Category switch puts every category on one ring, each in a tint of its group's colour, with all of them ranked beside it. The choice is remembered. A list of nine or more shows six, with Show all for the rest, and the ring stays beside the list as it scrolls.
+- Reports › Spending › Category for a single month shows its average a day (this month's, over the days so far) in place of a monthly average that repeated the total.
+
+### Fixed
+
+- Reports › Balance sheet: in a narrow window, What you own and What you owe stack instead of cutting off their shares.
+- Reports: once the assistant had loaded, its printed-report styles indented every ranked list on the Reports page and spaced its rows apart. They now apply only to the assistant's reports.
+- Reports: a custom range typed as text (a Mac has no month field) can't be applied until both months read as a month, such as 2026-11.
+- Money borrowed from a broker (cash below zero in a margin account) is counted as a liability. The Balance sheet lists it under Lines of credit as "Margin loan at" the account, and Net worth's assets and debts include it; before, it was a negative line among the assets, so both sides read too low. Net worth itself is unchanged.
+
 ## [1.0.16] - 2026-11-26
 
 This update gets sync going again on a computer that says "Sync paused" since your account moved to the new sync.

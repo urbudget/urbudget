@@ -65,6 +65,149 @@ class ReportMathTest {
         assertEquals("Apr 2025 – Mar 2026", describeRange(customRange("2025-04", "2026-03")))
     }
 
+    /** A report's months are a period the arrows step: a month, a calendar quarter or year, or a run of months that slides one month at a time. */
+    @Test fun periodsStepByTheirOwnLength() {
+        val now = "2026-11"
+        val november = period(PeriodKind.Month, now, now)
+        assertEquals(MonthRange(RangePreset.Month, "2026-11", "2026-11"), november)
+        assertEquals("November 2026", periodLabel(november))
+        assertEquals(MonthRange(RangePreset.Month, "2026-10", "2026-10"), stepPeriod(november, -1, now, "2024-03"))
+        // Nothing comes after this month.
+        assertNull(stepPeriod(november, 1, now, "2024-03"))
+        // A year's first month steps back into the year before.
+        assertEquals("2025-12", stepPeriod(period(PeriodKind.Month, "2026-01", now), -1, now, "")?.from)
+
+        // A quarter or year under way ends at this month, and is still that quarter or year.
+        val quarter = period(PeriodKind.Quarter, now, now)
+        assertEquals(MonthRange(RangePreset.Quarter, "2026-10", "2026-11"), quarter)
+        assertEquals("Q4 2026", periodLabel(quarter))
+        assertEquals(PeriodKind.Quarter, periodKind(quarter))
+        val third = stepPeriod(quarter, -1, now, "")
+        assertEquals(MonthRange(RangePreset.Quarter, "2026-07", "2026-09"), third)
+        assertEquals(quarter, third?.let { stepPeriod(it, 1, now, "") })
+        assertNull(stepPeriod(quarter, 1, now, ""))
+        val year = period(PeriodKind.Year, now, now)
+        assertEquals(MonthRange(RangePreset.Year, "2026-01", "2026-11"), year)
+        assertEquals("2026", periodLabel(year))
+        assertEquals(MonthRange(RangePreset.Year, "2025-01", "2025-12"), stepPeriod(year, -1, now, ""))
+        // In January a year is one month long, and still a year: it steps by years.
+        val january = period(PeriodKind.Year, "2026-01", "2026-01")
+        assertEquals(MonthRange(RangePreset.Year, "2026-01", "2026-01"), january)
+        assertEquals(PeriodKind.Year, periodKind(january))
+        assertEquals("2025-01", stepPeriod(january, -1, "2026-01", "")?.from)
+
+        // A run of months slides by one, and is named by its ends.
+        val twelve = period(PeriodKind.Months(12), now, now)
+        assertEquals(MonthRange(RangePreset.Last12, "2025-12", "2026-11"), twelve)
+        assertEquals(PeriodKind.Months(12), periodKind(twelve))
+        assertEquals("Dec 2025 – Nov 2026", periodLabel(twelve))
+        assertEquals(MonthRange(RangePreset.Custom, "2025-11", "2026-10"), stepPeriod(twelve, -1, now, ""))
+        assertNull(stepPeriod(twelve, 1, now, ""))
+        assertEquals(PeriodKind.Month, periodKind(customRange("2026-03", "2026-03")))
+        assertEquals(PeriodKind.Year, periodKind(rangeFor(RangePreset.Ytd, YearMonth.of(2026, 11), "")))
+
+        // All dates has no before or after; nothing steps back past the first month with anything in it.
+        val all = rangeFor(RangePreset.All, YearMonth.of(2026, 11), "2024-03-15")
+        assertEquals(PeriodKind.All, periodKind(all))
+        assertEquals("All dates", periodLabel(all))
+        assertNull(stepPeriod(all, -1, now, "2024-03"))
+        val first = period(PeriodKind.Month, "2024-03", now)
+        assertNull(stepPeriod(first, -1, now, "2024-03-15"))
+        assertEquals("2024-04", stepPeriod(first, 1, now, "2024-03-15")?.from)
+        // A new period is built around the end of the one in force, never past this month.
+        assertEquals("2026-09", periodAnchor(customRange("2026-07", "2026-09"), now))
+        assertEquals(now, periodAnchor(customRange("2026-07", "2027-02"), now))
+        // A month chosen by name keeps the period's length: the quarter or year that holds it, or as many months ending with it.
+        assertEquals(MonthRange(RangePreset.Month, "2026-03", "2026-03"), periodAt(period(PeriodKind.Month, now, now), "2026-03", now))
+        assertEquals(MonthRange(RangePreset.Quarter, "2026-01", "2026-03"), periodAt(period(PeriodKind.Quarter, now, now), "2026-02", now))
+        assertEquals(MonthRange(RangePreset.Year, "2025-01", "2025-12"), periodAt(period(PeriodKind.Year, now, now), "2025-06", now))
+        assertEquals(MonthRange(RangePreset.Custom, "2025-04", "2026-03"), periodAt(twelve, "2026-03", now))
+        assertEquals(twelve, periodAt(twelve, "2027-02", now))
+        assertEquals(MonthRange(RangePreset.Month, "2025-01", "2025-01"), periodAt(all, "2025-01", now))
+        // A month is averaged over its days; this month over the days so far.
+        assertEquals(30, daysSoFar("2026-09", LocalDate.of(2026, 11, 30)))
+        assertEquals(29, daysSoFar("2028-02", LocalDate.of(2026, 11, 30)))
+        assertEquals(7, daysSoFar("2026-11", LocalDate.of(2026, 11, 7)))
+
+        // The views that say where a period's spending went open on the budget's month; the rest on twelve.
+        assertEquals(MonthRange(RangePreset.Month, "2026-09", "2026-09"), defaultRange("2026-09", YearMonth.of(2026, 11), single = true))
+        assertEquals(listOf("categories", "payees", "calendar"), listOf("categories", "payees", "trends", "calendar", "incomeExpense", "networth", "forecast").filter(::showsStrip))
+    }
+
+    @Test fun theStripShowsTwelveMonthsAndMarksTheReportsOwn() {
+        val now = "2026-11"
+        // Up to this month for a recent period; from the period's first month for an older one.
+        assertEquals("2025-12" to "2026-11", stripWindow("2026-11", "2026-11", now))
+        assertEquals("2026-11", stripWindow("2026-03", "2026-03", now).second)
+        assertEquals("2025-02" to "2026-01", stripWindow("2025-02", "2025-02", now))
+        // A longer range shows its last twelve.
+        assertEquals("2025-07" to "2026-06", stripWindow("2024-01", "2026-06", now))
+
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"))), today)
+        val months = listOf(month("2026-08", spending = 40_000), month("2026-09", spending = 52_000), month("2026-10", spending = 50_000), month("2026-11", spending = 20_000))
+        val october = stripModel(months, ctx, "2026-10", "2026-10", now)
+        assertEquals(listOf("Aug", "Sep", "Oct", "Nov"), october.labels)
+        assertEquals(2..2, october.selected)
+        assertEquals("October 2026, 500.00", october.texts[2])
+        assertEquals("20.00 less than September 2026", october.note)
+        assertEquals(1, october.labelStep)
+        assertEquals("120.00 more than August 2026", stripModel(months, ctx, "2026-09", "2026-09", now).note)
+        // The month under way says so; a longer period has no single month to compare.
+        assertEquals("300.00 less than October 2026 so far", stripModel(months, ctx, now, now, now).note)
+        val quarter = stripModel(months, ctx, "2026-10", "2026-11", now)
+        assertEquals(2..3, quarter.selected)
+        assertNull(quarter.note)
+        // The first column has no month before it, and a period off the strip marks nothing.
+        assertNull(stripModel(months, ctx, "2026-08", "2026-08", now).note)
+        assertNull(stripModel(months, ctx, "2025-01", "2025-01", now).selected)
+        // While a group is open, its columns are that group's spending.
+        val food = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Rent", "Bills"))), today)
+        val grouped = listOf(month("2026-10", spending = 1_500, categories = mapOf("c1" to 400L, "c2" to 1_100L)), month("2026-11", spending = 700, categories = mapOf("c1" to 700L)))
+        val inFood = stripModel(grouped, food, now, now, now, group = "Food")
+        assertEquals(listOf(400L, 700L), inFood.values)
+        assertEquals("3.00 more than October 2026 so far", inFood.note)
+        assertEquals(listOf(1_100L, 0L), stripModel(grouped, food, now, now, now, group = "Bills").values)
+        // Long month names are written under every second column, the last among them.
+        val wide = october.copy(labelStep = 2)
+        assertEquals(listOf(1, 3), wide.months.indices.filter(wide::labelled))
+    }
+
+    /** Every category on one ring: the ring keeps each group's categories together, in tints of the group's colour; the list ranks them all, each with its group. */
+    @Test fun categoriesShareOneRingInTheirGroupsColours() {
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Takeaway", "Food"), Triple("c3", "Rent", "Bills"), Triple("c4", "Power", "Bills")),
+            groupOrder = listOf("Bills", "Food")), today)
+        val report = data(listOf(
+            month("2026-09", spending = 1450, categories = mapOf("c1" to 400L, "c2" to 50L, "c3" to 900L, "c4" to 100L)),
+            month("2026-10", spending = 1250, categories = mapOf("c1" to 300L, "c2" to 200L, "c3" to 900L, "c4" to -150L)),
+        ))
+        val view = flatCategoryView(report, ctx, today)
+        assertTrue(view.flat)
+        assertNull(view.group)
+        // The ring: Bills then Food, each largest first; a refund's net isn't a slice.
+        assertEquals(listOf("Rent", "Groceries", "Takeaway"), view.slices.map { it.label })
+        assertEquals(listOf(0, 1, 1), view.slices.map { it.color })
+        assertEquals(listOf(100, 100, 82), view.slices.map { Math.round(it.shade * 100) })
+        // The list: every category by amount, with its group and its tint.
+        assertEquals(listOf("Rent", "Groceries", "Takeaway", "Power"), view.rows.map { it.label })
+        assertEquals(listOf("Bills", "Food", "Food", "Bills"), view.rows.map { it.note })
+        assertEquals(listOf("18.00", "7.00", "2.50", "-0.50"), view.rows.map { it.valueText })
+        assertEquals("66.7%", view.rows[0].detail)
+        assertEquals(listOf(100, 100, 82, 82), view.rows.map { Math.round(it.shade * 100) })
+        assertEquals("27.00", view.centerValue)
+        assertEquals(listOf("Spending", "Monthly average", "Biggest category", "Categories with spending"), view.tiles.map { it.label })
+        assertEquals("Rent", view.tiles[2].value)
+        assertEquals("3", view.tiles[3].value)
+        assertEquals(0.35f, categoryShade(9))
+        // The month against the average is by category too.
+        assertEquals(listOf("Power", "Takeaway", "Groceries"), changesView(report, ctx, null, "2026-11", flat = true).rows.map { it.label })
+        // The report asks for it only where no group is open.
+        val scope = ReportScope("2026-09", "2026-10", emptySet(), false, today, 1)
+        assertTrue((reportView("categories", report, ctx, scope, ReportOptions(flat = true)) as CategoryView).flat)
+        val grouped = reportView("categories", report, ctx, scope, ReportOptions(group = "Food", flat = true)) as CategoryView
+        assertTrue(!grouped.flat)
+        assertEquals(listOf("Groceries", "Takeaway"), grouped.rows.map { it.label })
+    }
+
     @Test fun earliestMonthIsTheFirstTransactionOrThisMonth() {
         val ctx = parseReportBudget(budget(transactions = listOf(transaction("t", "2024-02-29", "a", "x", split(1)))), today)
         assertEquals("2024-02", ctx.earliestMonth)
@@ -131,7 +274,9 @@ class ReportMathTest {
         assertEquals(listOf("G1", "Other"), view.slices.map { it.label })
         assertEquals("G8", view.tiles[2].value)
         assertEquals("10.00 · 66.7%", view.tiles[2].note)
-        assertEquals("over 1 month", view.tiles[0].note)
+        // One month's average is a day's: September's 15.00 over its 30 days. Its total says nothing of how many months.
+        assertNull(view.tiles[0].note)
+        assertEquals("Average a day" to "0.50", view.tiles[1].label to view.tiles[1].value)
         val trends = overTimeView(data(listOf(month("2026-09", spending = 1500, categories = mapOf("c8" to 1000L, "c1" to 500L)))), ctx, byGroup = true)
         assertEquals(listOf("G1", "Other"), trends.chart.series.map { it.label })
     }

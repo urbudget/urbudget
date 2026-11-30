@@ -692,9 +692,10 @@ struct ReportDonut: View {
                 Circle().stroke(Color.insetBackground, lineWidth: side * 0.19).padding(side * 0.095)
             } else {
                 Chart(shown) { slice in
+                    // A ring of many thin slices keeps narrower gaps, so the slices still show.
                     SectorMark(angle: .value("Amount", Double(slice.value)), innerRadius: .ratio(0.62),
-                               outerRadius: .ratio(chosen == nil || slice.key == picked ? 1 : 0.95), angularInset: shown.count > 1 ? 1 : 0)
-                        .foregroundStyle(ReportPalette.color(slice.color).opacity(chosen == nil || slice.key == picked ? 1 : 0.35))
+                               outerRadius: .ratio(chosen == nil || slice.key == picked ? 1 : 0.95), angularInset: shown.count > 12 ? 0.5 : shown.count > 1 ? 1 : 0)
+                        .foregroundStyle(ReportPalette.color(slice.color).opacity(slice.shade * (chosen == nil || slice.key == picked ? 1 : 0.35)))
                         .cornerRadius(2)
                         .accessibilityLabel(slice.label)
                         .accessibilityValue("\(slice.valueText), \(ReportMath.share(slice.value, total))")
@@ -730,6 +731,8 @@ struct ReportDonut: View {
         }
         .frame(width: side, height: side)
         .frame(maxWidth: .infinity)
+        // As a list's row, its line runs from the row's edge like the rows under it, not from the total in its middle.
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .sensoryFeedback(.selection, trigger: picked)
         .accessibilityAction(named: Text(openLabel)) { if let chosen, opens { onOpen?(chosen.key) } }
     }
@@ -781,7 +784,7 @@ struct ReportBarRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                if let color = row.color { ReportLegendKey(color: ReportPalette.color(color)) }
+                if let color = row.color { ReportLegendKey(color: ReportPalette.color(color).opacity(row.shade)) }
                 // The name has what the figures leave, on two lines if it must: they're never cut.
                 Text(row.label).lineLimit(2).layoutPriority(1)
                 Spacer(minLength: 4)
@@ -797,7 +800,7 @@ struct ReportBarRowView: View {
             }
             GeometryReader { geometry in
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(ReportPalette.color(row.color ?? defaultColor))
+                    .fill(ReportPalette.color(row.color ?? defaultColor).opacity(row.shade))
                     .frame(width: max(0, geometry.size.width * min(1, max(0, row.fraction))))
             }
             .frame(height: 8)
@@ -1190,6 +1193,49 @@ struct ReportMiniBars: View {
             }
             .accessibilityLabel(label)
             .accessibilityValue(spoken)
+    }
+}
+
+/// Twelve months of spending as small columns, the report's own months in colour and the rest
+/// grey. A tap on a column goes to that month.
+struct ReportMonthStrip: View {
+    var model: ReportStripModel
+    var onPick: (String) -> Void
+    private let height: CGFloat = 44
+
+    var body: some View {
+        let top = max(1, model.values.max() ?? 1)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(model.months.indices, id: \.self) { index in
+                    let on = model.selected?.contains(index) ?? false
+                    Button { onPick(model.months[index]) } label: {
+                        VStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(on ? ReportPalette.color(0) : ReportPalette.other.opacity(0.5))
+                                .frame(height: max(2, height * CGFloat(max(0, model.values[index])) / CGFloat(top)))
+                                .frame(maxWidth: 22)
+                                .frame(height: height, alignment: .bottom)
+                            Text(model.labelled(index) ? model.labels[index] : " ")
+                                .font(.caption2).fontWeight(on ? .semibold : .regular)
+                                .foregroundStyle(on ? Color.primary : Color.secondary)
+                                .lineLimit(1).fixedSize()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(index < model.texts.count ? model.texts[index] : "")
+                    .accessibilityHint("Shows this month")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .buttonStyle(.borderless)
+            // Months run left to right, as on the reports' other charts.
+            .environment(\.layoutDirection, .leftToRight)
+            if let note = model.note {
+                Text(note).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

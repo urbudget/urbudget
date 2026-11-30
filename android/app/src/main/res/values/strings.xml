@@ -933,6 +933,7 @@
     <string name="report_since_began">since %1$s began</string>
     <string name="report_since_began_percent">since %1$s began · %2$s</string>
     <string name="report_of_assets">%1$s of assets</string>
+    <string name="report_of_liabilities">%1$s of liabilities</string>
     <string name="report_chart_net_worth">Assets and debts by month with net worth</string>
     <string name="report_chart_net_worth_change">How much net worth grew or shrank each month</string>
     <string name="report_balances_on">Balances on %1$s and %2$s</string>
@@ -1087,7 +1088,6 @@
     <string name="reports_nothing_ahead">Nothing is scheduled or entered for later dates.</string>
     <string name="reports_schedule_more">Schedule your income and bills to make this forecast more exact.</string>
     <string name="reports_known_balances">Balances here count known transactions only.</string>
-    <string name="reports_months">Months</string>
     <string name="reports_range_help">Apply uses the custom months. A preset applies as soon as you choose it.</string>
     <string name="search_named">Search %1$s</string>
     <string name="nothing_matches">Nothing matches.</string>
@@ -2990,6 +2990,7 @@
     <string name="report_silent_note">No income or costs reported: %1$s.</string>
     <string name="section_other_investments">Other investments</string>
     <string name="report_cash_at">Cash at %1$s</string>
+    <string name="report_margin_at">Margin loan at %1$s</string>
     <string name="report_accrued_at">Accrued income at %1$s</string>
     <string name="report_since_prices">Since prices from %1$s</string>
     <string name="report_sheet_start_unknown">Start and change not shown by type, because what was held then isn\'t kept: %1$s.</string>
@@ -3024,4 +3025,25 @@
     <string name="instrument_corporate_bond">Corporate bond</string>
     <string name="instrument_call">Call option</string>
     <string name="instrument_put">Put option</string>
+    <string name="period_title">Period</string>
+    <string name="period_month">Month</string>
+    <string name="period_quarter">Quarter</string>
+    <string name="period_year">Year</string>
+    <string name="period_quarter_of">Q%1$s %2$s</string>
+    <string name="period_3_months">3 months</string>
+    <string name="period_6_months">6 months</string>
+    <string name="period_12_months">12 months</string>
+    <string name="period_go_to_month">Go to a month…</string>
+    <string name="period_custom">Custom range…</string>
+    <string name="period_choose">Choose another period</string>
+    <string name="period_previous">Previous period</string>
+    <string name="period_next">Next period</string>
+    <string name="period_arrows_help">The arrows beside the period go to the one before and the one after.</string>
+    <string name="period_show_month">Show this month</string>
+    <string name="period_same_as">The same as %1$s</string>
+    <string name="period_more_than">%1$s more than %2$s</string>
+    <string name="period_less_than">%1$s less than %2$s</string>
+    <string name="period_more_than_so_far">%1$s more than %2$s so far</string>
+    <string name="period_less_than_so_far">%1$s less than %2$s so far</string>
+    <string name="reports_spending_by_category">Spending by category</string>
 </resources>

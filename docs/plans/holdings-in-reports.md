@@ -127,9 +127,10 @@ Today its sections are account types, and an investment account is one line unde
 Liabilities are unchanged: they are still grouped by account type.
 
 Rules:
-- **An account is split only on the asset side.** One whose balance is negative stays whole under liabilities, as today.
+- **An account is split only on the asset side.** One whose balance is negative stays whole under liabilities, as today. The one exception is money borrowed from the broker (below).
 - **Lines sum to the account.** An account's lines across all sections add up to its ledger balance at that date; the difference from its prices is the "Since prices" line.
-- **Totals don't move.** Total assets, total liabilities and net worth are the same figures as before and as in Net worth. A short option, or money borrowed from the broker, is a negative line in its section (Options, Cash and bank) rather than a liability, so each account still counts once, on one side.
+- **Totals don't move with the split.** Total assets, total liabilities and net worth are the same figures however an account is split, and as in Net worth. A short option is a negative line in its section (Options) rather than a liability.
+- **Money borrowed from the broker is a liability** (changed 30 November 2026, see decision 6). An account whose cash is below zero has borrowed it against its holdings: the loan is a line under Lines of credit ("Margin loan at <account>"), the account has no cash line, and its other lines add up to its balance plus the loan. Assets and liabilities are both larger by the loan and net worth is the same. The engine's report says what each account owed at each month's end (`margin`, and `openingMargin` for the start column) and counts it in its own `assets` and `debt`, so Net worth and the Balance sheet agree. It is known where the split is: from the month's snapshot, or from today's holdings.
 - **"Cash on hand"** is the Cash and bank section, so it now includes cash at brokers.
 - **Start and change need a snapshot.** The end column is split from the positions in hand. The start column is split only where a month-end snapshot exists for that month (collected from the first sync on a build with this work). Where it doesn't, a split line's start and change read "—", its section's total start and change read "—" too, and the grand totals still show (they come from the accounts). A note names the accounts concerned.
 - **A range that ends before the latest prices** and has no snapshot for its last month can't be split: those accounts go whole under Other investments, with a note.
@@ -222,7 +223,7 @@ Phases 1–5 change no stored data. Phases 6 and 7 add fields inside each `inves
 | 3 | Naming of the split: "Markets" and "Everything else"? | Yes for the first build; settle the wording with the Arabic at review |
 | 4 | Start collecting month-end snapshots (phase 6) early? | Yes, alongside phase 1. It costs little, and every month not collected is a month that Allocation's "Over time" and a past Balance sheet can never show |
 | 5 | Move the desktop's Holdings view onto the engine's figures, retiring `investmentStats.ts`? | **Decided 18 November 2026: yes, now, see section 16.** First recommendation: separate follow-up. Worth doing, but it is a refactor with no visible change |
-| 6 | On the Balance sheet, should money borrowed from a broker (margin) move to liabilities? | No: it is a negative line under Cash and bank. Moving it would make the Balance sheet's assets and liabilities disagree with Net worth's, which counts each account once. (Broker cash counting as cash was settled by the owner's direction to group by asset type.) |
+| 6 | On the Balance sheet, should money borrowed from a broker (margin) move to liabilities? | **Decided 30 November 2026: yes.** The owner, with a margin account, read the negative cash line as a bug: the loan wasn't among the liabilities. It now is, and Net worth's assets and debts count it too (the engine's report carries it), which answers the first recommendation's objection that the two would disagree. First recommendation: no, a negative line under Cash and bank. (Broker cash counting as cash was settled by the owner's direction to group by asset type.) |
 
 ## 12. Testing
 

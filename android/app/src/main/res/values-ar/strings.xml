@@ -1046,6 +1046,7 @@
     <string name="report_since_began">منذ بداية \u2068%1$s\u2069</string>
     <string name="report_since_began_percent">منذ بداية \u2068%1$s\u2069 · \u2068%2$s\u2069</string>
     <string name="report_of_assets">\u2068%1$s\u2069 من الأصول</string>
+    <string name="report_of_liabilities">\u2068%1$s\u2069 من الالتزامات</string>
     <string name="report_chart_net_worth">الأصول والديون حسب الشهر مع صافي الثروة</string>
     <string name="report_chart_net_worth_change">مقدار نمو صافي الثروة أو تراجعه كل شهر</string>
     <string name="report_balances_on">الأرصدة في \u2068%1$s\u2069 و\u2068%2$s\u2069</string>
@@ -1224,7 +1225,6 @@
     <string name="reports_nothing_ahead">لا توجد معاملات مجدولة أو مُدخَلة لتواريخ لاحقة.</string>
     <string name="reports_schedule_more">جدوِل دخلك وفواتيرك لتصبح هذه التوقعات أدق.</string>
     <string name="reports_known_balances">تحتسب الأرصدة هنا المعاملات المعروفة فقط.</string>
-    <string name="reports_months">الأشهر</string>
     <string name="reports_range_help">يستخدم «تطبيق» الأشهر المخصّصة، أما الفترة الجاهزة فتُطبَّق فور اختيارها.</string>
     <string name="search_named">بحث في \u2068%1$s\u2069</string>
     <string name="nothing_matches">لا شيء يطابق.</string>
@@ -3515,6 +3515,7 @@
     <string name="report_silent_note">لا بيانات عن الدخل أو التكاليف: \u2068%1$s\u2069.</string>
     <string name="section_other_investments">استثمارات أخرى</string>
     <string name="report_cash_at">نقد لدى \u2068%1$s\u2069</string>
+    <string name="report_margin_at">قرض بالهامش لدى \u2068%1$s\u2069</string>
     <string name="report_accrued_at">دخل مستحق لدى \u2068%1$s\u2069</string>
     <string name="report_since_prices">منذ أسعار \u2068%1$s\u2069</string>
     <string name="report_sheet_start_unknown">البداية والتغيّر لا يظهران حسب النوع لأن ما كان في الحساب حينها لا يُحتفظ به: \u2068%1$s\u2069.</string>
@@ -3549,4 +3550,25 @@
     <string name="instrument_corporate_bond">سند شركات</string>
     <string name="instrument_call">خيار شراء</string>
     <string name="instrument_put">خيار بيع</string>
+    <string name="period_title">الفترة</string>
+    <string name="period_month">الشهر</string>
+    <string name="period_quarter">ربع السنة</string>
+    <string name="period_year">السنة</string>
+    <string name="period_quarter_of">الربع %1$s من \u2068%2$s\u2069</string>
+    <string name="period_3_months">3 أشهر</string>
+    <string name="period_6_months">6 أشهر</string>
+    <string name="period_12_months">12 شهرًا</string>
+    <string name="period_go_to_month">الانتقال إلى شهر…</string>
+    <string name="period_custom">فترة مخصّصة…</string>
+    <string name="period_choose">اختيار فترة أخرى</string>
+    <string name="period_previous">الفترة السابقة</string>
+    <string name="period_next">الفترة التالية</string>
+    <string name="period_arrows_help">السهمان بجانب الفترة ينقلانك إلى الفترة السابقة والفترة التالية.</string>
+    <string name="period_show_month">عرض هذا الشهر</string>
+    <string name="period_same_as">مثل \u2068%1$s\u2069</string>
+    <string name="period_more_than">أكثر من \u2068%2$s\u2069 بمقدار \u2068%1$s\u2069</string>
+    <string name="period_less_than">أقل من \u2068%2$s\u2069 بمقدار \u2068%1$s\u2069</string>
+    <string name="period_more_than_so_far">أكثر من \u2068%2$s\u2069 بمقدار \u2068%1$s\u2069 حتى الآن</string>
+    <string name="period_less_than_so_far">أقل من \u2068%2$s\u2069 بمقدار \u2068%1$s\u2069 حتى الآن</string>
+    <string name="reports_spending_by_category">الإنفاق حسب الفئة</string>
 </resources>

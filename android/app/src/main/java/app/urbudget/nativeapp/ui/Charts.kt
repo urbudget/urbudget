@@ -87,6 +87,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -117,6 +118,7 @@ import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Readout
 import app.urbudget.nativeapp.ReportColors
 import app.urbudget.nativeapp.SliceModel
+import app.urbudget.nativeapp.StripModel
 import app.urbudget.nativeapp.SpendRow
 import app.urbudget.nativeapp.Tile
 import app.urbudget.nativeapp.Tone
@@ -800,7 +802,8 @@ internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: S
                     val start = (a0 * t).toFloat()
                     val span = ((a1 - a0) * t).toFloat() - gapDeg
                     if (span <= 0f) return@forEachIndexed
-                    val color = palette.color(s.color)
+                    // A category is a tint of its group's colour.
+                    val color = palette.color(s.color).let { if (s.shade < 1f) it.copy(alpha = s.shade) else it }
                     if (i == chosen) {
                         val rad = Math.toRadians((a0 + a1) / 2 * t)
                         translate(sin(rad).toFloat() * out, -cos(rad).toFloat() * out) {
@@ -871,7 +874,7 @@ internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Uni
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         val fade = if (picked == false) .45f else 1f
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (row.color != null) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(palette.color(row.color).copy(alpha = fade))); Spacer(Modifier.width(8.dp)) }
+            if (row.color != null) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(palette.color(row.color).copy(alpha = fade * row.shade))); Spacer(Modifier.width(8.dp)) }
             Text(Money.own(row.label), Modifier.weight(1f), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(row.valueText, Modifier.padding(start = 8.dp), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
             row.detail?.let { Text(it, Modifier.widthIn(min = 52.dp), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), textAlign = TextAlign.End, maxLines = 1) }
@@ -880,8 +883,42 @@ internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Uni
         row.note?.let { Text(it, Modifier.padding(start = if (row.color != null) 18.dp else 0.dp), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1) }
         Box(Modifier.fillMaxWidth().height(10.dp)) {
             if (row.fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(row.fraction.coerceIn(0f, 1f))
-                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(palette.color(row.color ?: defaultColor).copy(alpha = fade)))
+                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(palette.color(row.color ?: defaultColor).copy(alpha = fade * row.shade)))
         }
+    }
+}
+
+/**
+ * Twelve months of spending as small columns, the report's own months in colour and the rest grey.
+ * A tap on a column goes to that month ([onPick]; null while the figures are an earlier request's).
+ */
+@Composable
+internal fun MonthStrip(model: StripModel, modifier: Modifier = Modifier, onPick: ((String) -> Unit)?) {
+    val palette = reportPalette()
+    val top = max(1L, model.values.maxOrNull() ?: 1L)
+    val hint = stringResource(R.string.period_show_month)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Months run left to right in either language, as on the reports' other charts.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+                model.months.forEachIndexed { i, month ->
+                    val on = model.selected?.contains(i) == true
+                    val spoken = model.texts.getOrElse(i) { "" }
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                        .then(if (onPick != null) Modifier.clickable(onClickLabel = hint, role = Role.Button) { onPick(month) } else Modifier)
+                        .semantics { contentDescription = spoken; selected = on }
+                        .padding(top = 4.dp, bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.height(44.dp).padding(horizontal = 5.dp).widthIn(max = 22.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                            Box(Modifier.fillMaxWidth().height(maxOf(2.dp, 44.dp * (max(0L, model.values.getOrElse(i) { 0L }).toFloat() / top)))
+                                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(if (on) palette.series[0] else palette.other.copy(alpha = .5f)))
+                        }
+                        Text(if (model.labelled(i)) model.labels.getOrElse(i) { "" } else " ", color = if (on) ur.text else ur.muted, fontSize = 11.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
+                    }
+                }
+            }
+        }
+        model.note?.let { Text(it, Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular)) }
     }
 }
 

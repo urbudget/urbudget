@@ -93,7 +93,10 @@ it("hides old report figures and drilldowns when filters change, including after
   const data = { months: [], categories: { food: 2000 }, incomeSources: {}, income: 0,
     spending: 2000, ageOfMoney: null, ageOfMoneyByMonth: {} };
   let reject!: (error: Error) => void;
-  read.mockResolvedValueOnce(data).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+  // The strip of months over the report asks for its own twelve months; these are the report's own requests.
+  const report = vi.fn().mockResolvedValueOnce(data).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+  read.mockImplementation((_budget: unknown, _command: string, args: { filter: { from: string; to: string } }) =>
+    args.filter.from === args.filter.to ? report() : Promise.resolve(data));
   render(<ToastProvider><Reports budget={budget()} budgetId="test" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Inspect Food" }));
   expect(screen.getByRole("dialog", { name: "Food" })).toBeTruthy();
@@ -106,7 +109,7 @@ it("hides old report figures and drilldowns when filters change, including after
   await act(async () => reject(new Error("Report unavailable")));
   expect(screen.getByRole("alert").textContent).toContain("Report unavailable");
   expect(screen.queryByRole("button", { name: "Inspect Food" })).toBeNull();
-  read.mockResolvedValueOnce(data);
+  report.mockResolvedValueOnce(data);
   fireEvent.click(screen.getByRole("button", { name: "Retry report" }));
   expect(screen.queryByRole("alert")).toBeNull();
   await screen.findByRole("button", { name: "Inspect Food" });
@@ -114,8 +117,11 @@ it("hides old report figures and drilldowns when filters change, including after
 
 it("does not reuse a prior report while a changed budget snapshot is pending", async () => {
   const b = budget();
-  read.mockResolvedValueOnce({ months: [], categories: {}, incomeSources: {}, income: 0,
-    spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} }).mockImplementationOnce(() => new Promise(() => {}));
+  const empty = { months: [], categories: {}, incomeSources: {}, income: 0, spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} };
+  // The report's own requests; the strip of months over it asks for its own twelve.
+  const report = vi.fn().mockResolvedValueOnce(empty).mockImplementationOnce(() => new Promise(() => {}));
+  read.mockImplementation((_budget: unknown, _command: string, args: { filter: { from: string; to: string } }) =>
+    args.filter.from === args.filter.to ? report() : Promise.resolve(empty));
   const view = render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   await screen.findByRole("button", { name: "Inspect Food" });
   view.rerender(<Reports budget={{ ...b, name: "New snapshot" }} budgetId="test" month="2026-10" onInspect={vi.fn()} />);

@@ -118,12 +118,14 @@ struct ReportBodyView: View {
     var report: ReportBody
     var actions: ReportActions
     @Binding var byGroup: Bool
+    /// Spending by category in place of by group, on the Category view.
+    @Binding var byCategory: Bool
     var payees: [ReportPayeeRow]
     var payeeQuery: String
 
     var body: some View {
         switch report {
-        case .categories(let model): ReportCategoryBody(model: model, actions: actions)
+        case .categories(let model): ReportCategoryBody(model: model, actions: actions, byCategory: $byCategory)
         case .payees(let model): ReportPayeeBody(model: model, actions: actions, rows: payees, query: payeeQuery)
         case .trends(let model): ReportOverTimeBody(model: model, byGroup: $byGroup)
         case .calendar(let model): ReportCalendarBody(model: model, actions: actions)
@@ -144,6 +146,7 @@ struct ReportBodyView: View {
 private struct ReportCategoryBody: View {
     var model: ReportCategoryModel
     var actions: ReportActions
+    @Binding var byCategory: Bool
     /// The slice picked on the ring; the rows under it are marked with it.
     @State private var picked: String?
 
@@ -152,6 +155,16 @@ private struct ReportCategoryBody: View {
         let others = Set(model.rows.filter { $0.color == ReportColors.other }.map(\.key))
         ReportTilesSection(tiles: model.tiles)
         Section {
+            // The groups, or every category on the one ring; a group opened from here shows its own.
+            if model.group == nil {
+                Picker("Spending by", selection: $byCategory) {
+                    Text("Group").tag(false)
+                    Text("Category").tag(true)
+                }
+                .pickerStyle(.segmented)
+                // The switch sits over the ring as part of it, with no line between them.
+                .listRowSeparator(.hidden)
+            }
             if model.rows.isEmpty {
                 ContentUnavailableView("No spending", systemImage: "chart.pie", description: Text("No spending in these months."))
             } else {
@@ -161,7 +174,7 @@ private struct ReportCategoryBody: View {
                                 picked = nil
                                 if let value = link(key) { actions.navigate(value) }
                             },
-                            openLabel: model.group != nil ? String(localized: "See transactions") : String(localized: "See categories"))
+                            openLabel: model.group != nil || model.flat ? String(localized: "See transactions") : String(localized: "See categories"))
                 .padding(.vertical, 8)
                 ReportFold(rows: model.rows) { row in
                     ReportLinkRow(value: link(row.key)) {
@@ -170,7 +183,7 @@ private struct ReportCategoryBody: View {
                 }
             }
         } header: {
-            ReportSectionHeader(title: model.group ?? String(localized: "Spending by group"))
+            ReportSectionHeader(title: model.group ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group")))
         } footer: {
             Text(model.help)
         }
@@ -194,7 +207,7 @@ private struct ReportCategoryBody: View {
     /// A group opens its categories; a category opens its transactions.
     private func link(_ key: String) -> ReportNav? {
         guard key != "__other" else { return nil }
-        guard model.group != nil else { return .report("categories", group: key) }
+        guard model.group != nil || model.flat else { return .report("categories", group: key) }
         let label = model.rows.first { $0.key == key }?.label ?? key
         return actions.drill(ReportDrillTarget(title: label, dimension: "category", key: key))
     }

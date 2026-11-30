@@ -131,6 +131,7 @@ Use these everywhere. If a term you need isn't here, choose one, use it consiste
 | credit left | الحد المتبقي | what a card's texts call available credit or available limit |
 | tracking account | حساب تتبُّع | |
 | loan; debts | قرض؛ الديون | |
+| margin loan | قرض بالهامش | money borrowed from a broker against the holdings |
 | paid off | مُسدَّد | |
 | net worth | صافي الثروة | |
 | assets; liabilities | الأصول؛ الالتزامات | |
