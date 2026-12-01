@@ -606,10 +606,10 @@ internal fun smsRequestSize(lanes: List<String>?, most: Int = SmsBatchSize, fres
 internal object SmsReadings {
     /**
      * A reading under way: [read] of [total] texts done, [part] being sent now (0 while it's planned),
-     * what the assistant is doing with them, and when the reading began.
+     * what the assistant is doing with them, when the reading began, and the texts it reads ([ids]).
      */
     data class Reading(val budget: String, val read: Int, val total: Int, val part: Int = 0, val live: SmsLive? = null,
-                       val since: Long = System.currentTimeMillis())
+                       val since: Long = System.currentTimeMillis(), val ids: Set<String> = emptySet())
     private val current = kotlinx.coroutines.flow.MutableStateFlow<Reading?>(null)
     val state: kotlinx.coroutines.flow.StateFlow<Reading?> = current
     private val lock = kotlinx.coroutines.sync.Mutex()
@@ -647,7 +647,7 @@ internal object SmsReadings {
         val inbox = SmsInbox.get(context)
         job = currentCoroutineContext()[Job]
         try {
-            current.value = Reading(identity, 0, messages.size)
+            current.value = Reading(identity, 0, messages.size, ids = messages.mapTo(HashSet()) { it.id })
             var read = base
             var remaining = messages
             // The most texts a request reads in full: halved when one fails after running a while.
@@ -698,7 +698,10 @@ internal object SmsReadings {
                 current.value = current.value?.let { it.copy(read = it.read + part.size, part = 0, live = null) }
             }
             return read
-        } finally { job = null; current.value = null; lock.unlock(); ended.value++ }
+        } finally {
+            // Counted as ended before it's gone, so whoever sees no reading also sees that one ended.
+            job = null; ended.value++; current.value = null; lock.unlock()
+        }
     }
 }
 
