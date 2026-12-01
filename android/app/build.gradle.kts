@@ -30,8 +30,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // Preserve Tauri Android's million-based version scheme for in-place upgrades.
-        versionCode = providers.gradleProperty("versionCode").orElse("1000007").get().toInt()
-        versionName = "1.0.7"
+        versionCode = providers.gradleProperty("versionCode").orElse("1000008").get().toInt()
+        versionName = "1.0.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += requestedAbis }
         // Whether the engine is a debug build, which talks to URBUDGET_API's local server instead of

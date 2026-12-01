@@ -4,6 +4,10 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [1.0.18] - 2026-12-01
+
+This update makes every page steadier: pages open on what they last showed and update in place, stepping through months on Budget and periods on Reports is smooth, and fewer things pop in and out.
+
 ### Changed
 
 - Reports: going back to Reports from another page opens on the figures it had, and the overview's cards keep their size while their figures arrive, with a spinner only if they're slow to.
@@ -412,7 +416,8 @@ Also
 - Quick Assign's Underfunded now funds "maintain a balance" targets.
 - Notifications are easier to read in dark mode.
 
-[Unreleased]: https://github.com/urbudget/urbudget/compare/desktop-v1.0.17...HEAD
+[Unreleased]: https://github.com/urbudget/urbudget/compare/desktop-v1.0.18...HEAD
+[1.0.18]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.18
 [1.0.17]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.17
 [1.0.16]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.16
 [1.0.15]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.15
