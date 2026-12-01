@@ -107,7 +107,9 @@ pub fn tasks(budget: &Budget, month: &str) -> Result<Vec<TaskState>, String> {
         c.extra.get("goal").is_some_and(|g| {
             let cadence = g["goal_cadence"].as_i64().unwrap_or(1);
             let every = g["goal_cadence_frequency"].as_i64().unwrap_or(1);
-            g["goal_type"] == "TBD" || cadence >= 3 || (cadence == 1 && every > 1)
+            // By a date (a balance by then, or once by its date), every year or two, or every few months.
+            let dated = cadence == 0 && g["goal_target_date"].as_str().is_some_and(|d| !d.is_empty());
+            g["goal_type"] == "TBD" || dated || cadence >= 3 || (cadence == 1 && every > 1)
         })
     });
     let done = |id: &str| match id {
@@ -186,6 +188,16 @@ mod tests {
         assert!(done(&b).contains(&"ahead"));
         let insurance = b.categories.iter_mut().find(|c| c.id == "sample-travel").unwrap();
         insurance.extra.insert("goal".into(), json!({"goal_type": "NEED", "goal_cadence": 13, "goal_cadence_frequency": 1}));
+        assert!(done(&b).contains(&"target"));
+    }
+
+    #[test]
+    fn a_target_once_by_a_date_is_planning_ahead_but_a_plain_monthly_one_isnt() {
+        let mut b = practice();
+        let set = |b: &mut Budget, goal: serde_json::Value| b.categories.iter_mut().find(|c| c.id == "sample-gifts").unwrap().extra.insert("goal".into(), goal);
+        set(&mut b, json!({"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1}));
+        assert!(!done(&b).contains(&"target"));
+        set(&mut b, json!({"goal_type": "NEED", "goal_cadence": 0, "goal_target_date": "2027-03-01"}));
         assert!(done(&b).contains(&"target"));
     }
 

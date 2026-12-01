@@ -73,7 +73,7 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
         milestone(
             "spending",
             tr("Spending gets in"),
-            tr("Add what you spend as you go, or bring in your bank's file each week."),
+            tr("Add what you spend as you go, or bring in your bank's file."),
             spending_gets_in(budget),
             action("add", tr("Add a transaction")),
             None,
@@ -91,7 +91,7 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
         milestone(
             "second",
             tr("A second month"),
-            tr("When next month comes, or new money does, give it its jobs."),
+            tr("When next month starts, give its money jobs, or get ahead by assigning some to next month now."),
             months.len() >= 2,
             action("learn", tr("Getting a month ahead")),
             None,
@@ -102,22 +102,16 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
     Ok(Some(Journey { summary: if all { first_month(budget, &months)? } else { None }, milestones }))
 }
 
-/// Spending arrives by a route that lasts: a bank file was imported, or something was entered
-/// on three days within a week.
+/// Spending is in the budget: something spent was added to a budget account, or a bank file was
+/// imported. Its button is Add a transaction, so adding one is what ticks it; keeping it up is
+/// the weekly check-in's to ask.
 fn spending_gets_in(budget: &Budget) -> bool {
     let budgeted = |id: &str| budget.accounts.iter().any(|a| a.id == id && a.on_budget());
-    if budget.transactions.iter().any(|t| t.extra.contains_key("bankImportIds") || t.extra.contains_key("source")) {
-        return true;
-    }
-    let days: Vec<NaiveDate> = budget
-        .transactions
-        .iter()
-        .filter(|t| t.transfer_account_id.is_none() && t.amount < 0 && budgeted(&t.account_id))
-        .filter_map(|t| NaiveDate::parse_from_str(&t.date, "%Y-%m-%d").ok())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    days.windows(3).any(|w| (w[2] - w[0]).num_days() < 7)
+    budget.transactions.iter().any(|t| {
+        t.extra.contains_key("bankImportIds")
+            || t.extra.contains_key("source")
+            || (t.transfer_account_id.is_none() && t.amount < 0 && budgeted(&t.account_id) && !t.id.starts_with("scheduled:"))
+    })
 }
 
 /// "In October you planned 2,400.00, spent 1,870.40 and carried 529.60 into November."
@@ -154,8 +148,8 @@ pub struct Step {
     pub id: &'static str,
     pub title: &'static str,
     pub detail: Phrase,
-    /// Nothing to do in this step this week. Bringing in spending is never done: only the
-    /// person knows what they spent.
+    /// Nothing to do in this step this week. Bringing in spending is done for a day after
+    /// something was entered or imported: only the person knows what they spent.
     pub done: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<TipAction>,
@@ -204,18 +198,33 @@ pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
     let budgeted = |id: &str| budget.accounts.iter().any(|a| a.id == id && a.on_budget());
     let step = |id, title, detail, done, action| Step { id, title, detail, done, action, other: None, account_id: None, category_id: None };
 
-    let last = budget.transactions.iter().filter(|t| budgeted(&t.account_id) && t.date.as_str() <= today).map(|t| t.date.as_str()).max();
+    // When something was last entered or imported: the day it was added (UTC, so up to a day off
+    // the person's), or its date where it has no record of that. Scheduled entries post
+    // themselves, so they don't count as bringing anything in.
+    let last = budget
+        .transactions
+        .iter()
+        .filter(|t| budgeted(&t.account_id) && !t.id.starts_with("scheduled:"))
+        .filter_map(|t| match t.created_at() {
+            Some(at) => at.get(..10),
+            None => Some(t.date.as_str()),
+        })
+        .filter(|day| *day <= today)
+        .max();
+    let since = last.and_then(|d| days_between(d, today));
     let spending = Step {
         other: Some(action("import", tr("Import a file"))),
         ..step(
             "spending",
             tr("Bring in what you spent"),
-            Phrase::new(match last.and_then(|d| days_between(d, today)) {
+            Phrase::new(match since {
                 None => t!("Nothing entered yet."),
                 Some(0) => t!("Last entry today."),
                 Some(days) => t!("Last entry {days|# day ago|# days ago}.", days),
             }),
-            false,
+            // Done once something has just been brought in: only the person knows what they spent,
+            // so it asks again after a day.
+            since.is_some_and(|days| days <= 1),
             Some(action("add", tr("Add a transaction"))),
         )
     };
@@ -366,12 +375,17 @@ mod tests {
     }
 
     #[test]
-    fn three_days_spread_over_more_than_a_week_isnt_a_habit_yet() {
+    fn one_purchase_added_gets_spending_in() {
         let mut b = sample();
-        for day in ["2026-10-01", "2026-10-06", "2026-10-12"] {
-            spend_on(&mut b, day);
-        }
         assert!(!done(&b, &[]).contains(&"spending"));
+        // What posts itself from a schedule isn't the person bringing anything in.
+        let mut scheduled = purchase();
+        scheduled.id = "scheduled:rent:2026-10-01".into();
+        scheduled.account_id = "cash".into();
+        b.transactions.push(scheduled);
+        assert!(!done(&b, &[]).contains(&"spending"));
+        spend_on(&mut b, "2026-10-19");
+        assert!(done(&b, &[]).contains(&"spending"), "Add a transaction is the milestone's button: one purchase ticks it");
         let mut imported = sample();
         let mut p = purchase();
         p.extra.insert("bankImportIds".into(), serde_json::json!(["x"]));
@@ -417,6 +431,35 @@ mod tests {
         let food_left = engine::calculate(&gone, "2026-10").unwrap().categories.into_iter().find(|c| c.id == "food").unwrap().available;
         assert_eq!(food_left, 0, "Food is spent to nothing");
         assert_eq!(checkin(&gone, TODAY).unwrap().closing.text, "That's it for this week.");
+    }
+
+    #[test]
+    fn bringing_in_spending_is_done_for_a_day_after_something_is_added() {
+        let mut b = sample();
+        spend_on(&mut b, "2026-10-17");
+        let step = |b: &Budget| checkin(b, TODAY).unwrap().steps.into_iter().find(|s| s.id == "spending").unwrap();
+        assert!(!step(&b).done, "last entered three days ago");
+        // A receipt from Saturday, added today: brought in now.
+        let mut late = purchase();
+        late.id = "late".into();
+        late.account_id = "cash".into();
+        late.date = "2026-10-17".into();
+        late.set_created_at("2026-10-20T08:30:00.000Z");
+        b.transactions.push(late);
+        assert!(step(&b).done);
+        assert_eq!(step(&b).detail.text, "Last entry today.");
+        // Added yesterday (UTC can be a day behind the person's evening) still counts; two days doesn't.
+        b.transactions.last_mut().unwrap().set_created_at("2026-10-19T21:00:00.000Z");
+        assert!(step(&b).done);
+        b.transactions.last_mut().unwrap().set_created_at("2026-10-18T09:00:00.000Z");
+        assert!(!step(&b).done);
+        // A schedule posting itself today isn't spending brought in.
+        let mut posted = purchase();
+        posted.id = "scheduled:rent:2026-10-20".into();
+        posted.account_id = "cash".into();
+        posted.set_created_at("2026-10-20T00:00:01.000Z");
+        b.transactions.push(posted);
+        assert!(!step(&b).done);
     }
 
     #[test]
