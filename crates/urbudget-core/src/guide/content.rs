@@ -13,6 +13,8 @@ pub struct Learn {
     pub tracks: Vec<Track>,
     pub glossary: Vec<Term>,
     pub tours: Vec<Tour>,
+    /// The tours of the transaction, account and target forms (`forms`).
+    pub forms: Vec<Tour>,
     pub tasks: Vec<TaskWords>,
 }
 
@@ -66,8 +68,9 @@ pub struct Term {
     pub lesson: Option<&'static str>,
 }
 
-/// A page's tour: what each stop says. Each app marks its own controls with the stop ids and
-/// leaves out a stop it has no control for.
+/// A page's or a form's tour: what each stop says. Each app marks its own controls with the stop
+/// ids and leaves out a stop it has no control for. A form's `page` is the form's id
+/// ("transaction", "account", "target"); its app shows the stops in the order its fields are in.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tour {
@@ -117,7 +120,7 @@ impl Platform {
 }
 
 pub fn learn(platform: Platform) -> Learn {
-    Learn { tracks: tracks(platform), glossary: glossary(), tours: tours(platform), tasks: task_words() }
+    Learn { tracks: tracks(platform), glossary: glossary(), tours: tours(platform), forms: forms(), tasks: task_words() }
 }
 
 fn card(id: &'static str, title: &'static str, text: &'static str, rows: Vec<ExampleRow>, total: Option<ExampleRow>) -> LessonCard {
@@ -889,6 +892,8 @@ fn glossary() -> Vec<Term> {
         term("transfer", tr("Transfer"), tr("Money moving between your own accounts. Between two budget accounts it needs no category."), Some("tracking")),
         term("income", tr("Income"), tr("Money coming in without a category. It lands in Unassigned."), Some("income")),
         term("refund", tr("Refund"), tr("Money coming back with a category. It goes back into that category, not to Unassigned."), Some("income")),
+        term("payee", tr("Payee"), tr("Who you paid, or who paid you. Each payee remembers its usual category."), Some("adding")),
+        term("memo", tr("Memo"), tr("A note on a transaction, for yourself. Search finds it."), Some("adding")),
         term("split", tr("Split transaction"), tr("One transaction divided between several categories."), Some("adding")),
         term("cleared", tr("Cleared"), tr("A transaction your bank has. Uncleared ones haven't reached your bank yet."), Some("reconcile")),
         term("reconciled", tr("Reconciled"), tr("Checked against your bank's balance, and locked."), Some("reconcile")),
@@ -933,6 +938,51 @@ fn tours(platform: Platform) -> Vec<Tour> {
             stops: vec![
                 TourStop { id: "pick", text: tr("Choose what to look at: spending, income, net worth and more.") },
                 TourStop { id: "range", text: tr("Change the months it covers.") },
+            ],
+        },
+    ]
+}
+
+/// What each field of the three forms is for, from a form's ? or the first time it opens from the
+/// guide or in practice. Six stops at most: the form is the person's, and they came to fill it in.
+fn forms() -> Vec<Tour> {
+    let stop = |id, text| TourStop { id, text };
+    vec![
+        Tour {
+            page: "transaction",
+            title: tr("Filling in a transaction"),
+            stops: vec![
+                stop("amount", tr("How much, and which way: money out for spending, money in for pay or a refund.")),
+                stop("payee", tr("Who you paid, or who paid you. Pick one you've used before and its usual category fills in.")),
+                stop("category", tr("The category it comes out of: its Available goes down by the amount. Pay and other income go to Unassigned instead.")),
+                stop("transfer", tr("Paying a card or moving money to savings? That's a transfer between your own accounts, not spending.")),
+                stop("split", tr("One payment for several things, like groceries and a gift? Split it, and each part comes out of its own category.")),
+                stop("cleared", tr("Mark it cleared once your bank shows it. Reconcile checks the cleared ones against your bank's balance.")),
+            ],
+        },
+        Tour {
+            page: "account",
+            title: tr("Adding an account"),
+            stops: vec![
+                stop(
+                    "type",
+                    tr("Budget accounts, like checking, savings, cash and credit cards, hold the money you plan with. Tracking accounts, like investments or a mortgage, only count in your net worth. Changing this later means making a new account."),
+                ),
+                stop("balance", tr("What's in it today, as your bank shows it. For a card or loan, enter what you owe as a negative amount.")),
+                stop("netWorth", tr("Leave it on to count this account in your net worth. Turn it off for money you aren't counting on yet, like a loan to a friend.")),
+            ],
+        },
+        Tour {
+            page: "target",
+            title: tr("Setting a target"),
+            stops: vec![
+                stop(
+                    "behavior",
+                    tr("Set aside puts the whole amount in every period. Refill up to tops it up, counting what's left. Maintain keeps at least that much. Reach by a date saves up to it by then."),
+                ),
+                stop("amount", tr("How much each period, or the total to reach.")),
+                stop("repeat", tr("How often it comes round. For a yearly bill, each month asks for its share, so it's all there when the bill comes.")),
+                stop("due", tr("When it's due. What it still needs this month shows on the category, and Quick assign can fill it.")),
             ],
         },
     ]
@@ -989,6 +1039,20 @@ mod tests {
                 assert!(q.right < 3);
             }
         }
+    }
+
+    #[test]
+    fn form_tours_are_the_three_forms_with_few_stops_each() {
+        let forms = forms();
+        assert_eq!(forms.iter().map(|f| f.page).collect::<Vec<_>>(), ["transaction", "account", "target"]);
+        for form in &forms {
+            let ids: HashSet<_> = form.stops.iter().map(|s| s.id).collect();
+            assert_eq!(ids.len(), form.stops.len(), "{} repeats a stop", form.page);
+            assert!(!form.stops.is_empty() && form.stops.len() <= 6, "{} has {} stops", form.page, form.stops.len());
+        }
+        let learn = learn(Platform::Iphone);
+        assert_eq!(learn.forms, forms);
+        assert!(learn.glossary.iter().any(|t| t.id == "payee") && learn.glossary.iter().any(|t| t.id == "memo"));
     }
 
     #[test]
