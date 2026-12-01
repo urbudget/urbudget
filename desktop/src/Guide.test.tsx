@@ -28,8 +28,12 @@ const learnContent: Learn = {
   glossary: [
     { id: "available", term: "Available", text: "What a category has left.", lesson: "numbers" },
     { id: "cashAge", term: "Cash age", text: "How long money waits.", lesson: "ahead" },
+    { id: "payee", term: "Payee", text: "Who you paid, or who paid you.", lesson: "adding" },
+    { id: "memo", term: "Memo", text: "A note on a transaction, for yourself.", lesson: "adding" },
+    { id: "split", term: "Split", text: "One payment, several categories.", lesson: "adding" },
   ],
   tours: [{ page: "transactions", title: "Tour of Transactions", stops: [{ id: "add", text: "Add what you spend here." }] }],
+  forms: [],
   tasks: [
     { id: "cardBuy", title: "Buy dinner by card", hint: "Add a purchase on the card.", done: "Dining out went down." },
     { id: "cardPay", title: "Pay the card", hint: "Add a transfer.", done: "The payment category went down." },
@@ -61,7 +65,7 @@ vi.mock("./cloud", async (original) => {
 import { api } from "./bridge";
 import { cloud } from "./cloud";
 import { GuideHost, GuideRows, GuideTipCard } from "./Guide";
-import { addToList, fillPhrase, fillTip, GuideActionsContext, guideList, markSeen, openCheckin, openExplain, openLearn, practice, seenTips, startTour, TOUR_STOPS, type GuideActions, type Learn, type Tip } from "./guideState";
+import { addToList, fillPhrase, fillTip, GuideActionsContext, guideList, markSeen, openCheckin, openExplain, openLearn, openPageHelp, practice, seenTips, startTour, TOUR_STOPS, type GuideActions, type Learn, type Tip } from "./guideState";
 import { money } from "./format";
 import { getPref, setPref } from "./prefs";
 import { ToastProvider } from "./ui";
@@ -445,4 +449,12 @@ it("a list kept on the device holds each id once", () => {
   expect(guideList("ticks", "a")).toEqual(["moved", "accounts"]);
   // Each budget's first month is its own.
   expect(guideList("ticks", "b")).toEqual([]);
+});
+
+it("the Transactions page's help has its words, payee and memo first", async () => {
+  render(withActions(actions(), <GuideHost toPage={vi.fn()} budget={budget} month={month} />));
+  act(() => openPageHelp("transactions"));
+  const help = await screen.findByRole("dialog", { name: "Help with this page" });
+  await within(help).findByText("Words on this page");
+  expect([...help.querySelectorAll(".guide-terms dt")].map((dt) => dt.textContent)).toEqual(["Payee", "Memo", "Split"]);
 });

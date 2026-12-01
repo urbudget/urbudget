@@ -54,7 +54,7 @@ export function TargetFields({
       : type;
   return (
     <>
-      <label>
+      <label data-form-stop="behavior">
         {t("Target behavior")}
         <select
           aria-label={t("Target behavior")}
@@ -78,7 +78,7 @@ export function TargetFields({
       </label>
       {type === "NEED" && (
         <div className="form-grid">
-          <label>
+          <label data-form-stop="repeat">
             {t("Repeats")}
             <select
               aria-label={t("Target cadence")}
@@ -115,7 +115,7 @@ export function TargetFields({
         </div>
       )}
       {type === "NEED" && cadence === 2 ? (
-        <label>
+        <label data-form-stop="due">
           {t("Day of week")}
           <select
             aria-label={t("Target weekday")}
@@ -134,7 +134,7 @@ export function TargetFields({
           (type === "NEED" &&
             (cadence !== 1 ||
               Number(goal.goal_cadence_frequency ?? 1) > 1))) && (
-          <label>
+          <label data-form-stop="due">
             {t("First due date")}
             <DateInput
               label={t("Target due date")}

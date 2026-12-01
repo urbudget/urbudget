@@ -343,4 +343,135 @@ class GuideTest {
         assertFalse(leavesBudget("out", accountTracking = false, transferTracking = false))
         assertFalse(leavesBudget("out", accountTracking = true, transferTracking = true))
     }
+
+    // The forms' tours: the transaction, account and target forms, field by field.
+
+    private val formsJson = JSONObject("""{"tracks":[{"id":"basics","title":"Basics","lessons":[{"id":"adding","title":"Adding a purchase","summary":"…","cards":[]}]}],
+        "glossary":[{"id":"transfer","term":"Transfer","text":"Between your accounts."},{"id":"payee","term":"Payee","text":"Who you paid.","lesson":"adding"},
+          {"id":"memo","term":"Memo","text":"A note.","lesson":"adding"},{"id":"split","term":"Split","text":"Several categories."}],
+        "tours":[{"page":"transactions","title":"Tour of Transactions","stops":[{"id":"add","text":"Add here."}]}],
+        "forms":[{"page":"transaction","title":"Filling in a transaction","stops":[{"id":"amount","text":"How much."},{"id":"payee","text":"Who."},
+            {"id":"category","text":"Which category."},{"id":"transfer","text":"Between your accounts."},{"id":"split","text":"Several things."},{"id":"cleared","text":"Your bank has it."}]},
+          {"page":"account","title":"Adding an account","stops":[{"id":"type","text":"Budget or tracking."},{"id":"balance","text":"What's in it."},{"id":"netWorth","text":"Counted."}]},
+          {"page":"target","title":"Setting a target","stops":[{"id":"behavior","text":"Four kinds."},{"id":"amount","text":"How much."},{"id":"repeat","text":"How often."},{"id":"due","text":"When."}]}],
+        "tasks":[]}""")
+
+    @Test fun theFormsToursAreReadWithEachStopOnItsField() {
+        val learn = parseLearn(formsJson)!!
+        assertEquals(listOf("transaction", "account", "target"), learn.forms.map { it.page })
+        val transaction = learn.form(FormTours.TRANSACTION)!!
+        assertEquals("Filling in a transaction", transaction.title)
+        assertEquals(listOf("amount", "payee", "category", "transfer", "split", "cleared"), transaction.stops.map { it.name })
+        // Android makes a transfer in the payee's list, so that stop is the payee's row.
+        assertEquals(listOf("transaction:amount", "transaction:payee", "transaction:category", "transaction:payee", "transaction:split", "transaction:cleared"),
+            transaction.stops.map { it.target })
+        assertEquals("Between your accounts.", transaction.stops[3].text)
+        assertEquals(listOf("account:type", "account:balance", "account:netWorth"), learn.form(FormTours.ACCOUNT)!!.stops.map { it.target })
+        assertEquals(listOf("target:behavior", "target:amount", "target:repeat", "target:due"), learn.form(FormTours.TARGET)!!.stops.map { it.target })
+        // Only the transaction form's transfer moves; a page's tour keeps its own targets.
+        assertEquals("account:type", formTarget(FormTours.ACCOUNT, "type"))
+        assertEquals("target:amount", formTarget(FormTours.TARGET, "amount"))
+        assertEquals(listOf("add"), learn.tour("transactions")!!.stops.map { it.target })
+        assertNull(learn.form("schedule"))
+        // An engine from before the forms' tours has none, and the forms no ?.
+        assertTrue(parseLearn(learnJson)!!.forms.isEmpty())
+        assertNull(parseLearn(learnJson)!!.form(FormTours.TRANSACTION))
+    }
+
+    /** The transaction form as it opens: the amount, the first card's rows, then the second card's. */
+    private val transactionForm = mapOf(
+        "transaction:amount" to Area(40f, 200f, 1040f, 520f),
+        "transaction:payee" to Area(40f, 560f, 1040f, 700f),
+        "transaction:category" to Area(40f, 700f, 1040f, 840f),
+        "transaction:cleared" to Area(40f, 1300f, 1040f, 1420f),
+        // Splitting is the second card's last row, under Cleared and the flag.
+        "transaction:split" to Area(40f, 1560f, 1040f, 1700f),
+        FormTours.VIEW to Area(0f, 0f, 1080f, 1200f))
+
+    @Test fun aFormsStopsGoInTheOrderItsFieldsStand() {
+        val stops = parseLearn(formsJson)!!.form(FormTours.TRANSACTION)!!.stops
+        // The transfer shares the payee's row and comes right after it; the split row is below Cleared here.
+        assertEquals(listOf("amount", "payee", "transfer", "category", "cleared", "split"), formStops(stops, transactionForm).map { it.name })
+        // Scrolled: the same order, whatever is out of sight (the tour scrolls to it).
+        val scrolled = transactionForm.mapValues { (_, a) -> a.copy(top = a.top - 900f, bottom = a.bottom - 900f) }
+        assertEquals(listOf("amount", "payee", "transfer", "category", "cleared", "split"), formStops(stops, scrolled).map { it.name })
+        // The target form puts its amount over its kinds, unlike the engine's order.
+        val target = parseLearn(formsJson)!!.form(FormTours.TARGET)!!.stops
+        val targetForm = mapOf("target:amount" to Area(40f, 150f, 1040f, 300f), "target:behavior" to Area(40f, 320f, 1040f, 800f),
+            "target:repeat" to Area(40f, 820f, 1040f, 900f))
+        assertEquals(listOf("amount", "behavior", "repeat"), formStops(target, targetForm).map { it.name })
+    }
+
+    @Test fun aStopWhoseFieldIsntOnTheFormIsLeftOut() {
+        val stops = parseLearn(formsJson)!!.form(FormTours.TRANSACTION)!!.stops
+        // Split: the category's row folds away and the split's card takes its place, over Cleared.
+        val split = transactionForm - "transaction:category" + ("transaction:split" to Area(40f, 760f, 1040f, 1200f)) + ("transaction:cleared" to Area(40f, 1300f, 1040f, 1420f))
+        assertEquals(listOf("amount", "payee", "transfer", "split", "cleared"), formStops(stops, split).map { it.name })
+        // A transfer between two budget accounts has no category and can't be split.
+        assertEquals(listOf("amount", "payee", "transfer", "cleared"), formStops(stops, transactionForm - "transaction:category" - "transaction:split").map { it.name })
+        // A field laid out with no size (folded away mid-animation) isn't there either.
+        assertEquals(listOf("amount", "payee", "transfer", "category", "cleared"),
+            formStops(stops, transactionForm + ("transaction:split" to Area(40f, 1560f, 1040f, 1560f))).map { it.name })
+        // An account that counts in the budget has no net worth switch.
+        val account = parseLearn(formsJson)!!.form(FormTours.ACCOUNT)!!.stops
+        val budgetAccount = mapOf("account:type" to Area(40f, 300f, 1040f, 420f), "account:balance" to Area(40f, 600f, 1040f, 720f))
+        assertEquals(listOf("type", "balance"), formStops(account, budgetAccount).map { it.name })
+        assertEquals(listOf("type", "balance", "netWorth"), formStops(account, budgetAccount + ("account:netWorth" to Area(40f, 1100f, 1040f, 1240f))).map { it.name })
+        // Maintain a balance asks neither how often nor when; reach it by a date asks when.
+        val target = parseLearn(formsJson)!!.form(FormTours.TARGET)!!.stops
+        val maintain = mapOf("target:amount" to Area(40f, 150f, 1040f, 300f), "target:behavior" to Area(40f, 320f, 1040f, 800f))
+        assertEquals(listOf("amount", "behavior"), formStops(target, maintain).map { it.name })
+        assertEquals(listOf("amount", "behavior", "due"), formStops(target, maintain + ("target:due" to Area(40f, 820f, 1040f, 900f))).map { it.name })
+        // Nothing laid out, nothing to show.
+        assertTrue(formStops(target, emptyMap()).isEmpty())
+    }
+
+    @Test fun aFormsTourStartsByItselfOnlyFromTheGuideOrInPracticeOnceWithTipsOn() {
+        val none = emptySet<String>()
+        // Opened from the first month's or the check-in's Add a transaction, or on the practice budget.
+        assertTrue(formTourStarts(FormTours.TRANSACTION, fromGuide = true, practice = false, tipsOn = true, seen = none))
+        assertTrue(formTourStarts(FormTours.TARGET, fromGuide = false, practice = true, tipsOn = true, seen = none))
+        assertTrue(formTourStarts(FormTours.ACCOUNT, fromGuide = true, practice = true, tipsOn = true, seen = none))
+        // An ordinary open never starts it: someone updating sees nothing new unasked.
+        assertFalse(formTourStarts(FormTours.TRANSACTION, fromGuide = false, practice = false, tipsOn = true, seen = none))
+        // Tips off in Settings: never by itself, from the guide or in practice.
+        assertFalse(formTourStarts(FormTours.TRANSACTION, fromGuide = true, practice = false, tipsOn = false, seen = none))
+        assertFalse(formTourStarts(FormTours.TARGET, fromGuide = false, practice = true, tipsOn = false, seen = none))
+        // Once per form on this device: another form's having started doesn't count.
+        assertFalse(formTourStarts(FormTours.ACCOUNT, fromGuide = true, practice = false, tipsOn = true, seen = setOf(FormTours.ACCOUNT)))
+        assertFalse(formTourStarts(FormTours.TARGET, fromGuide = false, practice = true, tipsOn = true, seen = setOf(FormTours.TARGET, FormTours.ACCOUNT)))
+        assertTrue(formTourStarts(FormTours.TRANSACTION, fromGuide = true, practice = false, tipsOn = true, seen = setOf(FormTours.ACCOUNT, FormTours.TARGET)))
+        // What's kept: the forms whose tour has started, as the guide keeps its other lists.
+        assertEquals("guide.forms", GuideMemory.FORMS)
+        assertEquals(setOf(FormTours.TRANSACTION, FormTours.ACCOUNT), GuideMemory.parseIds(GuideMemory.formatIds(linkedSetOf(FormTours.TRANSACTION, FormTours.ACCOUNT))))
+    }
+
+    @Test fun eachStopIsScrolledIntoViewOnlyWhenItIsntShowingWhole() {
+        val view = Area(0f, 300f, 1080f, 1500f)
+        // Showing whole, clear of the edges: left where it is.
+        assertEquals(0f, revealBy(Area(40f, 600f, 1040f, 740f), view, margin = 40f))
+        // Below the view: brought up to a quarter of the way down the room around it, leaving the bubble room under it.
+        assertEquals(1800f - (300f + (1200f - 140f) / 4), revealBy(Area(40f, 1800f, 1040f, 1940f), view, margin = 40f))
+        // Partly under the bar (the view's top): scrolled back down to the same place.
+        assertEquals(260f - (300f + (1200f - 140f) / 4), revealBy(Area(40f, 260f, 1040f, 400f), view, margin = 40f))
+        // Touching the foot counts as not showing whole.
+        assertTrue(revealBy(Area(40f, 1400f, 1040f, 1490f), view, margin = 40f) > 0f)
+        // Taller than the view: its top just under the view's, a margin in.
+        assertEquals(100f - (300f + 40f), revealBy(Area(40f, 100f, 1040f, 1700f), view, margin = 40f))
+    }
+
+    @Test fun aFormsBubbleKeepsToTheFormsPartOfTheSafeScreen() {
+        // A sheet's overlay from 900px down, over a window whose navigation bar takes its last 120px.
+        val overlay = Area(0f, 0f, 1080f, 1500f)
+        val safe = Area(0f, 100f - 900f, 1080f, 2400f - 120f - 900f)
+        assertEquals(Area(0f, 0f, 1080f, 1380f), overlay.within(safe))
+        // A page's overlay over the whole window keeps the window's safe area, as before.
+        assertEquals(Area(0f, 100f, 1080f, 2280f), Area(0f, 0f, 1080f, 2400f).within(Area(0f, 100f, 1080f, 2280f)))
+        assertTrue(Area(0f, 0f, 100f, 100f).within(Area(200f, 200f, 300f, 300f)).isEmpty)
+    }
+
+    @Test fun theTransactionsPagesWordsIncludeThePayeeAndTheMemo() {
+        val learn = parseLearn(formsJson)!!
+        assertEquals(listOf("transfer", "payee", "memo", "split"), PageHelp.words(PageHelp.TRANSACTIONS, learn).map { it.id })
+    }
 }

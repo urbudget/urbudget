@@ -10,12 +10,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Close
@@ -52,7 +55,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -63,9 +68,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.Area
+import app.urbudget.nativeapp.FormTours
 import app.urbudget.nativeapp.GuideTip
 import app.urbudget.nativeapp.LearnLesson
 import app.urbudget.nativeapp.LessonCard
@@ -78,17 +85,21 @@ import app.urbudget.nativeapp.PageHelp
 import app.urbudget.nativeapp.TourStop
 import app.urbudget.nativeapp.TourStops
 import app.urbudget.nativeapp.Phrase
+import app.urbudget.nativeapp.formStops
+import app.urbudget.nativeapp.formTourStarts
 import app.urbudget.nativeapp.pageStops
 import app.urbudget.nativeapp.parseLesson
 import app.urbudget.nativeapp.placeBubble
+import app.urbudget.nativeapp.revealBy
 import app.urbudget.nativeapp.tourStops
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /*
  * Learning the method (docs/plans/learn-the-method.md), as Android draws it: How budgeting works as a
- * page of its own, the tour of Budget as an overlay on it, and the tip card at the top of its list.
- * Nothing here opens by itself, and each closes in one tap. Guide.kt has the logic.
+ * page of its own, the tour of Budget as an overlay on it, the tip card at the top of its list, and the
+ * forms' tours inside their own sheets. Nothing here opens by itself (but a form's tour, once, when the
+ * guide opened the form), and each closes in one tap. Guide.kt has the logic.
  */
 
 /** The method in five cards, as the engine writes them in the language in use (guide::lesson). Needs no budget. */
@@ -372,17 +383,38 @@ internal class Tour {
         step = 0
     }
 
+    /** A form's scroll, for its tour to bring each stop into view (FormTours.VIEW); none on a page's tour. */
+    var scroll: ScrollState? = null
+
+    /** Starts a form's tour on [wanted]'s stops the form shows now, in the order they stand on it (formStops). */
+    fun beginForm(wanted: List<TourStop>) {
+        stops = formStops(wanted, targets())
+        step = 0
+    }
+
+    /** Scrolls a form so [id] shows whole below any bar over it, [margin] pixels clear (revealBy). Nothing on a page's tour. */
+    suspend fun reveal(id: String, margin: Float) {
+        val scroll = scroll ?: return
+        val target = area(id) ?: return
+        val view = area(FormTours.VIEW) ?: return
+        val top = area(FormTours.BAR)?.bottom?.coerceIn(view.top, view.bottom) ?: view.top
+        val by = revealBy(target, view.copy(top = top), margin)
+        if (by != 0f) scroll.animateScrollBy(by, tween(320))
+    }
+
     /**
      * Waits for what the tour points at to stop moving (a card leaving the top of the list, the list
-     * coming to its top), a few frames still in a row, for a second at most.
+     * coming to its top), a few frames still in a row, for a second at most. A form waits for [frames]
+     * still ones, and only once it's laid out ([placed]): it may not have begun to rise yet, nor the
+     * keyboard to go.
      */
-    suspend fun settle() {
+    suspend fun settle(frames: Int = 4, placed: Boolean = false, most: Int = 60) {
         var last: Map<String, Area>? = null
         var still = 0
-        repeat(60) {
+        repeat(most) {
             withFrameNanos { }
             val now = targets()
-            if (now == last) { if (++still >= 4) return } else still = 0
+            if (now == last && (!placed || now.isNotEmpty())) { if (++still >= frames) return } else still = 0
             last = now
         }
     }
@@ -412,19 +444,25 @@ private fun stopText(name: String): Int = when (name) {
 }
 
 /**
- * The tour over the app: everything dimmed but the stop's target, ringed, with a bubble beside it
- * that says what it is, where the tour is, Next (Done on the last stop) and a close. It takes every
- * touch while it shows; Back closes it. A target that's gone is passed over.
+ * The tour over the app (all of what holds it: the whole window for a page's, the form's own sheet or
+ * panel for a form's): everything dimmed but the stop's target, ringed, with a bubble beside it that
+ * says what it is, where the tour is, Next (Done on the last stop) and a close. It takes every touch
+ * while it shows; Back closes it. A target that's gone is passed over. On a form's tour each stop is
+ * scrolled into view first, and the ring follows it there.
  */
 @Composable
-internal fun TourOverlay(tour: Tour) {
+internal fun TourOverlay(tour: Tour, modifier: Modifier = Modifier) {
     val stop = tour.stops.getOrNull(tour.step) ?: return
     BackHandler { tour.close() }
     val density = LocalDensity.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    // Where the overlay is in its window, once laid out: a form's starts partway down its sheet, and its
+    // spotlight is drawn only once that's known, so it never slides in from the window's top.
+    var origin by remember { mutableStateOf<Offset?>(null) }
+    var root by remember { mutableStateOf(IntSize.Zero) }
     // Read every frame while it shows, so a target still settling (a card leaving above it) is followed.
     var target by remember(stop) { mutableStateOf(tour.area(stop.target)) }
     LaunchedEffect(stop) {
+        launch { tour.reveal(stop.target, with(density) { 24.dp.toPx() }) }
         var missing = 0
         while (true) {
             val now = tour.area(stop.target)
@@ -434,18 +472,19 @@ internal fun TourOverlay(tour: Tour) {
     }
     val at = target ?: return
     val ring = with(density) { 6.dp.toPx() }
-    val hole = Rect(at.left - origin.x - ring, at.top - origin.y - ring, at.right - origin.x + ring, at.bottom - origin.y + ring)
-    val shown by animateRectAsState(hole, tween(280), label = "tour target")
     val dim = if (ur.dark) Color.Black.copy(alpha = .66f) else Color.Black.copy(alpha = .52f)
     val radius = with(density) { 16.dp.toPx() }
     val edge = with(density) { 2.dp.toPx() }
     val safe = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.testTag("guide-tour")) {
-        Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
-            // Nothing under the overlay takes a touch while it shows.
-            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-        }) {
+    Box(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot(); root = it.findRootCoordinates().size }.pointerInput(Unit) {
+        // Nothing under the overlay takes a touch while it shows.
+        awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+    }.testTag("guide-tour")) {
+        val offset = origin ?: return@Box
+        val hole = Rect(at.left - offset.x - ring, at.top - offset.y - ring, at.right - offset.x + ring, at.bottom - offset.y + ring)
+        val shown by animateRectAsState(hole, tween(280), label = "tour target")
+        Canvas(Modifier.fillMaxSize()) {
             val path = Path().apply { addRoundRect(RoundRect(shown, CornerRadius(radius))) }
             clipPath(path, ClipOp.Difference) { drawRect(dim) }
             drawRoundRect(Color.White.copy(alpha = .9f), shown.topLeft, shown.size, CornerRadius(radius), style = Stroke(edge))
@@ -460,8 +499,13 @@ internal fun TourOverlay(tour: Tour) {
             val bubble = measurables[0].measure(Constraints(minWidth = width, maxWidth = width, maxHeight = constraints.maxHeight))
             val caretSize = 14.dp.roundToPx()
             val caret = measurables[1].measure(Constraints.fixed(caretSize, caretSize))
-            val window = Area(safe.getLeft(this, layoutDirection).toFloat(), safe.getTop(this).toFloat(),
-                (constraints.maxWidth - safe.getRight(this, layoutDirection)).toFloat(), (constraints.maxHeight - safe.getBottom(this)).toFloat())
+            // The overlay's own room, less whatever of it the system's bars, a cutout or the keyboard cover
+            // (the window's safe area, put in the overlay's coordinates: a form's starts partway down).
+            val rootWidth = if (root.width > 0) root.width.toFloat() else constraints.maxWidth + offset.x
+            val rootHeight = if (root.height > 0) root.height.toFloat() else constraints.maxHeight + offset.y
+            val safeArea = Area(safe.getLeft(this, layoutDirection) - offset.x, safe.getTop(this) - offset.y,
+                rootWidth - safe.getRight(this, layoutDirection) - offset.x, rootHeight - safe.getBottom(this) - offset.y)
+            val window = Area(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()).within(safeArea)
             val area = Area(shown.left, shown.top, shown.right, shown.bottom)
             val place = placeBubble(area, bubble.width.toFloat(), bubble.height.toFloat(), window, margin, 14.dp.toPx())
             layout(constraints.maxWidth, constraints.maxHeight) {
@@ -494,5 +538,91 @@ private fun StopBubble(stop: TourStop, step: Int, count: Int, next: () -> Unit, 
             style = MaterialTheme.typography.bodyLarge, color = ur.text)
         PrimaryButton(stringResource(if (step == count - 1) R.string.common_done else R.string.common_next), next,
             Modifier.align(Alignment.End).padding(top = 12.dp, end = 10.dp).testTag("guide-tour-next"))
+    }
+}
+
+// ---------- A form's tour ----------
+
+/**
+ * A form's tour (the engine's `forms`: FormTours' names), kept with the form while it's open, wherever
+ * it moves as the phone folds: started from the form's ? ([start]), or by itself once as it opens when
+ * formTourStarts says so ([auto], decided as it opened).
+ */
+@Stable
+internal class FormTour(val form: String, auto: Boolean) {
+    val tour = Tour()
+    /** It's to start by itself once the form has settled; false once it has. */
+    var auto = auto
+        internal set
+    /** How many times its ? has been tapped; the form has taken [handled] of them. */
+    var asked by mutableIntStateOf(0)
+        private set
+    internal var handled = 0
+    /** Its stops as the engine words them, once Learn is read: none while it's read, or from an engine without them. */
+    var stops by mutableStateOf<List<TourStop>>(emptyList())
+        internal set
+    /** It's about to start: the form makes room for the bubble first (FormTourFrame). */
+    internal var starting by mutableStateOf(false)
+
+    fun start() { asked++ }
+}
+
+/** A form's tour, deciding as the form opens whether it starts by itself: opened [fromGuide], or on the [practice] budget. */
+@Composable
+internal fun rememberFormTour(form: String, fromGuide: Boolean = false, practice: Boolean = false): FormTour {
+    val prefs = LocalPreferences.current
+    return remember(form) { FormTour(form, formTourStarts(form, fromGuide, practice, prefs.guideTips, prefs.guideForms)) }
+}
+
+/**
+ * A form with its tour: [content] is the form, its fields marked with tourTarget (formTarget's ids, the
+ * part that scrolls as FormTours.VIEW, with [scroll] its scroll), and the tour is drawn over it here, in
+ * the form's own sheet or panel: a sheet is a window of its own, which the app's overlay would sit under.
+ * Before it starts the keyboard goes, so it covers neither the form nor the bubble, and a short sheet
+ * grows to most of the window, so the bubble has room beside every field rather than over it; then the
+ * form is left to finish opening (or growing). One that starts by itself is marked seen as it starts.
+ * Back, or closing the sheet, closes the tour first.
+ */
+@Composable
+internal fun FormTourFrame(formTour: FormTour, modifier: Modifier = Modifier, scroll: ScrollState? = null, content: @Composable () -> Unit) {
+    val tour = formTour.tour
+    val stops = rememberLearn()?.firstOrNull()?.form(formTour.form)?.stops.orEmpty()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val prefs = LocalPreferences.current
+    SideEffect { tour.scroll = scroll; formTour.stops = stops }
+    val sheetBack = LocalSheetBack.current
+    DisposableEffect(sheetBack, tour) {
+        sheetBack?.first = { tour.active.also { if (it) tour.close() } }
+        onDispose { sheetBack?.first = null }
+    }
+    LaunchedEffect(formTour, stops, formTour.asked) {
+        if (stops.isEmpty()) return@LaunchedEffect
+        val asked = formTour.asked > formTour.handled
+        if (!asked && !formTour.auto) return@LaunchedEffect
+        formTour.handled = formTour.asked
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        formTour.starting = true
+        try {
+            // The sheet rising (or the form sliding in) and growing, and whatever moves as the keyboard goes.
+            tour.settle(frames = 12, placed = true, most = 120)
+            if (formTour.auto) { formTour.auto = false; prefs.markFormToured(formTour.form) }
+            tour.beginForm(stops)
+        } finally { formTour.starting = false }
+    }
+    val room = if (formTour.starting || tour.active) windowHeight() * .75f else 0.dp
+    Box(modifier.heightIn(min = room)) {
+        CompositionLocalProvider(LocalTour provides tour) { content() }
+        if (tour.active) TourOverlay(tour, Modifier.matchParentSize())
+    }
+}
+
+/** The ? in a form's header (inside its FormTourFrame): its tour, from the start, whenever it's tapped. Not there while the engine has no tour for the form. */
+@Composable
+internal fun FormHelpButton(formTour: FormTour?, modifier: Modifier = Modifier) {
+    if (formTour == null || formTour.stops.isEmpty()) return
+    IconButton(formTour::start, modifier.size(40.dp).testTag("form-help:${formTour.form}")) {
+        Icon(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.guide_form_help), Modifier.size(20.dp), tint = ur.muted)
     }
 }

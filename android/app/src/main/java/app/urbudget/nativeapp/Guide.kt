@@ -10,15 +10,16 @@ import java.time.temporal.TemporalAdjusters
  * The guide for someone new to envelope budgeting (docs/plans/learn-the-method.md and
  * learn-the-method-2.md), all but the drawing: what's kept on the device, the engine's lessons, tips,
  * explanations, first month and check-in read from its JSON, its sentences with their amounts and
- * months filled in, which of a page's tour stops are on screen and where the bubble for one goes,
- * practice's tasks and the weekly reminder's time. The engine (guide*.rs) decides what's taught and when.
+ * months filled in, which of a page's tour stops are on screen and where the bubble for one goes, a
+ * form's tour (its stops, when it starts by itself, how far to scroll to each), practice's tasks and the
+ * weekly reminder's time. The engine (guide*.rs) decides what's taught and when.
  */
 
 /**
  * What the guide keeps on this device, never synced or sent (NativePreferences' keys): the tips
  * already seen and the switch, the lessons done, the practice budget and the one to go back to, the
- * practice tasks done, the first month's milestones, its ticks and whether it's hidden, and the
- * weekly reminder. Lists are comma-separated ids.
+ * practice tasks done, the first month's milestones, its ticks and whether it's hidden, the weekly
+ * reminder, and the forms whose tour has started by itself. Lists are comma-separated ids.
  */
 internal object GuideMemory {
     const val SEEN = "guide.seen"
@@ -32,6 +33,8 @@ internal object GuideMemory {
     const val TICKS = "guide.ticks"
     const val JOURNEY_HIDDEN = "guide.journeyHidden"
     const val REMINDER = "guide.reminder"
+    /** The forms (FormTours) whose tour has started by itself on this device: each does once. */
+    const val FORMS = "guide.forms"
 
     fun parseSeen(value: String?): Set<String> = parseIds(value)
     fun formatSeen(ids: Set<String>): String = formatIds(ids)
@@ -196,11 +199,16 @@ internal data class TaskWords(val id: String, val title: String, val hint: Strin
 /** A page's tour as the engine words it: its stops in order, each pointing at that page's own control. */
 internal data class PageTour(val page: String, val title: String, val stops: List<TourStop>)
 
-/** All of Learn (guide::content::learn): the four tracks, the glossary, the pages' tours and practice's tasks. */
-internal data class Learn(val tracks: List<LearnTrack>, val glossary: List<Term>, val tours: List<PageTour>, val tasks: List<TaskWords>) {
+/**
+ * All of Learn (guide::content::learn): the four tracks, the glossary, the pages' tours, practice's
+ * tasks and the forms' tours (a [PageTour] each, its page the form: FormTours' names).
+ */
+internal data class Learn(val tracks: List<LearnTrack>, val glossary: List<Term>, val tours: List<PageTour>, val tasks: List<TaskWords>,
+                          val forms: List<PageTour> = emptyList()) {
     val lessons: List<LearnLesson> get() = tracks.flatMap { it.lessons }
     fun lesson(id: String?): LearnLesson? = id?.let { wanted -> lessons.firstOrNull { it.id == wanted } }
     fun tour(page: String): PageTour? = tours.firstOrNull { it.page == page }
+    fun form(name: String): PageTour? = forms.firstOrNull { it.page == name }
 }
 
 /** Learn as the engine sends it, or none when it couldn't say. */
@@ -216,16 +224,18 @@ internal fun parseLearn(value: JSONObject?): Learn? {
         })
     }
     if (tracks.isEmpty()) return null
-    val glossary = value!!.optJSONArray("glossary").objects().map { Term(it.textOrNull("id") ?: "", it.textOrNull("term") ?: "", it.textOrNull("text") ?: "", it.textOrNull("lesson")) }
-    val tours = value.optJSONArray("tours").objects().map { tour ->
+    val json: JSONObject = value!!
+    val glossary = json.optJSONArray("glossary").objects().map { Term(it.textOrNull("id") ?: "", it.textOrNull("term") ?: "", it.textOrNull("text") ?: "", it.textOrNull("lesson")) }
+    fun tours(key: String, target: (String, String) -> String) = json.optJSONArray(key).objects().map { tour ->
         val page = tour.textOrNull("page") ?: ""
         PageTour(page, tour.textOrNull("title") ?: "", tour.optJSONArray("stops").objects().mapNotNull { stop ->
             val id = stop.textOrNull("id") ?: return@mapNotNull null
-            TourStop(id, pageTarget(page, id), stop.textOrNull("text"))
+            TourStop(id, target(page, id), stop.textOrNull("text"))
         })
     }
-    val tasks = value.optJSONArray("tasks").objects().map { TaskWords(it.textOrNull("id") ?: "", it.textOrNull("title") ?: "", it.textOrNull("hint") ?: "", it.textOrNull("done") ?: "") }
-    return Learn(tracks, glossary, tours, tasks)
+    val tasks = json.optJSONArray("tasks").objects().map { TaskWords(it.textOrNull("id") ?: "", it.textOrNull("title") ?: "", it.textOrNull("hint") ?: "", it.textOrNull("done") ?: "") }
+    // An engine from before the forms' tours has none: the forms then have no ? and no tour.
+    return Learn(tracks, glossary, tours("tours", ::pageTarget), tasks, tours("forms", ::formTarget))
 }
 
 /** A line of "How it adds up": its label and the amount, signed as it counts. */
@@ -338,7 +348,7 @@ internal object PageHelp {
     )
     private val words = mapOf(
         BUDGET to listOf("unassigned", "assigned", "activity", "available", "carried", "overspent", "overspentCard", "payment", "target", "needed", "underfunded", "quickAssign", "hidden"),
-        TRANSACTIONS to listOf("transfer", "income", "refund", "split", "cleared", "needsCategory", "scheduled"),
+        TRANSACTIONS to listOf("transfer", "income", "refund", "payee", "memo", "split", "cleared", "needsCategory", "scheduled"),
         ACCOUNTS to listOf("budgetAccount", "trackingAccount", "cleared", "reconciled", "adjustment", "transfer"),
         REPORTS to listOf("cashAge", "activity", "budgetAccount", "trackingAccount"),
     )
@@ -362,6 +372,9 @@ internal data class Area(val left: Float, val top: Float, val right: Float, val 
     /** Whether [other] is wholly inside this, give or take [slack] pixels of rounding. */
     fun holds(other: Area, slack: Float = 1f): Boolean =
         !other.isEmpty && other.left >= left - slack && other.top >= top - slack && other.right <= right + slack && other.bottom <= bottom + slack
+
+    /** The part of this that's inside [other] too (empty when they don't meet). */
+    fun within(other: Area): Area = Area(maxOf(left, other.left), maxOf(top, other.top), minOf(right, other.right), minOf(bottom, other.bottom))
 }
 
 /** A stop of a tour: which one, the target on the page it points at, and what it says when the engine words it (the other pages' tours). */
@@ -438,4 +451,56 @@ internal fun placeBubble(target: Area, width: Float, height: Float, window: Area
     val top = window.top + margin
     val bottom = window.bottom - margin - height
     return BubblePlace(x, if (bottom <= top) top else y.coerceIn(top, bottom), below)
+}
+
+/**
+ * The forms with a tour of their own (the engine's `forms`, Learn.form): adding or editing a
+ * transaction, an account, and a category's target. Each stop's target is `<form>:<stop>` (formTarget).
+ */
+internal object FormTours {
+    const val TRANSACTION = "transaction"
+    const val ACCOUNT = "account"
+    const val TARGET = "target"
+    /** A form's part that scrolls, as much of it as shows: what each stop is scrolled into. */
+    const val VIEW = "form:view"
+    /** A bar floating over the top of [VIEW] (the transaction form's glass): nothing under it counts as shown. */
+    const val BAR = "form:bar"
+}
+
+/**
+ * A form's tour target for one of the engine's stops. Android makes a transaction a transfer in the
+ * payee's list (its other accounts come first there), so the transfer stop is the payee's row.
+ */
+internal fun formTarget(form: String, stop: String): String =
+    if (form == FormTours.TRANSACTION && stop == "transfer") "$form:payee" else "$form:$stop"
+
+/**
+ * A form's stops it shows now, in the order their fields stand on it, top to bottom; two on the same
+ * field (the payee and the transfer) keep the engine's order. A stop whose field isn't on the form as
+ * it is (net worth on an account that counts in the budget, the category of a split, a date the target
+ * doesn't ask for) is left out. Laid out but scrolled out of sight is still on the form: the tour
+ * scrolls to it.
+ */
+internal fun formStops(stops: List<TourStop>, targets: Map<String, Area>): List<TourStop> =
+    stops.filter { targets[it.target]?.isEmpty == false }.sortedBy { targets.getValue(it.target).top }
+
+/**
+ * Whether a form's tour starts by itself as it opens: the first time on this device ([seen] has the
+ * forms it already has), with the tips switch on, and only when the form was opened from the guide
+ * (the first month's or the weekly check-in's Add a transaction or Add an account) or on the practice
+ * budget. An ordinary open never starts it, so someone who has used the app for years sees nothing new
+ * unasked; its ? starts it any time.
+ */
+internal fun formTourStarts(form: String, fromGuide: Boolean, practice: Boolean, tipsOn: Boolean, seen: Set<String>): Boolean =
+    tipsOn && form !in seen && (fromGuide || practice)
+
+/**
+ * How far to scroll a form (pixels, down when positive) to show [target] in [view]: nothing while it
+ * shows whole, [margin] clear of the view's edges; else its top a quarter of the way down the room the
+ * view has around it, leaving the bubble room under it. Past the form's ends the scroll stops short by itself.
+ */
+internal fun revealBy(target: Area, view: Area, margin: Float): Float {
+    if (target.top >= view.top + margin && target.bottom <= view.bottom - margin) return 0f
+    val room = view.height - target.height
+    return target.top - (view.top + maxOf(margin, room / 4))
 }

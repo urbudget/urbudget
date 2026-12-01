@@ -67,12 +67,14 @@ import "./shell.css";
 /** How long after the last change the window counts as quiet, for work done ahead. */
 const QUIET_AFTER = 3000;
 
+// `guided`: opened from the guide (its first month, the check-in, a tip), so the form's tour
+// starts by itself the first time (GuideTour.tsx).
 type Dialog =
-  | { type: "account"; account?: Account; focusLoan?: boolean }
+  | { type: "account"; account?: Account; focusLoan?: boolean; guided?: boolean }
   | { type: "loanPayment"; account: Account }
   | { type: "planner"; account: Account }
   | { type: "category"; category?: Category }
-  | { type: "transaction"; transaction?: Transaction; isNew?: boolean; repeat?: string }
+  | { type: "transaction"; transaction?: Transaction; isNew?: boolean; repeat?: string; guided?: boolean }
   | { type: "reconcile"; account: Account }
   | { type: "payment"; account: Account }
   | { type: "bankSync"; account?: Account }
@@ -535,7 +537,7 @@ export default function App() {
       const account = budget?.accounts.find((a) => a.id === id);
       if (account && currentSummary) setDialog({ type: "reconcile", account });
     },
-    add: () => setDialog({ type: "transaction", isNew: true }),
+    add: () => setDialog({ type: "transaction", isNew: true, guided: true }),
     import: () => {
       // A bank's file goes into an account the money is spent from: the first that isn't a card.
       const open = budget?.accounts.filter((a) => !a.archived && a.kind !== "tracking") ?? [];
@@ -543,7 +545,7 @@ export default function App() {
       if (account) openImport({ account: account.id });
       else openSettings("import");
     },
-    addAccount: () => setDialog({ type: "account" }),
+    addAccount: () => setDialog({ type: "account", guided: true }),
     openBudget: switchBudget,
     budgetId,
   };
@@ -1250,6 +1252,7 @@ export default function App() {
           balance={dialog.account && balances.get(dialog.account.id)?.balance}
           budget={budget}
           focusLoan={dialog.focusLoan}
+          guided={dialog.guided}
           close={close}
           save={(account, loan) => {
             edit((d) => {
@@ -1295,6 +1298,7 @@ export default function App() {
           isNew={dialog.isNew ?? !dialog.transaction}
           repeatable={dialog.isNew ?? !dialog.transaction}
           initialRepeat={dialog.repeat}
+          guided={dialog.guided}
           defaultAccount={currentAccount?.id}
           close={close}
           onCreateCategory={newCategory.create}

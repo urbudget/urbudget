@@ -311,4 +311,170 @@ final class GuideTests: XCTestCase {
         // Budget's stops aren't another page's.
         XCTAssertEqual(Guide.keptStops(frames, visible: screen), [])
     }
+
+    // MARK: The forms' tours
+
+    /// Each form's stops in the order its fields are laid out on the iPhone, leaving out the ones
+    /// the form doesn't show as it stands.
+    func testAFormsTourFollowsItsFieldsAndSkipsWhatIsntThere() {
+        // A new transaction: a transfer is an account picked in the payee list, so its stop is the
+        // payee's row; Split's button is under Cleared.
+        XCTAssertEqual(Guide.transactionStops(splitting: false, needsCategory: true, clearable: true),
+                       ["amount", "payee", "transfer", "category", "cleared", "split"])
+        // A transfer between two budget accounts has no category, and nothing to split.
+        XCTAssertEqual(Guide.transactionStops(splitting: false, needsCategory: false, clearable: true),
+                       ["amount", "payee", "transfer", "cleared"])
+        // A split's lines take the category's place, above Cleared.
+        XCTAssertEqual(Guide.transactionStops(splitting: true, needsCategory: true, clearable: true),
+                       ["amount", "payee", "transfer", "split", "cleared"])
+        // A reconciled transaction's Cleared is a lock, not a switch.
+        XCTAssertEqual(Guide.transactionStops(splitting: false, needsCategory: true, clearable: false),
+                       ["amount", "payee", "transfer", "category", "split"])
+        XCTAssertEqual(Guide.formField("transaction", "transfer"), "payee")
+        XCTAssertEqual(Guide.formField("transaction", "category"), "category")
+        XCTAssertEqual(Guide.formField("target", "amount"), "amount")
+
+        // Count in net worth is a tracking account's alone.
+        XCTAssertEqual(Guide.accountStops(tracking: false), ["type", "balance"])
+        XCTAssertEqual(Guide.accountStops(tracking: true), ["type", "balance", "netWorth"])
+
+        // A new target (set aside each month) has no due date; the amount is at the form's top.
+        XCTAssertEqual(Guide.targetStops(behaviour: "set", cadence: 1, interval: 1), ["amount", "behavior", "repeat"])
+        // Yearly, every few months, weekly (its day) and once by a date each ask when.
+        XCTAssertEqual(Guide.targetStops(behaviour: "refill", cadence: 13, interval: 1), ["amount", "behavior", "repeat", "due"])
+        XCTAssertEqual(Guide.targetStops(behaviour: "set", cadence: 1, interval: 3), ["amount", "behavior", "repeat", "due"])
+        XCTAssertEqual(Guide.targetStops(behaviour: "set", cadence: 2, interval: 1), ["amount", "behavior", "repeat", "due"])
+        XCTAssertEqual(Guide.targetStops(behaviour: "set", cadence: 0, interval: 1), ["amount", "behavior", "repeat", "due"])
+        // A balance to keep doesn't repeat or fall due; one to reach by a date has its date.
+        XCTAssertEqual(Guide.targetStops(behaviour: "TB", cadence: 1, interval: 1), ["amount", "behavior"])
+        XCTAssertEqual(Guide.targetStops(behaviour: "TBD", cadence: 1, interval: 1), ["amount", "behavior", "due"])
+        XCTAssertEqual(Guide.targetStops(behaviour: "MF", cadence: 1, interval: 1), ["amount", "behavior"])
+    }
+
+    /// A field of several rows (the direction and the amount, a picker's first and last choice) is
+    /// where its parts are together; one not laid out has no frame.
+    func testAFieldOfSeveralRowsIsItsPartsTogether() {
+        let frames: [String: CGRect] = [
+            "amount#0": CGRect(x: 16, y: 100, width: 370, height: 32),
+            "amount#1": CGRect(x: 16, y: 140, width: 370, height: 90),
+            "amountless": CGRect(x: 0, y: 0, width: 10, height: 10),
+            "payee": CGRect(x: 16, y: 260, width: 370, height: 44),
+            "cleared": .zero,
+        ]
+        XCTAssertEqual(Guide.fieldFrame(frames, "amount"), CGRect(x: 16, y: 100, width: 370, height: 130))
+        XCTAssertEqual(Guide.fieldFrame(frames, "payee"), frames["payee"])
+        XCTAssertNil(Guide.fieldFrame(frames, "cleared"))
+        XCTAssertNil(Guide.fieldFrame(frames, "split"))
+        // A choice's label, short of its tick, has the form's whole row; nothing laid out leaves it be.
+        let choice = CGRect(x: 36, y: 400, width: 280, height: 60)
+        XCTAssertEqual(Guide.acrossRows(choice, frames), CGRect(x: 0, y: 400, width: 386, height: 60))
+        XCTAssertEqual(Guide.acrossRows(choice, ["payee": frames["payee"]!]), CGRect(x: 16, y: 400, width: 370, height: 60))
+        XCTAssertEqual(Guide.acrossRows(choice, [:]), choice)
+    }
+
+    /// A form's tour starts by itself only when the guide opened the form or in practice, with
+    /// tips on, and only the once on this device.
+    func testAFormsTourStartsByItselfOnceFromTheGuideOrInPractice() throws {
+        XCTAssertTrue(Guide.formTourStartsItself("transaction", guided: true, practice: false, tipsOn: true, seen: []))
+        XCTAssertTrue(Guide.formTourStartsItself("target", guided: false, practice: true, tipsOn: true, seen: ["transaction"]))
+        // An ordinary open: someone who has used the app for years sees nothing new unasked.
+        XCTAssertFalse(Guide.formTourStartsItself("transaction", guided: false, practice: false, tipsOn: true, seen: []))
+        // Tips switched off in Settings.
+        XCTAssertFalse(Guide.formTourStartsItself("transaction", guided: true, practice: true, tipsOn: false, seen: []))
+        // Started once already on this device; another form's doesn't count.
+        XCTAssertFalse(Guide.formTourStartsItself("account", guided: true, practice: true, tipsOn: true, seen: ["transaction", "account"]))
+        XCTAssertTrue(Guide.formTourStartsItself("account", guided: true, practice: false, tipsOn: true, seen: ["transaction", "target"]))
+
+        // As the device keeps the switch and the tours started.
+        let suite = "GuideTests.forms"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertEqual(Guide.formsKey, "guide.forms")
+        XCTAssertTrue(Guide.formTourStartsItself("account", guided: true, practice: false, defaults: defaults))
+        XCTAssertFalse(Guide.formTourStartsItself("account", guided: false, practice: false, defaults: defaults))
+        defaults.set("off", forKey: Guide.tipsKey)
+        XCTAssertFalse(Guide.formTourStartsItself("account", guided: true, practice: true, defaults: defaults))
+        defaults.set("on", forKey: Guide.tipsKey)
+        Guide.mark("account", in: Guide.formsKey, defaults: defaults)
+        XCTAssertFalse(Guide.formTourStartsItself("account", guided: true, practice: true, defaults: defaults))
+        XCTAssertTrue(Guide.formTourStartsItself("transaction", guided: false, practice: true, defaults: defaults))
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    /// The tour runs the stops it's given, is marked seen as it starts, points the transfer at the
+    /// payee's row, and keeps the gap where it was while the next field comes into view.
+    @MainActor func testAFormsTourStepsThroughItsFields() throws {
+        let suite = "GuideTests.formTour"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let tour = GuideFormTour("transaction", defaults: defaults)
+        XCTAssertFalse(tour.active)
+        // Nothing to show is no tour, and nothing seen.
+        tour.begin([])
+        XCTAssertFalse(tour.running)
+        XCTAssertNil(defaults.string(forKey: Guide.formsKey))
+
+        let owner = UUID()
+        let payee = CGRect(x: 16, y: 260, width: 370, height: 44)
+        tour.place("amount#0", CGRect(x: 16, y: 100, width: 370, height: 32), owner: owner)
+        tour.place("amount#1", CGRect(x: 16, y: 140, width: 370, height: 90), owner: owner)
+        tour.place("payee", payee, owner: owner)
+        tour.begin([("amount", "How much"), ("payee", "Who"), ("transfer", "Between your accounts"), ("cleared", "Once your bank shows it")])
+        XCTAssertEqual(Guide.seen(defaults.string(forKey: Guide.formsKey)), ["transaction"])
+        XCTAssertTrue(tour.active)
+        XCTAssertEqual(tour.current, "amount")
+        XCTAssertEqual(tour.text, "How much")
+        XCTAssertEqual(tour.target, CGRect(x: 16, y: 100, width: 370, height: 130))
+        tour.next()
+        XCTAssertEqual(tour.field, "payee")
+        XCTAssertEqual(tour.target, payee)
+        tour.next()
+        XCTAssertEqual(tour.current, "transfer")
+        XCTAssertEqual(tour.field, "payee")
+        XCTAssertEqual(tour.text, "Between your accounts")
+        XCTAssertEqual(tour.target, payee)
+        // Cleared isn't laid out yet (below the fold): the gap stays put until it is.
+        tour.next()
+        XCTAssertEqual(tour.current, "cleared")
+        XCTAssertEqual(tour.target, payee)
+        let cleared = CGRect(x: 16, y: 700, width: 370, height: 44)
+        tour.place("cleared", cleared, owner: owner)
+        XCTAssertEqual(tour.target, cleared)
+        // Another view's leaving doesn't take this one's frame away.
+        tour.remove("cleared", owner: UUID())
+        XCTAssertEqual(tour.target, cleared)
+        tour.next()
+        XCTAssertFalse(tour.active)
+        XCTAssertNil(tour.current)
+        XCTAssertNil(tour.target)
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    /// The forms' tours are the engine's, in the iPhone form's order: every stop the engine has is
+    /// a field here, and a stop it has no words for is left out.
+    func testTheFormsToursAreTheEngines() throws {
+        let learn = try XCTUnwrap(Guide.learn())
+        XCTAssertEqual(Set(learn.forms.keys), ["transaction", "account", "target"])
+        let fullest = ["transaction": Guide.transactionStops(splitting: false, needsCategory: true, clearable: true),
+                       "account": Guide.accountStops(tracking: true),
+                       "target": Guide.targetStops(behaviour: "set", cadence: 13, interval: 1)]
+        for (form, order) in fullest {
+            let stops = learn.formStops(form, order: order)
+            XCTAssertEqual(stops.map(\.id), order, form)
+            XCTAssertTrue(stops.allSatisfy { !$0.text.isEmpty }, form)
+            XCTAssertEqual(Set(learn.forms[form]?.stops.map(\.id) ?? []), Set(order), form)
+            XCTAssertFalse(learn.forms[form]?.title.isEmpty ?? true, form)
+        }
+        // The form's order, not the engine's: the target's amount is at the top of its form.
+        XCTAssertEqual(learn.forms["target"]?.stops.first?.id, "behavior")
+        XCTAssertEqual(learn.formStops("target", order: Guide.targetStops(behaviour: "set", cadence: 1, interval: 1)).map(\.id),
+                       ["amount", "behavior", "repeat"])
+        XCTAssertEqual(learn.formStops("account", order: ["type", "colour", "balance"]).map(\.id), ["type", "balance"])
+        XCTAssertTrue(learn.formStops("loan", order: ["amount"]).isEmpty)
+        // The Transactions page's help has payee and memo among its words.
+        XCTAssertTrue(Guide.pageTerms("transactions").contains("payee"))
+        XCTAssertTrue(Guide.pageTerms("transactions").contains("memo"))
+        XCTAssertNotNil(learn.term("payee"))
+        XCTAssertNotNil(learn.term("memo"))
+    }
 }

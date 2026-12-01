@@ -528,6 +528,20 @@
 .page-help {
   color: var(--muted);
 }
+/* A form's ?, beside its title and before the dialog's close button (GuideTour.tsx). */
+.form-help {
+  color: var(--muted);
+}
+.modal-heading .form-help {
+  margin-inline-start: auto;
+}
+.target-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-block: -4px;
+}
 
 /* Practice's bar */
 .practice-bar {

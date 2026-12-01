@@ -87,6 +87,11 @@ class NativePreferences(context: Context) {
         get() = GuideMemory.chosen(preferences.getString(GuideMemory.REMINDER, null))
         set(value) { preferences.edit().putString(GuideMemory.REMINDER, GuideMemory.tipsValue(value)).apply() }
 
+    /** The forms whose tour has started by itself on this device (FormTours' names): each does once. */
+    var guideForms: Set<String>
+        get() = ids(GuideMemory.FORMS)
+        set(value) = setIds(GuideMemory.FORMS, value)
+
     private fun ids(key: String) = GuideMemory.parseIds(preferences.getString(key, null))
     private fun setIds(key: String, value: Set<String>) { preferences.edit().putString(key, GuideMemory.formatIds(value)).apply() }
 }

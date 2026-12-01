@@ -29,6 +29,7 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private var lessonsDone by mutableStateOf(store?.guideLessons ?: emptySet())
     private var tasksDone by mutableStateOf(store?.guideTasks ?: emptySet())
     private var reminder by mutableStateOf(store?.guideReminder ?: false)
+    private var formsToured by mutableStateOf(store?.guideForms ?: emptySet())
     private var practiceTaskPicked by mutableStateOf<String?>(null)
 
     val newCleared get() = cleared
@@ -110,6 +111,14 @@ internal class UiPreferences(private val store: NativePreferences?) {
     /** The weekly check-in's reminder (WeeklyReminder.kt): off unless turned on. */
     val guideReminder get() = reminder
     fun setGuideReminder(value: Boolean) { reminder = value; store?.guideReminder = value }
+
+    /** The forms whose tour has started by itself on this device (formTourStarts): it's marked as it starts, and never does again. */
+    val guideForms get() = formsToured
+    fun markFormToured(form: String) {
+        if (form.isBlank() || form in formsToured) return
+        formsToured = formsToured + form
+        store?.guideForms = formsToured
+    }
 }
 
 internal val LocalPreferences = staticCompositionLocalOf { UiPreferences(null) }

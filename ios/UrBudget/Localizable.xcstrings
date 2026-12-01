@@ -32944,6 +32944,16 @@
           }
         }
       }
+    },
+    "Help with this form" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مساعدة في هذا النموذج"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

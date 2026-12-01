@@ -17,6 +17,7 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 - Weekly check-in, from the first-month card and Settings › General: bring in spending, give everything a category, check an account against your bank, cover what's red and give new money its jobs, each with what's left to do.
 - A ? on Budget, Transactions and Reports opens that page's help: its tour, its lessons and its words. Transactions, Reports and the accounts in the sidebar have tours of their own.
 - The transaction form says that money in with a category is a refund to it, and that a transfer to an investment or loan account needs a category.
+- A ? on the transaction, account and target forms walks through their fields one at a time: what a payee is and why its category fills in, what money out and in mean, when it's a transfer, splitting, cleared; budget versus tracking accounts and the starting balance; the four kinds of target, how often and when it's due. It starts by itself once per form when the form is opened from Your first month or the weekly check-in, or in practice (not with tips turned off). Escape or Close ends it and leaves the form as it was. Payee and Memo join the glossary.
 
 ### Changed
 

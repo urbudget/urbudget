@@ -412,7 +412,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                     when (action.kind) {
                         "tick" -> firstMonth.tick(milestone.id)
                         "assign" -> if (summary != null) assigning = true
-                        "addAccount" -> addAccount()
+                        // Through the guide, as the check-in's are, so the account form knows the guide opened it.
                         else -> guideAct(GuideAct(action.kind, lesson = milestone.lesson))
                     }
                 }, checkin = { guide?.checkin = true }, hide = { firstMonth.hide() },

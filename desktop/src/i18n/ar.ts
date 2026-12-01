@@ -3448,6 +3448,7 @@ export const ar: Catalog = {
   "Tour of Accounts": "جولة في صفحة الحسابات",
   "Tour of Reports": "جولة في صفحة التقارير",
   "Help with this page": "مساعدة في هذه الصفحة",
+  "Help with this form": "مساعدة في هذا النموذج",
   "Tour of this page": "جولة في هذه الصفحة",
   "Lessons": "الدروس",
   "Words on this page": "كلمات في هذه الصفحة",

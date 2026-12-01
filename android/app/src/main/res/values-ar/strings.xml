@@ -247,6 +247,7 @@
     <string name="guide_reminder_blocked">الإشعارات متوقفة لتطبيق UrBudget، فلا يمكن أن يظهر التذكير. شغّلها من إعدادات أندرويد.</string>
     <string name="guide_page_help">مساعدة في هذه الصفحة</string>
     <string name="guide_page_tour">جولة في هذه الصفحة</string>
+    <string name="guide_form_help">مساعدة في هذا النموذج</string>
     <string name="guide_lessons">الدروس</string>
     <string name="guide_page_words">كلمات في هذه الصفحة</string>
     <string name="guide_refund_line">المال الوارد مع فئة يُعدّ استردادًا لها. أما الراتب وغيره من الدخل فيذهب إلى «غير المخصَّص».</string>

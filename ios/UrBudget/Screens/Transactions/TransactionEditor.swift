@@ -67,6 +67,10 @@ struct TransactionEditor: View {
     @State private var statusTouched = false
     /// The desktop's "New transactions start cleared" (Settings).
     @AppStorage("newCleared") private var newCleared = false
+    /// What each field is for, from the ? or by itself the first time the guide opens the form.
+    @State private var tour = GuideFormTour("transaction")
+    /// The keypad was up as the tour started: it comes back when the tour ends.
+    @State private var keypadAfterTour = false
 
     private var original: JSON? { request.transaction }
     private var budget: JSON { store.budget ?? [:] }
@@ -109,6 +113,29 @@ struct TransactionEditor: View {
         return date > today ? String(localized: "Once") : String(localized: "Never")
     }
 
+    /// The tour's stops as the form stands: a transfer's Cleared is either side's switch.
+    private var tourStops: [String] {
+        Guide.transactionStops(splitting: splitMode, needsCategory: needsCategory,
+                               clearable: status != "reconciled" || !transfer.isEmpty && peerStatus != "reconciled")
+    }
+
+    /// Starts the form's tour; by itself, once the cover is up and settled.
+    private func startTour(auto: Bool = false) {
+        tour.start(after: .milliseconds(auto ? 700 : 350)) { tourStops }
+    }
+
+    /// The keypad steps aside while the tour runs, as for the pickers, and comes back after it.
+    private func touring(_ active: Bool) {
+        if active {
+            if keypad { keypadAfterTour = true }
+            typing = false
+            keypad = false
+        } else {
+            if keypadAfterTour && route.isEmpty { keypad = true }
+            keypadAfterTour = false
+        }
+    }
+
     private var rawDraft: JSON {
         ["account": .string(account), "payee": .string(payee), "date": .string(date), "memo": .string(memo),
          "amountExpression": .string(pad.text), "direction": .string(direction), "status": .string(status),
@@ -139,6 +166,7 @@ struct TransactionEditor: View {
                         Text("Inflow").tag("in")
                     }
                     .pickerStyle(.segmented)
+                    .guideField("amount", part: 0)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
@@ -155,6 +183,7 @@ struct TransactionEditor: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                     }
+                    .guideField("amount", part: 1, scrollsHere: false)
                     .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
                     .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
                 }
@@ -169,11 +198,13 @@ struct TransactionEditor: View {
                     NavigationLink(value: EditorRoute.payee) {
                         formRow("storefront", String(localized: "Payee"), payeeValue, placeholder: String(localized: "Choose payee"))
                     }
+                    .guideField("payee")
                     if !splitMode && needsCategory {
                         NavigationLink(value: EditorRoute.category) {
                             formRow("tag", String(localized: "Category"), categoryName(category), placeholder: String(localized: "Choose category"),
                                     attention: category.isEmpty, note: categoryNote)
                         }
+                        .guideField("category")
                     }
                     NavigationLink(value: EditorRoute.account) {
                         formRow("building.columns", String(localized: "Account"), accountName(account), placeholder: String(localized: "Choose account"))
@@ -194,7 +225,11 @@ struct TransactionEditor: View {
                     TextField("Memo", text: $memo, axis: .vertical).lineLimit(1...4).focused($typing)
                     clearedRow(transfer.isEmpty ? nil : accountName(account) ?? String(localized: "this account"),
                                Binding(get: { status }, set: { status = $0; statusTouched = true }))
-                    if !transfer.isEmpty { clearedRow(accountName(transfer) ?? String(localized: "the other account"), $peerStatus) }
+                        .guideField(status != "reconciled" ? "cleared" : nil)
+                    if !transfer.isEmpty {
+                        clearedRow(accountName(transfer) ?? String(localized: "the other account"), $peerStatus)
+                            .guideField(status == "reconciled" && peerStatus != "reconciled" ? "cleared" : nil)
+                    }
                     Picker(selection: $flag) {
                         Text("No flag").tag("")
                         ForEach(flagChoices(budget), id: \.id) { choice in
@@ -212,6 +247,7 @@ struct TransactionEditor: View {
                     }
                     if !splitMode && needsCategory {
                         Button { startSplit() } label: { Label("Split between categories", systemImage: "arrow.triangle.branch") }
+                            .guideField("split")
                     }
                 }
                 if let error { FormErrorView(message: error) }
@@ -232,6 +268,7 @@ struct TransactionEditor: View {
             }
             // The next transaction after Save & add another starts back at the top, on its amount.
             .onChange(of: addedAnother) { _, _ in withAnimation { scroll.scrollTo("saved", anchor: .top) } }
+            .scrollsToGuideField(scroll)
             }
             .lockedWhileSaving(saving)
             .interactiveDismissDisabled(saving)
@@ -239,6 +276,7 @@ struct TransactionEditor: View {
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { checkpoint?.discard(); close() }.lockedWhileSaving(saving) }
+                ToolbarItem(placement: .trailingBar) { GuideFormHelpButton { startTour() }.lockedWhileSaving(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     SaveButton(title: scheduled || repeatable && repeatEvery != "never" && date > today ? String(localized: "Schedule") : String(localized: "Save"),
                                saving: saving) { save() }
@@ -268,6 +306,7 @@ struct TransactionEditor: View {
             .onChange(of: route) { _, route in if !route.isEmpty { keypad = false } }
             // A new transaction dated in the future starts uncleared (it's scheduled), as on the desktop.
             .onChange(of: date) { _, _ in if original == nil && !statusTouched { status = newStatus } }
+            .onChange(of: tour.active) { _, active in touring(active) }
             .confirmationDialog("Delete transaction?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     guard let id = original?.text("id") else { return }
@@ -282,11 +321,19 @@ struct TransactionEditor: View {
                 Text("Both sides of a transfer will be removed. You can undo the change.")
             }
         }
+        // The tour is the form's, drawn over it and its bar inside the cover.
+        .environment(tour)
+        .overlay { GuideFormTourLayer(tour: tour) }
+        .onDisappear { tour.end() }
         .onAppear {
+            let first = !loaded
             load()
             if checkpoint == nil { checkpoint = EditorDraftCheckpoint(store: store, target: "transaction", baseline: original ?? [:]) }
             checkpoint?.save(rawDraft)
             if opening == nil { opening = rawDraft }
+            if first && Guide.formTourStartsItself("transaction", guided: request.guided, practice: GuidePractice.isPractice(store.budget)) {
+                startTour(auto: true)
+            }
             // Debug builds can open the form on a picker (`-open payeePicker`), for screenshots.
             switch LaunchRoute.open {
             case "payeePicker": route = [.payee]
@@ -486,8 +533,11 @@ struct TransactionEditor: View {
                     }
                 }
                 .padding(.vertical, 4)
+                // The split's lines and Add line together are its stop on the form's tour.
+                .guideField(index == 0 ? "split" : nil, part: 0, scrollsHere: false)
             }
             Button { withAnimation(.snappy) { splits.append(SplitDraft(amount: Money.editable(0))) } } label: { Label("Add line", systemImage: "plus") }
+                .guideField("split", part: 1)
             if splits.count <= 1 {
                 Button("Undo split") {
                     withAnimation(.snappy) {

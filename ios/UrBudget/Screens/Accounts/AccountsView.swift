@@ -84,6 +84,9 @@ private enum AccountsPage: Hashable { case netWorth }
 struct AccountFormRequest: Identifiable {
     let id = UUID()
     var account: JSON?
+    /// Opened by the guide (the first month's Add an account): the form's tour starts by itself
+    /// the first time.
+    var guided = false
 }
 
 /// Folded sections, remembered while the app runs per budget, as Android and the desktop keep them.
@@ -336,6 +339,13 @@ struct AccountForm: View {
     @State private var archived = false
     @State private var netWorth = true
     @State private var loaded = false
+    /// What each field is for, from the ? or by itself the first time the guide opens the form.
+    @State private var tour = GuideFormTour("account")
+
+    /// Starts the form's tour; by itself, once the sheet is up and settled.
+    private func startTour(auto: Bool = false) {
+        tour.start(after: .milliseconds(auto ? 700 : 350)) { Guide.accountStops(tracking: AccountTypes.kind(for: type) == "tracking") }
+    }
 
     var body: some View {
         let original = request.account
@@ -374,11 +384,13 @@ struct AccountForm: View {
                 Picker("Account type", selection: $type) {
                     ForEach(choices, id: \.id) { Text($0.label).tag($0.id) }
                 }
+                .guideField("type")
             } footer: {
                 Text(kind == "cash" ? "Its money is in your budget, ready to assign." : kind == "credit" ? "A credit card payment category is created for it." : "Tracked outside the budget, in net worth.")
             }
             Section {
                 AmountField(title: balanceTitle(new: original == nil), text: $balance)
+                    .guideField("balance")
             } footer: {
                 Text(balanceFooter(new: original == nil))
             }
@@ -396,6 +408,7 @@ struct AccountForm: View {
                 Section {
                     if kind == "tracking" {
                         Toggle("Count in net worth", isOn: $netWorth)
+                            .guideField("netWorth")
                     }
                     if original != nil {
                         Toggle("Account closed", isOn: $archived)
@@ -404,12 +417,21 @@ struct AccountForm: View {
                     Text(original != nil ? "A closed account keeps its history and balance in the budget." : "")
                 }
             }
+        } help: {
+            startTour()
         }
+        // The tour is the form's, drawn over it and its bar inside the sheet.
+        .environment(tour)
+        .overlay { GuideFormTourLayer(tour: tour) }
+        .onDisappear { tour.end() }
         .retainingEditorDraft("account", values: ["name": .string(name), "type": .string(type), "balance": .string(balance), "creditLimit": .string(creditLimit),
                                                   "note": .string(note), "archived": .bool(archived), "netWorth": .bool(netWorth)])
         .onAppear {
             guard !loaded else { return }
             loaded = true
+            if Guide.formTourStartsItself("account", guided: request.guided, practice: GuidePractice.isPractice(store.budget)) {
+                startTour(auto: true)
+            }
             guard let original else { return }
             // An untyped account is read as the accounts list reads it: an imported debt stays a debt.
             let current = store.summary?.rows("accounts").first { $0.text("id") == original.text("id") }?.long("balance") ?? original.long("openingBalance")

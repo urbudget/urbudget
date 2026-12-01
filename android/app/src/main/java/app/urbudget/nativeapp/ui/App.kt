@@ -173,6 +173,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val imports = viewModel<BankImportHolder>().forBudget(state.budgetIdentity)
     var bankImport by imports::draft
     var editor by remember { mutableStateOf(if (imports.draft != null) "bankImport" else null) }
+    // The form open was asked for by the guide (the first month's or the check-in's Add a transaction or
+    // Add an account): its tour may start by itself (formTourStarts), where an ordinary open's never does.
+    var editorFromGuide by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<JSONObject?>(null) }
     var accountFilter by rememberSaveable { mutableStateOf("") }
     var categoryFilter by rememberSaveable { mutableStateOf("") }
@@ -277,11 +280,11 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         val notSaved = context.getString(R.string.backup_not_saved)
         if (uri != null) vm.exportBudget { json -> replacing { mode -> resolver.openOutputStream(uri, mode) }?.use { it.write(json.toByteArray(Charsets.UTF_8)) } ?: error(notSaved) }
     }
-    fun openEditor(kind: String, record: JSONObject? = null) {
+    fun openEditor(kind: String, record: JSONObject? = null, fromGuide: Boolean = false) {
         // The row already open beside the register stays as it is.
         if (formBeside && editor == "transaction" && kind == "transaction" && record != null && record.text("id") == selected?.text("id")) return
         leaveForm {
-            selected = record; editor = kind; formKey++
+            selected = record; editor = kind; editorFromGuide = fromGuide; formKey++
             if (kind == "bankImport" && bankImport == null) state.budget?.let { bankImport = newBankImport(it) }
         }
     }
@@ -425,9 +428,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             "cover", "assign", "fund", "target" -> leaveForm { guide.budgetAsk = act; if (tab != 0 || morePage.isNotEmpty() || accountFilter.isNotEmpty() || categoryFilter.isNotEmpty()) openTab(0) }
             "categorize" -> leaveForm { morePage = ""; parentPage = ""; openRegister(RegisterTarget(category = "__none"), 0) }
             "reconcile" -> act.accountId?.let { id -> state.budget?.row("accounts", id) }?.let { openEditor("reconcile", it) }
-            "add" -> openEditor("transaction")
+            "add" -> openEditor("transaction", fromGuide = true)
             "import" -> openEditor("bankImport")
-            "addAccount" -> openEditor("account")
+            "addAccount" -> openEditor("account", fromGuide = true)
             "guide" -> act.path?.let { vm.service("account_open", JSONObject().put("next", it)) }
         }
     }
@@ -537,7 +540,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     // moves between them as the phone folds and unfolds, and keeps what's been typed.
     val transactionForm = remember(formKey) {
         movableContentOf { budget: JSONObject, summary: JSONObject?, host: FormHost ->
-            TransactionDialog(selected, budget, accountFilter, vm, close = { editor = null }, summary = summary, host = host)
+            TransactionDialog(selected, budget, accountFilter, vm, close = { editor = null }, summary = summary, host = host, fromGuide = editorFromGuide)
         }
     }
     val besideList = remember(paneForm) { FormHost.Beside(paneForm) }
@@ -783,7 +786,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         // Over the screen, unless it opened beside the register (above).
         "transaction" -> if (!formBeside) transactionForm(budget, state.summary, if (formAtSide) FormHost.Side else FormHost.Screen)
         "cardPayment" -> selected?.let { CardPaymentSheet(it.text("id"), budget, state.summary, vm) { editor = null } }
-        "account" -> AccountDialog(selected, budget, vm) { editor = null }
+        "account" -> AccountDialog(selected, budget, vm, fromGuide = editorFromGuide) { editor = null }
         // A loan's details are in its account form; its payment and planner need them saved.
         "loanDetails" -> selected?.let { budget.row("accounts", it.text("id")) }?.let { AccountDialog(it, budget, vm, focusLoan = true) { editor = null } }
             ?: LaunchedEffect(Unit) { editor = null }

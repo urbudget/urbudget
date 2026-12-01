@@ -266,6 +266,8 @@
     <string name="guide_reminder_blocked">Notifications are off for UrBudget, so the reminder can\'t show. Turn them on in Android\'s settings.</string>
     <string name="guide_page_help">Help with this page</string>
     <string name="guide_page_tour">Tour of this page</string>
+    <!-- The ? in the transaction, account and target forms' headers: that form's tour, field by field. -->
+    <string name="guide_form_help">Help with this form</string>
     <string name="guide_lessons">Lessons</string>
     <string name="guide_page_words">Words on this page</string>
     <!-- Lines under the transaction form's fields: money in with a category, and a transfer out of the budget. -->

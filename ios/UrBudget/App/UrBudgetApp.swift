@@ -602,6 +602,9 @@ struct TransactionEditorRequest: Identifiable {
     let id = UUID()
     var transaction: JSON?
     var account = ""
+    /// Opened by the guide (the first month's or the check-in's Add a transaction): the form's
+    /// tour starts by itself the first time.
+    var guided = false
 }
 
 /// "+ Transaction" floats above the tab bar on Liquid Glass, as Android's floats on its frosted

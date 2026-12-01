@@ -19,6 +19,9 @@ enum Guide {
     static let tasksKey = "guide.tasks"
     /// The weekly check-in reminder: "on" or off.
     static let reminderKey = "guide.reminder"
+    /// The forms whose tour has started on this device ("transaction", "account", "target"): each
+    /// starts by itself only the once.
+    static let formsKey = "guide.forms"
 
     /// The first month's milestones done, the ticks the app recorded ("accounts", "moved"), and
     /// whether the card was hidden. Kept for each budget (`budgetKey`): one budget's first month
@@ -177,7 +180,7 @@ enum Guide {
         switch page {
         case "budget": return ["unassigned", "assigned", "activity", "available", "carried", "overspent", "overspentCard", "payment",
                                "target", "needed", "underfunded", "quickAssign", "hidden"]
-        case "transactions": return ["transfer", "income", "refund", "split", "cleared", "scheduled", "needsCategory"]
+        case "transactions": return ["payee", "memo", "transfer", "income", "refund", "split", "cleared", "scheduled", "needsCategory"]
         case "accounts": return ["budgetAccount", "trackingAccount", "transfer", "cleared", "reconciled", "adjustment"]
         case "reports": return ["cashAge", "income", "trackingAccount"]
         default: return []
@@ -231,6 +234,86 @@ enum Guide {
     /// third milestone on).
     static func offersCheckin(_ journey: GuideJourney) -> Bool {
         journey.milestones.prefix(2).allSatisfy(\.done)
+    }
+
+    // MARK: The forms' tours
+
+    /// Whether a form's tour starts by itself as the form opens: the first time on this device,
+    /// with tips on, when the guide opened the form (the first month's or the check-in's Add) or
+    /// the practice budget is open. An ordinary open never starts it, so someone who has used the
+    /// app for years sees nothing new unasked; the form's ? starts it any time.
+    static func formTourStartsItself(_ form: String, guided: Bool, practice: Bool, tipsOn: Bool, seen: [String]) -> Bool {
+        tipsOn && (guided || practice) && !seen.contains(form)
+    }
+
+    /// The same, with the tips' switch and the tours started as this device keeps them.
+    static func formTourStartsItself(_ form: String, guided: Bool, practice: Bool, defaults: UserDefaults = .standard) -> Bool {
+        if formTourLaunchStep != nil { return true }
+        return formTourStartsItself(form, guided: guided, practice: practice, tipsOn: tipsOn(defaults.string(forKey: tipsKey)),
+                                    seen: seen(defaults.string(forKey: formsKey)))
+    }
+
+    /// Debug builds start every form's tour as the form opens, at a stop (`-formTour 2`), for
+    /// screenshots.
+    #if DEBUG
+    static let formTourLaunchStep: Int? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-formTour"), arguments.indices.contains(index + 1) else { return nil }
+        return Int(arguments[index + 1])
+    }()
+    #else
+    static let formTourLaunchStep: Int? = nil
+    #endif
+
+    /// The transaction form's stops, in the order it lays out their fields as it stands. The
+    /// transfer's field is the payee's (a transfer is an account picked from the payee list); the
+    /// category shows only while it needs one; a split's lines take the category's place, and
+    /// otherwise Split's button is under Cleared; Cleared is a switch unless it's reconciled.
+    static func transactionStops(splitting: Bool, needsCategory: Bool, clearable: Bool) -> [String] {
+        var stops = ["amount", "payee", "transfer"]
+        if needsCategory { stops.append(splitting ? "split" : "category") }
+        if clearable { stops.append("cleared") }
+        if needsCategory && !splitting { stops.append("split") }
+        return stops
+    }
+
+    /// The account form's stops: Count in net worth shows only for a tracking account.
+    static func accountStops(tracking: Bool) -> [String] {
+        tracking ? ["type", "balance", "netWorth"] : ["type", "balance"]
+    }
+
+    /// The target form's stops, as it lays them out: the amount at the top, then the four kinds;
+    /// how often it repeats for Set aside and Refill up to; and a due date where one shows (a
+    /// repeat that isn't every month, a weekly target's day, Reach a balance by a date's date).
+    static func targetStops(behaviour: String, cadence: Int, interval: Int) -> [String] {
+        let need = behaviour == "set" || behaviour == "refill"
+        var stops = ["amount", "behavior"]
+        if need { stops.append("repeat") }
+        if need && (cadence != 1 || interval != 1) || behaviour == "TBD" { stops.append("due") }
+        return stops
+    }
+
+    /// The field a form's stop points at: its own, but for the transaction's transfer, which is
+    /// the payee's.
+    static func formField(_ form: String, _ stop: String) -> String {
+        form == "transaction" && stop == "transfer" ? "payee" : stop
+    }
+
+    /// Where a field is: all its parts together (the direction and the amount, a picker's first
+    /// and last choice), from where each part was last laid out; nil while none of it is.
+    static func fieldFrame(_ frames: [String: CGRect], _ field: String) -> CGRect? {
+        let parts = frames.filter { ($0.key == field || $0.key.hasPrefix(field + "#")) && $0.value.width >= 1 && $0.value.height >= 1 }
+        guard let first = parts.first?.value else { return nil }
+        return parts.values.reduce(first) { $0.union($1) }
+    }
+
+    /// A field as wide as the form's rows: from the leftmost to the rightmost edge of any field laid
+    /// out, so a picker's choice (whose tick is beside it) or a button's label has the row's gap.
+    static func acrossRows(_ field: CGRect, _ frames: [String: CGRect]) -> CGRect {
+        let laid = frames.values.filter { $0.width >= 1 && $0.height >= 1 }
+        guard let left = laid.map(\.minX).min(), let right = laid.map(\.maxX).max() else { return field }
+        let minX = min(field.minX, left), maxX = max(field.maxX, right)
+        return CGRect(x: minX, y: field.minY, width: maxX - minX, height: field.height)
     }
 }
 
@@ -372,6 +455,8 @@ struct GuideLearn {
     var glossary: [GuideTerm]
     /// Each page's tour: its title and what each stop says, by page and stop id.
     var tours: [String: (title: String, stops: [(id: String, text: String)])]
+    /// The forms' tours, the same way, by form ("transaction", "account", "target").
+    var forms: [String: (title: String, stops: [(id: String, text: String)])]
     var tasks: [GuideTaskWords]
 
     init(_ reply: JSON) {
@@ -396,6 +481,11 @@ struct GuideLearn {
             tours[tour.text("page")] = (tour.text("title"), tour.rows("stops").map { ($0.text("id"), $0.text("text")) })
         }
         self.tours = tours
+        var forms: [String: (title: String, stops: [(id: String, text: String)])] = [:]
+        for form in reply.rows("forms") {
+            forms[form.text("page")] = (form.text("title"), form.rows("stops").map { ($0.text("id"), $0.text("text")) })
+        }
+        self.forms = forms
         tasks = reply.rows("tasks").map { GuideTaskWords(id: $0.text("id"), title: $0.text("title"), hint: $0.text("hint"), done: $0.text("done")) }
     }
 
@@ -410,6 +500,13 @@ struct GuideLearn {
     func stops(_ page: String) -> [(stop: GuideStop, text: String)] {
         if page == "budget" { return GuideStop.budget.map { ($0, $0.text) } }
         return (tours[page]?.stops ?? []).map { (GuideStop(page: page, id: $0.id), $0.text) }
+    }
+
+    /// A form's stops in `order` (the form's own, as it stands: `Guide.transactionStops` and the
+    /// others), with what the engine says at each; one it has no words for is left out.
+    func formStops(_ form: String, order: [String]) -> [(id: String, text: String)] {
+        let said = forms[form]?.stops ?? []
+        return order.compactMap { id in said.first { $0.id == id && !$0.text.isEmpty }.map { (id, $0.text) } }
     }
 }
 

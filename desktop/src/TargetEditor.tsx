@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { TargetFields, type TargetMonthContext } from "./TargetFields";
+import { FormHelpButton } from "./GuideTour";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import { today, type Budget, type Category } from "./types";
 import { t } from "./i18n";
@@ -80,8 +81,11 @@ export function TargetEditor({
     );
   return (
     <form className="target-editor" onSubmit={save} aria-label={t("Target for {name}", { name: category.name })}>
-      <h3>{has ? t("Edit target") : t("Create target")}</h3>
-      <label>
+      <div className="target-editor-head">
+        <h3>{has ? t("Edit target") : t("Create target")}</h3>
+        <FormHelpButton form="target" />
+      </div>
+      <label data-form-stop="amount">
         {t("Amount")}
         <input
           autoFocus

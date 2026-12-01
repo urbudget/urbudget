@@ -233,7 +233,8 @@ struct GuideCheckinSheet: View {
     /// A step's button, as the app's own flow for it.
     private func act(_ action: GuideTip.Action, _ step: GuideCheckin.Step) {
         switch action.kind {
-        case "add": editing = TransactionEditorRequest()
+        // The form's tour starts by itself the first time it's opened from here.
+        case "add": editing = TransactionEditorRequest(guided: true)
         case "import": flow = .importFile
         case "categorize": path.append(RegisterTarget(category: NeedsCategory))
         case "reconcile":

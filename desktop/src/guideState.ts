@@ -49,8 +49,11 @@ export type Track = { id: string; title: string; lessons: Lesson[] };
 export type Term = { id: string; term: string; text: string; lesson?: string };
 export type PageTour = "budget" | "transactions" | "accounts" | "reports";
 export type EngineTour = { page: PageTour; title: string; stops: { id: string; text: string }[] };
+/** The forms with a tour of their fields: the transaction form, the account form, a category's target. */
+export type FormTour = "transaction" | "account" | "target";
+export type EngineFormTour = { page: FormTour; title: string; stops: { id: string; text: string }[] };
 export type TaskWords = { id: string; title: string; hint: string; done: string };
-export type Learn = { tracks: Track[]; glossary: Term[]; tours: EngineTour[]; tasks: TaskWords[] };
+export type Learn = { tracks: Track[]; glossary: Term[]; tours: EngineTour[]; forms: EngineFormTour[]; tasks: TaskWords[] };
 export type ExplainSubject = { kind: "unassigned" } | { kind: "category"; id: string };
 export type Explanation = {
   title: string;
@@ -84,6 +87,8 @@ const KEYS = {
   tasks: "lb:guide:tasks",
   milestones: "lb:guide:milestones",
   ticks: "lb:guide:ticks",
+  /** The forms whose tour has started here (by itself or from their ?), so it starts by itself once. */
+  forms: "lb:guide:forms",
 } as const;
 export type GuideList = keyof typeof KEYS;
 /** The first month's lists are each budget's own; the rest are about the person. */
@@ -268,6 +273,12 @@ export const GuideActionsContext = createContext<GuideActions>({
   budgetId: null,
 });
 export const useGuideActions = () => useContext(GuideActionsContext);
+/** Whether the budget open now is the practice budget. */
+export function usePracticeOpen(): boolean {
+  const id = usePracticeId();
+  const { budgetId } = useGuideActions();
+  return !!id && id === budgetId;
+}
 
 /** One stop of a tour: what it points at, and what it says. */
 export type TourStop = { id: string; target: string; text: string };
@@ -328,10 +339,44 @@ export function presentStops(root: ParentNode = document, stops: TourStop[] = TO
   });
 }
 
+/**
+ * The engine's form stops desktop has a field for. Each form marks the field with
+ * `data-form-stop`; "transfer" is the Transfer button at the top of the transaction form, and
+ * "due" is the target's due date, or its day for a weekly one.
+ */
+const FORM_FIELDS: Record<FormTour, string[]> = {
+  transaction: ["amount", "payee", "category", "transfer", "split", "cleared"],
+  account: ["type", "balance", "netWorth"],
+  target: ["behavior", "amount", "repeat", "due"],
+};
+/** A form's stops: the engine's, each pointing at the field marked with its id. */
+export function formStops(form: FormTour, forms: EngineFormTour[] = []): TourStop[] {
+  const tour = forms.find((f) => f.page === form);
+  return (tour?.stops ?? []).flatMap((s) =>
+    FORM_FIELDS[form].includes(s.id) ? [{ id: s.id, target: `[data-form-stop="${s.id}"]`, text: s.text }] : [],
+  );
+}
+/** Found stops in the order their fields are on the page, top to bottom, whatever the engine's order. */
+export function inPageOrder<T extends { element: Element }>(found: T[]): T[] {
+  return [...found].sort((a, b) =>
+    a.element === b.element ? 0 : a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+  );
+}
+/** Marks a form's tour started, so it doesn't start by itself again on this device. */
+export const markFormToured = (form: FormTour) => addToList("forms", form);
+/**
+ * Whether a form's tour starts by itself as the form opens: the first time on this device, and
+ * only when the guide opened the form (Add a transaction, Add an account) or in the practice
+ * budget, with Settings' tips on. Ordinary opens never start it: it's there behind the ?.
+ */
+export function formTourStartsItself(form: FormTour, { guided, practicing, tips }: { guided: boolean; practicing: boolean; tips: boolean }) {
+  return (guided || practicing) && tips && !guideList("forms").includes(form);
+}
+
 /** Each page's lessons and words, for its help (the ? beside its title). */
 export const PAGE_HELP: Record<PageTour, { lessons: string[]; terms: string[] }> = {
   budget: { lessons: ["minute", "numbers", "unassigned", "overspend", "bills"], terms: ["unassigned", "assigned", "activity", "available", "carried", "overspent", "overspentCard", "payment", "target", "needed"] },
-  transactions: { lessons: ["adding", "importing", "income", "repeating", "future"], terms: ["split", "cleared", "transfer", "refund", "income", "needsCategory", "scheduled"] },
+  transactions: { lessons: ["adding", "importing", "income", "repeating", "future"], terms: ["payee", "memo", "split", "cleared", "transfer", "refund", "income", "needsCategory", "scheduled"] },
   accounts: { lessons: ["accounts", "tracking", "cardDebt", "reconcile", "starting"], terms: ["budgetAccount", "trackingAccount", "reconciled", "adjustment"] },
   reports: { lessons: ["reports", "ahead"], terms: ["cashAge"] },
 };

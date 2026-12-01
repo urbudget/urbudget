@@ -29,7 +29,8 @@ enum BudgetSheet: Identifiable {
     case renameGroup(String)
     case deleteGroup(String)
     case month
-    case addAccount
+    /// Opened by the guide (the first month's Add an account), or not.
+    case addAccount(guided: Bool)
     case moveToGroup(String)
     case quickAssign(group: String)
     case arrange(ArrangeStart)
@@ -50,7 +51,7 @@ enum BudgetSheet: Identifiable {
         case .renameGroup(let group): return "rename:\(group)"
         case .deleteGroup(let group): return "delete:\(group)"
         case .month: return "month"
-        case .addAccount: return "addAccount"
+        case .addAccount(let guided): return "addAccount:\(guided)"
         case .moveToGroup(let id): return "moveToGroup:\(id)"
         case .quickAssign(let group): return "quickAssign:\(group)"
         case .arrange(let start): return "arrange:\(start.tab):\(start.focus ?? "")"
@@ -344,9 +345,10 @@ struct BudgetView: View {
         case "categorize": path.append(RegisterTarget(category: NeedsCategory))
         case "reconcile":
             if let account { sheet = .reconcile(account) }
-        case "add": launchEditor = TransactionEditorRequest()
+        // The first month's adds: the form's tour starts by itself the first time.
+        case "add": launchEditor = TransactionEditorRequest(guided: true)
         case "import": sheet = .importFile
-        case "addAccount": sheet = .addAccount
+        case "addAccount": sheet = .addAccount(guided: true)
         default: break
         }
     }
@@ -518,7 +520,7 @@ struct BudgetView: View {
                 // The first month says this too, with its own button.
                 if store.budget?.rows("accounts").isEmpty == true && journey == nil {
                     Notice(text: String(localized: "Add the account your money is in. Its balance becomes money to assign."), tone: "info",
-                           icon: "building.columns.fill", action: String(localized: "Add account")) { sheet = .addAccount }
+                           icon: "building.columns.fill", action: String(localized: "Add account")) { sheet = .addAccount(guided: false) }
                 }
                 if model.futureAssigned != 0 || !model.shortfalls.isEmpty {
                     Notice(text: futureText(model, currency), tone: model.shortfalls.isEmpty ? "info" : "negative",
@@ -800,8 +802,8 @@ struct BudgetView: View {
             DeleteGroupForm(group: group)
         case .month:
             MonthPickerSheet(month: store.month) { store.selectMonth($0); sheet = nil }
-        case .addAccount:
-            AccountForm(request: AccountFormRequest())
+        case .addAccount(let guided):
+            AccountForm(request: AccountFormRequest(guided: guided))
         case .moveToGroup(let id):
             MoveToGroupForm(categoryId: id) { sheet = .arrange(ArrangeStart(tab: .categories, focus: "category:\(id)")) }
         case .quickAssign(let group):

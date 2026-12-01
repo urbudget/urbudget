@@ -75,6 +75,8 @@ struct CategorySheet: View {
     /// How this category's Available adds up, for the month shown (GuideLearn.swift).
     @State private var explanation: GuideExplanation?
     @State private var lesson: GuideLessonRequest?
+    /// The target form's tour, drawn over the whole sheet, its bar included, while the form shows.
+    @State private var targetTour = GuideFormTour("target")
 
     private var category: JSON? { store.budget?.row("categories", id: categoryId) }
     private var total: JSON? { store.summary?.rows("categories").first { $0.text("id") == categoryId } }
@@ -93,6 +95,10 @@ struct CategorySheet: View {
                 }
             }
         }
+        .environment(targetTour)
+        .overlay { GuideFormTourLayer(tour: targetTour) }
+        .onChange(of: route) { _, route in if !route.contains(.target) { targetTour.end() } }
+        .onDisappear { targetTour.end() }
         // A page opened from the sheet (the target, the name and note) is a form, and has the full height.
         .sheetDetents(editingAssigned || !route.isEmpty ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
@@ -566,8 +572,27 @@ private struct TargetEditor: View {
     @State private var snoozed = false
     @State private var error: String?
     @State private var saving = false
+    /// What each field is for (the category's sheet draws it), and whether the keypad was up as it started.
+    @Environment(GuideFormTour.self) private var tour: GuideFormTour?
+    @State private var keypadAfterTour = false
 
     private var category: JSON? { store.budget?.row("categories", id: categoryId) }
+
+    /// Starts the form's tour; by itself, once the sheet or page is up and settled.
+    private func startTour(auto: Bool = false) {
+        tour?.start(after: .milliseconds(auto ? 700 : 350)) { Guide.targetStops(behaviour: behaviour, cadence: cadence, interval: interval) }
+    }
+
+    /// The keypad steps aside while the tour runs, and comes back after it.
+    private func touring(_ active: Bool) {
+        if active {
+            if keypad { keypadAfterTour = true }
+            keypad = false
+        } else {
+            if keypadAfterTour { keypad = true }
+            keypadAfterTour = false
+        }
+    }
 
     var body: some View {
         let category = category ?? [:]
@@ -583,7 +608,8 @@ private struct TargetEditor: View {
         if existingType == "DEBT" {
             options.append(("DEBT", String(localized: "Monthly debt payment"), String(localized: "An imported target for a loan payment.")))
         }
-        return CompactForm {
+        return ScrollViewReader { scroll in
+        CompactForm {
             Section {
                 Button {
                     keypad = true
@@ -596,16 +622,20 @@ private struct TargetEditor: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
+                .guideField("amount")
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
             }
             Section("Target") {
                 // The rows a choice brings or takes away below come and go in place.
                 Picker("Target", selection: $behaviour.animation(.snappy)) {
                     ForEach(options, id: \.id) { option in
+                        let index = options.firstIndex { $0.id == option.id } ?? 0
                         VStack(alignment: .leading, spacing: 2) {
                             Text(option.label)
                             Text(option.hint).font(.footnote).foregroundStyle(Color.secondary)
                         }
+                        // The first choice and the last together are the kinds' stop on the tour.
+                        .guideField(index == 0 || index == options.count - 1 ? "behavior" : nil, part: index, scrollsHere: false)
                         .tag(option.id)
                     }
                 }
@@ -622,18 +652,22 @@ private struct TargetEditor: View {
                         ForEach(3...12, id: \.self) { Text("Every \($0 - 1) months").tag($0) }
                         Text("Every two years").tag(14)
                     }
+                    .guideField("repeat", part: 0)
                     if [1, 2, 13].contains(cadence) {
                         Stepper(value: $interval.animation(.snappy), in: 1...100) { intervalLabel }
+                            .guideField("repeat", part: 1, scrollsHere: false)
                     }
                     if cadence == 2 {
                         Picker("Day of week", selection: $weekday) {
                             ForEach(Array(weekdayNames.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
                         }
+                        .guideField("due")
                     } else if cadence != 1 || interval != 1 {
                         DayPicker(title: cadence == 0 ? String(localized: "Needed by") : String(localized: "First due date"), iso: $due)
+                            .guideField("due")
                     }
                 }
-                if behaviour == "TBD" { DayPicker(title: String(localized: "Reach it by"), iso: $due) }
+                if behaviour == "TBD" { DayPicker(title: String(localized: "Reach it by"), iso: $due).guideField("due") }
                 if behaviour != "TB" { MonthRow(title: String(localized: "Starts"), month: $start) }
                 if store.month == Dates.currentMonth && !payment && hasTarget {
                     Toggle(isOn: $snoozed) {
@@ -657,16 +691,30 @@ private struct TargetEditor: View {
                 }
             }
         }
+        .scrollsToGuideField(scroll)
+        }
         .lockedWhileSaving(saving)
         .navigationTitle(hasTarget ? "Edit target" : "Create target")
         .inlineTitle()
-        .toolbar { ToolbarItem(placement: .confirmationAction) { SaveButton(saving: saving, action: save) } }
+        .toolbar {
+            if tour != nil {
+                ToolbarItem(placement: .trailingBar) { GuideFormHelpButton { startTour() }.lockedWhileSaving(saving) }
+            }
+            ToolbarItem(placement: .confirmationAction) { SaveButton(saving: saving, action: save) }
+        }
         .safeAreaInset(edge: .bottom) {
             if keypad { AmountKeypad(pad: pad) { keypad = false }.transition(.move(edge: .bottom)) }
         }
         .animation(.snappy(duration: 0.25), value: keypad)
+        .onChange(of: tour?.active == true) { _, active in touring(active) }
         .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "behaviour": .string(behaviour), "amountExpression": .string(pad.text), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "start": .string(start), "snoozed": .bool(snoozed)])
-        .onAppear(perform: load)
+        .onAppear {
+            let first = !loaded
+            load()
+            if first && loaded && Guide.formTourStartsItself("target", guided: false, practice: GuidePractice.isPractice(store.budget)) {
+                startTour(auto: true)
+            }
+        }
     }
 
     /// "Every 2 weeks": the stepper's label, in the unit the target repeats in.

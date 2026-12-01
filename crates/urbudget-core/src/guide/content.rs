@@ -120,7 +120,7 @@ impl Platform {
 }
 
 pub fn learn(platform: Platform) -> Learn {
-    Learn { tracks: tracks(platform), glossary: glossary(), tours: tours(platform), forms: forms(), tasks: task_words() }
+    Learn { tracks: tracks(platform), glossary: glossary(), tours: tours(platform), forms: forms(platform), tasks: task_words() }
 }
 
 fn card(id: &'static str, title: &'static str, text: &'static str, rows: Vec<ExampleRow>, total: Option<ExampleRow>) -> LessonCard {
@@ -945,17 +945,25 @@ fn tours(platform: Platform) -> Vec<Tour> {
 
 /// What each field of the three forms is for, from a form's ? or the first time it opens from the
 /// guide or in practice. Six stops at most: the form is the person's, and they came to fill it in.
-fn forms() -> Vec<Tour> {
+fn forms(platform: Platform) -> Vec<Tour> {
     let stop = |id, text| TourStop { id, text };
+    // Desktop has a Transfer button; on the phones the other account is picked as the payee.
     vec![
         Tour {
             page: "transaction",
             title: tr("Filling in a transaction"),
             stops: vec![
-                stop("amount", tr("How much, and which way: money out for spending, money in for pay or a refund.")),
+                stop("amount", tr("How much it was. Money out is spending; money in is pay or a refund.")),
                 stop("payee", tr("Who you paid, or who paid you. Pick one you've used before and its usual category fills in.")),
                 stop("category", tr("The category it comes out of: its Available goes down by the amount. Pay and other income go to Unassigned instead.")),
-                stop("transfer", tr("Paying a card or moving money to savings? That's a transfer between your own accounts, not spending.")),
+                stop(
+                    "transfer",
+                    if platform.desktop() {
+                        tr("Paying a card or moving money to savings? That's a transfer between your own accounts, not spending: choose Transfer.")
+                    } else {
+                        tr("Paying a card or moving money to savings? That's a transfer between your own accounts, not spending: pick the other account as the payee.")
+                    },
+                ),
                 stop("split", tr("One payment for several things, like groceries and a gift? Split it, and each part comes out of its own category.")),
                 stop("cleared", tr("Mark it cleared once your bank shows it. Reconcile checks the cleared ones against your bank's balance.")),
             ],
@@ -966,9 +974,9 @@ fn forms() -> Vec<Tour> {
             stops: vec![
                 stop(
                     "type",
-                    tr("Budget accounts, like checking, savings, cash and credit cards, hold the money you plan with. Tracking accounts, like investments or a mortgage, only count in your net worth. Changing this later means making a new account."),
+                    tr("Budget accounts, like checking, savings, cash and credit cards, hold the money you plan with. Tracking accounts, like investments or a mortgage, only count in your net worth. Moving an account between budget, credit card and tracking later means making a new one."),
                 ),
-                stop("balance", tr("What's in it today, as your bank shows it. For a card or loan, enter what you owe as a negative amount.")),
+                stop("balance", tr("Its balance to start from: for a new account, what your bank shows today. For a card or loan, enter what you owe as a negative amount.")),
                 stop("netWorth", tr("Leave it on to count this account in your net worth. Turn it off for money you aren't counting on yet, like a loan to a friend.")),
             ],
         },
@@ -1043,7 +1051,7 @@ mod tests {
 
     #[test]
     fn form_tours_are_the_three_forms_with_few_stops_each() {
-        let forms = forms();
+        let forms = forms(Platform::Iphone);
         assert_eq!(forms.iter().map(|f| f.page).collect::<Vec<_>>(), ["transaction", "account", "target"]);
         for form in &forms {
             let ids: HashSet<_> = form.stops.iter().map(|s| s.id).collect();

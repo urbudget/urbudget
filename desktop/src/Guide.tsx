@@ -3,7 +3,7 @@
 // page with their help, and the rows in Settings. Learn, practice, the first month and the
 // weekly check-in are in GuideLearn.tsx and GuideHabit.tsx. Every piece is optional: nothing
 // opens by itself, and each closes in one click.
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, BookOpen, CalendarCheck, Check, CircleHelp, GraduationCap, Lightbulb, Map as MapIcon, X } from "lucide-react";
 import { api } from "./bridge";
 import { cloud } from "./cloud";
@@ -19,7 +19,6 @@ import {
   openLesson,
   openPageHelp,
   PAGE_HELP,
-  presentStops,
   SEEN_CHANGED,
   seenTips,
   startTour,
@@ -35,8 +34,8 @@ import {
   type Question,
   type Tip,
   type TipAction,
-  type TourStop,
 } from "./guideState";
+import { Tour } from "./GuideTour";
 import { LearnDialog } from "./GuideLearn";
 import { CheckinDialog } from "./GuideHabit";
 import { usePref } from "./prefs";
@@ -518,109 +517,6 @@ function ExplainDialog({ budget, month, subject, close, toBudget }: { budget: Bu
         <SlowSpinner className="guide-loading" label={t("How it adds up")} />
       )}
     </Modal>
-  );
-}
-
-/** Where the tour's bubble sits: under the target when there's room, otherwise over it. */
-function place(rect: DOMRect, bubble: { width: number; height: number }) {
-  const gap = 12;
-  const margin = 12;
-  const below = rect.bottom + gap + bubble.height + margin <= window.innerHeight;
-  const top = below ? rect.bottom + gap : Math.max(margin, rect.top - gap - bubble.height);
-  const left = Math.min(Math.max(margin, rect.left + rect.width / 2 - bubble.width / 2), window.innerWidth - bubble.width - margin);
-  return { top, left, below };
-}
-
-/** A tour: each stop's control lit, the rest dimmed, and a bubble saying what it is. */
-function Tour({ stops: wanted, title, close }: { stops: TourStop[]; title: string; close: () => void }) {
-  const [stops, setStops] = useState<{ stop: TourStop; element: HTMLElement }[] | null>(null);
-  const [index, setIndex] = useState(0);
-  const [rect, setRect] = useState<DOMRect | null>(null);
-  const bubble = useRef<HTMLDivElement>(null);
-  const next = useRef<HTMLButtonElement>(null);
-  const [size, setSize] = useState({ width: 320, height: 140 });
-  // The page may still be drawing when the tour starts (from Settings or Learn): look for a moment.
-  useEffect(() => {
-    let tries = 0;
-    let timer = 0;
-    const enough = Math.min(wanted.length, 3);
-    const look = () => {
-      const found = presentStops(document, wanted);
-      if (found.length >= enough || tries++ > 20) {
-        if (!found.length) close();
-        else setStops(found);
-      } else timer = window.setTimeout(look, 100);
-    };
-    look();
-    return () => window.clearTimeout(timer);
-  }, []);
-  const current = stops?.[index];
-  useLayoutEffect(() => {
-    if (!current) return;
-    current.element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    next.current?.focus();
-  }, [current]);
-  // The page can still be settling (a card appearing, the window resized, a column scrolled): the
-  // light follows its target each frame, redrawn only when it moved.
-  useEffect(() => {
-    if (!current) return;
-    let frame = 0;
-    let last = "";
-    let gone = 0;
-    const follow = () => {
-      if (current.element.isConnected) {
-        gone = 0;
-        const r = current.element.getBoundingClientRect();
-        const key = `${r.top},${r.left},${r.width},${r.height}`;
-        if (key !== last) {
-          last = key;
-          setRect(r);
-        }
-      } else if (++gone > 10) {
-        // The page it was showing went away (another page opened): the tour ends with it,
-        // rather than lighting up the empty place where the control was.
-        return close();
-      }
-      frame = requestAnimationFrame(follow);
-    };
-    follow();
-    return () => cancelAnimationFrame(frame);
-  }, [current]);
-  useLayoutEffect(() => {
-    if (bubble.current) setSize({ width: bubble.current.offsetWidth, height: bubble.current.offsetHeight });
-  }, [current, rect]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, []);
-  if (!stops || !current || !rect) return null;
-  const pad = 6;
-  const where = place(rect, size);
-  const last = index === stops.length - 1;
-  return (
-    <div className="guide-tour" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="guide-shade" onMouseDown={close} />
-      <div
-        className="guide-spot"
-        style={{ top: rect.top - pad, left: rect.left - pad, width: rect.width + pad * 2, height: rect.height + pad * 2 }}
-        aria-hidden
-      />
-      <div ref={bubble} className={`guide-bubble${where.below ? " below" : " above"}`} style={{ top: where.top, left: where.left }}>
-        <p aria-live="polite">{t(current.stop.text)}</p>
-        <div className="guide-bubble-foot">
-          <span className="guide-count">{t("{step} of {total}", { step: index + 1, total: stops.length })}</span>
-          <button className="link-button" onClick={close}>
-            {t("Close")}
-          </button>
-          <button ref={next} className="primary small" onClick={() => (last ? close() : setIndex(index + 1))}>
-            {last ? t("Done") : t("Next")}
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 

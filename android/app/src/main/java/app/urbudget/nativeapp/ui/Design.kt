@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
+import kotlinx.coroutines.launch
 
 /** The phone's side margin (the desktop's `--gutter` on phones). */
 internal val Gutter = 16.dp
@@ -107,7 +108,7 @@ internal fun fieldFill(): Color = LocalFieldFill.current ?: if (LocalSheet.curre
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun UrSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun UrSheet(onDismiss: () -> Unit, holdsTour: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     if (LocalSheetPane.current) return PaneSheet(onDismiss, content)
     // Which kind is decided as it opens and kept: folding or unfolding with a sheet open resizes it
     // rather than making it again, which would lose what's open or typed inside it.
@@ -120,16 +121,39 @@ internal fun UrSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() 
     val table = tableTop()
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val below = table?.let { windowHeight() - it - navigation - 28.dp }
+    // A drag down or a tap beside it closes a form's tour inside it first (SheetBack), and the sheet stays.
+    val back = remember { SheetBack() }
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || back.first?.invoke() != true })
+    // A bottom sheet's own Back closes it whatever is inside, ahead of any handler there. One that holds a
+    // form's tour takes Back itself instead, so the tour's own Back (TourOverlay) can come first, and
+    // otherwise goes as the sheet's own would: sliding away, then closing.
+    val scope = rememberCoroutineScope()
     // The sheet stops below the status bar however tall its content grows.
-    ModalBottomSheet(onDismiss, Modifier.windowInsetsPadding(WindowInsets.statusBars), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ModalBottomSheet(onDismiss, Modifier.windowInsetsPadding(WindowInsets.statusBars), sheetState = state,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), containerColor = ur.surface, contentColor = ur.text,
         scrimColor = ur.scrim, tonalElevation = 0.dp,
-        dragHandle = { Box(Modifier.padding(top = 8.dp, bottom = 4.dp).size(36.dp, 5.dp).clip(CircleShape).background(ur.borderStrong)) }) {
-        FollowLanguage { CompositionLocalProvider(LocalSheet provides true) {
+        dragHandle = { Box(Modifier.padding(top = 8.dp, bottom = 4.dp).size(36.dp, 5.dp).clip(CircleShape).background(ur.borderStrong)) },
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !holdsTour)) {
+        if (holdsTour) androidx.activity.compose.BackHandler {
+            scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) onDismiss() }
+        }
+        FollowLanguage { CompositionLocalProvider(LocalSheet provides true, LocalSheetBack provides back) {
             Column(Modifier.fillMaxWidth().imePadding().then(if (below != null) Modifier.heightIn(max = below) else Modifier), content = content)
         } }
     }
 }
+
+/**
+ * What closing a bottom sheet by a drag or a tap beside it does first while something inside it is
+ * showing over its content (a form's tour): [first] closes that and says so, and the sheet stays open.
+ * Sheets that float or dock have none: a tap beside them closes them, as ever.
+ */
+@Stable
+internal class SheetBack {
+    var first: (() -> Boolean)? = null
+}
+
+internal val LocalSheetBack = staticCompositionLocalOf<SheetBack?> { null }
 
 /**
  * A sheet on a large screen: a card floating at the bottom of the window's end side, as wide as a
@@ -174,7 +198,7 @@ private fun FloatingSheet(onDismiss: () -> Unit, content: @Composable ColumnScop
                         .width(width).floatingPanel(ur.surface, ur.dark, ur.border).semantics { paneTitle = paneLabel }
                         // The room a bottom sheet's handle gives its header.
                         .padding(top = 14.dp, bottom = 8.dp)) {
-                        CompositionLocalProvider(LocalSheet provides true, LocalContentColor provides ur.text) { content() }
+                        CompositionLocalProvider(LocalSheet provides true, LocalSheetBack provides null, LocalContentColor provides ur.text) { content() }
                     }
                 }
             }
@@ -195,7 +219,8 @@ private fun PaneSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.()
         Column(Modifier.fillMaxSize().windowInsetsPadding(RailInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
             .padding(top = 8.dp, end = PanelMargin, bottom = PanelMargin)
             .floatingPanel(ur.surface, ur.dark, ur.border).imePadding().padding(top = 14.dp, bottom = 8.dp)) {
-            CompositionLocalProvider(LocalSheet provides true, LocalSheetPane provides false, LocalSheetFills provides true, LocalContentColor provides ur.text) { content() }
+            CompositionLocalProvider(LocalSheet provides true, LocalSheetPane provides false, LocalSheetFills provides true, LocalSheetBack provides null,
+                LocalContentColor provides ur.text) { content() }
         }
     }
 }
@@ -294,20 +319,44 @@ private fun SidePanelBody(content: @Composable () -> Unit) {
     }
 }
 
-/** Cancel, the title, and the sheet's action, as a phone's sheets put them. */
+/** Cancel, the title, and the sheet's action, as a phone's sheets put them; a form with a tour has its ? ([help]) beside the title. */
 @Composable
 internal fun SheetHeader(title: String, onCancel: (() -> Unit)?, confirm: String?, onConfirm: (() -> Unit)?, enabled: Boolean = true,
-                         onBack: (() -> Unit)? = null, cancelFirst: Boolean = false) {
+                         onBack: (() -> Unit)? = null, cancelFirst: Boolean = false, help: FormTour? = null) {
     Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp)) {
         when {
             onBack != null -> IconButton(onBack, Modifier.align(Alignment.CenterStart)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.common_back), tint = ur.accent) }
             onCancel != null && (confirm != null || cancelFirst) -> TextButton(onCancel, Modifier.align(Alignment.CenterStart)) { Text(stringResource(R.string.common_cancel), color = ur.accent, fontWeight = FontWeight.Normal) }
         }
-        Text(Money.own(title), Modifier.align(Alignment.Center).padding(horizontal = 96.dp), style = MaterialTheme.typography.titleMedium, color = ur.text,
+        if (help != null) TitleWithHelp(96.dp, Modifier.align(Alignment.Center).fillMaxWidth(), title = {
+            Text(Money.own(title), style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        }) { FormHelpButton(help) }
+        else Text(Money.own(title), Modifier.align(Alignment.Center).padding(horizontal = 96.dp), style = MaterialTheme.typography.titleMedium, color = ur.text,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         if (confirm != null && onConfirm != null) TextButton(onConfirm, Modifier.align(Alignment.CenterEnd), enabled = enabled) {
             Text(confirm, color = if (enabled) ur.accent else ur.muted, fontWeight = FontWeight.Bold)
         } else if (onCancel != null && !cancelFirst) TextButton(onCancel, Modifier.align(Alignment.CenterEnd)) { Text(stringResource(R.string.common_done), color = ur.accent, fontWeight = FontWeight.Bold) }
+    }
+}
+
+/**
+ * A header's title centred across it as ever, kept [side] clear of each edge for the header's own
+ * buttons, with a form's ? ([help]) just after its end: the title keeps all the room it had, and the ?
+ * stands in the gap beside it.
+ */
+@Composable
+internal fun TitleWithHelp(side: Dp, modifier: Modifier = Modifier, title: @Composable () -> Unit, help: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(contents = listOf(title, help), modifier = modifier) { (titles, helps), constraints ->
+        val width = constraints.maxWidth
+        val shown = titles.firstOrNull()?.measure(androidx.compose.ui.unit.Constraints(maxWidth = (width - 2 * side.roundToPx()).coerceAtLeast(0)))
+        val button = helps.firstOrNull()?.measure(androidx.compose.ui.unit.Constraints())
+        val height = maxOf(shown?.height ?: 0, button?.height ?: 0, constraints.minHeight)
+        layout(width, height) {
+            val start = (width - (shown?.width ?: 0)) / 2
+            // From the start edge, mirrored for right to left: the ? follows the title the way it reads.
+            shown?.placeRelative(start, (height - shown.height) / 2)
+            button?.placeRelative(start + (shown?.width ?: 0), (height - button.height) / 2)
+        }
     }
 }
 

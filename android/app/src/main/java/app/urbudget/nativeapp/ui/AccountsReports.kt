@@ -27,6 +27,9 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.PageHelp
 import app.urbudget.nativeapp.pageTarget
+import app.urbudget.nativeapp.FormTours
+import app.urbudget.nativeapp.formTarget
+import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -246,11 +249,14 @@ private fun createAccount(budget: JSONObject, record: JSONObject) {
 
 /**
  * Adding or editing an account. A debt's loan details are part of it, as on the desktop: `focusLoan`
- * opens it at them (a loan's "Loan details", or recording a payment before there are any).
+ * opens it at them (a loan's "Loan details", or recording a payment before there are any). Its tour
+ * (the type, the balance, net worth) is its ?'s, and starts by itself once when [fromGuide] opened it
+ * (the first month's Add an account) or on the practice budget (formTourStarts).
  */
 @Composable
-internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: BudgetViewModel, focusLoan: Boolean = false, close: () -> Unit) {
+internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: BudgetViewModel, focusLoan: Boolean = false, fromGuide: Boolean = false, close: () -> Unit) {
     val openedBudget = remember { budget }
+    val formTour = rememberFormTour(FormTours.ACCOUNT, fromGuide, isPracticeBudget(budget))
     val state by vm.state.collectAsStateWithLifecycle()
     val accountId = remember { original?.text("id")?.ifBlank { null } ?: UUID.randomUUID().toString() }
     // An untyped account is read as the accounts list reads it: an imported debt stays a debt.
@@ -319,12 +325,13 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
                 if (kind == "credit" && creditLimit == null && original.has("creditLimit")) vm.setCreditLimit(accountId, null)
             }
         }.onSuccess { close() }.onFailure { error = it.message }
-    }) {
+    }, tour = formTour) {
         Field(name, { name = it }, stringResource(R.string.account_name))
-        Choice(stringResource(R.string.account_type), type, typeChoices, { type = it })
+        Box(Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "type"))) { Choice(stringResource(R.string.account_type), type, typeChoices, { type = it }) }
         Notice(when (kind) { "cash" -> stringResource(R.string.account_kind_cash_help); "credit" -> stringResource(R.string.account_kind_credit_help); else -> stringResource(R.string.account_kind_tracking_help) },
             tone = "info", icon = iconForType(type, kind))
-        Field(balance, { balance = it }, if (original == null) stringResource(R.string.account_current_balance, budget.text("currency")) else stringResource(R.string.account_opening_balance, budget.text("currency")), true)
+        Field(balance, { balance = it }, if (original == null) stringResource(R.string.account_current_balance, budget.text("currency")) else stringResource(R.string.account_opening_balance, budget.text("currency")), true,
+            modifier = Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "balance")))
         // How to write what's owed, on an account that is a debt; a checking account's form doesn't mention debt.
         val balanceHelp = listOfNotNull(if (AccountTypes.isLiability(type)) stringResource(R.string.account_owed_negative) else null,
             if (original == null) null else stringResource(R.string.account_opening_changes_history)).joinToString(" ")
@@ -343,8 +350,10 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
         }
         Field(note, { note = it }, stringResource(R.string.note_label), lines = 3)
         if (kind == "tracking" || original != null) ListCard {
-            if (kind == "tracking") SwitchRow(stringResource(R.string.account_count_in_net_worth), netWorth, { netWorth = it }, divider = original != null,
-                subtitle = if (netWorth) null else stringResource(R.string.account_count_in_net_worth_off))
+            if (kind == "tracking") Box(Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "netWorth"))) {
+                SwitchRow(stringResource(R.string.account_count_in_net_worth), netWorth, { netWorth = it }, divider = original != null,
+                    subtitle = if (netWorth) null else stringResource(R.string.account_count_in_net_worth_off))
+            }
             if (original != null) SwitchRow(stringResource(R.string.account_closed), archived, { archived = it }, subtitle = stringResource(R.string.account_closed_detail))
         }
         FormError(error)
