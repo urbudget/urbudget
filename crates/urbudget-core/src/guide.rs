@@ -109,21 +109,23 @@ pub fn lesson() -> Vec<LessonCard> {
             title: tr("Give all of it a job"),
             text: tr("Put it into categories until nothing is left over. Unassigned shows what doesn't have a job yet: aim for 0."),
             rows: vec![row(tr("Rent"), 50_000), row(tr("Groceries"), 30_000), row(tr("Fun"), 15_000), row(tr("Car insurance"), 5_000)],
-            total: Some(toned(tr("Unassigned"), 0, "positive")),
+            // A total is the sum of the rows above it: here, all of the 1,000.00 the first card had.
+            total: Some(toned(tr("All of it has a job"), 100_000, "positive")),
         },
         LessonCard {
             id: "bend",
             title: tr("Spend, and move money when you need to"),
             text: tr("Each purchase comes out of its category. When one goes red, move money over from another. Changing the plan is part of the plan."),
-            rows: vec![moved(tr("Groceries"), -4_000, 0, Some("positive")), moved(tr("Fun"), 15_000, 11_000, None)],
-            total: Some(toned(tr("Unassigned"), 0, "positive")),
+            // What moved, and that Unassigned didn't: a row, not a total, since nothing here adds up to it.
+            rows: vec![moved(tr("Groceries"), -4_000, 0, Some("positive")), moved(tr("Fun"), 15_000, 11_000, None), row(tr("Unassigned, unchanged"), 0)],
+            total: None,
         },
         LessonCard {
             id: "ahead",
             title: tr("Get ready for big bills"),
             text: tr("A bill that comes once a year, like car insurance, is a little each month. Set that aside monthly, and the money is there when the bill comes."),
-            rows: vec![row(tr("Each month"), 5_000), row(tr("In 12 months"), 60_000)],
-            total: Some(toned(tr("Car insurance, paid"), 60_000, "positive")),
+            rows: vec![row(tr("Each month"), 5_000), toned(tr("In 12 months"), 60_000, "positive")],
+            total: None,
         },
         LessonCard {
             id: "again",
