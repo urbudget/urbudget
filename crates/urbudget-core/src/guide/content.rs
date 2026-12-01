@@ -171,7 +171,7 @@ fn method() -> Vec<Lesson> {
                 tr("Your pay arrives. Where does it go first?"),
                 [tr("Straight into Savings"), tr("Into Unassigned, to be given jobs"), tr("Into the category you spend most from")],
                 1,
-                tr("New money waits in Unassigned until you give it jobs. That's what keeps every unit of it planned."),
+                tr("New money waits in Unassigned until you give it jobs. That's how all of it stays planned."),
             ),
         ),
         lesson_of(
@@ -230,7 +230,7 @@ fn method() -> Vec<Lesson> {
                 card(
                 "zero",
                 tr("Aim for 0"),
-                tr("At 0, every unit has a job. Money left in Unassigned isn't saved, it's undecided: give it a job, even if the job is saving."),
+                tr("At 0, all your money has a job. Money left in Unassigned isn't saved, it's undecided: give it a job, even if the job is saving."),
                 vec![moved(tr("Emergency fund"), 0, 6_420, None), ExampleRow { before: Some(6_420), ..toned(tr("Unassigned"), 0, "positive") }],
                 None,
             ),
@@ -243,8 +243,8 @@ fn method() -> Vec<Lesson> {
                 ),
                 card(
                     "later",
-                    tr("Money for later months is held back"),
-                    tr("Assign next month's rent now and it's held back from this month's Unassigned, so it can't be given a job twice."),
+                    tr("Money for later months is set aside"),
+                    tr("Assign next month's rent now and it's set aside for then, out of this month's Unassigned, so it can't be given a job twice."),
                     vec![row(tr("Unassigned, before"), 150_000), row(tr("Rent, next month"), -150_000)],
                     Some(toned(tr("Unassigned, after"), 0, "positive")),
                 ),
@@ -260,7 +260,7 @@ fn method() -> Vec<Lesson> {
         lesson_of(
             "overspend",
             tr("When you overspend"),
-            tr("Covering it, and what happens if you don't."),
+            tr("Moving money to it, and what happens if you don't."),
             vec![
                 card(
                     "red",
@@ -271,7 +271,7 @@ fn method() -> Vec<Lesson> {
                 ),
                 card(
                     "cover",
-                    tr("Cover it from another category"),
+                    tr("Move money from another category"),
                     tr("Move money over from a category that has some left. The plan changes; the money you have doesn't."),
                     vec![moved(tr("Groceries"), -4_000, 0, Some("positive")), moved(tr("Fun"), 15_000, 11_000, None)],
                     None,
@@ -286,13 +286,13 @@ fn method() -> Vec<Lesson> {
                 card(
                 "card",
                 tr("On a card, it becomes debt"),
-                tr("Overspending on a credit card isn't taken from Unassigned. It's new card debt, with nothing set aside to pay it, until you cover it."),
+                tr("Overspending on a credit card isn't taken from Unassigned. It's new card debt, with nothing set aside to pay it, until you move money to it."),
                 vec![toned(tr("Dining out"), -2_500, "negative"), toned(tr("Owed, with nothing set aside"), 2_500, "negative")],
                 None,
             ),
             ],
             ask(
-                tr("Groceries ends the month overspent from your checking account, and you don't cover it. What happens next month?"),
+                tr("Groceries ends the month overspent from your checking account, and you don't move money to it. What happens next month?"),
                 [tr("Groceries starts below 0"), tr("Groceries starts at 0, and Unassigned is lower by the overspending"), tr("Nothing: it's forgotten")],
                 1,
                 tr("Money that's spent is gone, so next month's Unassigned pays for it. The category gets a fresh start at 0."),
@@ -349,7 +349,7 @@ fn method() -> Vec<Lesson> {
                 card(
                 "next",
                 tr("Assign next month early"),
-                tr("When this month is covered and Unassigned still has money, assign it to next month. A few months on, each month is funded before it starts."),
+                tr("When this month has what it needs and Unassigned still has money, assign it to next month. A few months on, each month has its money before it starts."),
                 vec![row(tr("Next month needs"), 240_000), row(tr("Assigned to it so far"), 80_000), toned(tr("Still to go"), 160_000, "attention")],
                 None,
             ),
@@ -363,7 +363,7 @@ fn method() -> Vec<Lesson> {
                 tr("What does it mean to be a month ahead?"),
                 [tr("This month is paid for with last month's income"), tr("You've paid next month's bills early"), tr("You have a month of savings")],
                 0,
-                tr("Once each month is funded before it starts, a late or smaller paycheck doesn't knock the plan over."),
+                tr("Once each month has its money before it starts, a late or smaller paycheck doesn't knock the plan over."),
             ),
         )
         .task("ahead"),
@@ -389,7 +389,7 @@ fn method() -> Vec<Lesson> {
                 card(
                     "slow",
                     tr("A category for slow months"),
-                    tr("In good months, set some aside in a category for slow ones. In a slow month, move it back to cover the gap."),
+                    tr("In good months, set some aside in a category for slow ones. In a slow month, move it back to fill the gap."),
                     vec![moved(tr("Slow months"), 0, 50_000, Some("positive"))],
                     None,
                 ),
@@ -407,7 +407,7 @@ fn method() -> Vec<Lesson> {
             tr("Ten minutes a week keeps it true."),
             vec![
                 words("in", tr("Add what you spent"), tr("Add what you spent this week, or import your bank's file. A plan only helps when it knows what happened.")),
-                words("check", tr("Categorize, check, cover, assign"), tr("Give anything new a category, check an account against your bank now and then, cover what's red, and give new money its jobs.")),
+                words("check", tr("Categorize, check, fix, assign"), tr("Give anything new a category, check an account against your bank now and then, move money to what's red, and assign new money.")),
                 words("when", tr("Same time each week"), tr("Pick a day and keep it short. The Weekly check-in on Budget walks you through it.")),
             ],
             ask(
@@ -437,7 +437,7 @@ fn cards() -> Vec<Lesson> {
                 words("now", tr("It's spending now"), tr("The spending happens when you buy, not when the bill comes. That's why it comes out of the category straight away.")),
                 card(
                     "ready",
-                    tr("The bill is already covered"),
+                    tr("The bill's money is already there"),
                     tr("When the bill comes, the payment category holds what you spent with money behind it. Pay that, and the card is back to 0."),
                     vec![row(tr("Credit card payment"), 6_000), row(tr("Credit card"), -6_000)],
                     None,
@@ -498,7 +498,7 @@ fn cards() -> Vec<Lesson> {
                 vec![moved(tr("Credit card payment"), 0, 30_000, None), toned(tr("Still needed"), 120_000, "attention")],
                 None,
             ),
-                words("new", tr("Keep new spending covered"), tr("Use the card only for what your categories have money for. New purchases are then set aside as you go, and only the old debt is left to pay down.")),
+                words("new", tr("Keep money behind new spending"), tr("Use the card only for what your categories have money for. New purchases are then set aside as you go, and only the old debt is left to pay down.")),
             ],
             ask(
                 tr("You add a card you already owe money on. What happens to Unassigned?"),
@@ -515,14 +515,14 @@ fn cards() -> Vec<Lesson> {
                 card(
                 "debt",
                 tr("It becomes debt"),
-                tr("When a category can't cover a card purchase, only what it had moves to the payment category. The rest is owed, with nothing behind it."),
+                tr("When a category hasn't enough for a card purchase, only what it had moves to the payment category. The rest is owed, with nothing behind it."),
                 vec![moved(tr("Dining out"), 2_000, -2_500, Some("negative")), moved(tr("Credit card payment"), 0, 2_000, None), toned(tr("Owed, with nothing set aside"), 2_500, "negative")],
                 None,
             ),
-                words("unassigned", tr("Unassigned doesn't pay for it"), tr("Unlike overspending from your checking account, it isn't taken from next month's Unassigned. It stays as card debt until you cover it.")),
+                words("unassigned", tr("Unassigned doesn't pay for it"), tr("Unlike overspending from your checking account, it isn't taken from next month's Unassigned. It stays as card debt until you move money to it.")),
                 card(
                     "cover",
-                    tr("Cover it, and it's set aside"),
+                    tr("Move money to it, and it's set aside"),
                     tr("Move money to the category, and the same amount moves on to the card's payment category, ready for the bill."),
                     vec![moved(tr("Dining out"), -2_500, 0, Some("positive")), moved(tr("Credit card payment"), 2_000, 4_500, None)],
                     None,
@@ -530,10 +530,10 @@ fn cards() -> Vec<Lesson> {
                 words("first", tr("Cash comes first"), tr("When a category runs short and has both card and cash spending, its money pays the cash spending first. What's left over is overspent on the card.")),
             ],
             ask(
-                tr("Dining out is overspent on a card and you don't cover it. What happens?"),
+                tr("Dining out is overspent on a card and you don't move money to it. What happens?"),
                 [tr("It's taken from next month's Unassigned"), tr("It stays as card debt, with nothing set aside"), tr("The card is paid from Savings")],
                 1,
-                tr("Card overspending is borrowing. Cover it to set the money aside, or plan to pay it down later."),
+                tr("Card overspending is borrowing. Move money to it to set the money aside, or plan to pay it down later."),
             ),
         )
         .task("cardOver"),
@@ -568,7 +568,7 @@ fn cards() -> Vec<Lesson> {
         lesson_of(
             "loans",
             tr("Loans and mortgages"),
-            tr("Tracked balances with a payment category."),
+            tr("Tracked balances, with a category for the monthly payment."),
             vec![
                 words("track", tr("A loan is tracked, not budgeted"), tr("A loan or mortgage is a tracking account: it counts in your net worth, not in the money you plan with.")),
                 card(
@@ -584,7 +584,7 @@ fn cards() -> Vec<Lesson> {
                 tr("Where does a mortgage's monthly payment come from?"),
                 [tr("The mortgage account itself"), tr("Its payment category, like any bill"), tr("Unassigned, when it's due")],
                 1,
-                tr("Planning the payment like any other bill means it's funded before it's due."),
+                tr("Planning the payment like any other bill means its money is there before it's due."),
             ),
         ),
     ]
@@ -614,7 +614,7 @@ fn money() -> Vec<Lesson> {
                 card(
                     "payback",
                     tr("Paid back by a friend"),
-                    tr("When someone pays you back for something you covered, give it the category you spent it from, and the category is whole again."),
+                    tr("When someone pays you back for something you paid for, give it the category you spent it from, and the category is whole again."),
                     vec![moved(tr("Dining out"), -4_000, 0, Some("positive"))],
                     None,
                 ),
@@ -690,7 +690,7 @@ fn money() -> Vec<Lesson> {
                     None,
                 ),
                 words("any", tr("Any day of the month works"), tr("There's no need to wait for the 1st. Give today's money jobs for what's left of this month, and plan next month when it comes.")),
-                words("again", tr("If it falls apart, start again"), tr("Weeks behind? Don't enter all of it. Check your accounts against your bank, cover what's red, and carry on from today.")),
+                words("again", tr("If it falls apart, start again"), tr("Weeks behind? Don't enter all of it. Check your accounts against your bank, move money to what's red, and carry on from today.")),
             ],
             ask(
                 tr("You start budgeting on the 18th. What should you enter?"),
@@ -792,7 +792,7 @@ fn app(platform: Platform) -> Vec<Lesson> {
             tr("Scheduled transactions."),
             vec![
                 words("schedule", tr("Schedule it once"), tr("Rent, subscriptions, pay: enter each once with how often it repeats, and it's added on its day.")),
-                words("upcoming", tr("They count in what's needed"), tr("Upcoming payments raise their category's Needed, so you fund them in time.")),
+                words("upcoming", tr("They count in what's needed"), tr("Upcoming payments raise their category's Needed, so you set money aside for them in time.")),
             ],
             None,
         ),
@@ -885,8 +885,8 @@ fn glossary() -> Vec<Term> {
         term("activity", tr("Activity"), tr("What was spent from a category this month, less any refunds to it."), Some("numbers")),
         term("available", tr("Available"), tr("What a category has left to spend. It carries over to next month."), Some("numbers")),
         term("carried", tr("Carried over"), tr("What a category had left at the end of last month. Overspending isn't carried: the category starts again at 0."), Some("numbers")),
-        term("overspent", tr("Overspent"), tr("A category whose Available is below 0. Cover it by moving money from another category."), Some("overspend")),
-        term("overspentCard", tr("Overspent on a card"), tr("Card spending a category couldn't cover. It's new card debt, not taken from Unassigned."), Some("cardOver")),
+        term("overspent", tr("Overspent"), tr("A category whose Available is below 0. Fix it by moving money from another category."), Some("overspend")),
+        term("overspentCard", tr("Overspent on a card"), tr("Card spending a category didn't have the money for. It's new card debt, not taken from Unassigned."), Some("cardOver")),
         term("payment", tr("Payment category"), tr("A card's own category, holding the money set aside to pay it. Card purchases move money into it; payments use it."), Some("cardPay")),
         term("budgetAccount", tr("Budget account"), tr("An account whose money you plan with: checking, savings, cash or a credit card."), Some("tracking")),
         term("trackingAccount", tr("Tracking account"), tr("An account counted in your net worth but not in your plan, such as investments, property or a loan."), Some("tracking")),
