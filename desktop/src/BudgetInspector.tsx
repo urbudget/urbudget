@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
 import { CategoryNotes, TargetEditor } from "./TargetEditor";
 import { AUTO_ASSIGN, QuickAssign } from "./QuickAssign";
 import { editableAmount, evaluateAmount, money, monthOnly, shiftMonth, tone } from "./format";
-import { categoryState, targetLine, targetSentence, targetText, type CategorySummary } from "./CategoryRow";
+import { categoryState, followAmount, selectWhileFocused, targetLine, targetSentence, targetText, type CategorySummary } from "./CategoryRow";
 import { MoveList, moveDay } from "./MovesPopover";
 import { categoryMoves } from "./moves";
 import { CategoryLoans } from "./LoanHeader";
@@ -46,10 +46,15 @@ function OptionalAmountInput({
   const [value, setValue] = useState(shown);
   const [focused, setFocused] = useState(false);
   const [invalid, setInvalid] = useState(false);
+  /** Changed since it took focus: only then does leaving it save (AmountInput). */
+  const typed = useRef(false);
+  const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!focused) setValue(shown);
-  }, [shown, focused]);
+    else if (!typed.current) followAmount(field.current, editable, setValue);
+  }, [shown, editable, focused]);
   const commit = () => {
+    if (!typed.current) return setInvalid(false);
     try {
       const parsed = value.trim() ? evaluateAmount(value) : undefined;
       if (parsed !== undefined && parsed < 0) throw new Error("Negative");
@@ -61,6 +66,7 @@ function OptionalAmountInput({
   };
   return (
     <input
+      ref={field}
       id={id}
       className={`amount-input${invalid ? " invalid" : ""}`}
       aria-invalid={invalid}
@@ -69,20 +75,24 @@ function OptionalAmountInput({
       placeholder={t("Add")}
       value={value}
       onFocus={(e) => {
-        const input = e.currentTarget;
         setFocused(true);
         setValue(editable);
-        requestAnimationFrame(() => input.select());
+        selectWhileFocused(e.currentTarget);
       }}
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => {
+        typed.current = true;
+        setValue(e.target.value);
+      }}
       onBlur={() => {
         commit();
+        typed.current = false;
         setFocused(false);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") {
           const input = e.currentTarget;
+          typed.current = false;
           setValue(editable);
           setInvalid(false);
           requestAnimationFrame(() => input.blur());
