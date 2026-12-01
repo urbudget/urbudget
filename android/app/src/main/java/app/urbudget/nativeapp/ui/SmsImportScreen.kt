@@ -12,16 +12,27 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,12 +40,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -176,6 +190,136 @@ internal fun smsLiveText(live: SmsLive?, part: Int): String = when (live?.stage)
 /** Message text keeps its own direction: an Arabic alert reads right to left in an English app. */
 internal val SmsBodyStyle @Composable get() = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content)
 
+/** What the page's card says: a reading, checking what was read, what needs the user, what's waiting, or that it's all done. */
+private enum class SmsCardStage { Reading, Checking, Review, Waiting, UpToDate }
+
+/** The card's stage and what it's drawn from, which a stage on its way out keeps; [said] is whether checking says so. */
+private data class SmsCardShown(val stage: SmsCardStage, val reading: SmsReadings.Reading?, val found: SmsSorted?, val batch: SmsBatch?, val said: Boolean)
+
+/** What the card has been through on this visit, decided as it's drawn. */
+private class SmsCardMemory {
+    var stage: SmsCardStage? = null
+    /** Whether the checking shown now says so: after a reading at once, otherwise once it's slow. */
+    var said = false
+    /** Whether the page has had its first look, and whether the card has changed since. */
+    var looked = false
+    var moved = false
+}
+
+/**
+ * A reading under way: who reads, what it's doing and for how long, how far its answer has got, and
+ * its latest thought. The card holds its height as the assistant works: the thought keeps two lines'
+ * room once it has one, a line that wraps keeps the room it took, and the count of requests stays
+ * once a reading takes more than one.
+ */
+@Composable
+private fun SmsReadingStatus(reading: SmsReadings.Reading, connection: JSONObject?, stop: () -> Unit) {
+    // More than one request: stopping keeps what's been read, so it says Stop rather than Cancel. Between
+    // two requests the next isn't planned yet, so once it's more than one it stays so.
+    val several = remember(reading.since) { booleanArrayOf(false) }
+    if (reading.total > (reading.part.takeIf { it > 0 } ?: SmsBatchSize) || reading.read in 1 until reading.total) several[0] = true
+    val requests = several[0]
+    val live = reading.live
+    val tallest = remember(reading.since) { IntArray(2) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(R.string.sms_reading_by, connection?.let { reader(it) }.orEmpty()), style = MaterialTheme.typography.titleMedium, color = ur.text)
+        // What the assistant is doing and the time so far: a long answer shouldn't look stuck. Figures keep their
+        // width as they count, and a line that wrapped keeps its room, so nothing under it moves.
+        val seconds by produceState(0L, reading.since) { while (true) { value = (System.currentTimeMillis() - reading.since) / 1000; delay(1000) } }
+        Row(Modifier.keepTallest(tallest), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(smsLiveText(live, reading.part), Modifier.weight(1f).testTag("sms-live"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2)
+            Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted)
+        }
+        Column {
+            // Its answer fills the bar as it covers the texts it reads in full; its corrections and formats, of no
+            // known length, run the bar instead. One gives way to the other with a fade.
+            val share = live?.takeIf { it.stage == "writing" && it.read > 0 && it.section !in setOf("corrections", "templates") }
+                ?.let { (it.written.toFloat() / it.read).coerceIn(0f, 1f) }
+            val shown by animateFloatAsState(share ?: 0f, tween(300), label = "sms written")
+            Crossfade(share != null, animationSpec = tween(200), label = "sms bar") { known ->
+                if (known) LinearProgressIndicator(progress = { shown }, modifier = Modifier.fillMaxWidth(), color = ur.accent)
+                else LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent)
+            }
+            SmsThought(live?.thought.orEmpty(), reading.since)
+        }
+        if (requests) {
+            Text(countText(R.plurals.sms_reading_progress, reading.total, Money.count(reading.read.toLong())), style = MaterialTheme.typography.bodySmall.merge(Tabular),
+                color = ur.text2, modifier = Modifier.testTag("sms-progress"))
+            Text(stringResource(R.string.sms_reading_keep), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+        }
+        TextButton(stop, Modifier.align(Alignment.End).testTag("sms-stop")) {
+            Text(stringResource(if (requests) R.string.sms_stop_reading else R.string.common_cancel), color = ur.accent)
+        }
+    }
+}
+
+/**
+ * The assistant's latest thought, under the bar. Its two lines' room opens with the first thought and
+ * stays: a model that shares none leaves no gap. A new thought rises into place over the last; one
+ * that only grows as the assistant writes it grows where it is.
+ */
+@Composable
+private fun SmsThought(thought: String, since: Long) {
+    val turn = remember(since) { SmsThoughtTurn() }
+    turn.next(thought)
+    AnimatedVisibility(turn.count > 0, enter = expandVertically(tween(260, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) + fadeIn(tween(200, delayMillis = 60))) {
+        AnimatedContent(turn.count to thought, Modifier.padding(top = 10.dp), transitionSpec = {
+            (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 3 }) togetherWith
+                (fadeOut(tween(140)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 3 })
+        }, contentKey = { it.first }, contentAlignment = Alignment.TopStart, label = "sms thought") { (_, text) ->
+            Text(text, Modifier.fillMaxWidth().then(if (text.isNotBlank()) Modifier.testTag("sms-thought") else Modifier),
+                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = ur.muted,
+                fontStyle = FontStyle.Italic, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Counts the assistant's thoughts as they're shown: one that doesn't carry on from the last is a new one. */
+private class SmsThoughtTurn {
+    var count = 0; private set
+    private var last = ""
+    fun next(thought: String) {
+        if (thought == last) return
+        // The first thought opens its room; after that a thought gone (between requests) is a new, empty one.
+        if (thought.isNotBlank() || count > 0) {
+            val growing = last.isNotBlank() && thought.isNotBlank() && thought.startsWith(last.removeSuffix("…").trimEnd())
+            if (!growing) count++
+        }
+        last = thought
+    }
+}
+
+/**
+ * Checking what was read against the budget, usually done in a moment. After a reading it says so at
+ * once (the user watched it read); otherwise only once it's slow, in room kept meanwhile.
+ */
+@Composable
+private fun SmsCheckingStatus(said: Boolean) {
+    val shown by animateFloatAsState(if (said) 1f else 0f, tween(200), label = "sms checking")
+    Text(stringResource(R.string.sms_checking), Modifier.alpha(shown).testTag("sms-checking"), style = MaterialTheme.typography.titleMedium, color = ur.text)
+    PageProgress(said)
+}
+
+/** The tick by "You're up to date": it springs in when the card turns to it, and is just there on a first look. */
+@Composable
+private fun SmsDoneMark(pop: Boolean) {
+    val shown = remember { androidx.compose.animation.core.MutableTransitionState(!pop).apply { targetState = true } }
+    AnimatedVisibility(shown, enter = scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 500f), initialScale = 0.4f) + fadeIn(tween(160))) {
+        Icon(Icons.Outlined.CheckCircle, null, Modifier.size(22.dp), tint = ur.positive)
+    }
+}
+
+/**
+ * Keeps the tallest height its content has had at this width, in [tallest] (width, height): a line
+ * that wraps and unwraps again doesn't move what's under it. The room kept is under the content.
+ */
+private fun Modifier.keepTallest(tallest: IntArray): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    if (placeable.width != tallest[0]) { tallest[0] = placeable.width; tallest[1] = 0 }
+    tallest[1] = maxOf(tallest[1], placeable.height)
+    layout(placeable.width, tallest[1].coerceIn(constraints.minHeight, constraints.maxHeight)) { placeable.place(0, 0) }
+}
+
 @Composable
 internal fun SmsImportScreen(budget: JSONObject, vm: BudgetViewModel, setDockHidden: (Boolean) -> Unit = {}, analyzer: SmsAnalyzer = NativeSmsAnalyzer,
                              decline: () -> Unit = {}) {
@@ -204,9 +348,37 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
     LaunchedEffect(page) { var seen = BankTextsAssistant.entered.value; BankTextsAssistant.entered.collect { if (it != seen) { seen = it; page.entered() } } }
     val readings by SmsReadings.state.collectAsState()
     val vmState by vm.state.collectAsState()
-    val reading = readings?.takeIf { it.budget == identity }
+    // The reading of this budget's texts: under way, or just ended until what it read is back from
+    // storage. Kept that long, the page goes on to checking what it read, never back to offering it.
+    val current = readings?.takeIf { it.budget == identity }
+    val lastReading = remember { arrayOf<SmsReadings.Reading?>(null) }
+    if (current != null) lastReading[0] = current else if (!page.catchingUp) lastReading[0] = null
+    val reading = current ?: lastReading[0]
     val stored = page.stored
     val batch = page.batch
+    val found = page.sorted
+    // What the card says. A reading that has read everything is as good as ended: what's left is checking it.
+    val stage = when {
+        current != null && current.read < current.total -> SmsCardStage.Reading
+        reading != null || page.stage == SmsStage.Settling || (batch != null && found == null) -> SmsCardStage.Checking
+        batch != null -> SmsCardStage.Review
+        page.waitingCount > 0 -> SmsCardStage.Waiting
+        else -> SmsCardStage.UpToDate
+    }
+    val memory = remember { SmsCardMemory() }
+    val slowCheck = heldFor(stage == SmsCardStage.Checking)
+    if (stage != memory.stage) {
+        // Checking what a reading found is said at once: the user watched it read.
+        if (stage == SmsCardStage.Checking) memory.said = memory.stage == SmsCardStage.Reading
+        if (memory.looked) memory.moved = true
+        memory.stage = stage
+    }
+    if (slowCheck) memory.said = true
+    // What's stored is read afresh each visit, never opened on from before: a text settled in the
+    // background since must not show (SmsPage). The first look waits for the review's check too, done
+    // in a moment, so the page comes whole; only a slow one shows its card checking.
+    if (page.loaded && (stage != SmsCardStage.Checking || memory.said)) memory.looked = true
+    val looked = memory.looked
     var listing by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -263,25 +435,32 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
     val ready = page.ready
     val consented = page.consented
     val names = stored.sources.joinToString(", ") { Money.own(it.sender) }
-    val waiting = page.waiting
+    // The texts being read aren't waiting: they're listed again only if the reading leaves them so.
+    val waiting = remember(page.waiting, reading?.ids) { reading?.ids?.let { ids -> page.waiting.filter { it.id !in ids } } ?: page.waiting }
     val waitingCount = page.waitingCount
     val since = stored.since
-    if (reviewBatch != null) SmsReview(budget, vm, reviewBatch, stored.mappings, close = page::close, change = page::edit,
-        saveCards = page::cards, finish = { ids, rest, outcomes -> page.finish(ids, rest = rest, outcomes = outcomes) }, again = { note -> page.prepare(reviewBatch.messages, note) }, discard = { discarding = true },
+    val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    // The review comes in from the end over Bank messages and goes back the same way, as an account's holdings do.
+    AnimatedContent(reviewBatch, Modifier.fillMaxSize(), transitionSpec = {
+        val way = (if (targetState != null) 1 else -1) * (if (ltr) 1 else -1)
+        val glide = tween<androidx.compose.ui.unit.IntOffset>(320, easing = FastOutSlowInEasing)
+        (slideInHorizontally(glide) { it * way / 6 } + fadeIn(tween(220, delayMillis = 40))) togetherWith
+            (slideOutHorizontally(glide) { -it * way / 12 } + fadeOut(tween(160)))
+    }, contentKey = { it != null }, label = "bank messages review") { open ->
+    if (open != null) SmsReview(budget, vm, open, stored.mappings, close = page::close, change = page::edit,
+        saveCards = page::cards, finish = { ids, rest, outcomes -> page.finish(ids, rest = rest, outcomes = outcomes) }, again = { note -> page.prepare(open.messages, note) }, discard = { discarding = true },
         edited = page::edited, accuracy = stored.templates.accuracy)
     else Box(Modifier.fillMaxSize()) {
         // The room kept under the list for what's over its foot (the choosing bar, the dock) eases as that changes.
         val footRoom by animateDpAsState(when { selecting -> 120.dp; disclosing -> 48.dp; else -> DockRoom }, tween(220), label = "inbox foot")
-        // What's stored is read afresh each visit, never opened on from before: a text settled in the
-        // background since must not show (SmsPage). The read is quick; what it finds the first time just
-        // shows rather than fading in, and changes after that move.
-        key(page.loaded) {
+        // What the page finds the first time just shows rather than fading in; changes after that move.
+        key(looked) {
         LazyColumn(Modifier.fillMaxSize().testTag("sms-inbox"), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 8.dp,
             bottom = footRoom),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // The assistant reads every text, so without one the page can do nothing: said first, before SMS access is asked for,
             // with the way there.
-            if (page.loaded && !ready) item(key = "assistant") { Box(pageItem()) {
+            if (looked && !ready) item(key = "assistant") { Box(pageItem()) {
                 if (connection == null) Notice(stringResource(R.string.sms_assistant_unknown), Modifier.testTag("sms-assistant-unknown"),
                     action = stringResource(R.string.assistant_try_again), onAction = page::retry)
                 else Notice(stringResource(R.string.sms_connect_assistant), Modifier.testTag("sms-connect-assistant"), tone = "info",
@@ -312,62 +491,32 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                 } }
             }
             // What's stored is being read for the first time: the page says so rather than showing nothing.
-            if (page.allowed && !page.loaded) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(200.dp)) }
-            if (page.allowed && stored.sources.isEmpty() && page.loaded) item(key = "empty") { Box(pageItem()) {
+            if (page.allowed && !looked) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(200.dp)) }
+            if (page.allowed && stored.sources.isEmpty() && looked) item(key = "empty") { Box(pageItem()) {
                 EmptyState(stringResource(R.string.sms_choose_bank_title), stringResource(R.string.sms_choose_bank_detail), stringResource(R.string.sms_choose_senders)) { pickSenders = true }
             } }
-            if (page.allowed && stored.sources.isNotEmpty()) {
+            if (page.allowed && looked && stored.sources.isNotEmpty()) {
                 item(key = "status") { Box(pageItem()) {
-                    // One stage of reading gives way to the next inside the card, which eases to its new height.
-                    ListCard(Modifier.testTag("sms-status").animateContentSize()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val found = page.sorted
-                        when {
-                            reading != null -> {
-                                // More than one request: stopping keeps what's been read, so it says Stop rather than Cancel.
-                                val requests = reading.total > (reading.part.takeIf { it > 0 } ?: SmsBatchSize)
-                                val live = reading.live
-                                Text(stringResource(R.string.sms_reading_by, connection?.let { reader(it) }.orEmpty()), style = MaterialTheme.typography.titleMedium, color = ur.text)
-                                // What the assistant is doing, its latest thought and the time so far: a long answer
-                                // shouldn't look stuck. Its answer fills the bar as it covers the texts it reads in full; its
-                                // corrections and formats, of no known length, run the bar instead.
-                                val seconds by produceState(0L, reading.since) { while (true) { value = (System.currentTimeMillis() - reading.since) / 1000; delay(1000) } }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text(smsLiveText(live, reading.part), Modifier.weight(1f).testTag("sms-live"), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
-                                    Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = MaterialTheme.typography.bodySmall, color = ur.muted)
-                                }
-                                val share = live?.takeIf { it.stage == "writing" && it.read > 0 && it.section !in setOf("corrections", "templates") }
-                                    ?.let { (it.written.toFloat() / it.read).coerceIn(0f, 1f) }
-                                val shown by androidx.compose.animation.core.animateFloatAsState(share ?: 0f, label = "sms-written")
-                                if (share != null) LinearProgressIndicator(progress = { shown }, modifier = Modifier.fillMaxWidth(), color = ur.accent)
-                                else LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent)
-                                live?.thought?.takeIf { it.isNotBlank() }?.let {
-                                    Text(it, Modifier.testTag("sms-thought"), style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = ur.muted,
-                                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (requests) {
-                                    Text(countText(R.plurals.sms_reading_progress, reading.total, Money.count(reading.read.toLong())), style = MaterialTheme.typography.bodySmall, color = ur.text2,
-                                        modifier = Modifier.testTag("sms-progress"))
-                                    Text(stringResource(R.string.sms_reading_keep), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-                                }
-                                TextButton(page::stop, Modifier.align(Alignment.End).testTag("sms-stop")) {
-                                    Text(stringResource(if (requests) R.string.sms_stop_reading else R.string.common_cancel), color = ur.accent)
-                                }
-                            }
-                            batch != null && found == null -> {
-                                // Checking is usually done in a moment: it says so only once it's slow, in room kept meanwhile.
-                                val slow = heldFor(true)
-                                Text(stringResource(R.string.sms_checking), Modifier.alpha(if (slow) 1f else 0f), style = MaterialTheme.typography.titleMedium, color = ur.text)
-                                PageProgress(slow)
-                            }
-                            batch != null && found != null -> {
-                                Text(countText(R.plurals.sms_to_review, found.needs), style = MaterialTheme.typography.titleMedium, color = ur.text, modifier = Modifier.testTag("sms-needs"))
-                                if (found.existing.isNotEmpty() || found.skipped.isNotEmpty())
-                                    Text(handledSummary(found.existing.size, found.skipped), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                    // One stage gives way to the next with a fade as the card eases to its new height; within one, the
+                    // card holds its height. A check too quick to be said just gives way to what it found.
+                    ListCard(Modifier.testTag("sms-status")) {
+                        AnimatedContent(SmsCardShown(stage, current, found, batch, memory.said), transitionSpec = {
+                            if (initialState.stage == SmsCardStage.Checking && !initialState.said) (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                            else (fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
+                        }, contentKey = { it.stage }, contentAlignment = Alignment.TopStart, label = "bank messages status") { shown ->
+                        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { when (shown.stage) {
+                            SmsCardStage.Reading -> shown.reading?.let { SmsReadingStatus(it, connection, page::stop) }
+                            SmsCardStage.Checking -> SmsCheckingStatus(shown.said)
+                            SmsCardStage.Review -> if (shown.found != null && shown.batch != null) {
+                                val needs = shown.found; val open = shown.batch
+                                Text(countText(R.plurals.sms_to_review, needs.needs), style = MaterialTheme.typography.titleMedium, color = ur.text, modifier = Modifier.testTag("sms-needs"))
+                                if (needs.existing.isNotEmpty() || needs.skipped.isNotEmpty())
+                                    Text(handledSummary(needs.existing.size, needs.skipped), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
                                 // Texts in a format the budget knows were read on the phone and checked by the assistant;
                                 // codes and formats it has confirmed enough to skip never left the phone.
-                                val templated = batch.templated; val kept = batch.kept
+                                val templated = open.templated; val kept = open.kept
                                 if (templated > 0 || kept > 0) Text(listOfNotNull(
-                                    templated.takeIf { it > 0 }?.let { countText(R.plurals.sms_by_template, it, Money.count((batch.messages.size - it - kept).toLong())) },
+                                    templated.takeIf { it > 0 }?.let { countText(R.plurals.sms_by_template, it, Money.count((open.messages.size - it - kept).toLong())) },
                                     kept.takeIf { it > 0 }?.let { countText(R.plurals.sms_kept_on_phone, it) },
                                 ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = ur.muted, modifier = Modifier.testTag("sms-by-template"))
                                 PrimaryButton(stringResource(R.string.sms_review_open), page::open, Modifier.fillMaxWidth().testTag("sms-review"))
@@ -380,7 +529,7 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                                     Text(stringResource(R.string.sms_discard_review), color = ur.accent)
                                 }
                             }
-                            waitingCount > 0 -> {
+                            SmsCardStage.Waiting -> {
                                 Text(countText(R.plurals.sms_new_messages, waitingCount), style = MaterialTheme.typography.titleMedium, color = ur.text)
                                 Text(stringResource(R.string.sms_from, names), style = MaterialTheme.typography.bodyMedium, color = ur.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 if (ready) {
@@ -390,12 +539,16 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                                     Text(stringResource(R.string.sms_reads_note), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                                 }
                             }
-                            else -> {
-                                Text(stringResource(R.string.sms_up_to_date), style = MaterialTheme.typography.titleMedium, color = ur.text, modifier = Modifier.testTag("sms-up-to-date"))
+                            SmsCardStage.UpToDate -> {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SmsDoneMark(memory.moved)
+                                    Text(stringResource(R.string.sms_up_to_date), style = MaterialTheme.typography.titleMedium, color = ur.text, modifier = Modifier.testTag("sms-up-to-date"))
+                                }
                                 Text(stored.last?.let { lastText(it) } ?: stringResource(R.string.sms_up_to_date_detail, names), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
                             }
+                        } }
                         }
-                    } }
+                    }
                 } }
                 if (!page.receiving) item(key = "receive") { Box(pageItem()) { Notice(stringResource(R.string.sms_receive_needed), action = stringResource(R.string.sms_allow), onAction = { permission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)) }) } }
                 if (waiting.isNotEmpty()) {
@@ -472,6 +625,7 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
             }
         }
         }
+    }
     }
     if (pickSenders && page.allowed) SmsSenderPicker(stored.sources, { pickSenders = false; pickFailure = null }, suggested = remember(budget) { SmsStart.suggested(budget) },
         building = remember(budget) { budget.rows("accounts").none { !it.optBoolean("archived") } }, busy = page.busy, failure = pickFailure, save = { chosen, start ->
