@@ -187,6 +187,19 @@ pub fn needs_category(budget: &Budget) -> usize {
         .count()
 }
 
+/// The person's day `t` was added on. `createdAt` is UTC and `today` is theirs, so its day can be
+/// a day either side: one after today is today (an evening west of UTC), and the day before is
+/// today when the entry is dated today (just after midnight east of UTC, with the date the form
+/// fills in). Without a `createdAt`, its date.
+fn entered_on<'a>(t: &'a crate::domain::Transaction, today: &'a str) -> &'a str {
+    match t.created_at().and_then(|at| at.get(..10)) {
+        Some(day) if day > today => today,
+        Some(day) if t.date == today && days_between(day, today) == Some(1) => today,
+        Some(day) => day,
+        None => t.date.as_str(),
+    }
+}
+
 fn days_between(from: &str, to: &str) -> Option<i64> {
     let parse = |d: &str| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
     Some((parse(to)? - parse(from)?).num_days())
@@ -198,17 +211,14 @@ pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
     let budgeted = |id: &str| budget.accounts.iter().any(|a| a.id == id && a.on_budget());
     let step = |id, title, detail, done, action| Step { id, title, detail, done, action, other: None, account_id: None, category_id: None };
 
-    // When something was last entered or imported: the day it was added (UTC, so up to a day off
-    // the person's), or its date where it has no record of that. Scheduled entries post
-    // themselves, so they don't count as bringing anything in.
+    // When something was last entered or imported: the day it was added, or its date where it
+    // has no record of that. Scheduled entries post themselves, so they don't count as bringing
+    // anything in.
     let last = budget
         .transactions
         .iter()
         .filter(|t| budgeted(&t.account_id) && !t.id.starts_with("scheduled:"))
-        .filter_map(|t| match t.created_at() {
-            Some(at) => at.get(..10),
-            None => Some(t.date.as_str()),
-        })
+        .map(|t| entered_on(t, today))
         .filter(|day| *day <= today)
         .max();
     let since = last.and_then(|d| days_between(d, today));
@@ -453,6 +463,23 @@ mod tests {
         assert!(step(&b).done);
         b.transactions.last_mut().unwrap().set_created_at("2026-10-18T09:00:00.000Z");
         assert!(!step(&b).done);
+        // UTC is a day either side of the person's day near midnight. West of UTC, an evening
+        // entry is stamped tomorrow; east of it, one just after midnight, dated today, yesterday.
+        let mut west = purchase();
+        west.id = "west".into();
+        west.account_id = "cash".into();
+        west.date = "2026-10-20".into();
+        west.set_created_at("2026-10-21T01:00:00.000Z");
+        let mut east = west.clone();
+        east.id = "east".into();
+        east.set_created_at("2026-10-19T21:02:00.000Z");
+        for entry in [west, east] {
+            let mut only = b.clone();
+            only.transactions.retain(|t| t.id != "late");
+            only.transactions.push(entry);
+            assert!(step(&only).done);
+            assert_eq!(step(&only).detail.text, "Last entry today.");
+        }
         // A schedule posting itself today isn't spending brought in.
         let mut posted = purchase();
         posted.id = "scheduled:rent:2026-10-20".into();
