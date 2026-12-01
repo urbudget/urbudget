@@ -94,6 +94,16 @@ export const targetSentence = (target: TargetText) =>
 export const targetLine = (target: TargetText, amount: ReactNode) =>
   target.amount === null ? t(target.text) : t(target.text, { ...target.values, amount });
 
+/**
+ * Selects a just-focused amount's text a frame later, once it shows the raw number, if it still has
+ * focus. In WebKit and Blink select() also focuses the field, so without that check two fields
+ * focused in the same frame would take focus back from each other every frame, forever.
+ */
+export const selectWhileFocused = (input: HTMLInputElement) =>
+  requestAnimationFrame(() => {
+    if (input.ownerDocument.activeElement === input) input.select();
+  });
+
 /** Shows the budget's currency format; switches to the raw number while focused. Accepts math. Enter moves down. */
 export function AmountInput({
   amount,
@@ -108,10 +118,19 @@ export function AmountInput({
   const [value, setValue] = useState(formatted);
   const [focused, setFocused] = useState(false);
   const [invalid, setInvalid] = useState(false);
+  /**
+   * The text was changed since the field took focus. Only then does leaving it save: a field
+   * left as it was saves nothing, so it never puts back an amount the budget changed while it
+   * had focus. (That was a change nobody made, and it took an applied card's Undo away.)
+   */
+  const typed = useRef(false);
+  const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!focused) setValue(formatted);
-  }, [formatted, focused]);
+    else if (!typed.current) followAmount(field.current, editableAmount(amount), setValue);
+  }, [amount, formatted, focused]);
   const commit = () => {
+    if (!typed.current) return setInvalid(false);
     try {
       const parsed = evaluateAmount(value);
       setInvalid(false);
@@ -122,6 +141,7 @@ export function AmountInput({
   };
   return (
     <input
+      ref={field}
       className={`amount-input${invalid ? " invalid" : ""}`}
       aria-label={label}
       aria-invalid={invalid}
@@ -129,14 +149,17 @@ export function AmountInput({
       inputMode="decimal"
       value={value}
       onFocus={(e) => {
-        const input = e.currentTarget;
         setFocused(true);
         setValue(editableAmount(amount));
-        requestAnimationFrame(() => input.select());
+        selectWhileFocused(e.currentTarget);
       }}
-      onChange={(e) => setValue(e.target.value)}
+      onChange={(e) => {
+        typed.current = true;
+        setValue(e.target.value);
+      }}
       onBlur={() => {
         commit();
+        typed.current = false;
         setFocused(false);
       }}
       onKeyDown={(e) => {
@@ -147,6 +170,7 @@ export function AmountInput({
           else e.currentTarget.blur();
         }
         if (e.key === "Escape") {
+          typed.current = false;
           setValue(editableAmount(amount));
           setInvalid(false);
           requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
@@ -155,6 +179,16 @@ export function AmountInput({
     />
   );
 }
+
+/**
+ * A focused amount field nobody has typed in shows the budget's amount as it is now (an
+ * assistant's card applied, say), still selected to type over: never the one it took focus with.
+ */
+export const followAmount = (input: HTMLInputElement | null, text: string, show: (text: string) => void) => {
+  if (!input || input.value === text) return;
+  show(text);
+  selectWhileFocused(input);
+};
 
 /** A name field: Enter or blur saves, Escape cancels. */
 export function NameInput({

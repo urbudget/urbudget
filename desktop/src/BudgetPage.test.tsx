@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { produce } from "immer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("./bridge", () => ({
   api: {
@@ -11,6 +11,7 @@ vi.mock("./bridge", () => ({
 import { BudgetPage } from "./BudgetPage";
 import { categoryActivity } from "./ActivityPopover";
 import { demoBudget } from "./demo";
+import { editableAmount, money } from "./format";
 import { ToastProvider } from "./ui";
 import { today, type Budget, type Summary } from "./types";
 
@@ -132,6 +133,115 @@ it("renames a category in place with F2 and Enter", () => {
   fireEvent.change(input, { target: { value: "Food shop" } });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(result().categories.find((c) => c.id === groceries.id)!.name).toBe("Food shop");
+});
+
+it("puts nothing back from an Assigned amount that was only focused when the budget changed under it", () => {
+  // An assistant's card applied while Groceries' amount had focus (a script, or focus going back
+  // and forth, can leave it there): leaving the field saved the amount it took focus with, which
+  // put the card's change back by itself and took the card's Undo away.
+  const budget = demoBudget();
+  const edit = vi.fn();
+  const summary = (assigned: number): Summary => ({
+    readyToAssign: 0,
+    assigned,
+    activity: 0,
+    available: 0,
+    income: 0,
+    netWorth: 0,
+    accounts: [],
+    categories: budget.categories.map((c) => ({ id: c.id, assigned: c.id === "groceries" ? assigned : 0, activity: 0, available: 0, carried: 0 })),
+  });
+  const page = (s: Summary) => (
+    <ToastProvider>
+      <BudgetPage budget={budget} summary={s} month={month} edit={edit} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} />
+    </ToastProvider>
+  );
+  const view = render(page(summary(30000)));
+  const field = screen.getByLabelText("Assigned to Groceries") as HTMLInputElement;
+  act(() => field.focus());
+  expect(field.value).toBe(editableAmount(30000));
+  // The card moves 50.00 into Groceries: the field, not typed in, shows it.
+  view.rerender(page(summary(35000)));
+  expect(field.value).toBe(editableAmount(35000));
+  act(() => field.blur());
+  expect(edit).not.toHaveBeenCalled();
+  expect(field.value).toBe(money(35000));
+  // Left with Escape, or with Enter to the next amount, it saves nothing either.
+  act(() => field.focus());
+  view.rerender(page(summary(40000)));
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(edit).not.toHaveBeenCalled();
+  // What the user types is saved, as ever.
+  act(() => field.focus());
+  fireEvent.change(field, { target: { value: "420" } });
+  act(() => field.blur());
+  expect(edit).toHaveBeenCalledTimes(1);
+});
+
+/**
+ * Frames run only when a test says, and select() takes focus as it does in WebKit and Blink (jsdom's
+ * leaves focus where it is), so an amount field selecting its text a frame late shows any focus it
+ * takes back.
+ */
+function framesWithSelectFocusing() {
+  const queue: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => queue.push(callback));
+  const select = HTMLInputElement.prototype.select;
+  const spy = vi.spyOn(HTMLInputElement.prototype, "select").mockImplementation(function (this: HTMLInputElement) {
+    this.focus();
+    select.call(this);
+  });
+  let moves = 0;
+  const count = () => moves++;
+  document.addEventListener("focusin", count);
+  onTestFinished(() => {
+    document.removeEventListener("focusin", count);
+    spy.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  /** Runs this many frames, each running what the one before asked for; says how often focus moved. */
+  return (frames: number) => {
+    moves = 0;
+    for (let i = 0; i < frames; i++) act(() => queue.splice(0).forEach((callback) => callback(performance.now())));
+    return moves;
+  };
+}
+
+it("lets two amounts focused in the same frame settle on the second, rather than trading focus forever", () => {
+  const runFrames = framesWithSelectFocusing();
+  setup();
+  runFrames(5);
+  const rent = screen.getByLabelText("Assigned to Rent") as HTMLInputElement;
+  const groceries = screen.getByLabelText("Assigned to Groceries") as HTMLInputElement;
+  act(() => {
+    rent.focus();
+    groceries.focus();
+  });
+  expect(runFrames(5)).toBe(0);
+  expect(document.activeElement).toBe(groceries);
+  // The field that kept focus still has its text selected, ready to type over.
+  expect([groceries.selectionStart, groceries.selectionEnd]).toEqual([0, groceries.value.length]);
+});
+
+it("moves down the Assigned amounts with Enter, keeping each typed, even pressed before a field's text is selected", () => {
+  const runFrames = framesWithSelectFocusing();
+  const { result } = setup();
+  runFrames(5);
+  const field = (name: string) => screen.getByLabelText(`Assigned to ${name}`) as HTMLInputElement;
+  // Enter in the frame the field was focused in, as a script (or a quick hand) can press it.
+  act(() => field("Rent").focus());
+  fireEvent.change(field("Rent"), { target: { value: "12" } });
+  fireEvent.keyDown(field("Rent"), { key: "Enter" });
+  expect(document.activeElement).toBe(field("Groceries"));
+  expect(runFrames(5)).toBe(0);
+  expect(document.activeElement).toBe(field("Groceries"));
+  fireEvent.change(field("Groceries"), { target: { value: "30+5" } });
+  fireEvent.keyDown(field("Groceries"), { key: "Enter" });
+  expect(runFrames(5)).toBe(0);
+  expect(document.activeElement).toBe(field("Bills & utilities"));
+  const assigned = (id: string) => result().assignments.find((a) => a.categoryId === id && a.month === month)?.amount;
+  expect(assigned("rent")).toBe(1200);
+  expect(assigned("groceries")).toBe(3500);
 });
 
 it("selects categories with their checkboxes, Space on the name, and the header's box", () => {
