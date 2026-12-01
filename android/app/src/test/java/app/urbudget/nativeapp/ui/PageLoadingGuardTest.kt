@@ -26,7 +26,7 @@ class PageLoadingGuardTest {
     private val emptyStarts = mapOf(
         "AccountsReports.kt: LaunchedEffect(Unit) {" to
             "The account form offers a loan's imported terms once they're found; nothing waits on them and nothing shows until they are.",
-        "BudgetScreen.kt: LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen) {" to
+        "BudgetScreen.kt: LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen, minuteDone) {" to
             "The tip a new budget is at (GuideViews.kt): an optional card that shows once the engine names one. Nothing waits on it, the list keeps its place as it comes (KeepAtTop), and the last one stays while the next is asked for.",
         "BankImportDialog.kt: LaunchedEffect(content, session == null) {" to
             "Opens a reading session for a bank file just chosen, in its own sheet; its line under the header says when that's slow.",

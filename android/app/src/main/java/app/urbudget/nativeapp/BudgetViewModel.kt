@@ -128,6 +128,59 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun createBudget(name: String, currency: String, sample: Boolean = false, localOnly: Boolean = sample, template: String? = null, onSuccess: () -> Unit = {}) = enqueue {
         publish(repository.create(name, currency, sample, localOnly, template)); withContext(Dispatchers.Main) { onSuccess() }
     }
+    /** Makes the practice budget and opens it, off sync (BudgetRepository.practice); [restart] starts the open one over. */
+    fun practiceBudget(currency: String, restart: Boolean = false, onSuccess: () -> Unit = {}) {
+        val shown = state.value
+        val guard = if (restart) repository.replacementGuard(shown.budget, shown.budgetIdentity) else null
+        enqueue { publish(repository.practice(currency, restart, guard), replaced = restart); withContext(Dispatchers.Main) { onSuccess() } }
+    }
+    /**
+     * Learn's practice: opens the practice budget this device keeps, or makes it (and keeps its id), after
+     * noting the budget open now as the one Leave practice goes back to (NativePreferences).
+     */
+    fun openPractice(currency: String) {
+        viewModelScope.launch {
+            val prefs = NativePreferences(getApplication())
+            val library = runCatching { withContext(Dispatchers.IO) { libraryEntries() } }
+                .getOrElse { notifyError(it.message ?: Words[R.string.model_service_failed]); return@launch }
+            library.firstOrNull { it.optBoolean("current") }?.optString("id")?.takeIf { it.isNotEmpty() && it != prefs.guidePractice }?.let { prefs.guidePracticeFrom = it }
+            val kept = library.firstOrNull { it.optString("id") == prefs.guidePractice && opensFromLibrary(it) }
+            // Practice's tasks are about this month, whichever month the budget left was showing.
+            thisMonth()
+            if (kept != null) service("open_budget", JSONObject().put("id", kept.optString("id")))
+            else practiceBudget(currency) {
+                viewModelScope.launch {
+                    runCatching { withContext(Dispatchers.IO) { libraryEntries() } }.getOrNull()?.firstOrNull { it.optBoolean("current") }?.optString("id")
+                        ?.takeIf { it.isNotEmpty() }?.let { prefs.guidePractice = it }
+                }
+            }
+        }
+    }
+
+    /** Leave practice: back to the budget it was opened from (practiceReturn). */
+    fun leavePractice() {
+        viewModelScope.launch {
+            val prefs = NativePreferences(getApplication())
+            val library = runCatching { withContext(Dispatchers.IO) { libraryEntries() } }
+                .getOrElse { notifyError(it.message ?: Words[R.string.model_service_failed]); return@launch }
+            val target = practiceReturn(prefs.guidePracticeFrom, prefs.guidePractice, library) ?: return@launch
+            // Back on this month, where the first month's card is, whichever month practice was showing.
+            thisMonth()
+            service("open_budget", JSONObject().put("id", target.optString("id")))
+        }
+    }
+
+    /** Turns the month back to this one before another budget opens, which opens on the month last shown. */
+    private suspend fun thisMonth() {
+        runCatching { withContext(Dispatchers.IO) { repository.selectMonth(YearMonth.now().toString()) } }
+    }
+
+    private fun libraryEntries(): List<JSONObject> {
+        NativeServices.initialize(getApplication())
+        val list = NativeServices.call("list_budgets") as JSONArray
+        return (0 until list.length()).mapNotNull(list::optJSONObject)
+    }
+
     fun importBudget(json: String) {
         val shown = state.value
         val guard = repository.replacementGuard(shown.budget, shown.budgetIdentity)

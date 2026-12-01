@@ -55,6 +55,18 @@ import app.urbudget.nativeapp.GuideTip
 import app.urbudget.nativeapp.TipAction
 import app.urbudget.nativeapp.TourStops
 import app.urbudget.nativeapp.isSampleBudget
+import app.urbudget.nativeapp.isPracticeBudget
+import app.urbudget.nativeapp.movedBetweenCategories
+import app.urbudget.nativeapp.journeyTicks
+import app.urbudget.nativeapp.tipSeen
+import app.urbudget.nativeapp.GuideCard
+import app.urbudget.nativeapp.guideCard
+import app.urbudget.nativeapp.PageHelp
+import app.urbudget.nativeapp.GuideMemory
+import app.urbudget.nativeapp.nextTask
+import app.urbudget.nativeapp.parseJourney
+import app.urbudget.nativeapp.parseTasks
+import app.urbudget.nativeapp.practiceTask
 import app.urbudget.nativeapp.parseTip
 import app.urbudget.nativeapp.sampleExit
 import app.urbudget.nativeapp.tipsShown
@@ -130,6 +142,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val tour = LocalTour.current
     var tip by remember { mutableStateOf<GuideTip?>(null) }
     var lesson by remember { mutableStateOf(false) }
+    // Part two (LearnViews.kt): Learn, the check-in and the app's other flows, and the editor a category opens at.
+    val guide = LocalGuide.current
+    val guideAct = LocalGuideAct.current
+    var categoryStart by remember { mutableStateOf("main") }
+    var practiceTasks by remember { mutableStateOf(false) }
     BackHandler(filter != "all") { filter = "all" }
     // A widget's tap (App.kt): this month's category, Cover or Assign filled in, or the Unassigned sheet.
     var requestDone by rememberSaveable { mutableIntStateOf(0) }
@@ -186,32 +203,94 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val assignedWidth by animateDpAsState(widths.first, tween(300), label = "assigned column")
     val availableWidth by animateDpAsState(widths.second, tween(300), label = "available column")
     val current = YearMonth.now().toString()
+    // Practice from the beginning: a fresh practice budget, no task done or picked, back on this month,
+    // where the first task's Unassigned is.
+    fun startPracticeOver() { prefs.clearTasks(); prefs.practiceTask = null; onMonth(current); vm.practiceBudget(currency, restart = true) }
     val sample = remember(budget) { isSampleBudget(budget) }
+    // Learn's practice budget has its task bar in place of the tips and the first month: what's tried there isn't the person's own.
+    val practicing = remember(budget) { isPracticeBudget(budget) }
     // The engine is asked again whenever the budget, the month, the language or the tips seen change,
     // only for today's month and with the switch on: a tip closed makes way for the next, as on desktop
     // and iPhone.
     val tipLanguage = languageKey()
-    val askTip = tipsShown(month, current, prefs.guideTips)
+    val askTip = tipsShown(month, current, prefs.guideTips) && !practicing
     var tipsSeen by remember { mutableIntStateOf(0) }
-    LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen) {
+    val minuteDone = GuideMemory.MINUTE_LESSON in prefs.guideLessons
+    LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen, minuteDone) {
         if (!askTip) { tip = null; return@LaunchedEffect }
-        val seen = prefs.guideSeen
-        vm.await("guideTip", JSONObject().put("month", month).put("today", LocalDate.now().toString()).put("seen", JSONArray(seen.toList())))
+        // Having finished How budgeting works, anywhere, the welcome tip leads with the tour instead (tipSeen).
+        val seen = tipSeen(prefs.guideSeen, prefs.guideLessons)
+        vm.await("guideTip", JSONObject().put("month", month).put("today", LocalDate.now().toString()).put("seen", JSONArray(seen)))
             .onSuccess { reply -> tip = parseTip(reply)?.takeIf { it.id !in prefs.guideSeen } }
+    }
+    // Budget's own flows for the guide's buttons: covering a category (the overspent ones when none is
+    // named), Unassigned's sheet, assigning to a category on its keypad, and its target's editor.
+    fun budgetFlow(kind: String, category: String?) {
+        when (kind) {
+            "cover" -> if (category != null) moving = MoveRequest(category, "from") else filter = "overspent"
+            "assign" -> if (summary != null) assigning = true
+            "fund" -> category?.let { categoryStart = "main"; assignOnOpen = true; openCategory = it }
+            "target" -> category?.let { categoryStart = "target"; assignOnOpen = false; openCategory = it }
+        }
+    }
+    // The check-in's Cover it or Assign: once the sheet it opened closes (moving on from Unassigned's sheet to
+    // assign counts as still open), back to the check-in for the next step.
+    val flowOpen = moving != null || assigning
+    var flowWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(flowOpen) {
+        if (!flowOpen && flowWasOpen) guide?.backToCheckin("cover", "assign")
+        flowWasOpen = flowOpen
+    }
+    // The same, asked for from elsewhere (the check-in, How it adds up in Learn): in today's month, where they're about.
+    val shownMonthNow by rememberUpdatedState(month)
+    LaunchedEffect(guide?.budgetAsk) {
+        val ask = guide?.budgetAsk ?: return@LaunchedEffect
+        guide.budgetAsk = null
+        if (shownMonthNow != current) { onMonth(current); snapshotFlow { shownMonthNow }.first { it == current } }
+        budgetFlow(ask.kind, ask.categoryId)
     }
     // A tip's button, or its close: either way it's been seen, on this device, and goes.
     fun tipDone(shown: GuideTip, action: TipAction?) {
         prefs.markGuideSeen(shown.id)
         tip = null
         tipsSeen++
-        when (action?.kind) {
+        when (val kind = action?.kind) {
+            null, "done" -> {}
             "lesson" -> lesson = true
             "tour" -> tour?.request()
-            "cover" -> shown.categoryId?.let { moving = MoveRequest(it, "from") }
-            "assign" -> if (summary != null) assigning = true
-            "guide" -> shown.path?.let { vm.service("account_open", JSONObject().put("next", it)) }
+            "cover", "assign", "fund", "target" -> budgetFlow(kind, shown.categoryId)
+            else -> guideAct(GuideAct(kind, shown.categoryId, shown.accountId, shown.lesson, shown.path))
         }
     }
+    // Your first month (guide/journey.rs), in today's month on a budget that's new, until it's hidden: the
+    // milestones done stay done (kept on the device), and the ticks the app records go with the question.
+    val today = LocalDate.now().toString()
+    // Each budget's own: practice, or a second budget, never ticks another's milestones.
+    val firstMonth = remember(vm) { prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)) }
+    val askJourney = month == current && !practicing && !firstMonth.hidden
+    // The engine counts the app's ticks ("accounts", "moved") and the milestones this device keeps done alike,
+    // so its summary comes with the five the card shows done, and stays when Unassigned has money again.
+    val journeyNow = rememberPrepared(budget, askJourney, firstMonth.ticks, firstMonth.milestones, tipLanguage, today) {
+        if (!askJourney) null else vm.await("guideJourney", JSONObject().put("today", today).put("ticks", JSONArray(journeyTicks(firstMonth.ticks, firstMonth.milestones)))).getOrNull()?.let(::parseJourney)
+    }
+    LaunchedEffect(journeyNow) { journeyNow?.milestones?.filter { it.done }?.map { it.id }?.let(firstMonth::keep) }
+    // "The plan bent": money moved between two categories, whichever way it was moved (the move sheet ticks
+    // a cover from Unassigned itself). Read from the budget's own record, so the assistant's moves count too.
+    LaunchedEffect(budget, practicing) {
+        if (!practicing && "moved" !in firstMonth.ticks && movedBetweenCategories(budget.optJSONArray("moneyMoves"))) firstMonth.tick("moved")
+    }
+    val journey = journeyNow?.takeIf { askJourney }?.keeping(firstMonth.milestones)
+    // Practice (guide/practice.rs): which tasks the practice budget shows done, kept done once they are.
+    val practiceWords = if (practicing) rememberLearn()?.firstOrNull()?.tasks.orEmpty() else emptyList()
+    val taskStates = rememberPrepared(budget, practicing, current) {
+        if (!practicing) null else vm.await("guideTasks", JSONObject().put("month", current)).getOrNull()?.let(::parseTasks)
+    }
+    LaunchedEffect(taskStates) { taskStates?.filter { it.second }?.map { it.first }?.let(prefs::markTasksDone) }
+    val taskOrder = practiceWords.map { it.id }
+    val tasksDone = prefs.guideTasks + taskStates.orEmpty().filter { it.second }.map { it.first }
+    val task = practiceTask(taskOrder, tasksDone, prefs.practiceTask)
+    // The task shown stays the one shown once it's done, saying what to notice, until Next task.
+    LaunchedEffect(task) { if (practicing && task != null && prefs.practiceTask == null) prefs.practiceTask = task }
     // Asked for the tour (Help, the welcome tip, the lesson's last card): once the page is drawn it goes to
     // its top showing every category, and the tour starts on the stops on screen then.
     // Spending categories first, as on desktop and iPhone: a card's payment category fills itself as the
@@ -220,7 +299,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         .sortedBy { it.payment }.map { it.id })
     LaunchedEffect(tour, tour?.requested) {
         val asked = tour ?: return@LaunchedEffect
-        if (asked.requested <= asked.handled) return@LaunchedEffect
+        if (asked.requested <= asked.handled || asked.page != PageHelp.BUDGET) return@LaunchedEffect
         asked.handled = asked.requested
         filter = "all"
         snapshotFlow { page.value != null }.first { it }
@@ -250,15 +329,17 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // to its side all along. The budget stays at one place in the layout, so it keeps its scroll.
     val split = LocalSplitList.current
     val docked = split != null && (openCategory != null || split.hinge)
+    // Four round buttons and the month with its arrows need a phone 400dp wide (the pane, beside a rail or hinge).
+    val helpInBar = (if (docked) split!!.list else windowWidth()) >= 400.dp
     @Composable
     fun categorySheet(id: String) = key(id) {
         val category = remember(budget, id) { budget.row("categories", id) }
         val total = remember(summary, id) { summary?.rows("categories")?.firstOrNull { it.text("id") == id } }
-        if (category != null) CategorySheet(category, budget, total, summary, month, vm, assignOnOpen, close = { openCategory = null },
+        if (category != null) CategorySheet(category, budget, total, summary, month, vm, assignOnOpen, close = { openCategory = null; categoryStart = "main" },
             move = { direction -> moving = MoveRequest(id, direction) },
             transactions = { target -> openCategory = null; onTransactions(target) },
             payCard = { account -> openCategory = null; onPayCard(account) },
-            arrange = { openCategory = null; arranging = ArrangeStart("categories", "category:$id") })
+            arrange = { openCategory = null; arranging = ArrangeStart("categories", "category:$id") }, startPage = categoryStart)
     }
     Row(Modifier.fillMaxSize()) {
     Box(if (docked) Modifier.width(split!!.list).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
@@ -274,8 +355,12 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                         // Expanding keeps Hidden folded; folding folds it too.
                         collapsed = if (names.all { it in collapsed }) listOf(HiddenGroup) else (names + HiddenGroup).distinct()
                     },
-                    addCategory = { adding = "" }, addGroup = { addingGroup = true }, arrange = { arranging = ArrangeStart() }, planMonth = { planning = true })
+                    addCategory = { adding = "" }, addGroup = { addingGroup = true }, arrange = { arranging = ArrangeStart() }, planMonth = { planning = true },
+                    checkin = guide?.let { { it.checkin = true } }, help = if (helpInBar) null else guide?.let { { it.help = PageHelp.BUDGET } })
             }
+            // Its help, balancing the two buttons at the bar's other end, either side of the month. A narrow
+            // phone hasn't the room for it beside the month's arrows: it's in the Views menu there.
+            if (helpInBar) PageHelpButton(PageHelp.BUDGET)
         }, center = { MonthSwitcher(shownMonth, month, onMonth) }, actions = bar)
         PageProgress(page)
     }) { val room = glassRoom(budgetList); PageContent(page, drawn) { Column(Modifier.fillMaxSize()) {
@@ -318,7 +403,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // request is taken once, so coming back to the tab doesn't mark them again.
         val tableRows by rememberUpdatedState(tableKeys)
         // Today's month only, and not under a view of some of the categories.
-        val shownTip = tip?.takeIf { shownMonth == current && month == current && filter == "all" && prefs.guideTips }
+        // One guide card at a time at the top of Budget (guideCard): closing or acting on a tip brings the first month back.
+        val tipDue = tip != null && shownMonth == current && month == current && filter == "all" && prefs.guideTips
+        val card = guideCard(practicing, tipDue, journey != null && shownMonth == current && filter == "all")
+        val shownTip = tip?.takeIf { card == GuideCard.Tip }
+        val shownJourney = journey?.takeIf { card == GuideCard.FirstMonth }
         LaunchedEffect(showing?.key) {
             val target = showing?.takeIf { it.key != shownKey && it.what.transactions.isEmpty() } ?: return@LaunchedEffect
             shownKey = target.key
@@ -337,8 +426,12 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         }
         // A notice, or the way back to this month, coming or going while the list is at its top shows
         // there, rather than landing above the screen's edge as the list holds its first row in place.
-        val leading = listOf(shownMonth != current, !noAccounts || shown.rta != 0L, shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty(),
-            shown.needsCategory.total > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null)
+        // What's assigned to later months, as a note under Unassigned. While the "Assigned ahead" tip says the same
+        // above it, the note steps aside, unless a later month is short (a warning the tip doesn't give).
+        val futureNote = (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) && (shownTip?.id != "ahead" || shown.shortfalls.isNotEmpty())
+        val leading = listOf(shownMonth != current, !noAccounts || shown.rta != 0L, futureNote,
+            shown.needsCategory.total > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
+            shownJourney != null, practicing)
         KeepAtTop(budgetList, leading)
         LazyColumn(Modifier.fillMaxSize().then(if (wide) Modifier.padding(horizontal = 10.dp) else Modifier).testTag("budget-list").tourTarget(TourStops.LIST), state = budgetList, contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
             // The month's last good figures, with why they couldn't be updated.
@@ -346,10 +439,31 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             if (sample) item(key = "sample", contentType = "notice") {
                 SampleBanner(budget, vm, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 8.dp))
             }
+            // Practice's task bar, where the sample's banner would be.
+            if (practicing) item(key = "practice", contentType = "notice") {
+                val words = practiceWords.firstOrNull { it.id == task }
+                PracticeBar(words, taskOrder.indexOf(task) + 1, taskOrder.size, task != null && task in tasksDone,
+                    next = { prefs.practiceTask = nextTask(taskOrder, tasksDone, task) },
+                    tasks = { practiceTasks = true }, leave = { vm.leavePractice() },
+                    startOver = ::startPracticeOver,
+                    modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
+            }
             // One tip at a time, under the sample's banner and over everything else.
             shownTip?.let { shownOne -> item(key = "guide-tip", contentType = "notice") {
                 TipCard(shownOne, currency, month, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp),
                     act = { tipDone(shownOne, it) }, hide = { tipDone(shownOne, null) })
+            } }
+            // Your first month, under the tip.
+            shownJourney?.let { shownOne -> item(key = "guide-journey", contentType = "notice") {
+                JourneyCard(shownOne, currency, act = { milestone, action ->
+                    when (action.kind) {
+                        "tick" -> firstMonth.tick(milestone.id)
+                        "assign" -> if (summary != null) assigning = true
+                        // Through the guide, as the check-in's are, so the account form knows the guide opened it.
+                        else -> guideAct(GuideAct(action.kind, lesson = milestone.lesson, own = true))
+                    }
+                }, checkin = { guide?.checkin = true }, hide = { firstMonth.hide() },
+                    modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
             } }
             if (shownMonth != current) item(key = "today", contentType = "today") {
                 Row(pageItem().fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center) {
@@ -363,7 +477,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                 UnassignedBanner(shown.rta, shownMonth, currency, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp).heldBack(leaving, page.slow)
                     .tourTarget(TourStops.UNASSIGNED)) { assigning = true }
             }
-            if (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) item(key = "future", contentType = "notice") {
+            if (futureNote) item(key = "future", contentType = "notice") {
                 val text = buildList {
                     if (shown.futureAssigned != 0L) add(stringResource(R.string.future_assigned, money(shown.futureAssigned, currency)))
                     if (shown.shortfalls.isNotEmpty()) {
@@ -462,6 +576,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     }
     if (!docked) openCategory?.let { id -> categorySheet(id) }
     moving?.let { request -> MoveMoneySheet(request, budget, summary, month, vm) { moving = null } }
+    if (practiceTasks) PracticeTasksSheet(practiceWords, tasksDone, task, pick = { picked -> prefs.practiceTask = picked; practiceTasks = false },
+        startOver = { practiceTasks = false; startPracticeOver() }) { practiceTasks = false }
     if (assigning && summary != null) UnassignedSheet(budget, summary, month, vm, close = { assigning = false },
         assignTo = { assigning = false; moving = MoveRequest(Unassigned, if (summary.optLong("readyToAssign") < 0) "from" else "to") },
         editIncome = { assigning = false; planning = true })
@@ -662,7 +778,7 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
 @Composable
 private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilter: (String) -> Unit, counts: Map<String, Int>, showHidden: Boolean,
                       setHidden: (Boolean) -> Unit, allCollapsed: Boolean, toggleAll: () -> Unit, addCategory: () -> Unit, addGroup: () -> Unit, arrange: () -> Unit,
-                      planMonth: () -> Unit) {
+                      planMonth: () -> Unit, checkin: (() -> Unit)? = null, help: (() -> Unit)? = null) {
     UrMenu(open, close) {
         BudgetViews.forEach { (id, label) ->
             val count = counts[id] ?: 0
@@ -685,6 +801,13 @@ private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilte
         UrMenuItem(text = { Text(stringResource(R.string.group_new)) }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = { addGroup(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.arrange_title)) }, leadingIcon = { Icon(Icons.Outlined.SwapVert, null) }, onClick = { arrange(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.month_note_income)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Notes, null) }, onClick = { planMonth(); close() })
+        // The weekly routine, a step away from the page it's mostly about.
+        if (checkin != null) {
+            MenuDivider()
+            UrMenuItem(text = { Text(stringResource(R.string.guide_checkin)) }, leadingIcon = { Icon(Icons.Outlined.EventAvailable, null) }, onClick = { checkin(); close() })
+        }
+        if (help != null) UrMenuItem(text = { Text(stringResource(R.string.guide_page_help)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, null) },
+            onClick = { help(); close() })
     }
 }
 

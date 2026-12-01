@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { TargetFields, type TargetMonthContext } from "./TargetFields";
+import { FormHelpButton } from "./GuideTour";
 import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
 import { uncategorizedTest } from "./uncategorized";
@@ -88,12 +89,15 @@ export function Modal({
   close,
   wide = false,
   className = "",
+  help,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   wide?: boolean;
   className?: string;
+  /** Beside the title: a form's ? for its tour (FormHelpButton). */
+  help?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Capture before React's child autoFocus runs during commit.
@@ -158,6 +162,7 @@ export function Modal({
       >
         <div className="modal-heading">
           <h2>{title}</h2>
+          {help}
           <button
             className="icon-button"
             onClick={close}
@@ -177,6 +182,7 @@ export function AccountForm({
   balance: current,
   budget,
   focusLoan,
+  guided = false,
   close,
   save,
 }: {
@@ -188,6 +194,8 @@ export function AccountForm({
   budget?: Budget;
   /** Opened from "Edit loan details": start in them. */
   focusLoan?: boolean;
+  /** Opened from the guide (Add an account): its tour starts by itself the first time. */
+  guided?: boolean;
   close: () => void;
   /** `loan` is the loan details to save, null to remove them, or left out when unchanged. */
   save: (a: Account, loan?: LoanTerms | null) => void;
@@ -243,6 +251,7 @@ export function AccountForm({
     <Modal
       title={initial ? t("Edit account") : t("New account")}
       close={close}
+      help={<FormHelpButton form="account" guided={guided} />}
     >
       <form
         onSubmit={(e) => {
@@ -291,7 +300,7 @@ export function AccountForm({
           />
         </label>
         <div className="form-grid">
-          <label>
+          <label data-form-stop="type">
             {t("Account type")}
             <select aria-label={t("Account type")} value={type} onChange={(e) => setType(e.target.value)}>
               {ACCOUNT_TYPES.map((g, i) => (
@@ -305,7 +314,7 @@ export function AccountForm({
               ))}
             </select>
           </label>
-          <label>
+          <label data-form-stop="balance">
             {t("Opening balance")}
             <input
               required
@@ -339,7 +348,7 @@ export function AccountForm({
           {t("This balance is the starting point, before any transactions you add.")}
         </p>
         {kind === "tracking" && (
-          <label className="checkbox-label">
+          <label className="checkbox-label" data-form-stop="netWorth">
             <input type="checkbox" checked={netWorth} onChange={(e) => setNetWorth(e.target.checked)} />
             {t("Count this account in net worth")}
           </label>
@@ -569,6 +578,7 @@ export function TransactionForm({
   repeatable = false,
   initialRepeat = "never",
   schedule = false,
+  guided = false,
   onCreateCategory,
 }: {
   /** Creates a category named in a category field; resolves to its id, or null if cancelled. */
@@ -587,6 +597,8 @@ export function TransactionForm({
   initialRepeat?: string;
   /** A schedule's transaction (ScheduleDialog): it's entered uncleared, so has no cleared boxes. */
   schedule?: boolean;
+  /** Opened from the guide (Add a transaction): its tour starts by itself the first time. */
+  guided?: boolean;
   defaultAccount?: string;
   close: () => void;
   /** `repeat` is a schedule frequency, when the user chose one. */
@@ -852,7 +864,7 @@ export function TransactionForm({
         </select>
       </label>
     ) : (
-      <div className="field">
+      <div className="field" data-form-stop="payee">
         <span>{t("Payee")}</span>
         <PayeeInput
           budget={budget}
@@ -870,18 +882,20 @@ export function TransactionForm({
       </div>
     );
   const amountField = (
-    <label>
+    <label data-form-stop="amount">
       {t("Amount ({currency})", { currency: budget.currency })}
       <input required inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
     </label>
   );
+  // The tour lights the whole of it for the category, then the Split button in it.
   const categoryField = needsCategory && (
-    <div className="split-section">
+    <div className="split-section" data-form-stop="category">
       <div className="split-label">
         {splits.length > 1 ? t("SPLIT CATEGORIES") : t("CATEGORY")}
         <button
           type="button"
           className="text-button"
+          data-form-stop="split"
           onClick={() => setSplits((s) => [...s, { categoryId: "", amount: "", memo: "", payee: "" }])}
         >
           <Plus size={14} />
@@ -986,6 +1000,14 @@ export function TransactionForm({
       {splits.length > 1 && (
         <p className="help">{t("Split amounts must add up to the total above. Use a negative split for a refund within a purchase.")}</p>
       )}
+      {/* What a category does here, where people get it wrong (docs/plans/learn-the-method-2.md). */}
+      {kind === "inflow" &&
+        splits.some((s) => s.categoryId && s.categoryId !== READY_TO_ASSIGN && !budget.categories.find((c) => c.id === s.categoryId)?.paymentAccountId) && (
+          <p className="help guide-form-hint">{t("Money in with a category is a refund to it. Pay and other income go to Unassigned.")}</p>
+        )}
+      {kind === "transfer" && !tracking && budget.accounts.find((a) => a.id === other)?.kind === "tracking" && (
+        <p className="help guide-form-hint">{t("This leaves your budget, so it needs a category, like spending.")}</p>
+      )}
     </div>
   );
   const flags = flagsOf(budget);
@@ -1036,7 +1058,7 @@ export function TransactionForm({
     </label>
   );
   const clearedFields = !schedule && (
-    <div className="button-row">
+    <div className="button-row" data-form-stop="cleared">
       <label className="checkbox-label">
         <input
           type="checkbox"
@@ -1089,11 +1111,12 @@ export function TransactionForm({
   );
   const heading = title ?? (isNew ? t("New transaction") : t("Edit transaction"));
   return (
-    <Modal title={heading} close={close}>
+    <Modal title={heading} close={close} help={<FormHelpButton form="transaction" guided={guided} />}>
       <form onSubmit={submit}>
         <div className="segmented">
           {kinds.map((k) => (
-            <button type="button" key={k} className={kind === k ? "selected" : ""} onClick={() => pickKind(k)}>
+            // What makes it a transfer, for the form's tour.
+            <button type="button" key={k} className={kind === k ? "selected" : ""} data-form-stop={k === "transfer" ? "transfer" : undefined} onClick={() => pickKind(k)}>
               {kindIcon(k)} {kindName(k)}
             </button>
           ))}

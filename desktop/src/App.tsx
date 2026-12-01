@@ -54,6 +54,10 @@ import { useSteady } from "./useSteady";
 import { useCategoryCreator } from "./NewCategory";
 import { CardPaymentForm } from "./CardPayment";
 import { GuideHost } from "./Guide";
+import { LearnPage } from "./GuideLearn";
+import { PracticeBar } from "./GuideHabit";
+import { checkinReturn, GuideActionsContext, usePracticeId, type GuideActions, type PageTour } from "./guideState";
+import { uncategorizedCounts } from "./uncategorized";
 import { getPref, resetLayout, usePref } from "./prefs";
 import { TitleBar, customTitleBar } from "./WindowControls";
 import { keyLabel } from "./platform";
@@ -65,12 +69,14 @@ import "./shell.css";
 /** How long after the last change the window counts as quiet, for work done ahead. */
 const QUIET_AFTER = 3000;
 
+// `guided`: opened from the guide (its first month, the check-in, a tip), so the form's tour
+// starts by itself the first time (GuideTour.tsx).
 type Dialog =
-  | { type: "account"; account?: Account; focusLoan?: boolean }
+  | { type: "account"; account?: Account; focusLoan?: boolean; guided?: boolean }
   | { type: "loanPayment"; account: Account }
   | { type: "planner"; account: Account }
   | { type: "category"; category?: Category }
-  | { type: "transaction"; transaction?: Transaction; isNew?: boolean; repeat?: string }
+  | { type: "transaction"; transaction?: Transaction; isNew?: boolean; repeat?: string; guided?: boolean }
   | { type: "reconcile"; account: Account }
   | { type: "payment"; account: Account }
   | { type: "bankSync"; account?: Account }
@@ -100,6 +106,7 @@ const titles: Record<Page, string> = {
   loans: msg("Loan details"),
   reports: msg("Reports"),
   payees: msg("Payees & rules"),
+  learn: msg("Learn"),
   settings: msg("Settings & data"),
   import: msg("Import a bank file"),
 };
@@ -333,7 +340,6 @@ export default function App() {
     setPage("settings");
   };
   /** The tour points at Budget's controls, so it starts there. */
-  const toBudget = useCallback(() => setPage("budget"), []);
   // Never so wide that the page between it and the sidebar has no room left.
   const assistantWidth = useAssistantWidth(layout.width);
   // The assistant's changes applied in this window, each with the budget as it was just before
@@ -523,6 +529,57 @@ export default function App() {
       fail(e, t("Couldn't open that budget: "));
       throw e;
     });
+  // The guide's buttons that open the app's own dialogs and pages (guideState.ts).
+  const guideActions: GuideActions = {
+    categorize: () => {
+      setAccountId("all");
+      setRegisterFilter({ uncategorized: true });
+      setPage("transactions");
+      categorizing.current = true;
+    },
+    reconcile: (id) => {
+      const account = budget?.accounts.find((a) => a.id === id);
+      if (account && currentSummary) setDialog({ type: "reconcile", account });
+    },
+    add: () => setDialog({ type: "transaction", isNew: true, guided: true }),
+    import: () => {
+      // A bank's file goes into an account the money is spent from: the first that isn't a card.
+      const open = budget?.accounts.filter((a) => !a.archived && a.kind !== "tracking") ?? [];
+      const account = open.find((a) => a.kind === "cash") ?? open[0];
+      if (account) openImport({ account: account.id });
+      else openSettings("import");
+    },
+    addAccount: () => setDialog({ type: "account", guided: true }),
+    openBudget: switchBudget,
+    budgetId,
+  };
+  // A check-in step's Reconcile or Add a transaction: back to the check-in when its dialog closes,
+  // saved or not (checkinReturn).
+  const shownDialog = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const was = shownDialog.current;
+    shownDialog.current = dialog?.type;
+    if ((was === "reconcile" || was === "transaction") && dialog?.type !== was) checkinReturn.done();
+  }, [dialog?.type]);
+  // Its Categorize: back once nothing needs a category, or on leaving the list of what does.
+  const categorizing = useRef(false);
+  const waiting = useMemo(() => (budget ? uncategorizedCounts(budget).total : 0), [budget?.transactions, budget?.accounts, budget?.categories]);
+  useEffect(() => {
+    if (!categorizing.current || (page === "transactions" && accountId === "all" && waiting > 0)) return;
+    categorizing.current = false;
+    checkinReturn.done();
+  }, [page, accountId, waiting]);
+  // Learn is a page: the guide's way to it, at the glossary when a word asked for it.
+  const [learnFocus, setLearnFocus] = useState({ n: 0, glossary: false });
+  const toLearnPage = useCallback((glossary: boolean) => {
+    setLearnFocus((now) => ({ n: now.n + 1, glossary }));
+    setPage("learn");
+  }, []);
+  // Accounts live in the sidebar, on every page: their tour stays where it is.
+  const toGuidePage = useCallback((guide: PageTour) => {
+    if (guide !== "accounts") setPage(guide);
+  }, []);
+  const practiceId = usePracticeId();
   const loadImport = async (file: File) => {
     try {
       const raw = JSON.parse(await file.text());
@@ -868,6 +925,7 @@ export default function App() {
 
   return (
     <HeaderSlotElements.Provider value={headerSlots}>
+    <GuideActionsContext.Provider value={guideActions}>
     <LoanActionsContext.Provider value={loanActions}>
     <InvestmentActionsContext.Provider value={investmentActions}>
     <div
@@ -967,6 +1025,7 @@ export default function App() {
         {/* The window's one progress line: the month's totals when they're slow (the page is inert
             meanwhile), or a page being slow to load or refresh. */}
         <PageProgressSlot active={calculating} label={t("Updating {month} totals…", { month: monthName(month) })}>
+        {budget && practiceId && budgetId === practiceId && ["budget", "transactions"].includes(page) && <PracticeBar budget={budget} />}
         <div key={formatKey} inert={calculating && ["budget", "transactions"].includes(page)} aria-busy={!currentSummary} className={`page-scroll${page === "transactions" || page === "budget" || page === "reports" ? " fill" : ""}`}>
           {/* A budget with no accounts isn't set up, whatever made it: one page offers the walkthrough. */}
           {page === "budget" && !budget.accounts.length && (
@@ -1060,6 +1119,7 @@ export default function App() {
             />
           )}
           {page === "payees" && <Payees budgetId={budgetId} budget={budget} edit={edit} transform={model.transform} undo={model.undo} />}
+          {page === "learn" && <LearnPage key={learnFocus.n} budget={budget} focus={learnFocus.glossary ? "glossary" : null} toBudget={() => setPage("budget")} />}
           {page === "import" && importing && (
             <ImportPage
               budget={budget}
@@ -1075,6 +1135,8 @@ export default function App() {
                 setAccountId(importing.account);
                 setRegisterFilter(undefined);
                 setPage("transactions");
+                // The check-in's Import a file, done: back to it for the next step.
+                checkinReturn.done();
                 toast({
                   message: tn(count, "Imported {count} transaction for review.", "Imported {count} transactions for review."),
                   action: { label: t("Undo"), onClick: model.undo },
@@ -1084,6 +1146,7 @@ export default function App() {
               onCancel={() => {
                 setImporting(null);
                 setPage("transactions");
+                checkinReturn.done();
               }}
               onAskAssistant={
                 // A file the assistant already converted goes back to it from its own card instead.
@@ -1219,6 +1282,7 @@ export default function App() {
           balance={dialog.account && balances.get(dialog.account.id)?.balance}
           budget={budget}
           focusLoan={dialog.focusLoan}
+          guided={dialog.guided}
           close={close}
           save={(account, loan) => {
             edit((d) => {
@@ -1255,8 +1319,8 @@ export default function App() {
           }}
         />
       )}
-      {/* How it works and the tour, opened from a tip, Settings or the welcome page. */}
-      <GuideHost toBudget={toBudget} />
+      {/* The guide's dialogs and tours, opened from a tip, Settings, a page's help or the welcome page. */}
+      <GuideHost toPage={toGuidePage} toLearn={toLearnPage} budget={budget ?? undefined} month={shownMonth} />
       {dialog?.type === "transaction" && (
         <TransactionForm
           budget={budget}
@@ -1264,6 +1328,7 @@ export default function App() {
           isNew={dialog.isNew ?? !dialog.transaction}
           repeatable={dialog.isNew ?? !dialog.transaction}
           initialRepeat={dialog.repeat}
+          guided={dialog.guided}
           defaultAccount={currentAccount?.id}
           close={close}
           onCreateCategory={newCategory.create}
@@ -1417,6 +1482,7 @@ export default function App() {
     </div>
     </InvestmentActionsContext.Provider>
     </LoanActionsContext.Provider>
+    </GuideActionsContext.Provider>
     </HeaderSlotElements.Provider>
   );
 }

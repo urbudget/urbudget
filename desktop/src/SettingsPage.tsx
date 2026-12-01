@@ -22,7 +22,6 @@ import type { Cloud } from "./cloud";
 import type { Updates } from "./updates";
 import { UpdateSetting } from "./UpdateNotice";
 import { PrivacySettings } from "./PrivacySettings";
-import { HowThisWorksRow } from "./HowThisWorks";
 import { GuideRows } from "./Guide";
 import { SendFeedbackRow } from "./Feedback";
 import { list, localDateTime, msg, t, tn, type LanguageSetting } from "./i18n";
@@ -460,7 +459,6 @@ export function SettingsPage({
                 </button>
               </div>
               <GuideRows />
-              <HowThisWorksRow />
               <SendFeedbackRow />
             </div>
           </section>

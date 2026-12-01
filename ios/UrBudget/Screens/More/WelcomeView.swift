@@ -127,12 +127,11 @@ struct WelcomeView: View {
 
     private var canCreate: Bool { !store.busy && !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    /// A new budget in this device's formats, with the chosen template's categories, and the getting-started steps.
+    /// A new budget in this device's formats, with the chosen template's categories; Budget then shows its first month.
     private func create() {
         let local = StarterBudget.localFormats(currency: currency)
         let number = local.number.with(decimal: decimal)
         let date = dateFormat
-        store.setUpFromWelcome = true
         store.createBudget(name: name, currency: currency, template: template, adjust: { budget in
             number.write(into: &budget)
             budget["dateFormat"] = .string(date)

@@ -1,6 +1,7 @@
 import AppIntents
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// Something asked of the app from outside it: the Home Screen quick action, or Siri, Spotlight,
 /// the Action button and Shortcuts through the app's shortcut. The root view carries it out.
@@ -13,6 +14,10 @@ final class AppActions {
 
     /// The action waiting for the app's screens, cleared once one takes it.
     var pending: Action?
+
+    /// The weekly check-in, asked for by its reminder or by Help: the tabs go to Budget, which
+    /// opens it and clears this.
+    var checkin: UUID?
 
     /// Where a card of the assistant asks the app to go as its sheet closes: the Transactions
     /// tab showing some transactions alone, or else the Budget tab on a month with the card's
@@ -38,6 +43,7 @@ final class AppActions {
         case "investments": return "brokers"
         case "bankConnections": return "banks"
         case "settings": return "settings"
+        case "learn": return "learn"
         default: return nil
         }
     }
@@ -159,6 +165,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             SyncBackground.register()
             WidgetBackground.register()
         }
+        // The weekly check-in's reminder opens the check-in, even when it starts the app.
+        UNUserNotificationCenter.current().delegate = self
         return true
     }
 
@@ -173,6 +181,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
         configuration.delegateClass = QuickActionSceneDelegate.self
         return configuration
+    }
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.notification.request.identifier == GuideReminder.id {
+            Task { @MainActor in AppActions.shared.checkin = UUID() }
+        }
+        completionHandler()
+    }
+
+    /// With the app open, the reminder still shows.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 }
 

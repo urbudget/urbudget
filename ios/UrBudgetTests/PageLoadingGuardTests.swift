@@ -40,6 +40,9 @@ final class PageLoadingGuardTests: XCTestCase {
         "Screens/Budget/ArrangeCategories.swift:ArrangeCategoriesView.body": "Lets the sheet finish rising before scrolling to the category it was opened on.",
         "Screens/Budget/BudgetView.swift:BudgetView.startTour": "Lets the list finish scrolling to its top, and a sheet or page that asked for the tour go, before the tour reads where its controls are.",
         "Screens/Budget/GuideOnBudget.swift:GuideTourOverlay.body": "Lets the bubble finish moving to the next stop before VoiceOver reads it.",
+        "Screens/Budget/GuideOnBudget.swift:GuideTourStarter.start": "Lets the page's help (or a lesson) finish closing, and the tab come in, before a page's tour reads where its controls are.",
+        "Screens/Budget/GuideJourney.swift:GuideCheckinSheet.body": "Lets the transaction form over the register finish closing before the check-in comes back once everything has a category.",
+        "Screens/Budget/BudgetView.swift:BudgetView.openCheckin": "Lets Settings (Help) or a sheet over Budget finish closing before the weekly check-in's sheet rises in its place.",
     ]
 
     private struct Found {

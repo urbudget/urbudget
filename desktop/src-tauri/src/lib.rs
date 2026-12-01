@@ -40,6 +40,42 @@ fn guide_lesson() -> Vec<urbudget_core::guide::LessonCard> {
     urbudget_core::guide::lesson()
 }
 
+/// Learn's lessons, glossary, tours and practice tasks, for the desktop (guide/content.rs).
+#[tauri::command]
+fn guide_learn() -> urbudget_core::guide::content::Learn {
+    urbudget_core::guide::content::learn(urbudget_core::guide::content::Platform::Desktop)
+}
+
+/// The practice budget: the sample, named Practice (guide/practice.rs). Nothing is saved.
+#[tauri::command]
+fn practice_budget(month: String, today: String, currency: Option<String>) -> Result<urbudget_core::domain::Budget, String> {
+    urbudget_core::guide::practice::practice_budget(&month, &today, currency)
+}
+
+/// How Unassigned or a category's Available adds up (guide/explain.rs).
+#[tauri::command]
+fn guide_explain(db: State<'_, Database>, patch: Option<Patch>, month: String, subject: urbudget_core::guide::explain::Subject) -> Result<urbudget_core::guide::explain::Explanation, String> {
+    urbudget_core::guide::explain::explain(&db.snapshot(patch)?, &month, &subject)
+}
+
+/// Which practice tasks the budget shows done (guide/practice.rs). `month` is today's.
+#[tauri::command]
+fn guide_tasks(db: State<'_, Database>, patch: Option<Patch>, month: String) -> Result<Vec<urbudget_core::guide::practice::TaskState>, String> {
+    urbudget_core::guide::practice::tasks(&db.snapshot(patch)?, &month)
+}
+
+/// The first month's milestones, or none on a budget that isn't new (guide/journey.rs).
+#[tauri::command]
+fn guide_journey(db: State<'_, Database>, patch: Option<Patch>, today: String, ticks: Vec<String>) -> Result<Option<urbudget_core::guide::journey::Journey>, String> {
+    urbudget_core::guide::journey::journey(&db.snapshot(patch)?, &today, &ticks)
+}
+
+/// The weekly check-in's steps (guide/journey.rs).
+#[tauri::command]
+fn guide_checkin(db: State<'_, Database>, patch: Option<Patch>, today: String) -> Result<urbudget_core::guide::journey::Checkin, String> {
+    urbudget_core::guide::journey::checkin(&db.snapshot(patch)?, &today)
+}
+
 /// The tip a new budget is at today, for the card on Budget (guide.rs). `seen` are the tips this
 /// device has shown already.
 #[tauri::command(async)]
@@ -613,6 +649,7 @@ pub fn run() {
             library::library_snapshot,
             library::library_open,
             library::library_trash,
+            library::library_purge,
             library::library_restore,
             library::library_review_deletion,
             library::library_evict,
@@ -625,6 +662,12 @@ pub fn run() {
             budget_templates,
             guide_lesson,
             guide_tip,
+            guide_learn,
+            practice_budget,
+            guide_explain,
+            guide_tasks,
+            guide_journey,
+            guide_checkin,
             setup_budget,
             setup_preview,
             upsert_transaction,

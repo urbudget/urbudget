@@ -68,6 +68,13 @@ import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.PageHelp
+import app.urbudget.nativeapp.leavesBudget
+import app.urbudget.nativeapp.pageTarget
+import app.urbudget.nativeapp.FormTours
+import app.urbudget.nativeapp.formTarget
+import app.urbudget.nativeapp.isPracticeBudget
+import app.urbudget.nativeapp.refundLine
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.Dispatchers
@@ -380,6 +387,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         else -> stringResource(R.string.tab_transactions)
     }
     val earliest = remember(budget) { budget.rows("transactions").minOfOrNull { it.text("date") } }
+    val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
     // On a large screen the register is the list, and a transaction opens beside it (the app puts the form there).
     ListDetail(detail = { RegisterPaneHint() }, list = { Box(Modifier.fillMaxSize()) {
         // The bar, and the search under it while it's open, float over the register, glass once transactions have scrolled under them.
@@ -399,9 +407,13 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 TextButton({ selected = if (allSelected) emptySet() else visibleIds.toSet() }, enabled = page.current) {
                     Text(if (allSelected) stringResource(R.string.selection_none) else stringResource(R.string.selection_all), color = ur.accent, fontWeight = FontWeight.Bold)
                 }
-            } else PhoneTopBar(title, subtitle = account?.let { accountTypeLabel(it) } ?: if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through) else null,
+            } else PhoneTopBar(title, subtitle = account?.let { accountTypeLabel(it) } ?: if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through)
+                // Learn's practice budget says so on every page.
+                else if (practicing) stringResource(R.string.guide_practice_budget) else null,
                 onBack = onBack, actions = {
-                RoundIconButton(Icons.Outlined.Search, stringResource(R.string.common_search), { searching = !searching; if (!searching) search = "" }, tint = if (searching) ur.accent else ur.text, dot = activeFilters > 0 && !searching)
+                PageHelpButton(PageHelp.TRANSACTIONS)
+                RoundIconButton(Icons.Outlined.Search, stringResource(R.string.common_search), { searching = !searching; if (!searching) search = "" },
+                    Modifier.tourTarget(pageTarget(PageHelp.TRANSACTIONS, "search")), tint = if (searching) ur.accent else ur.text, dot = activeFilters > 0 && !searching)
                 bar()
             })
             }
@@ -482,6 +494,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     }
                 }
                 val list = lines
+                val firstLine = list?.firstOrNull { it is TxLine }
                 // Lines that are worked out quickly come in with nothing before them; only a slow start shows the bar.
                 page.error?.let { message -> item(key = "error", contentType = "notice") { PageError(message, page.retry, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp)) } }
                 if (list == null) { if (page.error == null) item(key = "loading", contentType = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) } }
@@ -518,7 +531,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         else -> null
                     }
                     // A line acts on what it says (cleared, approved, which transaction): not while it's being replaced.
-                    Box(pageItem().then(if (edge != null) Modifier.clip(edge) else Modifier).heldBack(page)) { when (line) {
+                    // The first transaction is where the tour points to say a tap opens one.
+                    val first = line is TxLine && line === firstLine
+                    Box(pageItem().then(if (edge != null) Modifier.clip(edge) else Modifier).heldBack(page)
+                        .then(if (first) Modifier.tourTarget(pageTarget(PageHelp.TRANSACTIONS, "row")) else Modifier)) { when (line) {
                         is DayLine -> Band(line.label)
                         is TxLine -> TransactionLine(line, selecting, line.id in selected || !selecting && line.id == openId,
                             open = {
@@ -850,13 +866,17 @@ private fun balanced(rows: List<SplitDraft>, total: Long): List<SplitDraft> {
  * amount large on the keypad (digits fill in as cents and it does sums), then the payee, category,
  * account and date as rows of a card, and the rest in a second card. Without [categorizeTransfers]
  * a transfer takes no category even across the budget's edge: what a bank text's review can add.
+ * Its tour (the amount, the payee, a transfer, the category, cleared, splitting) is its ?'s, and starts
+ * by itself once when [fromGuide] opened it (the first month's or the check-in's Add a transaction) or
+ * on the practice budget (formTourStarts).
  */
 @Composable
 internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initialAccount: String, vm: BudgetViewModel, close: () -> Unit, saveOverride: ((JSONObject) -> Unit)? = null, dialogTitle: String? = null, extraFields: (@Composable () -> Unit)? = null,
-                               summary: JSONObject? = null, host: FormHost? = null, categorizeTransfers: Boolean = true,
+                               summary: JSONObject? = null, host: FormHost? = null, categorizeTransfers: Boolean = true, fromGuide: Boolean = false,
                                /** A new transaction's payee, category and account, filled in by a widget's Quick add or a shopping run. */
                                prefill: JSONObject? = null) {
     val placed = host ?: if (wideWindow()) FormHost.SideWindow else FormHost.Screen
+    val formTour = rememberFormTour(FormTours.TRANSACTION, fromGuide, isPracticeBudget(budget))
     val pane = (placed as? FormHost.Beside)?.pane
     val editorState by vm.state.collectAsStateWithLifecycle()
     val openedBudget = remember { budget }
@@ -917,6 +937,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val needsCategory = remember(budget, account, transfer) {
         transfer.isBlank() || categorizeTransfers && (budget.row("accounts", account)?.text("kind") == "tracking") != (budget.row("accounts", transfer)?.text("kind") == "tracking")
     }
+    // Money in with a category is a refund to it; a transfer out to a tracking account is spending, so it takes one.
+    val tracking = { id: String -> budget.row("accounts", id)?.text("kind") == "tracking" }
+    val refunds = refundLine(direction, category.isNotBlank() && category != Unassigned, transfer.isNotBlank(), splitMode)
+    val leaves = transfer.isNotBlank() && needsCategory && leavesBudget(direction, tracking(account), tracking(transfer))
     val rawDraft = JSONObject().put("account", account).put("payee", payee).put("date", date).put("memo", memo)
         .put("amountExpression", pad.text).put("direction", direction).put("status", status).put("transfer", transfer)
         .put("peerStatus", peerStatus).put("flag", flag).put("approved", approved).put("splitMode", splitMode)
@@ -974,37 +998,56 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
         }.onFailure { error = it.message }
     }
     val form: @Composable () -> Unit = {
+        // Cancel, the title and Save float over the form, glass once its fields have scrolled under them.
+        val formScroll = rememberScrollState()
+        // The tour over the whole form, inside whatever holds it (the screen, a side panel, the pane beside the register).
+        FormTourFrame(formTour, Modifier.fillMaxSize(), formScroll) {
         Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()
             .onGloballyPositioned { formBottom = it.boundsInWindow().bottom }) {
-            // Cancel, the title and Save float over the form, glass once its fields have scrolled under them.
-            val formScroll = rememberScrollState()
             GlassTop(Modifier.weight(1f), bar = 56.dp, top = {
-            Box(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 6.dp)) {
+            Box(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 6.dp).tourTarget(FormTours.BAR)) {
                 IconButton(cancel, Modifier.align(Alignment.CenterStart)) { Icon(Icons.Outlined.Close, stringResource(R.string.common_cancel), tint = ur.text) }
-                Text(dialogTitle ?: if (original == null) stringResource(R.string.transaction_new) else stringResource(R.string.transaction_edit), Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium, color = ur.text)
+                // The title, and the form's ? beside it.
+                TitleWithHelp(96.dp, Modifier.align(Alignment.Center).fillMaxWidth(), title = {
+                    Text(dialogTitle ?: if (original == null) stringResource(R.string.transaction_new) else stringResource(R.string.transaction_edit),
+                        style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }) { FormHelpButton(formTour) }
                 TextButton(save, Modifier.align(Alignment.CenterEnd).testTag("tx-save"), enabled = accounts.isNotEmpty() && !editorState.busy) {
                     Text(if (schedule || repeatable && repeat != "never" && date > today) stringResource(R.string.transaction_schedule_action) else stringResource(R.string.common_save), color = if (accounts.isNotEmpty()) ur.accent else ur.muted, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
             }
             }) {
-            Column(Modifier.fillMaxSize().verticalScroll(formScroll).padding(horizontal = Gutter).padding(top = glassRoom(formScroll)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxSize().tourTarget(FormTours.VIEW).verticalScroll(formScroll).padding(horizontal = Gutter).padding(top = glassRoom(formScroll)), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // Which way and how much: the tour's amount is both.
+                Column(Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "amount")), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Segmented(listOf("out" to stringResource(R.string.direction_outflow), "in" to stringResource(R.string.direction_inflow)), direction, { direction = it })
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface)
                     .clickable(onClickLabel = stringResource(R.string.amount_edit)) { keypad = true; pad.fresh = true }.padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     PadAmount(pad, currency, color = if (direction == "in") ur.positive else ur.text, sign = if (direction == "in") "+" else "−")
                     Text(if (keypad) stringResource(R.string.amount_type) else stringResource(R.string.amount_tap_to_change), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                 }
+                }
                 if (accounts.isEmpty()) Notice(stringResource(R.string.transaction_needs_account), tone = "info")
                 if (original?.text("status") == "reconciled" || original?.text("transferStatus") == "reconciled")
                     Notice(stringResource(R.string.transaction_reconciled_warning), icon = Icons.Outlined.Lock)
                 ListCard {
+                    // A transfer is chosen here too, from the other accounts at the top of the payee's list.
                     FormRow(Icons.Outlined.Storefront, stringResource(R.string.payee_label), when {
                         transfer.isNotBlank() -> stringResource(if (direction == "out") R.string.transfer_to else R.string.transfer_from, accountName(transfer) ?: stringResource(R.string.account_fallback_lower))
                         else -> payee.ifBlank { null }
-                    }, stringResource(R.string.payee_choose), divider = true) { keypad = false; picker = "payee" }
+                    }, stringResource(R.string.payee_choose), divider = true, modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "payee"))) { keypad = false; picker = "payee" }
                     AnimatedVisibility(!splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        FormRow(Icons.Outlined.Category, stringResource(R.string.category_label), categoryName(category), stringResource(R.string.category_choose),
-                            divider = true, attention = category.isBlank()) { keypad = false; picker = "category" }
+                        Column {
+                            FormRow(Icons.Outlined.Category, stringResource(R.string.category_label), categoryName(category), stringResource(R.string.category_choose),
+                                divider = !refunds && !leaves, attention = category.isBlank(), modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "category"))) { keypad = false; picker = "category" }
+                            // What the category means here, at the moment of choosing it (docs/plans/learn-the-method-2.md, part 2).
+                            AnimatedVisibility(refunds || leaves, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                Column {
+                                    FormLine(stringResource(if (leaves) R.string.guide_leaves_line else R.string.guide_refund_line))
+                                    Hairline(start = 52.dp)
+                                }
+                            }
+                        }
                     }
                     FormRow(budget.row("accounts", account)?.let(::accountIcon) ?: Icons.Outlined.AccountBalance, stringResource(R.string.account_label), accountName(account), stringResource(R.string.account_choose), divider = true) {
                         keypad = false; picker = "account"
@@ -1035,7 +1078,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                 // The split takes the category's place, under the fields it belongs with.
                 AnimatedVisibility(splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     SplitCard(splitRows, { splitRows = it }, pad.cents ?: 0L, currency, ::categoryName,
-                        pickCategory = { keypad = false; splitPicker = it }, unsplit = { splitMode = false; category = splitRows.firstOrNull()?.category ?: "" })
+                        pickCategory = { keypad = false; splitPicker = it }, unsplit = { splitMode = false; category = splitRows.firstOrNull()?.category ?: "" },
+                        modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "split")))
                 }
                 extraFields?.invoke()
                 ListCard {
@@ -1050,7 +1094,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     val here = accountName(account) ?: stringResource(R.string.account_this)
                     val there = accountName(transfer) ?: stringResource(R.string.account_other)
                     ClearedRow(if (transfer.isNotBlank()) stringResource(R.string.cleared_in, here) else stringResource(R.string.status_cleared),
-                        if (transfer.isNotBlank()) stringResource(R.string.reconciled_in, here) else stringResource(R.string.status_reconciled), status) { status = it; statusSet = true }
+                        if (transfer.isNotBlank()) stringResource(R.string.reconciled_in, here) else stringResource(R.string.status_reconciled), status,
+                        Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "cleared"))) { status = it; statusSet = true }
                     Hairline(start = 52.dp)
                     if (transfer.isNotBlank()) {
                         ClearedRow(stringResource(R.string.cleared_in, there), stringResource(R.string.reconciled_in, there), peerStatus) { peerStatus = it; statusSet = true }
@@ -1078,7 +1123,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     AnimatedVisibility(!splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         Column {
                             Hairline(start = 52.dp)
-                            FormRow(Icons.AutoMirrored.Outlined.CallSplit, stringResource(R.string.split_label), null, stringResource(R.string.split_between_categories), onClick = {
+                            FormRow(Icons.AutoMirrored.Outlined.CallSplit, stringResource(R.string.split_label), null, stringResource(R.string.split_between_categories),
+                                modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "split")), onClick = {
                                 keypad = false; splitMode = true
                                 if (splitRows.size < 2) splitRows = firstSplit(category, pad.cents ?: 0L)
                             })
@@ -1099,6 +1145,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     AmountKeypad(pad, { keypad = false; if (original == null && payee.isBlank() && transfer.isBlank()) picker = "payee" })
                 }
             }
+        }
         }
     }
     when (placed) {
@@ -1140,9 +1187,9 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
 
 /** Cleared as a switch, or locked once reconciled ([reconciledLabel] then). */
 @Composable
-private fun ClearedRow(label: String, reconciledLabel: String, status: String, set: (String) -> Unit) {
-    if (status == "reconciled") FormRow(Icons.Outlined.Lock, reconciledLabel, stringResource(R.string.reconciled_locked), "", onClick = null)
-    else Row(Modifier.fillMaxWidth().clickable(role = Role.Switch) { set(if (status == "cleared") "uncleared" else "cleared") }.padding(horizontal = 16.dp, vertical = 6.dp),
+private fun ClearedRow(label: String, reconciledLabel: String, status: String, modifier: Modifier = Modifier, set: (String) -> Unit) {
+    if (status == "reconciled") FormRow(Icons.Outlined.Lock, reconciledLabel, stringResource(R.string.reconciled_locked), "", modifier = modifier, onClick = null)
+    else Row(modifier.fillMaxWidth().clickable(role = Role.Switch) { set(if (status == "cleared") "uncleared" else "cleared") }.padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         ClearedMark(status, Modifier.size(22.dp))
         Text(label, Modifier.weight(1f).padding(start = 14.dp), style = MaterialTheme.typography.bodyLarge, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1152,9 +1199,9 @@ private fun ClearedRow(label: String, reconciledLabel: String, status: String, s
 
 /** A row of the transaction form: an icon, the field's value (or what to choose), a chevron. */
 @Composable
-private fun FormRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String?, placeholder: String, divider: Boolean = false,
-                    attention: Boolean = false, leading: (@Composable () -> Unit)? = null, onClick: (() -> Unit)?) {
-    Column {
+private fun FormRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String?, placeholder: String, modifier: Modifier = Modifier,
+                    divider: Boolean = false, attention: Boolean = false, leading: (@Composable () -> Unit)? = null, onClick: (() -> Unit)?) {
+    Column(modifier) {
         Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClickLabel = stringResource(R.string.choose_field, label), onClick = onClick) else Modifier)
             .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(22.dp), tint = if (attention) ur.warning else ur.muted)
@@ -1180,7 +1227,7 @@ private fun FormRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label
  */
 @Composable
 private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit, total: Long, currency: String, categoryName: (String) -> String?,
-                      pickCategory: (Int) -> Unit, unsplit: () -> Unit) {
+                      pickCategory: (Int) -> Unit, unsplit: () -> Unit, modifier: Modifier = Modifier) {
     val assigned = rows.sumOf { runCatching { amountValue(it.amount) }.getOrDefault(0L) }
     val left = total - assigned
     val latest by rememberUpdatedState(rows)
@@ -1188,7 +1235,7 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
     LaunchedEffect(total) { balanced(latest, total).takeIf { it != latest }?.let(update) }
     fun change(index: Int, edit: (SplitDraft) -> SplitDraft) = update(balanced(rows.mapIndexed { i, row -> if (i == index) edit(row) else row }, total))
     // A line added or taken away grows or shrinks the card, rather than the fields under it jumping.
-    ListCard(Modifier.testTag("split-card").animateContentSize()) {
+    ListCard(modifier.testTag("split-card").animateContentSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Outlined.CallSplit, null, Modifier.size(22.dp), tint = ur.accent)
             Text(stringResource(R.string.split_label), Modifier.weight(1f).padding(start = 14.dp), style = MaterialTheme.typography.titleMedium, color = ur.text)
@@ -1328,4 +1375,11 @@ private fun BulkTransactionDialog(ids: Set<String>, account: String, budget: JSO
             }
         }
     }
+}
+
+/** A line of words under a field of the transaction form, lined up with the fields' text. */
+@Composable
+private fun FormLine(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(start = 52.dp, end = 16.dp, top = 2.dp, bottom = 12.dp).testTag("tx-guide-line"),
+        style = MaterialTheme.typography.bodySmall, color = ur.text2)
 }

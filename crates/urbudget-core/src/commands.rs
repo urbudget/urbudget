@@ -231,6 +231,22 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &required::<String>(p, "today")?,
             &optional::<Vec<String>>(p, "seen")?.unwrap_or_default(),
         )?),
+        // How a number on Budget adds up: Unassigned, or a category's Available (guide/explain.rs).
+        "guideExplain" => encode(crate::guide::explain::explain(
+            budget,
+            &required::<String>(p, "month")?,
+            &required::<crate::guide::explain::Subject>(p, "subject")?,
+        )?),
+        // Which practice tasks the budget shows done (guide/practice.rs). `month` is today's.
+        "guideTasks" => encode(crate::guide::practice::tasks(budget, &required::<String>(p, "month")?)?),
+        // The first month's milestones, or null on a budget that isn't new (guide/journey.rs).
+        "guideJourney" => encode(crate::guide::journey::journey(
+            budget,
+            &required::<String>(p, "today")?,
+            &optional::<Vec<String>>(p, "ticks")?.unwrap_or_default(),
+        )?),
+        // The weekly check-in's steps (guide/journey.rs).
+        "guideCheckin" => encode(crate::guide::journey::checkin(budget, &required::<String>(p, "today")?)?),
         // An investment account's page (see `investment_stats`); null for an account no broker fills.
         // A positions file as a snapshot to look over before it's recorded (`positions_file`).
         "holdingsFile" => encode(crate::positions_file::read(&required::<String>(p, "content")?)?),

@@ -100,6 +100,8 @@ import app.urbudget.nativeapp.ForecastView
 import app.urbudget.nativeapp.INVESTMENTS_REPORT
 import app.urbudget.nativeapp.LegendItem
 import app.urbudget.nativeapp.MonthRange
+import app.urbudget.nativeapp.PageHelp
+import app.urbudget.nativeapp.pageTarget
 import app.urbudget.nativeapp.NEEDS_CATEGORY
 import app.urbudget.nativeapp.OverviewCard
 import app.urbudget.nativeapp.OverviewModel
@@ -358,7 +360,9 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
     val failed = page.error
     val model = page.value
     GlassTop(Modifier.fillMaxSize(), top = {
-        PhoneTopBar(title, actions = bar)
+        // Learn's practice budget says so on every page.
+        val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
+        PhoneTopBar(title, subtitle = if (practicing) stringResource(R.string.guide_practice_budget) else null, actions = { PageHelpButton(PageHelp.REPORTS); bar() })
         // Only a slow update says so; the cards it's updating are on the page meanwhile.
         PageProgress(page)
     }) {
@@ -369,7 +373,9 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
                 // Nothing here is held back: the month, and a card's way into its report, act on nothing the
                 // cards say; a card's own taps on its chart wait for current figures (LocalStale).
                 PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
-                    item(key = "month", contentType = "month") { Row(Modifier.fillMaxWidth()) { MonthSelector(month, onMonth) } }
+                    item(key = "month", contentType = "month") {
+                        Row(Modifier.fillMaxWidth()) { Box(Modifier.tourTarget(pageTarget(PageHelp.REPORTS, "range"))) { MonthSelector(month, onMonth) } }
+                    }
                     if (failed != null) item(key = "error", contentType = "error") {
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             FormError(failed)
@@ -386,9 +392,12 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
                             }
                         }
                     }
+                    val firstCard = model?.cards?.firstOrNull { it.report != INVESTMENTS_REPORT || holdings }?.report
                     model?.cards?.filter { it.report != INVESTMENTS_REPORT || holdings }?.chunked(across)?.forEach { row ->
                         item(key = row.first().report, contentType = "cards") {
-                            if (across == 1) OverviewCardView(row.first(), pageItem(), onOpen)
+                            // The first card is where the tour points to say each opens its report.
+                            val pick = if (row.first().report == firstCard) Modifier.tourTarget(pageTarget(PageHelp.REPORTS, "pick")) else Modifier
+                            if (across == 1) OverviewCardView(row.first(), pageItem().then(pick), onOpen)
                             else Row(pageItem().fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                                 row.forEach { card -> OverviewCardView(card, Modifier.weight(1f), onOpen) }
                                 if (row.size < across) Spacer(Modifier.weight(1f))

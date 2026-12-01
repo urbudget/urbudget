@@ -72,6 +72,11 @@ struct CategorySheet: View {
     @State private var started = false
     @State private var paying: String?
     @State private var loanFor: String?
+    /// How this category's Available adds up, for the month shown (GuideLearn.swift).
+    @State private var explanation: GuideExplanation?
+    @State private var lesson: GuideLessonRequest?
+    /// The target form's tour, drawn over the whole sheet, its bar included, while the form shows.
+    @State private var targetTour = GuideFormTour("target")
 
     private var category: JSON? { store.budget?.row("categories", id: categoryId) }
     private var total: JSON? { store.summary?.rows("categories").first { $0.text("id") == categoryId } }
@@ -90,6 +95,10 @@ struct CategorySheet: View {
                 }
             }
         }
+        .environment(targetTour)
+        .overlay { GuideFormTourLayer(tour: targetTour) }
+        .onChange(of: route) { _, route in if !route.contains(.target) { targetTour.end() } }
+        .onDisappear { targetTour.end() }
         // A page opened from the sheet (the target, the name and note) is a form, and has the full height.
         .sheetDetents(editingAssigned || !route.isEmpty ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
@@ -103,6 +112,13 @@ struct CategorySheet: View {
             try await loadSuggestions(categoryId, editing: editingAssigned)
         }
         .sheet(isPresented: $noting) { NoteEditor(categoryId: categoryId) }
+        .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
+        .task(id: "\(store.version)|\(store.month)|\(categoryId)") {
+            let next = await Guide.explain(store, ["kind": "category", "id": .string(categoryId)])
+            guard !Task.isCancelled else { return }
+            // Another category's sum goes at once; this one's new figures move in.
+            if next?.categoryId != explanation?.categoryId { explanation = next } else if next != explanation { withAnimation(.snappy) { explanation = next } }
+        }
         .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
         .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
         .assistant($asking)
@@ -277,7 +293,7 @@ struct CategorySheet: View {
                             if state.needed > 0 && !payment {
                                 chip(String(localized: "Needed \(plus(state.needed, currency))")) { pad.set(assigned + state.needed) }
                             }
-                            if available < 0 { chip(String(localized: "Cover \(plus(-available, currency))")) { pad.set(assigned - available) } }
+                            if available < 0 { chip(String(localized: "Overspent \(plus(-available, currency))")) { pad.set(assigned - available) } }
                             ForEach(["assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent"], id: \.self) { mode in
                                 if let value = suggestions.value?[mode], value != assigned {
                                     chip(suggestion(mode, money(value, currency))) { pad.set(value) }
@@ -296,11 +312,21 @@ struct CategorySheet: View {
                             .fontWeight(.semibold)
                     }
                     Button { move(categoryId, available < 0 ? "from" : "to") } label: {
-                        Label(available < 0 ? "Cover overspending" : "Move money", systemImage: "arrow.left.arrow.right")
+                        Label("Move money", systemImage: "arrow.left.arrow.right")
                     }
                     NavigationLink(value: CategoryRoute.target) {
                         Label(target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
                     }
+                }
+                // Covering is the Cover overspending button above, so the sum's own is left out.
+                if let explanation, explanation.categoryId == categoryId {
+                    GuideExplainSection(explanation: explanation, skip: ["cover"], act: { action in
+                        switch action.kind {
+                        case "fund": beginAssigning()
+                        case "cover": move(categoryId, "from")
+                        default: break
+                        }
+                    }, learn: { lesson = GuideLessonRequest(lesson: $0) })
                 }
                 ForEach(loans, id: \.account.idText) { loan in loanSection(loan.terms, loan.account, category, currency) }
                 Section("Note") {
@@ -553,8 +579,27 @@ private struct TargetEditor: View {
     @State private var snoozed = false
     @State private var error: String?
     @State private var saving = false
+    /// What each field is for (the category's sheet draws it), and whether the keypad was up as it started.
+    @Environment(GuideFormTour.self) private var tour: GuideFormTour?
+    @State private var keypadAfterTour = false
 
     private var category: JSON? { store.budget?.row("categories", id: categoryId) }
+
+    /// Starts the form's tour; by itself, once the sheet or page is up and settled.
+    private func startTour(auto: Bool = false) {
+        tour?.start(after: .milliseconds(auto ? 700 : 350)) { Guide.targetStops(behaviour: behaviour, cadence: cadence, interval: interval) }
+    }
+
+    /// The keypad steps aside while the tour runs, and comes back after it.
+    private func touring(_ active: Bool) {
+        if active {
+            if keypad { keypadAfterTour = true }
+            keypad = false
+        } else {
+            if keypadAfterTour { keypad = true }
+            keypadAfterTour = false
+        }
+    }
 
     var body: some View {
         let category = category ?? [:]
@@ -565,12 +610,13 @@ private struct TargetEditor: View {
         let hasTarget = existing.isObject || category.long("target") > 0
         var options = targetBehaviours
         if existingType == "MF" {
-            options.append(("MF", String(localized: "Monthly funding"), String(localized: "An imported target: fund this amount each month.")))
+            options.append(("MF", String(localized: "Monthly funding"), String(localized: "An imported target: assign this amount each month.")))
         }
         if existingType == "DEBT" {
             options.append(("DEBT", String(localized: "Monthly debt payment"), String(localized: "An imported target for a loan payment.")))
         }
-        return CompactForm {
+        return ScrollViewReader { scroll in
+        CompactForm {
             Section {
                 Button {
                     keypad = true
@@ -583,16 +629,20 @@ private struct TargetEditor: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                 }
+                .guideField("amount")
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
             }
             Section("Target") {
                 // The rows a choice brings or takes away below come and go in place.
                 Picker("Target", selection: $behaviour.animation(.snappy)) {
                     ForEach(options, id: \.id) { option in
+                        let index = options.firstIndex { $0.id == option.id } ?? 0
                         VStack(alignment: .leading, spacing: 2) {
                             Text(option.label)
                             Text(option.hint).font(.footnote).foregroundStyle(Color.secondary)
                         }
+                        // The first choice and the last together are the kinds' stop on the tour.
+                        .guideField(index == 0 || index == options.count - 1 ? "behavior" : nil, part: index, scrollsHere: false)
                         .tag(option.id)
                     }
                 }
@@ -609,18 +659,22 @@ private struct TargetEditor: View {
                         ForEach(3...12, id: \.self) { Text("Every \($0 - 1) months").tag($0) }
                         Text("Every two years").tag(14)
                     }
+                    .guideField("repeat", part: 0)
                     if [1, 2, 13].contains(cadence) {
                         Stepper(value: $interval.animation(.snappy), in: 1...100) { intervalLabel }
+                            .guideField("repeat", part: 1, scrollsHere: false)
                     }
                     if cadence == 2 {
                         Picker("Day of week", selection: $weekday) {
                             ForEach(Array(weekdayNames.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
                         }
+                        .guideField("due")
                     } else if cadence != 1 || interval != 1 {
                         DayPicker(title: cadence == 0 ? String(localized: "Needed by") : String(localized: "First due date"), iso: $due)
+                            .guideField("due")
                     }
                 }
-                if behaviour == "TBD" { DayPicker(title: String(localized: "Reach it by"), iso: $due) }
+                if behaviour == "TBD" { DayPicker(title: String(localized: "Reach it by"), iso: $due).guideField("due") }
                 if behaviour != "TB" { MonthRow(title: String(localized: "Starts"), month: $start) }
                 if store.month == Dates.currentMonth && !payment && hasTarget {
                     Toggle(isOn: $snoozed) {
@@ -644,16 +698,30 @@ private struct TargetEditor: View {
                 }
             }
         }
+        .scrollsToGuideField(scroll)
+        }
         .lockedWhileSaving(saving)
         .navigationTitle(hasTarget ? "Edit target" : "Create target")
         .inlineTitle()
-        .toolbar { ToolbarItem(placement: .confirmationAction) { SaveButton(saving: saving, action: save) } }
+        .toolbar {
+            if tour != nil {
+                ToolbarItem(placement: .trailingBar) { GuideFormHelpButton { startTour() }.lockedWhileSaving(saving) }
+            }
+            ToolbarItem(placement: .confirmationAction) { SaveButton(saving: saving, action: save) }
+        }
         .safeAreaInset(edge: .bottom) {
             if keypad { AmountKeypad(pad: pad) { keypad = false }.transition(.move(edge: .bottom)) }
         }
         .animation(.snappy(duration: 0.25), value: keypad)
+        .onChange(of: tour?.active == true) { _, active in touring(active) }
         .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "behaviour": .string(behaviour), "amountExpression": .string(pad.text), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "start": .string(start), "snoozed": .bool(snoozed)])
-        .onAppear(perform: load)
+        .onAppear {
+            let first = !loaded
+            load()
+            if first && loaded && Guide.formTourStartsItself("target", guided: false, practice: GuidePractice.isPractice(store.budget)) {
+                startTour(auto: true)
+            }
+        }
     }
 
     /// "Every 2 weeks": the stepper's label, in the unit the target repeats in.

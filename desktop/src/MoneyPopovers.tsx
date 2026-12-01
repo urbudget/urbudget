@@ -20,6 +20,8 @@ export function coverAmount(overspent: number, has: number | null | undefined): 
  * money opens with the amount empty, not with all of it for one category. Covering an overspent
  * category opens with as much of the overspending as the place it's taken from can give
  * (coverAmount), and choosing another place sets the amount again, until one has been typed.
+ * It takes from Unassigned to start with only while Unassigned has money: with none, covering
+ * from it would only leave more assigned than there is, so the place is left to choose.
  */
 export function MoveMoneyPopover({
   budget,
@@ -31,6 +33,8 @@ export function MoveMoneyPopover({
   readyToAssign,
   onMove,
   onClose,
+  into = false,
+  onExplain,
 }: {
   budget: Budget;
   anchor: RefObject<HTMLElement | null>;
@@ -41,17 +45,21 @@ export function MoveMoneyPopover({
   readyToAssign: number;
   onMove: (from: string, to: string, amount: number) => Promise<void>;
   onClose: () => void;
+  /** Opens giving this category money (from Unassigned to start with), as covering does. */
+  into?: boolean;
+  /** How Unassigned adds up, from its own popover. */
+  onExplain?: () => void;
 }) {
   const fromReady = source === READY_TO_ASSIGN;
   const withReady = new Map(balances).set(READY_TO_ASSIGN, readyToAssign);
   // Covering this category's overspending: the amount is what the place it comes from can give of it.
   const overspent = available < 0 && !fromReady ? -available : 0;
   const covered = (from: string | null) => coverAmount(overspent, from == null ? null : withReady.get(from) ?? 0);
-  const [direction, setDirection] = useState<"out" | "in">(available < 0 ? "in" : "out");
-  const [other, setOther] = useState<string | null>(available < 0 ? READY_TO_ASSIGN : null);
+  const [direction, setDirection] = useState<"out" | "in">(available < 0 || into ? "in" : "out");
+  const [other, setOther] = useState<string | null>((available < 0 || into) && readyToAssign > 0 ? READY_TO_ASSIGN : null);
   // Assigning from Unassigned starts empty: all of it rarely belongs in one category.
   const [amount, setAmount] = useState(() =>
-    fromReady && available >= 0 ? "" : editableAmount(overspent > 0 ? covered(available < 0 ? READY_TO_ASSIGN : null) : Math.abs(available)));
+    (fromReady && available >= 0) || (into && overspent === 0) ? "" : editableAmount(overspent > 0 ? covered(available < 0 ? READY_TO_ASSIGN : null) : Math.abs(available)));
   // Until an amount is typed, a new place to take from puts in what it can give.
   const [typed, setTyped] = useState(false);
   const [error, setError] = useState("");
@@ -61,13 +69,12 @@ export function MoveMoneyPopover({
     setOther(id);
     if (overspent > 0 && direction === "in" && !typed) setAmount(editableAmount(covered(id)));
   };
+  // As the guide's buttons say it (Move money), overspent or not.
   const title = fromReady
     ? t("Assign money")
-    : available < 0 && direction === "in"
-      ? t("Cover overspending in {name}", { name: sourceName })
-      : direction === "out"
-        ? t("Move funds from {name}", { name: sourceName })
-        : t("Move funds to {name}", { name: sourceName });
+    : direction === "out"
+      ? t("Move money from {name}", { name: sourceName })
+      : t("Move money to {name}", { name: sourceName });
   return (
     <Popover open onClose={onClose} anchor={anchor} placement="bottom-end" label={title} className="money-popover">
       <form
@@ -106,14 +113,16 @@ export function MoveMoneyPopover({
               {t("Move to…")}
             </button>
             <button type="button" role="radio" aria-checked={direction === "in"} className={direction === "in" ? "selected" : ""} onClick={() => setDirection("in")}>
-              {available < 0 ? t("Cover from…") : t("Take from…")}
+              {t("Take from…")}
             </button>
           </div>
         )}
         <label>
           {t("Amount")}
+          {/* The popover focuses its first field, which would be Move to… above. */}
           <input
             autoFocus
+            data-autofocus
             inputMode="decimal"
             placeholder="0.00"
             value={amount}
@@ -138,6 +147,11 @@ export function MoveMoneyPopover({
           <p className="form-error" role="alert">
             {error}
           </p>
+        )}
+        {onExplain && (
+          <button type="button" className="link-button popover-explain" onClick={onExplain}>
+            {t("How it adds up")}
+          </button>
         )}
         <div className="modal-actions">
           <button type="button" className="secondary" onClick={onClose}>
