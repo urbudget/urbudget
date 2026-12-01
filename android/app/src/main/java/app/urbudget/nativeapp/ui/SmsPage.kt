@@ -3,6 +3,7 @@ package app.urbudget.nativeapp.ui
 import android.content.Context
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.urbudget.nativeapp.*
@@ -78,6 +79,13 @@ internal class SmsPage(private val context: Context, val identity: String, priva
     var asking by mutableStateOf<SmsPrepare?>(null)
     /** Whether the review page is open; the page checks the review itself while it is. */
     var reviewing by mutableStateOf(false); private set
+    /** How many readings had ended when the page last took its review from storage. */
+    private var absorbed by mutableLongStateOf(SmsReadings.finished.value)
+    /**
+     * A reading has ended and what it read isn't back from storage yet: meanwhile the page shows it
+     * being checked, never as waiting again. Read with the reading's own state, which goes as it ends.
+     */
+    val catchingUp: Boolean get() = SmsReadings.finished.value > absorbed
 
     val ready: Boolean get() = connection?.optBoolean("ready") == true
     val consented: Boolean get() = connection?.let { smsConsented(stored.consent, it) } == true
@@ -106,9 +114,9 @@ internal class SmsPage(private val context: Context, val identity: String, priva
 
     /** Reads what's stored, then follows readings: one that ends, here or in the background, leaves its review saved. */
     suspend fun start() {
-        commit(SmsStage.Loading)
         var seen = SmsReadings.finished.value
-        SmsReadings.finished.collect { if (it != seen) { seen = it; opening = openWhenRead; openWhenRead = false; commit(SmsStage.Idle, restore = true) } }
+        commit(SmsStage.Loading, absorbs = seen)
+        SmsReadings.finished.collect { if (it != seen) { seen = it; opening = openWhenRead; openWhenRead = false; commit(SmsStage.Idle, restore = true, absorbs = it) } }
     }
 
     /** Permissions as Android has them now (after a prompt, or back from settings), then what's stored. */
@@ -117,7 +125,9 @@ internal class SmsPage(private val context: Context, val identity: String, priva
         allowed = SmsReader.canRead(context); receiving = SmsReader.canReceive(context)
         // Allowed since it was last said to be off: that's no longer so.
         if (allowed && !was) error = null
-        reload()
+        // Android says the page is resumed as it's first shown, while what's stored is being read for the first
+        // time: read again then, the page would show what's waiting before reading it by itself.
+        if (loaded || allowed != was) reload()
     }
 
     /** After something failed: what's stored again, and what's waiting read as on a first visit. */
@@ -155,8 +165,9 @@ internal class SmsPage(private val context: Context, val identity: String, priva
     /**
      * Runs [change] on storage, then reads everything back and shows it at once. [restore] takes the
      * review from storage too (a change wrote it); otherwise the open one stays as the user left it.
+     * [absorbs] is the count of readings ended that this brings in, shown with what it reads back.
      */
-    private fun commit(stage: SmsStage, restore: Boolean = false, change: () -> Unit = {}): Job {
+    private fun commit(stage: SmsStage, restore: Boolean = false, absorbs: Long? = null, change: () -> Unit = {}): Job {
         if (restore) restoring++
         return scope.launch {
             try {
@@ -170,7 +181,7 @@ internal class SmsPage(private val context: Context, val identity: String, priva
                         if (restore || batch == null) { batch = review; resort() }
                         connection = try { analyzer.status() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
                     } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { error = failure.message }
-                    finally { this@SmsPage.stage = SmsStage.Idle; loaded = true }
+                    finally { this@SmsPage.stage = SmsStage.Idle; loaded = true; absorbs?.let { if (it > absorbed) absorbed = it } }
                 }
             } finally { if (restore) restoring-- }
             readWaiting()

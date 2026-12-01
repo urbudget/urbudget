@@ -484,6 +484,73 @@ class SmsImportUiTest {
         waitFor("sms-up-to-date")
     }
 
+    /**
+     * The reading card keeps its height whatever the assistant says (a thought of one line or two, or
+     * none yet), the texts it's reading aren't listed as waiting, and once it's done the card goes on
+     * to checking them and to the outcome, never back to offering to read them.
+     */
+    @Test fun whileTheAssistantReadsThePageHoldsStillAndGoesStraightOnToWhatItFound() {
+        val vm = fixture("steady")
+        val inbox = SmsInbox.get(context)
+        inbox.saveState(identity!!, "consent", smsConsent(connection))
+        inbox.captureAll((1L..40L).map { at -> val body = "Your code is ${1000 + at}"; BankSms(smsId("SyntheticBank", at, body), "SyntheticBank", at, body) })
+        val long = "Working out which of these forty texts are one-time codes, which are alerts from the bank, and which of them might be payments"
+        val steps = listOf(
+            SmsLive("waiting", "", 0, 40, 0),
+            SmsLive("thinking", "Codes", 0, 40, 0),
+            SmsLive("thinking", long, 0, 40, 0),
+            SmsLive("thinking", "Sorting them", 0, 40, 0),
+            SmsLive("writing", "Sorting them", 12, 40, 0, "items"),
+            SmsLive("writing", "", 40, 40, 0, "templates"),
+        )
+        val gate = kotlinx.coroutines.channels.Channel<Unit>()
+        show(vm, object : SmsAnalyzer {
+            override suspend fun status() = connection
+            override suspend fun analyze(request: JSONObject, live: (SmsLive) -> Unit): JSONObject {
+                for (step in steps) { live(step); gate.receive() }
+                return codes(request.getJSONArray("messages"))
+            }
+        })
+        val resources = context.resources
+        fun said(step: SmsLive) = when {
+            step.stage == "waiting" -> context.getString(R.string.sms_live_waiting)
+            step.stage == "thinking" -> resources.getQuantityString(R.plurals.sms_live_thinking, 40, "40")
+            step.section == "templates" -> context.getString(R.string.sms_live_formats)
+            else -> resources.getQuantityString(R.plurals.sms_live_writing, 40, "40", step.written.toString())
+        }
+        fun showing(step: SmsLive) = runCatching { compose.onNodeWithTag("sms-live").assertTextEquals(said(step)) }.isSuccess &&
+            (step.thought.isBlank() || compose.onAllNodesWithText(step.thought).fetchSemanticsNodes().isNotEmpty())
+        val heights = mutableListOf<Float>()
+        var listed = false
+        steps.forEach { step ->
+            compose.waitUntil(10_000) { showing(step) }
+            compose.waitForIdle()
+            heights += compose.onNodeWithTag("sms-status").fetchSemanticsNode().boundsInRoot.height
+            listed = listed || compose.onAllNodesWithTag("sms-waiting").fetchSemanticsNodes().isNotEmpty()
+            if (step != steps.last()) runBlocking { gate.send(Unit) }
+        }
+        // From here frame by frame: what the card says between the reading and its outcome.
+        compose.mainClock.autoAdvance = false
+        runBlocking { gate.send(Unit) }
+        val seen = mutableListOf<String>()
+        val until = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < until && compose.onAllNodesWithTag("sms-up-to-date").fetchSemanticsNodes().isEmpty()) {
+            compose.mainClock.advanceTimeByFrame()
+            listOf("sms-live", "sms-checking", "sms-prepare", "sms-needs").firstOrNull { compose.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() }
+                ?.takeIf { it != seen.lastOrNull() }?.let { seen += it }
+            Thread.sleep(8)
+        }
+        compose.mainClock.autoAdvance = true
+        waitFor("sms-up-to-date")
+        android.util.Log.i("SmsSteady", "heights=$heights listed=$listed seen=$seen")
+        // The thought's room opens with the first one; from then on the card keeps its height, the thought gone or not.
+        assertTrue("The reading card shrank: $heights", heights[0] <= heights[1])
+        assertEquals("The reading card changed height: $heights", 1, heights.drop(1).distinct().size)
+        assertEquals("The card didn't go from the reading to checking it and its outcome: $seen", listOf("sms-checking"), seen.filter { it != "sms-live" })
+        assertFalse("The texts being read were listed as waiting", listed)
+        assertFalse("Read was offered again between the reading and its outcome: $seen", "sms-prepare" in seen)
+    }
+
     @Test fun untickingRowsOneAfterAnotherKeepsEachAndWhatStillNeedsAChoiceStaysRead() {
         val vm = fixture("untick")
         val inbox = SmsInbox.get(context)
