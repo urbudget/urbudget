@@ -777,37 +777,32 @@ pub fn export_register_for(
         } else {
             t.splits.iter().collect()
         };
+        // The budget's side of it: this row's account, or for a transfer recorded in a tracking
+        // account, the budget account at the other end. Its rows carry the category, or
+        // "Inflow: Ready to Assign" for money in (`ledger::classify`), as YNAB's do.
+        let here = account.on_budget() && peer.is_none_or(|p| !p.on_budget());
+        let there = !account.on_budget() && peer.is_some_and(|p| p.on_budget());
+        let category = |s: &Split, budget_side: bool, amount: i64| -> (&str, &str) {
+            let c = s.category_id.as_ref().and_then(|id| b.categories.iter().find(|c| &c.id == id));
+            match c {
+                Some(c) if !there || budget_side => (c.group.as_str(), c.name.as_str()),
+                None if budget_side && (amount >= 0 || crate::ledger::explicitly_unassigned(t, s) || crate::ledger::starting_balance(t)) => {
+                    ("Inflow", "Ready to Assign")
+                }
+                _ => ("", ""),
+            }
+        };
+        let memo_of = |i: usize, s: &Split, whole: &str| if splits.len() > 1 {
+            format!("Split ({}/{}) {}", i + 1, splits.len(), s.extra.get("memo").and_then(Value::as_str).unwrap_or(""))
+        } else {
+            whole.to_owned()
+        };
         for (i, s) in splits.iter().enumerate() {
             if !keep(&account.id, id) {
                 break;
             }
-            let c = s
-                .category_id
-                .as_ref()
-                .and_then(|id| b.categories.iter().find(|c| &c.id == id));
-            let group = c.map(|c| c.group.as_str()).unwrap_or(
-                if account.on_budget() && peer.is_none_or(|p| !p.on_budget())
-                    && (s.amount >= 0 || crate::ledger::explicitly_unassigned(t, s) || crate::ledger::starting_balance(t)) {
-                    "Inflow"
-                } else {
-                    ""
-                },
-            );
-            let cat = c.map(|c| c.name.as_str()).unwrap_or(if group == "Inflow" {
-                "Ready to Assign"
-            } else {
-                ""
-            });
-            let memo = if splits.len() > 1 {
-                format!(
-                    "Split ({}/{}) {}",
-                    i + 1,
-                    splits.len(),
-                    s.extra.get("memo").and_then(Value::as_str).unwrap_or("")
-                )
-            } else {
-                t.memo.clone()
-            };
+            let (group, cat) = category(s, here, s.amount);
+            let memo = memo_of(i, s, &t.memo);
             let payee = peer
                 .map(|a| format!("Transfer : {}", a.name))
                 .unwrap_or_else(|| {
@@ -841,23 +836,29 @@ pub fn export_register_for(
         if let Some(peer) = peer.filter(|p| keep(&p.id, id)) {
             let source = t.extra.get("transferSource").unwrap_or(&Value::Null);
             let memo = source["memo"].as_str().unwrap_or(&t.memo);
-            w.write_record([
-                peer.name.clone(),
-                titlecase(source["flag_color"].as_str().unwrap_or("")),
-                t.date.clone(),
-                format!("Transfer : {}", account.name),
-                "".into(),
-                "".into(),
-                "".into(),
-                memo.into(),
-                amount(t.amount.max(0)),
-                amount((-t.amount).max(0)),
-                titlecase(&format!(
-                    "{:?}",
-                    t.transfer_status.unwrap_or(Cleared::Uncleared)
-                )),
-            ])
-            .map_err(|e| e.to_string())?;
+            // The budget side's rows: one a part, each with its category. Otherwise the transfer's one.
+            let parts: Vec<(usize, &Split)> = if there { splits.iter().copied().enumerate().collect() } else { vec![(0, &no_split)] };
+            for (i, s) in parts {
+                let (group, cat) = if there { category(s, true, -s.amount) } else { ("", "") };
+                let n = if there { s.amount } else { t.amount };
+                w.write_record([
+                    peer.name.clone(),
+                    titlecase(source["flag_color"].as_str().unwrap_or("")),
+                    t.date.clone(),
+                    format!("Transfer : {}", account.name),
+                    if group.is_empty() { "".into() } else { format!("{group}: {cat}") },
+                    group.into(),
+                    cat.into(),
+                    if there { memo_of(i, s, memo) } else { memo.into() },
+                    amount(n.max(0)),
+                    amount((-n).max(0)),
+                    titlecase(&format!(
+                        "{:?}",
+                        t.transfer_status.unwrap_or(Cleared::Uncleared)
+                    )),
+                ])
+                .map_err(|e| e.to_string())?;
+            }
         }
     }
     String::from_utf8(w.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
@@ -1670,6 +1671,24 @@ mod tests {
                 assert_eq!(&row[10], "Cleared");
             }
         }
+        // Recorded in the tracking account instead, the budget side's row still carries it: money
+        // into Cash with no category is Ready to Assign's, and a category goes on Cash's row too.
+        let food = b.categories.iter().find(|c| c.name == "Food").unwrap().clone();
+        for (id, amount, category) in [("sold", -3000, None), ("paid", 2000, Some(food.id.clone()))] {
+            b.transactions.push(Transaction {
+                id: id.into(), date: "2026-10-03".into(), account_id: "brokerage".into(), payee: "".into(), memo: "".into(), amount,
+                status: Cleared::Cleared, splits: vec![Split { category_id: category, amount, extra: Default::default() }],
+                transfer_account_id: Some("cash".into()), transfer_status: Some(Cleared::Cleared), extra: Default::default(),
+            });
+        }
+        let csv = export_register(&b).unwrap();
+        let rows: Vec<Vec<String>> = csv::Reader::from_reader(csv.as_bytes()).records().map(Result::unwrap)
+            .filter(|r| &r[2] == "2026-10-03").map(|r| [0, 4, 8, 9].iter().map(|&i| r[i].to_owned()).collect()).collect();
+        let food = format!("{}: {}", food.group, food.name);
+        assert_eq!(rows, [
+            ["Brokerage", "", "30.00", "0.00"], ["Cash", "Inflow: Ready to Assign", "0.00", "30.00"],
+            ["Brokerage", "", "0.00", "20.00"], ["Cash", food.as_str(), "20.00", "0.00"],
+        ].map(|r| r.map(String::from).to_vec()));
     }
     /// The fixture as UrBudget saves it after importing, and a later YNAB export changed by `change`.
     fn merge_case(local: impl FnOnce(&mut Budget), change: impl FnOnce(&mut Value)) -> (Budget, Budget) {

@@ -39,20 +39,20 @@ struct Uncategorized {
         return name == "Inflow: Ready to Assign" || name == "Inflow: To be Budgeted" || t.text("payee") == "Reconciliation adjustment"
     }
 
+    /// The line's amount seen from the budget, or nil when it moves nothing across the budget's
+    /// edge: a tracking account's own line, or a move between two accounts on the same side.
+    private func budgetAmount(_ t: JSON, _ s: JSON) -> Int64? {
+        let selfSide = onBudget[t.text("accountId")] ?? false
+        let line = s.long("amount")
+        guard let peer = optionalText(s, "transferAccountId") ?? optionalText(t, "transferAccountId") else { return selfSide ? line : nil }
+        let other = onBudget[peer] ?? false
+        return selfSide == other ? nil : (selfSide ? line : -line)
+    }
+
     /// How much a line spends with no category: its money out, seen from the budget, or 0.
     func missing(_ t: JSON, _ s: JSON) -> Int64 {
         if t.text("date") > today { return 0 }
-        let selfSide = onBudget[t.text("accountId")] ?? false
-        let peer = optionalText(s, "transferAccountId") ?? optionalText(t, "transferAccountId")
-        let other = peer.map { onBudget[$0] ?? false }
-        let line = s.long("amount")
-        let amount: Int64
-        if let other {
-            amount = selfSide == other ? 0 : (selfSide ? line : -line)
-        } else {
-            amount = selfSide ? line : 0
-        }
-        if amount >= 0 { return 0 }
+        guard let amount = budgetAmount(t, s), amount < 0 else { return 0 }
         let none: Bool
         if let category = optionalText(s, "categoryId") {
             none = placeholders.contains(category)
@@ -63,6 +63,16 @@ struct Uncategorized {
     }
 
     func needs(_ t: JSON, _ s: JSON) -> Bool { missing(t, s) > 0 }
+
+    /// Whether a line is Unassigned's, as ledger::classify's income: no category and no transfer of
+    /// its own, and money into the budget, or money out taken from Unassigned on purpose. Money in
+    /// needs no mark for it: imports, bank texts and the assistant leave income with none, so a
+    /// test of the `unassigned` mark alone calls their income uncategorized.
+    func unassigned(_ t: JSON, _ s: JSON) -> Bool {
+        guard optionalText(s, "categoryId") == nil, optionalText(s, "transferAccountId") == nil else { return false }
+        guard let amount = budgetAmount(t, s) else { return s.flag("unassigned") }
+        return amount >= 0 || leftUnassigned(t, s, single: t["splits"].array.count == 1)
+    }
 
     func needs(_ t: JSON) -> Bool { t.rows("splits").contains { missing(t, $0) > 0 } }
 

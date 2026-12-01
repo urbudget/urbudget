@@ -6,7 +6,7 @@ use std::collections::HashMap;
 pub const UNCATEGORIZED_CATEGORY: &str = "__uncategorized";
 
 /// A split's budget-side role. Missing categorization is not a deliberate RTA adjustment.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flow<'a> { Income, Expense(&'a str), Uncategorized, Opening }
 
 pub fn explicitly_unassigned(t: &Transaction, s: &Split) -> bool {
@@ -18,6 +18,20 @@ pub fn explicitly_unassigned(t: &Transaction, s: &Split) -> bool {
     // Import normalization resolves proven RTA IDs into the boolean above.
     source.is_some_and(|v| matches!(v["category_name"].as_str(), Some("Inflow: Ready to Assign" | "Inflow: To be Budgeted")))
         || t.payee == "Reconciliation adjustment"
+}
+
+/// Gives a split a category, or with None leaves it to Unassigned on purpose, as the editors do
+/// when Unassigned is picked: the one way to write a choice of either. The mark is what makes money
+/// out with no category Unassigned's rather than spending that needs a category (`classify`), so a
+/// choice of Unassigned that leaves it off quietly becomes "Needs a category". Money in with no
+/// category is Unassigned's with or without it, which is why imports, which choose nothing, add none.
+pub fn set_category(s: &mut Split, category: Option<String>) {
+    if category.is_some() {
+        s.extra.remove("unassigned");
+    } else {
+        s.extra.insert("unassigned".into(), json!(true));
+    }
+    s.category_id = category;
 }
 
 pub fn starting_balance(t: &Transaction) -> bool {
@@ -35,6 +49,30 @@ pub fn classify<'a>(t: &Transaction, s: &'a Split, amount: i64) -> Flow<'a> {
     else if starting_balance(t) { Flow::Opening }
     else if amount < 0 && !explicitly_unassigned(t, s) { Flow::Uncategorized }
     else { Flow::Income }
+}
+
+/// Whether a line is spending that needs a category, as the apps count it (desktop's
+/// `uncategorizedTest`, iOS and Android `Uncategorized`): money leaving the budget, seen from its
+/// side, with no category or only a placeholder such as YNAB's Uncategorized, and not taken from
+/// Unassigned on purpose. Money in with no category is Unassigned's (`classify`), and a move
+/// between two accounts on the same side of the budget needs none; nor does a starting balance.
+pub fn needs_category(b: &Budget, t: &Transaction, s: &Split) -> bool {
+    if starting_balance(t) {
+        return false;
+    }
+    let on_budget = |id: &str| b.accounts.iter().any(|a| a.id == id && a.on_budget());
+    let here = on_budget(&t.account_id);
+    let amount = match transfer(s).or(t.transfer_account_id.as_deref()) {
+        None if here => s.amount,
+        None => 0,
+        Some(other) if on_budget(other) == here => 0,
+        Some(_) if here => s.amount,
+        Some(_) => -s.amount,
+    };
+    amount < 0 && match s.category_id.as_deref() {
+        None => !explicitly_unassigned(t, s),
+        Some(id) => crate::workflows::placeholder(b, id),
+    }
 }
 
 pub fn split_payee<'a>(t: &'a Transaction, s: &'a Split) -> &'a str {
@@ -153,6 +191,47 @@ mod tests {
         assert_eq!(payment.extra["transferSource"], json!({"id":"destination"}));
         assert!(payment.splits.is_empty());
         assert_eq!(b, before, "expansion must never alter stored transactions or metadata");
+    }
+    #[test]
+    fn needs_category_follows_the_budget_side_and_unassigned_on_purpose() {
+        let mut b = sample();
+        let mut tracking = b.accounts[0].clone();
+        tracking.id = "savings".into();
+        tracking.kind = AccountKind::Tracking;
+        b.accounts.push(tracking);
+        b.categories.push(Category { id: "local-uncategorized".into(), name: "Uncategorized".into(), group: "Needs review".into(),
+            target: 0, extra: Default::default() });
+        let line = |account: &str, amount: i64, category: Option<&str>, extra: Value, peer: Option<&str>| {
+            let mut t = crate::test_support::purchase();
+            t.account_id = account.into();
+            t.amount = amount;
+            t.transfer_account_id = peer.map(Into::into);
+            t.transfer_status = peer.map(|_| Cleared::Cleared);
+            t.splits = vec![Split { category_id: category.map(Into::into), amount, extra: serde_json::from_value(extra).unwrap() }];
+            t
+        };
+        let needs = |t: &Transaction| needs_category(&b, t, &t.splits[0]);
+        // Money in with no category is Unassigned's, marked or not.
+        assert!(!needs(&line("cash", 5000, None, json!({}), None)));
+        assert!(!needs(&line("cash", 5000, None, json!({"unassigned": false}), None)));
+        // Money out with none needs one, unless it was taken from Unassigned on purpose.
+        assert!(needs(&line("cash", -5000, None, json!({}), None)));
+        assert!(!needs(&line("cash", -5000, None, json!({"unassigned": true}), None)));
+        // A placeholder isn't a category; a real one is.
+        assert!(needs(&line("card", -5000, Some("local-uncategorized"), json!({}), None)));
+        assert!(!needs(&line("card", -5000, Some("food"), json!({}), None)));
+        // Seen from the budget's side: into savings is money out, wherever it's recorded.
+        assert!(needs(&line("cash", -5000, None, json!({}), Some("savings"))));
+        assert!(needs(&line("savings", 5000, None, json!({}), Some("cash"))));
+        assert!(!needs(&line("savings", -5000, None, json!({}), Some("cash"))));
+        // A tracking account's own lines never touch the budget.
+        assert!(!needs(&line("savings", -5000, None, json!({}), None)));
+        // Giving a category or Unassigned writes the mark with it.
+        let mut s = line("cash", -5000, Some("food"), json!({}), None).splits.remove(0);
+        set_category(&mut s, None);
+        assert_eq!((s.category_id.as_deref(), s.extra.get("unassigned")), (None, Some(&json!(true))));
+        set_category(&mut s, Some("food".into()));
+        assert_eq!((s.category_id.as_deref(), s.extra.get("unassigned")), (Some("food"), None));
     }
     #[test]
     #[ignore = "synthetic ledger timing; run explicitly with --ignored --nocapture"]

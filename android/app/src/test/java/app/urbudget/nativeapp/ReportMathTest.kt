@@ -337,8 +337,8 @@ class ReportMathTest {
 
     @Test fun aScheduledMoveIntoInvestmentsIsNotScheduledSpending() {
         val data = parseForecast(JSONObject("""{"balances":{"b1":100000},"recentSpending":30000,"events":[
-            {"date":"2026-10-22","amount":-3000,"payee":"Rent","accountId":"b1","categoryId":"c1","scheduleId":"s1"},
-            {"date":"2026-10-25","amount":-60000,"payee":"Broker","accountId":"b1","categoryId":"c9","scheduleId":"s9","invested":true}]}"""))
+            {"date":"2026-10-22","amount":-3000,"payee":"Rent","accountId":"b1","categoryId":"c1","scheduleId":"s1","spending":3000},
+            {"date":"2026-10-25","amount":-60000,"payee":"Broker","accountId":"b1","categoryId":"c9","scheduleId":"s9","invested":true,"spending":0}]}"""))
         assertEquals(listOf(false, true), data.events.map { it.invested })
         val plan = forecastPlan(data, emptySet(), 3, today, today.plusMonths(3))
         assertEquals(1000.0, plan.scheduledSpending, 0.0)
@@ -347,10 +347,25 @@ class ReportMathTest {
         assertEquals(listOf(97000L, 37000L), plan.balances)
     }
 
+    @Test fun scheduledSpendingWithNoCategoryComesOutOfEverydaySpendingAsReportsCountIt() {
+        // The gym has no category: Reports count it in the recent average, so it comes out here too.
+        // The salary and a payment taken from Unassigned are no one's spending.
+        val data = parseForecast(JSONObject("""{"balances":{"b1":100000},"recentSpending":30000,"events":[
+            {"date":"2026-10-22","amount":-6000,"payee":"Gym","accountId":"b1","scheduleId":"s1","spending":6000,"needsCategory":true},
+            {"date":"2026-10-23","amount":90000,"payee":"Employer","accountId":"b1","scheduleId":"s2","spending":0},
+            {"date":"2026-10-24","amount":-2000,"payee":"Fix","accountId":"b1","scheduleId":"s3","spending":0}]}"""))
+        val plan = forecastPlan(data, emptySet(), 3, today, today.plusMonths(3))
+        assertEquals(2000.0, plan.scheduledSpending, 0.0)
+        assertEquals(28000L, plan.suggested)
+        val rows = forecastView(data, parseReportBudget(budget(), today), emptySet(), 3, null, today).rows
+        assertEquals(listOf(true, false, false), rows.map { it.detail.endsWith(Words[R.string.category_needed]) })
+        assertEquals(listOf(false, true, true), rows.map { it.detail.endsWith(Words[R.string.category_unassigned]) })
+    }
+
     @Test fun forecastDropsTransfersInsideTheChosenAccounts() {
         val data = ForecastData(mapOf("b1" to 100000L, "b2" to 50000L, "b3" to 20000L), listOf(
-            ForecastEvent("2026-10-22", -3000, "Rent", "b1", null, "c1", "s1"),
-            ForecastEvent("2026-10-23", -1000, "Shop", "b3", null, "c2", null),
+            ForecastEvent("2026-10-22", -3000, "Rent", "b1", null, "c1", "s1", spending = 3000),
+            ForecastEvent("2026-10-23", -1000, "Shop", "b3", null, "c2", null, spending = 1000),
             ForecastEvent("2026-10-25", -5000, "Move", "b1", "b2", null, "s2"),
             ForecastEvent("2026-10-25", 5000, "Move", "b2", "b1", null, "s2"),
             ForecastEvent("2026-11-01", 200000, "Salary", "b1", null, null, "s3"),
@@ -586,6 +601,10 @@ class ReportMathTest {
         assertTrue(chosen.lines.isEmpty())
         assertEquals("—", chosen.average)
         assertTrue(chosen.range.endsWith(" · chosen accounts"))
+        // Typed an investment account, what's taken out of it is invested, not income, as in the figure.
+        budget.getJSONArray("accounts").getJSONObject(1).put("accountType", "investment")
+        val invested = incomeDrill(budget, parseReportBudget(budget, today), "Employer", "2026-10", "2026-10", emptySet())
+        assertEquals(listOf("t2", "t1"), invested.lines.map { it.transactionId })
 
         val details = drillFromDetails(listOf(JSONObject().put("transactionId", "t3").put("date", "2026-10-12").put("accountId", "chk")
             .put("categoryId", "c1").put("payee", "Employer").put("memo", "").put("amount", 2000)), budget, ctx, "2026-10-01", "2026-10-31", emptySet())
@@ -603,7 +622,7 @@ class ReportMathTest {
             month("2026-10", income = 100, spending = 9000, assets = 1000, debt = 500),
         ))
         val forecast = ForecastData(mapOf("b1" to 100000L), listOf(
-            ForecastEvent("2026-11-05", -150000, "Rent", "b1", null, "c1", "s1"), ForecastEvent("2026-12-01", 200000, "Salary", "b1", null, null, "s2")), 0)
+            ForecastEvent("2026-11-05", -150000, "Rent", "b1", null, "c1", "s1", spending = 150000), ForecastEvent("2026-12-01", 200000, "Salary", "b1", null, null, "s2")), 0)
         val model = overviewModel(report, ctx, forecast = forecast, today = today)!!
         // Five cards without holdings, in the reports' order; each opens its report.
         assertEquals(listOf("spending", "income", "networth", "balance", "forecast"), model.cards.map { it.report })

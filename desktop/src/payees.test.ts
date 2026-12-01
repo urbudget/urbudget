@@ -108,3 +108,13 @@ it("ignores a deleted payee's default category", () => {
   expect(payeeIndex(budget).find((p) => p.name === "Netflix")).toMatchObject({ categoryId: "bills" });
   expect(payeeIndex(budget).find((p) => p.name === "Netflix")?.fixed).toBeUndefined();
 });
+
+it("doesn't take spending still waiting for a category as the payee's last category", () => {
+  const budget = demoBudget();
+  // The latest is uncategorized spending: "Last used" stays the category it was last given.
+  budget.transactions = [at(1, "Shop", -100, "groceries"), at(5, "Shop", -100, null)];
+  expect(payeeIndex(budget).find((p) => p.name === "Shop")).toMatchObject({ categoryId: "groceries" });
+  // Income with no category is Unassigned's, so it does count.
+  budget.transactions = [at(1, "Employer", 250000, "gifts"), at(5, "Employer", 250000, null)];
+  expect(payeeIndex(budget).find((p) => p.name === "Employer")).toMatchObject({ categoryId: null });
+});

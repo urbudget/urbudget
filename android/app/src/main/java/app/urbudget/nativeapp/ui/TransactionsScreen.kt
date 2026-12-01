@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.EditorCheckpoint
 import app.urbudget.nativeapp.BudgetEditGuard
@@ -165,6 +166,7 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
     val monthFirst = budget.text("dateFormat") == "mdy"
     val accounts = budget.rows("accounts").associateBy { it.text("id") }
     val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
+    val uncategorized = Uncategorized(budget, today)
     val lines = ArrayList<RegisterLine>(entries.size + 64)
     val byDay = order == "newest" || order == "oldest"
     var day = ""
@@ -181,11 +183,11 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
         val splits = t.rows("splits")
         val chips = when {
             splits.size > 1 -> splits.take(2).mapIndexed { i, part ->
-                TxChip("${if (i in entry.needsCategory) Words[R.string.category_needed] else splitName(part, categories)} ${money(part.optLong("amount"), currency)}", if (i in entry.needsCategory) ChipNeeds else ChipNormal)
+                TxChip("${if (i in entry.needsCategory) Words[R.string.category_needed] else splitName(t, part, categories, uncategorized)} ${money(part.optLong("amount"), currency)}", if (i in entry.needsCategory) ChipNeeds else ChipNormal)
             } + if (splits.size > 2) listOf(TxChip(Money.ltr("+${splits.size - 2}"), ChipMore)) else emptyList()
             0 in entry.needsCategory -> listOf(TxChip(Words[R.string.category_needed], ChipNeeds))
             splits.isEmpty() -> emptyList()
-            splits.first().optBoolean("unassigned") -> listOf(TxChip(Words[R.string.category_unassigned], ChipNormal))
+            uncategorized.unassigned(t, splits.first()) -> listOf(TxChip(Words[R.string.category_unassigned], ChipNormal))
             splits.first().text("categoryId").isBlank() -> emptyList()
             else -> listOf(TxChip(categories[splits.first().text("categoryId")] ?: Words[R.string.category_fallback], ChipNormal))
         }
@@ -665,9 +667,10 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
 /** The cleared mark's column at a row's end: its 28dp and the 6dp before it. Lines under the amount stop short of it. */
 private val ClearedColumn = 34.dp
 
-private fun splitName(part: JSONObject, categories: Map<String, String>) = when {
-    part.optBoolean("unassigned") -> Words[R.string.category_unassigned]
+private fun splitName(t: JSONObject, part: JSONObject, categories: Map<String, String>, uncategorized: Uncategorized) = when {
     part.text("transferAccountId").isNotBlank() -> Words[R.string.transfer_label]
+    // Money in with no category is income, for Unassigned, marked or not.
+    uncategorized.unassigned(t, part) -> Words[R.string.category_unassigned]
     else -> categories[part.text("categoryId")] ?: Words[R.string.category_uncategorized]
 }
 
@@ -681,9 +684,10 @@ private fun ScheduleLine(schedule: JSONObject, budget: JSONObject, categories: M
     var menu by remember { mutableStateOf(false) }
     val today = LocalDate.now().toString()
     val split = t.rows("splits")
+    val unassigned = remember(budget, t) { split.firstOrNull()?.let { Uncategorized(budget).unassigned(t, it) } == true }
     val category = when {
         split.size > 1 -> stringResource(R.string.category_split)
-        split.firstOrNull()?.optBoolean("unassigned") == true -> stringResource(R.string.category_to_unassigned)
+        unassigned -> stringResource(R.string.category_to_unassigned)
         else -> split.firstOrNull()?.text("categoryId")?.let { categories[it] }
     }
     val transferName = remember(budget, t) { budget.row("accounts", t.text("transferAccountId"))?.text("name") }
@@ -882,10 +886,13 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     var flag by remember { mutableStateOf(original?.text("flag") ?: "") }
     var approved by remember { mutableStateOf(original?.optBoolean("approved", true) ?: true) }
     var splitMode by remember { mutableStateOf((original?.rows("splits")?.size ?: 0) > 1) }
-    var category by remember { mutableStateOf(original?.rows("splits")?.firstOrNull()?.let { if (it.optBoolean("unassigned")) Unassigned else it.text("categoryId") } ?: "") }
+    // Income with no category opens on Unassigned, marked or not, as the money counts it.
+    // A category wins over a mark left from before it was given one: saving keeps the category.
+    val unassignedLine = remember(budget) { Uncategorized(budget) }.let { u -> { part: JSONObject -> original != null && u.unassigned(original, part) } }
+    var category by remember { mutableStateOf(original?.rows("splits")?.firstOrNull()?.let { if (unassignedLine(it)) Unassigned else it.text("categoryId") } ?: "") }
     // Split lines are each one's share of the total, entered without a sign, as on the desktop.
     val splitSign = if ((original?.optLong("amount") ?: 0) < 0) -1 else 1
-    var splitRows by remember { mutableStateOf(original?.rows("splits")?.map { SplitDraft(it, if (it.optBoolean("unassigned")) Unassigned else it.text("categoryId"), amountText(it.optLong("amount") * splitSign), it.text("memo"), it.text("transferAccountId"), it.text("payee"), it.text("transferStatus", "uncleared")) }.orEmpty()) }
+    var splitRows by remember { mutableStateOf(original?.rows("splits")?.map { SplitDraft(it, if (unassignedLine(it)) Unassigned else it.text("categoryId"), amountText(it.optLong("amount") * splitSign), it.text("memo"), it.text("transferAccountId"), it.text("payee"), it.text("transferStatus", "uncleared")) }.orEmpty()) }
     var repeat by remember { mutableStateOf("never") }
     var repeatMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

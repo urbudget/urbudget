@@ -20,6 +20,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
+import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.AppLanguage
 import app.urbudget.nativeapp.BuildConfig
 import app.urbudget.nativeapp.R
@@ -70,6 +71,7 @@ private fun schedulesModel(budget: JSONObject, today: LocalDate): SchedulesModel
     val frequencies = frequencies()
     val accounts = budget.rows("accounts").associate { it.text("id") to it.text("name") }
     val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
+    val uncategorized = Uncategorized(budget)
     val upcoming = upcomingSchedules(budget.rows("schedules"))
     val summary = scheduleSummary(upcoming, today)
     val now = today.toString()
@@ -82,7 +84,7 @@ private fun schedulesModel(budget: JSONObject, today: LocalDate): SchedulesModel
         val category = when {
             t.text("transferAccountId").isNotBlank() -> null
             splits.size > 1 -> Words[R.string.category_split]
-            splits.firstOrNull()?.optBoolean("unassigned") == true -> Words[R.string.category_unassigned]
+            splits.firstOrNull()?.let { uncategorized.unassigned(t, it) } == true -> Words[R.string.category_unassigned]
             else -> splits.firstOrNull()?.text("categoryId")?.let { categories[it] }
         }
         val frequency = schedule.text("frequency")

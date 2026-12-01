@@ -115,14 +115,17 @@ struct RegisterIndex: Sendable {
         for a in budget.rows("accounts") { accounts[a.text("id")] = a.text("name") }
         var categories: [String: String] = [:]
         for c in budget.rows("categories") { categories[c.text("id")] = c.text("name") }
-        let uncategorized = Uncategorized(budget: budget)
+        // What a line is doesn't wait for its date: spending dated later needs a category too (the
+        // counts wait until it has happened), as the engine and the desktop register say.
+        let uncategorized = Uncategorized(budget: budget, today: "9999-12-31")
         entries = budget.rows("transactions").map { t in
             let splits = t.rows("splits")
             let accountIds = Self.accountIds(t)
             var needs: Set<Int> = []
             var tags: Set<String> = []
             for (index, part) in splits.enumerated() {
-                if part.flag("unassigned") { tags.insert(Unassigned) }
+                // A category wins over a mark left from before it was given one.
+                if uncategorized.unassigned(t, part) { tags.insert(Unassigned) }
                 let category = part.text("categoryId")
                 if !category.isEmpty { tags.insert(category) }
                 // "Uncategorized" means what desktop counts: money leaving the budget with no category.

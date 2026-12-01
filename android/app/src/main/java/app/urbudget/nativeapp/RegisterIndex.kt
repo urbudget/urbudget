@@ -78,7 +78,9 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
             val context = currentCoroutineContext()
             val accounts = budget.records("accounts").associate { it.indexText("id") to it.indexText("name") }
             val categories = budget.records("categories").associate { it.indexText("id") to it.indexText("name") }
-            val uncategorized = Uncategorized(budget)
+            // What a line is doesn't wait for its date: spending dated later needs a category too (the
+            // counts wait until it has happened), as the engine and the desktop register say.
+            val uncategorized = Uncategorized(budget, "9999-12-31")
             val transactions = budget.optJSONArray("transactions")
             val entries = ArrayList<Entry>(transactions?.length() ?: 0)
             for (index in 0 until (transactions?.length() ?: 0)) {
@@ -93,7 +95,8 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                 val needs = HashSet<Int>()
                 val tags = buildSet {
                     splits.forEachIndexed { i, part ->
-                        if (part.optBoolean("unassigned")) add("__rta")
+                        // A category wins over a mark left from before it was given one.
+                        if (uncategorized.unassigned(transaction, part)) add("__rta")
                         val category = part.indexText("categoryId").takeUnless { part.isNull("categoryId") || it.isBlank() }
                         if (category != null) add(category)
                         // "Uncategorized" means what desktop counts: money leaving the budget with no category.

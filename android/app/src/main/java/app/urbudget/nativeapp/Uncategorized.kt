@@ -42,19 +42,22 @@ class Uncategorized(budget: JSONObject, private val today: String = LocalDate.no
         return name == "Inflow: Ready to Assign" || name == "Inflow: To be Budgeted" || t.optString("payee") == "Reconciliation adjustment"
     }
 
+    /**
+     * The line's amount seen from the budget, or null when it moves nothing across the budget's
+     * edge: a tracking account's own line, or a move between two accounts on the same side.
+     */
+    private fun budgetAmount(t: JSONObject, s: JSONObject): Long? {
+        val self = onBudget[t.optString("accountId")] ?: false
+        val line = s.optLong("amount")
+        val peer = s.textOrNull("transferAccountId") ?: t.textOrNull("transferAccountId") ?: return if (self) line else null
+        val other = onBudget[peer] ?: false
+        return if (self == other) null else if (self) line else -line
+    }
+
     /** How much a line spends with no category: its money out, seen from the budget, or 0. */
     fun missing(t: JSONObject, s: JSONObject): Long {
         if (t.optString("date") > today) return 0
-        val self = onBudget[t.optString("accountId")] ?: false
-        val peer = s.textOrNull("transferAccountId") ?: t.textOrNull("transferAccountId")
-        val other = peer?.let { onBudget[it] ?: false }
-        val line = s.optLong("amount")
-        val amount = when {
-            other == null -> if (self) line else 0
-            self == other -> 0
-            self -> line
-            else -> -line
-        }
+        val amount = budgetAmount(t, s) ?: return 0
         if (amount >= 0) return 0
         val category = s.textOrNull("categoryId")
         val splits = t.optJSONArray("splits")
@@ -63,6 +66,18 @@ class Uncategorized(budget: JSONObject, private val today: String = LocalDate.no
     }
 
     fun needs(t: JSONObject, s: JSONObject) = missing(t, s) > 0
+
+    /**
+     * Whether a line is Unassigned's, as ledger::classify's income: no category and no transfer of
+     * its own, and money into the budget, or money out taken from Unassigned on purpose. Money in
+     * needs no mark for it: imports, bank texts and the assistant leave income with none, so a test
+     * of the `unassigned` mark alone calls their income uncategorized.
+     */
+    fun unassigned(t: JSONObject, s: JSONObject): Boolean {
+        if (s.textOrNull("categoryId") != null || s.textOrNull("transferAccountId") != null) return false
+        val amount = budgetAmount(t, s) ?: return s.optBoolean("unassigned")
+        return amount >= 0 || leftUnassigned(t, s, (t.optJSONArray("splits")?.length() ?: 0) == 1)
+    }
 
     fun needs(t: JSONObject): Boolean {
         val splits = t.optJSONArray("splits") ?: return false

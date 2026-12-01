@@ -7,6 +7,7 @@ import { today, type Budget } from "../types";
 import type { RegisterFilter } from "../Register";
 import { Panel, SERIES, Tiles, fmt, signed, sum, useReportColumns } from "./shared";
 import { monthNames, t, tn } from "../i18n";
+import { NEEDS_CATEGORY } from "../uncategorized";
 
 type Event = {
   date: string;
@@ -18,6 +19,10 @@ type Event = {
   scheduleId: string | null;
   /** Money moved to or from an investment account: not spending, as in Reports. */
   invested?: boolean;
+  /** What Reports count of it as spending (refunds negative): its parts in a category and those that need one. */
+  spending: number;
+  /** Money out with no category, not taken from Unassigned on purpose. */
+  needsCategory?: boolean;
 };
 type ForecastData = { balances: Record<string, number>; events: Event[]; recentSpending: number };
 const ROW = 37;
@@ -56,8 +61,9 @@ export function projection(data: ForecastData, accounts: Set<string>, start: str
   // Moves between two of the chosen accounts don't change their total.
   const events = data.events.filter((e) => ids.has(e.accountId) && !(e.peerId && ids.has(e.peerId)));
   const opening = sum([...ids].map((id) => data.balances[id] ?? 0));
-  const scheduledSpending =
-    sum(events.filter((e) => e.scheduleId && e.categoryId && e.amount < 0 && !e.invested).map((e) => -e.amount)) / months;
+  // What the recent average already holds of the scheduled events, counted as Reports count it,
+  // so spending with no category yet isn't counted again as everyday spending.
+  const scheduledSpending = sum(events.filter((e) => e.scheduleId).map((e) => e.spending ?? 0)) / months;
   const suggested = Math.max(0, Math.round(data.recentSpending - scheduledSpending));
   const days: string[] = [];
   for (let d = start; d <= through; d = shiftDate(d, 1)) days.push(d);
@@ -293,7 +299,8 @@ export function Forecast({
                         {!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>}
                       </td>
                       <td>{name(e.accountId)}</td>
-                      <td>{e.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : category(e.categoryId)}</td>
+                      <td>{e.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : e.categoryId ? category(e.categoryId)
+                        : e.needsCategory ? t(NEEDS_CATEGORY) : t("Unassigned")}</td>
                       <td className={`num${e.amount < 0 ? "" : " positive"}`}>{money(e.amount)}</td>
                       <td className={`num${view.balances[index] < 0 ? " negative" : ""}`}>
                         {money(view.balances[index])}

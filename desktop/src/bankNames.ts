@@ -1,4 +1,5 @@
 import type { Budget, Transaction } from "./types";
+import { leftUnassigned } from "./accounting";
 
 /**
  * Payee rules are the bank names a payee goes by: each says that a bank payee containing
@@ -63,8 +64,9 @@ export function reapplied(b: Budget, t: Transaction, only?: Set<string>, list = 
   const account = b.accounts.find((a) => a.id === t.accountId);
   const onBudget = !!account && account.kind !== "tracking" && account.onBudget !== false;
   if (split && !rest.length && onBudget && !split.transferAccountId) {
-    // An inflow without a category is in Ready to Assign, which may be on purpose.
-    const empty = before === null ? t.amount < 0 : placeholder(b, before);
+    // An inflow without a category is in Ready to Assign, and so is money out taken from it on
+    // purpose: neither is a gap for a rule to fill (workflows::fill_category).
+    const empty = before === null ? t.amount < 0 && !leftUnassigned(t, split) : placeholder(b, before);
     const fallback =
       name || t.importedPayee !== undefined ? b.payees?.find((p) => p.name === payee)?.categoryId : null;
     const pick = rule?.categoryId ?? fallback;

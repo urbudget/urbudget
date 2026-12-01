@@ -37,9 +37,9 @@ it("ORs chips on the same field and ANDs different fields", () => {
 
 it("matches categories by id, Unassigned, flags, status and approval", () => {
   expect(compile([{ field: "category", id: "rent", value: "Rent" }])(row({ categoryIds: new Set(["rent"]) }))).toBe(true);
-  expect(compile([{ field: "category", id: "__rta", value: "Unassigned" }])(row({ categoryIds: new Set([null]) }))).toBe(
-    true,
-  );
+  // Unassigned's lines carry its id; a line with no category that needs one carries none.
+  expect(compile([{ field: "category", id: "__rta", value: "Unassigned" }])(row({ categoryIds: new Set(["__rta"]) }))).toBe(true);
+  expect(compile([{ field: "category", id: "__rta", value: "Unassigned" }])(row({ categoryIds: new Set([null]) }))).toBe(false);
   expect(compile([{ field: "flag", value: "any" }])(row({ flag: "red" }))).toBe(true);
   expect(compile([{ field: "flag", value: "none" }])(row({ flag: "red" }))).toBe(false);
   expect(compile([{ field: "status", value: "unreconciled" }])(row({ status: "cleared" }))).toBe(true);

@@ -28,6 +28,7 @@ internal suspend fun payeeIndex(budget: JSONObject): List<PayeeInfo> {
     val usage = LinkedHashMap<String, Usage>()
     val others = LinkedHashSet<String>()
     val transactions = budget.optJSONArray("transactions") ?: JSONArray()
+    val uncategorized = Uncategorized(budget)
     for (i in 0 until transactions.length()) {
         if (i % 256 == 0) context.ensureActive()
         val t = transactions.optJSONObject(i) ?: continue
@@ -42,7 +43,8 @@ internal suspend fun payeeIndex(budget: JSONObject): List<PayeeInfo> {
             val splits = t.records("splits")
             val only = splits.singleOrNull()
             if (only != null && only.str("transferAccountId").isBlank())
-                info.category = only.str("categoryId").ifBlank { if (only.optBoolean("unassigned") || t.optLong("amount") > 0) "__rta" else "" }
+                // No category: Unassigned's when the money says so (income, or taken from it on purpose).
+                info.category = only.str("categoryId").ifBlank { if (uncategorized.unassigned(t, only)) "__rta" else "" }
         }
     }
     budget.records("schedules").forEach { s -> s.optJSONObject("transaction")?.str("payee")?.trim()?.takeIf { it.isNotEmpty() }?.let(others::add) }
@@ -70,7 +72,8 @@ internal suspend fun payeeIndex(budget: JSONObject): List<PayeeInfo> {
 }
 
 /** One of a payee's recent transactions, as its page lists them. */
-internal data class PayeeRecent(val id: String, val date: String, val accountId: String, val splits: Int, val categoryId: String, val amount: Long)
+internal data class PayeeRecent(val id: String, val date: String, val accountId: String, val splits: Int, val categoryId: String, val amount: Long,
+                                 val unassigned: Boolean = false, val needsCategory: Boolean = false)
 
 /** A payee's page: how many transactions, their total, and the latest six. */
 internal data class PayeeDetail(val count: Int, val total: Long, val recent: List<PayeeRecent>)
@@ -86,9 +89,12 @@ internal suspend fun payeeDetail(budget: JSONObject, name: String): PayeeDetail 
         if (t.str("payee") == name) matching.add(t)
     }
     val newest = matching.sortedWith(compareByDescending<JSONObject> { it.str("date") }.thenByDescending { it.str("createdAt") })
+    val uncategorized = Uncategorized(budget)
     return PayeeDetail(matching.size, matching.sumOf { it.optLong("amount") }, newest.take(6).map { t ->
         val splits = t.records("splits")
-        PayeeRecent(t.str("id"), t.str("date"), t.str("accountId"), splits.size, splits.firstOrNull()?.str("categoryId").orEmpty(), t.optLong("amount"))
+        val first = splits.firstOrNull()
+        PayeeRecent(t.str("id"), t.str("date"), t.str("accountId"), splits.size, first?.str("categoryId").orEmpty(), t.optLong("amount"),
+            first != null && uncategorized.unassigned(t, first), first != null && uncategorized.needs(t, first))
     })
 }
 
@@ -135,6 +141,7 @@ internal object PayeeRules {
         val defaults = HashMap<String, String>()
         budget.records("payees").forEach { p -> if (p.str("name") !in defaults) defaults[p.str("name")] = p.str("categoryId") }
         var count = 0
+        val unassigned = Uncategorized(budget)
         val transactions = budget.optJSONArray("transactions") ?: JSONArray()
         for (i in 0 until transactions.length()) {
             if (i % 256 == 0) context.ensureActive()
@@ -150,8 +157,9 @@ internal object PayeeRules {
             val before = split?.str("categoryId").orEmpty()
             var category = before
             if (split != null && splits.size == 1 && onBudget[t.str("accountId")] == true && split.str("transferAccountId").isBlank()) {
-                // An inflow without a category is in Ready to Assign, which may be on purpose.
-                val empty = if (before.isEmpty()) t.optLong("amount") < 0 else placeholder(categories, before)
+                // An inflow without a category is in Ready to Assign, and so is money out taken from it
+                // on purpose: neither is a gap for a rule to fill (workflows::fill_category).
+                val empty = if (before.isEmpty()) t.optLong("amount") < 0 && !unassigned.unassigned(t, split) else placeholder(categories, before)
                 val fallback = if (name != null || imported != null) defaults[payee]?.ifBlank { null } else null
                 val pick = rule?.str("categoryId")?.ifBlank { null } ?: fallback
                 if (empty && pick != null && !placeholder(categories, pick) && pick in categories) category = pick

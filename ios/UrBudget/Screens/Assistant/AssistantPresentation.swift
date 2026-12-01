@@ -954,7 +954,8 @@ enum AssistantStart {
 
     /// The transactions in `after` that weren't in `before` and still have no category: none at
     /// all, or the Uncategorized placeholder (the desktop's uncategorizedImports). Payee rules may
-    /// have categorized the rest. Tracking accounts use no categories, and transfers need none.
+    /// have categorized the rest. Tracking accounts use no categories, and transfers need none; nor
+    /// does income, which is Unassigned's.
     static func uncategorized(before: JSON, after: JSON) -> Imported {
         let known = Set(before.rows("transactions").map { $0.text("id") })
         var budgeted: [String: String] = [:]
@@ -965,13 +966,15 @@ enum AssistantStart {
         for category in after.rows("categories") where ["Uncategorized", "Uncategorized Transactions"].contains(category.text("name")) {
             placeholders.insert(category.text("id"))
         }
+        let lines = Uncategorized(budget: after)
         var found = Imported()
         var seen: Set<String> = []
         for transaction in after.rows("transactions") {
             let account = transaction.text("accountId")
             guard !known.contains(transaction.text("id")), let name = budgeted[account], transaction.text("transferAccountId").isEmpty else { continue }
             let open = transaction.rows("splits").allSatisfy { part in
-                part.text("transferAccountId").isEmpty && (part.text("categoryId").isEmpty || placeholders.contains(part.text("categoryId")))
+                part.text("transferAccountId").isEmpty
+                    && (part.text("categoryId").isEmpty ? !lines.unassigned(transaction, part) : placeholders.contains(part.text("categoryId")))
             }
             guard open else { continue }
             found.ids.append(transaction.text("id"))

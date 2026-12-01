@@ -550,10 +550,12 @@ class AssistantPresentationTest {
         val categories = JSONArray(listOf(JSONObject().put("id", "c1").put("name", "Groceries"), JSONObject().put("id", "c2").put("name", "Uncategorized")))
         val before = JSONObject().put("accounts", accounts).put("categories", categories).put("transactions", JSONArray(listOf(transaction("old", "a1"))))
         val after = JSONObject(before.toString()).put("transactions", JSONArray(listOf(transaction("old", "a1"), transaction("n1", "a1"), transaction("n2", "a1", "c1"),
-            transaction("n3", "a2", "c2"), transaction("n4", "a3"), transaction("n5", "a2", transfer = "a1"), transaction("n6", "a1", "local-uncategorized"))))
+            transaction("n3", "a2", "c2"), transaction("n4", "a3"), transaction("n5", "a2", transfer = "a1"), transaction("n6", "a1", "local-uncategorized"),
+            // Income with no category is Unassigned's: it needs none.
+            JSONObject().put("id", "n7").put("accountId", "a1").put("splits", JSONArray(listOf(JSONObject().put("amount", 5000).put("categoryId", JSONObject.NULL)))))))
         // New, in a budget account, not a transfer, and with no category or only a placeholder for one. A rule may have categorized the rest.
         val imported = AssistantStart.uncategorized(before, after)
-        assertEquals(AssistantStart.Imported(6, listOf("n1", "n3", "n6"), listOf("Checking", "Savings")), imported)
+        assertEquals(AssistantStart.Imported(7, listOf("n1", "n3", "n6"), listOf("Checking", "Savings")), imported)
         assertEquals(AssistantStart.Imported(), AssistantStart.uncategorized(after, after))
         assertEquals("Categorize the 3 new transactions in Checking and Savings.", AssistantStart.categorize(imported))
         assertEquals("Categorize the new transaction in Checking.", AssistantStart.categorize(AssistantStart.Imported(1, listOf("n1"), listOf("Checking"))))

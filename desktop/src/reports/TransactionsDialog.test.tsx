@@ -56,3 +56,16 @@ it("counts moves to tracking accounts from the budget side and skips moves betwe
   expect(lines).toHaveLength(1);
   expect(lines[0]).toMatchObject({ amount: -4000, account: "Everyday account", payee: "Transfer: Brokerage" });
 });
+
+it("leaves out money moved to or from an investment account, as the figures do", () => {
+  const b = budget();
+  b.accounts.push({ id: "pension", name: "Pension", kind: "tracking", openingBalance: 0, archived: false, accountType: "retirement" });
+  b.transactions.push(
+    // Into the pension with no category, and back out of it: invested, not spending or income.
+    tx({ id: "in", date: "2026-10-07", accountId: "checking", payee: "", amount: -200000, transferAccountId: "pension" }),
+    tx({ id: "out", date: "2026-10-08", accountId: "pension", payee: "", amount: -50000, transferAccountId: "checking" }),
+  );
+  const ids = (q: Parameters<typeof reportLines>[1]) => reportLines(b, q).map((l) => l.key.split(":")[0]);
+  expect(ids({ ...october })).not.toContain("in");
+  expect(ids({ ...october, income: true })).not.toContain("out");
+});

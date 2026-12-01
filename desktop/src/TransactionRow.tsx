@@ -262,8 +262,10 @@ export function TransactionEditor({
     known?.amount && !lines && !amountTyped && !outflow && !inflow
       ? { field: known.income ? "Inflow" : "Outflow", text: editableAmount(Math.abs(known.amount)) }
       : null;
-  // Money coming in, or about to: before its amount, a payee whose money usually comes in.
-  const incoming = income || (!outflow.trim() && !inflow.trim() && !!known?.income);
+  // Money coming in, or about to: before its amount, a payee whose money usually comes in. A
+  // transfer edited from a tracking account brings into the budget what leaves this account.
+  const budgetSide = tracking && !!transfer && kindOf(transfer) !== "tracking";
+  const incoming = budgetSide ? isIncome({ outflow: inflow, inflow: outflow }) : income || (!outflow.trim() && !inflow.trim() && !!known?.income);
   const takeSuggestion = () => {
     if (!suggestion) return;
     setAmountTyped(true);

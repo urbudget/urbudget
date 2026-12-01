@@ -28,6 +28,7 @@ private struct ScheduleListModel {
         for a in budget.rows("accounts") { accounts[a.text("id")] = a.text("name") }
         var categories: [String: String] = [:]
         for c in budget.rows("categories") { categories[c.text("id")] = c.text("name") }
+        let uncategorized = Uncategorized(budget: budget)
         func item(_ schedule: JSON) -> ScheduleItem {
             let t = schedule["transaction"]
             let next = schedule.text("nextDate")
@@ -39,7 +40,7 @@ private struct ScheduleListModel {
                 category = nil
             } else if splits.count > 1 {
                 category = String(localized: "category.split", defaultValue: "Split", comment: "In place of a category: the transaction is split.")
-            } else if splits.first?.flag("unassigned") == true {
+            } else if let first = splits.first, uncategorized.unassigned(t, first) {
                 category = String(localized: "Unassigned")
             } else {
                 category = splits.first.flatMap { categories[$0.text("categoryId")] }

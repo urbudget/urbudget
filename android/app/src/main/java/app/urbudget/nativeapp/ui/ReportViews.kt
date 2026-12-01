@@ -584,7 +584,7 @@ private fun LazyListScope.cashFlowBody(v: CashFlowView, folds: Folds) {
     panel("cashflow:chart") {
         PanelTitle(stringResource(R.string.reports_money_in_out_by_month))
         ColumnChart(v.chart, v.legend)
-        HelpText(stringResource(R.string.reports_cash_flow_help))
+        HelpText(v.help)
     }
     panel("cashflow:running") {
         PanelTitle(stringResource(R.string.report_running_total), stringResource(R.string.reports_net_flow_added_up))

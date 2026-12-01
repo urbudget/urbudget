@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { MessageSquareText, Undo2 } from "lucide-react";
 import { api, type BankRow, type RefundOf } from "./bridge";
 import { placeholder } from "./bankNames";
+import { unassignedLine } from "./accounting";
 import { formatDate, money } from "./format";
 import { today, type Budget } from "./types";
 import { BusyLabel, Combobox, useVirtualRows, type Option } from "./ui";
@@ -87,7 +88,7 @@ export const ATTACH_LIMIT = 200;
 /**
  * The transactions in `after` that weren't in `before` and still have no category: none at all,
  * or the Uncategorized placeholder. Payee rules may have categorized the rest. Tracking accounts
- * don't use categories, and transfers don't need one.
+ * don't use categories, and transfers don't need one; nor does income, which is Unassigned's.
  */
 export function uncategorizedImports(before: Budget, after: Budget): Uncategorized {
   const known = new Set(before.transactions.map((t) => t.id));
@@ -97,7 +98,7 @@ export function uncategorizedImports(before: Budget, after: Budget): Uncategoriz
       !known.has(t.id) &&
       budgeted.has(t.accountId) &&
       !t.transferAccountId &&
-      t.splits.every((s) => !s.transferAccountId && (!s.categoryId || placeholder(after, s.categoryId))),
+      t.splits.every((s) => !s.transferAccountId && (s.categoryId ? placeholder(after, s.categoryId) : !unassignedLine(t, s, (id) => budgeted.has(id)))),
   );
   const accounts = [...new Set(fresh.map((t) => t.accountId))].map((id) => after.accounts.find((a) => a.id === id)!.name);
   return { ids: fresh.map((t) => t.id), accounts };

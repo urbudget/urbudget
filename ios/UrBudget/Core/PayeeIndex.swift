@@ -25,6 +25,7 @@ func payeeIndex(_ budget: JSON) -> [PayeeInfo] {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         if !trimmed.isEmpty && seenOthers.insert(trimmed).inserted { others.append(trimmed) }
     }
+    let uncategorized = Uncategorized(budget: budget)
     for t in budget.rows("transactions") {
         for s in t.rows("splits") { other(s.text("payee")) }
         let name = t.text("payee").trimmingCharacters(in: .whitespaces)
@@ -38,7 +39,8 @@ func payeeIndex(_ budget: JSON) -> [PayeeInfo] {
             let splits = t.rows("splits")
             if splits.count == 1, let only = splits.first, only.text("transferAccountId").isEmpty {
                 let category = only.text("categoryId")
-                info.category = !category.isEmpty ? category : (only.flag("unassigned") || t.long("amount") > 0 ? "__rta" : "")
+                // No category: Unassigned's when the money says so (income, or taken from it on purpose).
+                info.category = !category.isEmpty ? category : (uncategorized.unassigned(t, only) ? "__rta" : "")
             }
         }
         usage[name] = info

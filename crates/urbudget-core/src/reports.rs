@@ -140,6 +140,19 @@ pub(crate) fn months_in(f: &Filter) -> Result<Vec<String>, String> {
     }
     Ok(months)
 }
+/// Whether a part counts under a report's categories (`Filter::category_ids`, empty for all).
+/// The filter chooses spending: a part in a category, or one that needs a category. Income, money
+/// to or from Unassigned, has no category to leave out, so it always counts, in cash flow as in
+/// `income`; leaving out one category of spending never takes the income out of Money in.
+fn counts_under(cats: &HashSet<&str>, flow: ledger::Flow) -> bool {
+    match flow {
+        ledger::Flow::Income => true,
+        ledger::Flow::Opening => false,
+        _ if cats.is_empty() => true,
+        ledger::Flow::Expense(c) => cats.contains(c),
+        ledger::Flow::Uncategorized => cats.contains(ledger::UNCATEGORIZED_CATEGORY),
+    }
+}
 fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transaction, &str, &str, &Split, &str, i64)) -> Result<Report, String> {
     validate(b)?;
     let (mut current, end) = span(f)?;
@@ -255,21 +268,12 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
             if !include(budget_id) {
                 continue;
             }
-            // With a category filter, cash flow covers the selected expense parts only.
             // Starting balances initialize the ledger rather than period cash flow.
             let flow: i64 = if ledger::starting_balance(t) { 0 } else if cats.is_empty() {
                 t.amount * direction
             } else {
-                t.splits
-                    .iter()
-                    .filter(|p| match ledger::classify(t, p, p.amount * direction) {
-                        ledger::Flow::Income => false,
-                        ledger::Flow::Expense(c) => cats.contains(c),
-                        ledger::Flow::Uncategorized => cats.contains(ledger::UNCATEGORIZED_CATEGORY),
-                        ledger::Flow::Opening => false,
-                    })
-                    .map(|p| p.amount * direction)
-                    .sum()
+                t.splits.iter().filter(|p| counts_under(&cats, ledger::classify(t, p, p.amount * direction)))
+                    .map(|p| p.amount * direction).sum()
             };
             if flow > 0 {
                 row.inflow += flow;
@@ -279,7 +283,9 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
             for part in &t.splits {
                 let amount = part.amount * direction;
                 let payee_name = ledger::split_payee(t, part);
-                let category = match ledger::classify(t, part, amount) {
+                let flow = ledger::classify(t, part, amount);
+                if !counts_under(&cats, flow) { continue; }
+                let category = match flow {
                     // Taken out of investments to be assigned: whatever the category filter, as income would be.
                     ledger::Flow::Income if investing => {
                         row.invested -= amount;
@@ -294,7 +300,6 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
                     ledger::Flow::Uncategorized => ledger::UNCATEGORIZED_CATEGORY,
                     ledger::Flow::Expense(category) => category,
                 };
-                if !cats.is_empty() && !cats.contains(category) { continue; }
                 if payment_categories.contains(category) { continue; }
                 // Filtered by category as spending is, and kept out of it, its drill-downs and its counts.
                 if investing {
@@ -386,6 +391,16 @@ pub struct ForecastEvent {
     /// counts it as neither spending nor income, so scheduled spending leaves it out too.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub invested: bool,
+    /// What Reports count of it as spending, from this account's side (refunds negative): its
+    /// parts in a category, and those that need one. Money to or from Unassigned, transfers
+    /// between budget accounts and money invested count none. The forecast's everyday spending
+    /// is the recent average less this for scheduled events, so nothing counts twice.
+    pub spending: i64,
+    /// Money out with no category that isn't taken from Unassigned on purpose (`ledger::needs_category`).
+    /// An event with neither a category nor this, and no budget account at the other end, is
+    /// Unassigned's: income, or money taken from it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_category: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -438,6 +453,8 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
     let on_budget = |id: &str| accounts.get(id).is_some_and(|a| a.on_budget());
     let investing = crate::investments::invested_accounts(b);
+    let payment_categories: HashSet<_> = b.categories.iter().filter(|c| c.payment_account().is_some())
+        .map(|c| c.id.as_str()).collect();
     let mut balances: BTreeMap<String, i64> = b
         .accounts
         .iter()
@@ -455,25 +472,37 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
     let push =
         |events: &mut Vec<ForecastEvent>, work: &mut ForecastWork, t: &Transaction, date: &str, schedule: Option<&str>| -> Result<(), String> {
             let category = t.splits.iter().find_map(|s| s.category_id.clone());
+            // Each side with the sign its account sees: the other side of a transfer sees it reversed.
             let sides = [
                 (
                     Some(&t.account_id),
-                    t.amount,
+                    1,
                     t.transfer_account_id.as_ref(),
                 ),
                 (
                     t.transfer_account_id.as_ref(),
-                    -t.amount,
+                    -1,
                     Some(&t.account_id),
                 ),
             ];
-            for (account, amount, peer) in sides {
+            for (account, direction, peer) in sides {
                 let Some(account) = account.filter(|a| on_budget(a)) else {
                     continue;
                 };
+                let amount = t.amount * direction;
                 if amount == 0 {
                     continue;
                 }
+                let invested = peer.is_some_and(|p| investing.contains(p.as_str()));
+                // Reports count a line once, from the budget's side, where money crosses its edge.
+                let crosses = peer.map_or(true, |p| !on_budget(p));
+                let spending = if !crosses || invested { 0 } else {
+                    t.splits.iter().map(|p| match ledger::classify(t, p, p.amount * direction) {
+                        ledger::Flow::Expense(c) if !payment_categories.contains(c) => -p.amount * direction,
+                        ledger::Flow::Uncategorized => -p.amount * direction,
+                        _ => 0,
+                    }).sum()
+                };
                 work.event(amount)?;
                 events.push(ForecastEvent {
                     date: date.into(),
@@ -483,7 +512,9 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
                     peer_id: peer.filter(|p| on_budget(p)).cloned(),
                     category_id: category.clone(),
                     schedule_id: schedule.map(String::from),
-                    invested: peer.is_some_and(|p| investing.contains(p.as_str())),
+                    invested,
+                    spending,
+                    needs_category: crosses && t.splits.iter().any(|p| ledger::needs_category(b, t, p)),
                 });
             }
             Ok(())
@@ -809,12 +840,44 @@ mod tests {
             assert_eq!(crate::domain::calculate(&b, "2026-10").unwrap().income, 8000);
             let filtered = calculate(&b, &october(&["food"])).unwrap();
             assert_eq!((filtered.income, filtered.spending, filtered.transaction_count), (8000, -500, 1));
-            assert_eq!((filtered.months[0].inflow, filtered.months[0].outflow), (500, 0), "category cash flow retains its selected-expense scope");
+            // Cash flow under categories: their spending and refunds, and all of the income.
+            assert_eq!((filtered.months[0].inflow, filtered.months[0].outflow), (10_500, 2000), "income stays in cash flow, as in income");
             let missing_only = calculate(&b, &october(&[ledger::UNCATEGORIZED_CATEGORY])).unwrap();
             assert_eq!((missing_only.income, missing_only.spending, missing_only.transaction_count), (8000, 5000, 1));
-            assert_eq!(missing_only.months[0].outflow, 5000);
+            assert_eq!((missing_only.months[0].inflow, missing_only.months[0].outflow), (10_000, 7000));
             assert!(csv(&b, &missing_only).unwrap().contains("2026-10,Spending,Needs a category,50.00"));
         }
+    }
+    #[test]
+    fn leaving_out_a_category_keeps_income_in_money_in() {
+        // Reports remember the categories left out (stock purchases, say): every other category
+        // is then sent, and Money in must still hold the salary, as Income does beside it.
+        let mut b = sample();
+        b.categories.push(Category { id: "stocks".into(), name: "Stock purchases".into(), group: "Investing".into(),
+            target: 0, extra: Default::default() });
+        let entry = |id: &str, amount: i64, category: Option<&str>| {
+            let mut t = purchase();
+            t.id = id.into(); t.account_id = "cash".into(); t.payee = id.into(); t.amount = amount;
+            t.splits[0].amount = amount; t.splits[0].category_id = category.map(Into::into);
+            t
+        };
+        b.transactions.extend([entry("salary", 300_000, None), entry("groceries", -20_000, Some("food")),
+            entry("shares", -50_000, Some("stocks")), entry("missing", -1000, None)]);
+        // Split income: part to Unassigned, part a refund to groceries.
+        let mut mixed = entry("mixed", 12_000, None);
+        mixed.splits = serde_json::from_value(serde_json::json!([
+            {"categoryId": null, "amount": 10_000}, {"categoryId": "food", "amount": 2000}
+        ])).unwrap();
+        b.transactions.push(mixed);
+        let all = calculate(&b, &october(&[])).unwrap();
+        assert_eq!((all.months[0].inflow, all.months[0].outflow, all.income), (312_000, 71_000, 310_000));
+        let every_category_but_stocks: Vec<&str> = b.categories.iter().map(|c| c.id.as_str())
+            .filter(|id| *id != "stocks").chain([ledger::UNCATEGORIZED_CATEGORY]).collect();
+        let narrowed = calculate(&b, &october(&every_category_but_stocks)).unwrap();
+        assert_eq!((narrowed.months[0].inflow, narrowed.months[0].outflow), (312_000, 21_000), "only the left-out spending goes");
+        assert_eq!((narrowed.income, narrowed.spending), (all.income, all.spending - 50_000));
+        let groceries_only = calculate(&b, &october(&["food"])).unwrap();
+        assert_eq!((groceries_only.months[0].inflow, groceries_only.months[0].outflow), (312_000, 20_000));
     }
     #[test]
     fn imported_starting_balances_only_initialize_balances_until_edited() {
@@ -1043,10 +1106,12 @@ mod tests {
         assert!(details(&b, &october(&[]), "payee", "Broker").unwrap().is_empty());
         assert!(details(&b, &october(&[]), "day", "2026-10-05").unwrap().is_empty());
         // The category filter applies to it as to spending; money taken out to be assigned, and
-        // the split's part with no category, count whatever the filter, as income does.
+        // the split's part with no category, count whatever the filter, as income does: in cash
+        // flow too, so the 80.00 to the pension and the 30.00 back are in and out under Saving.
         let filtered = |cats: &[&str]| calculate(&b, &october(cats)).unwrap();
         let saving = filtered(&["saving"]);
-        assert_eq!((saving.spending, saving.invested, saving.months[0].outflow), (11_000, 28_000, 34_000));
+        assert_eq!((saving.spending, saving.invested), (11_000, 28_000));
+        assert_eq!((saving.months[0].outflow, saving.months[0].inflow), (34_000 + 8_000, 3_000));
         let food = filtered(&["food"]);
         assert_eq!((food.spending, food.invested), (9_000, 5_000));
         let unknown = filtered(&[ledger::UNCATEGORIZED_CATEGORY]);
@@ -1508,6 +1573,67 @@ mod tests {
         assert_eq!(f.events[1].category_id.as_deref(), Some("food"));
         assert_eq!(f.recent_spending, 0);
         assert!(forecast(&b, "2026-10-16", "2026-10-01").is_err());
+    }
+    #[test]
+    fn forecast_events_count_spending_as_reports_do_so_none_counts_twice() {
+        let mut b = sample();
+        let mut loan = b.accounts[0].clone();
+        loan.id = "loan".into();
+        loan.kind = AccountKind::Tracking;
+        b.accounts.push(loan);
+        let line = |id: &str, account: &str, amount: i64, parts: Vec<(Option<&str>, i64, Option<bool>)>| {
+            let mut t = purchase();
+            t.id = id.into();
+            t.account_id = account.into();
+            t.amount = amount;
+            t.splits = parts.into_iter().map(|(category, amount, mark)| {
+                let mut s = Split { extra: Default::default(), category_id: category.map(String::from), amount };
+                if let Some(mark) = mark { s.extra.insert("unassigned".into(), serde_json::json!(mark)); }
+                s
+            }).collect();
+            t
+        };
+        let mut mortgage = line("mortgage", "cash", -30_000, vec![(None, -30_000, None)]);
+        mortgage.transfer_account_id = Some("loan".into());
+        let mut repaid = line("repaid", "loan", -4_000, vec![(None, -4_000, None)]);
+        repaid.transfer_account_id = Some("cash".into());
+        let plans: Vec<_> = [
+            // Spending with no category yet: Reports count it, so the estimate must too.
+            line("gym", "cash", -6_000, vec![(None, -6_000, None)]),
+            // Taken from Unassigned on purpose: not spending.
+            line("fix", "cash", -2_000, vec![(None, -2_000, Some(true))]),
+            // Income with no category, marked or not: Unassigned's.
+            line("salary", "cash", 90_000, vec![(None, 90_000, None)]),
+            // A paycheck with a deduction in a category: the deduction is spending.
+            line("net", "cash", 45_000, vec![(None, 50_000, None), (Some("food"), -5_000, None)]),
+            // A refund nets against spending.
+            line("refund", "cash", 1_000, vec![(Some("food"), 1_000, None)]),
+            // To a tracking account with no category: spending that needs one, from the budget's side.
+            mortgage,
+            // From a tracking account into the budget: money in, Unassigned's.
+            repaid,
+        ].into_iter().map(|t| schedules::Schedule { extra: Default::default(), id: t.id.clone(), next_date: Some("2026-11-01".into()),
+            anchor_date: "2026-11-01".into(), frequency: "never".into(), paused: false, transaction: t }).collect();
+        b.extra.insert("schedules".into(), serde_json::to_value(plans).unwrap());
+        let f = forecast(&b, "2026-10-16", "2026-11-30").unwrap();
+        let seen: BTreeMap<_, _> = f.events.iter()
+            .map(|e| (e.schedule_id.clone().unwrap(), (e.amount, e.spending, e.needs_category, e.category_id.clone())))
+            .collect();
+        assert_eq!(seen["gym"], (-6_000, 6_000, true, None));
+        assert_eq!(seen["fix"], (-2_000, 0, false, None));
+        assert_eq!(seen["salary"], (90_000, 0, false, None));
+        assert_eq!(seen["net"], (45_000, 5_000, false, Some("food".into())));
+        assert_eq!(seen["refund"], (1_000, -1_000, false, Some("food".into())));
+        assert_eq!(seen["mortgage"], (-30_000, 30_000, true, None));
+        assert_eq!(seen["repaid"], (4_000, 0, false, None));
+        // A payment between two budget accounts is neither, on both sides.
+        let mut payment = line("pay", "cash", -15_000, vec![]);
+        payment.transfer_account_id = Some("card".into());
+        b.extra.insert("schedules".into(), serde_json::to_value(vec![schedules::Schedule { extra: Default::default(), id: "pay".into(),
+            next_date: Some("2026-11-05".into()), anchor_date: "2026-11-05".into(), frequency: "never".into(), paused: false,
+            transaction: payment }]).unwrap());
+        let f = forecast(&b, "2026-10-16", "2026-11-30").unwrap();
+        assert!(f.events.len() == 2 && f.events.iter().all(|e| e.spending == 0 && !e.needs_category));
     }
     #[test]
     fn account_forecast_spending_uses_only_selected_history() {

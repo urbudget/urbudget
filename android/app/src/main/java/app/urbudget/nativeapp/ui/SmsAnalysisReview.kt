@@ -390,10 +390,15 @@ internal fun smsDecision(row: BankReviewRow, answer: String?, known: String?): S
 
 /** What a row shows of the budget, worked out once for all of them: its currency, and accounts and categories by id. */
 @Immutable
-internal class SmsRowNames(val currency: String, val accounts: Map<String, String>, val categories: Map<String, String>) {
+internal class SmsRowNames(val currency: String, val accounts: Map<String, String>, val categories: Map<String, String>,
+                           private val tracking: Set<String> = emptySet()) {
+    /** Whether money with no category is income, for Unassigned, as it's added: money into an account on the budget (ledger::classify). */
+    fun income(accountId: String, amount: Long?) = (amount ?: 0) > 0 && accountId !in tracking
+
     companion object {
         fun of(budget: JSONObject) = SmsRowNames(budget.text("currency"), budget.rows("accounts").associate { it.text("id") to it.text("name") },
-            budget.rows("categories").associate { it.text("id") to it.text("name") })
+            budget.rows("categories").associate { it.text("id") to it.text("name") },
+            budget.rows("accounts").filter { it.text("kind") == "tracking" || !it.optBoolean("onBudget", true) }.map { it.text("id") }.toSet())
     }
 }
 
@@ -721,8 +726,8 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
                     val checkCategory = "category" in item.unsure
                     val lines = item.splits
                     // Split, each line's category and share, the way the register shows a split.
-                    if (t.text("kind") != "transfer" && !matching && lines.isNotEmpty()) SmsSplitChips(item.index, lines, names)
-                    else if (t.text("kind") != "transfer" && !matching) TagChip(category ?: stringResource(R.string.sms_uncategorized),
+                    if (t.text("kind") != "transfer" && !matching && lines.isNotEmpty()) SmsSplitChips(item.index, lines, names, t.text("accountId"))
+                    else if (t.text("kind") != "transfer" && !matching) TagChip(category ?: stringResource(if (t.optBoolean("unassigned") || names.income(t.text("accountId"), amount)) R.string.category_unassigned else R.string.sms_uncategorized),
                         fill = if (category == null) (if (checkCategory) ur.warningSoft else ur.zeroSoft) else ur.accentSoft, color = if (category == null) (if (checkCategory) ur.warning else ur.text2) else ur.accent)
                     if (item.disposition == "pending") TagChip(stringResource(R.string.sms_hold))
                     if (item.early && !matching) TagChip(stringResource(R.string.sms_before_start), fill = ur.warningSoft, color = ur.warning)
@@ -753,14 +758,16 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
  * plain colour, as an uncategorized row is.
  */
 @Composable
-private fun SmsSplitChips(index: Int, lines: List<JSONObject>, names: SmsRowNames) {
+private fun SmsSplitChips(index: Int, lines: List<JSONObject>, names: SmsRowNames, accountId: String) {
     val none = stringResource(R.string.sms_uncategorized)
     val ready = stringResource(R.string.category_unassigned)
     val shown = if (lines.size > 3) lines.take(2) else lines
     shown.forEachIndexed { i, line ->
         // A part moved to or from another account is named by it, as the register names a transfer.
         val moved = line.text("transferAccountId").ifBlank { null }?.let { names.accounts[it] }?.let { stringResource(R.string.transfer_to_account, it) }
-        val category = moved ?: if (line.optBoolean("unassigned")) ready else line.text("categoryId").ifBlank { null }?.let { names.categories[it] }
+        // A category, else Unassigned when the money says so: money in, or out taken from it on purpose.
+        val category = moved ?: line.text("categoryId").ifBlank { null }?.let { names.categories[it] }
+            ?: ready.takeIf { line.optBoolean("unassigned") || names.income(accountId, smsCents(line.text("amount"))) }
         val share = money(kotlin.math.abs(smsCents(line.text("amount")) ?: 0L), names.currency)
         TagChip("${category ?: none} $share", Modifier.testTag("sms-split:$index:$i"), fill = if (category == null) ur.zeroSoft else ur.accentSoft,
             color = if (category == null) ur.text2 else ur.accent, icon = if (i == 0) Icons.AutoMirrored.Outlined.CallSplit else null)
@@ -1026,7 +1033,8 @@ internal fun smsEditable(item: SmsItem, currency: String): JSONObject {
         JSONObject().put("categoryId", line.text("categoryId").ifBlank { null } ?: JSONObject.NULL).put("amount", smsCents(line.text("amount")) ?: 0L)
             .put("memo", line.text("memo")).put("unassigned", line.optBoolean("unassigned"))
             .put("transferAccountId", moved ?: JSONObject.NULL).put("transferStatus", if (moved != null) "uncleared" else JSONObject.NULL)
-    }.ifEmpty { listOf(JSONObject().put("categoryId", t.text("categoryId").ifBlank { null } ?: JSONObject.NULL).put("amount", cents).put("unassigned", false)) }
+    }.ifEmpty { listOf(JSONObject().put("categoryId", t.text("categoryId").ifBlank { null } ?: JSONObject.NULL).put("amount", cents)
+        .put("unassigned", t.text("categoryId").isBlank() && t.optBoolean("unassigned"))) }
     return JSONObject().put("id", "sms-review").put("date", t.text("date").ifBlank { item.sources.first().receivedDate }).put("accountId", t.text("accountId"))
         .put("payee", t.text("payee")).put("memo", t.text("memo")).put("amount", cents).put("status", "uncleared").put("approved", true).put("flag", JSONObject.NULL)
         .put("transferAccountId", transfer ?: JSONObject.NULL).put("transferStatus", if (transfer != null) "uncleared" else JSONObject.NULL)
@@ -1064,6 +1072,8 @@ internal fun smsEdited(batch: SmsBatch, item: SmsItem, record: JSONObject, budge
             .put("accountId", record.text("accountId")).put("transferAccountId", transfer.ifBlank { null } ?: JSONObject.NULL)
             .put("categoryId", category.takeIf { it.isNotBlank() && transfer.isBlank() } ?: JSONObject.NULL)
         if (lines != null) t.put("splits", JSONArray(lines)) else t.remove("splits")
+        // Unassigned picked for the whole of it: money out is taken from it, not left waiting for a category.
+        if (lines == null && transfer.isBlank() && category.isBlank() && parts[0].optBoolean("unassigned")) t.put("unassigned", true) else t.remove("unassigned")
         json.put("transaction", t).put("unsure", JSONArray())
         if (json.text("disposition") !in setOf("transaction", "pending")) json.put("disposition", "transaction").put("skip", JSONObject.NULL)
     }.let { edited -> edited.copy(dismissed = edited.dismissed - item.index, ticked = edited.ticked + (item.index to true)) }

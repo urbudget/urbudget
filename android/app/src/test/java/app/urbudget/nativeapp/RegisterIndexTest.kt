@@ -25,6 +25,18 @@ class RegisterIndexTest {
         assertEquals("Preparing and filtering must not mutate a published snapshot", before, budget.toString())
     }
 
+    @Test fun aCategoryWinsOverAStaleMarkAndLaterSpendingNeedsOne() = runTest {
+        // Categorized after being left to Unassigned by an older build: Groceries, not Unassigned. Dated
+        // later with no category, it needs one, as the engine and the desktop say.
+        val budget = JSONObject("""{"accounts":[{"id":"cash","name":"Checking","kind":"cash"}],"categories":[{"id":"food","name":"Groceries"}],"transactions":[
+            {"id":"stale","date":"2026-10-15","accountId":"cash","amount":-500,"payee":"Shop","splits":[{"amount":-500,"categoryId":"food","unassigned":true}]},
+            {"id":"later","date":"2999-01-01","accountId":"cash","amount":-500,"payee":"Shop","splits":[{"amount":-500,"categoryId":null}]}]}""")
+        val index = RegisterIndex.build(budget)
+        assertEquals(listOf("stale"), index.matching(RegisterIndex.Filter(category = "food")).map { it.id })
+        assertTrue(index.matching(RegisterIndex.Filter(category = "__rta")).isEmpty())
+        assertEquals(listOf("later"), index.matching(RegisterIndex.Filter(category = "__none")).map { it.id })
+    }
+
     @Test fun indexIsRebuiltForNewBudgetWithoutChangingItsPreviousSnapshot() = runTest {
         val source = JSONObject("""{"accounts":[],"categories":[],"transactions":[{"id":"a","date":"2026-10-01","accountId":"cash","amount":10,"payee":"Before"}]}""")
         val first = RegisterIndex.build(source)

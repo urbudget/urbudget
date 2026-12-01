@@ -4,11 +4,13 @@ import { useEditorCheckpoint } from "./editorCheckpoint";
 import { api } from "./bridge";
 import { normalizePayee, ruleChanges, ruleFor } from "./bankNames";
 import { payeeIndex } from "./payees";
+import { unassignedLine } from "./accounting";
+import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
 import { newestFirst } from "./order";
 import { CategoryPicker, Combobox, PayeeInput, READY_TO_ASSIGN, Reveal, Tabs, useToast, useVirtualRows } from "./ui";
 import { errorText, formatDate, money, tone } from "./format";
 import { Cols, tableWidth, useColumns } from "./ui/columns";
-import { id, type Budget } from "./types";
+import { id, type Budget, type Transaction } from "./types";
 import { formatCount, list as listOf, t, tn } from "./i18n";
 import "./pages.css";
 
@@ -117,6 +119,14 @@ function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: 
   }, [search]);
   const categoryName = useMemo(() => new Map(budget.categories.map((c) => [c.id, c.name])), [budget.categories]);
   const accountName = useMemo(() => new Map(budget.accounts.map((a) => [a.id, a.name])), [budget.accounts]);
+  // What a recent transaction's one line with no category is: Unassigned's (income, or taken from it
+  // on purpose), spending that needs a category, or neither (a move between budget accounts).
+  const noCategory = useMemo(() => {
+    const inBudget = new Set(budget.accounts.filter((a) => a.kind !== "tracking" && a.onBudget !== false).map((a) => a.id));
+    const needs = uncategorizedTest(budget);
+    return (tx: Transaction) =>
+      unassignedLine(tx, tx.splits[0], (id) => inBudget.has(id)) ? t("Unassigned") : needs(tx, tx.splits[0]) ? t(NEEDS_CATEGORY) : "";
+  }, [budget.accounts, budget.categories]);
   const recent = useMemo(
     () =>
       current
@@ -326,7 +336,11 @@ function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: 
                       <td>
                         {tx.splits.length > 1
                           ? t("Split ({count})", { count: tx.splits.length })
-                          : (categoryName.get(tx.splits[0]?.categoryId ?? "") ?? t("Unassigned"))}
+                          : tx.splits[0]?.categoryId
+                            ? (categoryName.get(tx.splits[0].categoryId) ?? t("Deleted category"))
+                            : tx.splits[0]
+                              ? noCategory(tx)
+                              : ""}
                       </td>
                       <td className={`num ${tone(tx.amount)}`}>{money(tx.amount)}</td>
                     </tr>

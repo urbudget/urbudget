@@ -216,6 +216,7 @@ struct ReportCashFlowModel: Hashable, Sendable {
     var legend: [ReportLegendItem]
     var running: ReportLinesModel
     var months: [ReportFigureRow]
+    var help: String
 }
 
 struct ReportNetWorthModel: Hashable, Sendable {
@@ -449,6 +450,10 @@ struct ReportForecastEvent: Equatable, Sendable {
     var scheduleId: String?
     /// Money moved to or from an investment account, which Reports doesn't count as spending.
     var invested = false
+    /// What Reports count of it as spending (refunds negative): its parts in a category and those that need one.
+    var spending: Int64 = 0
+    /// Money out with no category, not taken from Unassigned on purpose.
+    var needsCategory = false
 }
 
 struct ReportForecastData: Sendable {
@@ -1050,8 +1055,9 @@ extension ReportMath {
                 : String(localized: "Negative sources are amounts explicitly taken from Unassigned, such as a reconciliation adjustment or a transfer to a tracking account assigned to Unassigned."))
     }
 
-    /// Flows across the budget-account boundary, from recorded account movements.
-    static func cashFlowView(_ data: ReportData, _ ctx: ReportBudget) -> ReportCashFlowModel {
+    /// Flows across the budget-account boundary, from recorded account movements. Income counts
+    /// whatever the categories, as in `incomeExpenseView`.
+    static func cashFlowView(_ data: ReportData, _ ctx: ReportBudget, someCategories: Bool = false) -> ReportCashFlowModel {
         let keys = data.months.map(\.month)
         let n = Swift.max(1, keys.count)
         let inflow = data.months.map(\.inflow)
@@ -1095,7 +1101,9 @@ extension ReportMath {
            running: linesModel(label: String(localized: "Net flow added up month by month"), keys: keys,
                                series: [ReportLineSeries(key: "running", label: String(localized: "Running total"), color: 2, values: cumulative.map { Double($0) })],
                                format: format, axis: moneyAxis, unit: ctx.axisUnit),
-           months: months)
+           months: months,
+           help: String(localized: "Account movements across your budget boundary, including credit-card purchases and transfers to tracking accounts. Card payments, other transfers between budget accounts and starting balances are excluded. Split inflows and outflows may be netted; these are account movements rather than gross category splits.") +
+            (someCategories ? " " + String(localized: "Income stays included; spending reflects the chosen categories.") : ""))
     }
 
     /// "1,000.00 → 1,250.00": a balance then and now (the arrow points the reading way in Arabic).
@@ -2020,7 +2028,7 @@ extension ReportMath {
         case "calendar": return .calendar(calendarView(data, ctx, scope))
         case "incomeExpense": return .incomeExpense(incomeExpenseView(data, ctx, someCategories: scope.someCategories))
         case "income": return .income(incomeView(data, ctx))
-        case "cashflow": return .cashflow(cashFlowView(data, ctx))
+        case "cashflow": return .cashflow(cashFlowView(data, ctx, someCategories: scope.someCategories))
         case "networth": return .networth(netWorthView(data, ctx, accounts: scope.accounts))
         case "balance": return .balance(balanceSheetView(data, ctx, accounts: scope.accounts, portfolio: portfolio, current: String(scope.today.prefix(7))))
         case "balances": return .balances(balancesView(data, ctx, accounts: scope.accounts, picked: options.chartAccounts))
@@ -2133,7 +2141,8 @@ extension ReportMath {
             events: json.rows("events").map { e in
                 ReportForecastEvent(date: e.text("date"), amount: e.long("amount"), payee: e.text("payee"), accountId: e.text("accountId"),
                                     peerId: optional(e, "peerId"), categoryId: optional(e, "categoryId"), scheduleId: optional(e, "scheduleId"),
-                                    invested: e["invested"] == .bool(true))
+                                    invested: e["invested"] == .bool(true), spending: e.long("spending"),
+                                    needsCategory: e["needsCategory"] == .bool(true))
             },
             recentSpending: json.long("recentSpending"))
     }
@@ -2144,7 +2153,9 @@ extension ReportMath {
         // Moves between two of the chosen accounts don't change their total.
         let events = data.events.filter { idSet.contains($0.accountId) && !($0.peerId.map(idSet.contains) ?? false) }
         let opening = ids.map { data.balances[$0] ?? 0 }.reportSum
-        let scheduled = Double(events.filter { $0.scheduleId != nil && $0.categoryId != nil && $0.amount < 0 && !$0.invested }.map { -$0.amount }.reportSum) / Double(Swift.max(1, months))
+        // What the recent average already holds of the scheduled events, counted as Reports count it,
+        // so spending with no category yet isn't counted again as everyday spending.
+        let scheduled = Double(events.filter { $0.scheduleId != nil }.map(\.spending).reportSum) / Double(Swift.max(1, months))
         let suggested = Swift.max(0, jround(Double(data.recentSpending) - scheduled))
         let days = days(from: start, through: through, limit: 2000)
         var byDay: [String: Int64] = [:]
@@ -2194,7 +2205,8 @@ extension ReportMath {
         let entered = " · " + String(localized: "entered")
         let rows = plan.events.enumerated().map { i, e -> ReportForecastRow in
             let peer = ctx.accountName(e.peerId)
-            let other = e.peerId != nil ? String(localized: "Transfer: \(peer)") : (e.categoryId.flatMap { categoryName[$0] } ?? "")
+            let other = e.peerId != nil ? String(localized: "Transfer: \(peer)")
+                : e.categoryId.map { categoryName[$0] ?? "" } ?? (e.needsCategory ? ReportMath.needsCategory : String(localized: "Unassigned"))
             return ReportForecastRow(key: "\(i):\(e.date):\(e.scheduleId ?? "null"):\(e.accountId)",
                                      title: (e.payee.isEmpty ? noPayee : e.payee) + (e.scheduleId == nil ? entered : ""),
                                      detail: [Money.date(e.date), ctx.accountName(e.accountId), other].filter { !$0.isEmpty }.joined(separator: " · "),
@@ -2299,10 +2311,23 @@ extension ReportMath {
 
     /// Income from one source: money to Unassigned in budget accounts, transfers across the budget
     /// boundary signed from the budget side (the desktop's reportEntries with income set).
+    /// The tracking accounts Reports counts as investments (investments::invested_accounts): those
+    /// whose holdings have been valued, and those typed as an investment, retirement or other asset.
+    /// Money moved between them and the budget is invested, neither spending nor income.
+    static func investedAccounts(_ budget: JSON) -> Set<String> {
+        let valued = Set(budget.rows("investments").filter { !$0["values"].array.isEmpty }.map { $0.text("accountId") })
+        return Set(budget.rows("accounts").filter { a in
+            let stated = a.text("accountType").isEmpty ? a["source"].text("type") : a.text("accountType")
+            return !AccountTypes.onBudget(a) && (valued.contains(a.text("id")) || ["investment", "retirement", "otherAsset"].contains(stated))
+        }.map { $0.text("id") })
+    }
+
+    /// Income from one source. Money taken out of an investment account is invested, not income, as in the figure.
     static func incomeDrill(_ budget: JSON, _ ctx: ReportBudget, payee: String, fromMonth: String, toMonth: String, accounts: Set<String>) -> ReportDrillModel {
         let from = firstDay(fromMonth)
         let to = lastDay(toMonth)
         func onBudget(_ id: String) -> Bool { ctx.accountsById[id]?.onBudget == true }
+        let invested = investedAccounts(budget)
         let noPayee = String(localized: "No payee")
         let unassigned = String(localized: "Unassigned")
         var entries: [ReportDrillEntry] = []
@@ -2322,6 +2347,7 @@ extension ReportMath {
                 if !other.isEmpty {
                     let fromBudget = onBudget(t.text("accountId"))
                     if fromBudget == onBudget(other) { continue }
+                    if invested.contains(fromBudget ? other : t.text("accountId")) { continue }
                     if !fromBudget {
                         amount = -amount
                         account = other

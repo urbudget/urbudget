@@ -1040,6 +1040,8 @@ final class AssistantCardTests: XCTestCase {
             ["id": "n3", "accountId": "a1", "splits": [["amount": -900, "categoryId": "u"]]],
             ["id": "n4", "accountId": "a2", "splits": [["amount": -100]]],
             ["id": "n5", "accountId": "a1", "transferAccountId": "a2", "splits": [["amount": -100]]],
+            // Income with no category is Unassigned's: it needs none.
+            ["id": "n6", "accountId": "a1", "splits": [["amount": 2000]]],
         ])
         // New, in a budget account, not a transfer, and with no category or only the placeholder.
         let fresh = AssistantStart.uncategorized(before: before, after: after)

@@ -367,7 +367,7 @@ final class ReportsTests: XCTestCase {
 
     func testAScheduledMoveIntoInvestmentsIsNotScheduledSpending() {
         let forecast = ReportForecastData(balances: ReportAmounts(["b1": 100_000]), events: [
-            ReportForecastEvent(date: "2026-10-22", amount: -3000, payee: "Rent", accountId: "b1", peerId: nil, categoryId: "c1", scheduleId: "s1"),
+            ReportForecastEvent(date: "2026-10-22", amount: -3000, payee: "Rent", accountId: "b1", peerId: nil, categoryId: "c1", scheduleId: "s1", spending: 3000),
             ReportForecastEvent(date: "2026-10-25", amount: -60000, payee: "Broker", accountId: "b1", peerId: nil, categoryId: "c9", scheduleId: "s9", invested: true),
         ], recentSpending: 30000)
         let plan = ReportMath.forecastPlan(forecast, accounts: [], months: 3, start: today, through: ReportMath.addMonths(day: today, 3))
@@ -377,10 +377,27 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(plan.balances, [97_000, 37_000])
     }
 
+    func testScheduledSpendingWithNoCategoryComesOutOfEverydaySpendingAsReportsCountIt() {
+        // The gym has no category: Reports count it in the recent average, so it comes out here too.
+        // The salary and a payment taken from Unassigned are no one's spending.
+        let forecast = ReportMath.parseForecast(try! JSON.parse("""
+            {"balances":{"b1":100000},"recentSpending":30000,"events":[
+            {"date":"2026-10-22","amount":-6000,"payee":"Gym","accountId":"b1","scheduleId":"s1","spending":6000,"needsCategory":true},
+            {"date":"2026-10-23","amount":90000,"payee":"Employer","accountId":"b1","scheduleId":"s2","spending":0},
+            {"date":"2026-10-24","amount":-2000,"payee":"Fix","accountId":"b1","scheduleId":"s3","spending":0}]}
+            """))
+        let plan = ReportMath.forecastPlan(forecast, accounts: [], months: 3, start: today, through: ReportMath.addMonths(day: today, 3))
+        XCTAssertEqual(plan.scheduledSpending, 2000.0, accuracy: 0)
+        XCTAssertEqual(plan.suggested, 28000)
+        let rows = ReportMath.forecastView(forecast, ReportMath.parseBudget(budget(), today: today), accounts: [], months: 3, everyday: nil, start: today).rows
+        XCTAssertEqual(rows.map { $0.detail.hasSuffix("Needs a category") }, [true, false, false])
+        XCTAssertEqual(rows.map { $0.detail.hasSuffix("Unassigned") }, [false, true, true])
+    }
+
     func testForecastDropsTransfersInsideTheChosenAccounts() {
         let forecast = ReportForecastData(balances: ReportAmounts(["b1": 100_000, "b2": 50000, "b3": 20000]), events: [
-            ReportForecastEvent(date: "2026-10-22", amount: -3000, payee: "Rent", accountId: "b1", peerId: nil, categoryId: "c1", scheduleId: "s1"),
-            ReportForecastEvent(date: "2026-10-23", amount: -1000, payee: "Shop", accountId: "b3", peerId: nil, categoryId: "c2", scheduleId: nil),
+            ReportForecastEvent(date: "2026-10-22", amount: -3000, payee: "Rent", accountId: "b1", peerId: nil, categoryId: "c1", scheduleId: "s1", spending: 3000),
+            ReportForecastEvent(date: "2026-10-23", amount: -1000, payee: "Shop", accountId: "b3", peerId: nil, categoryId: "c2", scheduleId: nil, spending: 1000),
             ReportForecastEvent(date: "2026-10-25", amount: -5000, payee: "Move", accountId: "b1", peerId: "b2", categoryId: nil, scheduleId: "s2"),
             ReportForecastEvent(date: "2026-10-25", amount: 5000, payee: "Move", accountId: "b2", peerId: "b1", categoryId: nil, scheduleId: "s2"),
             ReportForecastEvent(date: "2026-11-01", amount: 200_000, payee: "Salary", accountId: "b1", peerId: nil, categoryId: nil, scheduleId: "s3"),
@@ -561,6 +578,11 @@ final class ReportsTests: XCTestCase {
         XCTAssertTrue(chosen.lines.isEmpty)
         XCTAssertEqual(chosen.average, "—")
         XCTAssertTrue(chosen.range.hasSuffix(" · chosen accounts"))
+        // Typed an investment account, what's taken out of it is invested, not income, as in the figure.
+        let typed = self.budget([("c1", "Food", "Everyday")], accounts: [account("chk", "Checking", "cash"), account("inv", "Investments", "tracking", type: "investment")],
+                                transactions: budget.rows("transactions"))
+        let invested = ReportMath.incomeDrill(typed, ReportMath.parseBudget(typed, today: today), payee: "Employer", fromMonth: "2026-10", toMonth: "2026-10", accounts: [])
+        XCTAssertEqual(invested.lines.map(\.transactionId), ["t2", "t1"])
 
         let items: [JSON] = [["transactionId": "t3", "date": "2026-10-12", "accountId": "chk", "categoryId": "c1", "payee": "Employer", "memo": "", "amount": 2000]]
         let details = ReportMath.drillFromDetails(items, budget, ctx, from: "2026-10-01", to: "2026-10-31", accounts: [])

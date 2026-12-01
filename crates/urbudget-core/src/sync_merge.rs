@@ -312,8 +312,16 @@ impl Cx<'_> {
             .into_iter()
             .flatten()
             .map(|s| {
+                // A line with no category is Ready to Assign's when money comes in, or goes out
+                // taken from it on purpose (`ledger::classify`); otherwise it needs a category.
+                let category = match s.get("categoryId").and_then(Value::as_str) {
+                    Some(id) => Some(self.names.category(id)),
+                    None if s.get("transferAccountId").is_some_and(|v| !v.is_null()) => None,
+                    None if s["amount"].as_i64().unwrap_or(0) >= 0 || s["unassigned"] == true => Some(t!("Ready to Assign")),
+                    None => Some(t!("No category")),
+                };
                 json!({
-                    "category": s.get("categoryId").and_then(Value::as_str).map(|id| self.names.category(id)),
+                    "category": category,
                     "transfer": account(s.get("transferAccountId")),
                     "amount": s.get("amount"),
                 })
@@ -1968,6 +1976,8 @@ mod tests {
             c.remote["lines"][0],
             json!({ "category": "Food", "transfer": null, "amount": -400 })
         );
+        // Spending with no category needs one: it isn't Ready to Assign's unless taken from it.
+        assert_eq!(c.remote["lines"][1]["category"], "No category");
         // Either answer is a whole, valid transaction.
         let theirs = merge(
             Some(&base),

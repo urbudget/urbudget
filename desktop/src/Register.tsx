@@ -16,7 +16,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronD
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
 import { errorText, formatDate, money, tone } from "./format";
-import { Menu, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
+import { Menu, READY_TO_ASSIGN, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
 import { useLearnPayee } from "./useLearnPayee";
 import { useCategoryCreator } from "./NewCategory";
 import { textWidth, useColumns } from "./ui/columns";
@@ -44,6 +44,7 @@ import { ScheduleDialog } from "./forms";
 import { SchedulesModal } from "./SchedulesModal";
 import { scheduleId as resolveScheduleId } from "./scheduleId";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
+import { lineBudgetAmount, unassignedLine } from "./accounting";
 import {
   scheduledAhead,
   today,
@@ -618,9 +619,9 @@ export function Register({
     () => new Map(budget.categories.map((c) => [c.id, c.name])),
     [budget.categories],
   );
-  // Spending with no category yet (uncategorized.ts): it says "Needs a category".
-  const now = today();
-  const needsCategory = useMemo(() => uncategorizedTest(budget, now), [budget.accounts, budget.categories, now]);
+  // Spending with no category yet (uncategorized.ts): it says "Needs a category", dated later or
+  // scheduled too (the counts wait until it's happened; what it is doesn't).
+  const needsCategory = useMemo(() => uncategorizedTest(budget, "9999-12-31"), [budget.accounts, budget.categories]);
   const accountNames = useMemo(
     () => new Map(budget.accounts.map((a) => [a.id, a.name])),
     [budget.accounts],
@@ -680,8 +681,9 @@ export function Register({
           approved: tx.approved !== false,
           searchPayee: payee.toLowerCase(),
           searchMemo: `${searchMemo} ${splitMemos}`.toLowerCase(),
-          categoryIds: new Set<string | null>(lines.map((s) => s.categoryId ?? null)),
-          categories: lines.map((s) => categoryNames.get(s.categoryId ?? "") ?? "unassigned").join(" ").toLowerCase(),
+          // Unassigned is a line's only when the money says so: income, or money out taken from it on purpose.
+          categoryIds: new Set<string | null>(lines.map((s) => s.categoryId ?? (unassignedLine(tx, s, onBudget) ? READY_TO_ASSIGN : null))),
+          categories: lines.map((s) => categoryNames.get(s.categoryId ?? "") ?? (unassignedLine(tx, s, onBudget) ? "unassigned" : "")).join(" ").toLowerCase(),
           accountIds: new Set<string | null>([tx.accountId, tx.transferAccountId, ...tx.splits.map((s) => s.transferAccountId ?? null)]),
           searchAccount: `${account} ${peer ? (accountNames.get(peer) ?? "") : ""}`.toLowerCase(),
           text: `${tx.payee} ${searchMemo} ${categoryName} ${splitMemos} ${tx.date} ${money(Math.abs(r.amount))}`.toLowerCase(),
@@ -748,7 +750,8 @@ export function Register({
       const self = own ? tx.accountId : accountId;
       const transfer = transferView(accountsById, self, peer, value);
       const budgetAmount = onBudget(self) ? value : onBudget(peer) ? -value : null;
-      const category = categoryLabel(tx, categoryNames, noCategory(budgetAmount));
+      // Spending with no category posts needing one; only taken from Unassigned on purpose is its.
+      const category = tx.splits.length < 2 && needsCategory(tx) ? t(NEEDS_CATEGORY) : categoryLabel(tx, categoryNames, noCategory(budgetAmount));
       const isTransfer = !!transfer && category === t("Transfer");
       list.push({
         s,
@@ -763,7 +766,7 @@ export function Register({
       });
     }
     return list.sort((a, b) => b.date.localeCompare(a.date));
-  }, [budget.schedules, accountId, all, accountNames, accountsById, categoryNames, onBudget, language]);
+  }, [budget.schedules, accountId, all, accountNames, accountsById, categoryNames, onBudget, needsCategory, language]);
   // What the date and amount columns need, without their padding: their widest value (over the
   // whole register, so filtering doesn't change them) or their heading, whichever is wider.
   const sampleDate = formatDate("2026-12-28");
@@ -835,7 +838,7 @@ export function Register({
           text: `${u.payee} ${u.memo} ${u.category} ${u.date} ${money(Math.abs(u.amount))}`.toLowerCase(),
           payee: u.payee.toLowerCase(),
           memo: u.memo.toLowerCase(),
-          categoryIds: new Set(lines.map((s) => s.categoryId ?? null)),
+          categoryIds: new Set(lines.map((s) => s.categoryId ?? (unassignedLine(t, s, onBudget) ? READY_TO_ASSIGN : null))),
           categories: u.category.toLowerCase(),
           accountIds: new Set([t.accountId, t.transferAccountId]),
           account: u.account.toLowerCase(),
@@ -847,7 +850,7 @@ export function Register({
         })
       );
     });
-  }, [upcoming, sort, from, to, query, filters.terms, filters.reportQuery, needsCategory, sampleMoney]);
+  }, [upcoming, sort, from, to, query, filters.terms, filters.reportQuery, needsCategory, onBudget, sampleMoney]);
   // They're listed under a heading that folds them away (Settings › Transactions sets whether they
   // start open).
   const visibleUpcoming = showUpcoming ? matchingUpcoming : [];
@@ -1633,7 +1636,7 @@ export function Register({
                 ? t("Transfer: {account}", { account: accountNames.get(s.transferAccountId) ?? "" })
                 : uncategorized
                   ? t(NEEDS_CATEGORY)
-                  : (categoryNames.get(s.categoryId ?? "") ?? noCategory(onBudget(item.r.t.accountId) ? s.amount : null));
+                  : (categoryNames.get(s.categoryId ?? "") ?? noCategory(lineBudgetAmount(item.r.t, s, onBudget)));
               return (
                 <div key={item.key} data-flip={item.key} role="row" className="reg-row split-line">
                   <span role="cell" />
@@ -1666,7 +1669,7 @@ export function Register({
             const picked = isChosen(tx.id);
             const split = !r.reverse && tx.splits.length > 1;
             // Dated after today: it hasn't happened yet, so it reads quieter.
-            const future = tx.date > now;
+            const future = tx.date > today();
             return (
               <div
                 key={r.key}

@@ -34,9 +34,10 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
     for a in budget.rows("accounts") { accounts[a.text("id")] = a }
     var categories: [String: String] = [:]
     for c in budget.rows("categories") { categories[c.text("id")] = c.text("name") }
-    func splitName(_ part: JSON) -> String {
-        if part.flag("unassigned") { return String(localized: "Unassigned") }
+    let uncategorized = Uncategorized(budget: budget, today: today)
+    func splitName(_ t: JSON, _ part: JSON) -> String {
         if !part.text("transferAccountId").isEmpty { return String(localized: "Transfer") }
+        if uncategorized.unassigned(t, part) { return String(localized: "Unassigned") }
         return categories[part.text("categoryId")] ?? String(localized: "Uncategorized")
     }
     return entries.map { entry -> TransactionLine in
@@ -53,13 +54,13 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
         if splits.count > 1 {
             for (i, part) in splits.prefix(2).enumerated() {
                 let needs = entry.needsCategory.contains(i)
-                chips.append(.init(text: "\(needs ? String(localized: "Needs a category") : splitName(part)) \(money(part.long("amount"), currency))", attention: needs))
+                chips.append(.init(text: "\(needs ? String(localized: "Needs a category") : splitName(t, part)) \(money(part.long("amount"), currency))", attention: needs))
             }
             if splits.count > 2 { chips.append(.init(text: AppLanguage.leftToRight("+\(splits.count - 2)"), attention: false)) }
         } else if entry.needsCategory.contains(0) {
             chips = [.init(text: String(localized: "Needs a category"), attention: true)]
         } else if let first = splits.first {
-            if first.flag("unassigned") { chips = [.init(text: String(localized: "Unassigned"), attention: false)] }
+            if uncategorized.unassigned(t, first) { chips = [.init(text: String(localized: "Unassigned"), attention: false)] }
             else if !first.text("categoryId").isEmpty { chips = [.init(text: categories[first.text("categoryId")] ?? String(localized: "Category"), attention: false)] }
         }
         let statuses = account.isEmpty ? [entry.status] : entry.accountStatuses[account] ?? [entry.status]
@@ -1089,7 +1090,7 @@ private struct ScheduleLine: View {
         let today = Dates.today
         let next = schedule.text("nextDate")
         let due = !paused && next <= today
-        let categoryName = categoryLabel(t.rows("splits"))
+        let categoryName = categoryLabel(t)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Image(systemName: "repeat").foregroundStyle(Color.secondary)
@@ -1147,9 +1148,12 @@ private struct ScheduleLine: View {
     }
 
     /// "Split", "To Unassigned" or the category's name, for the chip.
-    private func categoryLabel(_ splits: [JSON]) -> String? {
+    private func categoryLabel(_ t: JSON) -> String? {
+        let splits = t.rows("splits")
         if splits.count > 1 { return String(localized: "category.split", defaultValue: "Split", comment: "In place of a category: the transaction is split.") }
-        if splits.first?.flag("unassigned") == true { return String(localized: "To Unassigned") }
+        if let first = splits.first, store.budget.map({ Uncategorized(budget: $0).unassigned(t, first) }) == true {
+            return String(localized: "To Unassigned")
+        }
         return splits.first.flatMap { store.budget?.row("categories", id: $0.text("categoryId"))?.text("name") }
     }
 

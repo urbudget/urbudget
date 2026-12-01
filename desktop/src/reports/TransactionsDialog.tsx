@@ -24,12 +24,28 @@ export type LineQuery = {
 };
 
 /**
+ * The tracking accounts Reports counts as investments (investments::invested_accounts): those
+ * whose holdings have been valued, and those typed as an investment, retirement or other asset.
+ * Money moved between them and the budget is neither spending nor income there, but invested.
+ */
+export function investedAccounts(b: Pick<Budget, "accounts" | "investments">): Set<string> {
+  const valued = new Set((b.investments ?? []).filter((h) => h.values?.length).map((h) => h.accountId));
+  const typed = (a: Budget["accounts"][number]) => {
+    const type = a.accountType ?? a.source?.type;
+    return type === "investment" || type === "retirement" || type === "otherAsset";
+  };
+  return new Set(b.accounts.filter((a) => !onBudget(a) && (valued.has(a.id) || typed(a))).map((a) => a.id));
+}
+
+/**
  * The lines behind a report figure: categorized and missing-category spending, or income to
  * Unassigned, including transfers across the budget boundary signed from the budget side.
- * Card payment categories and starting balances never count as period spending or income.
+ * Card payment categories and starting balances never count as period spending or income, nor
+ * does money moved to or from an investment account (`investedAccounts`), as in the figures.
  */
 function reportEntries(b: Budget, q: LineQuery) {
   const accounts = new Map(b.accounts.map((a) => [a.id, a]));
+  const invested = investedAccounts(b);
   const categories = new Map(b.categories.map((c) => [c.id, c]));
   const name = (id: string | null | undefined) => accounts.get(id ?? "")?.name ?? "";
   const lines: { line: ActivityLine; t: Transaction }[] = [];
@@ -44,6 +60,7 @@ function reportEntries(b: Budget, q: LineQuery) {
       if (other) {
         const fromBudget = onBudget(source);
         if (fromBudget === onBudget(accounts.get(other))) return;
+        if (invested.has(fromBudget ? other : tx.accountId)) return;
         amount = fromBudget ? s.amount : -s.amount;
         account = fromBudget ? tx.accountId : other;
         payee = t("Transfer: {account}", { account: name(fromBudget ? other : tx.accountId) });

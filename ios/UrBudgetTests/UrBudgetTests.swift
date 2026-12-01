@@ -409,3 +409,53 @@ final class ArrangementTests: XCTestCase {
         XCTAssertEqual(action, ["type": "arrangeCategories", "groups": [["name": "Bills", "categories": ["rent"]], ["name": "Kids", "categories": []]]])
     }
 }
+
+/// Unassigned is decided by the money, as ledger::classify does: what comes in with no category is
+/// income, marked or not. The SMS reader, the assistant and bank imports leave income unmarked.
+final class UnassignedLineTests: XCTestCase {
+    private let budget: JSON = [
+        "accounts": [["id": "checking", "kind": "cash"], ["id": "card", "kind": "credit"], ["id": "loan", "kind": "tracking"]],
+        "categories": [["id": "food", "name": "Groceries"]],
+    ]
+
+    private func tx(_ id: String, _ account: String, _ amount: Int64, category: String? = nil, transfer: String? = nil, unassigned: Bool? = nil) -> JSON {
+        var split: JSON = ["amount": .int(amount), "categoryId": category.map { .string($0) } ?? .null]
+        if let unassigned { split["unassigned"] = .bool(unassigned) }
+        return ["id": .string(id), "date": "2026-10-10", "accountId": .string(account), "amount": .int(amount), "payee": "Shop",
+                "transferAccountId": transfer.map { .string($0) } ?? .null, "splits": [split]]
+    }
+
+    private func unassigned(_ t: JSON) -> Bool { Uncategorized(budget: budget, today: "2026-10-21").unassigned(t, t.rows("splits")[0]) }
+
+    func testIncomeWithNoCategoryIsUnassignedMarkedOrNot() {
+        XCTAssertTrue(unassigned(tx("a", "checking", 500)))
+        XCTAssertTrue(unassigned(tx("a", "checking", 500, unassigned: false)))
+        XCTAssertTrue(unassigned(tx("a", "checking", -500, unassigned: true)), "money out taken from Unassigned on purpose")
+        XCTAssertFalse(unassigned(tx("a", "checking", -500)), "spending that needs a category")
+        XCTAssertFalse(unassigned(tx("a", "checking", 500, category: "food")))
+        XCTAssertFalse(unassigned(tx("a", "checking", 500, transfer: "card")), "a move between budget accounts")
+        XCTAssertFalse(unassigned(tx("a", "loan", 500)), "a tracking account's own line")
+        XCTAssertTrue(unassigned(tx("a", "loan", -500, transfer: "checking")), "into the budget from tracking")
+    }
+
+    func testTheRegistersUnassignedFilterFindsUnmarkedIncome() {
+        var b = budget
+        b["transactions"] = [tx("salary", "checking", 300_000), tx("rta", "checking", -500, unassigned: true), tx("spent", "checking", -500)]
+        let index = RegisterIndex(budget: b)
+        XCTAssertEqual(Set(index.matching(.init(category: Unassigned)).map(\.id)), ["salary", "rta"])
+        XCTAssertEqual(index.matching(.init(category: NeedsCategory)).map(\.id), ["spent"])
+    }
+
+    func testACategoryWinsOverAStaleMarkAndLaterSpendingNeedsOne() {
+        var b = budget
+        var later = tx("later", "checking", -500)
+        later["date"] = "2999-01-01"
+        // Categorized after being left to Unassigned by an older build: Groceries, not Unassigned.
+        b["transactions"] = [tx("stale", "checking", -500, category: "food", unassigned: true), later]
+        let index = RegisterIndex(budget: b)
+        XCTAssertEqual(index.matching(.init(category: "food")).map(\.id), ["stale"])
+        XCTAssertTrue(index.matching(.init(category: Unassigned)).isEmpty)
+        // Dated later, it still needs a category, as the engine and the desktop say.
+        XCTAssertEqual(index.matching(.init(category: NeedsCategory)).map(\.id), ["later"])
+    }
+}

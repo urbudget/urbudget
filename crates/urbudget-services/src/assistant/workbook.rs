@@ -398,14 +398,18 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
         let splits: &[Split] = if t.splits.is_empty() { &whole } else { &t.splits };
         let mut lines = vec![];
         for s in splits {
-            let (group, category, uncategorized) = match s.category_id.as_deref() {
+            // As the app counts it: money out with no category (or a placeholder), not taken from
+            // Unassigned on purpose; with none and crossing into the budget, it is Unassigned's.
+            let uncategorized = ledger::needs_category(b, t, s);
+            let (group, category) = match s.category_id.as_deref() {
                 Some(id) => match names.categories.get(id) {
-                    Some(c) => (c.group.clone(), c.name.clone(), false),
-                    None => (String::new(), id.to_owned(), false),
+                    Some(c) => (c.group.clone(), c.name.clone()),
+                    None => (String::new(), id.to_owned()),
                 },
-                None if peer.is_some() || !account.on_budget() => (String::new(), String::new(), false),
-                None if s.amount >= 0 => ("Inflow".into(), "Ready to Assign".into(), false),
-                None => (String::new(), "Uncategorized".into(), true),
+                None if uncategorized => (String::new(), "Uncategorized".into()),
+                // Nothing crosses the budget's edge: a move inside it, or a tracking account's own.
+                None if peer.map_or(!account.on_budget(), |p| p.on_budget() == account.on_budget()) => (String::new(), String::new()),
+                None => ("Inflow".into(), "Ready to Assign".into()),
             };
             let memo = if splits.len() > 1 {
                 s.extra.get("memo").and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or(&t.memo)
@@ -550,7 +554,9 @@ fn spending(from: &str, to: &str, account_ids: &[String], category_ids: &[String
         b.categories.iter().map(|c| (c.group.clone(), c.name.clone(), c.id.as_str())).collect();
     for id in r.categories.keys() {
         if !order.iter().any(|(_, _, known)| known == id) {
-            order.push((String::new(), id.clone(), id.as_str()));
+            // Spending with no category is the report's own bucket: named as the app names it.
+            let name = if id == ledger::UNCATEGORIZED_CATEGORY { "Needs a category".to_owned() } else { id.clone() };
+            order.push((String::new(), name, id.as_str()));
         }
     }
     let rows = order

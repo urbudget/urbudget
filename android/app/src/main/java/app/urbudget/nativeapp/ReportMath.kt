@@ -937,7 +937,7 @@ data class IncomeView(
 ) : ReportView { override val id get() = "income" }
 
 @Immutable
-data class CashFlowView(val tiles: List<Tile>, val chart: ColumnModel, val legend: List<LegendItem>, val running: LinesModel, val months: List<FigureRow>) :
+data class CashFlowView(val tiles: List<Tile>, val chart: ColumnModel, val legend: List<LegendItem>, val running: LinesModel, val months: List<FigureRow>, val help: String) :
     ReportView { override val id get() = "cashflow" }
 
 @Immutable
@@ -1358,8 +1358,8 @@ fun incomeView(data: ReportData, ctx: ReportBudget): IncomeView {
         if (negative.isNotEmpty()) Words[R.string.report_income_sources_help] else null)
 }
 
-/** Flows across the budget-account boundary, from recorded account movements. */
-fun cashFlowView(data: ReportData, ctx: ReportBudget): CashFlowView {
+/** Flows across the budget-account boundary, from recorded account movements. Income counts whatever the categories, as in [incomeExpenseView]. */
+fun cashFlowView(data: ReportData, ctx: ReportBudget, someCategories: Boolean = false): CashFlowView {
     val keys = data.months.map { it.month }
     val n = max(1, keys.size)
     val inflow = data.months.map { it.inflow }
@@ -1389,7 +1389,7 @@ fun cashFlowView(data: ReportData, ctx: ReportBudget): CashFlowView {
         Tile(Words[R.string.report_months_in_black], Words[R.string.report_x_of_y, "${net.count { it > 0 }}", "${keys.size}"]),
     ), chart, listOf(LegendItem(moneyIn, 0), LegendItem(moneyOut, 1), LegendItem(netFlow, ReportColors.LINE, line = true)),
         linesModel(Words[R.string.report_chart_net_flow_cumulative], keys, listOf(LineSeries("running", Words[R.string.report_running_total], 2, cumulative.map { it.toDouble() })), fmt, moneyAxis, ctx.axisUnit),
-        months)
+        months, Words[R.string.reports_cash_flow_help] + (if (someCategories) " " + Words[R.string.report_surplus_help_categories] else ""))
 }
 
 private fun chosen(accounts: Set<String>, id: String) = accounts.isEmpty() || id in accounts
@@ -2157,7 +2157,7 @@ fun reportView(id: String, data: ReportData, ctx: ReportBudget, scope: ReportSco
         "calendar" -> calendarView(data, ctx, scope)
         "incomeExpense" -> incomeExpenseView(data, ctx, scope.someCategories)
         "income" -> incomeView(data, ctx)
-        "cashflow" -> cashFlowView(data, ctx)
+        "cashflow" -> cashFlowView(data, ctx, scope.someCategories)
         "networth" -> netWorthView(data, ctx, scope.accounts)
         "balance" -> balanceSheetView(data, ctx, scope.accounts, portfolio, scope.today)
         "balances" -> balancesView(data, ctx, scope.accounts, options.chartAccounts)
@@ -2270,9 +2270,13 @@ fun overviewModel(data: ReportData, ctx: ReportBudget, portfolio: Portfolio? = n
 // ---------- Forecast ----------
 
 @Immutable
-/** [invested]: money moved to or from an investment account, which Reports doesn't count as spending. */
+/**
+ * [invested]: money moved to or from an investment account, which Reports doesn't count as spending.
+ * [spending]: what Reports count of it as spending (refunds negative), its parts in a category and those that need one.
+ * [needsCategory]: money out with no category, not taken from Unassigned on purpose.
+ */
 data class ForecastEvent(val date: String, val amount: Long, val payee: String, val accountId: String, val peerId: String?, val categoryId: String?, val scheduleId: String?,
-    val invested: Boolean = false)
+    val invested: Boolean = false, val spending: Long = 0, val needsCategory: Boolean = false)
 
 @Immutable data class ForecastData(val balances: Map<String, Long>, val events: List<ForecastEvent>, val recentSpending: Long)
 
@@ -2280,7 +2284,8 @@ fun parseForecast(json: JSONObject): ForecastData = ForecastData(
     json.optJSONObject("balances").amounts(),
     json.list("events").map { e ->
         ForecastEvent(e.str("date"), e.optLong("amount"), e.str("payee"), e.str("accountId"), e.str("peerId").ifEmpty { null },
-            e.str("categoryId").ifEmpty { null }, e.str("scheduleId").ifEmpty { null }, e.optBoolean("invested"))
+            e.str("categoryId").ifEmpty { null }, e.str("scheduleId").ifEmpty { null }, e.optBoolean("invested"), e.optLong("spending"),
+            e.optBoolean("needsCategory"))
     },
     json.optLong("recentSpending"),
 )
@@ -2297,7 +2302,9 @@ fun forecastPlan(data: ForecastData, accounts: Set<String>, months: Int, start: 
     // Moves between two of the chosen accounts don't change their total.
     val events = data.events.filter { it.accountId in ids && !(it.peerId != null && it.peerId in ids) }
     val opening = ids.sumOf { data.balances[it] ?: 0L }
-    val scheduled = events.filter { it.scheduleId != null && it.categoryId != null && it.amount < 0 && !it.invested }.sumOf { -it.amount }.toDouble() / months
+    // What the recent average already holds of the scheduled events, counted as Reports count it,
+    // so spending with no category yet isn't counted again as everyday spending.
+    val scheduled = events.filter { it.scheduleId != null }.sumOf { it.spending }.toDouble() / months
     val suggested = max(0L, Math.round(data.recentSpending - scheduled))
     val days = ArrayList<String>()
     var d = start
@@ -2346,7 +2353,8 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
     val rows = plan.events.mapIndexed { i, e ->
         val payee = e.payee.ifEmpty { Words[R.string.payee_none] }
         ForecastRow("$i:${e.date}:${e.scheduleId}:${e.accountId}", if (e.scheduleId == null) Words[R.string.report_entered_suffix, payee] else payee,
-            Money.joined(listOf(Money.date(e.date), ctx.accountName(e.accountId), if (e.peerId != null) Words[R.string.transfer_to_account, ctx.accountName(e.peerId)] else categoryName[e.categoryId].orEmpty())
+            Money.joined(listOf(Money.date(e.date), ctx.accountName(e.accountId), if (e.peerId != null) Words[R.string.transfer_to_account, ctx.accountName(e.peerId)]
+                else if (e.categoryId != null) categoryName[e.categoryId].orEmpty() else if (e.needsCategory) ctx.needsCategory else Words[R.string.category_unassigned])
                 .filter { it.isNotEmpty() }),
             ctx.money(e.amount), e.amount >= 0, ctx.money(plan.balances[i]), plan.balances[i] < 0)
     }
@@ -2436,13 +2444,28 @@ private fun startingBalance(t: JSONObject, splits: List<JSONObject>): Boolean =
         splits.all { s -> s.str("categoryId").isEmpty() && !(s.opt("unassigned") == false) && s.str("transferAccountId").isEmpty() }
 
 /**
+ * The tracking accounts Reports counts as investments (investments::invested_accounts): those whose
+ * holdings have been valued, and those typed as an investment, retirement or other asset. Money moved
+ * between them and the budget is invested, neither spending nor income.
+ */
+internal fun investedAccounts(budget: JSONObject): Set<String> {
+    val valued = budget.list("investments").filter { (it.optJSONArray("values")?.length() ?: 0) > 0 }.mapTo(HashSet()) { it.str("accountId") }
+    return budget.list("accounts").filter { a ->
+        val stated = a.str("accountType").ifEmpty { a.optJSONObject("source")?.optString("type").orEmpty() }
+        !AccountTypes.onBudget(a) && (a.str("id") in valued || stated in setOf("investment", "retirement", "otherAsset"))
+    }.mapTo(HashSet()) { it.str("id") }
+}
+
+/**
  * Income from one source: money to Unassigned in budget accounts, transfers across the budget
- * boundary signed from the budget side (the desktop's reportEntries with income set).
+ * boundary signed from the budget side (the desktop's reportEntries with income set). Money taken
+ * out of an investment account is invested, not income, as in the figure.
  */
 fun incomeDrill(budget: JSONObject, ctx: ReportBudget, payee: String, fromMonth: String, toMonth: String, accounts: Set<String>): DrillModel {
     val from = firstDay(fromMonth)
     val to = lastDay(toMonth)
     fun onBudget(id: String) = ctx.accountsById[id]?.onBudget == true
+    val invested = investedAccounts(budget)
     val entries = ArrayList<DrillEntry>()
     budget.optJSONArray("transactions")?.let { a ->
         for (i in 0 until a.length()) {
@@ -2460,6 +2483,7 @@ fun incomeDrill(budget: JSONObject, ctx: ReportBudget, payee: String, fromMonth:
                 if (other.isNotEmpty()) {
                     val fromBudget = onBudget(t.str("accountId"))
                     if (fromBudget == onBudget(other)) return@forEachIndexed
+                    if ((if (fromBudget) other else t.str("accountId")) in invested) return@forEachIndexed
                     if (!fromBudget) { amount = -amount; account = other }
                     shown = Words[R.string.transfer_to_account, ctx.accountName(if (fromBudget) other else t.str("accountId"))]
                 } else if (!onBudget(t.str("accountId"))) return@forEachIndexed
