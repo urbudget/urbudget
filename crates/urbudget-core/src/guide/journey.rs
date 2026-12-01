@@ -117,27 +117,29 @@ fn spending_gets_in(budget: &Budget) -> bool {
 }
 
 /// "In October you planned 2,400.00, spent 1,870.40 and carried 529.60 into November."
-/// While that month is still on: "So far in October you've planned …, with … left to carry into
-/// November."
+/// "In October you planned 2,400.00 and spent 1,870.40, leaving 529.60 for November", or while
+/// that month is still on, "So far in October …". What's left is planned less everything spent,
+/// spending with no category included, so the three add up: it's what the next month gets, what
+/// categories hold less the overspending its Unassigned covers.
 fn first_month(budget: &Budget, months: &BTreeSet<&str>, today: &str) -> Result<Option<Phrase>, String> {
     let Some(first) = months.first().copied() else { return Ok(None) };
     let s = engine::calculate(budget, first)?;
     let spending = |id: &str| budget.categories.iter().any(|c| c.id == id && c.payment_account().is_none());
-    let spent: i64 = -s.categories.iter().filter(|c| spending(&c.id)).map(|c| c.activity).sum::<i64>();
-    let carried: i64 = s.categories.iter().map(|c| c.available.max(0)).sum();
+    let spent: i64 = (-s.categories.iter().filter(|c| spending(&c.id)).map(|c| c.activity).sum::<i64>() - s.uncategorized).max(0);
+    let left = (s.assigned - spent).max(0);
     let next = NaiveDate::parse_from_str(&format!("{first}-01"), "%Y-%m-%d")
         .ok()
         .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
         .map(|d| d.format("%Y-%m").to_string())
         .unwrap_or_default();
     let text = if first >= today {
-        t!("So far in {month} you've planned {amount} and spent {amount2}, with {amount3} left to carry into {month2}.", month = "{month}", amount = "{amount}", amount2 = "{amount2}", amount3 = "{amount3}", month2 = "{month2}")
+        t!("So far in {month} you've planned {amount} and spent {amount2}, leaving {amount3}.", month = "{month}", amount = "{amount}", amount2 = "{amount2}", amount3 = "{amount3}")
     } else {
-        t!("In {month} you planned {amount}, spent {amount2} and carried {amount3} into {month2}.", month = "{month}", amount = "{amount}", amount2 = "{amount2}", amount3 = "{amount3}", month2 = "{month2}")
+        t!("In {month} you planned {amount} and spent {amount2}, leaving {amount3} for {month2}.", month = "{month}", amount = "{amount}", amount2 = "{amount2}", amount3 = "{amount3}", month2 = "{month2}")
     };
     Ok(Some(
         Phrase::new(text)
-            .amounts(vec![s.assigned, spent.max(0), carried])
+            .amounts(vec![s.assigned, spent, left])
             .months(vec![first.to_owned(), next]),
     ))
 }
@@ -443,6 +445,18 @@ mod tests {
         // In November, October is over.
         let later = super::journey(&b, "2026-11-03", &ticks(&all)).unwrap().unwrap().summary.unwrap();
         assert!(later.text.starts_with("In {month} you planned"), "{}", later.text);
+        // The three add up, spending with no category included.
+        let mut loose = b.clone();
+        let mut none = purchase();
+        none.id = "no-category".into();
+        none.account_id = "cash".into();
+        none.splits = vec![Split { extra: Default::default(), category_id: None, amount: -5_000 }];
+        none.amount = -5_000;
+        loose.transactions.push(none);
+        let s = super::journey(&loose, TODAY, &ticks(&all)).unwrap().unwrap().summary.unwrap();
+        assert_eq!(s.amounts[0] - s.amounts[1], s.amounts[2], "{:?}", s.amounts);
+        let with = engine::calculate(&loose, "2026-10").unwrap();
+        assert!(with.uncategorized < 0 && s.amounts[1] >= -with.uncategorized);
     }
 
     #[test]

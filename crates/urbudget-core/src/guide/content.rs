@@ -976,7 +976,7 @@ fn forms(platform: Platform) -> Vec<Tour> {
                     "type",
                     tr("Budget accounts, like checking, savings, cash and credit cards, hold the money you plan with. Tracking accounts, like investments or a mortgage, only count in your net worth. Moving an account between budget, credit card and tracking later means making a new one."),
                 ),
-                stop("balance", tr("Its balance to start from: for a new account, what your bank shows today. For a card or loan, enter what you owe as a negative amount.")),
+                stop("balance", tr("Its balance to start from: for a new account, what your bank shows today. For a card or loan, enter what you owe.")),
                 stop("netWorth", tr("Leave it on to count this account in your net worth. Turn it off for money you aren't counting on yet, like a loan to a friend.")),
             ],
         },
