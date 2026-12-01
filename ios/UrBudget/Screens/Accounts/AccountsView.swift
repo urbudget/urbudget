@@ -388,7 +388,7 @@ struct AccountForm: View {
                 }
                 .guideField("type")
             } footer: {
-                Text(kind == "cash" ? "Its money is in your budget, ready to assign." : kind == "credit" ? "A credit card payment category is created for it." : "Tracked outside the budget, in net worth.")
+                Text(kind == "cash" ? "Its money is in your budget, ready to assign." : kind == "credit" ? "A category is made for it, to hold the money set aside for the card." : "Tracked outside the budget, in net worth.")
             }
             Section {
                 AmountField(title: balanceTitle(new: original == nil), text: $balance)

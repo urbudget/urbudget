@@ -829,3 +829,58 @@
     animation: none;
   }
 }
+
+/* The Learn page (GuideLearn.tsx): one readable column of sections, each a list of rows. */
+.learn-page {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  gap: 28px;
+  padding-block: 20px 32px;
+}
+.learn-section {
+  display: grid;
+  gap: 10px;
+}
+.learn-section > h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.learn-section > section + section {
+  margin-top: 10px;
+}
+.learn-icon {
+  flex: none;
+  color: var(--accent);
+}
+.learn-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.learn-more > svg {
+  flex: none;
+}
+.learn-more > span {
+  flex: 1 1 260px;
+}
+.learn-more .link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.guide-help-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  margin-top: 14px;
+}

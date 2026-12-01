@@ -54,6 +54,7 @@ import { useSteady } from "./useSteady";
 import { useCategoryCreator } from "./NewCategory";
 import { CardPaymentForm } from "./CardPayment";
 import { GuideHost } from "./Guide";
+import { LearnPage } from "./GuideLearn";
 import { PracticeBar } from "./GuideHabit";
 import { checkinReturn, GuideActionsContext, usePracticeId, type GuideActions, type PageTour } from "./guideState";
 import { uncategorizedCounts } from "./uncategorized";
@@ -105,6 +106,7 @@ const titles: Record<Page, string> = {
   loans: msg("Loan details"),
   reports: msg("Reports"),
   payees: msg("Payees & rules"),
+  learn: msg("Learn"),
   settings: msg("Settings & data"),
   import: msg("Import a bank file"),
 };
@@ -567,6 +569,12 @@ export default function App() {
     categorizing.current = false;
     checkinReturn.done();
   }, [page, accountId, waiting]);
+  // Learn is a page: the guide's way to it, at the glossary when a word asked for it.
+  const [learnFocus, setLearnFocus] = useState({ n: 0, glossary: false });
+  const toLearnPage = useCallback((glossary: boolean) => {
+    setLearnFocus((now) => ({ n: now.n + 1, glossary }));
+    setPage("learn");
+  }, []);
   // Accounts live in the sidebar, on every page: their tour stays where it is.
   const toGuidePage = useCallback((guide: PageTour) => {
     if (guide !== "accounts") setPage(guide);
@@ -1111,6 +1119,7 @@ export default function App() {
             />
           )}
           {page === "payees" && <Payees budgetId={budgetId} budget={budget} edit={edit} transform={model.transform} undo={model.undo} />}
+          {page === "learn" && <LearnPage key={learnFocus.n} budget={budget} focus={learnFocus.glossary ? "glossary" : null} toBudget={() => setPage("budget")} />}
           {page === "import" && importing && (
             <ImportPage
               budget={budget}
@@ -1311,7 +1320,7 @@ export default function App() {
         />
       )}
       {/* The guide's dialogs and tours, opened from a tip, Settings, a page's help or the welcome page. */}
-      <GuideHost toPage={toGuidePage} budget={budget ?? undefined} month={shownMonth} />
+      <GuideHost toPage={toGuidePage} toLearn={toLearnPage} budget={budget ?? undefined} month={shownMonth} />
       {dialog?.type === "transaction" && (
         <TransactionForm
           budget={budget}

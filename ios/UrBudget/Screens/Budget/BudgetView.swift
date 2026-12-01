@@ -514,23 +514,24 @@ struct BudgetView: View {
                 UnassignedBanner(amount: model.readyToAssign, currency: currency, empty: store.budget?.rows("accounts").isEmpty == true) { sheet = .unassigned }
                     .guideTarget(.unassigned)
                     .id(sample || practice ? "unassigned" : Self.top)
-                // Only on today's month.
-                if let tip, store.month == current {
+                // One guide card at a time, on today's month only: a tip that's due, else the
+                // first month, else the note to add an account (the first month says that too).
+                let card = Guide.budgetCard(practice: practice, tip: tip != nil && store.month == current,
+                                            firstMonth: (journeySummary != nil || journey != nil) && store.month == current,
+                                            setup: store.budget?.rows("accounts").isEmpty == true)
+                if card == .tip, let tip {
                     GuideTipCard(tip: tip, text: Guide.phrase(tip.text, amounts: tip.amounts, months: tip.months, shown: store.month,
                                                               money: { money($0, currency) }, monthName: Dates.monthName),
                                  act: { act($0, on: tip) }, hide: { act(nil, on: tip) })
                         .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-                if let journeySummary, store.month == current {
+                } else if card == .firstMonth, let journeySummary {
                     GuideJourneySummary(summary: journeySummary.characters.isEmpty ? nil : journeySummary, hide: hideJourney)
                         .transition(.opacity)
-                } else if let journey, store.month == current {
+                } else if card == .firstMonth, let journey {
                     GuideJourneyCard(journey: journey, act: { act($1, on: $0) },
                                      checkin: Guide.offersCheckin(journey) ? openCheckin : nil, hide: hideJourney)
                         .transition(.opacity)
-                }
-                // The first month says this too, with its own button.
-                if store.budget?.rows("accounts").isEmpty == true && journey == nil {
+                } else if card == .setup {
                     Notice(text: String(localized: "Add the account your money is in. Its balance becomes money to assign."), tone: "info",
                            icon: "building.columns.fill", action: String(localized: "Add account")) { sheet = .addAccount(guided: false) }
                 }
@@ -547,7 +548,7 @@ struct BudgetView: View {
                     // The assistant opens with the request in its field, for the person to send.
                     Notice(text: String(localized: "\(overspent) overspent categories", locale: .app), tone: "negative",
                            icon: "exclamationmark.circle.fill", action: String(localized: "Show"),
-                           secondary: .init(label: String(localized: "Cover with the assistant"), symbol: "sparkles") {
+                           secondary: .init(label: String(localized: "Fix with the assistant"), symbol: "sparkles") {
                                asking = AssistantRequest(page: "budget", text: AssistantStart.cover)
                            }) { withAnimation(.snappy) { filter = "overspent" } }
                 }
@@ -694,15 +695,15 @@ struct BudgetView: View {
     private func futureText(_ model: BudgetModel, _ currency: String) -> String {
         var sentences: [String] = []
         if model.futureAssigned != 0 {
-            sentences.append(String(localized: "Assigned in future months: \(money(model.futureAssigned, currency))."))
+            sentences.append(String(localized: "Assigned to future months: \(money(model.futureAssigned, currency))."))
         }
         if !model.shortfalls.isEmpty {
             for shortfall in model.shortfalls {
                 sentences.append(String(localized: "\(Dates.monthLabel(shortfall.month)) is short by \(money(shortfall.amount, currency))."))
             }
-            sentences.append(String(localized: "Move funds back from a future month."))
+            sentences.append(String(localized: "Move money back from a future month."))
         } else if model.futureAssigned > 0 && model.futureReadyToAssign + model.futureAssigned >= 0 {
-            sentences.append(String(localized: "It is held back from this month's unassigned money."))
+            sentences.append(String(localized: "It's set aside for then, so it isn't in this month's Unassigned."))
         }
         return sentences.joined(separator: " ")
     }
@@ -1029,12 +1030,12 @@ private struct CategoryLine: View {
             Button(action: assign) { Label("Assign", systemImage: "plus.forwardslash.minus") }.tint(.urAccent)
         }
         .swipeActions(edge: .trailing) {
-            Button(action: move) { Label(row.available < 0 ? "Cover" : "Move", systemImage: "arrow.left.arrow.right") }.tint(.urPositive)
+            Button(action: move) { Label("Move", systemImage: "arrow.left.arrow.right") }.tint(.urPositive)
         }
         .contextMenu {
             Button(action: open) { Label("Details", systemImage: "info.circle") }
             Button(action: assign) { Label("Assign", systemImage: "plus.forwardslash.minus") }
-            Button(action: move) { Label(row.available < 0 ? "Cover overspending" : "Move money", systemImage: "arrow.left.arrow.right") }
+            Button(action: move) { Label("Move money", systemImage: "arrow.left.arrow.right") }
             Button { page(.target) } label: { Label("Target…", systemImage: "target") }
             if !row.payment {
                 Button { page(.details) } label: { Label("Name, group & note…", systemImage: "pencil") }

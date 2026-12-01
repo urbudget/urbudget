@@ -17,8 +17,6 @@ struct SettingsView: View {
     @AppStorage(UsageCounts.key) private var usageCounts = true
     /// Read by Budget: its tips show unless this is "off" (Guide.swift).
     @AppStorage(Guide.tipsKey) private var guideTips = "on"
-    /// The weekly check-in's reminder on this phone: "on", or off (GuideJourney.swift).
-    @AppStorage(Guide.reminderKey) private var guideReminder = "off"
     @State private var name = ""
     @State private var namingIdentity: String?
     @FocusState private var naming: Bool
@@ -33,8 +31,6 @@ struct SettingsView: View {
     /// Which export is being prepared, for its progress indicator.
     @State private var preparing: String?
     @State private var error: String?
-    /// Notifications aren't allowed, so the reminder stayed off: said under its switch.
-    @State private var reminderBlocked = false
 
     init() {}
 
@@ -293,31 +289,10 @@ struct SettingsView: View {
         }
     }
 
-    /// Learn, a tour of Budget, the weekly check-in, the website's guide, the tips' switch and the
-    /// check-in's reminder, as desktop's and Android's Help have them (docs/plans/learn-the-method-2.md).
+    /// The tips' switch. The rest of the guide (lessons, practice, the weekly check-in and its
+    /// reminder, the tours and the website's guide) is on Learn, from More.
     private var helpSection: some View {
         Section {
-            NavigationLink { GuideLearnView() } label: {
-                rowLabel(String(localized: "Learn how budgeting works"), String(localized: "Lessons on the method, cards and debt, and the app."), "graduationcap")
-            }
-            if store.budget != nil {
-                // Goes to Budget, which starts it.
-                Button { GuideTour.shared.ask() } label: {
-                    rowLabel(String(localized: "Tour of the Budget page"), String(localized: "Where things are on Budget, in five stops."), "hand.point.up.left")
-                }
-                // Goes to Budget, which opens it.
-                Button { AppActions.shared.checkin = UUID() } label: {
-                    rowLabel(String(localized: "Weekly check-in"), String(localized: "Five steps, about ten minutes."), "checklist")
-                }
-            }
-            Button {
-                Task {
-                    do { _ = try await store.service("account_open", ["next": .string(AppGuide.path)]) } catch { self.error = BudgetStore.readable(error) }
-                }
-            } label: {
-                rowLabel(String(localized: "How this works"),
-                         String(localized: "A short guide: envelope budgeting in five steps and a weekly routine"), "questionmark.circle")
-            }
             Toggle(isOn: Binding(get: { Guide.tipsOn(guideTips) }, set: { guideTips = $0 ? "on" : "off" })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tips for new budgets")
@@ -325,38 +300,10 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(Color.secondary)
                 }
             }
-            Toggle(isOn: Binding(get: { guideReminder == "on" }, set: { setReminder($0) })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Weekly check-in reminder")
-                    Text("Sundays at 6 pm, on this phone.").font(.footnote).foregroundStyle(Color.secondary)
-                    if reminderBlocked {
-                        Text("Notifications are off for UrBudget. Allow them in the Settings app to get the reminder.")
-                            .font(.footnote).foregroundStyle(Color.urWarning).fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 2)
-                    }
-                }
-            }
         } header: {
             Text("Help")
-        }
-    }
-
-    /// Switched on, asks for permission to notify (the first time) and schedules the reminder; if
-    /// notifications aren't allowed it stays off and says where to allow them.
-    private func setReminder(_ on: Bool) {
-        reminderBlocked = false
-        guard on else {
-            guideReminder = "off"
-            GuideReminder.turnOff()
-            return
-        }
-        guideReminder = "on"
-        Task {
-            if await !GuideReminder.turnOn() {
-                guideReminder = "off"
-                // Where the switch is: the page's error section is far below it.
-                withAnimation(.snappy) { reminderBlocked = true }
-            }
+        } footer: {
+            Text("Lessons, practice, the weekly check-in and tours are on Learn, in More.")
         }
     }
 

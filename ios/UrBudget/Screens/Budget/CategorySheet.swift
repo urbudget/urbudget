@@ -293,7 +293,7 @@ struct CategorySheet: View {
                             if state.needed > 0 && !payment {
                                 chip(String(localized: "Needed \(plus(state.needed, currency))")) { pad.set(assigned + state.needed) }
                             }
-                            if available < 0 { chip(String(localized: "Cover \(plus(-available, currency))")) { pad.set(assigned - available) } }
+                            if available < 0 { chip(String(localized: "Overspent \(plus(-available, currency))")) { pad.set(assigned - available) } }
                             ForEach(["assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent"], id: \.self) { mode in
                                 if let value = suggestions.value?[mode], value != assigned {
                                     chip(suggestion(mode, money(value, currency))) { pad.set(value) }
@@ -312,7 +312,7 @@ struct CategorySheet: View {
                             .fontWeight(.semibold)
                     }
                     Button { move(categoryId, available < 0 ? "from" : "to") } label: {
-                        Label(available < 0 ? "Cover overspending" : "Move money", systemImage: "arrow.left.arrow.right")
+                        Label("Move money", systemImage: "arrow.left.arrow.right")
                     }
                     NavigationLink(value: CategoryRoute.target) {
                         Label(target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
@@ -603,7 +603,7 @@ private struct TargetEditor: View {
         let hasTarget = existing.isObject || category.long("target") > 0
         var options = targetBehaviours
         if existingType == "MF" {
-            options.append(("MF", String(localized: "Monthly funding"), String(localized: "An imported target: fund this amount each month.")))
+            options.append(("MF", String(localized: "Monthly funding"), String(localized: "An imported target: assign this amount each month.")))
         }
         if existingType == "DEBT" {
             options.append(("DEBT", String(localized: "Monthly debt payment"), String(localized: "An imported target for a loan payment.")))

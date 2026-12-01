@@ -3,8 +3,8 @@
 // page with their help, and the rows in Settings. Learn, practice, the first month and the
 // weekly check-in are in GuideLearn.tsx and GuideHabit.tsx. Every piece is optional: nothing
 // opens by itself, and each closes in one click.
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, BookOpen, CalendarCheck, Check, CircleHelp, GraduationCap, Lightbulb, Map as MapIcon, X } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ArrowRight, BookOpen, Check, CircleHelp, GraduationCap, Lightbulb, Map as MapIcon, X } from "lucide-react";
 import { api } from "./bridge";
 import { cloud } from "./cloud";
 import { errorText, money, monthName, monthOnly, type NumberFormat } from "./format";
@@ -14,7 +14,6 @@ import {
   fillPhrase,
   markSeen,
   onGuideOpen,
-  openCheckin,
   openLearn,
   openLesson,
   openPageHelp,
@@ -37,7 +36,7 @@ import {
   type TipAction,
 } from "./guideState";
 import { Tour } from "./GuideTour";
-import { LearnDialog } from "./GuideLearn";
+import { LessonDialog } from "./GuideLearn";
 import { CheckinDialog } from "./GuideHabit";
 import { usePref } from "./prefs";
 import { SlowSpinner, useToast } from "./ui";
@@ -347,8 +346,9 @@ export function runAction(
 }
 
 /** The tip a budget is at, or null; asked again when the budget, the month or what's been seen changes. */
+/** The tip due now: undefined until the engine has first answered, null for none. */
 function useTip(budget: Budget, month: string, enabled: boolean) {
-  const [tip, setTip] = useState<Tip | null>(null);
+  const [tip, setTip] = useState<Tip | null | undefined>(undefined);
   const [seen, setSeen] = useState(tipsSeen);
   useEffect(() => {
     const changed = () => setSeen(tipsSeen());
@@ -375,7 +375,8 @@ function useTip(budget: Budget, month: string, enabled: boolean) {
 
 /**
  * The tip card on Budget: one sentence at the moment it helps, shown once. Only in today's month,
- * with Settings' "Tips for new budgets" on, and not while the setup card has the place.
+ * with Settings' "Tips for new budgets" on, and not in practice. While it shows, Budget's other
+ * guide cards wait (BudgetPage).
  */
 export function GuideTipCard({
   budget,
@@ -388,10 +389,13 @@ export function GuideTipCard({
 }: {
   budget: Budget;
   month: string;
-  /** Another card has the place (the setup card). */
+  /** No tips here (the practice budget, whose bar has the place). */
   hidden?: boolean;
-  /** Which tip shows now, or null: the page can leave out what the tip already says. */
-  onShown?: (id: string | null) => void;
+  /**
+   * Which tip shows now, null for none, undefined until that's known: the page shows its other
+   * guide cards only when there's no tip, and leaves out what the tip already says.
+   */
+  onShown?: (id: string | null | undefined) => void;
   /** Opens moving money into an overspent category. */
   onCover: (categoryId: string) => void;
   /** Opens giving Unassigned its jobs. */
@@ -403,7 +407,7 @@ export function GuideTipCard({
   const toast = useToast();
   const actions = useGuideActions();
   const tip = useTip(budget, month, !!tips && !hidden && month === today().slice(0, 7));
-  const shown = tip?.id ?? null;
+  const shown = tip === undefined ? undefined : (tip?.id ?? null);
   useEffect(() => onShown?.(shown), [shown]);
   if (!tip) return null;
   const run = (action: TipAction) => {
@@ -555,7 +559,7 @@ const TOUR_TITLES: Record<PageTour, string> = {
 };
 
 /** A page's help: its tour, its lessons and its words. */
-function PageHelp({ page, close }: { page: PageTour; close: () => void }) {
+function PageHelp({ page, close, toLearn }: { page: PageTour; close: () => void; toLearn?: () => void }) {
   const learn = useLearn();
   const help = PAGE_HELP[page];
   const lessons = learn ? help.lessons.flatMap((id) => learn.tracks.flatMap((track) => track.lessons).filter((l) => l.id === id)) : [];
@@ -604,6 +608,17 @@ function PageHelp({ page, close }: { page: PageTour; close: () => void }) {
               </div>
             ))}
           </dl>
+          {toLearn && (
+            <button
+              className="link-button guide-help-more"
+              onClick={() => {
+                close();
+                toLearn();
+              }}
+            >
+              <GraduationCap size={14} aria-hidden /> {t("More in Learn")}
+            </button>
+          )}
         </>
       ) : (
         <SlowSpinner className="guide-loading" label={t("Help with this page")} />
@@ -626,16 +641,18 @@ export function PageHelpButton({ page }: { page: PageTour }) {
  * openLearn, openCheckin, openExplain, openPageHelp). A tour needs its page, so `toPage` goes
  * there first.
  */
-export function GuideHost({ toPage, budget, month }: { toPage: (page: PageTour) => void; budget?: Budget; month?: string }) {
+export function GuideHost({ toPage, toLearn, budget, month }: { toPage: (page: PageTour) => void; toLearn?: (glossary: boolean) => void; budget?: Budget; month?: string }) {
   const [lesson, setLesson] = useState<LessonFinish | null | false>(false);
   const [tour, setTour] = useState<{ page: PageTour; n: number } | null>(null);
-  const [learn, setLearn] = useState<{ lesson?: string; glossary?: boolean; practice?: boolean } | null>(null);
+  const [learn, setLearn] = useState<{ lesson: string; practice?: boolean } | null>(null);
   const [checkin, setCheckin] = useState(false);
   const [explain, setExplain] = useState<ExplainSubject | null>(null);
   const [help, setHelp] = useState<PageTour | null>(null);
   const content = useLearn();
   const toPageRef = useRef(toPage);
   toPageRef.current = toPage;
+  const toLearnRef = useRef(toLearn);
+  toLearnRef.current = toLearn;
   useEffect(
     () =>
       onGuideOpen((detail) => {
@@ -643,7 +660,11 @@ export function GuideHost({ toPage, budget, month }: { toPage: (page: PageTour) 
           toPageRef.current(detail.page);
           setTour((now) => ({ page: detail.page, n: (now?.n ?? 0) + 1 }));
         } else if (detail.open === "lesson") setLesson(detail.end === "tour" ? { label: t("Show me around"), run: () => startTour() } : null);
-        else if (detail.open === "learn") setLearn({ lesson: detail.lesson, glossary: detail.glossary, practice: detail.practice });
+        // A lesson plays over the page that asked; Learn itself, or its glossary, is a page.
+        else if (detail.open === "learn") {
+          if (detail.lesson) setLearn({ lesson: detail.lesson, practice: detail.practice });
+          else toLearnRef.current?.(!!detail.glossary);
+        }
         else if (detail.open === "checkin") {
           checkinReturn.cancel();
           setCheckin(true);
@@ -660,47 +681,19 @@ export function GuideHost({ toPage, budget, month }: { toPage: (page: PageTour) 
     <>
       {lesson !== false && <HowItWorks finish={lesson ?? undefined} close={() => setLesson(false)} />}
       {tour && stops.length > 0 && <Tour key={tour.n} stops={stops} title={title} close={() => setTour(null)} />}
-      {learn && <LearnDialog start={learn} close={() => setLearn(null)} budget={budget} />}
+      {learn && <LessonDialog lesson={learn.lesson} practice={learn.practice} close={() => setLearn(null)} budget={budget} />}
       {checkin && budget && <CheckinDialog budget={budget} close={() => setCheckin(false)} toBudget={toBudget} />}
       {explain && budget && month && <ExplainDialog budget={budget} month={month} subject={explain} close={() => setExplain(null)} toBudget={toBudget} />}
-      {help && <PageHelp page={help} close={() => setHelp(null)} />}
+      {help && <PageHelp page={help} close={() => setHelp(null)} toLearn={toLearn && (() => toLearnRef.current?.(false))} />}
     </>
   );
 }
 
-/** A row of Settings › General's Help. */
-function HelpRow({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
-  return (
-    <div className="setting-row">
-      <span>
-        <strong>{title}</strong>
-        <small>{detail}</small>
-      </span>
-      {children}
-    </div>
-  );
-}
-
-/** Settings › General: Learn, the tour and the check-in any time, and the switch for the tips. */
+/** Settings › General: the switch for the tips. Lessons, tours and the check-in are on the Learn page. */
 export function GuideRows() {
   const [tips, setTips] = usePref("tips");
   return (
     <>
-      <HelpRow title={t("Learn how budgeting works")} detail={t("Lessons on the method, cards and debt, and the app.")}>
-        <button className="secondary" onClick={() => openLearn()}>
-          <GraduationCap size={14} /> {t("Learn")}
-        </button>
-      </HelpRow>
-      <HelpRow title={t("Tour of the Budget page")} detail={t("Where things are on Budget, in five stops.")}>
-        <button className="secondary" onClick={() => startTour()}>
-          <MapIcon size={14} /> {t("Show me around")}
-        </button>
-      </HelpRow>
-      <HelpRow title={t("Weekly check-in")} detail={t("Five steps, about ten minutes.")}>
-        <button className="secondary" onClick={openCheckin}>
-          <CalendarCheck size={14} /> {t("Open")}
-        </button>
-      </HelpRow>
       <label className="setting-row toggle">
         <span>
           <strong>{t("Tips for new budgets")}</strong>

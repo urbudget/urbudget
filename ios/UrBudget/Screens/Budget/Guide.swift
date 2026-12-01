@@ -194,6 +194,15 @@ enum Guide {
         }
     }
 
+    /// The pages with a tour, in the tabs' order, as Learn lists them: each row goes to its tab,
+    /// which starts the tour.
+    static var tourPages: [(page: String, title: String, symbol: String)] {
+        [("budget", String(localized: "Budget"), "square.grid.2x2"),
+         ("transactions", String(localized: "Transactions"), "arrow.left.arrow.right"),
+         ("accounts", String(localized: "Accounts"), "building.columns"),
+         ("reports", String(localized: "Reports"), "chart.bar.xaxis")]
+    }
+
     /// The glossary's terms matching what's typed: in the word or what it says, any case.
     static func search(_ terms: [GuideTerm], _ query: String) -> [GuideTerm] {
         let words = query.trimmingCharacters(in: .whitespaces)
@@ -255,6 +264,18 @@ enum Guide {
             let changes = row.rows("changes").map { $0.long("amount") }
             return row.text("kind") == "move" && changes.contains { $0 < 0 } && changes.contains { $0 > 0 }
         }
+    }
+
+    /// The one guide card at the top of Budget: in practice, its task bar alone; otherwise a tip
+    /// that's due, or else the first month (its card or its summary) or the note to add an
+    /// account. Closing or acting on a tip brings the first month back.
+    enum BudgetCard: Equatable { case practice, tip, firstMonth, setup, none }
+
+    static func budgetCard(practice: Bool, tip: Bool, firstMonth: Bool, setup: Bool) -> BudgetCard {
+        if practice { return .practice }
+        if tip { return .tip }
+        if firstMonth { return .firstMonth }
+        return setup ? .setup : .none
     }
 
     /// Whether a check-in step has just become done: open before, done now.

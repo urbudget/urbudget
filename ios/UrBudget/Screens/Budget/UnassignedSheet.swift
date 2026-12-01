@@ -12,7 +12,7 @@ struct QuickMode: Identifiable, Hashable {
 let quickAssignModes: [QuickMode] = { () -> [QuickMode] in
     var modes: [QuickMode] = []
     modes.append(QuickMode(id: "underfunded", label: String(localized: "Underfunded"), group: "Fund targets",
-                           hint: String(localized: "Assign what targets still need and cover overspending.")))
+                           hint: String(localized: "Assign what targets still need, and move money to what's overspent.")))
     modes.append(QuickMode(id: "assignedLastMonth", label: String(localized: "Assigned last month"), group: "Repeat past months",
                            hint: String(localized: "Assign what each category got last month.")))
     modes.append(QuickMode(id: "spentLastMonth", label: String(localized: "Spent last month"), group: "Repeat past months",
@@ -95,7 +95,7 @@ struct UnassignedSheet: View {
                     if needed > 0 {
                         Notice(text: String(localized: "\(money(needed, currency)) still needed this month"), tone: "attention", icon: "target")
                     } else if hasTargets {
-                        Notice(text: String(localized: "This month's funding is complete"), tone: "positive", icon: "checkmark.circle.fill")
+                        Notice(text: String(localized: "Every target has what it needs this month"), tone: "positive", icon: "checkmark.circle.fill")
                     }
                     Button(action: assignTo) {
                         Label(rta < 0 ? "Take money back" : "Assign to a category", systemImage: "arrow.left.arrow.right")
@@ -481,7 +481,7 @@ private struct QuickAssignPreview: View {
         let last = Dates.monthName(Dates.addMonths(month, -1))
         switch mode {
         case "underfunded":
-            return String(localized: "Assigns what each category still needs for its \(now) target, and covers overspending. It never assigns more than Unassigned holds: overspent categories go first, then the targets due soonest, then credit card payments.")
+            return String(localized: "Assigns what each category still needs for its \(now) target, and moves money to what's overspent. It never assigns more than Unassigned holds: overspent categories go first, then the targets due soonest, then the money set aside for cards.")
         case "assignedLastMonth":
             return String(localized: "Replaces each category's \(now) assignment with what you assigned to it in \(last).")
         case "spentLastMonth":

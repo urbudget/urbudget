@@ -342,22 +342,30 @@ internal class Tour {
     var step by mutableIntStateOf(0)
         private set
     val active: Boolean get() = stops.isNotEmpty()
-    private val places = HashMap<String, Pair<Any, LayoutCoordinates>>()
+    /**
+     * Where each target is, by id and then by whatever marked it: two things can stand for one stop (the add
+     * button floating over the page and the one heading the rail, as the Fold unfolds), and one going (fading
+     * out after the other has come) mustn't take the other's place with it.
+     */
+    private val places = HashMap<String, LinkedHashMap<Any, LayoutCoordinates>>()
 
     fun request(page: String = PageHelp.BUDGET, stops: List<TourStop> = emptyList()) { this.page = page; asked = stops; requested++ }
 
-    fun place(id: String, owner: Any, coordinates: LayoutCoordinates) { places[id] = owner to coordinates }
-    fun forget(id: String, owner: Any) { if (places[id]?.first === owner) places.remove(id) }
+    fun place(id: String, owner: Any, coordinates: LayoutCoordinates) { places.getOrPut(id) { LinkedHashMap() }[owner] = coordinates }
+    fun forget(id: String, owner: Any) { places[id]?.let { it.remove(owner); if (it.isEmpty()) places.remove(id) } }
+
+    /** The layout [id] stands at now: the last one placed of those still in the window with a size, so a shown one wins over one gone or folded away. */
+    private fun at(id: String): LayoutCoordinates? = places[id]?.values?.lastOrNull { it.isAttached && it.size.width > 0 && it.size.height > 0 }
 
     /** Where [id] is now, in the window's pixels, or null if it isn't laid out. */
     fun area(id: String): Area? {
-        val coordinates = places[id]?.second?.takeIf { it.isAttached } ?: return null
+        val coordinates = at(id) ?: return null
         val at = coordinates.positionInRoot()
         return Area(at.x, at.y, at.x + coordinates.size.width, at.y + coordinates.size.height)
     }
 
     private fun targets() = places.keys.mapNotNull { id -> area(id)?.let { id to it } }.toMap()
-    private fun window() = places.values.firstOrNull { it.second.isAttached }?.second?.findRootCoordinates()?.let { Area(0f, 0f, it.size.width.toFloat(), it.size.height.toFloat()) }
+    private fun window() = places.keys.firstNotNullOfOrNull(::at)?.findRootCoordinates()?.let { Area(0f, 0f, it.size.width.toFloat(), it.size.height.toFloat()) }
 
     /**
      * Starts on the stops on screen now: [rows] are the categories in the page's order, and the list's

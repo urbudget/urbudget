@@ -59,6 +59,8 @@ import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.movedBetweenCategories
 import app.urbudget.nativeapp.journeyTicks
 import app.urbudget.nativeapp.tipSeen
+import app.urbudget.nativeapp.GuideCard
+import app.urbudget.nativeapp.guideCard
 import app.urbudget.nativeapp.PageHelp
 import app.urbudget.nativeapp.GuideMemory
 import app.urbudget.nativeapp.nextTask
@@ -385,8 +387,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // request is taken once, so coming back to the tab doesn't mark them again.
         val tableRows by rememberUpdatedState(tableKeys)
         // Today's month only, and not under a view of some of the categories.
-        val shownTip = tip?.takeIf { shownMonth == current && month == current && filter == "all" && prefs.guideTips && !practicing }
-        val shownJourney = journey?.takeIf { shownMonth == current && filter == "all" }
+        // One guide card at a time at the top of Budget (guideCard): closing or acting on a tip brings the first month back.
+        val tipDue = tip != null && shownMonth == current && month == current && filter == "all" && prefs.guideTips
+        val card = guideCard(practicing, tipDue, journey != null && shownMonth == current && filter == "all")
+        val shownTip = tip?.takeIf { card == GuideCard.Tip }
+        val shownJourney = journey?.takeIf { card == GuideCard.FirstMonth }
         LaunchedEffect(showing?.key) {
             val target = showing?.takeIf { it.key != shownKey && it.what.transactions.isEmpty() } ?: return@LaunchedEffect
             shownKey = target.key
@@ -442,7 +447,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                         else -> guideAct(GuideAct(action.kind, lesson = milestone.lesson, own = true))
                     }
                 }, checkin = { guide?.checkin = true }, hide = { firstMonth.hide() },
-                    modifier = pageItem().padding(horizontal = cardInset).padding(top = if (shownTip == null) 4.dp else 0.dp, bottom = 12.dp))
+                    modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
             } }
             if (shownMonth != current) item(key = "today", contentType = "today") {
                 Row(pageItem().fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center) {

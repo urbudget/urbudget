@@ -57,7 +57,7 @@ class GuideTest {
         assertEquals(TipAction("tour", "Show me around"), welcome.other)
         assertNull(welcome.amount)
         val over = parseTip(JSONObject("""{"id":"overspent","title":"Overspending happens","text":"Food is {amount} over.",
-            "action":{"kind":"cover","label":"Cover it"},"amount":5000,"categoryId":"food"}"""))!!
+            "action":{"kind":"cover","label":"Move money"},"amount":5000,"categoryId":"food"}"""))!!
         assertEquals(5000L, over.amount)
         assertEquals("food", over.categoryId)
         assertNull(over.other)
@@ -125,6 +125,19 @@ class GuideTest {
         val raised = page + (TourStops.ADD to Area(700f, 1800f, 1040f, 1930f))
         val stops = tourStops(raised + row("rent", 1750f), listOf("rent"), list, window)
         assertEquals(listOf("unassigned", "add", "month"), stops.map { it.name })
+    }
+
+    @Test fun anAddButtonBesideTheListHidesNoneOfIt() {
+        // Unfolded, "+" heads the rail at the window's start, level with the top of the budget's list.
+        val wide = Area(0f, 0f, 2076f, 2152f)
+        val list = Area(260f, 250f, 2000f, 2152f)
+        val targets = mapOf(TourStops.UNASSIGNED to Area(300f, 700f, 1950f, 820f), TourStops.ADD to Area(40f, 640f, 200f, 800f),
+            TourStops.MONTH to Area(1100f, 100f, 1500f, 200f)) +
+            mapOf(TourStops.assigned("rent") to Area(1500f, 1100f, 1700f, 1200f), TourStops.available("rent") to Area(1750f, 1100f, 1950f, 1200f))
+        assertEquals(listOf("unassigned", "assigned", "available", "add", "month"), tourStops(targets, listOf("rent"), list, wide).map { it.name })
+        // Floating over the list's foot, it still hides what's behind it.
+        val floating = targets + (TourStops.ADD to Area(1700f, 1050f, 1990f, 1180f))
+        assertEquals(listOf("unassigned", "add", "month"), tourStops(floating, listOf("rent"), list, wide).map { it.name })
     }
 
     @Test fun theBubbleGoesUnderItsTargetWhenItFits() {
@@ -206,7 +219,7 @@ class GuideTest {
         "glossary":[{"id":"unassigned","term":"Unassigned","text":"Money no category holds.","lesson":"unassigned"},{"id":"hidden","term":"Hidden category","text":"Out of sight."},
           {"id":"split","term":"Split","text":"One transaction, several categories.","lesson":"adding"}],
         "tours":[{"page":"transactions","title":"Tour of Transactions","stops":[{"id":"add","text":"Add here."},{"id":"search","text":"Find."},{"id":"row","text":"Tap one."}]}],
-        "tasks":[{"id":"assignAll","title":"Give every unit a job","hint":"Assign.","done":"All of it has a job."}]}""")
+        "tasks":[{"id":"assignAll","title":"Assign all your money","hint":"Assign.","done":"All of it is assigned."}]}""")
 
     @Test fun learnIsReadWithItsQuestionsToursAndTasks() {
         val learn = parseLearn(learnJson)!!
@@ -257,11 +270,11 @@ class GuideTest {
     }
 
     private val journeyJson = JSONObject("""{"milestones":[
-        {"id":"accounts","title":"Your money is in","text":"…","done":true,"action":{"kind":"addAccount","label":"Add an account"},"other":{"kind":"tick","label":"That's all of them"}},
-        {"id":"assigned","title":"All of it has a job","text":"…","done":false,"action":{"kind":"assign","label":"Assign"}},
-        {"id":"spending","title":"Spending gets in","text":"…","done":false,"action":{"kind":"add","label":"Add a transaction"}},
-        {"id":"bent","title":"The plan bent","text":"…","done":false,"action":{"kind":"learn","label":"How overspending works"},"lesson":"overspend"},
-        {"id":"second","title":"A second month","text":"…","done":false,"action":{"kind":"learn","label":"Getting a month ahead"},"lesson":"ahead"}]}""")
+        {"id":"accounts","title":"Add your accounts","text":"…","done":true,"action":{"kind":"addAccount","label":"Add an account"},"other":{"kind":"tick","label":"That's all of them"}},
+        {"id":"assigned","title":"Assign all your money","text":"…","done":false,"action":{"kind":"assign","label":"Assign"}},
+        {"id":"spending","title":"Add what you spend","text":"…","done":false,"action":{"kind":"add","label":"Add a transaction"}},
+        {"id":"bent","title":"Move money between categories","text":"…","done":false,"action":{"kind":"learn","label":"How overspending works"},"lesson":"overspend"},
+        {"id":"second","title":"Plan your second month","text":"…","done":false,"action":{"kind":"learn","label":"Getting a month ahead"},"lesson":"ahead"}]}""")
 
     @Test fun milestonesStayDoneOnceTheyHaveBeen() {
         val journey = parseJourney(journeyJson)!!
@@ -281,11 +294,11 @@ class GuideTest {
 
     @Test fun theCheckinsStepsAndClosingAreRead() {
         val checkin = parseCheckin(JSONObject("""{"steps":[
-            {"id":"spending","title":"Bring in what you spent","detail":{"text":"Last entry 2 days ago.","amounts":[],"months":[]},"done":false,
+            {"id":"spending","title":"Add what you spent","detail":{"text":"Last entry 2 days ago.","amounts":[],"months":[]},"done":false,
              "action":{"kind":"add","label":"Add a transaction"},"other":{"kind":"import","label":"Import a file"}},
-            {"id":"cover","title":"Cover what's red","detail":{"text":"1 category is overspent.","amounts":[],"months":[]},"done":false,"action":{"kind":"cover","label":"Cover it"},"categoryId":"gifts"},
+            {"id":"cover","title":"Fix overspending","detail":{"text":"1 category is overspent.","amounts":[],"months":[]},"done":false,"action":{"kind":"cover","label":"Move money"},"categoryId":"gifts"},
             {"id":"reconcile","title":"Check an account","detail":{"text":"…","amounts":[],"months":[]},"done":false,"action":{"kind":"reconcile","label":"Reconcile"},"accountId":"cash"},
-            {"id":"assign","title":"Give new money its jobs","detail":{"text":"All of your money has a job.","amounts":[],"months":[]},"done":true}],
+            {"id":"assign","title":"Assign new money","detail":{"text":"All of your money has a job.","amounts":[],"months":[]},"done":true}],
             "closing":{"text":"Groceries has {amount} left for the 9 days left this month.","amounts":[7580],"months":[]}}"""))!!
         assertEquals(listOf("spending", "cover", "reconcile", "assign"), checkin.steps.map { it.id })
         assertEquals("import", checkin.steps[0].other!!.kind)
@@ -477,7 +490,7 @@ class GuideTest {
 
     @Test fun moneyMovedBetweenTwoCategoriesBendsThePlanHoweverItWasMoved() {
         fun moves(json: String) = org.json.JSONArray(json)
-        // A move from Fun to Groceries: one category gave, another took (the move sheet, a Cover it, the assistant).
+        // A move from Fun to Groceries: one category gave, another took (the move sheet, a tip's or the check-in's Move money, the assistant).
         assertTrue(movedBetweenCategories(moves("""[{"kind":"move","month":"2026-12","changes":[{"categoryId":"fun","amount":-4000},{"categoryId":"food","amount":4000}]}]""")))
         // Assigning from Unassigned, or taking back to it, moves one category only.
         assertFalse(movedBetweenCategories(moves("""[{"kind":"move","changes":[{"categoryId":"food","amount":4000}]},{"kind":"assign","changes":[{"categoryId":"fun","amount":-500}]}]""")))
@@ -502,5 +515,15 @@ class GuideTest {
         assertEquals(listOf("minuteDone"), tipSeen(emptySet(), linkedSetOf("numbers", "minute")))
         // Said once, however it's kept.
         assertEquals(listOf("minuteDone"), tipSeen(linkedSetOf("minuteDone"), linkedSetOf("minute")))
+    }
+
+    @Test fun budgetShowsOneGuideCardAtATime() {
+        // Practice: its bar alone, whatever else there'd be.
+        assertEquals(GuideCard.Practice, guideCard(practicing = true, tipDue = true, firstMonth = true))
+        // A tip that's due comes before the first month's card, which waits for it to be closed or followed.
+        assertEquals(GuideCard.Tip, guideCard(practicing = false, tipDue = true, firstMonth = true))
+        assertEquals(GuideCard.FirstMonth, guideCard(practicing = false, tipDue = false, firstMonth = true))
+        assertEquals(GuideCard.Tip, guideCard(practicing = false, tipDue = true, firstMonth = false))
+        assertNull(guideCard(practicing = false, tipDue = false, firstMonth = false))
     }
 }

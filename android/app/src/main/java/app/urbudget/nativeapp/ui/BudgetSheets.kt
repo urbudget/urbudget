@@ -219,7 +219,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 CategoryLoans(category, budget, summary, vm, close)
                 if (payment) PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
                 Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton(if (available < 0) stringResource(R.string.category_cover) else stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
+                    SecondaryButton(stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
                     SecondaryButton(if (category.optLong("target") > 0 || category.optJSONObject("goal") != null) stringResource(R.string.target_edit) else stringResource(R.string.target_create), { page = "target" },
                         Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }

@@ -1,60 +1,152 @@
 import SwiftUI
 
-/// Learn, from Help: Practice at the top, the lessons in four tracks (each ticked once its last
-/// step has been shown on this device), and the glossary, searchable, at the end. A lesson opens
-/// in the lesson player; a word's Learn more opens its lesson.
+/// Learn, a page of its own from More: How budgeting works to start, the lessons in four tracks
+/// (each ticked once its last step has been shown on this device), the practice budget, the
+/// weekly check-in with its reminder, the pages' tours, the glossary, searchable, and the
+/// website's guide. A lesson opens in the lesson player and Done comes back here.
 struct GuideLearnView: View {
     @Environment(BudgetStore.self) private var store
     @AppStorage(Guide.lessonsKey) private var lessonsDone = ""
+    @AppStorage(Guide.tasksKey) private var tasksDone = ""
+    @AppStorage(Guide.reminderKey) private var guideReminder = "off"
     @State private var learn: GuideLearn?
     @State private var lesson: GuideLessonRequest?
     @State private var query = ""
+    @State private var checkin = false
+    @State private var practiceTasks = false
+    /// Notifications aren't allowed, so the reminder stayed off: said under its switch.
+    @State private var reminderBlocked = false
+    @State private var error: String?
 
     var body: some View {
         let done = Guide.seen(lessonsDone)
         let currency = store.budget == nil ? (Locale.current.currency?.identifier ?? "SAR") : store.currency
         AppList {
-            if store.budget != nil { practiceSection }
+            if let minute = learn?.lesson("minute") { startSection(minute, done: done.contains("minute")) }
             ForEach(learn?.tracks ?? []) { track in
-                Section(track.title) {
-                    ForEach(track.lessons) { item in
-                        GuideLessonRow(lesson: item, done: done.contains(item.id)) { lesson = GuideLessonRequest(lesson: item.id) }
+                let lessons = track.lessons.filter { $0.id != "minute" }
+                if !lessons.isEmpty {
+                    Section(track.title) {
+                        ForEach(lessons) { item in
+                            GuideLessonRow(lesson: item, done: done.contains(item.id)) { lesson = GuideLessonRequest(lesson: item.id) }
+                        }
                     }
                 }
             }
+            if store.budget != nil {
+                practiceSection
+                checkinSection
+                toursSection
+            }
             if let learn { glossarySection(learn) }
+            guideSection
         }
         .groupedList()
+        // The glossary's keyboard goes as the page scrolls.
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Learn")
         .inlineTitle()
         .task { if learn == nil { learn = await Task.detached(priority: .userInitiated) { Guide.learn() }.value } }
         .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, currency) }) }
+        .sheet(isPresented: $checkin) { GuideCheckinSheet() }
+        .sheet(isPresented: $practiceTasks) { GuidePracticeTasks() }
     }
 
+    /// How budgeting works, first: the method in a minute.
+    private func startSection(_ minute: GuideLessonInfo, done: Bool) -> some View {
+        Section {
+            Button { lesson = GuideLessonRequest(lesson: "minute") } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "graduationcap.fill").font(.title3).foregroundStyle(Color.urAccent)
+                        .frame(width: 32).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("How budgeting works").font(.headline).foregroundStyle(Color.primary)
+                        Text(minute.summary).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    if done {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.urPositive).accessibilityLabel("Done")
+                    }
+                    Image(systemName: "chevron.forward").font(.caption.weight(.bold)).foregroundStyle(Color.urTertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("Start here")
+        }
+    }
+
+    /// The practice budget: open it or carry on, with how many tasks are done; in it, leave it.
     private var practiceSection: some View {
         let practice = GuidePractice.shared
         let inPractice = GuidePractice.isPractice(store.budget)
+        let order = learn?.tasks.map(\.id) ?? []
+        let count = Guide.seen(tasksDone).filter(order.contains).count
+        let title = inPractice ? String(localized: "Tasks") : count > 0 ? String(localized: "Continue practice") : String(localized: "Open the practice budget")
         return Section {
-            VStack(alignment: .leading, spacing: 10) {
-                Label {
-                    Text("Practice budget").font(.headline)
-                } icon: {
-                    Image(systemName: "graduationcap.fill").foregroundStyle(Color.urAccent)
+            Button {
+                if inPractice { practiceTasks = true } else { open(practice) }
+            } label: {
+                learnRow(title, detail: order.isEmpty ? "" : String(localized: "\(count) of \(order.count) tasks done", locale: .app),
+                         symbol: "checklist.checked")
+            }
+            .disabled(practice.working || store.busy)
+            if inPractice {
+                Button { practice.leave(store) } label: {
+                    learnRow(String(localized: "Leave practice"), detail: String(localized: "Back to your own budget."), symbol: "arrow.uturn.backward")
                 }
-                Text("A budget to try things in, with tasks that check themselves.")
-                    .font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 12) {
-                    if inPractice {
-                        Button("Leave practice") { practice.leave(store) }.buttonStyle(.bordered)
-                    } else {
-                        Button("Practice") { practice.open(store) }.buttonStyle(.borderedProminent)
+                .disabled(practice.working || store.busy)
+            }
+        } header: {
+            Text("Practice")
+        } footer: {
+            Text("A budget to try things in, with tasks that check themselves. It's kept on this device only and isn't synced.")
+        }
+    }
+
+    /// Opens the practice budget and goes to Budget, where its tasks are.
+    private func open(_ practice: GuidePractice) {
+        practice.open(store)
+        AppActions.shared.destination = AppActions.Destination(month: Dates.currentMonth)
+    }
+
+    /// The weekly check-in, opened here, and its Sunday reminder.
+    private var checkinSection: some View {
+        Section {
+            Button { checkin = true } label: {
+                learnRow(String(localized: "Start the check-in"), detail: String(localized: "Five steps, about ten minutes."), symbol: "checklist")
+            }
+            Toggle(isOn: Binding(get: { guideReminder == "on" }, set: { setReminder($0) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Weekly check-in reminder")
+                    Text("Sundays at 6 pm, on this phone.").font(.footnote).foregroundStyle(Color.secondary)
+                    if reminderBlocked {
+                        Text("Notifications are off for UrBudget. Allow them in the Settings app to get the reminder.")
+                            .font(.footnote).foregroundStyle(Color.urWarning).fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 2)
                     }
                 }
-                .controlSize(.small)
-                .disabled(practice.working || store.busy)
-                Text("The practice budget isn't synced.").font(.footnote).foregroundStyle(Color.secondary)
             }
-            .padding(.vertical, 6)
+        } header: {
+            Text("Weekly check-in")
+        }
+    }
+
+    /// One row per page's tour: each goes to its tab, which starts it.
+    private var toursSection: some View {
+        Section {
+            ForEach(Guide.tourPages, id: \.page) { item in
+                Button { GuideTour.shared.ask(item.page) } label: {
+                    learnRow(item.title, detail: "", symbol: item.symbol)
+                }
+            }
+        } header: {
+            Text("Tours")
+        } footer: {
+            Text("Where things are on each page, one at a time.")
         }
     }
 
@@ -78,6 +170,53 @@ struct GuideLearnView: View {
             Text("Glossary")
         } footer: {
             Text("The words the app uses, in a line or two.")
+        }
+    }
+
+    /// The website's short guide, last.
+    private var guideSection: some View {
+        Section {
+            Button {
+                Task {
+                    do { _ = try await store.service("account_open", ["next": .string(AppGuide.path)]) } catch { self.error = BudgetStore.readable(error) }
+                }
+            } label: {
+                learnRow(String(localized: "How this works"),
+                         detail: String(localized: "A short guide: envelope budgeting in five steps and a weekly routine"), symbol: "safari")
+            }
+            if let error { FormErrorView(message: error) }
+        }
+    }
+
+    private func learnRow(_ title: String, detail: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(Color.urAccent).frame(width: 28).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(Color.primary)
+                if !detail.isEmpty {
+                    Text(detail).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// Switched on, asks for permission to notify (the first time) and schedules the reminder; if
+    /// notifications aren't allowed it stays off and says where to allow them.
+    private func setReminder(_ on: Bool) {
+        reminderBlocked = false
+        guard on else {
+            guideReminder = "off"
+            GuideReminder.turnOff()
+            return
+        }
+        guideReminder = "on"
+        Task {
+            if await !GuideReminder.turnOn() {
+                guideReminder = "off"
+                withAnimation(.snappy) { reminderBlocked = true }
+            }
         }
     }
 }

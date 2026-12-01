@@ -81,6 +81,21 @@ internal object GuideMemory {
 internal fun tipSeen(seen: Set<String>, lessonsDone: Set<String>): List<String> =
     seen.toList() + listOfNotNull(GuideMemory.MINUTE_DONE.takeIf { GuideMemory.MINUTE_LESSON in lessonsDone && it !in seen })
 
+/** The guide's cards at the top of Budget, of which one shows at a time (guideCard). */
+internal enum class GuideCard { Practice, Tip, FirstMonth }
+
+/**
+ * Which guide card Budget shows at its top, if any: practice's bar in the practice budget (it has no tips
+ * or first month), otherwise a tip when one is due ([tipDue]), otherwise the first month's card while
+ * there is one. A tip closed or acted on makes way for the first month again.
+ */
+internal fun guideCard(practicing: Boolean, tipDue: Boolean, firstMonth: Boolean): GuideCard? = when {
+    practicing -> GuideCard.Practice
+    tipDue -> GuideCard.Tip
+    firstMonth -> GuideCard.FirstMonth
+    else -> null
+}
+
 /** A tip shows on Budget only in today's month, and only while the switch is on. */
 internal fun tipsShown(month: String, thisMonth: String, on: Boolean): Boolean = on && month == thisMonth
 
@@ -445,8 +460,10 @@ internal object TourStops {
  */
 internal fun tourStops(targets: Map<String, Area>, rows: List<String>, list: Area?, window: Area): List<TourStop> {
     val add = targets[TourStops.ADD]?.takeIf { !it.isEmpty && window.holds(it) }
-    // Nothing in the list counts behind the add button floating over its foot.
-    val room = list?.let { area -> add?.takeIf { it.top < area.bottom && it.bottom > area.top }?.let { area.copy(bottom = minOf(area.bottom, it.top)) } ?: area }
+    // Nothing in the list counts behind the add button floating over its foot. Beside the list (in the rail
+    // of a large screen, an unfolded Fold) it covers none of it, however high it stands.
+    val over = add?.takeIf { list != null && it.top < list.bottom && it.bottom > list.top && it.left < list.right && it.right > list.left }
+    val room = list?.let { area -> over?.let { area.copy(bottom = minOf(area.bottom, it.top)) } ?: area }
     fun inList(id: String) = room != null && targets[id]?.let(room::holds) == true
     val category = rows.firstOrNull { inList(TourStops.assigned(it)) && inList(TourStops.available(it)) }
     return buildList {

@@ -93,12 +93,12 @@ final class GuideTests: XCTestCase {
     func testTipsAreReadFromTheEnginesReply() throws {
         XCTAssertNil(Guide.tip(.null))
         let reply = try JSON.parse("""
-        {"id":"overspent","title":"Overspending happens","text":"Food is {amount} over.","action":{"kind":"cover","label":"Cover it"},
+        {"id":"overspent","title":"Overspending happens","text":"Food is {amount} over.","action":{"kind":"cover","label":"Move money"},
          "amount":5000,"categoryId":"food"}
         """)
         let tip = try XCTUnwrap(Guide.tip(reply))
         XCTAssertEqual(tip.id, "overspent")
-        XCTAssertEqual(tip.action, GuideTip.Action(kind: "cover", label: "Cover it"))
+        XCTAssertEqual(tip.action, GuideTip.Action(kind: "cover", label: "Move money"))
         XCTAssertNil(tip.other)
         XCTAssertEqual(tip.amount, 5000)
         XCTAssertEqual(tip.amounts, [5000])
@@ -311,7 +311,7 @@ final class GuideTests: XCTestCase {
         let checkin = try XCTUnwrap(GuideCheckin(try NativeCore.engine("guideCheckin", budget: budget, params: ["today": .string(today)])))
         XCTAssertEqual(checkin.steps.map(\.id), ["spending", "categorize", "reconcile", "cover", "assign"])
         XCTAssertEqual(checkin.steps[0].other?.kind, "import")
-        // Bring in what you spent is done for a day after something is entered, and asks again
+        // Add what you spent is done for a day after something is entered, and asks again
         // with nothing entered.
         var empty = budget
         empty["transactions"] = []
@@ -328,6 +328,24 @@ final class GuideTests: XCTestCase {
         XCTAssertFalse(checkin.closing.text.isEmpty)
         XCTAssertNil(GuideJourney(.null))
         XCTAssertNil(GuideExplanation(.null))
+    }
+
+    /// One guide card at a time at the top of Budget: practice has its bar alone; otherwise a
+    /// tip that's due, then the first month, then the note to add an account.
+    func testBudgetShowsOneGuideCardAtATime() {
+        XCTAssertEqual(Guide.budgetCard(practice: true, tip: true, firstMonth: true, setup: false), .practice)
+        XCTAssertEqual(Guide.budgetCard(practice: false, tip: true, firstMonth: true, setup: false), .tip)
+        // The tip closed or acted on: the first month comes back.
+        XCTAssertEqual(Guide.budgetCard(practice: false, tip: false, firstMonth: true, setup: true), .firstMonth)
+        XCTAssertEqual(Guide.budgetCard(practice: false, tip: false, firstMonth: false, setup: true), .setup)
+        XCTAssertEqual(Guide.budgetCard(practice: false, tip: false, firstMonth: false, setup: false), .none)
+    }
+
+    /// Learn's tours: one per page that has one, in the tabs' order, each one the engine has stops for.
+    func testLearnListsATourForEveryPageWithOne() throws {
+        XCTAssertEqual(Guide.tourPages.map(\.page), ["budget", "transactions", "accounts", "reports"])
+        let learn = try XCTUnwrap(Guide.learn())
+        for page in Guide.tourPages.map(\.page) { XCTAssertFalse(learn.stops(page).isEmpty, page) }
     }
 
     /// A check-in step that has just become done (to go back to the check-in from where it was done).

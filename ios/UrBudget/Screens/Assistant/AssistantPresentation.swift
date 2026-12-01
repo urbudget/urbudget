@@ -1020,7 +1020,7 @@ enum AssistantNotes {
 /// field for the person to send. Nothing is sent by itself.
 enum AssistantStart {
     /// What the Budget tab's overspent notice asks.
-    static var cover: String { String(localized: "Cover my overspent categories this month.") }
+    static var cover: String { String(localized: "Move money to my overspent categories this month.") }
 
     /// The transactions an import added that still have no category, and the accounts they're in.
     struct Imported: Equatable, Sendable {

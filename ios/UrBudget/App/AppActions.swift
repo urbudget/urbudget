@@ -43,6 +43,7 @@ final class AppActions {
         case "investments": return "brokers"
         case "bankConnections": return "banks"
         case "settings": return "settings"
+        case "learn": return "learn"
         default: return nil
         }
     }

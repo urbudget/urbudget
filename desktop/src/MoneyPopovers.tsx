@@ -69,13 +69,12 @@ export function MoveMoneyPopover({
     setOther(id);
     if (overspent > 0 && direction === "in" && !typed) setAmount(editableAmount(covered(id)));
   };
+  // As the guide's buttons say it (Move money), overspent or not.
   const title = fromReady
     ? t("Assign money")
-    : available < 0 && direction === "in"
-      ? t("Cover overspending in {name}", { name: sourceName })
-      : direction === "out"
-        ? t("Move funds from {name}", { name: sourceName })
-        : t("Move funds to {name}", { name: sourceName });
+    : direction === "out"
+      ? t("Move money from {name}", { name: sourceName })
+      : t("Move money to {name}", { name: sourceName });
   return (
     <Popover open onClose={onClose} anchor={anchor} placement="bottom-end" label={title} className="money-popover">
       <form
@@ -114,7 +113,7 @@ export function MoveMoneyPopover({
               {t("Move to…")}
             </button>
             <button type="button" role="radio" aria-checked={direction === "in"} className={direction === "in" ? "selected" : ""} onClick={() => setDirection("in")}>
-              {available < 0 ? t("Cover from…") : t("Take from…")}
+              {t("Take from…")}
             </button>
           </div>
         )}

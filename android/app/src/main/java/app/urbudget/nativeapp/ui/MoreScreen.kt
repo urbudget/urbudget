@@ -10,7 +10,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardReturn
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import android.content.Intent
@@ -20,10 +19,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import android.Manifest
-import app.urbudget.nativeapp.WeeklyReminder
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.Uncategorized
@@ -212,20 +207,6 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
     var theme by remember { mutableStateOf(preferences.theme) }
     var language by remember { mutableStateOf(AppLanguage.choice()) }
     var dialog by remember { mutableStateOf("") }
-    val tour = LocalTour.current
-    val guide = LocalGuide.current
-    // The weekly reminder needs leave to notify (Android 13 on): asked as it's turned on, and on only with it.
-    // Refused, the switch stays off and says why under it, where it was turned on, rather than in a passing message.
-    var reminderBlocked by rememberSaveable { mutableStateOf(false) }
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        reminderBlocked = !granted
-        if (granted) { prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
-    }
-    fun setReminder(on: Boolean) {
-        if (!on) { prefs.setGuideReminder(false); WeeklyReminder.cancel(context); reminderBlocked = false; return }
-        if (WeeklyReminder.allowed(context)) { reminderBlocked = false; prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
-        else notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
     val flagNames = remember(budget) { budget.optJSONObject("flagNames")?.let { names -> flagColors.mapNotNull { names.text(it).ifBlank { null } } }.orEmpty() }
     PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SectionTitle(stringResource(R.string.tab_budget)) }
@@ -249,7 +230,9 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
                 SwitchRow(stringResource(R.string.settings_show_needed), prefs.showNeeded, prefs::setShowNeeded, subtitle = stringResource(R.string.settings_show_needed_detail), divider = true)
                 SwitchRow(stringResource(R.string.settings_new_cleared), prefs.newCleared, prefs::setNewCleared, subtitle = stringResource(R.string.settings_new_cleared_detail), divider = true)
                 SwitchRow(stringResource(R.string.settings_open_scheduled), prefs.showUpcoming, prefs::setShowUpcoming, subtitle = stringResource(R.string.settings_open_scheduled_detail), divider = true)
-                SwitchRow(stringResource(R.string.settings_enter_due), prefs.automaticSchedules, prefs::setAutomaticSchedules, subtitle = stringResource(R.string.settings_enter_due_detail))
+                SwitchRow(stringResource(R.string.settings_enter_due), prefs.automaticSchedules, prefs::setAutomaticSchedules, subtitle = stringResource(R.string.settings_enter_due_detail), divider = true)
+                // The guide's tips on Budget; the rest of the guide is Learn's page, in More.
+                SwitchRow(stringResource(R.string.guide_tips), prefs.guideTips, prefs::setGuideTips, subtitle = stringResource(R.string.guide_tips_detail))
             }
         }
         item {
@@ -270,23 +253,6 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
                 ListRow(stringResource(R.string.import_bank_file), subtitle = stringResource(R.string.import_bank_file_detail), icon = Icons.Outlined.FileOpen, onClick = { edit("bankImport", null) }, divider = true)
                 ListRow(stringResource(R.string.sms_title), subtitle = stringResource(R.string.sms_detail), icon = Icons.Outlined.Sms, onClick = { navigate("Bank messages") }, divider = true)
                 ListRow(stringResource(R.string.import_ynab), subtitle = stringResource(R.string.import_ynab_detail), icon = Icons.Outlined.FileDownload, onClick = { edit("ynabImport", null) })
-            }
-        }
-        // Learning the method (docs/plans/learn-the-method.md and learn-the-method-2.md), always here whatever
-        // the tips switch says: Learn, the tour, the weekly check-in, the website's guide, and the two switches.
-        item { SectionTitle(stringResource(R.string.guide_help)) }
-        item {
-            ListCard {
-                if (guide != null) ListRow(stringResource(R.string.guide_learn_row), Modifier.testTag("help-learn"), subtitle = stringResource(R.string.guide_learn_detail),
-                    icon = Icons.Outlined.School, onClick = { guide.openLearn() }, divider = true)
-                if (tour != null) ListRow(stringResource(R.string.guide_tour), subtitle = stringResource(R.string.guide_tour_detail), icon = Icons.Outlined.Explore,
-                    onClick = { tour.request() }, divider = true)
-                if (guide != null) ListRow(stringResource(R.string.guide_checkin), Modifier.testTag("help-checkin"), subtitle = stringResource(R.string.guide_checkin_detail),
-                    icon = Icons.Outlined.EventAvailable, onClick = { guide.checkin = true }, divider = true)
-                HowThisWorksRow(divider = true) { vm.service("account_open", JSONObject().put("next", GUIDE_PATH)) }
-                SwitchRow(stringResource(R.string.guide_tips), prefs.guideTips, prefs::setGuideTips, subtitle = stringResource(R.string.guide_tips_detail), divider = true)
-                SwitchRow(stringResource(R.string.guide_reminder), prefs.guideReminder, ::setReminder,
-                    subtitle = stringResource(if (reminderBlocked && !prefs.guideReminder) R.string.guide_reminder_blocked else R.string.guide_reminder_detail), subtitleLines = 4)
             }
         }
         item { SectionTitle(stringResource(R.string.tab_more)) }
@@ -312,7 +278,7 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
 /** The getting-started guide as the phone apps open it: urbudget.app's copy without site navigation, checkout or account links. */
 internal const val GUIDE_PATH = "/getting-started/app/"
 
-/** Help's way to the website's guide, beside How budgeting works and the tour in the app. */
+/** The way to the website's guide, at the foot of Learn's page. */
 @Composable
 internal fun HowThisWorksRow(divider: Boolean = false, open: () -> Unit) =
     ListRow(stringResource(R.string.help_how_this_works), subtitle = stringResource(R.string.help_how_this_works_detail), icon = Icons.AutoMirrored.Outlined.HelpOutline, onClick = open, divider = divider)

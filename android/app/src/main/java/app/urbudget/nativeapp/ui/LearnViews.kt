@@ -1,6 +1,9 @@
 package app.urbudget.nativeapp.ui
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
@@ -13,8 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -51,6 +56,7 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Checkin
 import app.urbudget.nativeapp.CheckinStep
 import app.urbudget.nativeapp.Explanation
+import app.urbudget.nativeapp.GuideMemory
 import app.urbudget.nativeapp.Journey
 import app.urbudget.nativeapp.Learn
 import app.urbudget.nativeapp.LearnLesson
@@ -64,6 +70,7 @@ import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.TaskWords
 import app.urbudget.nativeapp.Term
 import app.urbudget.nativeapp.TipAction
+import app.urbudget.nativeapp.WeeklyReminder
 import app.urbudget.nativeapp.fillPhrase
 import app.urbudget.nativeapp.parseCheckin
 import app.urbudget.nativeapp.parseExplanation
@@ -165,91 +172,146 @@ private fun DoneTick(done: Boolean, number: Int? = null, label: String? = null) 
 // ---------- Learn ----------
 
 /**
- * Learn: the practice budget's card, the four tracks with each lesson's title, summary and a tick once
- * done on this device, and the glossary to search. A lesson opens in the player in the same window;
- * [start] opens it at one, offering Try it only when [startTryIt]. [practicing] says the practice budget is the one open.
+ * A lesson of Learn in the player, in a window of its own over whatever is showing (Learn's page, a tip,
+ * the first month's card, a page's help, How it adds up), and back there when it's done or closed.
+ * [start] is the lesson; it offers Try it only when [startTryIt] (not for doing in your own budget).
  */
 @Composable
-internal fun LearnScreen(start: String, currency: String, practicing: Boolean, practice: (String?) -> Unit, leavePractice: () -> Unit,
-                         showAround: (String) -> Unit, startTryIt: Boolean = true, close: () -> Unit) {
+internal fun LearnScreen(start: String, currency: String, practice: (String?) -> Unit, showAround: (String) -> Unit, startTryIt: Boolean = true, close: () -> Unit) {
     val loaded = rememberLearn()
     val prefs = LocalPreferences.current
-    var open by rememberSaveable { mutableStateOf(start.ifEmpty { null }) }
-    // Opened at a lesson (from a tip, the first month's card, Learn more): leaving that lesson goes back
-    // to where it was opened from, not to Learn's list, which was never seen. A lesson opened from the list goes back to it.
-    var fromOutside by rememberSaveable { mutableStateOf(start.isNotEmpty()) }
-    // Kept while a lesson is open over the list, so coming back from one (a word's lesson, say) finds the
-    // list where it was and the glossary still searched.
-    val list = rememberLazyListState()
-    val search = rememberSaveable { mutableStateOf("") }
-    val leave = { if (fromOutside) close() else open = null }
     ScreenWindow(close) {
         val learn = (loaded ?: return@ScreenWindow).firstOrNull()
-        if (learn == null) { LaunchedEffect(Unit) { close() }; return@ScreenWindow }
-        val lesson = learn.lesson(open)
-        if (lesson != null) {
-            BackHandler(onBack = leave)
-            val tour = lesson.tour
-            LessonPlayer(lesson, lesson.title, { money(it, currency) }, stringResource(R.string.common_done), close = leave, finish = leave,
-                extra = when {
-                    // Opened from the first month's card, the lesson is done in your own budget, not practice's.
-                    lesson.task != null && (startTryIt || !fromOutside) -> stringResource(R.string.guide_try_it) to { practice(lesson.task) }
-                    tour != null -> stringResource(R.string.guide_show_around) to { showAround(tour) }
-                    else -> null
-                }, reached = { prefs.markLessonDone(lesson.id) })
-        } else {
-            SideEffect { fromOutside = false }
-            LearnList(learn, practicing, prefs.guideLessons, prefs.guideTasks, { open = it }, { practice(null) }, leavePractice, list, search, close)
-        }
+        val lesson = learn?.lesson(start)
+        if (lesson == null) { LaunchedEffect(Unit) { close() }; return@ScreenWindow }
+        BackHandler(onBack = close)
+        val tour = lesson.tour
+        // The minute lesson goes by the name Learn's Start here and the first screen give it.
+        val title = if (lesson.id == GuideMemory.MINUTE_LESSON) stringResource(R.string.guide_lesson) else lesson.title
+        LessonPlayer(lesson, title, { money(it, currency) }, stringResource(R.string.common_done), close = close, finish = close,
+            extra = when {
+                // Opened from the first month's card, the lesson is done in your own budget, not practice's.
+                lesson.task != null && startTryIt -> stringResource(R.string.guide_try_it) to { practice(lesson.task) }
+                tour != null -> stringResource(R.string.guide_show_around) to { showAround(tour) }
+                else -> null
+            }, reached = { prefs.markLessonDone(lesson.id) })
     }
 }
 
+/** The pages with a tour, in the tabs' order, and their names and marks in Learn's list of tours. */
+private val tourPages = listOf(
+    Triple(PageHelp.BUDGET, R.string.tab_budget, Icons.Outlined.GridView),
+    Triple(PageHelp.TRANSACTIONS, R.string.tab_transactions, Icons.Outlined.SwapHoriz),
+    Triple(PageHelp.ACCOUNTS, R.string.tab_accounts, Icons.Outlined.AccountBalance),
+    Triple(PageHelp.REPORTS, R.string.tab_reports, Icons.Outlined.BarChart),
+)
+
+/**
+ * Learn, a page of its own from More: Start here (How budgeting works), the lessons by track, practice,
+ * the weekly check-in with its reminder right under it, a tour of each page, the glossary, and the
+ * website's guide. A lesson opens in the player over the page ([openLesson]) and comes back here.
+ * [practicing] says the practice budget is the one open.
+ */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun LearnList(learn: Learn, practicing: Boolean, lessonsDone: Set<String>, tasksDone: Set<String>, open: (String) -> Unit, practice: () -> Unit,
-                      leavePractice: () -> Unit, list: LazyListState, search: MutableState<String>, close: () -> Unit) {
-    var query by search
+internal fun LearnPage(practicing: Boolean, openLesson: (String) -> Unit, practice: () -> Unit, leavePractice: () -> Unit, checkin: () -> Unit,
+                       tour: (String) -> Unit, guideSite: () -> Unit) {
+    val learn = rememberLearn()?.firstOrNull()
+    val prefs = LocalPreferences.current
+    val context = LocalContext.current
+    // The weekly reminder needs leave to notify (Android 13 on): asked as it's turned on, and on only with it.
+    // Refused, the switch stays off and says why under it, rather than in a passing message.
+    var reminderBlocked by rememberSaveable { mutableStateOf(false) }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        reminderBlocked = !granted
+        if (granted) { prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
+    }
+    fun setReminder(on: Boolean) {
+        if (!on) { prefs.setGuideReminder(false); WeeklyReminder.cancel(context); reminderBlocked = false; return }
+        if (WeeklyReminder.allowed(context)) { reminderBlocked = false; prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
+        else notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    var query by rememberSaveable { mutableStateOf("") }
     val terms = remember(learn, query) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) learn.glossary else learn.glossary.filter { q in it.term.lowercase() || q in it.text.lowercase() }
+        if (learn == null) emptyList() else if (q.isEmpty()) learn.glossary else learn.glossary.filter { q in it.term.lowercase() || q in it.text.lowercase() }
     }
-    Column(Modifier.fillMaxSize().testTag("guide-learn")) {
-        Row(Modifier.fillMaxWidth().padding(start = Gutter + 4.dp, end = 12.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.guide_learn), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = ur.text)
-            RoundIconButton(Icons.Outlined.Close, stringResource(R.string.common_close), close)
-        }
-        // Typing a search brings the glossary up under the bar, its words in view above the keyboard.
-        val searchAt = 2 + learn.tracks.size * 2
-        LaunchedEffect(query.isNotEmpty(), query.length) { if (query.isNotEmpty()) list.scrollToItem(searchAt) }
-        LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 6.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item(key = "practice") {
-                PracticeCard(learn.tasks.count { it.id in tasksDone }, learn.tasks.size, practicing, practice, leavePractice)
-            }
-            learn.tracks.forEach { track ->
-                item(key = "track:${track.id}") { SectionTitle(track.title) }
-                item(key = "lessons:${track.id}") {
-                    ListCard {
-                        track.lessons.forEachIndexed { index, lesson ->
-                            LessonRow(lesson, lesson.id in lessonsDone, index < track.lessons.lastIndex) { open(lesson.id) }
-                        }
-                    }
-                }
-            }
-            item(key = "glossary") { SectionTitle(stringResource(R.string.guide_glossary), stringResource(R.string.guide_glossary_detail)) }
-            // The search stays in reach while the words scroll under it.
-            stickyHeader(key = "glossary:search") {
-                Box(Modifier.fillMaxWidth().background(ur.bg).padding(vertical = 4.dp)) { SearchField(query, { query = it }, stringResource(R.string.guide_glossary_search)) }
-            }
-            item(key = "glossary:terms") {
-                if (terms.isEmpty()) Text(stringResource(R.string.guide_glossary_none, query.trim()), Modifier.padding(8.dp), color = ur.muted)
-                else ListCard(Modifier.animateContentSize()) {
-                    terms.forEachIndexed { index, term -> TermRow(term, index < terms.lastIndex, open) }
+    val list = rememberLazyListState()
+    val room = glassRoom(list)
+    val roomPx = with(LocalDensity.current) { room.roundToPx() }
+    // Typing a search brings the glossary's search up under the bar, its words in view above the keyboard.
+    LaunchedEffect(query.isNotEmpty(), query.length) {
+        if (query.isNotEmpty()) { list.scrollToItem(searchIndex(list.layoutInfo.totalItemsCount)); list.scrollBy(-roomPx.toFloat()) }
+    }
+    if (learn == null) { DelayedSpinner(Modifier.fillMaxSize()); return }
+    val lessonsDone = prefs.guideLessons
+    val minute = learn.lesson(GuideMemory.MINUTE_LESSON)
+    LazyColumn(Modifier.fillMaxSize().imePadding().testTag("guide-learn"), state = list,
+        contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp + room, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Start here: How budgeting works, the method in a minute.
+        if (minute != null) {
+            item(key = "start") { SectionTitle(stringResource(R.string.guide_start_here)) }
+            item(key = "start:lesson") {
+                ListCard {
+                    ListRow(stringResource(R.string.guide_lesson), Modifier.testTag("guide-lesson:${minute.id}"), subtitle = stringResource(R.string.guide_lesson_detail),
+                        icon = Icons.Outlined.School, onClick = { openLesson(minute.id) },
+                        trailing = if (minute.id in lessonsDone) ({ DoneMark() }) else null)
                 }
             }
         }
+        // The lessons, by track; the minute lesson is Start here's.
+        item(key = "lessons") { SectionTitle(stringResource(R.string.guide_lessons)) }
+        learn.tracks.forEach { track ->
+            val lessons = track.lessons.filter { it.id != GuideMemory.MINUTE_LESSON }
+            if (lessons.isEmpty()) return@forEach
+            item(key = "track:${track.id}") { Text(track.title, Modifier.padding(start = 4.dp, top = 4.dp), style = MaterialTheme.typography.titleSmall, color = ur.text2) }
+            item(key = "lessons:${track.id}") {
+                ListCard {
+                    lessons.forEachIndexed { index, lesson -> LessonRow(lesson, lesson.id in lessonsDone, index < lessons.lastIndex) { openLesson(lesson.id) } }
+                }
+            }
+        }
+        item(key = "practice") { SectionTitle(stringResource(R.string.guide_practice)) }
+        item(key = "practice:card") {
+            PracticeCard(learn.tasks.count { it.id in prefs.guideTasks }, learn.tasks.size, practicing, practice, leavePractice)
+        }
+        // The weekly check-in, and its Sunday reminder right under it.
+        item(key = "checkin") { SectionTitle(stringResource(R.string.guide_checkin)) }
+        item(key = "checkin:card") {
+            ListCard {
+                ListRow(stringResource(R.string.guide_checkin_open), Modifier.testTag("learn-checkin"), subtitle = stringResource(R.string.guide_checkin_detail),
+                    icon = Icons.Outlined.EventAvailable, onClick = checkin, divider = true)
+                SwitchRow(stringResource(R.string.guide_reminder), prefs.guideReminder, ::setReminder,
+                    subtitle = stringResource(if (reminderBlocked && !prefs.guideReminder) R.string.guide_reminder_blocked else R.string.guide_reminder_detail), subtitleLines = 4)
+            }
+        }
+        // A tour of each page: to its tab, and the tour starts there.
+        item(key = "tours") { SectionTitle(stringResource(R.string.guide_tours), stringResource(R.string.guide_tours_detail)) }
+        item(key = "tours:list") {
+            ListCard {
+                tourPages.forEachIndexed { index, (page, name, icon) ->
+                    ListRow(stringResource(name), Modifier.testTag("learn-tour:$page"), icon = icon, onClick = { tour(page) }, divider = index < tourPages.lastIndex)
+                }
+            }
+        }
+        item(key = "glossary") { SectionTitle(stringResource(R.string.guide_glossary), stringResource(R.string.guide_glossary_detail)) }
+        item(key = "glossary:search") { SearchField(query, { query = it }, stringResource(R.string.guide_glossary_search)) }
+        item(key = "glossary:terms") {
+            if (terms.isEmpty()) Text(stringResource(R.string.guide_glossary_none, query.trim()), Modifier.padding(8.dp), color = ur.muted)
+            else ListCard(Modifier.animateContentSize()) {
+                terms.forEachIndexed { index, term -> TermRow(term, index < terms.lastIndex, openLesson) }
+            }
+        }
+        item(key = "site") { ListCard(Modifier.padding(top = 6.dp)) { HowThisWorksRow(open = guideSite) } }
     }
 }
+
+/** Where the glossary's search is in Learn's page: third from its end, before the words and the website's guide. */
+private fun searchIndex(total: Int): Int = (total - 3).coerceAtLeast(0)
+
+/** A lesson's tick in Learn's lists, once it's been seen to its end. */
+@Composable
+private fun DoneMark() = Icon(Icons.Outlined.CheckCircle, stringResource(R.string.common_done), Modifier.size(20.dp), tint = ur.positive)
 
 /** Learn's way into practice: what it is, how many tasks are done, and Practice (or the way back out, while it's open). */
 @Composable
@@ -267,20 +329,20 @@ private fun PracticeCard(done: Int, total: Int, practicing: Boolean, open: () ->
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                Text(stringResource(R.string.guide_step_of, "$done", "$total"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text)
+                Text(stringResource(R.string.guide_tasks_done, "$done", "$total"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text)
                 Text(stringResource(R.string.guide_practice_not_synced), style = MaterialTheme.typography.bodySmall, color = ur.muted)
             }
             if (practicing) SecondaryButton(stringResource(R.string.guide_leave_practice), leave, Modifier.testTag("guide-practice-leave"))
-            else PrimaryButton(stringResource(R.string.guide_practice), open, Modifier.testTag("guide-practice-open"))
+            else PrimaryButton(stringResource(if (done > 0) R.string.guide_practice_continue else R.string.guide_practice), open, Modifier.testTag("guide-practice-open"))
         }
     }
 }
 
-/** A lesson in Learn's list, or in a page's help: its title over its summary, with a tick once done. */
+/** A lesson in Learn's page, or in a page's help: its title over its summary, with a tick once done. */
 @Composable
 private fun LessonRow(lesson: LearnLesson, done: Boolean, divider: Boolean, open: () -> Unit) {
     ListRow(lesson.title, Modifier.testTag("guide-lesson:${lesson.id}"), subtitle = lesson.summary.ifBlank { null }, onClick = open, divider = divider,
-        trailing = if (done) ({ Icon(Icons.Outlined.CheckCircle, stringResource(R.string.common_done), Modifier.size(20.dp), tint = ur.positive) }) else null)
+        trailing = if (done) ({ DoneMark() }) else null)
 }
 
 /**

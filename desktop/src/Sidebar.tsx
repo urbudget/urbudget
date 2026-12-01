@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ArrowDown, ArrowLeftRight, ArrowUp, ChartColumn, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsUpDown, Download, FileUp, FolderOpen, Info, Landmark, LayoutGrid, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Tags } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowLeftRight, ArrowUp, ChartColumn, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsUpDown, Download, FileUp, FolderOpen, GraduationCap, Info, Landmark, LayoutGrid, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Tags } from "lucide-react";
 import { Menu, Reveal, startEdge, useChanged, useContextMenu, usePageData, useToast, type MenuItem } from "./ui";
 import { accountType, inNetWorth, typeName } from "./accounts";
 import { uncategorizedCounts } from "./uncategorized";
@@ -18,6 +18,7 @@ export type Page =
   | "loans"
   | "reports"
   | "payees"
+  | "learn"
   | "import";
 type Edit = (update: (draft: Budget) => void) => void;
 
@@ -411,6 +412,10 @@ export function Sidebar({
           </NavItem>
           <NavItem collapsed={collapsed} active={page === "payees"} icon={<Tags size={16} strokeWidth={1.75} />} onClick={() => onNavigate("payees")}>
             {t("Payees & rules")}
+          </NavItem>
+          {/* The method, the app, practice and the check-in, in one place (GuideLearn.tsx). */}
+          <NavItem collapsed={collapsed} active={page === "learn"} icon={<GraduationCap size={16} strokeWidth={1.75} />} onClick={() => onNavigate("learn")}>
+            {t("Learn")}
           </NavItem>
           {/* It opens and folds as an import starts and ends, rather than shoving the rest down. */}
           <Reveal open={importing !== undefined} className="nav-reveal">

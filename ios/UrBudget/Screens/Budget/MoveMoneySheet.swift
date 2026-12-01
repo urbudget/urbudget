@@ -144,7 +144,7 @@ struct MoveMoneySheet: View {
         // With no amount to start from, the keypad is up and waiting for one.
         keypad = opening == nil
         if request.category == Unassigned && start >= 0 { title = String(localized: "Assign money") }
-        else if start < 0 && request.category != Unassigned { title = String(localized: "Cover overspending") }
+        else if start < 0 && request.category != Unassigned { title = String(localized: "Fix overspending") }
     }
 
     private func end(_ label: LocalizedStringKey, _ id: String, _ currency: String) -> some View {

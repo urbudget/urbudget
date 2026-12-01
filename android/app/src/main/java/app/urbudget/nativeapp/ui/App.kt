@@ -93,7 +93,11 @@ private val tabs = listOf(R.string.tab_budget to Icons.Outlined.GridView, R.stri
  * navigation state keeps; people see its title in their language.
  */
 internal data class MorePage(val key: String, val title: Int, val detail: Int, val icon: ImageVector)
+/** Learn's page: the lessons, practice, the weekly check-in, the tours and the glossary (LearnViews.kt), first in More. */
+internal const val LEARN_PAGE = "Learn"
+
 internal val morePages = listOf(
+    MorePage(LEARN_PAGE, R.string.guide_learn, R.string.guide_learn_page_detail, Icons.Outlined.School),
     MorePage("Scheduled", R.string.page_scheduled, R.string.page_scheduled_detail, Icons.Outlined.EventRepeat),
     MorePage("Payees & rules", R.string.page_payees, R.string.page_payees_detail, Icons.Outlined.People),
     MorePage("Bank connections", R.string.page_banks, R.string.page_banks_detail, Icons.Outlined.AccountBalance),
@@ -434,6 +438,23 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             "guide" -> act.path?.let { vm.service("account_open", JSONObject().put("next", it)) }
         }
     }
+    // Learn's ways on, from its page or a lesson: practice (the task picked, or the first not done) on the
+    // practice budget's Budget page, and a page's tour, on its tab.
+    val learnNow = rememberLearn()?.firstOrNull()
+    fun practiceFrom(task: String?) {
+        val open = state.budget ?: return
+        preferences.practiceTask = task
+        guide.learn = null
+        openTab(0)
+        if (!isPracticeBudget(open)) vm.openPractice(open.text("currency"))
+    }
+    fun showAround(page: String) {
+        guide.learn = null
+        leaveForm {
+            openTab(when (page) { PageHelp.TRANSACTIONS -> 1; PageHelp.ACCOUNTS -> 2; PageHelp.REPORTS -> 3; else -> 0 })
+            tour.request(page, learnNow?.tour(page)?.stops.orEmpty())
+        }
+    }
     // One lambda for the app's life, so providing it never redraws the pages; it does what guideAct does now.
     val latestGuideAct by rememberUpdatedState<(GuideAct) -> Unit> { guideAct(it) }
     val guideActs = remember { { act: GuideAct -> latestGuideAct(act) } }
@@ -643,6 +664,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                         "Investments" -> InvestmentsPage(budget) { openChildPage("Interactive Brokers") }
                         "Interactive Brokers" -> IbkrScreen(budget, vm)
                         "Bank messages" -> SmsImportScreen(budget, vm, setDockHidden = { dockHidden = it }, decline = ::closePage)
+                        LEARN_PAGE -> LearnPage(isPracticeBudget(budget), openLesson = { guide.openLearn(it) }, practice = { practiceFrom(null) },
+                            leavePractice = { vm.leavePractice() }, checkin = { guide.checkin = true }, tour = ::showAround,
+                            guideSite = { vm.service("account_open", JSONObject().put("next", GUIDE_PATH)) })
                         "Budget library" -> LibraryScreen(budget, vm, importFile, exportFile)
                         else -> MoreScreen(morePage, ::openChildPage, budget, vm, importFile, exportFile,
                             if (state.recoveryAvailable) ({ confirmRestore = true }) else null) { kind, item -> openEditor(kind, item) }
@@ -838,24 +862,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             guide.checkinFlow = action.kind
             guideAct(GuideAct(action.kind, step.categoryId, step.accountId))
         }) { guide.checkin = false; guide.checkinFlow = null }
+        // A lesson opens in the player over what's showing; Learn itself (its list, its glossary) is a page of More.
         guide.learn?.let { start ->
-            val practicing = remember(budget) { isPracticeBudget(budget) }
-            val rememberedLearn = rememberLearn()?.firstOrNull()
-            LearnScreen(start, budget.text("currency"), practicing,
-                practice = { task ->
-                    // Try it, or Learn's card: the task picked (or the first not done) on the practice budget's Budget page.
-                    preferences.practiceTask = task
-                    guide.learn = null
-                    if (practicing) openTab(0) else vm.openPractice(budget.text("currency"))
-                },
-                leavePractice = { guide.learn = null; vm.leavePractice() },
-                showAround = { page ->
-                    guide.learn = null
-                    leaveForm {
-                        openTab(when (page) { PageHelp.TRANSACTIONS -> 1; PageHelp.ACCOUNTS -> 2; PageHelp.REPORTS -> 3; else -> 0 })
-                        tour.request(page, rememberedLearn?.tour(page)?.stops.orEmpty())
-                    }
-                }, startTryIt = guide.learnTryIt) { guide.learn = null }
+            if (start.isEmpty()) LaunchedEffect(Unit) { guide.learn = null; openPage(LEARN_PAGE) }
+            else LearnScreen(start, budget.text("currency"), practice = ::practiceFrom, showAround = ::showAround, startTryIt = guide.learnTryIt) { guide.learn = null }
         }
     }
     }

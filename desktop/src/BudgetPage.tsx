@@ -559,8 +559,12 @@ export function BudgetPage({
 
   const rta = summary.readyToAssign;
   const practiceId = usePracticeId();
-  // The guide's tip showing above the summary (GuideTipCard).
-  const [tipShown, setTipShown] = useState<string | null>(null);
+  // The guide's tip showing above the summary (GuideTipCard): undefined until it's known.
+  const [tipShown, setTipShown] = useState<string | null | undefined>(undefined);
+  // One guide card at a time: in practice only its bar (App), no tips; otherwise a tip when one
+  // is due, and the setup card or the first-month card only when none is.
+  const inPractice = !!practiceId && budgetId === practiceId;
+  const cardsFree = tipShown === null;
   const rtaRef = useRef(rta);
   rtaRef.current = rta;
   // The month's figures fade in when they change; the first ones the page opens on simply show.
@@ -658,11 +662,11 @@ export function BudgetPage({
           stay pinned above the table, whose header and total stick while the rows scroll. */}
       <div className="budget-main">
         <div className="budget-pinned" ref={pinned.ref}>
-          {setupCard}
+          {cardsFree && setupCard}
           <GuideTipCard
             budget={budget}
             month={month}
-            hidden={setupShown}
+            hidden={inPractice}
             onShown={setTipShown}
             onCover={(id) => {
               const c = budget.categories.find((x) => x.id === id);
@@ -676,7 +680,7 @@ export function BudgetPage({
             onFund={(id) => guideAction({ kind: "fund", categoryId: id })}
           />
           {/* Not on the sample or practice budgets: their milestones aren't anyone's. */}
-          {!setupShown && !budget.sample && budgetId !== practiceId && <JourneyCard budget={budget} budgetId={budgetId} month={month} />}
+          {cardsFree && !setupShown && !budget.sample && !inPractice && <JourneyCard budget={budget} budgetId={budgetId} month={month} />}
           <div className="summary-strip">
             <button
               ref={rtaButton}
@@ -738,11 +742,16 @@ export function BudgetPage({
           {/* The Assigned ahead tip says the same while it shows; a month that's short still says so. */}
           <Reveal open={(!!summary.futureAssigned && tipShown !== "ahead") || !!summary.futureShortfalls?.length}>
             <div className={`notice${summary.futureShortfalls?.length ? " error" : ""}`}>
-              {!!summary.futureAssigned && <>{t("Assigned in future months: {amount}.", { amount: money(summary.futureAssigned, { symbol: true }) })} </>}
-              {summary.futureShortfalls?.length
-                ? <>{summary.futureShortfalls.map((s) => t("{month} is short by {amount}.", { month: monthName(s.month), amount: money(s.amount) })).join(" ")} {t("Move funds back from a future month.")}</>
-                : (summary.futureAssigned ?? 0) > 0 && (summary.futureReadyToAssign ?? 0) + (summary.futureAssigned ?? 0) >= 0
-                  && t("It is held back from this month's unassigned money.")}
+              {!!summary.futureAssigned && (
+                <>
+                  {!summary.futureShortfalls?.length && (summary.futureAssigned ?? 0) > 0 && (summary.futureReadyToAssign ?? 0) + (summary.futureAssigned ?? 0) >= 0
+                    ? t("Assigned to future months: {amount}. It's set aside for then, so it isn't in this month's Unassigned.", { amount: money(summary.futureAssigned, { symbol: true }) })
+                    : t("Assigned to future months: {amount}.", { amount: money(summary.futureAssigned, { symbol: true }) })}{" "}
+                </>
+              )}
+              {!!summary.futureShortfalls?.length && (
+                <>{summary.futureShortfalls.map((s) => t("{month} is short by {amount}.", { month: monthName(s.month), amount: money(s.amount) })).join(" ")} {t("Move money back from a future month.")}</>
+              )}
             </div>
           </Reveal>
           {/* As the register marks them: the attention colour, and what it costs until it's fixed. */}
