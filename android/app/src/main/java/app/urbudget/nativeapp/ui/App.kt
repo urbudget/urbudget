@@ -57,6 +57,7 @@ import app.urbudget.nativeapp.PageRequests
 import app.urbudget.nativeapp.ProposalCards
 import app.urbudget.nativeapp.BudgetUiState
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.TourStops
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.fixImportText
@@ -157,6 +158,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     // Where a card's "Show in the budget" led: the page it led to takes it from here.
     var showing by remember { mutableStateOf<Showing?>(null) }
+    // The tour of the Budget page (GuideViews.kt): asked for from Help or Budget, shown over the app on Budget.
+    val tour = remember { Tour() }
     // A bank file being imported: kept while the assistant is open over it, to fix its lines. A rotation
     // or the Fold opening no longer remakes the screen, so the review keeps its choices too; this
     // holder still brings the import back if the activity is made again (a new text size, which it
@@ -377,6 +380,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         if (page == "Assistant") { assistant = true; return }
         parentPage = morePage; morePage = page
     }
+    // The tour is of the Budget page: asked for from Help, it goes there first, where Budget takes the request.
+    LaunchedEffect(tour.requested) {
+        if (tour.requested > tour.handled && (tab != 0 || morePage.isNotEmpty() || accountFilter.isNotEmpty() || categoryFilter.isNotEmpty())) openTab(0)
+    }
     fun closePage() {
         if (parentPage.isNotEmpty()) { morePage = parentPage; parentPage = "" } else { morePage = ""; tab = lastTab }
     }
@@ -527,7 +534,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         tab, registerOpen = tab == 1 && accountFilter.isEmpty() && categoryFilter.isEmpty())
     CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
         LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant,
-        LocalImportSaid provides importSaid) {
+        LocalImportSaid provides importSaid, LocalTour provides tour) {
     Box(Modifier.fillMaxSize().background(ur.bg)) {
     // The app's own screen: the whole window, or its start side while the assistant shares it. Under the
     // assistant on a phone it's out of a screen reader's way, as a page under a sheet is. Only its own
@@ -568,9 +575,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 }
                 WelcomeScreen(state.busy, { made ->
                 if (vm.hasExport()) pendingCreate = made else vm.createBudget(made.name, made.currency, made.sample, template = made.template)
-            }, importFile, if (vm.hasExport()) exportFile else null, if (state.recoveryAvailable) ({ confirmRestore = true }) else null,
-                { tab = 4; morePage = "Account & sync" },
-                { vm.service("account_open", JSONObject().put("next", GUIDE_PATH)) })
+            }, importFile, if (vm.hasExport()) exportFile else null, if (state.recoveryAvailable) ({ confirmRestore = true }) else null) { tab = 4; morePage = "Account & sync" }
             }
             // Each page's list scrolls under the bar, which turns to glass over it. Bank messages has screens of its own inside and keeps below the bar.
             tab == 4 && morePage.isNotEmpty() -> pageStates.SaveableStateProvider("page:$morePage") { GlassTop(Modifier.fillMaxSize(), padded = morePage == "Bank messages", top = {
@@ -655,7 +660,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             Box(Modifier.align(Alignment.BottomStart).then(dockSide), contentAlignment = Alignment.BottomEnd) {
                 AnimatedVisibility(showAdd, Modifier.navigationBarsPadding().padding(end = 16.dp, bottom = (if (rail) 16.dp else 92.dp) + addRise),
                     enter = fadeIn() + scaleIn(initialScale = .8f), exit = fadeOut() + scaleOut(targetScale = .8f)) {
-                    AddButton(addExpanded) { openEditor("transaction") }
+                    AddButton(addExpanded, Modifier.tourTarget(TourStops.ADD)) { openEditor("transaction") }
                 }
             }
         }
@@ -683,6 +688,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     }
     }
+        // The tour of Budget, over everything on the app's side while it shows.
+        if (tour.active && tab == 0 && morePage.isEmpty() && budget != null && !state.loading) TourOverlay(tour)
         // On a phone the assistant rises over a dimmed page; beside the app on a large screen both stay in use.
         AnimatedVisibility(assistant && budget != null && !assistantBeside, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             // Named for what a tap on it does, as the scrim of a sheet is.
@@ -806,7 +813,7 @@ private fun TabRail(tab: Int, onTab: (Int) -> Unit, modifier: Modifier, add: (()
         AnimatedVisibility(add != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val label = stringResource(R.string.transaction_add)
-                Box(Modifier.padding(top = 6.dp).size(50.dp).clip(RoundedCornerShape(17.dp)).background(ur.accent).testTag("rail-add")
+                Box(Modifier.padding(top = 6.dp).size(50.dp).tourTarget(TourStops.ADD).clip(RoundedCornerShape(17.dp)).background(ur.accent).testTag("rail-add")
                     .clickable(role = Role.Button, onClickLabel = label) { add?.invoke() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Add, label, Modifier.size(26.dp), tint = if (ur.dark) ur.bg else androidx.compose.ui.graphics.Color.White)
                 }
@@ -856,9 +863,9 @@ private fun WarmPages(vm: BudgetViewModel, budget: JSONObject, summary: JSONObje
 
 /** "+ Transaction" floats above the tab bar, and shrinks to its plus while a list scrolls down. */
 @Composable
-private fun AddButton(expanded: Boolean, onClick: () -> Unit) {
+private fun AddButton(expanded: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
-    Row(Modifier.height(52.dp).floating(shape, ur.dark, ur.borderStrong).clip(shape).background(ur.glass).border(0.5.dp, ur.border, shape).testTag("tx-add")
+    Row(modifier.height(52.dp).floating(shape, ur.dark, ur.borderStrong).clip(shape).background(ur.glass).border(0.5.dp, ur.border, shape).testTag("tx-add")
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.transaction_add), onClick = onClick).animateContentSize()
         .padding(horizontal = if (expanded) 20.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.Add, stringResource(R.string.transaction_add), Modifier.size(24.dp), tint = ur.text)
@@ -948,7 +955,7 @@ private fun MoreDrawer(budget: JSONObject, close: () -> Unit, open: (String) -> 
 private data class NewBudget(val name: String, val currency: String, val sample: Boolean, val template: String?)
 
 @Composable
-private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile: () -> Unit, exportFile: (() -> Unit)?, restore: (() -> Unit)?, signIn: () -> Unit, howThisWorks: () -> Unit) {
+private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile: () -> Unit, exportFile: (() -> Unit)?, restore: (() -> Unit)?, signIn: () -> Unit) {
     // A new budget's name starts in the language in use; after that it's the person's data.
     val defaultName = stringResource(R.string.welcome_default_name)
     val sampleName = stringResource(R.string.welcome_sample_name)
@@ -956,6 +963,8 @@ private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile
     // The device's region suggests the currency, whatever language the app is in.
     var currency by rememberSaveable { mutableStateOf(runCatching { Currency.getInstance(android.content.res.Resources.getSystem().configuration.locales[0]).currencyCode }.getOrDefault("SAR")) }
     var template by rememberSaveable { mutableStateOf(DEFAULT_TEMPLATE) }
+    // How budgeting works, from the quiet link under Create my budget; its last card creates the budget.
+    var lesson by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(ur.bg).verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // The app icon's two layers: the mark on the brand purple, as on the home screen. The
@@ -967,14 +976,14 @@ private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile
         Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.displaySmall, color = ur.text)
         Text(stringResource(R.string.welcome_message),
             style = MaterialTheme.typography.bodyLarge, color = ur.text2)
-        // A quiet link: the guide on urbudget.app, for anyone who wants the method before starting.
-        TextButton(howThisWorks, contentPadding = PaddingValues(0.dp)) { Text(stringResource(R.string.help_how_this_works)) }
         ListCard {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field(name, { name = it }, stringResource(R.string.budget_name))
                 Choice(stringResource(R.string.budget_currency), currency, remember(languageKey()) { currencyChoices(currency) }, { currency = it })
                 TemplateChoice(template) { template = it }
                 PrimaryButton(stringResource(R.string.welcome_create), { create(NewBudget(name, currency, false, template)) }, Modifier.fillMaxWidth(), enabled = !busy && name.isNotBlank())
+                // A quiet link for anyone who wants the method before starting, its examples in the currency chosen above.
+                FirstLessonLink({ lesson = true }, Modifier.align(Alignment.CenterHorizontally))
             }
         }
         ListCard {
@@ -987,6 +996,11 @@ private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile
             if (restore != null) ListRow(stringResource(R.string.welcome_restore_previous), icon = Icons.Outlined.Restore, onClick = restore)
         }
     }
+    if (lesson) LessonScreen(LessonEnd.Create, currency, close = { lesson = false }, finish = {
+        lesson = false
+        // Into the create flow as its button would: with the name, currency and template above.
+        if (!busy && name.isNotBlank()) create(NewBudget(name, currency, false, template))
+    })
 }
 
 /** Where sync stands, as the string the menu shows. */

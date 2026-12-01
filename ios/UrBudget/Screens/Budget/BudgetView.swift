@@ -84,8 +84,24 @@ struct BudgetView: View {
     /// Categories an assistant's card named ("Show in the budget"): marked until one is opened or
     /// the tab is left.
     @State private var marked: Set<String> = []
+    /// The tip this new budget is at today (Guide.swift), and what's kept about tips on this device.
+    @State private var tip: GuideTip?
+    @AppStorage(Guide.seenKey) private var guideSeen = ""
+    @AppStorage(Guide.tipsKey) private var guideTips = "on"
+    /// How budgeting works, opened from a tip: its last button starts the tour.
+    @State private var lesson: GuideLessonEnding?
 
     static let page = "budget"
+    /// The first row of the list, which the tour starts scrolled to.
+    private static let top = "guide.top"
+
+    /// When Budget asks the engine for a tip again: the budget or its month changed, or the switch.
+    private struct TipQuery: Equatable {
+        var identity: String?
+        var version: Int
+        var month: String
+        var asks: Bool
+    }
 
     /// A category beside the budget: the one asked for (which the pane is made for), and the one
     /// it's on now, as its arrows step through them.
@@ -160,6 +176,13 @@ struct BudgetView: View {
             return await Task.detached(priority: .userInitiated) { buildBudgetModel(budget: budget, summary: summary, month: month) }.value
         }
         .sheet(item: $sheet) { sheetContent($0) }
+        .sheet(item: $lesson) { ending in
+            GuideLesson(ending: ending, amount: { money($0, store.currency) }) { GuideTour.shared.ask() }
+        }
+        .task(id: TipQuery(identity: store.identity, version: store.version, month: store.month,
+                           asks: Guide.asksForTip(month: store.month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)))) {
+            await loadTip()
+        }
         .assistant($asking)
         .cover(item: $launchEditor) { TransactionEditor(request: $0) }
         .onAppear(perform: loadFolds)
@@ -200,6 +223,9 @@ struct BudgetView: View {
                 if let first = store.budget?.rows("categories").first(where: { $0.text("paymentAccountId").isEmpty }) { sheet = .moveToGroup(first.text("id")) }
             case "month": sheet = .month
             case "planning": sheet = .planning
+            // The guide: How budgeting works as a tip opens it, and the tour of this page.
+            case "lesson": lesson = .tour
+            case "tour": GuideTour.shared.ask()
             case "edit":
                 if let last = store.budget?.rows("transactions").last { launchEditor = TransactionEditorRequest(transaction: last) }
             // The form on one of its pickers: the form consumes what's left of the route.
@@ -224,7 +250,7 @@ struct BudgetView: View {
                     ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
                 }
                 .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
-                .overlay(alignment: .bottomTrailing) { AddTransactionButton(compact: addCompact) }
+                .overlay(alignment: .bottomTrailing) { AddTransactionButton(compact: addCompact, guide: true) }
                 .startPaneContent()
         }
     }
@@ -240,6 +266,65 @@ struct BudgetView: View {
     private func hideChecklist() {
         if let key = store.budgetKey { UserDefaults.standard.set("off", forKey: "setup.\(key)") }
         withAnimation { checklist = false }
+    }
+
+    /// Whether the getting-started steps show: for a budget set up from the welcome screen, not a
+    /// sample or an import, until they're hidden.
+    private var checklistShown: Bool {
+        guard checklist, let budget = store.budget else { return false }
+        return !StarterBudget.isSample(budget) && budget["importedFrom"].isNull && budget["ynabPlanId"].isNull
+    }
+
+    /// Asks the engine which tip this budget is at today, if any; none on another month or with
+    /// the switch off.
+    private func loadTip() async {
+        let month = store.month
+        guard store.budget != nil, Guide.asksForTip(month: month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)) else {
+            tip = nil
+            return
+        }
+        let params = Guide.tipParams(month: month, today: Dates.today, seen: Guide.seen(guideSeen))
+        let reply = try? await store.query("guideTip", params)
+        guard !Task.isCancelled, month == store.month else { return }
+        let next = reply.flatMap(Guide.tip)
+        if next != tip { withAnimation(.snappy) { tip = next } }
+    }
+
+    /// A tip's button or close: marks it seen, puts it away, and does what the button says.
+    private func act(_ action: GuideTip.Action?, on shown: GuideTip) {
+        guideSeen = Guide.marking(shown.id, seen: guideSeen)
+        withAnimation(.snappy) { tip = nil }
+        switch action?.kind {
+        case "lesson": lesson = .tour
+        case "tour": GuideTour.shared.ask()
+        case "cover":
+            if let category = shown.categoryId { sheet = .move(MoveRequest(category: category, direction: "from")) }
+        case "assign": sheet = .unassigned
+        case "guide":
+            let path = Guide.sitePath(shown.path)
+            Task {
+                do { _ = try await store.service("account_open", ["next": .string(path)]) } catch { store.error = BudgetStore.readable(error) }
+            }
+        default: break
+        }
+    }
+
+    /// Gets the page ready for the tour, then starts it once the list has settled: every category
+    /// in view, the list at its top, nothing open over it.
+    private func startTour(_ proxy: ScrollViewProxy) {
+        sheet = nil
+        lesson = nil
+        path = []
+        marked = []
+        if filter != "all" || !search.isEmpty {
+            filter = "all"
+            search = ""
+        }
+        withAnimation { proxy.scrollTo(Self.top, anchor: .top) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            withAnimation(.easeInOut(duration: 0.2)) { GuideTour.shared.begin() }
+        }
     }
 
     /// The month's list as the budget stands, worked out here and now: quick enough for a month's
@@ -286,9 +371,15 @@ struct BudgetView: View {
         let assignedWidth = max(68, figureWidth(model.widestAssigned, size: 14, bold: true) + 2)
         let availableWidth = max(80, figureWidth(model.widestAvailable, size: 14, bold: true) + 22)
         let current = Dates.currentMonth
+        let sample = store.budget.map(StarterBudget.isSample) ?? false
+        let checklistShown = checklistShown
+        // The tour points at the first category in view, its Assigned and its Available: the first
+        // spending category, a card's payment category only when there's nothing else.
+        let shownRows = visible.filter { !collapsed.contains($0.group.name) }.flatMap(\.rows)
+        let firstRow = (shownRows.first { !$0.payment } ?? shownRows.first)?.id
         return ScrollViewReader { proxy in AppList {
             Section {
-                if let budget = store.budget, StarterBudget.isSample(budget) { SampleBanner() }
+                if sample { SampleBanner().id(Self.top) }
                 // With the figures it's about, not ahead of them.
                 if store.month != current {
                     Button { store.selectMonth(current) } label: {
@@ -300,7 +391,15 @@ struct BudgetView: View {
                     .buttonBorderShape(.capsule)
                 }
                 UnassignedBanner(amount: model.readyToAssign, currency: currency) { sheet = .unassigned }
-                if checklist, let budget = store.budget, !StarterBudget.isSample(budget), budget["importedFrom"].isNull, budget["ynabPlanId"].isNull {
+                    .guideTarget(.unassigned)
+                    .id(sample ? "unassigned" : Self.top)
+                // Only on today's month; beside the getting-started steps, only the welcome.
+                if let tip, store.month == current, Guide.shows(tip.id, checklist: checklistShown) {
+                    GuideTipCard(tip: tip, text: Guide.filled(tip.text, amount: tip.amount.map { money($0, currency) }, month: Dates.monthName(store.month)),
+                                 act: { act($0, on: tip) }, hide: { act(nil, on: tip) })
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                if checklistShown, let budget = store.budget {
                     GettingStartedCard(budget: budget, unassigned: model.readyToAssign, addAccount: { sheet = .addAccount }, assign: { sheet = .unassigned },
                                        addTransaction: { launchEditor = TransactionEditorRequest() },
                                        setTarget: {
@@ -382,7 +481,7 @@ struct BudgetView: View {
                 let open = !collapsed.contains(group.name)
                 Section {
                     if open {
-                        ForEach(rows) { row in line(row, assignedWidth, availableWidth) }
+                        ForEach(rows) { row in line(row, assignedWidth, availableWidth, guide: row.id == firstRow) }
                         if rows.isEmpty && group.name != HiddenGroup {
                             Button { sheet = .newCategory(group: group.name) } label: { Label("Add a category", systemImage: "plus") }.plainRow()
                         }
@@ -425,6 +524,11 @@ struct BudgetView: View {
             mark(marking.categories, in: model, proxy: proxy)
         }
         .onDisappear { marked = [] }
+        // The tour, asked for here or from elsewhere (a tip, the lesson, Help): this page gets
+        // ready for it and starts it.
+        .onChange(of: GuideTour.shared.request, initial: true) { _, request in
+            if request != nil { startTour(proxy) }
+        }
         .listStyle(.plain)
         .pageGround()
         .shrinksAddButton($addCompact)
@@ -439,8 +543,8 @@ struct BudgetView: View {
     }
 
     /// A category's row, as close to its neighbours as Android's.
-    private func line(_ row: CategoryRowModel, _ assignedWidth: CGFloat, _ availableWidth: CGFloat) -> some View {
-        CategoryLine(row: row, assignedWidth: assignedWidth, availableWidth: availableWidth,
+    private func line(_ row: CategoryRowModel, _ assignedWidth: CGFloat, _ availableWidth: CGFloat, guide: Bool = false) -> some View {
+        CategoryLine(row: row, assignedWidth: assignedWidth, availableWidth: availableWidth, guide: guide,
                      open: { show(.category(row.id, assign: false)) },
                      assign: { show(.category(row.id, assign: true)) },
                      move: { sheet = .move(MoveRequest(category: row.id, direction: row.available < 0 ? "from" : "to")) },
@@ -512,6 +616,7 @@ struct BudgetView: View {
             Button { store.selectMonth(Dates.addMonths(store.month, 1)) } label: { Image(systemName: "chevron.forward") }
                 .accessibilityLabel("Next month")
         }
+        .guideTarget(.month)
     }
 
     private var viewsMenu: some View {
@@ -758,6 +863,8 @@ private struct CategoryLine: View {
     var row: CategoryRowModel
     var assignedWidth: CGFloat
     var availableWidth: CGFloat
+    /// The first category in view, whose Assigned and Available the tour points at.
+    var guide = false
     var open: () -> Void
     var assign: () -> Void
     var move: () -> Void
@@ -844,6 +951,7 @@ private struct CategoryLine: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                     // A new figure rolls in, as the budget's others do.
                     .contentTransition(.numericText())
+                    .guideTarget(.assigned, guide)
             }
             .frame(width: width, alignment: .trailing)
             .padding(.vertical, 8)
@@ -854,7 +962,7 @@ private struct CategoryLine: View {
     }
 
     private func pillButton(width: CGFloat?) -> some View {
-        Button(action: move) { AvailablePill(text: row.availableText, status: row.status, size: 14).contentTransition(.numericText()) }
+        Button(action: move) { AvailablePill(text: row.availableText, status: row.status, size: 14).contentTransition(.numericText()).guideTarget(.available, guide) }
             .buttonStyle(.plain)
             .frame(width: width, alignment: .trailing)
             .accessibilityLabel("Move money for \(row.name), \(row.availableText) available")

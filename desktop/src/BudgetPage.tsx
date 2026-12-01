@@ -21,7 +21,8 @@ import { errorText, money, monthName, shiftMonth, tone } from "./format";
 import { uncategorizedCounts } from "./uncategorized";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
-import { SetupCard } from "./SetupWalkthrough";
+import { SetupCard, setupCardKind, useSetupMark } from "./SetupWalkthrough";
+import { GuideTipCard } from "./Guide";
 import type { KeepRoute } from "./setup";
 import { autoAssignAction } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
@@ -537,6 +538,9 @@ export function BudgetPage({
 
   // A budget the walkthrough made and didn't finish gets the way back into it.
   const setupCard = onSetup && <SetupCard budget={budget} budgetId={budgetId} unassigned={rta} onContinue={onSetup} onKeepUp={onKeepUp} />;
+  // The setup card has the place while it shows; the tips wait for it.
+  const setupMark = useSetupMark(budgetId);
+  const setupShown = !!onSetup && !!setupCardKind(budget, rta, setupMark, !!onKeepUp);
   const groupMenu = (name: string, categories: Category[]): MenuItem[] => [
     {
       label: t("Rename group"),
@@ -609,9 +613,24 @@ export function BudgetPage({
       <div className="budget-main">
         <div className="budget-pinned" ref={pinned.ref}>
           {setupCard}
+          <GuideTipCard
+            budget={budget}
+            month={month}
+            hidden={setupShown}
+            onCover={(id) => {
+              const c = budget.categories.find((x) => x.id === id);
+              const row = document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(id)}"] .available`);
+              // The popover opens beside the category, so it's brought into view first.
+              row?.scrollIntoView?.({ block: "nearest" });
+              const el = row ?? rtaButton.current;
+              if (c && el) openMover(c, el);
+            }}
+            onAssign={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}
+          />
           <div className="summary-strip">
             <button
               ref={rtaButton}
+              data-tour="unassigned"
               className={`rta ${tone(rta)}`}
               title={rta >= 0 ? t("Assign this money") : t("Take money back from categories")}
               onClick={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}

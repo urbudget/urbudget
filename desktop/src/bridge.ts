@@ -21,11 +21,30 @@ import type {
   YnabPlan,
 } from "./types";
 import type { SetupAnswers, SetupPreview } from "./setup";
+import type { LessonCard, Tip } from "./guideState";
 export const desktop = isTauri();
 
 // The engine writes the templates in its language, so they're asked once it has the window's and
 // kept per language. One asked across a language switch may have come back in either, so it's
 // asked again.
+const lessons = new Map<Language, Promise<LessonCard[]>>();
+/** The lesson's cards, asked once per language as the templates are. */
+function guideLesson(): Promise<LessonCard[]> {
+  const language = getLanguage();
+  let cards = lessons.get(language);
+  if (!cards) {
+    cards = engineLanguageSet()
+      .then(() => invoke<LessonCard[]>("guide_lesson"))
+      .then((rows) => {
+        if (getLanguage() === language) return rows;
+        lessons.delete(language);
+        return guideLesson();
+      });
+    cards.catch(() => lessons.delete(language));
+    lessons.set(language, cards);
+  }
+  return cards;
+}
 const templates = new Map<Language, Promise<BudgetTemplate[]>>();
 function budgetTemplates(): Promise<BudgetTemplate[]> {
   const language = getLanguage();
@@ -174,6 +193,11 @@ export const api = {
   associateBudgets: (ids: string[]) => invoke("sync_enable", { enabled: true, ids }),
   /** The category templates a new budget can start with, in the language in use. */
   budgetTemplates,
+  /** How it works: the method in five cards, in the language in use (guide.rs). */
+  guideLesson,
+  /** The tip a new budget is at today, or null (guide.rs). `seen` are the tips shown already. */
+  guideTip: (budget: Budget, month: string, today: string, seen: string[], signal?: AbortSignal) =>
+    engineLanguageSet().then(() => read<Tip | null>(budget, "guide_tip", { month, today, seen }, signal)),
   /**
    * The budget a setup walkthrough's answers describe (setup.rs), named in the language in use.
    * Nothing is saved or assigned.

@@ -14,6 +14,7 @@ pub mod domain;
 pub mod engine;
 pub mod flex;
 pub mod fresh_start;
+pub mod guide;
 pub mod i18n;
 pub mod import_sync;
 pub mod investment_stats;

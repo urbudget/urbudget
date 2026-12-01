@@ -49,4 +49,12 @@ class NativePreferences(context: Context) {
     var usageCounts: Boolean
         get() = preferences.getBoolean("usageCounts", true)
         set(value) { preferences.edit().putBoolean("usageCounts", value).apply() }
+    /** Tips for new budgets on Budget (GuideMemory): on unless "off". For this device, whatever budget is open. */
+    var guideTips: Boolean
+        get() = GuideMemory.tipsOn(preferences.getString(GuideMemory.TIPS, null))
+        set(value) { preferences.edit().putString(GuideMemory.TIPS, GuideMemory.tipsValue(value)).apply() }
+    /** The tips already shown and closed on this device, by id. */
+    var guideSeen: Set<String>
+        get() = GuideMemory.parseSeen(preferences.getString(GuideMemory.SEEN, null))
+        set(value) { preferences.edit().putString(GuideMemory.SEEN, GuideMemory.formatSeen(value)).apply() }
 }

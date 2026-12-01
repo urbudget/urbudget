@@ -4,6 +4,16 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- How budgeting works: the method in five short cards, with one small budget worked through them: budget the money you have, give all of it a job, spend and move money when you need to, get ready for big bills, and do it again when money comes in. It's a link on the first screen (ending on Create my budget) and on a budget with no accounts, and in Settings › General.
+- A tour of the Budget page: five stops that light up Unassigned, a category's Assigned and Available, your accounts and the month, each with a sentence on what it's for. Start it from the welcome tip or Settings › General; Escape or Close ends it at any stop.
+- Tips for new budgets: one card at the top of Budget at the moments that matter in a budget's first months, each shown once: a welcome offering the two above, a first overspending (with Cover it), a new month with nothing assigned, money that came in and waits for a job, a first card purchase, and the first time all of your money has a job. A budget brought over with history doesn't show them, and Settings › General › Tips for new budgets turns them off.
+
+### Changed
+
+- The first screen's "How this works" link, which opened urbudget.app, is now "New to budgeting? See how it works", in the app. The website's guide stays in Settings.
+
 ## [1.0.18] - 2026-12-01
 
 This update makes every page steadier: pages open on what they last showed and update in place, stepping through months on Budget and periods on Reports is smooth, and fewer things pop in and out.
