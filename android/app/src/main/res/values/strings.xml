@@ -204,14 +204,11 @@
     <!-- Learning the method (docs/plans/learn-the-method.md): How budgeting works, the tour of Budget and the
          tips on it. The engine writes the lesson's cards and the tips; these are the app's own words around them. -->
     <string name="common_next">Next</string>
-    <string name="guide_help">Help</string>
     <string name="guide_lesson">How budgeting works</string>
     <string name="guide_lesson_detail">The method in five cards, about a minute.</string>
     <!-- The first screen's quiet link to How budgeting works, then how long that takes. -->
     <string name="guide_first_link">New to budgeting? See how it works</string>
     <string name="guide_one_minute">1 min</string>
-    <string name="guide_tour">Tour of the Budget page</string>
-    <string name="guide_tour_detail">Where things are on Budget, in five stops.</string>
     <string name="guide_tips">Tips for new budgets</string>
     <string name="guide_tips_detail">A short tip on Budget at moments that matter, like your first overspending or a new month.</string>
     <!-- Where the lesson or the tour is: "2 of 5". -->
@@ -220,11 +217,66 @@
     <!-- The close of a tip on Budget, for screen readers. -->
     <string name="guide_hide_tip">Hide tip</string>
     <!-- The tour's stops, each in a bubble pointing at what it names on Budget. -->
-    <string name="guide_tour_unassigned">Unassigned is money without a job yet. Tap it to give it one. When it says 0, all of your money has a job.</string>
+    <string name="guide_tour_unassigned">Unassigned is money you haven\'t assigned yet. Tap it to assign it to your categories. When it says 0, all of your money is assigned.</string>
     <string name="guide_tour_assigned">Assigned is what you\'ve put in this category this month. Tap it to change it.</string>
     <string name="guide_tour_available">Available is what\'s left to spend. Green is fine; red means overspent: tap it to move money over.</string>
     <string name="guide_tour_add">Add what you spend here. Each purchase comes out of its category.</string>
     <string name="guide_tour_month">Each month starts with what was left in every category. Come back when money comes in.</string>
+    <!-- Learning the method, part two (docs/plans/learn-the-method-2.md): Learn, practice, How it adds up, the first
+         month, the weekly check-in and each page's help. The engine writes the lessons, tips, sums and steps; these
+         are the app's own words around them. -->
+    <string name="guide_learn">Learn</string>
+    <!-- Learn's page, first in More: its row there, and its sections. -->
+    <string name="guide_learn_page_detail">Lessons, practice, the weekly check-in and tours</string>
+    <string name="guide_start_here">Start here</string>
+    <string name="guide_checkin_open">Do this week\'s check-in</string>
+    <string name="guide_tours">Tours</string>
+    <string name="guide_tours_detail">A few stops on each page, showing where things are.</string>
+    <!-- Practice's card on Learn's page: "3 of 10 tasks done", and its button once some are. -->
+    <string name="guide_tasks_done">%1$s of %2$s tasks done</string>
+    <string name="guide_practice_continue">Continue</string>
+    <string name="guide_practice">Practice</string>
+    <string name="guide_practice_budget">Practice budget</string>
+    <string name="guide_practice_detail">A budget to try things in, with tasks that check themselves.</string>
+    <string name="guide_try_it">Try it</string>
+    <string name="guide_check_yourself">Check yourself</string>
+    <string name="guide_right">That\'s right</string>
+    <string name="guide_not_quite">Not quite</string>
+    <string name="guide_glossary">Glossary</string>
+    <string name="guide_glossary_detail">The words the app uses, in a line or two.</string>
+    <string name="guide_glossary_search">Search the glossary</string>
+    <string name="guide_glossary_none">Nothing in the glossary matches “%1$s”.</string>
+    <string name="guide_learn_more">Learn more</string>
+    <string name="guide_adds_up">How it adds up</string>
+    <!-- Practice's bar on Budget: "Task 3 of 10". -->
+    <string name="guide_task_of">Task %1$s of %2$s</string>
+    <string name="guide_tasks">Tasks</string>
+    <string name="guide_next_task">Next task</string>
+    <string name="guide_leave_practice">Leave practice</string>
+    <string name="guide_start_over">Start over</string>
+    <string name="guide_all_tasks_done">All done: you\'ve tried every task.</string>
+    <string name="guide_practice_not_synced">The practice budget isn\'t synced.</string>
+    <string name="guide_first_month">Your first month</string>
+    <!-- The first month's card, folded: the milestone to do next. -->
+    <string name="guide_next_step">Next: %1$s</string>
+    <string name="guide_hide">Hide</string>
+    <string name="guide_first_month_done">All five milestones done</string>
+    <string name="guide_checkin">Weekly check-in</string>
+    <string name="guide_checkin_detail">Five steps, about ten minutes.</string>
+    <string name="guide_reminder">Weekly check-in reminder</string>
+    <string name="guide_reminder_detail">Sundays at 6 pm, on this phone.</string>
+    <!-- The reminder's notification. -->
+    <string name="guide_reminder_text">A few minutes with your budget: add what you spent and assign new money.</string>
+    <string name="guide_reminder_blocked">Notifications are off for UrBudget, so the reminder can\'t show. Turn them on in Android\'s settings.</string>
+    <string name="guide_page_help">Help with this page</string>
+    <string name="guide_page_tour">Tour of this page</string>
+    <!-- The ? in the transaction, account and target forms' headers: that form's tour, field by field. -->
+    <string name="guide_form_help">Help with this form</string>
+    <string name="guide_lessons">Lessons</string>
+    <string name="guide_page_words">Words on this page</string>
+    <!-- Lines under the transaction form's fields: money in with a category, and a transfer out of the budget. -->
+    <string name="guide_refund_line">Money in with a category is a refund to it. Pay and other income go to Unassigned.</string>
+    <string name="guide_leaves_line">This leaves your budget, so it needs a category, like spending.</string>
     <string name="feedback_title">Send feedback</string>
     <string name="feedback_detail">Email %1$s</string>
     <string name="feedback_no_mail">No email app on this phone. The address is copied: %1$s</string>
@@ -452,10 +504,10 @@
     <string name="month_back_to">Back to %1$s</string>
     <string name="month_previous">Previous month</string>
     <string name="month_next">Next month</string>
-    <string name="future_assigned">Assigned in future months: %1$s.</string>
+    <string name="future_assigned">Assigned to future months: %1$s.</string>
     <string name="future_short_by">%1$s is short by %2$s.</string>
-    <string name="future_move_back">Move funds back from a future month.</string>
-    <string name="future_held_back">It is held back from this month\'s unassigned money.</string>
+    <string name="future_move_back">Move money back from a future month.</string>
+    <string name="future_held_back">It\'s set aside for then, so it isn\'t in this month\'s Unassigned.</string>
     <plurals name="needs_category_notice">
         <item quantity="one">%1$s transaction needs a category. %2$s counts as overspending until it has one.</item>
         <item quantity="other">%1$s transactions need a category. %2$s counts as overspending until they have one.</item>
@@ -544,7 +596,7 @@
     <string name="move_toast">Moved %1$s from %2$s to %3$s.</string>
     <string name="move_from_title">Move from</string>
     <string name="move_to_title">Move to</string>
-    <string name="cover_overspending">Cover overspending</string>
+    <string name="cover_overspending">Fix overspending</string>
     <string name="target_kind_set_aside">Set aside</string>
     <string name="target_kind_refill">Refill up to</string>
     <string name="target_kind_balance">Balance target</string>
@@ -581,7 +633,6 @@
     <string name="category_assigned_in">Assigned in %1$s</string>
     <string name="category_upcoming">Upcoming</string>
     <string name="category_upcoming_detail">Scheduled this month</string>
-    <string name="category_cover">Cover</string>
     <string name="category_moves_this_month">Moves this month</string>
     <string name="category_actions">Category actions</string>
     <string name="category_details">Name, group &amp; note</string>
@@ -674,7 +725,7 @@
     <string name="unassigned_available_to_assign">Available to assign</string>
     <string name="unassigned_ready">Unassigned: ready for a job</string>
     <string name="unassigned_still_needed">%1$s still needed this month</string>
-    <string name="unassigned_funding_complete">This month\'s funding is complete</string>
+    <string name="unassigned_funding_complete">Every target has what it needs this month</string>
     <string name="unassigned_take_back">Take money back</string>
     <string name="unassigned_assign_to_category">Assign to a category</string>
     <string name="unassigned_carried">Carried over</string>
@@ -781,7 +832,7 @@
     <string name="account_name">Account name</string>
     <string name="account_type">Account type</string>
     <string name="account_kind_cash_help">Its money is in your budget, ready to assign.</string>
-    <string name="account_kind_credit_help">A credit card payment category is created for it.</string>
+    <string name="account_kind_credit_help">A category is made for it, to hold the money set aside for the card.</string>
     <string name="account_kind_tracking_help">Tracked outside the budget, in net worth.</string>
     <string name="account_current_balance">Current balance (%1$s)</string>
     <string name="account_opening_balance">Opening balance (%1$s)</string>

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The pages More leads to.
 enum MoreRoute: Hashable {
-    case library, sync, schedules, loans, payees, banks, brokers, settings, assistantSettings
+    case library, sync, schedules, loans, payees, banks, brokers, settings, assistantSettings, learn
 
     /// The page as the assistant knows it (Android's names for them); nil for the assistant's own settings.
     var place: String? {
@@ -16,6 +16,7 @@ enum MoreRoute: Hashable {
         case .brokers: return "Investments"
         case .settings: return "settings"
         case .assistantSettings: return nil
+        case .learn: return "learn"
         }
     }
 }
@@ -54,6 +55,7 @@ struct MoreView: View {
             // One small function per section keeps the list quick to type-check.
             AppList {
                 budgetSection(store.budget ?? [:])
+                learnSection
                 accountSection
                 planningSection
                 importSection
@@ -79,6 +81,7 @@ struct MoreView: View {
                     case .brokers: InvestmentsHomeView()
                     case .settings: SettingsView()
                     case .assistantSettings: AssistantSettingsView()
+                    case .learn: GuideLearnView()
                     }
                 }
                 .morePageBar(route.place)
@@ -113,6 +116,7 @@ struct MoreView: View {
         case "banks": path = [.banks]
         case "brokers": path = [.brokers]
         case "settings": path = [.settings]
+        case "learn": path = [.learn]
         default: break
         }
     }
@@ -133,6 +137,16 @@ struct MoreView: View {
                     }
                 }
                 .padding(.vertical, 4)
+            }
+        }
+    }
+
+    /// Learn: the lessons, practice, the weekly check-in and the tours, a page of their own.
+    private var learnSection: some View {
+        Section {
+            NavigationLink(value: MoreRoute.learn) {
+                MoreRow(title: String(localized: "Learn"), detail: String(localized: "Lessons, practice, the weekly check-in and tours"),
+                        symbol: "graduationcap", tint: .urAccent)
             }
         }
     }
@@ -220,6 +234,7 @@ struct MoreView: View {
         case "brokers": path = [.brokers]
         case "settings": path = [.settings]
         case "assistantSettings": path = [.assistantSettings]
+        case "learn": path = [.learn]
         case "assistant": if !AppActions.shared.openBeside(nil) { sheet = .assistant }
         case "bankImport": sheet = .bankImport
         case "ynab": sheet = .ynabImport
@@ -266,7 +281,7 @@ struct MoreRow: View {
 /// Where a debug build opens at launch: `-tab accounts`, `-open sync`. Release builds ignore it.
 enum LaunchRoute {
     static let morePages: Set<String> = ["library", "sync", "schedules", "loans", "payees", "banks", "brokers", "settings",
-                                         "assistantSettings", "assistant", "bankImport", "ynab"]
+                                         "assistantSettings", "assistant", "bankImport", "ynab", "learn"]
     static let accountPages: Set<String> = ["register", "networth", "loanRegister", "cardRegister"]
     static var initialTab: AppTab {
         tab ?? (open.map(morePages.contains) == true ? .more : open.map(accountPages.contains) == true ? .accounts : startTab)

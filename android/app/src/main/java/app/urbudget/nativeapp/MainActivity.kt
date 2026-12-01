@@ -56,6 +56,10 @@ class MainActivity : AppCompatActivity() {
         }
         if (savedInstanceState == null) intent?.getStringExtra(SmsWorker.PAGE)?.let { PageRequests.page.value = it }
         if (savedInstanceState == null) takeSyncLink(intent)
+        // The weekly check-in's reminder, when it's on, has its next Sunday waiting (WeeklyReminder.kt).
+        // Debug builds: `--ez reminderNow true` shows this week's now, to see it and where it leads.
+        WeeklyReminder.ensure(applicationContext)
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("reminderNow", false) == true) WeeklyReminder.showNow(applicationContext)
         // Debug builds: `am start -S --el slowPages 1500` makes every page load that much slower, to see a slow one;
         // `--es failPages bank:status,ibkr` (or "all") makes the first load of those pages fail, to see a failure and its Try again.
         intent?.let(::debugPageTiming)

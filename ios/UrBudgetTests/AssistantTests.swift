@@ -847,8 +847,8 @@ final class AssistantCardTests: XCTestCase {
         XCTAssertTrue(AssistantCard.showsPage(pointer))
         XCTAssertFalse(AssistantCard.showsPage(figures))
         // Pages under More are opened by More's own keys; the tabs, and what only Android has, aren't.
-        XCTAssertEqual(["scheduled", "payees", "loans", "investments", "bankConnections", "settings"].map(AppActions.morePage),
-                       ["schedules", "payees", "loans", "brokers", "banks", "settings"])
+        XCTAssertEqual(["scheduled", "payees", "loans", "investments", "bankConnections", "settings", "learn"].map(AppActions.morePage),
+                       ["schedules", "payees", "loans", "brokers", "banks", "settings", "learn"])
         XCTAssertEqual(["budget", "transactions", "accounts", "reports", "bankMessages", ""].compactMap(AppActions.morePage), [])
     }
 

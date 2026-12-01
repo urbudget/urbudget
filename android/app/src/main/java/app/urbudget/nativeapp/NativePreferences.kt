@@ -57,4 +57,41 @@ class NativePreferences(context: Context) {
     var guideSeen: Set<String>
         get() = GuideMemory.parseSeen(preferences.getString(GuideMemory.SEEN, null))
         set(value) { preferences.edit().putString(GuideMemory.SEEN, GuideMemory.formatSeen(value)).apply() }
+    /** Learn's lessons this device has been through to their last step, by id. */
+    var guideLessons: Set<String>
+        get() = ids(GuideMemory.LESSONS)
+        set(value) = setIds(GuideMemory.LESSONS, value)
+    /** The practice budget's library id, and the budget practice was opened from (the one Leave practice goes back to). */
+    var guidePractice: String
+        get() = preferences.getString(GuideMemory.PRACTICE, "") ?: ""
+        set(value) { preferences.edit().putString(GuideMemory.PRACTICE, value).apply() }
+    var guidePracticeFrom: String
+        get() = preferences.getString(GuideMemory.PRACTICE_FROM, "") ?: ""
+        set(value) { preferences.edit().putString(GuideMemory.PRACTICE_FROM, value).apply() }
+    /** Practice tasks the engine has said are done, kept done. */
+    var guideTasks: Set<String>
+        get() = ids(GuideMemory.TASKS)
+        set(value) = setIds(GuideMemory.TASKS, value)
+    /** The first month's milestones that have been done (they stay done), the ticks the app recorded, and whether the card is hidden for good. */
+    /** Each budget's own, by its key (GuideMemory.budgetKey). */
+    fun guideMilestones(budget: String): Set<String> = ids(GuideMemory.forBudget(GuideMemory.MILESTONES, budget))
+    fun setGuideMilestones(budget: String, value: Set<String>) = setIds(GuideMemory.forBudget(GuideMemory.MILESTONES, budget), value)
+    fun guideTicks(budget: String): Set<String> = ids(GuideMemory.forBudget(GuideMemory.TICKS, budget))
+    fun setGuideTicks(budget: String, value: Set<String>) = setIds(GuideMemory.forBudget(GuideMemory.TICKS, budget), value)
+    fun guideJourneyHidden(budget: String): Boolean = GuideMemory.chosen(preferences.getString(GuideMemory.forBudget(GuideMemory.JOURNEY_HIDDEN, budget), null))
+    fun setGuideJourneyHidden(budget: String, value: Boolean) {
+        preferences.edit().putString(GuideMemory.forBudget(GuideMemory.JOURNEY_HIDDEN, budget), GuideMemory.tipsValue(value)).apply()
+    }
+    /** The weekly check-in's reminder, Sundays at six on this phone: off unless turned on. */
+    var guideReminder: Boolean
+        get() = GuideMemory.chosen(preferences.getString(GuideMemory.REMINDER, null))
+        set(value) { preferences.edit().putString(GuideMemory.REMINDER, GuideMemory.tipsValue(value)).apply() }
+
+    /** The forms whose tour has started by itself on this device (FormTours' names): each does once. */
+    var guideForms: Set<String>
+        get() = ids(GuideMemory.FORMS)
+        set(value) = setIds(GuideMemory.FORMS, value)
+
+    private fun ids(key: String) = GuideMemory.parseIds(preferences.getString(key, null))
+    private fun setIds(key: String, value: Set<String>) { preferences.edit().putString(key, GuideMemory.formatIds(value)).apply() }
 }

@@ -70,8 +70,11 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             exportPath = null
         }
     }
+    // Learn's practice budget: listed after the person's own, named as what it is, and never offered to sync.
+    val practiceId = LocalPreferences.current.practiceBudget
     @Composable fun BudgetRow(entry: JSONObject, divider: Boolean = true) {
         val current = entry.optBoolean("current")
+        val practice = practiceId.isNotEmpty() && entry.text("id") == practiceId
         val trashed = entry.text("lifecycle") in setOf("trashed", "purged")
         val recovery = entry.text("lifecycle") == "recovery"
         val deletionConflict = entry.text("status") == "deletion_conflict"
@@ -80,7 +83,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         val account = entry.text("scope") == "account"
         var menu by remember { mutableStateOf(false) }
         Box {
-            ListRow(entry.text("name"), subtitle = "${entry.text("currency")} · ${stringResource(if (deletionConflict) R.string.library_deletion_conflict else if (trashed) R.string.library_trash else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
+            ListRow(entry.text("name"), subtitle = (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + "${entry.text("currency")} · ${stringResource(if (deletionConflict) R.string.library_deletion_conflict else if (trashed) R.string.library_trash else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
                 icon = Icons.Outlined.AccountBalanceWallet, iconTint = if (current) ur.accent else ur.text2, iconFill = if (current) ur.accentSoft else ur.zeroSoft,
                 onClick = { if (current) dialog = "settings" else if (!state.busy && !missing && !trashed && !recovery) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
                 onLongClick = { menu = true }, chevron = !current,
@@ -103,7 +106,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 if (entry.text("lifecycle") == "recovery" || (trashed && !missing && !remote)) UrMenuItem(text = { Text(stringResource(R.string.library_recover_copy)) }, onClick = {
                     menu = false; vm.service("library_recover", JSONObject().put("id", entry.text("id"))) { revision++ }
                 })
-                if (syncStatus?.optJSONObject("sync")?.optInt("protocol") == 2 && !account && !trashed) UrMenuItem(text = { Text(stringResource(R.string.library_add_account)) }, onClick = {
+                if (syncStatus?.optJSONObject("sync")?.optInt("protocol") == 2 && !account && !trashed && !practice) UrMenuItem(text = { Text(stringResource(R.string.library_add_account)) }, onClick = {
                     menu = false; vm.service("sync_enable", JSONObject().put("enabled", true).put("ids", JSONArray().put(entry.text("id")))) { revision++ }
                 })
                 if (!trashed && !recovery) UrMenuItem(text = { Text(stringResource(R.string.library_move_trash), color = ur.negative) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = ur.negative) },
@@ -135,7 +138,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             // A budget added, opened elsewhere or moved to the trash grows or shrinks the card rather than jumping it.
             // Its rows act on the budgets as read: not while they're read again. New budget stays live.
             ListCard(pageItem().animateContentSize()) {
-                entries.filterNot(::inTrash).forEach { entry -> key(entry.text("id")) { Box(Modifier.heldBack(page)) { BudgetRow(entry) } } }
+                entries.filterNot(::inTrash).sortedBy { it.text("id") == practiceId }.forEach { entry -> key(entry.text("id")) { Box(Modifier.heldBack(page)) { BudgetRow(entry) } } }
                 ListRow(stringResource(R.string.library_new_budget), icon = Icons.Outlined.Add, titleColor = ur.accent, onClick = { if (!state.busy) { name = defaultName; currency = budget?.text("currency") ?: "SAR"; template = DEFAULT_TEMPLATE; dialog = "new" } }, chevron = false)
             }
         }

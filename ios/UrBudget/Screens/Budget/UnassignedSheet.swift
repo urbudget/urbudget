@@ -12,7 +12,7 @@ struct QuickMode: Identifiable, Hashable {
 let quickAssignModes: [QuickMode] = { () -> [QuickMode] in
     var modes: [QuickMode] = []
     modes.append(QuickMode(id: "underfunded", label: String(localized: "Underfunded"), group: "Fund targets",
-                           hint: String(localized: "Assign what targets still need and cover overspending.")))
+                           hint: String(localized: "Assign what targets still need, and move money to what's overspent.")))
     modes.append(QuickMode(id: "assignedLastMonth", label: String(localized: "Assigned last month"), group: "Repeat past months",
                            hint: String(localized: "Assign what each category got last month.")))
     modes.append(QuickMode(id: "spentLastMonth", label: String(localized: "Spent last month"), group: "Repeat past months",
@@ -57,6 +57,9 @@ struct UnassignedSheet: View {
     /// Cash age in days (-1 when there isn't one yet), kept per month.
     @State private var age = Loaded<Int64>()
     private var cashAge: Int64? { age.value }
+    /// How Unassigned adds up, for the month shown (GuideLearn.swift).
+    @State private var explanation: GuideExplanation?
+    @State private var lesson: GuideLessonRequest?
 
     var body: some View {
         let currency = store.currency
@@ -81,7 +84,8 @@ struct UnassignedSheet: View {
                     VStack(spacing: 4) {
                         Text(money(rta, currency)).font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                             .foregroundStyle(rta > 0 ? Color.urPositive : rta < 0 ? Color.urNegative : .primary)
-                        Text(rta > 0 ? "Unassigned: ready for a job" : rta < 0 ? "More is assigned than you have" : "All of it is assigned")
+                        Text(rta > 0 ? "Unassigned: ready for a job" : rta < 0 ? "More is assigned than you have"
+                             : budget.rows("accounts").isEmpty ? "No money in yet" : "All of it is assigned")
                             .foregroundStyle(Color.secondary)
                     }
                     .frame(maxWidth: .infinity)
@@ -91,7 +95,7 @@ struct UnassignedSheet: View {
                     if needed > 0 {
                         Notice(text: String(localized: "\(money(needed, currency)) still needed this month"), tone: "attention", icon: "target")
                     } else if hasTargets {
-                        Notice(text: String(localized: "This month's funding is complete"), tone: "positive", icon: "checkmark.circle.fill")
+                        Notice(text: String(localized: "Every target has what it needs this month"), tone: "positive", icon: "checkmark.circle.fill")
                     }
                     Button(action: assignTo) {
                         Label(rta < 0 ? "Take money back" : "Assign to a category", systemImage: "arrow.left.arrow.right")
@@ -104,6 +108,11 @@ struct UnassignedSheet: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                // The button above assigns, so the sum's own Assign is left out.
+                if let explanation {
+                    GuideExplainSection(explanation: explanation, skip: ["assign"], act: { _ in assignTo() },
+                                        learn: { lesson = GuideLessonRequest(lesson: $0) })
+                }
                 figuresSection(summary, carried: carried, currency: currency)
                 targetsSection(month, targets: targets, income: income, note: note, currency: currency)
                 ForEach(quickAssignGroups, id: \.self) { group in
@@ -127,6 +136,11 @@ struct UnassignedSheet: View {
         .loadPage("unassigned.outcomes", scope: store.month, version: store.version, into: $outcomes) {
             try await quickAssignOutcomes(store)
         }
+        .task(id: "\(store.version)|\(store.month)") {
+            let next = await Guide.explain(store, ["kind": "unassigned"])
+            if !Task.isCancelled, next != explanation { withAnimation(.snappy) { explanation = next } }
+        }
+        .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
         .loadPage("unassigned.age", scope: store.month, version: store.version, into: $age) { [month = store.month] in
             // As the desktop's month summary works it out: the reports engine for this month alone.
             let report = try? await store.query("reports", ["from": .string(month), "to": .string(month), "accountIds": [], "categoryIds": []])
@@ -467,7 +481,7 @@ private struct QuickAssignPreview: View {
         let last = Dates.monthName(Dates.addMonths(month, -1))
         switch mode {
         case "underfunded":
-            return String(localized: "Assigns what each category still needs for its \(now) target, and covers overspending. It never assigns more than Unassigned holds: overspent categories go first, then the targets due soonest, then credit card payments.")
+            return String(localized: "Assigns what each category still needs for its \(now) target, and moves money to what's overspent. It never assigns more than Unassigned holds: overspent categories go first, then the targets due soonest, then the money set aside for cards.")
         case "assignedLastMonth":
             return String(localized: "Replaces each category's \(now) assignment with what you assigned to it in \(last).")
         case "spentLastMonth":

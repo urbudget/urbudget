@@ -1,5 +1,7 @@
+import { ExplainView, runAction, useExplanation } from "./Guide";
+import { openExplain, openLearn, useGuideActions } from "./guideState";
 import { useEffect, useRef, useState } from "react";
-import { CircleCheck, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
+import { CircleCheck, CircleHelp, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
 import { CategoryNotes, TargetEditor } from "./TargetEditor";
 import { AUTO_ASSIGN, QuickAssign } from "./QuickAssign";
 import { editableAmount, evaluateAmount, money, monthOnly, shiftMonth, tone } from "./format";
@@ -9,7 +11,7 @@ import { categoryMoves } from "./moves";
 import { CategoryLoans } from "./LoanHeader";
 import type { Budget, Category, Summary } from "./types";
 import type { TargetMonthContext } from "./TargetFields";
-import { Reveal } from "./ui";
+import { Reveal, useToast } from "./ui";
 import { t, tn } from "./i18n";
 
 /**
@@ -252,6 +254,9 @@ export function BudgetInspector({
         {budget.categories.some((c) => c.paymentAccountId) && (
           <p className="help">{t("Activity includes credit-card payment reserves. See Reports for purchases and refunds.")}</p>
         )}
+        <button className="link-button inspector-explain" onClick={() => openExplain({ kind: "unassigned" })}>
+          <CircleHelp size={14} aria-hidden /> {t("How Unassigned adds up")}
+        </button>
         {(hasTargets || underfunded > 0) && (
           <p className={`target-status${underfunded ? " short" : ""}`}>
             {underfunded ? <TriangleAlert size={14} /> : <CircleCheck size={14} />}
@@ -405,9 +410,15 @@ export function BudgetInspector({
           </p>
         )}
       </Reveal>
-      <Reveal key={`overspent ${chosen}`} open={totals.available < 0}>
-        <p className="notice error">{t("Overspent. Select the Available amount to cover it from another category.")}</p>
-      </Reveal>
+      {/* What one category's figures mean, from the engine (guide/explain.rs): overspending from
+          cash and on a card say different things, and so does a card's payment category. */}
+      {one ? (
+        <CategoryExplain budget={budget} month={month} id={one.id} />
+      ) : (
+        <Reveal key={`overspent ${chosen}`} open={totals.available < 0}>
+          <p className="notice error">{t("Overspent. Select the Available amount to cover it from another category.")}</p>
+        </Reveal>
+      )}
       {/* A loan's payment category: the loan it pays, and paying it (LoanHeader.tsx). */}
       {one && !targetOpen && (
         <CategoryLoans
@@ -457,5 +468,21 @@ export function BudgetInspector({
         </>
       )}
     </>
+  );
+}
+
+/** What a category's figures mean, in the engine's words, with its action and a lesson. */
+function CategoryExplain({ budget, month, id }: { budget: Budget; month: string; id: string }) {
+  const explanation = useExplanation(budget, month, { kind: "category", id });
+  const actions = useGuideActions();
+  const toast = useToast();
+  if (!explanation) return null;
+  return (
+    <ExplainView
+      explanation={explanation}
+      lines={false}
+      act={() => runAction(explanation.action!, explanation, actions, () => {}, (message) => toast({ message, tone: "error" }))}
+      learn={() => openLearn(explanation.lesson)}
+    />
   );
 }

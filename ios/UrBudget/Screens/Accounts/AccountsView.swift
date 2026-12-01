@@ -84,6 +84,9 @@ private enum AccountsPage: Hashable { case netWorth }
 struct AccountFormRequest: Identifiable {
     let id = UUID()
     var account: JSON?
+    /// Opened by the guide (the first month's Add an account): the form's tour starts by itself
+    /// the first time.
+    var guided = false
 }
 
 /// Folded sections, remembered while the app runs per budget, as Android and the desktop keep them.
@@ -144,6 +147,7 @@ struct AccountsView: View {
                                detail: String(localized: "Start with your checking or spending account and its current balance."),
                                symbol: "building.columns", action: String(localized: "Add account")) { form = AccountFormRequest() }
                 }
+                let first = sections.first { !folded.contains($0.id) && !$0.lines.isEmpty }?.lines.first?.id
                 ForEach(sections) { section in
                     let open = !folded.contains(section.id)
                     Section {
@@ -151,6 +155,7 @@ struct AccountsView: View {
                             ForEach(section.lines) { line in
                                 NavigationLink(value: RegisterTarget(account: line.id)) { row(line) }
                                     .contextMenu { menu(line, section) }
+                                    .guideTarget(line.id == first ? GuideStop(page: "accounts", id: "list") : nil)
                             }
                             .compactRows()
                         }
@@ -178,12 +183,15 @@ struct AccountsView: View {
             .toolbar {
                 ToolbarItem(placement: .trailingBar) {
                     Button { form = AccountFormRequest() } label: { Image(systemName: "plus") }.accessibilityLabel("Add account")
+                        .guideTarget(GuideStop(page: "accounts", id: "add"))
                 }
+                ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
             }
             .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
             .navigationDestination(for: AccountsPage.self) { _ in StandaloneReport(id: "networth") }
+            .startsGuideTour("accounts")
             .navigationDestination(item: $launchPage) { page in
                 switch page {
                 case .register(let id): TransactionsList(target: RegisterTarget(account: id))
@@ -331,6 +339,13 @@ struct AccountForm: View {
     @State private var archived = false
     @State private var netWorth = true
     @State private var loaded = false
+    /// What each field is for, from the ? or by itself the first time the guide opens the form.
+    @State private var tour = GuideFormTour("account")
+
+    /// Starts the form's tour; by itself, once the sheet is up and settled.
+    private func startTour(auto: Bool = false) {
+        tour.start(after: .milliseconds(auto ? 700 : 350)) { Guide.accountStops(tracking: AccountTypes.kind(for: type) == "tracking") }
+    }
 
     var body: some View {
         let original = request.account
@@ -340,7 +355,9 @@ struct AccountForm: View {
         FormSheet(title: original == nil ? String(localized: "Add account") : String(localized: "Edit account"),
                   confirm: original == nil ? String(localized: "Add") : String(localized: "Save"),
                   enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
-            let opening = balance.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : try Money.parse(balance)
+            let typed = balance.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : try Money.parse(balance)
+            // A new card or loan starts with what's owed, typed with a minus sign or without.
+            let opening = AccountTypes.openingBalance(typed, type: type, new: original == nil)
             // Only tracking accounts can stay out of net worth.
             let counted = kind != "tracking" || netWorth
             // Only credit accounts have a limit; blank means none.
@@ -369,11 +386,13 @@ struct AccountForm: View {
                 Picker("Account type", selection: $type) {
                     ForEach(choices, id: \.id) { Text($0.label).tag($0.id) }
                 }
+                .guideField("type")
             } footer: {
-                Text(kind == "cash" ? "Its money is in your budget, ready to assign." : kind == "credit" ? "A credit card payment category is created for it." : "Tracked outside the budget, in net worth.")
+                Text(kind == "cash" ? "Its money is in your budget, ready to assign." : kind == "credit" ? "A category is made for it, to hold the money set aside for the card." : "Tracked outside the budget, in net worth.")
             }
             Section {
                 AmountField(title: balanceTitle(new: original == nil), text: $balance)
+                    .guideField("balance")
             } footer: {
                 Text(balanceFooter(new: original == nil))
             }
@@ -391,6 +410,7 @@ struct AccountForm: View {
                 Section {
                     if kind == "tracking" {
                         Toggle("Count in net worth", isOn: $netWorth)
+                            .guideField("netWorth")
                     }
                     if original != nil {
                         Toggle("Account closed", isOn: $archived)
@@ -399,12 +419,21 @@ struct AccountForm: View {
                     Text(original != nil ? "A closed account keeps its history and balance in the budget." : "")
                 }
             }
+        } help: {
+            startTour()
         }
+        // The tour is the form's, drawn over it and its bar inside the sheet.
+        .environment(tour)
+        .overlay { GuideFormTourLayer(tour: tour) }
+        .onDisappear { tour.end() }
         .retainingEditorDraft("account", values: ["name": .string(name), "type": .string(type), "balance": .string(balance), "creditLimit": .string(creditLimit),
                                                   "note": .string(note), "archived": .bool(archived), "netWorth": .bool(netWorth)])
         .onAppear {
             guard !loaded else { return }
             loaded = true
+            if Guide.formTourStartsItself("account", guided: request.guided, practice: GuidePractice.isPractice(store.budget)) {
+                startTour(auto: true)
+            }
             guard let original else { return }
             // An untyped account is read as the accounts list reads it: an imported debt stays a debt.
             let current = store.summary?.rows("accounts").first { $0.text("id") == original.text("id") }?.long("balance") ?? original.long("openingBalance")
@@ -425,7 +454,8 @@ struct AccountForm: View {
 
     /// How to enter a debt, and for an existing account what changing its balance or kind means.
     private func balanceFooter(new: Bool) -> String {
-        let debt: String? = AccountTypes.isLiability(type) ? String(localized: "Enter what you owe as a negative amount.")
+        let debt: String? = AccountTypes.isLiability(type)
+            ? new ? String(localized: "Enter what you owe, with or without a minus sign.") : String(localized: "Enter what you owe as a negative amount.")
             : new ? String(localized: "For debt, enter a negative balance.") : nil
         let history: String? = new ? nil : String(localized: "Changing an opening balance changes the account’s entire history.")
         let kinds: String? = new ? nil

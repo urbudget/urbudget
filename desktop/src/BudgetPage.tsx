@@ -22,7 +22,9 @@ import { uncategorizedCounts } from "./uncategorized";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
 import { SetupCard, setupCardKind, useSetupMark } from "./SetupWalkthrough";
-import { GuideTipCard } from "./Guide";
+import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction } from "./Guide";
+import { JourneyCard } from "./GuideHabit";
+import { addToList, checkinReturn, openExplain, usePracticeId } from "./guideState";
 import type { KeepRoute } from "./setup";
 import { autoAssignAction } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
@@ -197,6 +199,8 @@ export function BudgetPage({
     name: string;
     available: number;
     anchor: RefObject<HTMLElement | null>;
+    /** Giving the category money rather than moving its own (the guide's Assign). */
+    into?: boolean;
   } | null>(null);
   const [deleting, setDeleting] = useState<
     { kind: "category"; category: Category } | { kind: "group"; name: string } | null
@@ -346,9 +350,12 @@ export function BudgetPage({
   const assign = useCallback(
     (categoryId: string, amount: number) => {
       const month = monthRef.current;
+      // More for an overspent category covers it, as the cover popover does (moveMoney).
+      const before = summariesRef.current.get(categoryId);
       edit((d) => assignAmount(d, month, categoryId, amount));
+      if (before && before.available < 0 && amount > before.assigned) addToList("ticks", "moved", budgetId);
     },
-    [edit],
+    [edit, budgetId],
   );
   const rename = useCallback(
     (id: string, name: string | null) => {
@@ -425,6 +432,30 @@ export function BudgetPage({
     [],
   );
   const showMoves = useCallback((c: Category, el: HTMLElement) => setMoves({ category: c, anchor: { current: el } }), []);
+  // The guide's buttons that act on Budget (a tip, the first-month card, the check-in, "How it
+  // adds up"): the popover opens beside the category, brought into view first.
+  const guideAction = (action: BudgetAction) => {
+    const c = action.categoryId ? budgetRef.current.categories.find((x) => x.id === action.categoryId) : undefined;
+    const row = c ? document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(c.id)}"] .available`) : null;
+    row?.scrollIntoView?.({ block: "nearest" });
+    const el = row ?? rtaButton.current;
+    if (action.kind === "assign" || !c) {
+      if (rtaButton.current) setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rtaRef.current, anchor: rtaButton });
+    } else if (action.kind === "target") {
+      setSelected([c.id]);
+      setTargetFor(c.id);
+    } else if (el) {
+      setMover({ source: c.id, name: c.name, available: summariesRef.current.get(c.id)?.available ?? 0, anchor: { current: el }, into: action.kind === "fund" });
+    }
+  };
+  useBudgetActions(guideAction);
+  // A check-in step's Cover it or Assign: back to the check-in once the popover closes, moved or not.
+  const moving = !!mover;
+  const wasMoving = useRef(moving);
+  useEffect(() => {
+    if (wasMoving.current && !moving) checkinReturn.done();
+    wasMoving.current = moving;
+  }, [moving]);
 
   // Drag and drop: categories within and across groups, groups among groups.
   const dragRef = useRef<{ kind: "category" | "group"; id: string } | null>(null);
@@ -501,14 +532,24 @@ export function BudgetPage({
   }, [selected.length]);
 
   const moveMoney = async (from: string, to: string, amount: number) => {
+    const covering = (available.get(to) ?? 0) < 0;
     await transform((b) => api.action(b, { type: "moveMoney", month, from, to, amount }));
+    // The plan bent: money moved between categories, or an overspent one was covered (the
+    // first month's milestone, GuideHabit.tsx).
+    // The same for covering by its Assigned (assign) or with Quick assign (autoAssign).
+    if (from !== READY_TO_ASSIGN || covering) addToList("ticks", "moved", budgetId);
     const name = (id: string) =>
       id === READY_TO_ASSIGN ? t("Unassigned") : (budget.categories.find((c) => c.id === id)?.name ?? id);
     undoToast(t("Moved {amount} from {from} to {to}.", { amount: money(amount, { symbol: true }), from: name(from), to: name(to) }));
   };
   const autoAssign = async (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string) => {
     try {
-      await transform((b) => api.action(b, autoAssignAction(mode, month, ids, all, asOfMonth)));
+      const before = summariesRef.current;
+      let after: Budget | null = null;
+      await transform(async (b) => (after = await api.action(b, autoAssignAction(mode, month, ids, all, asOfMonth))));
+      // Underfunded and the resets give overspent categories money: that's covering them too.
+      const given = (next: Budget) => (id: string) => next.assignments.find((a) => a.categoryId === id && a.month === month)?.amount ?? 0;
+      if (after && [...before].some(([id, s]) => s.available < 0 && given(after!)(id) > s.assigned)) addToList("ticks", "moved", budgetId);
       const amount = money(Math.abs(change), { symbol: true });
       undoToast(change >= 0 ? t("{label}: assigned {amount}.", { label, amount }) : t("{label}: removed {amount}.", { label, amount }));
     } catch (e) {
@@ -517,6 +558,15 @@ export function BudgetPage({
   };
 
   const rta = summary.readyToAssign;
+  const practiceId = usePracticeId();
+  // The guide's tip showing above the summary (GuideTipCard): undefined until it's known.
+  const [tipShown, setTipShown] = useState<string | null | undefined>(undefined);
+  // One guide card at a time: in practice only its bar (App), no tips; otherwise a tip when one
+  // is due, and the setup card or the first-month card only when none is.
+  const inPractice = !!practiceId && budgetId === practiceId;
+  const cardsFree = tipShown === null;
+  const rtaRef = useRef(rta);
+  rtaRef.current = rta;
   // The month's figures fade in when they change; the first ones the page opens on simply show.
   const figuresChanged = useChanged(`${month}|${rta}|${summary.assigned}|${monthActivity}|${monthAvailable}`);
   const fresh = figuresChanged ? "fresh" : undefined;
@@ -612,11 +662,12 @@ export function BudgetPage({
           stay pinned above the table, whose header and total stick while the rows scroll. */}
       <div className="budget-main">
         <div className="budget-pinned" ref={pinned.ref}>
-          {setupCard}
+          {cardsFree && setupCard}
           <GuideTipCard
             budget={budget}
             month={month}
-            hidden={setupShown}
+            hidden={inPractice}
+            onShown={setTipShown}
             onCover={(id) => {
               const c = budget.categories.find((x) => x.id === id);
               const row = document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(id)}"] .available`);
@@ -626,7 +677,10 @@ export function BudgetPage({
               if (c && el) openMover(c, el);
             }}
             onAssign={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}
+            onFund={(id) => guideAction({ kind: "fund", categoryId: id })}
           />
+          {/* Not on the sample or practice budgets: their milestones aren't anyone's. */}
+          {cardsFree && !setupShown && !budget.sample && !inPractice && <JourneyCard budget={budget} budgetId={budgetId} month={month} />}
           <div className="summary-strip">
             <button
               ref={rtaButton}
@@ -642,7 +696,9 @@ export function BudgetPage({
                 {rta < 0
                   ? t("More is assigned than you have")
                   : rta === 0
-                    ? t("All of it is assigned")
+                    ? budget.accounts.length
+                      ? t("All of it is assigned")
+                      : t("No money in yet")
                     : t("Select to assign")}
               </small>
             </button>
@@ -683,13 +739,19 @@ export function BudgetPage({
           </div>
           {/* The engine lists each short future month, from the calculation month on. Before it,
               money that came in later funds the later months, so a past month lists none. */}
-          <Reveal open={!!summary.futureAssigned || !!summary.futureShortfalls?.length}>
+          {/* The Assigned ahead tip says the same while it shows; a month that's short still says so. */}
+          <Reveal open={(!!summary.futureAssigned && tipShown !== "ahead") || !!summary.futureShortfalls?.length}>
             <div className={`notice${summary.futureShortfalls?.length ? " error" : ""}`}>
-              {!!summary.futureAssigned && <>{t("Assigned in future months: {amount}.", { amount: money(summary.futureAssigned, { symbol: true }) })} </>}
-              {summary.futureShortfalls?.length
-                ? <>{summary.futureShortfalls.map((s) => t("{month} is short by {amount}.", { month: monthName(s.month), amount: money(s.amount) })).join(" ")} {t("Move funds back from a future month.")}</>
-                : (summary.futureAssigned ?? 0) > 0 && (summary.futureReadyToAssign ?? 0) + (summary.futureAssigned ?? 0) >= 0
-                  && t("It is held back from this month's unassigned money.")}
+              {!!summary.futureAssigned && (
+                <>
+                  {!summary.futureShortfalls?.length && (summary.futureAssigned ?? 0) > 0 && (summary.futureReadyToAssign ?? 0) + (summary.futureAssigned ?? 0) >= 0
+                    ? t("Assigned to future months: {amount}. It's set aside for then, so it isn't in this month's Unassigned.", { amount: money(summary.futureAssigned, { symbol: true }) })
+                    : t("Assigned to future months: {amount}.", { amount: money(summary.futureAssigned, { symbol: true }) })}{" "}
+                </>
+              )}
+              {!!summary.futureShortfalls?.length && (
+                <>{summary.futureShortfalls.map((s) => t("{month} is short by {amount}.", { month: monthName(s.month), amount: money(s.amount) })).join(" ")} {t("Move money back from a future month.")}</>
+              )}
             </div>
           </Reveal>
           {/* As the register marks them: the attention colour, and what it costs until it's fixed. */}
@@ -740,6 +802,7 @@ export function BudgetPage({
               <button className="secondary" onClick={() => setAddingGroup(true)}>
                 <FolderPlus size={15} /> {t("Group")}
               </button>
+              <PageHelpButton page="budget" />
             </span>
           </div>
         </div>
@@ -976,6 +1039,15 @@ export function BudgetPage({
           readyToAssign={rta}
           onMove={moveMoney}
           onClose={() => setMover(null)}
+          into={mover.into}
+          onExplain={
+            mover.source === READY_TO_ASSIGN
+              ? () => {
+                  setMover(null);
+                  openExplain({ kind: "unassigned" });
+                }
+              : undefined
+          }
         />
       )}
       {deleting?.kind === "category" && (

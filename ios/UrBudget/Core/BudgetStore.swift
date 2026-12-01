@@ -392,9 +392,6 @@ final class BudgetStore {
     /// The messages showing, oldest first.
     var toasts: [Toast] = []
 
-    /// Set by the welcome screen as it creates a budget; Budget shows that budget the getting-started steps.
-    @ObservationIgnored var setUpFromWelcome = false
-
     @ObservationIgnored let repository: BudgetRepository
 
     /// `repository` replaces the app's own, for tests.

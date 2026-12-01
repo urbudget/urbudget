@@ -210,9 +210,12 @@ struct ReportsView: View {
                 ReportsOverview(cache: cache, filters: filters)
                     .barTitle(wide ? Text("Overview") : Text("Reports"))
                     .toolbar {
+                        ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "reports") }
                         ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "reports") }
                         ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
                     }
+                    // The page's tour starts on the Overview, where its stops are.
+                    .startsGuideTour("reports") { path = [] }
                     .navigationDestination(for: ReportNav.self) { nav in
                         switch nav {
                         case .report(let id, let group):
@@ -350,7 +353,7 @@ private struct ReportsOverview: View {
                 if let model {
                     Group {
                         ForEach(model.cards) { card in
-                            Section { cardRows(card) }
+                            Section { cardRows(card, first: card.id == model.cards.first?.id) }
                         }
                     }
                     .heldStill(overview.held)
@@ -450,6 +453,7 @@ private struct ReportsOverview: View {
                 .accessibilityLabel("Next month")
             }
             .buttonStyle(.borderless)
+            .guideTarget(GuideStop(page: "reports", id: "range"))
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 0))
         }
@@ -483,7 +487,9 @@ private struct ReportsOverview: View {
     }
 
     /// A card: the report's name and question, which open the report, then its headline and small chart.
-    @ViewBuilder private func cardRows(_ card: ReportOverviewCard) -> some View {
+    /// A card: its report's name and question (the first card's is the tour's "choose a report"),
+    /// its figure and its small chart.
+    @ViewBuilder private func cardRows(_ card: ReportOverviewCard, first: Bool) -> some View {
         let report = ReportTopic.find(card.id)
         let at = picked[card.id] ?? -1
         NavigationLink(value: ReportNav.report(ReportTopic.view(of: card.id, remembered: filters.views), group: nil)) {
@@ -492,6 +498,7 @@ private struct ReportsOverview: View {
                 Text(report.question).font(.subheadline).foregroundStyle(Color.secondary)
             }
         }
+        .guideTarget(first ? GuideStop(page: "reports", id: "pick") : nil)
         .accessibilityHint("Opens the full report")
         .listRowSeparator(.hidden)
         VStack(alignment: .leading, spacing: 8) {
