@@ -35,6 +35,7 @@ final class PageLoadingGuardTests: XCTestCase {
         "Screens/Reports/ReportsView.swift:ReportPage.loadData": "Filters ticked in quick succession ask the engine once.",
         "Screens/Reports/ReportsView.swift:ReportPage.loadPortfolio": "Filters ticked in quick succession ask the engine once.",
         "Screens/Budget/BudgetView.swift:BudgetView.mark": "Lets the list take the rows it just unfolded before scrolling to them.",
+        "Screens/Budget/ArrangeCategories.swift:ArrangeCategoriesView.body": "Lets the sheet finish rising before scrolling to the category it was opened on.",
     ]
 
     private struct Found {

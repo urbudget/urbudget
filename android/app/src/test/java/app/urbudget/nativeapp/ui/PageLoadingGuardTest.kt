@@ -66,6 +66,8 @@ class PageLoadingGuardTest {
         "LoanHeader.kt: delay(settle)" to "The planner waits for typing to pause before asking for a projection.",
         "LoanPlanner.kt: delay(200)" to "The same, for the payment needed by a date.",
         "SmsImportScreen.kt: delay(1000)" to "A reading's elapsed time, counted each second.",
+        "Toasts.kt: delay(6_000)" to "A fanned-out stack of toasts folds back once it's been left alone a while.",
+        "Toasts.kt: delay(left)" to "A toast goes once its time on screen is up.",
         "TransactionsScreen.kt: delay(150)" to "A search settles for a moment before the register is filtered again.",
         "TransactionsScreen.kt: delay(1600)" to "\"All approved\" stays a moment before the notice folds away.",
     )
