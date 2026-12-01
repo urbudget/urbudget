@@ -225,21 +225,23 @@ struct ArrangeCategoriesView: View {
                     case .item(let category):
                         Text(category.name).font(.body.weight(.medium)).lineLimit(2)
                             .padding(.vertical, 4)
-                            .listRowBackground(focus == line.id ? Color.urAccent.opacity(0.12) : Color.cardBackground)
+                            .arrangeCard(marked: focus == line.id || selected.contains(line.id))
                     }
                 }
                 .onMove { offsets, destination in
                     guard let moved = Arrangement.moving(lines, from: offsets, to: destination) else { return }
                     edit(Arrangement.groups(moved))
                 }
-            } footer: {
-                Text("Hidden categories keep their places.").font(.footnote).foregroundStyle(Color.secondary).padding(.top, 8)
+                // Last in the section, so the rounding iOS gives a section's last row falls on it and not
+                // on a card (the first row is a heading, likewise).
+                Text("Hidden categories keep their places.").font(.footnote).foregroundStyle(Color.secondary)
+                    .listRowInsets(EdgeInsets(top: 12, leading: 4, bottom: 8, trailing: 4))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .selectionDisabled(true)
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Color.groupedBackground)
-        .reorderMode(true)
+        .arrangeList()
     }
 
     /// A group's name over its categories, with how many it has; an empty one says where to drop one.
@@ -254,9 +256,9 @@ struct ArrangeCategoriesView: View {
                 Text("No categories yet. Drag one here.").font(.footnote).foregroundStyle(Color.secondary)
             }
         }
-        .padding(.top, first ? 4 : 14)
-        .padding(.bottom, 2)
-        .listRowBackground(Color.groupedBackground)
+        // On the page, not a card, in line with the cards' edge, as Android's headings are.
+        .listRowInsets(EdgeInsets(top: first ? 2 : 16, leading: 4, bottom: 4, trailing: 4))
+        .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .accessibilityAddTraits(.isHeader)
     }
@@ -279,6 +281,13 @@ struct ArrangeCategoriesView: View {
     private var groupsList: some View {
         List {
             Section {
+                // Nothing to see: the section's first row, so the rounding iOS gives that row falls on
+                // it and not on the first card (New group is the last row, likewise).
+                Color.clear.frame(height: 0)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .accessibilityHidden(true)
                 ForEach(groups, id: \.name) { group in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(group.name).font(.body.weight(.medium)).lineLimit(2)
@@ -287,21 +296,42 @@ struct ArrangeCategoriesView: View {
                     }
                     .padding(.vertical, 2)
                     .id("group:\(group.name)")
-                    .listRowBackground(focus == "group:\(group.name)" ? Color.urAccent.opacity(0.12) : Color.cardBackground)
+                    .arrangeCard(marked: focus == "group:\(group.name)")
                 }
                 .onMove { offsets, destination in
                     var next = groups
                     next.move(fromOffsets: offsets, toOffset: destination)
                     edit(next)
                 }
-            }
-            Section {
-                Button { newGroup = ""; addingGroup = true } label: { Label("New group", systemImage: "folder.badge.plus") }
+                Button { newGroup = ""; addingGroup = true } label: { Label("New group", systemImage: "folder.badge.plus").fontWeight(.semibold) }
+                    .padding(.top, 10)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             }
         }
-        .groupedList()
-        .appGround()
-        .reorderMode(true)
+        .arrangeList()
+    }
+}
+
+private extension View {
+    /// The Arrange lists' page, as Android's: each line a card of its own (`arrangeCard`), headings
+    /// on the page between them. iOS's grouped list sets the margins and the drag handles; it rounds
+    /// a section's first and last rows itself, more widely, so neither of those is ever a card.
+    func arrangeList() -> some View {
+        groupedList()
+            .appGround()
+            // A heading only as tall as its words, close over its first card.
+            .environment(\.defaultMinListRowHeight, 0)
+            .reorderMode(true)
+    }
+
+    /// A line to arrange as a card of its own, a little apart from the next with no rule between,
+    /// as Android draws them; tinted while it's selected or brought into view.
+    func arrangeCard(marked: Bool) -> some View {
+        listRowBackground(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(marked ? Color.urAccent.opacity(0.12) : Color.cardBackground)
+            .padding(.vertical, 3))
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -357,7 +387,12 @@ struct MoveToGroupPicker: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .alert("New group", isPresented: $naming) {
                 TextField("Group name", text: $name).wordsCapitalized()
-                Button("Add") { pick(trimmed) }.disabled(trimmed.isEmpty || taken)
+                // The name as typed when Add is tapped: an alert keeps the action it was last given,
+                // which can be from the first letter typed, so `trimmed` here would cut the name short.
+                Button("Add") {
+                    let typed = name.trimmingCharacters(in: .whitespaces)
+                    if !typed.isEmpty { pick(typed) }
+                }.disabled(trimmed.isEmpty || taken)
                 Button("Cancel", role: .cancel) {}
             } message: {
                 if taken { Text("There is already a group called \(trimmed).") }
