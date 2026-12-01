@@ -1,7 +1,7 @@
 package app.urbudget.nativeapp.ui
 
 import android.os.Build
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -25,12 +25,14 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -62,6 +64,19 @@ internal class GlassPage {
 }
 
 private val NoScroll: () -> Int = { 0 }
+
+/**
+ * How much glass a top shows. Until the page's first scroll position has been taken it's read straight
+ * from the scroll as the top draws, so the first frame is already right; after that it eases with it.
+ */
+@Stable
+private class GlassFade {
+    val value = Animatable(0f)
+    /** Whether the page's opening position has been taken: from then on, changes ease rather than jump. */
+    var started by mutableStateOf(false)
+
+    fun amount(page: GlassPage): Float = if (started) value.value else if (page.scroll() > 0) 1f else 0f
+}
 
 /** The glass top a page sits under, if it has one. */
 internal val LocalGlassPage = staticCompositionLocalOf<GlassPage?> { null }
@@ -131,8 +146,18 @@ internal fun GlassTop(modifier: Modifier = Modifier, padded: Boolean = false, ba
     val under = rememberGraphicsLayer()
     val frost = rememberGraphicsLayer()
     val faded = rememberGraphicsLayer()
+    // A page opened already scrolled (come back to, or a tab whose list kept its place) has its glass
+    // from the first frame; only a scroll made on the page fades it in or out. The page's list tells
+    // the top how far it has scrolled as it's first set up, before anything is drawn.
+    val fade = remember(page) { GlassFade() }
     val scrolled by remember(page) { derivedStateOf { page.scroll() > 0 } }
-    val amount by animateFloatAsState(if (scrolled) 1f else 0f, tween(180), label = "glass")
+    LaunchedEffect(page) {
+        snapshotFlow { scrolled }.collect { on ->
+            val target = if (on) 1f else 0f
+            // The first value is the page as it opened: taken as it is, as the first frames drew it.
+            if (fade.started) fade.value.animateTo(target, tween(180)) else { fade.value.snapTo(target); fade.started = true }
+        }
+    }
     val edge = ur.border
     val blurs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val radius = with(density) { 18.dp.toPx() }
@@ -145,6 +170,7 @@ internal fun GlassTop(modifier: Modifier = Modifier, padded: Boolean = false, ba
         }) { CompositionLocalProvider(LocalGlassPage provides if (padded) null else page, content = content) }
         // The empty pointer input keeps a tap on the top's own gaps from reaching what is under it.
         Column(Modifier.fillMaxWidth().onSizeChanged { page.measured = with(density) { it.height.toDp() } }.pointerInput(Unit) {}.drawWithContent {
+            val amount = fade.amount(page)
             if (amount > 0f) {
                 val glass: DrawScope.() -> Unit = {
                     if (blurs) {
