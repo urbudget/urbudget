@@ -329,7 +329,9 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
     }
     if new && open("overspent") {
         // The first in the budget's own order, as the page lists them.
-        let over = budget.categories.iter().filter(|c| !hidden(c)).find_map(|c| {
+        // Not the import's holding category: what's there waits for a category (toCategorize).
+        let waiting = journey::waiting_categories(budget);
+        let over = budget.categories.iter().filter(|c| !hidden(c) && !waiting.contains(c.id.as_str())).find_map(|c| {
             let row = summary.categories.iter().find(|s| s.id == c.id)?;
             (row.available < 0).then(|| (c, -row.available))
         });
@@ -540,7 +542,8 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
             ));
         }
     }
-    if open("ahead") {
+    // Not while a later month is short: then nothing is held back, it's more than there is.
+    if open("ahead") && summary.future_shortfalls.is_empty() {
         if let Some(later) = budget.assignments.iter().filter(|a| a.month.as_str() > month && a.amount != 0).map(|a| a.month.as_str()).min() {
             return Ok(Some(
                 learn(

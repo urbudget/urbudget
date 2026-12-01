@@ -1008,7 +1008,7 @@ fn task_words() -> Vec<TaskWords> {
         task("savings", tr("Move money to savings"), tr("Add a transfer from the Everyday account to Savings."), tr("Unassigned and every category stayed the same: both accounts are in your budget. To save, assign money to Peace of mind.")),
         task("target", tr("Plan for a yearly bill"), tr("Give a category a target that repeats every year, or one with a date."), tr("It works out this month's share and shows it as needed.")),
         task("refund", tr("Get a refund"), tr("Add money coming in to the Everyday account, with a category."), tr("It went back into that category, not to Unassigned.")),
-        task("ahead", tr("Fund next month"), tr("Go to next month and assign something there."), tr("This month's Unassigned went down by the same amount: it's held for next month.")),
+        task("ahead", tr("Fund next month"), tr("Go to next month and assign some of what's in Unassigned there. If it shows 0, take a little back from a category first."), tr("This month's Unassigned went down by the same amount: it's held for next month.")),
     ]
 }
 

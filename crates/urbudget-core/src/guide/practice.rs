@@ -126,7 +126,8 @@ pub fn tasks(budget: &Budget, month: &str) -> Result<Vec<TaskState>, String> {
                 && account(&t.account_id).is_some_and(|a| a.on_budget())
                 && t.splits.iter().any(|s| s.amount > 0 && s.category_id.as_deref().is_some_and(|id| spending(id)) && ledger::classify(t, s, s.amount) != Flow::Income)
         }),
-        "ahead" => budget.assignments.iter().any(|a| a.month.as_str() > month && a.amount != 0),
+        // Held from this month's Unassigned, so next month isn't left short.
+        "ahead" => budget.assignments.iter().any(|a| a.month.as_str() > month && a.amount != 0) && summary.future_ready_to_assign >= 0,
         _ => false,
     };
     Ok(TASKS.iter().map(|id| TaskState { id, done: done(id) }).collect())
@@ -186,6 +187,10 @@ mod tests {
         assert!(done(&b).contains(&"cashOver"));
         b.assignments.push(Assignment { extra: Default::default(), month: "2026-11".into(), category_id: "sample-rent".into(), amount: 1_000 });
         assert!(done(&b).contains(&"ahead"));
+        // More than Unassigned has leaves November short: not funded ahead.
+        let ready = engine::calculate(&b, MONTH).unwrap().future_ready_to_assign;
+        b.assignments.last_mut().unwrap().amount += ready + 1;
+        assert!(!done(&b).contains(&"ahead"));
         let insurance = b.categories.iter_mut().find(|c| c.id == "sample-travel").unwrap();
         insurance.extra.insert("goal".into(), json!({"goal_type": "NEED", "goal_cadence": 13, "goal_cadence_frequency": 1}));
         assert!(done(&b).contains(&"target"));
