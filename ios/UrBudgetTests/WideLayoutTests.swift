@@ -146,6 +146,10 @@ final class PolishTests: XCTestCase {
         // beside it, and the far side (the left) isn't.
         XCTAssertEqual(phantom(495, 867, leading: 84, rtl: true), [false, false])
         XCTAssertEqual(phantom(0, 371, leading: 84, rtl: true), [true, false])
+        // A sheet stops short of the window's edge by its margin and is still beside the bar: an
+        // iPhone Duo's outer screen (466 points) stands the sheet's own buttons at its right.
+        let sheet = WideLayout.phantomInsets(minX: 8, maxX: 374, leading: 0, trailing: 84, window: 466, rightToLeft: false)
+        XCTAssertFalse(sheet.trailing)
         // A corner's or a notch's room stays, and so does everything before the window is known.
         XCTAssertEqual(phantom(0, 400, trailing: 20), [false, false])
         let unknown = WideLayout.phantomInsets(minX: 0, maxX: 371, leading: 0, trailing: 84, window: 0, rightToLeft: false)

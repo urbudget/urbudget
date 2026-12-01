@@ -55,7 +55,7 @@ class PageLoadingGuardTest {
 
     /** A hand-timed wait outside the shared pieces, by file and a piece of its line, with why. */
     private val waits = mapOf(
-        "AssistantMarkdown.kt: delay(100)" to "A reply being written is laid out at most ten times a second, not on every token.",
+        "AssistantScreen.kt: delay(1500)" to "A reply's copy button shows a tick for a moment after copying.",
         "CloudScreen.kt: delay(5_000)" to "Account & sync asks for the sync status again every few seconds while it's in view.",
         "CloudScreen.kt: delay(30_00" to "\"Last synced 2 minutes ago\" counts on twice a minute.",
         "CloudScreen.kt: delay(6_000)" to "A device just added is asked about again once it has had a moment to sync.",

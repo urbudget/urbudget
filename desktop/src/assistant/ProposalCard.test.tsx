@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { demoBudget } from "../demo";
+import { SLOW_MS } from "../ui";
 import { money } from "../format";
 import type { CardRow, Proposal, Revision } from "./api";
 import { ProposalCard, SETTLE, appliedTime, type CardHandlers } from "./ProposalCard";
@@ -152,6 +153,27 @@ it("shows a tick at once, and sends the choices once, a moment after the last", 
   expect(engine).toHaveBeenLastCalledWith({ skip: [], set: [] }, expect.anything());
   expect(button("Apply")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Use the assistant's version" })).toBeNull();
+});
+
+it("keeps Apply one button as its words change, and shows its spinner only once applying is slow", async () => {
+  fakePause();
+  const applying = later();
+  render(<Card engine={marking} on={{ apply: () => applying.promise }} />);
+  const apply = button("Apply");
+  // The same button, its words crossing over to the new ones (and its width easing) rather than a new one.
+  fireEvent.click(box("Extra Electronics · Oct 5"));
+  expect(button("Apply 2 of 3")).toBe(apply);
+  fireEvent.click(box("Extra Electronics · Oct 5"));
+  expect(button("Apply")).toBe(apply);
+  // A quick apply doesn't flash a spinner: the shared BusySpinner shows one once it has lasted.
+  fireEvent.click(apply);
+  await act(settled);
+  expect(apply.querySelector(".spin")).toBeNull();
+  await pause(SLOW_MS);
+  expect(apply.querySelector(".spin")).toBeTruthy();
+  applying.done();
+  await turn();
+  expect(apply.querySelector(".spin")).toBeNull();
 });
 
 it("sends what was chosen before applying, and applies the card the core made of it", async () => {

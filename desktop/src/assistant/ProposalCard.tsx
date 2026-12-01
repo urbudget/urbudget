@@ -1,5 +1,16 @@
 import { useEditorCheckpoint } from "../editorCheckpoint";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  Component,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   Check,
   ChevronDown,
@@ -8,7 +19,6 @@ import {
   FileDown,
   FileSpreadsheet,
   Info,
-  LoaderCircle,
   MoreHorizontal,
   Pencil,
   TriangleAlert,
@@ -16,8 +26,7 @@ import {
 } from "lucide-react";
 import { editableAmount, errorText, evaluateAmount, money } from "../format";
 import type { Budget } from "../types";
-import { CategoryPicker, Menu, READY_TO_ASSIGN, growFrom } from "../ui";
-import { useLasted } from "../useSteady";
+import { BusySpinner, CategoryPicker, Menu, READY_TO_ASSIGN, Reveal, growFrom, moving } from "../ui";
 import type { CardMessage, CardRow, Proposal, Revision } from "./api";
 import { localDateTime, ltr, t, tc, tn } from "../i18n";
 
@@ -51,6 +60,90 @@ const KINDS = new Set([
 
 type RowChange = Revision["set"][number];
 const NONE: Revision = { skip: [], set: [] };
+/** The app's easing (styles.css --ease), for motion drawn from here. */
+const EASE = "cubic-bezier(0.2, 0.7, 0.3, 1)";
+
+/**
+ * Takes the card as it is just before it's drawn again, which React allows before it changes the
+ * page: its height, to ease from, and whether it turns (applied, set aside, undone, put back), to
+ * cross over from what it was. It draws nothing.
+ */
+class Before extends Component<{ turn: string; take: (turned: boolean) => void }> {
+  getSnapshotBeforeUpdate(was: { turn: string }) {
+    this.props.take(was.turn !== this.props.turn);
+    return null;
+  }
+  componentDidUpdate() {}
+  render() {
+    return null;
+  }
+}
+
+/** The card as it was before it turned: a copy of what was in it. */
+type Snapshot = { parts: Node[] };
+
+/**
+ * A card's button whose words can change while it's there (Apply → Apply 2 of 3): the old words
+ * fade out as the new ones fade in, and the button eases to its new width, for its words or for
+ * the spinner it shows once what it started is slow (BusySpinner). Its own icon, if it has one,
+ * gives the spinner its place.
+ */
+function CardButton({ label, busy, icon, className = "", ...rest }: { label: string; busy: boolean; icon?: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const words = useRef<HTMLSpanElement>(null);
+  const said = useRef(label);
+  // Its width eases to fit whatever changed it: its words, or the spinner.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = el.offsetWidth;
+    let easing: Animation | null = null;
+    const ease = (from: number, to: number) => {
+      easing = el.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 200, easing: EASE });
+      const done = () => {
+        easing = null;
+        const now = el.offsetWidth;
+        // Changed again on the way: on from where it got to.
+        if (Math.abs(now - to) >= 1 && moving()) ease(to, now);
+        else width = now;
+      };
+      easing.onfinish = done;
+      easing.oncancel = () => (easing = null);
+    };
+    const watch = new ResizeObserver(() => {
+      if (easing) return;
+      const to = el.offsetWidth;
+      if (Math.abs(to - width) >= 1 && moving()) ease(width, to);
+      else width = to;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  // New words cross over the old ones.
+  useLayoutEffect(() => {
+    const was = said.current;
+    said.current = label;
+    const el = ref.current;
+    if (was === label || !el || !words.current || !moving() || typeof el.animate !== "function") return;
+    el.querySelectorAll(":scope > .card-button-was").forEach((old) => old.remove());
+    const old = document.createElement("span");
+    old.className = "card-button-was";
+    old.setAttribute("aria-hidden", "true");
+    old.textContent = was;
+    el.append(old);
+    old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: EASE, fill: "forwards" }).onfinish = () => old.remove();
+    words.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: EASE });
+  }, [label]);
+  return (
+    <button ref={ref} className={`card-button ${className}`} {...rest}>
+      <BusySpinner busy={busy} size={13} />
+      {icon}
+      <span ref={words} className="card-button-words">
+        {label}
+      </span>
+    </button>
+  );
+}
 
 /** What a card's buttons do. The card is busy until the ones that take a while are done. */
 export type CardHandlers = {
@@ -305,6 +398,37 @@ const appliedFull = (at: string) => {
 };
 
 /**
+ * Crosses a card over from what it was (`was`) to what it is now: the old parts, copied into the
+ * card's ghost, fade out on top while the new ones fade in, as the card eases to its new height.
+ */
+function crossFade(el: HTMLElement, slot: HTMLElement | null, was: Snapshot): Animation[] {
+  if (!slot) return [];
+  slot.getAnimations().forEach((a) => a.cancel());
+  slot.replaceChildren(...was.parts);
+  const out = slot.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE, fill: "forwards" });
+  out.onfinish = () => slot.replaceChildren();
+  const made = [out];
+  for (const part of el.children) {
+    if (part === slot || !(part instanceof HTMLElement)) continue;
+    made.push(part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 40, easing: EASE, fill: "backwards" }));
+  }
+  return made;
+}
+
+/**
+ * Holds animations at their start until the frame after this one has been drawn, then plays
+ * them. Applying or undoing a card draws the whole window again, a frame of 150ms or more:
+ * started in it, a card's turn would be half over by the time it's first seen.
+ */
+function fromNextFrame(animations: Animation[]) {
+  if (!animations.length || typeof requestAnimationFrame !== "function") return;
+  animations.forEach((a) => a.pause());
+  // Only what's still held: one cancelled meanwhile (the card turned again) stays cancelled.
+  const play = () => animations.forEach((a) => a.playState === "paused" && a.play());
+  requestAnimationFrame(() => requestAnimationFrame(play));
+}
+
+/**
  * A card the assistant made: a change it prepared, a thing it made (a report, a spreadsheet, a
  * converted file, figures) or a question. The core says what the card offers (`actions`) and
  * what it has to say (`message`); the card draws those, and never works them out itself.
@@ -436,20 +560,38 @@ export const ProposalCard = memo(function ProposalCard({
     waiting.current = null;
     setLocal(null);
   }, [choosing]);
-  // Applied or set aside, the card folds to its line, and a finished one opens to its rows, by
-  // easing to its new height rather than snapping, which made the conversation jump.
+  // Applied, set aside, undone or put back, the card turns: what it was fades out over what it
+  // becomes while it eases to its new height. Any other change of its height (the core's card
+  // made again with the user's choices) eases too, rather than snapping, which made the
+  // conversation jump. (A finished card's rows, and a row's editor, open in a Reveal of their own.)
+  const turn = `${folded ? "folded" : "open"} ${p.status}`;
+  const ghost = useRef<HTMLDivElement>(null);
+  const before = useRef<Snapshot | null>(null);
+  /** The card's height just before it was drawn again; 0 when it wasn't taken. */
   const height = useRef(0);
-  const shape = `${folded} ${open}`;
-  const lastShape = useRef(shape);
+  const take = useCallback((turned: boolean) => {
+    const el = card.current;
+    if (!el || !moving()) return;
+    height.current = el.offsetHeight;
+    if (!turned) return;
+    const copy = el.cloneNode(true) as HTMLElement;
+    copy.querySelector(":scope > .proposal-ghost")?.remove();
+    before.current = { parts: [...copy.childNodes] };
+  }, []);
   useLayoutEffect(() => {
     const el = card.current;
-    if (!el) return;
-    if (lastShape.current !== shape) height.current = growFrom(el, height.current, 220);
-    else if (!el.getAnimations?.().length) height.current = el.offsetHeight;
-    lastShape.current = shape;
+    const was = before.current;
+    const from = height.current;
+    before.current = null;
+    height.current = 0;
+    if (!el || !from || typeof el.animate !== "function") return;
+    const crossing = was ? crossFade(el, ghost.current, was) : [];
+    // One already easing goes on from where it is to where it now ends (growFrom).
+    const easing = el.getAnimations().some((a) => a.id === "grow");
+    if (was || easing || Math.abs(el.offsetHeight - from) >= 2) growFrom(el, from, was ? 240 : 200);
+    // A turn waits out the frame it was drawn in.
+    if (was) fromNextFrame([...crossing, ...el.getAnimations().filter((a) => a.id === "grow")]);
   });
-  // Applying usually takes a moment: the button's spinner only once it's taking longer.
-  const slow = useLasted(busy);
   useLayoutEffect(() => {
     // The keyboard goes back to the pencil of the row whose editor closed, unless it has gone
     // somewhere else meanwhile.
@@ -584,8 +726,11 @@ export const ProposalCard = memo(function ProposalCard({
         listed.map((row, i) => (
           <div key={row.key ?? i}>
             <Row row={row} budget={isBudget} choosing={choosing} busy={busy} share={share(row)} onToggle={onToggle} onEdit={onEdit} />
-            {choosing && editing !== null && row.key === editing && book && (
-              <RowEditor budgetId={budgetId} row={row} budget={book} busy={busy} onSave={(values) => change(row, values)} onCancel={closeEditor} />
+            {/* The editor opens under its row and folds away again, rather than the card jumping. */}
+            {book && row.key && (
+              <Reveal open={choosing && editing !== null && row.key === editing}>
+                <RowEditor budgetId={budgetId} row={row} budget={book} busy={busy} onSave={(values) => change(row, values)} onCancel={closeEditor} />
+              </Reveal>
             )}
           </div>
         ))
@@ -636,22 +781,27 @@ export const ProposalCard = memo(function ProposalCard({
    */
   const button = (action: string, main: boolean): ReactNode => {
     const look = main ? "primary small" : "secondary small";
-    const icon = (usual: ReactNode) => (slow && main ? <LoaderCircle size={13} className="spin" aria-hidden /> : usual);
+    // Its spinner once what it started is slow (BusySpinner), in place of its own icon (assistant.css).
+    const icon = (usual: ReactNode) => (
+      <>
+        <BusySpinner busy={busy && main} size={13} />
+        {usual}
+      </>
+    );
     switch (action) {
       case "apply":
       case "applyToImport": {
         const closedImport = action === "applyToImport" && !fixable;
         return (
-          <button
+          <CardButton
             key={action}
             className={p.kind === "delete" ? "danger small" : look}
+            busy={busy && main}
+            label={applyLabel(action)}
             disabled={busy || closedImport || (choosing && chosen === 0)}
             title={closedImport ? t("Open the import these fixes are for.") : undefined}
             onClick={run(apply)}
-          >
-            {icon(null)}
-            {applyLabel(action)}
-          </button>
+          />
         );
       }
       case "askChanges":
@@ -669,23 +819,15 @@ export const ProposalCard = memo(function ProposalCard({
       case "discard":
         // Apart from the main button, at the row's far end: not one to press by mistake.
         return (
-          <button key={action} className="link-button proposal-discard" disabled={busy} onClick={run(on.discard)}>
-            {t("Discard")}
-          </button>
+          <CardButton key={action} className="link-button proposal-discard" busy={false} label={t("Discard")} disabled={busy} onClick={run(on.discard)} />
         );
       case "restore":
         return (
-          <button key={action} className={look} disabled={busy} onClick={run(on.restore)}>
-            {icon(null)}
-            {tc("card", "Restore")}
-          </button>
+          <CardButton key={action} className={look} busy={busy && main} label={tc("card", "Restore")} disabled={busy} onClick={run(on.restore)} />
         );
       case "undo":
         return canUndo ? (
-          <button key={action} className={look} disabled={busy} onClick={run(on.undo)}>
-            {icon(null)}
-            {t("Undo")}
-          </button>
+          <CardButton key={action} className={look} busy={busy && main} label={t("Undo")} disabled={busy} onClick={run(on.undo)} />
         ) : null;
       case "askAgain":
         return (
@@ -798,6 +940,8 @@ export const ProposalCard = memo(function ProposalCard({
     const onLine = buttons(p.actions.filter((a) => !under.includes(a)), false).filter(Boolean);
     return (
       <div ref={card} className={`proposal done ${p.status}${p.kind === "delete" ? " destructive" : ""}`} aria-label={t("Proposal: {title}", { title: p.title })}>
+        <Before turn={turn} take={take} />
+        <div ref={ghost} className="proposal-ghost" aria-hidden inert />
         <div className="proposal-done-line">
           {details ? (
             // Opening it is the user's doing: the conversation doesn't scroll for it (see useFollow).
@@ -820,13 +964,15 @@ export const ProposalCard = memo(function ProposalCard({
           )}
         </div>
         {p.message && <Message message={p.message} />}
-        {open && details && (
-          <div className="proposal-details">
-            {body}
-            {warning}
-            {note}
-            {below.length > 0 && <div className="proposal-actions">{below}</div>}
-          </div>
+        {details && (
+          <Reveal open={open}>
+            <div className="proposal-details">
+              {body}
+              {warning}
+              {note}
+              {below.length > 0 && <div className="proposal-actions">{below}</div>}
+            </div>
+          </Reveal>
         )}
       </div>
     );
@@ -848,6 +994,8 @@ export const ProposalCard = memo(function ProposalCard({
       className={`proposal${p.status === "failed" ? " failed" : ""}${p.kind === "delete" ? " destructive" : ""}`}
       aria-label={t("Proposal: {title}", { title: p.title })}
     >
+      <Before turn={turn} take={take} />
+      <div ref={ghost} className="proposal-ghost" aria-hidden inert />
       <div className="proposal-head">
         <div className="proposal-titles">
           <span className="proposal-kicker">{c.kicker}</span>

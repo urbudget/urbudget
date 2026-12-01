@@ -11,6 +11,22 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.Crossfade
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -22,6 +38,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
@@ -42,7 +59,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -55,6 +78,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -105,6 +129,8 @@ import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlin.math.exp
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -184,19 +210,33 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
     val continuedFrom = state.thread?.text("continuedFrom").orEmpty()
     val started = entries.isNotEmpty() || continuedFrom.isNotEmpty()
     val interrupted = !state.running && entries.lastOrNull()?.let(AssistantEntryKind::of) == AssistantEntryKind.User
+    // The first message just sent, in a conversation it began that hasn't been read yet: the start screen
+    // stays until the message is there to take its place, rather than the panel standing empty a moment.
+    val beginning = opening && state.running && entries.isEmpty() && continuedFrom.isEmpty()
+    // A message just sent shows at once, before the core has it, and "Working…" under it.
+    val echo = state.sent?.takeIf { it.waiting(state) }
+    val startScreen = !started && echo == null && (!opening || beginning)
+    // "Working…" and what it's doing, while a reply runs and no words are arriving. Under words being
+    // written it went down a line with each one; there the words themselves say it's under way, and
+    // it comes back for a lookup between them.
+    val working = (state.running && !beginning || echo != null) && (!writing || state.activity != null)
     // What's waiting in the budget that the assistant can help with: offered under the last reply, while nothing runs.
     val next = remember(state.thread, state.running, writing) { if (state.running || writing) emptyList() else state.next }
     // The list's items, to know its last: where it carries on from, the start screen, the conversation, the reply being written, what it's doing, what's next.
-    val count = (if (continuedFrom.isNotEmpty()) 1 else 0) + (if (!started && !opening) 1 else 0) + rows.size + (if (writing) 1 else 0) +
-        (if (state.running || interrupted) 1 else 0) + (if (next.isNotEmpty()) 1 else 0)
+    val count = (if (continuedFrom.isNotEmpty()) 1 else 0) + (if (startScreen) 1 else 0) + rows.size + (if (echo != null) 1 else 0) + (if (writing) 1 else 0) +
+        (if (working || interrupted) 1 else 0) + (if (next.isNotEmpty()) 1 else 0)
     val end by rememberUpdatedState(count - 1)
     // The list opens where the panel left it, or at its end.
     val list = remember(controller) { composer.scroll?.let { LazyListState(it.index, it.offset) } ?: LazyListState((count - 1).coerceAtLeast(0)) }
     // One rule for scrolling: new text is followed only from the end. Scrolling away stops it and offers "Jump to latest".
     var following by remember(controller) { mutableStateOf(composer.scroll == null) }
+    // While the list glides down to new text by itself; that move is the list's, not the user's.
+    val gliding = remember(controller) { mutableStateOf(false) }
+    // The messages that have risen into place as they were sent, so one rises once, not again when scrolled back to.
+    val risen = remember(controller) { mutableSetOf<String>() }
     LaunchedEffect(list) {
         var before: AssistantListFrame? = null
-        snapshotFlow { AssistantListFrame(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, list.canScrollForward, list.isScrollInProgress) }.collect { now ->
+        snapshotFlow { AssistantListFrame(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, list.canScrollForward, list.isScrollInProgress && !gliding.value) }.collect { now ->
             following = assistantFollows(following, before, now)
             before = now
         }
@@ -204,8 +244,15 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
     LaunchedEffect(list) {
         // More lies below while following (text arrived, the keyboard rose) and no finger is on the list: down to it.
         snapshotFlow { following && list.canScrollForward && !list.isScrollInProgress }.collect { behind ->
-            // A scroll the user starts at that moment takes over; this one just gives way.
-            if (behind) try { list.toEnd(end) } catch (refused: CancellationException) { ensureActive() }
+            // A scroll the user starts at that moment takes over; this one just gives way. Words keep
+            // coming while it glides, and this flow only speaks again once its answer changes, so it
+            // carries on down here until it's there or the user has the list.
+            if (behind) try {
+                do {
+                    list.followTo(end, gliding)
+                    withFrameNanos {}
+                } while (following && list.canScrollForward && !list.isScrollInProgress)
+            } catch (refused: CancellationException) { ensureActive() }
         }
     }
     // A conversation lands at its end as it opens, and again once it has been read. It's asked for
@@ -254,6 +301,17 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
     val clipboard = LocalClipboardManager.current
     /** What goes with a message sent now: where the app is, the transactions picked, the file being imported, less what the user took off. */
     fun sending() = assistantSending(place, budgetState.month, composer.selected, importing, composer.without, composer.category)
+    // What a message sent now would have under it, as its entry will say once the core has it.
+    val withNow = sending().let { next ->
+        val pieces = mutableListOf<String>()
+        next.place?.let { at ->
+            pieces += assistantPlaceLine(assistantPageName(at.page)?.let { stringResource(it) } ?: at.page, next.month,
+                at.accountId?.let { id -> budget.row("accounts", id)?.text("name") }, at.categoryId?.let { id -> budget.row("categories", id)?.text("name") })
+        }
+        if (next.selected.isNotEmpty()) pieces += countText(R.plurals.assistant_selected_transactions, next.selected.size)
+        if (next.import != null) pieces += stringResource(R.string.assistant_with_import)
+        pieces.takeIf { it.isNotEmpty() }?.let(Money::joined)
+    }
     /**
      * Sends at once, or once the user has read the notice of what's sent when it's due for the
      * service in use (the first message to it, or a reply asked for again after another was chosen):
@@ -264,6 +322,8 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
         if (status?.optBoolean("ready") == true && status.optBoolean("noticeDue")) afterNotice = send else send()
     }
     fun ask(text: String) = whenTold {
+        // On screen at once: the message, what went with it, and "Working…" under it.
+        controller.sending(text, withNow)
         scope.launch {
             val texts = checkBankTexts()
             // Wherever the list was, the message just sent is shown.
@@ -354,11 +414,11 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyColumn(Modifier.fillMaxSize().fadingTop(list, 20.dp), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (continuedFrom.isNotEmpty()) item(key = "continued", contentType = "note") {
-                Text(stringResource(R.string.assistant_continued_from, continuedFrom), pageItem(), style = MaterialTheme.typography.labelMedium.own, color = ur.muted)
+                Text(stringResource(R.string.assistant_continued_from, continuedFrom), chatItem(), style = MaterialTheme.typography.labelMedium.own, color = ur.muted)
             }
-            if (!started && !opening) item(key = "start", contentType = "start") { Column(pageItem()) {
+            if (startScreen) item(key = "start", contentType = "start") { Column(chatItem()) {
                 Text(stringResource(R.string.assistant_empty_title), style = MaterialTheme.typography.headlineSmall, color = ur.text)
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.assistant_empty_detail), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
@@ -393,7 +453,7 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                     // Where this phone reads bank texts, those come first: what's waiting, and whether the accounts agree with the bank.
                     val prompts = (if (bankTexts) listOf(R.string.assistant_prompt_bank_waiting, R.string.assistant_prompt_bank_balance) else emptyList()) +
                         listOf(R.string.assistant_prompt_where, R.string.assistant_prompt_cover, R.string.assistant_prompt_report)
-                    prompts.take(4).map { stringResource(it) }.forEach { prompt ->
+                    prompts.take(4).map { stringResource(it) }.forEachIndexed { index, prompt -> Entering(index) {
                         // A prompt is a whole question: tapping it asks.
                         Surface({ ask(prompt) }, Modifier.fillMaxWidth().testTag("assistant-prompt"), enabled = "send" !in state.busy, shape = RoundedCornerShape(16.dp), color = ur.surface2,
                             border = darkEdge()) {
@@ -402,15 +462,19 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                                 Icon(Icons.AutoMirrored.Outlined.Send, null, Modifier.size(18.dp), tint = ur.accent)
                             }
                         }
-                    }
+                    } }
                 }
                 } }
             } }
             itemsIndexed(rows, key = { _, row -> "${state.threadId}:${row.first}" }, contentType = { _, row -> row.second.first().text("kind") }) { _, row ->
                 val entry = row.second.first()
-                Box(pageItem()) { when (AssistantEntryKind.of(entry)) {
+                // The user's own message is there as it's sent, and a card comes in its own way; what else comes back fades in.
+                val kind = AssistantEntryKind.of(entry)
+                Box(chatItem(fadeIn = kind != AssistantEntryKind.User && kind != AssistantEntryKind.Proposal)) { when (kind) {
                     AssistantEntryKind.Proposal -> entry.optJSONObject("proposal")?.let { proposal ->
                         val id = proposal.text("id")
+                        // One that comes with the reply under way rises into place on a spring; one already there just is.
+                        Box(Modifier.arriving(risen, "card:$id", state.running)) {
                         // Only the card being changed waits; its ticks show at once and go to the core together.
                         AssistantProposalCard(proposal, budget.text("currency"), state.cardBusy(id), act = { act(proposal, it) }, undoable = state.undoable,
                             cards = controller.cards, choose = { controller.choose(id, it) }, change = { row -> changing = id to row },
@@ -420,19 +484,14 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                             category = categoryName,
                             // A card opened is being read where it stands: the list doesn't go on to its end and take the card's title out of view.
                             folded = { following = false })
+                        }
                     }
                     AssistantEntryKind.Step -> AssistantSteps(row.second)
                     AssistantEntryKind.Stopped -> Text(stringResource(R.string.assistant_reply_stopped), style = MaterialTheme.typography.labelMedium, color = ur.muted)
                     // The user's words on the right, as a phone's messages are, and under them what went with them.
-                    AssistantEntryKind.User -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (entry.text("text").isNotEmpty()) Surface(color = ur.accentSoft, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp), modifier = Modifier.widthIn(max = 320.dp)) {
-                            SelectionContainer { Text(entry.text("text"), Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge.own, color = ur.text) }
-                        }
-                        entry.rows("attachments").forEach { Text("\uD83D\uDCCE ${Money.own(it.text("name"))}", style = MaterialTheme.typography.labelMedium, color = ur.muted) }
-                        assistantWithLine(entry.optJSONObject("with"))?.let {
-                            Text(it, Modifier.testTag("assistant-sent-with"), style = MaterialTheme.typography.labelSmall, color = ur.muted, textAlign = TextAlign.End)
-                        }
-                    }
+                    // One just sent rises into place from the field it was written in.
+                    AssistantEntryKind.User -> UserMessage(entry.text("text"), entry.rows("attachments").map { Money.own(it.text("name")) }, assistantWithLine(entry.optJSONObject("with")),
+                        Modifier.rising(risen, "sent:${row.first}:${entry.text("text")}", (state.running || "send" in state.busy) && row.first >= entries.lastIndex - 1))
                     AssistantEntryKind.Error -> Surface(color = ur.warningSoft, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(stringResource(R.string.assistant_couldnt_finish), style = MaterialTheme.typography.labelLarge, color = ur.warning)
@@ -470,12 +529,20 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                         SelectionContainer { AssistantMarkdown(entry.text("text")) }
                         val tools = assistantReplyTools(row.first, entries, state.running)
                         var unfolded by rememberSaveable { mutableStateOf(false) }
+                        // They come in softly as the reply finishes, under words that are already still.
+                        AnimatedVisibility(tools != AssistantReplyTools.Waiting, enter = fadeIn(tween(260, delayMillis = 80)), exit = ExitTransition.None) {
                         if (tools == AssistantReplyTools.Folded && !unfolded) IconButton({ unfolded = true }, Modifier.offset(x = (-12).dp).testTag("assistant-reply-more")) {
                             Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.assistant_reply_actions), Modifier.size(18.dp), tint = ur.muted)
                         }
-                        else if (tools != AssistantReplyTools.Waiting) Row(Modifier.offset(x = (-12).dp).testTag("assistant-reply-tools")) {
-                            IconButton({ clipboard.setText(AnnotatedString(entry.text("text"))) }) {
-                                Icon(Icons.Outlined.ContentCopy, stringResource(R.string.assistant_copy_reply), Modifier.size(18.dp), tint = ur.muted)
+                        else Row(Modifier.offset(x = (-12).dp).testTag("assistant-reply-tools")) {
+                            // Copied, its button says so with a tick for a moment.
+                            var copied by remember { mutableStateOf(false) }
+                            LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
+                            IconButton({ clipboard.setText(AnnotatedString(entry.text("text"))); copied = true }) {
+                                Crossfade(copied, animationSpec = tween(180), label = "copied") { done ->
+                                    if (done) Icon(Icons.Outlined.Check, stringResource(R.string.assistant_copy_reply), Modifier.size(18.dp), tint = ur.accent)
+                                    else Icon(Icons.Outlined.ContentCopy, stringResource(R.string.assistant_copy_reply), Modifier.size(18.dp), tint = ur.muted)
+                                }
                             }
                             IconButton({ reportReply = entry }) {
                                 Icon(Icons.Outlined.OutlinedFlag, stringResource(R.string.assistant_report_reply), Modifier.size(18.dp), tint = ur.muted)
@@ -487,33 +554,41 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                                 ReplyThumb(up = false, chosen = rating == "down", enabled = "rate" !in state.busy) { controller.rate(entry.optInt("index"), if (rating == "down") null else false) }
                             }
                         }
+                        }
                     }
                     // A kind of entry this app doesn't know: `assistantRows` leaves those out.
                     null -> {}
                 } }
             }
+            // The message just sent, under the key its entry will have, so the list holds still when the core's takes its place.
+            echo?.let { sent -> item(key = "${state.threadId}:${sent.after}", contentType = AssistantEntryKind.User.name.lowercase()) {
+                Box(chatItem(fadeIn = false)) { UserMessage(sent.text, emptyList(), sent.with, Modifier.rising(risen, "sent:${sent.after}:${sent.text}", true)) }
+            } }
             // The reply being written stands where its entry will, under the same key, so the list holds still when one becomes the other.
-            if (writing) item(key = "${state.threadId}:${entries.size}", contentType = "assistant") { Box(pageItem()) { AssistantLiveReply(controller) } }
+            // Its first words take the place "Working…" had at once, rather than fading in after it has gone.
+            if (writing) item(key = "${state.threadId}:${entries.size}", contentType = "assistant") { Box(chatItem(fadeIn = false)) { AssistantLiveReply(controller) } }
             // What it's doing now, while no words are arriving: the lookup under way, and the latest line of its thinking.
-            if (state.running) item(key = "working", contentType = "working") {
-                Column(pageItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // A reply always takes a while; the spinner still waits out a quick start, as every one does.
-                        DelayedSpinner(size = 16.dp)
-                        Text(state.activity?.let { "$it\u2026" } ?: stringResource(R.string.assistant_working), Modifier.testTag("assistant-activity"),
-                            style = MaterialTheme.typography.labelLarge, color = ur.text2)
+            if (working) item(key = "working", contentType = "working") {
+                Column(chatItem(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Three dots that pulse in turn, and what it's doing with a light passing over it: there from the
+                    // moment the message goes, as a reply always takes a while.
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        WorkingDots()
+                        Text(state.activity?.let { "$it\u2026" } ?: stringResource(R.string.assistant_working), Modifier.testTag("assistant-activity").shimmer(),
+                            style = MaterialTheme.typography.labelLarge, color = ur.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     AssistantThinking(controller)
                 }
             }
             else if (interrupted) item(key = "interrupted", contentType = "working") {
-                TextButton({ retry() }, pageItem(), enabled = "send" !in state.busy) { Text(stringResource(R.string.assistant_continue_reply)) }
+                TextButton({ retry() }, chatItem(), enabled = "send" !in state.busy) { Text(stringResource(R.string.assistant_continue_reply)) }
             }
             // The core's words, already in the app's language: each sends its own message.
             if (next.isNotEmpty()) item(key = "next", contentType = "next") {
-                FlowRow(pageItem().testTag("assistant-next"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    next.forEach { step ->
-                        AssistChip({ ask(step.text("prompt")) }, label = { Text(step.text("text"), style = LocalTextStyle.current.own) }, enabled = canSend)
+                FlowRow(chatItem().testTag("assistant-next"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // They come in one after another.
+                    next.forEachIndexed { index, step ->
+                        Entering(index) { AssistChip({ ask(step.text("prompt")) }, label = { Text(step.text("text"), style = LocalTextStyle.current.own) }, enabled = canSend) }
                     }
                 }
             }
@@ -521,14 +596,18 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
         // Away from the end new text isn't followed. This goes back to it, and follows again. A small round
         // button, as a phone's messages have: over the list it takes no room, and it covers a word or two of
         // what's being read rather than a card's row or its buttons, which a line of words across the middle did.
-        if (!following && count > 0) Surface({ scope.launch { following = true; list.toEnd(end) } },
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp).testTag("assistant-jump"), shape = CircleShape, color = ur.surface,
-            border = BorderStroke(1.dp, ur.border), shadowElevation = 3.dp) {
-            Icon(Icons.Outlined.ArrowDownward, stringResource(R.string.assistant_jump_latest), Modifier.padding(10.dp).size(20.dp), tint = ur.accent)
+        // It comes and goes by growing and fading, rather than appearing under a finger.
+        androidx.compose.animation.AnimatedVisibility(!following && count > 0, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+            enter = fadeIn(tween(160)) + scaleIn(tween(200), initialScale = .7f), exit = fadeOut(tween(120)) + scaleOut(tween(160), targetScale = .7f)) {
+            Surface({ scope.launch { following = true; list.toEnd(end) } }, Modifier.testTag("assistant-jump"), shape = CircleShape, color = ur.surface,
+                border = BorderStroke(1.dp, ur.border), shadowElevation = 3.dp) {
+                Icon(Icons.Outlined.ArrowDownward, stringResource(R.string.assistant_jump_latest), Modifier.padding(10.dp).size(20.dp), tint = ur.accent)
+            }
         }
         // Over the conversation's top rather than above it, so the conversation doesn't move for it, and
-        // only once something has taken a moment: a quick rating or refresh never flickers it.
-        PageProgress(heldFor(state.busy.isNotEmpty()), Modifier.align(Alignment.TopCenter).offset(y = 2.dp))
+        // only once something has taken a moment: a quick rating or refresh never flickers it. A message
+        // being sent has Stop and "Working…" to say so.
+        PageProgress(heldFor((state.busy - "send").isNotEmpty()), Modifier.align(Alignment.TopCenter).offset(y = 2.dp))
         }
         // A conversation that can't be replied to as things stand gets the one thing that helps, not just a greyed Send.
         // One banner gives way to the next, or to none, in place: the conversation above eases to the room it leaves.
@@ -596,11 +675,19 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             FilledField(composer.text, { composer.text = it.take(20_000) }, Modifier.weight(1f).testTag("assistant-field"),
                 placeholder = { Text(stringResource(R.string.assistant_ask), color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }, maxLines = 6)
             // Stop stands where Send does, in its shape and colour: only the sign in it changes as a reply starts and ends.
-            val sendColors = IconButtonDefaults.filledIconButtonColors(containerColor = ur.accent, contentColor = if (ur.dark) ur.bg else Color.White)
-            if (state.running) FilledIconButton(controller::stop, Modifier.padding(bottom = 4.dp), colors = sendColors) { Icon(Icons.Filled.Stop, stringResource(R.string.assistant_stop)) }
-            else FilledIconButton({ ask(composer.text) }, Modifier.padding(bottom = 4.dp), enabled = ready && "send" !in state.busy && (composer.text.isNotBlank() || state.attachments.isNotEmpty()),
-                colors = sendColors) {
-                Icon(Icons.AutoMirrored.Outlined.Send, stringResource(R.string.assistant_send))
+            // One button: its sign turns from Send to Stop and back, and its colour eases between ready and not.
+            val sendable = ready && "send" !in state.busy && (composer.text.isNotBlank() || state.attachments.isNotEmpty())
+            val live = state.running || sendable
+            val fill by animateColorAsState(if (live) ur.accent else ur.surface2, tween(180), label = "send fill")
+            val sign by animateColorAsState(if (live) (if (ur.dark) ur.bg else Color.White) else ur.muted, tween(180), label = "send sign")
+            val sendColors = IconButtonDefaults.filledIconButtonColors(containerColor = fill, contentColor = sign, disabledContainerColor = fill, disabledContentColor = sign)
+            FilledIconButton({ if (state.running) controller.stop() else ask(composer.text) }, Modifier.padding(bottom = 4.dp), enabled = live, colors = sendColors) {
+                AnimatedContent(state.running, transitionSpec = {
+                    (fadeIn(tween(160)) + scaleIn(tween(200), initialScale = .5f)) togetherWith (fadeOut(tween(100)) + scaleOut(tween(140), targetScale = .5f))
+                }, label = "send or stop") { running ->
+                    if (running) Icon(Icons.Filled.Stop, stringResource(R.string.assistant_stop))
+                    else Icon(Icons.AutoMirrored.Outlined.Send, stringResource(R.string.assistant_send))
+                }
             }
         }
         }
@@ -759,12 +846,155 @@ private suspend fun LazyListState.toEnd(last: Int) {
     scrollBy(100_000f)
 }
 
+/**
+ * Follows the conversation down to its end. Near it, the list glides there frame by frame, most of
+ * the way within a few hundredths of a second, and goes on gliding while the reply under way grows,
+ * so each new line slides into view rather than the conversation jumping by it. Far away (the
+ * keyboard rose, a card opened), it goes at once. A finger on the list takes over from it.
+ */
+private suspend fun LazyListState.followTo(last: Int, gliding: MutableState<Boolean>) {
+    fun gap(): Int? {
+        val info = layoutInfo
+        val foot = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 } ?: return null
+        return foot.offset + foot.size + info.afterContentPadding - info.viewportEndOffset
+    }
+    val first = gap()
+    if (first == null || first > layoutInfo.viewportSize.height / 2) return toEnd(last)
+    if (first <= 0) return
+    gliding.value = true
+    try {
+        scroll {
+            var before = 0L
+            var still = 0
+            // Until the end has stayed reached for a moment: words still coming are followed in the same glide.
+            while (still < FollowSettleFrames) {
+                val now = withFrameNanos { it }
+                val frame = if (before == 0L) 16f else ((now - before) / 1_000_000f).coerceIn(1f, 64f)
+                before = now
+                val left = gap() ?: break
+                if (left <= 0) { still++; continue }
+                still = 0
+                scrollBy(maxOf(left * (1f - exp(-frame / FollowGlideMs)), minOf(left.toFloat(), 1f)))
+            }
+        }
+    } finally { gliding.value = false }
+}
+
+/** How quickly the list glides down to new words: the time to cover most of the way. */
+private const val FollowGlideMs = 70f
+
+/** How many frames the end stays reached before the glide stops. */
+private const val FollowSettleFrames = 8
+
+/**
+ * How the conversation's rows come and go. A new one fades in where it lands; nothing slides, and
+ * nothing fades out. Rows under a reply being written move with each word, and sliding made them
+ * lag behind it and run over its lines; a row fading out ("Working…", the suggestions) lay under
+ * whatever took its place.
+ */
+private fun LazyItemScope.chatItem(fadeIn: Boolean = true): Modifier =
+    Modifier.animateItem(fadeInSpec = if (fadeIn) tween(180) else null, placementSpec = null, fadeOutSpec = null)
+
+/** The conversation's top edge fades out over what has scrolled under it, rather than cutting it off along a line, while there's more above. */
+private fun Modifier.fadingTop(list: LazyListState, height: Dp): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        if (list.canScrollBackward) drawRect(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = 0f, endY = height.toPx()),
+            size = Size(size.width, height.toPx()), blendMode = BlendMode.DstIn)
+    }
+
 /** A thumb under a reply: up or down, filled in while it's the user's. */
 @Composable
 private fun ReplyThumb(up: Boolean, chosen: Boolean, enabled: Boolean, press: () -> Unit) {
+    // Pressed on, it springs as it fills; one shown already chosen just is.
+    val bounce = remember { Animatable(1f) }
+    val was = remember { booleanArrayOf(chosen) }
+    LaunchedEffect(chosen) {
+        if (chosen && !was[0]) { bounce.animateTo(1.3f, tween(90)); bounce.animateTo(1f, spring(dampingRatio = .35f, stiffness = Spring.StiffnessMedium)) }
+        was[0] = chosen
+    }
     IconToggleButton(chosen, { press() }, enabled = enabled) {
         Icon(if (up) (if (chosen) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp) else if (chosen) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-            stringResource(if (up) R.string.assistant_good_reply else R.string.assistant_bad_reply), Modifier.size(18.dp), tint = if (chosen) ur.accent else ur.muted)
+            stringResource(if (up) R.string.assistant_good_reply else R.string.assistant_bad_reply),
+            Modifier.size(18.dp).graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }, tint = if (chosen) ur.accent else ur.muted)
+    }
+}
+
+/** The user's words on the right, as a phone's messages are, and under them what went with them. */
+@Composable
+private fun UserMessage(text: String, attachments: List<String>, with: String?, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (text.isNotEmpty()) Surface(color = ur.accentSoft, shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp), modifier = Modifier.widthIn(max = 320.dp)) {
+            SelectionContainer { Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge.own, color = ur.text) }
+        }
+        attachments.forEach { Text("\uD83D\uDCCE $it", style = MaterialTheme.typography.labelMedium, color = ur.muted) }
+        with?.let { Text(it, Modifier.testTag("assistant-sent-with"), style = MaterialTheme.typography.labelSmall, color = ur.muted, textAlign = TextAlign.End) }
+    }
+}
+
+/**
+ * A message the user has just sent rises a little way into place as it fades in; one already
+ * there, or met again scrolling back, just is. [key] is the message's, [fresh] whether it was just sent.
+ */
+@Composable
+private fun Modifier.rising(risen: MutableSet<String>, key: String, fresh: Boolean): Modifier {
+    // The message as it was sent and as the core gives it back is one message: it rises once.
+    val rise = remember(key) { Animatable(if (fresh && key !in risen) 1f else 0f).also { risen += key } }
+    LaunchedEffect(key) { rise.animateTo(0f, tween(240, easing = FastOutSlowInEasing)) }
+    return graphicsLayer { translationY = rise.value * 16.dp.toPx(); alpha = 1f - .8f * rise.value }
+}
+
+/**
+ * A card that has just come: it rises a little and grows to its size as it fades in, on a spring
+ * that settles without bouncing. [key] is the card's; one met again scrolling back, or already there
+ * when the conversation opened ([fresh] false), just is.
+ */
+@Composable
+private fun Modifier.arriving(risen: MutableSet<String>, key: String, fresh: Boolean): Modifier {
+    val come = remember(key) { Animatable(if (fresh && key !in risen) 1f else 0f).also { risen += key } }
+    LaunchedEffect(key) { come.animateTo(0f, spring(dampingRatio = .9f, stiffness = Spring.StiffnessMediumLow)) }
+    return graphicsLayer {
+        alpha = 1f - come.value
+        translationY = come.value * 14.dp.toPx()
+        scaleX = 1f - .03f * come.value
+        scaleY = 1f - .03f * come.value
+        transformOrigin = TransformOrigin(.5f, 0f)
+    }
+}
+
+/** Something that comes in with others: it fades and rises a little, [index] steps after the first. */
+@Composable
+private fun Entering(index: Int, content: @Composable () -> Unit) {
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, tween(280, delayMillis = 50 * index.coerceAtMost(6), easing = FastOutSlowInEasing)) }
+    Box(Modifier.graphicsLayer { alpha = shown.value; translationY = (1f - shown.value) * 8.dp.toPx() }) { content() }
+}
+
+/** Three dots that pulse one after another while the assistant works. */
+@Composable
+private fun WorkingDots() {
+    val pulse = rememberInfiniteTransition(label = "working")
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(3) { dot ->
+            val lift by pulse.animateFloat(0f, 1f, infiniteRepeatable(keyframes {
+                durationMillis = 1200
+                0f at 0; 1f at 300 using FastOutSlowInEasing; 0f at 600; 0f at 1200
+            }, initialStartOffset = StartOffset(dot * 160)), label = "dot $dot")
+            Box(Modifier.size(6.dp).graphicsLayer { alpha = .3f + .7f * lift; translationY = -lift * 2.dp.toPx() }.clip(CircleShape).background(ur.muted))
+        }
+    }
+}
+
+/** A light that passes over text, left to right, again and again: something under way. */
+@Composable
+private fun Modifier.shimmer(): Modifier {
+    val pass by rememberInfiniteTransition(label = "shimmer").animateFloat(-.4f, 1.4f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "pass")
+    val light = ur.text
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val band = size.width * .35f
+        val x = pass * size.width
+        drawRect(Brush.horizontalGradient(0f to Color.Transparent, .5f to light, 1f to Color.Transparent, startX = x - band, endX = x + band), blendMode = BlendMode.SrcAtop)
     }
 }
 
@@ -909,8 +1139,13 @@ internal fun AssistantProposalCard(proposal: JSONObject, currency: String, busy:
         val onLine = if (finished) ProposalCards.lineButtons(proposal, undoable) else emptyList()
         // A line of text buttons is as tall as a finger needs, with its words in its middle: where one ends the card, it is most of the card's foot.
         val endsInButtons = if (opened) buttons.size > 1 else onLine.isNotEmpty()
-        // Applied, opened, folded or turned to another page of rows, the card eases to its new height, and the conversation under it with it.
-        Column(Modifier.animateContentSize().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (endsInButtons) 4.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Applied, opened, folded or turned to another page of rows, the card eases to its new height, and the conversation
+        // under it with it; what it shows now fades in as it does, rather than standing cut off by the edge that's moving.
+        val phase = finished to opened
+        val first = remember { arrayOf<Pair<Boolean, Boolean>?>(null) }
+        val fade = remember(phase) { Animatable(if (first[0] == null) 1f else 0f).also { first[0] = phase } }
+        LaunchedEffect(phase) { fade.animateTo(1f, tween(240, delayMillis = 40, easing = FastOutSlowInEasing)) }
+        Column(Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)).graphicsLayer { alpha = fade.value }.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (endsInButtons) 4.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // The card's words are the assistant's or the budget's, in whatever language: each reads in its own direction, from the card's start.
             val own = LocalTextStyle.current.card
             if (finished) Column {
@@ -997,9 +1232,15 @@ internal fun AssistantProposalCard(proposal: JSONObject, currency: String, busy:
             if (!known) Text(stringResource(R.string.assistant_update_app), Modifier.testTag("assistant-card-update"), style = MaterialTheme.typography.bodySmall, color = ur.text2)
             if (opened && buttons.isNotEmpty()) {
                 val main = buttons.first()
+                val mainLabel = label(main)
                 Button({ act(main) }, Modifier.testTag("assistant-card-main"), enabled = enabled(main),
                     colors = if (destructive && main == ProposalAction.Apply) ButtonDefaults.buttonColors(containerColor = ur.negative, contentColor = if (ur.dark) ur.bg else Color.White) else ButtonDefaults.buttonColors()) {
-                    Text(label(main))
+                    // Applying: once it takes a moment, a spinner says so. "Apply 2 of 3" and the like turn into one another,
+                    // the button easing to its new width.
+                    ButtonProgress(busy, LocalContentColor.current)
+                    AnimatedContent(mainLabel, transitionSpec = {
+                        (fadeIn(tween(180, delayMillis = 40)) togetherWith fadeOut(tween(100))).using(SizeTransform(clip = false) { _, _ -> spring(stiffness = Spring.StiffnessMediumLow) })
+                    }, label = "card button") { Text(it) }
                 }
                 if (ProposalAction.ApplyToImport in buttons) Text(stringResource(if (fixHere) R.string.assistant_fix_each_line else R.string.assistant_fix_open_import), style = MaterialTheme.typography.bodySmall)
                 if (buttons.size > 1) FlowRow(Modifier.offset(x = (-12).dp)) {
@@ -1094,7 +1335,9 @@ private fun ProposalRow(row: JSONObject, currency: String, busy: Boolean, toggle
     val skipped = row.optBoolean("skipped")
     val label = row.text("label")
     val applyLabel = stringResource(R.string.assistant_apply_row, label)
-    Row(Modifier.padding(start = if (row.optBoolean("indent")) 16.dp else 0.dp).alpha(if (skipped) .5f else 1f), verticalAlignment = Alignment.CenterVertically) {
+    // Left out, it dims; put back, it brightens: both eased.
+    val shade by animateFloatAsState(if (skipped) .5f else 1f, tween(180), label = "row")
+    Row(Modifier.padding(start = if (row.optBoolean("indent")) 16.dp else 0.dp).graphicsLayer { alpha = shade }, verticalAlignment = Alignment.CenterVertically) {
         // The box is as wide to the finger as ever, and drawn in line with the card's title: the room around it reaches into the card's margin.
         if (toggle != null) Box(Modifier.width(36.dp).wrapContentWidth(Alignment.End, unbounded = true)) {
             Checkbox(!skipped, { toggle() }, Modifier.semantics { contentDescription = applyLabel }, enabled = !busy)

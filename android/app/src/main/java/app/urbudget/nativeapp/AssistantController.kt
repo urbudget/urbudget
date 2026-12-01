@@ -55,6 +55,8 @@ data class AssistantState(
     val notice: String? = null,
     /** What the reply is doing now ("Searching bank texts"), while a lookup runs. */
     val activity: String? = null,
+    /** A message being sent, shown in the conversation at once rather than once the core has it. */
+    val sent: AssistantSent? = null,
 ) {
     val threadId get() = thread?.optString("id").orEmpty()
     /** The card whose change the budget's own Undo would take back now, as the conversation's view says: only that card offers Undo. */
@@ -63,6 +65,16 @@ data class AssistantState(
     val next: List<JSONObject> get() = thread?.records("next").orEmpty()
     /** Whether something is being done with the card [proposal]: only that card waits, never the others. */
     fun cardBusy(proposal: String) = AssistantController.card(proposal) in busy
+}
+
+/**
+ * A message the user has just sent, as the conversation shows it before the core has it: its
+ * words, the line of what went with it, how many entries the conversation had when it went, and the
+ * conversation it went to (empty for one it starts).
+ */
+data class AssistantSent(val text: String, val with: String?, val after: Int, val thread: String) {
+    /** Whether [state]'s conversation still lacks it: the one it went to, before it has come back with it. */
+    fun waiting(state: AssistantState): Boolean = (thread.isEmpty() || thread == state.threadId) && state.entries.size <= after
 }
 
 /**
@@ -583,7 +595,18 @@ class AssistantController(
      * the transactions picked, the bank file being imported. Once it has gone, the composer is
      * empty and the next message starts with every part again.
      */
-    fun send(text: String, sending: AssistantSending = AssistantSending(), bankTexts: Boolean = false, done: () -> Unit = {}) = operation("send") {
+    /**
+     * Shows [text] as sent at once, with [with] under it, while it's on its way: the conversation
+     * and the field answer the tap, not the core. A message typed in the field leaves it now; it
+     * comes back if sending fails.
+     */
+    fun sending(text: String, with: String?) {
+        if ("send" in state.value.busy) return
+        if (composer.text == text) composer.text = ""
+        mutable.update { it.copy(sent = AssistantSent(text, with, it.entries.size, it.threadId)) }
+    }
+
+    fun send(text: String, sending: AssistantSending = AssistantSending(), bankTexts: Boolean = false, done: () -> Unit = {}) = operation("send") { try {
         require(sending.selected.size <= AssistantSelectionLimit) { Words[R.string.assistant_select_limit] }
         val current = state.value
         val generation = conversationGeneration
@@ -599,7 +622,7 @@ class AssistantController(
         if (generation != conversationGeneration) {
             // Another conversation was opened meanwhile: this one's message, set aside there, has gone. One carried into a new conversation has too.
             drafts.remove(current.threadId)
-            if (composer.text == text) composer.sent()
+            if (composer.text == text || composer.text.isEmpty()) composer.sent()
             return@operation
         }
         // A suggested question goes as it is, and leaves what's being typed alone.
@@ -607,7 +630,11 @@ class AssistantController(
         composer.sent(); composer.text = typed
         mutable.update { it.copy(thread = if (it.threadId == result) it.thread else JSONObject().put("id", result), running = true) }
         done(); loadThread(result); loadHistory()
-    }
+    } catch (failure: Exception) {
+        // It didn't go: what was typed is back in the field to send again.
+        if (failure !is CancellationException && composer.text.isEmpty() && state.value.sent?.text == text) composer.text = text
+        throw failure
+    } finally { mutable.update { if (it.sent?.text == text) it.copy(sent = null) else it } } }
     /** Asks for the reply again: after an error, after one was interrupted, and for the rest of one cut short. */
     fun retry(sending: AssistantSending = AssistantSending(), bankTexts: Boolean = false) = operation("send") {
         val id = state.value.threadId

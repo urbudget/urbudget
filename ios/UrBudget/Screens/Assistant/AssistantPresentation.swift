@@ -107,6 +107,49 @@ struct AssistantQuiet {
     }
 }
 
+/// A message the person has just sent, as the conversation shows it before the service has it:
+/// its words, the line of what went with it and its files, as its entry will have them; how
+/// many entries the conversation had when it went, which is the place its entry will take; and
+/// the conversation it went to (`AssistantController.conversation`).
+struct AssistantSent: Equatable, Sendable {
+    var text: String
+    var with: JSON
+    var attachments: [JSON]
+    var after: Int
+    var conversation: Int
+
+    /// Whether the conversation as it stands still lacks it: it's the one the message went to,
+    /// and it hasn't come back with the message's entry yet.
+    func waiting(entries: Int, conversation: Int) -> Bool {
+        conversation == self.conversation && entries <= after
+    }
+
+    /// The message as an entry, in the place its own will take: the row stays the same row, in
+    /// the same place, when the service's entry replaces it.
+    var entry: AssistantEntry {
+        AssistantEntry(id: after, json: ["kind": "user", "text": .string(text), "attachments": .array(attachments), "with": with], blocks: [])
+    }
+}
+
+/// How fast a reply being written is shown (`AssistantReveal`): characters come at a steady pace
+/// that catches up with what has arrived, rather than in the bursts it arrives in.
+enum AssistantPacing {
+    /// The gap to what has arrived closes with this time constant.
+    static let catchUp = 0.12
+    /// Never slower than this many characters a second while some are waiting.
+    static let slowest = 60.0
+    /// How long a character takes to fade in once shown.
+    static let fade = 0.15
+
+    /// How many characters show after `elapsed` seconds, from `shown` toward `arrived`.
+    static func next(shown: Double, arrived: Int, elapsed: Double) -> Double {
+        let gap = Double(arrived) - shown
+        guard gap > 0 else { return Double(arrived) }
+        let step = max(slowest * elapsed, gap * (1 - exp(-elapsed / catchUp)))
+        return min(Double(arrived), shown + step)
+    }
+}
+
 /// One row of the conversation as the service shows it: a message, step, proposal, error or stop.
 /// An assistant message carries its Markdown already read, off the main thread.
 struct AssistantEntry: Identifiable, Equatable, Sendable {
@@ -146,7 +189,14 @@ enum AssistantRows {
     /// than being drawn as an empty reply.
     static let kinds: Set<String> = ["user", "assistant", "step", "proposal", "stopped", "error", "cut"]
 
-    static func of(_ entries: [AssistantEntry]) -> [AssistantRow] {
+    /// The kind of the row that holds the reply being written (`of(_:writing:)`).
+    static let live = "live"
+
+    /// The conversation's rows. While a reply is being `writing`, it's a row too, after the last
+    /// entry, in the place its own entry will take: when the finished reply comes, it's the same
+    /// row of the list drawn another way, not one row going and another coming. (A lazy stack
+    /// swapping one for the other at its end lost its place and drew nothing until touched.)
+    static func of(_ entries: [AssistantEntry], writing: Bool = false) -> [AssistantRow] {
         var rows: [AssistantRow] = []
         for entry in entries where kinds.contains(entry.kind) {
             if entry.kind == "step", let last = rows.last, last.kind == "step" {
@@ -154,6 +204,10 @@ enum AssistantRows {
             } else {
                 rows.append(AssistantRow(id: entry.id, entries: [entry]))
             }
+        }
+        if writing {
+            let next = (entries.last?.id ?? -1) + 1
+            rows.append(AssistantRow(id: next, entries: [AssistantEntry(id: next, json: ["kind": .string(live)], blocks: [])]))
         }
         return rows
     }
@@ -262,6 +316,19 @@ struct AssistantWith: Equatable {
     /// sent yet. Anything the person put with the message is always said.
     static func listed(_ parts: [AssistantWithPart], canSend: Bool) -> [AssistantWithPart] {
         canSend || parts.contains { $0.kind != .place } ? parts : []
+    }
+
+    /// What the service will keep with a message sent now (its entry's `with`, read by `sent`):
+    /// the page and its month as sent, the account's and the category's names, how many
+    /// transactions went and whether the file did. The message shows with it at once, as it will
+    /// once the service has it. `budget` names the account and the category.
+    func kept(budget: JSON?) -> JSON {
+        let screen = self.screen
+        var out: JSON = ["page": .string(screen.text("page")), "month": .string(screen.text("month")),
+                         "transactions": .int(Int64(selected.count)), "import": .bool(!screen["import"].isNull)]
+        if !screen.text("accountId").isEmpty, let name = budget?.row("accounts", id: account)?.text("name") { out["account"] = .string(name) }
+        if !screen.text("categoryId").isEmpty, let name = budget?.row("categories", id: category)?.text("name") { out["category"] = .string(name) }
+        return out
     }
 
     /// The same line on a sent message, from what the service kept with it (the entry's `with`):
@@ -381,6 +448,15 @@ enum AssistantFollow {
     /// changes no height, so it's never worked against.
     static func pins(following: Bool, height: CGFloat, was: CGFloat, bottom: CGFloat, viewport: CGFloat) -> Bool {
         following && height > was + 0.5 && bottom > viewport + slack
+    }
+
+    /// Whether a card opened to be read (`AssistantScroll.hold`) is still read where it stands:
+    /// until the person scrolls the end back on screen themselves (`byHand`). The list laying
+    /// itself out doesn't end it, however near the end stays: a card unfolding a little at a time
+    /// left the end in reach at first, and the list followed it again and pushed the card's
+    /// title away.
+    static func stillHeld(_ held: Bool, bottom: CGFloat, viewport: CGFloat, byHand: Bool) -> Bool {
+        held && (!byHand || bottom > viewport + slack)
     }
 
     /// Where a scroll up is measured from after this move. With the end on screen that's where

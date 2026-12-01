@@ -59,6 +59,7 @@ struct AssistantProposalCard: View {
     /// A finished card was opened (true) or folded again: the conversation stops following its
     /// end, so the card is read where it stands.
     var onOpen: ((Bool) -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let pageSize = 20
 
@@ -86,11 +87,34 @@ struct AssistantProposalCard: View {
     }
 
     var body: some View {
-        if AssistantCard.finished(proposal) {
-            finished
-        } else {
-            waiting
+        let done = AssistantCard.finished(proposal)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        // A card that's done with turns into its folded line where it is: the card eases to its
+        // new height while what it was fades out over what it has become, as on the desktop.
+        ZStack(alignment: .top) {
+            if done {
+                finished.transition(turn)
+            } else {
+                waiting.transition(turn)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(AssistantEasedHeight(animation: reduceMotion ? nil : .easeInOut(duration: 0.24)))
+        .background(Color.cardBackground, in: shape)
+        .overlay(shape.strokeBorder(accent.opacity(done ? 0 : 0.22)))
+        .clipShape(shape)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.24), value: done)
+    }
+
+    /// Deleting is drawn in the app's destructive colour.
+    private var accent: Color { proposal.text("kind") == "delete" ? .urNegative : .urAccent }
+
+    /// How the card's two looks take each other's place: what it was takes no room at once and
+    /// fades out over what it is now, which fades in a beat later.
+    private var turn: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(reduceMotion ? 0 : 0.08)),
+                    removal: .modifier(active: AssistantCardGhost(gone: true), identity: AssistantCardGhost(gone: false))
+                        .animation(.easeOut(duration: 0.15)))
     }
 
     /// A card that's done with, folded: its title with the line to itself (three lines of it at
@@ -154,7 +178,6 @@ struct AssistantProposalCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     /// Under a finished card's title: where the card stands at the line's start, and at its end
@@ -205,8 +228,7 @@ struct AssistantProposalCard: View {
         let offered = AssistantCard.actions(proposal)
         let rows = self.rows
         let choosing = self.choosing(offered)
-        // Deleting is drawn in the app's destructive colour.
-        let accent: Color = kind == "delete" ? .urNegative : .urAccent
+        let accent = self.accent
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Label(card.text("kicker").isEmpty ? String(localized: "Proposal") : card.text("kicker"), systemImage: Self.symbol(kind))
@@ -232,8 +254,6 @@ struct AssistantProposalCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(accent.opacity(0.22)))
     }
 
     /// What the card is of: its figures, its rows a page at a time with its total, and its check.
@@ -605,10 +625,10 @@ struct AssistantProposalCard: View {
         if proposal.text("kind") == "delete" {
             let count = AssistantCard.deleting(rows, more: Int(proposal["card"].long("more")))
             primary("Delete \(count) transactions", "trash", actions.apply, enabled: !nothing, destructive: true)
-        } else if let partial {
-            primary("Apply \(partial.chosen) of \(partial.total)", "checkmark", actions.apply, enabled: !nothing)
         } else {
-            primary("Apply reviewed changes", "checkmark", actions.apply)
+            // One button whatever it says, so its words change in place.
+            let title: LocalizedStringKey = if let partial { "Apply \(partial.chosen) of \(partial.total)" } else { "Apply reviewed changes" }
+            primary(title, "checkmark", actions.apply, enabled: !nothing)
         }
     }
 
@@ -617,11 +637,9 @@ struct AssistantProposalCard: View {
     @ViewBuilder
     private func importButton(_ rows: [JSON], choosing: Bool) -> some View {
         if let applyFix = actions.applyFix {
-            if let partial = ProposalChoices.partial(rows, choosing: choosing) {
-                primary("Apply \(partial.chosen) of \(partial.total) to the import", "checkmark", applyFix, enabled: partial.chosen > 0)
-            } else {
-                primary("Apply to the import", "checkmark", applyFix)
-            }
+            let partial = ProposalChoices.partial(rows, choosing: choosing)
+            let title: LocalizedStringKey = if let partial { "Apply \(partial.chosen) of \(partial.total) to the import" } else { "Apply to the import" }
+            primary(title, "checkmark", applyFix, enabled: partial.map { $0.chosen > 0 } ?? true)
             Text("Each applies only to a line that hasn't changed.").font(.footnote).foregroundStyle(Color.secondary)
         } else {
             Text("Open the import these fixes are for, and apply them from there.").font(.footnote).foregroundStyle(Color.secondary)
@@ -635,7 +653,10 @@ struct AssistantProposalCard: View {
         Button(role: destructive ? .destructive : nil, action: action) {
             HStack(spacing: 8) {
                 SlowSpinner(busy: working == spins, tint: .white) { Image(systemName: symbol) }
+                // "Apply 2 of 3" as rows are left out and put back: the words change in place.
                 Text(title)
+                    .contentTransition(reduceMotion ? .opacity : .numericText())
+                    .animation(.snappy(duration: 0.25), value: title)
             }
             .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity)
@@ -684,6 +705,56 @@ struct AssistantProposalCard: View {
         case "replaced": return "arrow.triangle.2.circlepath"
         default: return "xmark.circle"
         }
+    }
+}
+
+/// Eases a view to its new height by laying it out at each height on the way, so what's under
+/// it, and the length of the conversation, move with it: a card folding at the end of the
+/// conversation brings what's above it down as it goes, where laid out at once the whole
+/// conversation jumped and the card shrank over what came after it. Nil animation: at once.
+private struct AssistantEasedHeight: ViewModifier {
+    var animation: Animation?
+    @State private var height: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural in
+                guard let shown = height, abs(shown - natural) > 0.5, let animation else {
+                    height = natural
+                    return
+                }
+                withAnimation(animation) { height = natural }
+            }
+            .modifier(AssistantHeightFrame(height: height ?? 0, fixed: height != nil))
+    }
+}
+
+/// The frame `AssistantEasedHeight` lays its view out in, a height at a time as it animates.
+private struct AssistantHeightFrame: ViewModifier, Animatable {
+    var height: CGFloat
+    var fixed: Bool
+
+    var animatableData: CGFloat {
+        get { height }
+        set { height = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(height: fixed ? height : nil, alignment: .top)
+    }
+}
+
+/// What a proposal card was, as it turns into what it is now (`AssistantProposalCard.turn`): it
+/// keeps its own height but takes no room, so the card eases to its new one under it.
+private struct AssistantCardGhost: ViewModifier {
+    var gone: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(height: gone ? 0 : nil, alignment: .top)
+            .opacity(gone ? 0 : 1)
     }
 }
 

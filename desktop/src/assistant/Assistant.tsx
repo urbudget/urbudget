@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type ErrorInfo,
   type ReactNode,
 } from "react";
@@ -42,7 +43,7 @@ import { Modal } from "../forms";
 import { errorText, monthName } from "../format";
 import { keyLabel } from "../platform";
 import { today, type Budget, type Summary } from "../types";
-import { BusySpinner, SlowSpinner, keepEra, keepPage, keptPage, useToast } from "../ui";
+import { BusySpinner, SlowSpinner, keepEra, keepPage, keptPage, moving, useToast } from "../ui";
 import {
   ACCEPT,
   assistant,
@@ -59,7 +60,7 @@ import {
   type ThreadView,
 } from "./api";
 import { attachable, useComposer } from "./composer";
-import { reducedMotion, useFollow } from "./follow";
+import { useFollow } from "./follow";
 import { History } from "./History";
 import { Markdown } from "./Markdown";
 import { describe, logError } from "./errors";
@@ -257,40 +258,50 @@ export function thinkingTitle(text: string): string {
   return last.length > 80 ? `${last.slice(0, 79).trimEnd()}…` : last;
 }
 
-/** A reply still arriving is drawn again, and its Markdown read again, this often at most (milliseconds). */
-const REVEAL_EVERY = 100;
+/** How quickly a reply's shown text catches up with what has arrived: a time constant, in milliseconds. */
+const CATCH_UP = 120;
+/** The least it moves while it's behind, in characters a second, so its last words don't crawl. */
+const LEAST = 60;
 /**
- * Reveals streamed text at an even pace instead of in network-sized bursts: ten times a second
- * it shows a share of what is waiting, so it keeps up with a fast stream and eases out at the end.
+ * Reveals streamed text at an even pace instead of in the bursts it arrives in: every frame it
+ * shows a share of what is waiting (CATCH_UP), at least LEAST characters a second, so it keeps up
+ * with a fast stream and eases out at the end. What is there when it first draws shows at once:
+ * a reply's first words take the place of the line saying what the assistant is doing in the
+ * same frame, with no empty reply in between. Where the window asks for less motion, or can't
+ * draw it (tests), text shows as it arrives. Also says how many characters are still to show.
  */
-function useReveal(text: string, animate: boolean) {
-  const [count, setCount] = useState(() => (animate && !reducedMotion() ? 0 : text.length));
+function useReveal(text: string): [shown: string, behind: number] {
+  const [count, setCount] = useState(() => text.length);
+  /** How far it has got, to a fraction of a character: a frame may show less than one. */
   const shown = useRef(count);
   const target = useRef(text.length);
   target.current = text.length;
-  /** When more of it was last shown; kept across pieces of text, which arrive faster than it's drawn. */
-  const drawn = useRef(-REVEAL_EVERY);
+  const frame = useRef(0);
   useEffect(() => {
-    if (shown.current >= text.length) {
-      if (shown.current > text.length) setCount((shown.current = text.length));
+    if (shown.current > text.length || !moving()) {
+      shown.current = text.length;
+      setCount(text.length);
       return;
     }
-    let frame = 0;
-    const tick = () => {
+    // Already on its way: it reads how far to go each frame.
+    if (shown.current >= text.length || frame.current) return;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(64, Math.max(0, now - last));
+      last = now;
       const waiting = target.current - shown.current;
-      if (waiting <= 0) return;
-      const now = performance.now();
-      if (now - drawn.current >= REVEAL_EVERY) {
-        drawn.current = now;
-        shown.current += Math.max(Math.min(waiting, 2), Math.ceil(waiting * 0.4));
-        setCount(shown.current);
+      if (waiting <= 0) {
+        frame.current = 0;
+        return;
       }
-      frame = requestAnimationFrame(tick);
+      shown.current = Math.min(target.current, shown.current + Math.max((LEAST * dt) / 1000, waiting * (1 - Math.exp(-dt / CATCH_UP))));
+      setCount(Math.floor(shown.current));
+      frame.current = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    frame.current = requestAnimationFrame(tick);
   }, [text]);
-  return text.slice(0, count);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  return [text.slice(0, count), text.length - count];
 }
 
 /**
@@ -333,6 +344,12 @@ export function Elapsed({ since }: { since: number }) {
 }
 const unheard = () => () => {};
 
+/** How strongly a reply's newest characters are veiled: fully while ten or more wait behind them, not at all once it has caught up. */
+const veil = (behind: number) => ({ "--veil": Math.min(1, behind / 10).toFixed(2) }) as CSSProperties;
+
+/** How long Copy shows its check after copying (milliseconds). */
+const COPIED = 1500;
+
 /** What a report says about the app and the service the reply came from (ReplyReport's details). */
 type About = { version: string; provider: Provider; model?: string | null };
 
@@ -367,27 +384,47 @@ const Reply = memo(function Reply({
   const streamed = useSyncExternalStore(live ? stream.subscribe : unheard, () => (live ? stream.get() : null));
   const whole = live ? (streamed ?? "") : text;
   const [reporting, setReporting] = useState(false);
-  const [animate] = useState(live);
-  const shown = useReveal(whole, animate);
-  const typing = live || shown.length < whole.length;
+  const [shown, behind] = useReveal(whole);
+  const typing = live || behind > 0;
+  /** Copied a moment ago: Copy's icon is a check for as long, and it is read aloud once. */
+  const [copied, setCopied] = useState(0);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(0), COPIED);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  /** A thumb the user pressed here, which springs as it fills; one that was already given just shows. */
+  const [pressed, setPressed] = useState(false);
   // Where there's no clipboard to write to, that is said too, not thrown.
   const copy = () =>
     void Promise.resolve()
       .then(() => navigator.clipboard.writeText(whole))
       .then(
-        () => toast({ message: t("Copied.") }),
+        () => setCopied(Date.now()),
         (e) => toast({ message: errorText(e), tone: "error" }),
       );
+  const thumb = (up: boolean) => () => {
+    setPressed(true);
+    const now = up ? "up" : "down";
+    onRate(index!, rating === now ? null : up);
+  };
   return (
     <>
-      <div className={`assistant-reply${typing ? " typing" : ""}`}>
+      {/* Its newest characters fade in under a veil that thins as the reveal catches up (assistant.css). */}
+      <div className={`assistant-reply${typing ? " typing" : ""}`} style={typing ? veil(behind) : undefined}>
         <Markdown text={shown} streaming={typing} />
       </div>
-      <div className={`assistant-reply-actions${typing ? " waiting" : ""}`}>
+      <div className={`assistant-reply-actions${typing ? " waiting" : ""}`} data-pressed={pressed || undefined}>
         <button className="assistant-flag" tabIndex={typing ? -1 : 0} disabled={typing} onClick={copy}>
-          <Copy size={11} aria-hidden />
+          <span className={`assistant-swap${copied ? " on" : ""}`} aria-hidden>
+            <Copy size={11} />
+            <Check size={11} />
+          </span>
           {t("Copy")}
         </button>
+        <span className="sr-only" aria-live="polite">
+          {copied ? t("Copied.") : ""}
+        </span>
         <button
           className="assistant-flag"
           title={t("Report this reply to UrBudget's developer")}
@@ -406,7 +443,7 @@ const Reply = memo(function Reply({
               title={t("Good reply")}
               aria-pressed={rating === "up"}
               disabled={typing}
-              onClick={() => onRate(index, rating === "up" ? null : true)}
+              onClick={thumb(true)}
             >
               <ThumbsUp size={12} aria-hidden />
             </button>
@@ -416,7 +453,7 @@ const Reply = memo(function Reply({
               title={t("Bad reply")}
               aria-pressed={rating === "down"}
               disabled={typing}
-              onClick={() => onRate(index, rating === "down" ? null : false)}
+              onClick={thumb(false)}
             >
               <ThumbsDown size={12} aria-hidden />
             </button>
@@ -456,6 +493,9 @@ function Steps({ steps }: { steps: Step[] }) {
     </div>
   );
 }
+
+/** A button's place in a row of them that rises into view one after another (assistant.css). */
+const rise = (i: number) => ({ "--i": i }) as CSSProperties;
 
 const fileIcon = (a: Attachment) =>
   a.kind === "image" ? <Image size={13} aria-hidden /> : a.kind === "sheet" || a.kind === "csv" ? <FileSpreadsheet size={13} aria-hidden /> : <FileText size={13} aria-hidden />;
@@ -835,6 +875,12 @@ export function AssistantPanel({
   };
   /** What it is doing now (a lookup under way), as the core words it. */
   const [activity, setActivity] = useState("");
+  /**
+   * The reply has been said and the core is finishing up (keeping it, naming the conversation):
+   * the line saying what it's doing doesn't come back under the reply's last words for that,
+   * only when more work starts (a lookup, more thinking).
+   */
+  const [settling, setSettling] = useState(false);
   /** What is read aloud: a reply that finished, a card that arrived. Never the text as it streams. */
   const [said, setSaid] = useState("");
   const replied = useRef(false);
@@ -973,6 +1019,7 @@ export function AssistantPanel({
         switch (e.type) {
           case "started":
             setRunning(true);
+            setSettling(false);
             setLive(null);
             setThinking("");
             setActivity("");
@@ -980,9 +1027,11 @@ export function AssistantPanel({
             replied.current = false;
             break;
           case "thinking":
+            setSettling(false);
             setThinking(thought.current + e.text);
             break;
           case "activity":
+            setSettling(false);
             setActivity(e.text);
             break;
           case "delta":
@@ -993,6 +1042,7 @@ export function AssistantPanel({
             setLive(null);
             setThinking("");
             setActivity("");
+            setSettling(true);
             replied.current = true;
             // Its place comes with it, so its thumbs are there as soon as it has finished.
             setEntries((list) => [...list, { kind: "assistant", text: e.text, index: e.index }]);
@@ -1000,6 +1050,7 @@ export function AssistantPanel({
           case "step": {
             // A reply cut short by a lookup ends here, keeping its place and element.
             const text = stream.get();
+            setSettling(false);
             setLive(null);
             setThinking("");
             setActivity("");
@@ -1031,11 +1082,15 @@ export function AssistantPanel({
             break;
           case "done":
             setRunning(false);
+            setSettling(false);
             setThinking("");
             setActivity("");
             // Said once, when the whole of it is there: never the text as it streams.
             if (replied.current) setSaid(t("The assistant replied."));
             replied.current = false;
+            // What's offered under the reply comes with the conversation as it is now: what was
+            // offered before it doesn't show for a moment and then change.
+            setMeta((was) => (was?.next ? { ...was, next: undefined } : was));
             void load(e.threadId).then(() => setLive(null));
             void assistant.status().then(setStatus).catch(() => {});
             break;
@@ -1162,6 +1217,7 @@ export function AssistantPanel({
     ]);
     compose(() => ({ draft: writing, attachments: [], selected: [] }));
     setRunning(true);
+    setSettling(false);
     setLive(null);
     setThinking("");
     setActivity("");
@@ -1235,6 +1291,7 @@ export function AssistantPanel({
   /** What's on screen of the conversation being left, cleared for the next one. */
   const leave = () => {
     setLive(null);
+    setSettling(false);
     setThinking("");
     setActivity("");
     setProblem("");
@@ -1572,11 +1629,13 @@ export function AssistantPanel({
   };
 
   // Consecutive lookups share one line; everything keeps its index as its key, so a live reply
-  // that finishes stays the same element.
+  // that finishes stays the same element. A reply doesn't fade in: its first words take the
+  // activity line's place in the same frame, and its class stays the same as it finishes, so
+  // nothing starts again.
   const feedItems: ReactNode[] = [];
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    const fresh = i >= freshFrom ? " enter" : "";
+    const fresh = i >= freshFrom && e.kind !== "assistant" ? " enter" : "";
     if (e.kind === "step") {
       const steps: Step[] = [];
       let j = i;
@@ -1601,30 +1660,31 @@ export function AssistantPanel({
   }
   if (streaming)
     feedItems.push(
-      <div key={entries.length} className="assistant-item enter">
+      <div key={entries.length} className="assistant-item">
         <Reply text="" live stream={stream} about={about} onRate={does.rate} />
       </div>,
     );
-  else if (running)
+  else if (running) {
     // While no text is arriving: what it is doing now, or else what it is thinking about.
-    feedItems.push(
-      <div key="activity" className="assistant-item assistant-activity enter">
-        <span className="assistant-dots" aria-hidden>
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="assistant-activity-text">{activity ? `${activity}…` : thinking || t("Thinking")}</span>
-        <Elapsed since={runningSince.current || Date.now()} />
-      </div>,
-    );
-  else if (meta?.next?.length && entries.length > 0)
+    if (!settling)
+      feedItems.push(
+        <div key="activity" className="assistant-item assistant-activity enter">
+          <span className="assistant-dots" aria-hidden>
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="assistant-activity-text">{activity ? `${activity}…` : thinking || t("Thinking")}</span>
+          <Elapsed since={runningSince.current || Date.now()} />
+        </div>,
+      );
+  } else if (meta?.next?.length && entries.length > 0)
     // Under the last reply, once nothing is arriving: what's waiting in the budget that the
     // assistant can help with. The core words them, in the app's language.
     feedItems.push(
       <div key="next" className="assistant-item assistant-next">
-        {meta.next.map((step) => (
-          <button key={step.id} className="assistant-idea" disabled={!sendable} onClick={() => submit(step.prompt)}>
+        {meta.next.map((step, i) => (
+          <button key={step.id} className="assistant-idea" style={rise(i)} disabled={!sendable} onClick={() => submit(step.prompt)}>
             {step.text}
           </button>
         ))}
@@ -1840,8 +1900,8 @@ export function AssistantPanel({
                 <div className="assistant-welcome">
                   <h3>{t("What would you like to do?")}</h3>
                   <div className="assistant-ideas">
-                    {ideas.map((idea) => (
-                      <button key={idea} className="assistant-idea" onClick={() => submit(idea)}>
+                    {ideas.map((idea, i) => (
+                      <button key={idea} className="assistant-idea" style={rise(i)} onClick={() => submit(idea)}>
                         {idea}
                       </button>
                     ))}
@@ -1854,11 +1914,10 @@ export function AssistantPanel({
                 feedItems
               )}
             </div>
-            {scroll.away && (
-              <button className="assistant-jump" onClick={scroll.jump}>
-                <ArrowDown size={13} aria-hidden /> {t("Jump to latest")}
-              </button>
-            )}
+            {/* There all along, so it can fade in and out: out of reach while it's hidden. */}
+            <button className={`assistant-jump${scroll.away ? " shown" : ""}`} inert={!scroll.away || undefined} aria-hidden={!scroll.away || undefined} onClick={scroll.jump}>
+              <ArrowDown size={13} aria-hidden /> {t("Jump to latest")}
+            </button>
           </div>
           <div className="assistant-compose">
             {problem && (
@@ -2013,15 +2072,17 @@ export function AssistantPanel({
                 <span className="assistant-plan" title={status.model ? t("Model: {model}", { model: status.model }) : undefined}>
                   {planLabel(status)}
                 </span>
-                {running ? (
-                  <button className="assistant-send stop" aria-label={t("Stop")} title={t("Stop")} onClick={() => current.current && void assistant.stop(current.current)}>
-                    <Square size={11} fill="currentColor" />
-                  </button>
-                ) : (
-                  <button className="assistant-send" aria-label={t("Send")} title={t("Send (Enter)")} disabled={!canSend} onClick={() => submit(draft)}>
-                    <ArrowUp size={15} />
-                  </button>
-                )}
+                {/* One button that turns from Send to Stop and back, its icons crossing over (assistant.css). */}
+                <button
+                  className={`assistant-send${running ? " stop" : ""}`}
+                  aria-label={running ? t("Stop") : t("Send")}
+                  title={running ? t("Stop") : t("Send (Enter)")}
+                  disabled={!running && !canSend}
+                  onClick={() => (running ? current.current && void assistant.stop(current.current) : submit(draft))}
+                >
+                  <ArrowUp size={15} className="assistant-send-icon" aria-hidden />
+                  <Square size={11} fill="currentColor" className="assistant-stop-icon" aria-hidden />
+                </button>
               </div>
             </div>
           </div>

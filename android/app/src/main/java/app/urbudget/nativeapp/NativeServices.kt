@@ -68,9 +68,11 @@ object NativeServices {
         // A copy with a debug engine (-PrustDebug) on a phone attached to the Mac talks to the
         // development server there, as the iPhone's debug copy does: `adb reverse tcp:8795 tcp:8795`,
         // then `adb shell setprop debug.urbudget.api http://127.0.0.1:8795`.
-        if (BuildConfig.RUST_DEBUG) runCatching {
-            val server = ProcessBuilder("getprop", "debug.urbudget.api").start().inputStream.bufferedReader().use { it.readText().trim() }
-            if (server.startsWith("http://127.0.0.1:") || server.startsWith("http://localhost:")) android.system.Os.setenv("URBUDGET_API", server, true)
+        // Its assistant can be pointed at the stand-in for OpenAI there in the same way (scripts/assistant-standin.py):
+        // `adb reverse tcp:8796 tcp:8796`, then `adb shell setprop debug.urbudget.openai http://127.0.0.1:8796/v1`.
+        if (BuildConfig.RUST_DEBUG) for ((property, variable) in listOf("debug.urbudget.api" to "URBUDGET_API", "debug.urbudget.openai" to "URBUDGET_OPENAI_API")) runCatching {
+            val server = ProcessBuilder("getprop", property).start().inputStream.bufferedReader().use { it.readText().trim() }
+            if (server.startsWith("http://127.0.0.1:") || server.startsWith("http://localhost:")) android.system.Os.setenv(variable, server, true)
         }
         decode(NativeBridge.initialize(context.applicationContext, directory.absolutePath))
         ready = true

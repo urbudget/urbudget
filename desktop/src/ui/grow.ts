@@ -22,8 +22,8 @@ export function growFrom(el: HTMLElement | null, from: number, ms = 200): number
   el.style.overflow = "clip";
   const run = el.animate([{ height: `${start}px` }, { height: `${to}px` }], { id: "grow", duration: ms, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" });
   const done = () => {
-    // One cancelled for another that carries on leaves the clipping to that one.
-    if (el.getAnimations().some((a) => a.id === "grow" && a !== run && a.playState === "running")) return;
+    // One cancelled for another that carries on (or waits to: fromNextFrame) leaves the clipping to that one.
+    if (el.getAnimations().some((a) => a.id === "grow" && a !== run && (a.playState === "running" || a.playState === "paused"))) return;
     el.style.overflow = before.get(el) ?? "";
     before.delete(el);
   };

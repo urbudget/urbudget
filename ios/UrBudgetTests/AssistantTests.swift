@@ -267,6 +267,22 @@ final class AssistantPresentationTests: XCTestCase {
         XCTAssertTrue(AssistantRows.of(entries([("somethingNewer", "x"), ("", "")])).isEmpty)
     }
 
+    /// The reply being written is the row its finished entry will be: the same id, last, so the
+    /// list swaps how it's drawn rather than one row for another.
+    func testTheReplyBeingWrittenTakesTheRowItsEntryWillHave() {
+        let before = entries([("user", "user"), ("step", "a"), ("step", "b")])
+        let writing = AssistantRows.of(before, writing: true)
+        XCTAssertEqual(writing.map(\.id), [0, 1, 3])
+        XCTAssertEqual(writing.last?.kind, AssistantRows.live)
+        let finished = AssistantRows.of(entries([("user", "user"), ("step", "a"), ("step", "b"), ("assistant", "assistant")]))
+        XCTAssertEqual(finished.map(\.id), writing.map(\.id))
+        XCTAssertEqual(finished.last?.kind, "assistant")
+        // An entry of a kind this version doesn't draw still takes its place.
+        XCTAssertEqual(AssistantRows.of(entries([("user", "user"), ("somethingNewer", "x")]), writing: true).map(\.id), [0, 2])
+        XCTAssertEqual(AssistantRows.of([], writing: true).map(\.id), [0])
+        XCTAssertEqual(AssistantRows.of(before).map(\.id), [0, 1])
+    }
+
     func testAFoldedRowOfStepsShowsTheLatestAndAnyThatFailed() {
         var steps = entries([("step", "Read October"), ("step", "Read the register"), ("step", "Read targets"), ("step", "Read November")])
         XCTAssertEqual(AssistantRows.shown(steps, open: false).map(\.id), [3])
@@ -613,6 +629,19 @@ final class AssistantPresentationTests: XCTestCase {
         XCTAssertFalse(AssistantFollow.pins(following: true, height: 1400, was: 900, bottom: 620, viewport: 600))
         XCTAssertFalse(AssistantFollow.pins(following: true, height: 1400, was: 1400, bottom: 1100, viewport: 600))
         XCTAssertFalse(AssistantFollow.pins(following: true, height: 1200, was: 1400, bottom: 1100, viewport: 600))
+    }
+
+    func testAnOpenedCardIsReadWhereItStandsUntilTheEndIsBroughtBack() {
+        // The card unfolding a little at a time, the end still in reach, or the list moving it
+        // itself: still read where it stands.
+        XCTAssertTrue(AssistantFollow.stillHeld(true, bottom: 610, viewport: 600, byHand: false))
+        XCTAssertTrue(AssistantFollow.stillHeld(true, bottom: 900, viewport: 600, byHand: false))
+        // Scrolled by hand, but not to the end.
+        XCTAssertTrue(AssistantFollow.stillHeld(true, bottom: 900, viewport: 600, byHand: true))
+        // The person brought the end back on screen.
+        XCTAssertFalse(AssistantFollow.stillHeld(true, bottom: 620, viewport: 600, byHand: true))
+        // Nothing was held.
+        XCTAssertFalse(AssistantFollow.stillHeld(false, bottom: 900, viewport: 600, byHand: true))
     }
 
     func testUsageIsOneLineHiddenWhenNothingWasCounted() {

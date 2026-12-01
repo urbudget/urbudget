@@ -35,6 +35,171 @@ final class AssistantCards {
     }
 }
 
+/// Calls `tick` with each frame's time while it runs: a display link, on the main run loop.
+@MainActor
+private final class AssistantFrames: NSObject {
+    private var link: CADisplayLink?
+    private let tick: @MainActor (CFTimeInterval) -> Void
+
+    init(_ tick: @escaping @MainActor (CFTimeInterval) -> Void) {
+        self.tick = tick
+    }
+
+    var running: Bool { link != nil }
+
+    func start() {
+        guard link == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func frame(_ link: CADisplayLink) { tick(link.targetTimestamp) }
+}
+
+/// The reply being written, shown at a steady pace rather than in the bursts it arrives in:
+/// each frame shows a few more of the characters that have come (`AssistantPacing`), and the
+/// newest fade in. Only the part after the last finished paragraph is read into blocks again
+/// each frame (`AssistantMarkdown.settledEnd`); what's before it was read once. Only the live
+/// reply reads `blocks` and `fading`, so the frames redraw it and nothing else.
+@MainActor @Observable
+final class AssistantReveal {
+    /// The reply as far as it shows, read as Markdown like a finished one.
+    private(set) var blocks: [AssistantMarkdownBlock] = []
+    /// How many of the characters shown last are still fading in: they're shown fainter the
+    /// newer they are.
+    private(set) var fading: Double = 0
+    /// Words show: from the first of a reply's characters to the reply's end.
+    private(set) var writing = false
+
+    @ObservationIgnored private var text = ""
+    @ObservationIgnored private var characters: [Character] = []
+    @ObservationIgnored private var shown: Double = 0
+    @ObservationIgnored private var drawn = 0
+    /// The characters read once into `settledBlocks`: whole paragraphs, which can't change.
+    @ObservationIgnored private var settled = 0
+    @ObservationIgnored private var settledBlocks: [AssistantMarkdownBlock] = []
+    /// How many characters showed at each recent frame, for the fade.
+    @ObservationIgnored private var recent: [(time: CFTimeInterval, shown: Double)] = []
+    @ObservationIgnored private var last: CFTimeInterval?
+    @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private lazy var frames = AssistantFrames { [weak self] time in self?.frame(time) }
+    /// Told each frame the reply is shown at: the conversation gliding after its end. It returns
+    /// whether it still has some way to go, which keeps the frames coming.
+    @ObservationIgnored var follow: ((CFTimeInterval) -> Bool)?
+
+    /// Characters that have come and aren't shown yet.
+    var behind: Int { max(0, characters.count - Int(shown)) }
+
+    /// The reply as it has come so far.
+    var reply: String { text }
+
+    /// The reply as it has come so far. Text that carries on what came before is shown at the
+    /// reveal's pace; any other text (another round's reply, or the finished one correcting
+    /// what was missed) shows at once.
+    func take(_ reply: String) {
+        guard reply != text else { return }
+        if reply.isEmpty {
+            clear()
+            return
+        }
+        if text.isEmpty || reply.hasPrefix(text) {
+            let added = String(decoding: reply.utf8.dropFirst(text.utf8.count), as: UTF8.self)
+            characters.append(contentsOf: added)
+            text = reply
+        } else {
+            characters = Array(reply)
+            text = reply
+            shown = Double(characters.count)
+            settled = 0
+            settledBlocks = []
+            draw(characters.count)
+        }
+        last = nil
+        frames.start()
+    }
+
+    /// Shows what has come at once: the app is leaving the screen, or it's too far behind to
+    /// wait for.
+    func finish() {
+        shown = Double(characters.count)
+        if Int(shown) != drawn { draw(Int(shown)) }
+        recent = []
+        if fading != 0 { fading = 0 }
+        release()
+    }
+
+    /// No reply is being written.
+    func clear() {
+        frames.stop()
+        text = ""
+        characters = []
+        shown = 0
+        drawn = 0
+        settled = 0
+        settledBlocks = []
+        recent = []
+        last = nil
+        if !blocks.isEmpty { blocks = [] }
+        if fading != 0 { fading = 0 }
+        if writing { writing = false }
+        release()
+    }
+
+    /// Returns once everything that has come shows, whole: the finished reply can take this
+    /// one's place then without its last words jumping in.
+    func caughtUp() async {
+        guard frames.running, behind > 0 || fading > 0 else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func release() {
+        let resumed = waiting
+        waiting = []
+        for continuation in resumed { continuation.resume() }
+    }
+
+    private func frame(_ time: CFTimeInterval) {
+        let elapsed = last.map { min(0.05, max(0, time - $0)) } ?? 1 / 60
+        last = time
+        if shown < Double(characters.count) {
+            shown = AssistantPacing.next(shown: shown, arrived: characters.count, elapsed: elapsed)
+        }
+        // The newest characters fade in over a moment: those shown within it are still fading.
+        recent.append((time, shown))
+        recent.removeAll { time - $0.time > AssistantPacing.fade }
+        let fade = min(16, max(0, shown - (recent.first?.shown ?? shown)))
+        if abs(fade - fading) > 0.01 || (fade == 0 && fading != 0) { fading = fade }
+        if Int(shown) != drawn { draw(Int(shown)) }
+        let moving = follow?(time) ?? false
+        if behind == 0 && fading == 0 {
+            release()
+            if !moving {
+                frames.stop()
+                last = nil
+            }
+        }
+    }
+
+    private func draw(_ count: Int) {
+        let cut = AssistantMarkdown.settledEnd(characters, from: settled, to: count)
+        if cut > settled {
+            settledBlocks += AssistantMarkdown.blocks(String(characters[settled..<cut]))
+            settled = cut
+        }
+        let tail = String(characters[settled..<count])
+        let next = tail.isEmpty ? settledBlocks : settledBlocks + AssistantMarkdown.blocks(AssistantMarkdown.live(tail))
+        if next != blocks { blocks = next }
+        drawn = count
+        if !writing && !blocks.isEmpty { writing = true }
+    }
+}
+
 /// The assistant's presentation state, as Android's AssistantController. Providers, tools,
 /// history, validation and proposals live in Rust (`assistant_*` services); this class only
 /// follows them. One instance serves the chat and its settings and follows the services' events
@@ -59,9 +224,9 @@ final class AssistantController {
     /// proposal's id (`ProposalChoices`): a card shows them at once, and they're sent in one
     /// call a moment after the last of them.
     private(set) var choices: [String: JSON] = [:]
-    /// The reply as it streams in, read as Markdown like a finished one; only the live reply
-    /// reads it, so tokens don't redraw the history.
-    private(set) var liveBlocks: [AssistantMarkdownBlock] = []
+    /// The reply as it streams in, shown at a steady pace and read as Markdown like a finished
+    /// one; only the live reply reads its words, so they don't redraw the history.
+    let reveal = AssistantReveal()
     /// The latest line of the model's thinking, while it thinks: gone once words arrive or the
     /// round moves on.
     private(set) var thinking = ""
@@ -93,6 +258,8 @@ final class AssistantController {
     private(set) var categorizeNotice: (text: String, request: AssistantRequest)?
     /// Counts applied proposals and finished imports, for a success haptic.
     private(set) var successes = 0
+    /// A message on its way, shown in the conversation at once (`echo`).
+    private(set) var sent: AssistantSent?
 
     var threadId: String { thread?.text("id") ?? "" }
     /// The card whose change the budget's Undo would take back, as the conversation's view
@@ -118,9 +285,6 @@ final class AssistantController {
     /// A finished message is in the buffer's past: keep showing it until the reloaded thread has it.
     @ObservationIgnored private var replyPending = false
     /// The live reply's text as it should show, and the one reading of it into blocks under way.
-    @ObservationIgnored private var liveText = ""
-    @ObservationIgnored private var liveParse: Task<Void, Never>?
-    @ObservationIgnored private var liveToken = 0
     @ObservationIgnored private var reload: Task<Void, Never>?
     @ObservationIgnored private var presentation: AssistantThreadPresentation?
     @ObservationIgnored private var generation = 0
@@ -278,8 +442,14 @@ final class AssistantController {
         // A reply from a conversation left while this request ran must not navigate back, and an
         // older reload must not replace a newer one.
         guard threadId == id, generation == self.generation, request == loadRequest else { return }
-        presentation = prepared
         let running = value.flag("running")
+        // A finished reply takes the place of the one being shown once that shows whole, so its
+        // last words don't jump in. One far behind (the app was away) shows at once instead.
+        if (replyPending || !running) && reveal.writing {
+            if reveal.behind > 600 { reveal.finish() } else { await reveal.caughtUp() }
+            guard threadId == id, generation == self.generation, request == loadRequest else { return }
+        }
+        presentation = prepared
         if !running { clearStream() }
         thread = prepared.thread
         entries = prepared.entries
@@ -375,7 +545,10 @@ final class AssistantController {
             if !activity.isEmpty { activity = "" }
             if type == "message" {
                 // It was read as it was written: finished, it's shown whole as it was.
-                written.add(event.text("text").isEmpty ? liveText : event.text("text"))
+                let finished = event.text("text")
+                written.add(finished.isEmpty ? reveal.reply : finished)
+                // Words that were missed come now, before the finished reply takes its place.
+                if !finished.isEmpty { reveal.take(finished) }
                 stream.clearReply()
                 replyPending = true
                 replied = true
@@ -441,35 +614,7 @@ final class AssistantController {
     private func publishStream() {
         guard let (reply, reasoning) = stream.drain() else { return }
         thinking = reasoning
-        showLive(reply)
-    }
-
-    /// Shows the live reply as Markdown, read off the main actor one text at a time: while one
-    /// is being read, later text waits and only the latest is read next.
-    private func showLive(_ reply: String) {
-        liveText = reply
-        guard !reply.isEmpty else {
-            liveToken += 1
-            liveParse = nil
-            if !liveBlocks.isEmpty { liveBlocks = [] }
-            return
-        }
-        guard liveParse == nil else { return }
-        liveToken += 1
-        let token = liveToken
-        liveParse = Task { @MainActor in
-            var shown = ""
-            while token == liveToken, liveText != shown {
-                let text = liveText
-                // Marks its last line hasn't finished making are tidied, so they never show as symbols.
-                let blocks = await Task.detached(priority: .userInitiated) { AssistantMarkdown.blocks(AssistantMarkdown.live(text)) }.value
-                // The reply ended or another conversation was opened while this was read.
-                guard token == liveToken else { return }
-                liveBlocks = blocks
-                shown = text
-            }
-            if token == liveToken { liveParse = nil }
-        }
+        reveal.take(reply)
     }
 
     private func clearStream() {
@@ -478,7 +623,7 @@ final class AssistantController {
         replyPending = false
         joined = false
         stream.clear()
-        showLive("")
+        reveal.clear()
     }
 
     // MARK: Leaving the app
@@ -488,6 +633,8 @@ final class AssistantController {
     /// for that time. iOS can end it whenever it likes; the conversation is read back on return.
     func enterBackground() -> Bool {
         inBackground = true
+        // No frames come off screen to show the rest at the reveal's pace.
+        reveal.finish()
         guard running else { return false }
         if backgroundID == .invalid {
             backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Finish assistant reply") { [weak self] in
@@ -874,35 +1021,63 @@ final class AssistantController {
     /// `done` then lets the screen start the next message with everything on it again.
     /// With `preset`, those words are sent for the person instead (a question's answer, a next
     /// step, a card asked for again): the message being written and its files stay as they are.
-    func send(_ preset: String? = nil, screen: JSON, done: @escaping @MainActor () -> Void) {
+    func send(_ preset: String? = nil, screen: JSON, with line: JSON = .null, done: @escaping @MainActor () -> Void) {
         let text = preset ?? draft
-        operation("send") { [self] in
-            guard screen["selected"].array.count <= AssistantSelection.limit else {
-                throw AppError(String(localized: "Select up to 200 transactions per message."))
-            }
-            let generation = generation
-            // The assistant reads the cards as the person left them: choices still waiting go first.
-            for proposal in Array(choices.keys) { try? await settleChoices(proposal) }
-            guard generation == self.generation else { return }
-            clearStream()
-            thinking = ""
-            let files = preset == nil ? attachments.map { $0.text("id") } : []
-            let params: JSON = ["threadId": threadId.isEmpty ? .null : .string(threadId), "text": .string(text),
-                                "attachments": JSON(files), "screen": screen]
-            let result = try await call("assistant_send", params).string
-            guard generation == self.generation else { return }
-            if threadId != result { thread = ["id": .string(result)] }
-            setRunning(true)
-            if preset == nil {
-                attachments = []
-                requestFiles = []
-                if draft == text { draft = "" }
-            }
-            select([])
-            done()
-            try await loadThread(result)
-            try await loadHistory()
+        guard !busy.contains("send") else { return }
+        guard screen["selected"].array.count <= AssistantSelection.limit else {
+            error = String(localized: "Select up to 200 transactions per message.")
+            return
         }
+        // The conversation and the field answer the tap, not the service: the message shows at
+        // once in the place its entry will take, and what was typed and attached leaves the
+        // field now. They go back there if it doesn't go.
+        let files = preset == nil ? attachments : []
+        sent = AssistantSent(text: text, with: line, attachments: files.map { ["name": $0["name"], "kind": $0["kind"]] },
+                             after: entries.count, conversation: conversation)
+        if preset == nil {
+            draft = ""
+            attachments = []
+        }
+        let drafted = drafting
+        operation("send") { [self] in
+            var delivered = false
+            defer { if sent?.text == text { sent = nil } }
+            do {
+                let generation = generation
+                // The assistant reads the cards as the person left them: choices still waiting go first.
+                for proposal in Array(choices.keys) { try? await settleChoices(proposal) }
+                guard generation == self.generation else { return }
+                clearStream()
+                thinking = ""
+                let params: JSON = ["threadId": threadId.isEmpty ? .null : .string(threadId), "text": .string(text),
+                                    "attachments": JSON(files.map { $0.text("id") }), "screen": screen]
+                let result = try await call("assistant_send", params).string
+                delivered = true
+                guard generation == self.generation else { return }
+                if threadId != result { thread = ["id": .string(result)] }
+                setRunning(true)
+                if preset == nil { requestFiles = [] }
+                select([])
+                done()
+                try await loadThread(result)
+                try await loadHistory()
+            } catch {
+                // It didn't go: what was typed and attached is back in the field to send again,
+                // unless the field has been given another message meanwhile.
+                if !delivered && preset == nil && drafted == drafting {
+                    if draft.isEmpty { draft = text }
+                    if self.attachments.isEmpty { self.attachments = files }
+                }
+                throw error
+            }
+        }
+    }
+
+    /// The message just sent, as an entry in the place its own will take, until the
+    /// conversation the service gives back has it (`AssistantSent`).
+    var echo: AssistantEntry? {
+        guard let sent, sent.waiting(entries: entries.count, conversation: conversation) else { return nil }
+        return sent.entry
     }
 
     /// Asks again after an error or an interrupted reply, and for the rest of a reply that was
@@ -916,6 +1091,8 @@ final class AssistantController {
     }
 
     func stop() {
+        // What has come shows at once: the reply ends where it was stopped.
+        reveal.finish()
         operation("stop") { [self] in
             let id = threadId
             _ = try await call("assistant_stop", ["threadId": .string(id)])

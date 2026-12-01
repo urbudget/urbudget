@@ -72,16 +72,21 @@ enum WideLayout {
         }
     }
 
-    /// How near a list's edge has to come to the crease of a phone lying flat to be moved onto it.
+    /// The most a sheet stops short of the window's edge.
+    static let sheetMargin: CGFloat = 32
+
     /// Which of a page's side insets are room kept for a bar the page isn't beside. `minX` and
     /// `maxX` are where the page lies in the window, left to right whatever the language; a side
-    /// inset under 40 points is a corner's or a notch's, and stays.
+    /// inset under 40 points is a corner's or a notch's, and stays. A sheet stops a few points
+    /// short of the window's edge and is still beside the bar there (an iPhone Duo's outer screen
+    /// stands a sheet's own buttons at its side): only a page further from the edge than a sheet's
+    /// margin, by a fold or beside the assistant, isn't.
     static func phantomInsets(minX: CGFloat, maxX: CGFloat, leading: CGFloat, trailing: CGFloat, window: CGFloat,
                               rightToLeft: Bool) -> (leading: Bool, trailing: Bool) {
         guard window > 0, maxX > minX else { return (false, false) }
         let left = rightToLeft ? trailing : leading, right = rightToLeft ? leading : trailing
-        let leftPhantom = left >= 40 && minX - left > 1
-        let rightPhantom = right >= 40 && maxX + right < window - 1
+        let leftPhantom = left >= 40 && minX - left > sheetMargin
+        let rightPhantom = right >= 40 && maxX + right < window - sheetMargin
         return rightToLeft ? (leading: rightPhantom, trailing: leftPhantom) : (leading: leftPhantom, trailing: rightPhantom)
     }
 
@@ -93,6 +98,7 @@ enum WideLayout {
     /// it takes the whole screen.
     static func formIsPanel(window: CGFloat) -> Bool { window >= split }
 
+    /// How near a list's edge has to come to the crease of a phone lying flat to be moved onto it.
     static let creaseReach: CGFloat = 72
 
     /// A list's width on a phone lying flat: the line between it and its detail lands on the
