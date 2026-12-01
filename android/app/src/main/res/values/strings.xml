@@ -201,6 +201,30 @@
     <string name="settings_privacy_data">Privacy &amp; data</string>
     <string name="help_how_this_works">How this works</string>
     <string name="help_how_this_works_detail">A short guide: envelope budgeting in five steps and a weekly routine</string>
+    <!-- Learning the method (docs/plans/learn-the-method.md): How budgeting works, the tour of Budget and the
+         tips on it. The engine writes the lesson's cards and the tips; these are the app's own words around them. -->
+    <string name="common_next">Next</string>
+    <string name="guide_help">Help</string>
+    <string name="guide_lesson">How budgeting works</string>
+    <string name="guide_lesson_detail">The method in five cards, about a minute.</string>
+    <!-- The first screen's quiet link to How budgeting works, then how long that takes. -->
+    <string name="guide_first_link">New to budgeting? See how it works</string>
+    <string name="guide_one_minute">1 min</string>
+    <string name="guide_tour">Tour of the Budget page</string>
+    <string name="guide_tour_detail">Where things are on Budget, in five stops.</string>
+    <string name="guide_tips">Tips for new budgets</string>
+    <string name="guide_tips_detail">A short tip on Budget at moments that matter, like your first overspending or a new month.</string>
+    <!-- Where the lesson or the tour is: "2 of 5". -->
+    <string name="guide_step_of">%1$s of %2$s</string>
+    <string name="guide_show_around">Show me around</string>
+    <!-- The close of a tip on Budget, for screen readers. -->
+    <string name="guide_hide_tip">Hide tip</string>
+    <!-- The tour's stops, each in a bubble pointing at what it names on Budget. -->
+    <string name="guide_tour_unassigned">Unassigned is money without a job yet. Tap it to give it one. When it says 0, all of your money has a job.</string>
+    <string name="guide_tour_assigned">Assigned is what you\'ve put in this category this month. Tap it to change it.</string>
+    <string name="guide_tour_available">Available is what\'s left to spend. Green is fine; red means overspent: tap it to move money over.</string>
+    <string name="guide_tour_add">Add what you spend here. Each purchase comes out of its category.</string>
+    <string name="guide_tour_month">Each month starts with what was left in every category. Come back when money comes in.</string>
     <string name="feedback_title">Send feedback</string>
     <string name="feedback_detail">Email %1$s</string>
     <string name="feedback_no_mail">No email app on this phone. The address is copied: %1$s</string>

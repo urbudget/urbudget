@@ -37,6 +37,8 @@ final class PageLoadingGuardTests: XCTestCase {
         "Screens/Reports/ReportsView.swift:ReportPage.loadPortfolio": "Filters ticked in quick succession ask the engine once.",
         "Screens/Budget/BudgetView.swift:BudgetView.mark": "Lets the list take the rows it just unfolded before scrolling to them.",
         "Screens/Budget/ArrangeCategories.swift:ArrangeCategoriesView.body": "Lets the sheet finish rising before scrolling to the category it was opened on.",
+        "Screens/Budget/BudgetView.swift:BudgetView.startTour": "Lets the list finish scrolling to its top, and a sheet or page that asked for the tour go, before the tour reads where its controls are.",
+        "Screens/Budget/GuideOnBudget.swift:GuideTourOverlay.body": "Lets the bubble finish moving to the next stop before VoiceOver reads it.",
     ]
 
     private struct Found {

@@ -222,6 +222,13 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             optional(p, "limitToAvailable")?.unwrap_or(true),
         )?),
         "schedules" => encode(schedules::read(budget)?),
+        // The tip a new budget is at today, for the card on Budget (guide.rs).
+        "guideTip" => encode(crate::guide::tip(
+            budget,
+            &required::<String>(p, "month")?,
+            &required::<String>(p, "today")?,
+            &optional::<Vec<String>>(p, "seen")?.unwrap_or_default(),
+        )?),
         // An investment account's page (see `investment_stats`); null for an account no broker fills.
         // A positions file as a snapshot to look over before it's recorded (`positions_file`).
         "holdingsFile" => encode(crate::positions_file::read(&required::<String>(p, "content")?)?),

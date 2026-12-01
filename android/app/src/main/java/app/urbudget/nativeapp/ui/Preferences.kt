@@ -24,6 +24,8 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private var typed by mutableStateOf(store?.typedValues ?: false)
     private var counted by mutableStateOf(store?.usageCounts ?: true)
     private var byCategory by mutableStateOf(store?.reportsByCategory ?: false)
+    private var tips by mutableStateOf(store?.guideTips ?: true)
+    private var seenTips by mutableStateOf(store?.guideSeen ?: emptySet())
 
     val newCleared get() = cleared
     val showNeeded get() = needed
@@ -55,6 +57,17 @@ internal class UiPreferences(private val store: NativePreferences?) {
     fun setIbkrPromptHidden(value: Boolean) { brokerPromptHidden = value; store?.ibkrPromptHidden = value }
     fun setTypedValues(value: Boolean) { typed = value; store?.typedValues = value }
     fun setUsageCounts(value: Boolean) { counted = value; store?.usageCounts = value }
+
+    /** Tips for new budgets: a card on Budget at the moments that matter (docs/plans/learn-the-method.md). */
+    val guideTips get() = tips
+    /** The tips this device has shown and had closed, by id: each shows once. */
+    val guideSeen get() = seenTips
+    fun setGuideTips(value: Boolean) { tips = value; store?.guideTips = value }
+    fun markGuideSeen(id: String) {
+        if (id.isBlank() || id in seenTips) return
+        seenTips = seenTips + id
+        store?.guideSeen = seenTips
+    }
 }
 
 internal val LocalPreferences = staticCompositionLocalOf { UiPreferences(null) }

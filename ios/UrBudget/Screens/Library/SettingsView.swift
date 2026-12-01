@@ -15,6 +15,10 @@ struct SettingsView: View {
     @AppStorage("startPage") private var startPage = "budget"
     /// Read by UsageCounts each time the app comes to the front.
     @AppStorage(UsageCounts.key) private var usageCounts = true
+    /// Read by Budget: its tips for new budgets show unless this is "off" (Guide.swift).
+    @AppStorage(Guide.tipsKey) private var guideTips = "on"
+    /// How budgeting works, from Help.
+    @State private var learning = false
     @State private var name = ""
     @State private var namingIdentity: String?
     @FocusState private var naming: Bool
@@ -48,6 +52,7 @@ struct SettingsView: View {
                 formatSection(budget)
             }
             preferencesSection
+            helpSection
             if store.budget != nil {
                 Section("History") {
                     Button { store.undo() } label: { Label("Undo last change", systemImage: "arrow.uturn.backward") }.disabled(!store.undoAvailable)
@@ -68,6 +73,10 @@ struct SettingsView: View {
         .onChange(of: naming) { _, focused in if !focused { commitName() } }
         .onDisappear { commitName() }
         .sheet(isPresented: $editingFlags) { FlagNamesForm() }
+        .sheet(isPresented: $learning) {
+            let currency = store.budget == nil ? (Locale.current.currency?.identifier ?? "SAR") : store.currency
+            GuideLesson(ending: .done, amount: { money($0, currency) })
+        }
         .fileExporter(isPresented: $exporting, document: export?.file, contentType: export?.type ?? .json, defaultFilename: export?.name) { result in
             switch result {
             case .success: store.showToast(export?.done ?? String(localized: "Exported"))
@@ -286,8 +295,26 @@ struct SettingsView: View {
         }
     }
 
-    private var aboutSection: some View {
+    /// The method in five cards, a tour of Budget, the tips' switch, and the website's guide, as
+    /// desktop's and Android's Help have them (docs/plans/learn-the-method.md).
+    private var helpSection: some View {
         Section {
+            Button { learning = true } label: {
+                rowLabel(String(localized: "How budgeting works"), String(localized: "The method in five cards, about a minute."), "graduationcap")
+            }
+            if store.budget != nil {
+                // Goes to Budget, which starts it.
+                Button { GuideTour.shared.ask() } label: {
+                    rowLabel(String(localized: "Tour of the Budget page"), String(localized: "Where things are on Budget, in five stops."), "hand.point.up.left")
+                }
+            }
+            Toggle(isOn: Binding(get: { Guide.tipsOn(guideTips) }, set: { guideTips = $0 ? "on" : "off" })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tips for new budgets")
+                    Text("A short tip on Budget at moments that matter, like your first overspending or a new month.")
+                        .font(.footnote).foregroundStyle(Color.secondary)
+                }
+            }
             Button {
                 Task {
                     do { _ = try await store.service("account_open", ["next": .string(AppGuide.path)]) } catch { self.error = BudgetStore.readable(error) }
@@ -296,6 +323,13 @@ struct SettingsView: View {
                 rowLabel(String(localized: "How this works"),
                          String(localized: "A short guide: envelope budgeting in five steps and a weekly routine"), "questionmark.circle")
             }
+        } header: {
+            Text("Help")
+        }
+    }
+
+    private var aboutSection: some View {
+        Section {
             // A new email in the phone's mail app; the row shows the address for anyone without one set up.
             Link(destination: AppFeedback.mail()) {
                 rowLabel(String(localized: "Send feedback"), String(localized: "Email \(AppFeedback.address)"), "envelope")

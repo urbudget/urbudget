@@ -34,6 +34,19 @@ fn budget_templates() -> Vec<urbudget_core::budget_templates::BudgetTemplate> {
     urbudget_core::budget_templates::list()
 }
 
+/// The method in five cards, for How it works (guide.rs), in the engine's language.
+#[tauri::command(async)]
+fn guide_lesson() -> Vec<urbudget_core::guide::LessonCard> {
+    urbudget_core::guide::lesson()
+}
+
+/// The tip a new budget is at today, for the card on Budget (guide.rs). `seen` are the tips this
+/// device has shown already.
+#[tauri::command(async)]
+fn guide_tip(db: State<'_, Database>, patch: Option<Patch>, month: String, today: String, seen: Vec<String>) -> Result<Option<urbudget_core::guide::Tip>, String> {
+    urbudget_core::guide::tip(&db.snapshot(patch)?, &month, &today, &seen)
+}
+
 /// The budget a setup walkthrough's answers describe, in the engine's language. Nothing is saved
 /// or assigned: the window creates it when the walkthrough gets there.
 #[tauri::command(async)]
@@ -610,6 +623,8 @@ pub fn run() {
             library::editor_recovery,
             set_language,
             budget_templates,
+            guide_lesson,
+            guide_tip,
             setup_budget,
             setup_preview,
             upsert_transaction,

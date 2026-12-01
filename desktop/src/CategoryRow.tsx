@@ -288,6 +288,8 @@ export const CategoryRow = memo(function CategoryRow({
     <div
       role="row"
       aria-selected={selected}
+      data-category={category.id}
+      data-payment={category.paymentAccountId ? "" : undefined}
       className={`budget-row${selected ? " selected" : ""}${dragging ? " dragging" : ""}${drop ? ` drop-${drop}` : ""}`}
       onClick={(e) => onSelect(category.id, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })}
       onContextMenu={menu}

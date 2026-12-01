@@ -8,7 +8,7 @@ import { YnabFileImport } from "./YnabFileImport";
 import { YnabImport } from "./YnabImport";
 import { demoBudget } from "./demo";
 import { dateFormats, errorText } from "./format";
-import { HowThisWorksLink } from "./HowThisWorks";
+import { HowItWorksLink } from "./Guide";
 import { localeDefaults } from "./locale";
 import { newDraft, readDraft, readMark, writeDraft } from "./setup";
 import { useToast } from "./ui";
@@ -151,6 +151,8 @@ export function Welcome({
         </div>
       )}
       <p className="welcome-links">
+        {/* The method in a minute, ending where this page goes: setting the budget up. */}
+        {!ynab && <HowItWorksLink finish={{ label: t("Set up this budget"), run: onSetup }} />}
         {!ynab && (
           <button className="link-button" disabled={busy} onClick={onAddAccount}>
             {t("Add an account myself")}
@@ -164,7 +166,6 @@ export function Welcome({
             {ynab ? t("Set it up step by step instead") : t("I'm coming from YNAB")}
           </button>
         )}
-        <HowThisWorksLink />
       </p>
       {ynab && (
         <FromYnab
@@ -373,14 +374,19 @@ export function FirstRunWelcome({
         )}
       </div>
       <p className="welcome-links">
+        {/* The method in a minute, for anyone who wants it before starting. It ends on this
+            page's own button, so reading it is a step towards the budget, not a detour. */}
+        <HowItWorksLink
+          finish={{ label: draft ? t("Continue setup") : t("Create my budget"), run: start }}
+          currency={format.currency}
+          numberFormat={format.numberFormat}
+        />
         <button className="link-button" disabled={busy} onClick={() => run(() => openSample(blank, "", openBudget))}>
           {t("Look around a sample")}
         </button>
         <button className="link-button" disabled={busy} onClick={() => setExisting(true)}>
           {t("I already have a budget")}
         </button>
-        {/* The method on urbudget.app, for anyone who wants it before starting. */}
-        <HowThisWorksLink />
       </p>
     </div>
   );
