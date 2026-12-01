@@ -26,6 +26,10 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private var byCategory by mutableStateOf(store?.reportsByCategory ?: false)
     private var tips by mutableStateOf(store?.guideTips ?: true)
     private var seenTips by mutableStateOf(store?.guideSeen ?: emptySet())
+    private var lessonsDone by mutableStateOf(store?.guideLessons ?: emptySet())
+    private var tasksDone by mutableStateOf(store?.guideTasks ?: emptySet())
+    private var reminder by mutableStateOf(store?.guideReminder ?: false)
+    private var practiceTaskPicked by mutableStateOf<String?>(null)
 
     val newCleared get() = cleared
     val showNeeded get() = needed
@@ -68,6 +72,71 @@ internal class UiPreferences(private val store: NativePreferences?) {
         seenTips = seenTips + id
         store?.guideSeen = seenTips
     }
+
+    /** Learn's lessons done on this device: each gets its tick once its last step has been shown. */
+    val guideLessons get() = lessonsDone
+    fun markLessonDone(id: String) {
+        if (id.isBlank() || id in lessonsDone) return
+        lessonsDone = lessonsDone + id
+        store?.guideLessons = lessonsDone
+    }
+
+    /** Practice's tasks the engine has said are done: kept done, whatever the practice budget says later. */
+    val guideTasks get() = tasksDone
+    fun markTasksDone(ids: Collection<String>) {
+        val more = ids.filter { it.isNotBlank() } - tasksDone
+        if (more.isEmpty()) return
+        tasksDone = tasksDone + more
+        store?.guideTasks = tasksDone
+    }
+    /** Start over forgets them, with the budget they were done in. */
+    fun clearTasks() { tasksDone = emptySet(); store?.guideTasks = emptySet() }
+    /** The task practice's bar shows when one was picked (Try it, or the list of tasks); for this run of the app. */
+    var practiceTask: String?
+        get() = practiceTaskPicked
+        set(value) { practiceTaskPicked = value }
+    /** The practice budget's library id and the budget to go back to: read when they're needed, so they aren't state. */
+    var practiceBudget: String
+        get() = store?.guidePractice.orEmpty()
+        set(value) { store?.guidePractice = value }
+    var practiceFrom: String
+        get() = store?.guidePracticeFrom.orEmpty()
+        set(value) { store?.guidePracticeFrom = value }
+
+    /** A budget's first month, by its key (GuideMemory.budgetKey): read from the store the first time it's asked for. */
+    private val journeys = HashMap<String, JourneyMemory>()
+    fun journey(budget: String): JourneyMemory = journeys.getOrPut(budget) { JourneyMemory(budget, store) }
+
+    /** The weekly check-in's reminder (WeeklyReminder.kt): off unless turned on. */
+    val guideReminder get() = reminder
+    fun setGuideReminder(value: Boolean) { reminder = value; store?.guideReminder = value }
 }
 
 internal val LocalPreferences = staticCompositionLocalOf { UiPreferences(null) }
+
+/**
+ * One budget's first month, kept on this device: its milestones done (they never come undone), the
+ * ticks the app records for it ("accounts", "moved"), and whether its card is hidden for good.
+ */
+@Stable
+internal class JourneyMemory(private val budget: String, private val store: NativePreferences?) {
+    var milestones by mutableStateOf(store?.guideMilestones(budget) ?: emptySet())
+        private set
+    var ticks by mutableStateOf(store?.guideTicks(budget) ?: emptySet())
+        private set
+    var hidden by mutableStateOf(store?.guideJourneyHidden(budget) ?: false)
+        private set
+
+    fun keep(ids: Collection<String>) {
+        val more = ids.filter { it.isNotBlank() } - milestones
+        if (more.isEmpty()) return
+        milestones = milestones + more
+        store?.setGuideMilestones(budget, milestones)
+    }
+    fun tick(id: String) {
+        if (id.isBlank() || id in ticks) return
+        ticks = ticks + id
+        store?.setGuideTicks(budget, ticks)
+    }
+    fun hide() { hidden = true; store?.setGuideJourneyHidden(budget, true) }
+}

@@ -144,6 +144,7 @@ struct AccountsView: View {
                                detail: String(localized: "Start with your checking or spending account and its current balance."),
                                symbol: "building.columns", action: String(localized: "Add account")) { form = AccountFormRequest() }
                 }
+                let first = sections.first { !folded.contains($0.id) && !$0.lines.isEmpty }?.lines.first?.id
                 ForEach(sections) { section in
                     let open = !folded.contains(section.id)
                     Section {
@@ -151,6 +152,7 @@ struct AccountsView: View {
                             ForEach(section.lines) { line in
                                 NavigationLink(value: RegisterTarget(account: line.id)) { row(line) }
                                     .contextMenu { menu(line, section) }
+                                    .guideTarget(line.id == first ? GuideStop(page: "accounts", id: "list") : nil)
                             }
                             .compactRows()
                         }
@@ -178,12 +180,15 @@ struct AccountsView: View {
             .toolbar {
                 ToolbarItem(placement: .trailingBar) {
                     Button { form = AccountFormRequest() } label: { Image(systemName: "plus") }.accessibilityLabel("Add account")
+                        .guideTarget(GuideStop(page: "accounts", id: "add"))
                 }
+                ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
             }
             .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
             .navigationDestination(for: AccountsPage.self) { _ in StandaloneReport(id: "networth") }
+            .startsGuideTour("accounts")
             .navigationDestination(item: $launchPage) { page in
                 switch page {
                 case .register(let id): TransactionsList(target: RegisterTarget(account: id))

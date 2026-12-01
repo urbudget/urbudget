@@ -58,6 +58,9 @@ import app.urbudget.nativeapp.ProposalCards
 import app.urbudget.nativeapp.BudgetUiState
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.TourStops
+import app.urbudget.nativeapp.PageHelp
+import app.urbudget.nativeapp.WeeklyReminder
+import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.fixImportText
@@ -130,7 +133,8 @@ internal fun pageTitle(page: String): String = morePages.firstOrNull { it.key ==
 private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val startPage = LocalPreferences.current.startPage
+    val preferences = LocalPreferences.current
+    val startPage = preferences.startPage
     var tab by rememberSaveable { mutableStateOf(if (startPage == "transactions") 1 else 0) }
     var lastTab by rememberSaveable { mutableStateOf(0) }
     var morePage by rememberSaveable { mutableStateOf("") }
@@ -158,8 +162,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     // Where a card's "Show in the budget" led: the page it led to takes it from here.
     var showing by remember { mutableStateOf<Showing?>(null) }
-    // The tour of the Budget page (GuideViews.kt): asked for from Help or Budget, shown over the app on Budget.
+    // The tour of a page (GuideViews.kt): Budget's asked for from Help or Budget, another page's from its help, shown over that page.
     val tour = remember { Tour() }
+    // What the guide has open over the app (LearnViews.kt): Learn, the weekly check-in, a page's help.
+    val guide = remember { GuideHost() }
     // A bank file being imported: kept while the assistant is open over it, to fix its lines. A rotation
     // or the Fold opening no longer remakes the screen, so the review keeps its choices too; this
     // holder still brings the import back if the activity is made again (a new text size, which it
@@ -373,16 +379,27 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     LaunchedEffect(requested, state.loading) {
         val page = requested ?: return@LaunchedEffect
         if (state.loading) return@LaunchedEffect
-        if (state.budget != null) openPage(page) else if (page == "Account & sync") morePage = page
+        // The weekly check-in's reminder opens the check-in over the page in front.
+        if (page == WeeklyReminder.PAGE) { if (state.budget != null) guide.checkin = true }
+        else if (state.budget != null) openPage(page) else if (page == "Account & sync") morePage = page
         PageRequests.page.value = null
     }
     fun openChildPage(page: String) {
         if (page == "Assistant") { assistant = true; return }
         parentPage = morePage; morePage = page
     }
-    // The tour is of the Budget page: asked for from Help, it goes there first, where Budget takes the request.
+    // Budget's tour, asked for from Help, goes there first, where Budget takes the request. Another page's
+    // is asked for from its own help: once that's closed and the page has settled, it starts on the stops on screen.
+    val tourTop = with(androidx.compose.ui.platform.LocalDensity.current) { WindowInsets.statusBars.getTop(this) + 64.dp.toPx() }
     LaunchedEffect(tour.requested) {
-        if (tour.requested > tour.handled && (tab != 0 || morePage.isNotEmpty() || accountFilter.isNotEmpty() || categoryFilter.isNotEmpty())) openTab(0)
+        if (tour.requested <= tour.handled) return@LaunchedEffect
+        if (tour.page == PageHelp.BUDGET) {
+            if (tab != 0 || morePage.isNotEmpty() || accountFilter.isNotEmpty() || categoryFilter.isNotEmpty()) openTab(0)
+            return@LaunchedEffect
+        }
+        tour.handled = tour.requested
+        tour.settle()
+        tour.beginPage(tourTop)
     }
     fun closePage() {
         if (parentPage.isNotEmpty()) { morePage = parentPage; parentPage = "" } else { morePage = ""; tab = lastTab }
@@ -395,6 +412,28 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         val back = returnTab
         categoryFilter = ""; accountFilter = ""; rangeFrom = ""; rangeThrough = ""; rangeSearch = ""; returnTab = -1; tab = back
     }
+    /**
+     * Does what a guide's button says (a tip, a milestone, a check-in step, How it adds up, Learn), in
+     * the app's own flows. Covering, assigning, funding a category and its target happen on Budget,
+     * which takes them from [GuideHost.budgetAsk] once it's showing.
+     */
+    fun guideAct(act: GuideAct) {
+        when (act.kind) {
+            "learn" -> guide.openLearn(act.lesson)
+            "lesson" -> guide.openLearn("minute")
+            "tour" -> tour.request()
+            "cover", "assign", "fund", "target" -> leaveForm { guide.budgetAsk = act; if (tab != 0 || morePage.isNotEmpty() || accountFilter.isNotEmpty() || categoryFilter.isNotEmpty()) openTab(0) }
+            "categorize" -> leaveForm { morePage = ""; parentPage = ""; openRegister(RegisterTarget(category = "__none"), 0) }
+            "reconcile" -> act.accountId?.let { id -> state.budget?.row("accounts", id) }?.let { openEditor("reconcile", it) }
+            "add" -> openEditor("transaction")
+            "import" -> openEditor("bankImport")
+            "addAccount" -> openEditor("account")
+            "guide" -> act.path?.let { vm.service("account_open", JSONObject().put("next", it)) }
+        }
+    }
+    // One lambda for the app's life, so providing it never redraws the pages; it does what guideAct does now.
+    val latestGuideAct by rememberUpdatedState<(GuideAct) -> Unit> { guideAct(it) }
+    val guideActs = remember { { act: GuideAct -> latestGuideAct(act) } }
     // A loan's actions, from its register, its payment category and its account menu (Planning.tsx's
     // LoanActions). Without details saved, each opens the account form at them.
     val loanActions = remember(vm) {
@@ -534,7 +573,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         tab, registerOpen = tab == 1 && accountFilter.isEmpty() && categoryFilter.isEmpty())
     CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
         LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant,
-        LocalImportSaid provides importSaid, LocalTour provides tour) {
+        LocalImportSaid provides importSaid, LocalTour provides tour, LocalGuide provides guide, LocalGuideAct provides guideActs) {
     Box(Modifier.fillMaxSize().background(ur.bg)) {
     // The app's own screen: the whole window, or its start side while the assistant shares it. Under the
     // assistant on a phone it's out of a screen reader's way, as a page under a sheet is. Only its own
@@ -688,8 +727,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     }
     }
-        // The tour of Budget, over everything on the app's side while it shows.
-        if (tour.active && tab == 0 && morePage.isEmpty() && budget != null && !state.loading) TourOverlay(tour)
+        // A page's tour, over everything on the app's side while it shows, on the page it's of.
+        val tourPage = when (tab) { 0 -> PageHelp.BUDGET; 1 -> PageHelp.TRANSACTIONS; 2 -> PageHelp.ACCOUNTS; 3 -> PageHelp.REPORTS; else -> null }
+        if (tour.active && tour.page == tourPage && morePage.isEmpty() && budget != null && !state.loading) TourOverlay(tour)
         // On a phone the assistant rises over a dimmed page; beside the app on a large screen both stay in use.
         AnimatedVisibility(assistant && budget != null && !assistantBeside, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             // Named for what a tap on it does, as the scrim of a sheet is.
@@ -765,6 +805,40 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 fixWithAssistant = { assistantController.prefill(fixImportText); assistant = true }) { editor = null; bankImport = null }
         }
         "ynabImport" -> YnabImportDialog(budget, vm) { editor = null }
+    }
+    // Learning the method, part two (LearnViews.kt): Learn, a page's help and the weekly check-in, over the app.
+    if (budget != null) CompositionLocalProvider(LocalGuide provides guide, LocalGuideAct provides guideActs) {
+        guide.help?.let { page ->
+            // The tour is offered when any of its stops is on screen now; Budget's goes to its top first, so it always is.
+            val learned = rememberLearn()?.firstOrNull()
+            val stops = learned?.tour(page)?.stops.orEmpty()
+            val tourHere = page == PageHelp.BUDGET || remember(stops) { tour.onScreen(stops, tourTop).isNotEmpty() }
+            PageHelpSheet(page, if (tourHere) ({ guide.help = null; tour.request(page, stops) }) else null,
+                openLesson = { lesson -> guide.help = null; guide.openLearn(lesson) }) { guide.help = null }
+        }
+        if (guide.checkin) CheckinSheet(budget, vm, act = { step, action ->
+            guide.checkin = false
+            guideAct(GuideAct(action.kind, step.categoryId, step.accountId))
+        }) { guide.checkin = false }
+        guide.learn?.let { start ->
+            val practicing = remember(budget) { isPracticeBudget(budget) }
+            val rememberedLearn = rememberLearn()?.firstOrNull()
+            LearnScreen(start, budget.text("currency"), practicing,
+                practice = { task ->
+                    // Try it, or Learn's card: the task picked (or the first not done) on the practice budget's Budget page.
+                    preferences.practiceTask = task
+                    guide.learn = null
+                    if (practicing) openTab(0) else vm.openPractice(budget.text("currency"))
+                },
+                leavePractice = { guide.learn = null; vm.leavePractice() },
+                showAround = { page ->
+                    guide.learn = null
+                    leaveForm {
+                        openTab(when (page) { PageHelp.TRANSACTIONS -> 1; PageHelp.ACCOUNTS -> 2; PageHelp.REPORTS -> 3; else -> 0 })
+                        tour.request(page, rememberedLearn?.tour(page)?.stops.orEmpty())
+                    }
+                }) { guide.learn = null }
+        }
     }
     }
     afterForm?.let { then ->

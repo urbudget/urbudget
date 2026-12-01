@@ -57,6 +57,9 @@ struct UnassignedSheet: View {
     /// Cash age in days (-1 when there isn't one yet), kept per month.
     @State private var age = Loaded<Int64>()
     private var cashAge: Int64? { age.value }
+    /// How Unassigned adds up, for the month shown (GuideLearn.swift).
+    @State private var explanation: GuideExplanation?
+    @State private var lesson: GuideLessonRequest?
 
     var body: some View {
         let currency = store.currency
@@ -104,6 +107,11 @@ struct UnassignedSheet: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                // The button above assigns, so the sum's own Assign is left out.
+                if let explanation {
+                    GuideExplainSection(explanation: explanation, skip: ["assign"], act: { _ in assignTo() },
+                                        learn: { lesson = GuideLessonRequest(lesson: $0) })
+                }
                 figuresSection(summary, carried: carried, currency: currency)
                 targetsSection(month, targets: targets, income: income, note: note, currency: currency)
                 ForEach(quickAssignGroups, id: \.self) { group in
@@ -127,6 +135,11 @@ struct UnassignedSheet: View {
         .loadPage("unassigned.outcomes", scope: store.month, version: store.version, into: $outcomes) {
             try await quickAssignOutcomes(store)
         }
+        .task(id: "\(store.version)|\(store.month)") {
+            let next = await Guide.explain(store, ["kind": "unassigned"])
+            if !Task.isCancelled, next != explanation { withAnimation(.snappy) { explanation = next } }
+        }
+        .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
         .loadPage("unassigned.age", scope: store.month, version: store.version, into: $age) { [month = store.month] in
             // As the desktop's month summary works it out: the reports engine for this month alone.
             let report = try? await store.query("reports", ["from": .string(month), "to": .string(month), "accountIds": [], "categoryIds": []])

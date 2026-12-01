@@ -1,0 +1,442 @@
+//! The habit: the first-month card's five milestones and its summary, and the weekly check-in
+//! (docs/plans/learn-the-method-2.md, part 5). Both read the budget as it is now; the apps keep
+//! a milestone done once it has been, so it never comes undone.
+use std::collections::BTreeSet;
+
+use chrono::{Datelike, Days, NaiveDate};
+use serde::Serialize;
+
+use super::{action, is_new, Phrase, TipAction};
+use crate::domain::{Budget, Cleared};
+use crate::engine;
+use crate::i18n::tr;
+use crate::ledger::{self, Flow};
+use crate::t;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Journey {
+    pub milestones: Vec<Milestone>,
+    /// Once all five are done: the first month in numbers, to show once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<Phrase>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Milestone {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub text: &'static str,
+    pub done: bool,
+    pub action: TipAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other: Option<TipAction>,
+    /// The lesson a "learn" action opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<&'static str>,
+}
+
+/// The first month's milestones, or none on a budget that isn't new (`is_new`). `ticks` are
+/// what the app recorded itself: "accounts" when the person said every account is in, and
+/// "moved" when they moved money between categories.
+pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<Journey>, String> {
+    if !is_new(budget, today) {
+        return Ok(None);
+    }
+    let month = today.get(..7).unwrap_or(today);
+    let summary = engine::calculate(budget, month)?;
+    let ticked = |id: &str| ticks.iter().any(|t| t == id);
+    let months: BTreeSet<&str> = budget.assignments.iter().filter(|a| a.amount != 0).map(|a| a.month.as_str()).collect();
+    let assigned_now = budget.assignments.iter().any(|a| a.month == month && a.amount != 0);
+    let milestone = |id, title, text, done, action, other, lesson| Milestone { id, title, text, done, action, other, lesson };
+    let has_account = budget.accounts.iter().any(|a| !a.archived && a.on_budget());
+    let milestones = vec![
+        milestone(
+            "accounts",
+            tr("Your money is in"),
+            tr("Add every account you spend from, cards included, with today's balance."),
+            has_account && ticked("accounts"),
+            action("addAccount", tr("Add an account")),
+            has_account.then(|| action("tick", tr("That's all of them"))),
+            None,
+        ),
+        milestone(
+            "assigned",
+            tr("All of it has a job"),
+            tr("Give what's in Unassigned jobs until it shows 0."),
+            summary.ready_to_assign == 0 && assigned_now,
+            action("assign", tr("Assign")),
+            None,
+            None,
+        ),
+        milestone(
+            "spending",
+            tr("Spending gets in"),
+            tr("Add what you spend as you go, or bring in your bank's file each week."),
+            spending_gets_in(budget),
+            action("add", tr("Add a transaction")),
+            None,
+            None,
+        ),
+        milestone(
+            "bent",
+            tr("The plan bent"),
+            tr("When a category goes red, cover it from one with money left. Changing the plan is part of it."),
+            ticked("moved"),
+            action("learn", tr("How overspending works")),
+            None,
+            Some("overspend"),
+        ),
+        milestone(
+            "second",
+            tr("A second month"),
+            tr("When next month comes, or new money does, give it its jobs."),
+            months.len() >= 2,
+            action("learn", tr("Getting a month ahead")),
+            None,
+            Some("ahead"),
+        ),
+    ];
+    let all = milestones.iter().all(|m| m.done);
+    Ok(Some(Journey { summary: if all { first_month(budget, &months)? } else { None }, milestones }))
+}
+
+/// Spending arrives by a route that lasts: a bank file was imported, or something was entered
+/// on three days within a week.
+fn spending_gets_in(budget: &Budget) -> bool {
+    let budgeted = |id: &str| budget.accounts.iter().any(|a| a.id == id && a.on_budget());
+    if budget.transactions.iter().any(|t| t.extra.contains_key("bankImportIds") || t.extra.contains_key("source")) {
+        return true;
+    }
+    let days: Vec<NaiveDate> = budget
+        .transactions
+        .iter()
+        .filter(|t| t.transfer_account_id.is_none() && t.amount < 0 && budgeted(&t.account_id))
+        .filter_map(|t| NaiveDate::parse_from_str(&t.date, "%Y-%m-%d").ok())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    days.windows(3).any(|w| (w[2] - w[0]).num_days() < 7)
+}
+
+/// "In October you planned 2,400.00, spent 1,870.40 and carried 529.60 into November."
+fn first_month(budget: &Budget, months: &BTreeSet<&str>) -> Result<Option<Phrase>, String> {
+    let Some(first) = months.first().copied() else { return Ok(None) };
+    let s = engine::calculate(budget, first)?;
+    let spending = |id: &str| budget.categories.iter().any(|c| c.id == id && c.payment_account().is_none());
+    let spent: i64 = -s.categories.iter().filter(|c| spending(&c.id)).map(|c| c.activity).sum::<i64>();
+    let carried: i64 = s.categories.iter().map(|c| c.available.max(0)).sum();
+    let next = NaiveDate::parse_from_str(&format!("{first}-01"), "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
+        .map(|d| d.format("%Y-%m").to_string())
+        .unwrap_or_default();
+    Ok(Some(
+        Phrase::new(t!("In {month} you planned {amount}, spent {amount2} and carried {amount3} into {month2}.", month = "{month}", amount = "{amount}", amount2 = "{amount2}", amount3 = "{amount3}", month2 = "{month2}"))
+            .amounts(vec![s.assigned, spent.max(0), carried])
+            .months(vec![first.to_owned(), next]),
+    ))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checkin {
+    pub steps: Vec<Step>,
+    /// The line it ends with.
+    pub closing: Phrase,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    /// "spending", "categorize", "reconcile", "cover" or "assign".
+    pub id: &'static str,
+    pub title: &'static str,
+    pub detail: Phrase,
+    /// Nothing to do in this step this week. Bringing in spending is never done: only the
+    /// person knows what they spent.
+    pub done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<TipAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other: Option<TipAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+}
+
+/// How long since an account was checked against the bank before the check-in asks again.
+const RECONCILE_DAYS: i64 = 30;
+
+/// Transactions still waiting for a category: spending with none, and imports in the
+/// "Uncategorized" category bank imports make (bank_import.rs).
+pub fn needs_category(budget: &Budget) -> usize {
+    let budgeted = |id: &str| budget.accounts.iter().any(|a| a.id == id && a.on_budget());
+    let waiting: BTreeSet<&str> = budget
+        .categories
+        .iter()
+        .filter(|c| c.group == "Needs review" && (c.name == "Uncategorized" || c.name == "Uncategorized Transactions"))
+        .map(|c| c.id.as_str())
+        .collect();
+    budget
+        .transactions
+        .iter()
+        .filter(|t| budgeted(&t.account_id) && t.transfer_account_id.as_deref().is_none_or(|other| !budgeted(other)))
+        .filter(|t| {
+            t.splits.iter().any(|s| match s.category_id.as_deref() {
+                Some(id) => waiting.contains(id),
+                None => s.amount < 0 && ledger::classify(t, s, s.amount) == Flow::Uncategorized,
+            })
+        })
+        .count()
+}
+
+fn days_between(from: &str, to: &str) -> Option<i64> {
+    let parse = |d: &str| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+    Some((parse(to)? - parse(from)?).num_days())
+}
+
+pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
+    let month = today.get(..7).unwrap_or(today);
+    let summary = engine::calculate(budget, month)?;
+    let budgeted = |id: &str| budget.accounts.iter().any(|a| a.id == id && a.on_budget());
+    let step = |id, title, detail, done, action| Step { id, title, detail, done, action, other: None, account_id: None, category_id: None };
+
+    let last = budget.transactions.iter().filter(|t| budgeted(&t.account_id) && t.date.as_str() <= today).map(|t| t.date.as_str()).max();
+    let spending = Step {
+        other: Some(action("import", tr("Import a file"))),
+        ..step(
+            "spending",
+            tr("Bring in what you spent"),
+            Phrase::new(match last.and_then(|d| days_between(d, today)) {
+                None => t!("Nothing entered yet."),
+                Some(0) => t!("Last entry today."),
+                Some(days) => t!("Last entry {days|# day ago|# days ago}.", days),
+            }),
+            false,
+            Some(action("add", tr("Add a transaction"))),
+        )
+    };
+
+    let waiting = needs_category(budget);
+    let categorize = step(
+        "categorize",
+        tr("Give everything a category"),
+        Phrase::new(if waiting == 0 { t!("Everything has a category.") } else { t!("{waiting|# transaction needs a category|# transactions need a category}.", waiting) }),
+        waiting == 0,
+        (waiting > 0).then(|| action("categorize", tr("Categorize"))),
+    );
+
+    // The account that has gone longest without being checked, among those with something
+    // cleared to check.
+    let stale = budget
+        .accounts
+        .iter()
+        .filter(|a| !a.archived && a.on_budget())
+        .filter_map(|a| {
+            let mine = |t: &&crate::domain::Transaction| t.account_id == a.id || t.transfer_account_id.as_deref() == Some(a.id.as_str());
+            let status = |t: &crate::domain::Transaction| if t.account_id == a.id { t.status } else { t.transfer_status.unwrap_or(t.status) };
+            let cleared = budget.transactions.iter().filter(mine).any(|t| status(t) == Cleared::Cleared);
+            let checked = budget.transactions.iter().filter(mine).filter(|t| status(t) == Cleared::Reconciled).map(|t| t.date.as_str()).max();
+            let age = checked.and_then(|d| days_between(d, today));
+            (cleared && age.is_none_or(|days| days > RECONCILE_DAYS)).then_some((a, age))
+        })
+        .max_by_key(|(_, age)| age.unwrap_or(i64::MAX));
+    let reconcile = match stale {
+        Some((account, age)) => Step {
+            account_id: Some(account.id.clone()),
+            ..step(
+                "reconcile",
+                tr("Check an account against your bank"),
+                Phrase::new(match age {
+                    None => t!("{account} hasn't been checked against your bank yet.", account = account.name),
+                    Some(days) => t!("{account} was last checked {days|# day ago|# days ago}.", account = account.name, days),
+                }),
+                false,
+                Some(action("reconcile", tr("Reconcile"))),
+            )
+        },
+        None => {
+            // Nothing to check yet is different from checked: only say checked when one was.
+            let checked = budget.transactions.iter().any(|t| {
+                (t.status == Cleared::Reconciled || t.transfer_status == Some(Cleared::Reconciled))
+                    && days_between(&t.date, today).is_some_and(|days| days <= RECONCILE_DAYS)
+            });
+            let said = if checked { t!("Your accounts have been checked this month.") } else { t!("Nothing has cleared your bank yet, so there's nothing to check.") };
+            step("reconcile", tr("Check an account against your bank"), Phrase::new(said), true, None)
+        }
+    };
+
+    let hidden = |id: &str| budget.categories.iter().any(|c| c.id == id && super::hidden(c));
+    let red: Vec<_> = summary.categories.iter().filter(|c| c.available < 0 && !hidden(&c.id)).collect();
+    let cover = Step {
+        category_id: red.first().map(|c| c.id.clone()),
+        ..step(
+            "cover",
+            tr("Cover what's red"),
+            Phrase::new(if red.is_empty() { t!("Nothing is overspent.") } else { t!("{count|# category is|# categories are} overspent.", count = red.len()) }),
+            red.is_empty(),
+            (!red.is_empty()).then(|| action("cover", tr("Cover it"))),
+        )
+    };
+
+    let ready = summary.ready_to_assign;
+    let assign = step(
+        "assign",
+        tr("Give new money its jobs"),
+        match ready {
+            0 => Phrase::new(t!("All of your money has a job.")),
+            n if n > 0 => Phrase::new(t!("{amount} is waiting for a job.", amount = "{amount}")).amounts(vec![n]),
+            n => Phrase::new(t!("{amount} more is assigned than you have.", amount = "{amount}")).amounts(vec![-n]),
+        },
+        ready == 0,
+        (ready != 0).then(|| action("assign", tr("Assign"))),
+    );
+
+    Ok(Checkin { steps: vec![spending, categorize, reconcile, cover, assign], closing: closing(budget, &summary, today) })
+}
+
+/// "Groceries has 75.80 left for the 9 days left this month": of the categories with money left,
+/// the one spent from most this month.
+fn closing(budget: &Budget, summary: &crate::domain::Summary, today: &str) -> Phrase {
+    let spending = |id: &str| budget.categories.iter().find(|c| c.id == id && c.payment_account().is_none() && !super::hidden(c));
+    let most = summary.categories.iter().filter(|c| c.activity < 0 && c.available > 0).filter_map(|c| Some((spending(&c.id)?, c))).min_by_key(|(_, c)| c.activity);
+    let left = NaiveDate::parse_from_str(today, "%Y-%m-%d").ok().and_then(|d| {
+        let next = d.with_day(1)?.checked_add_months(chrono::Months::new(1))?;
+        Some((next - Days::new(1) - d).num_days() + 1)
+    });
+    match (most, left) {
+        (Some((category, row)), Some(days)) if row.available > 0 => Phrase::new(t!(
+            "{category} has {amount} left for the {days|# day|# days} left this month.",
+            category = category.name,
+            amount = "{amount}",
+            days
+        ))
+        .amounts(vec![row.available]),
+        _ => Phrase::new(t!("That's it for this week.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{Assignment, Split, Transaction};
+    use crate::test_support::{purchase, sample};
+
+    const TODAY: &str = "2026-10-20";
+
+    fn ticks(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| (*s).to_owned()).collect()
+    }
+    fn done(b: &Budget, ids: &[&str]) -> Vec<&'static str> {
+        journey(b, TODAY, &ticks(ids)).unwrap().unwrap().milestones.into_iter().filter(|m| m.done).map(|m| m.id).collect()
+    }
+    fn spend_on(b: &mut Budget, date: &str) {
+        let mut p = purchase();
+        p.id = format!("on-{date}");
+        p.date = date.into();
+        p.account_id = "cash".into();
+        p.amount = -1_000;
+        p.splits[0].amount = -1_000;
+        b.transactions.push(p);
+    }
+
+    #[test]
+    fn milestones_follow_the_budget_and_the_apps_ticks() {
+        let mut b = sample();
+        assert_eq!(done(&b, &[]), Vec::<&str>::new());
+        assert_eq!(done(&b, &["accounts", "moved"]), ["accounts", "bent"]);
+        // Everything assigned.
+        let ready = engine::calculate(&b, "2026-10").unwrap().ready_to_assign;
+        b.assignments[0].amount += ready;
+        assert!(done(&b, &[]).contains(&"assigned"));
+        // Three days of spending within a week.
+        for day in ["2026-10-02", "2026-10-05", "2026-10-07"] {
+            spend_on(&mut b, day);
+        }
+        assert!(done(&b, &[]).contains(&"spending"));
+        b.assignments.push(Assignment { extra: Default::default(), month: "2026-11".into(), category_id: "food".into(), amount: 100 });
+        let journey = journey(&b, TODAY, &ticks(&["accounts", "moved"])).unwrap().unwrap();
+        assert!(journey.milestones.iter().all(|m| m.done));
+        let summary = journey.summary.unwrap();
+        assert_eq!(summary.months, ["2026-10", "2026-11"]);
+        assert_eq!(summary.amounts[0], engine::calculate(&b, "2026-10").unwrap().assigned);
+    }
+
+    #[test]
+    fn three_days_spread_over_more_than_a_week_isnt_a_habit_yet() {
+        let mut b = sample();
+        for day in ["2026-10-01", "2026-10-06", "2026-10-12"] {
+            spend_on(&mut b, day);
+        }
+        assert!(!done(&b, &[]).contains(&"spending"));
+        let mut imported = sample();
+        let mut p = purchase();
+        p.extra.insert("bankImportIds".into(), serde_json::json!(["x"]));
+        imported.transactions.push(p);
+        assert!(done(&imported, &[]).contains(&"spending"));
+    }
+
+    #[test]
+    fn no_journey_on_a_budget_with_history() {
+        let mut b = sample();
+        b.assignments.push(Assignment { extra: Default::default(), month: "2025-01".into(), category_id: "food".into(), amount: 100 });
+        assert!(journey(&b, TODAY, &[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_checkin_says_what_each_step_has_to_do() {
+        let mut b = sample();
+        spend_on(&mut b, "2026-10-17");
+        let mut none = purchase();
+        none.id = "no-category".into();
+        none.account_id = "cash".into();
+        none.splits = vec![Split { extra: Default::default(), category_id: None, amount: -5_000 }];
+        b.transactions.push(none);
+        let c = checkin(&b, TODAY).unwrap();
+        let step = |id: &str| c.steps.iter().find(|s| s.id == id).unwrap().clone();
+        assert_eq!(step("spending").detail.text, "Last entry 3 days ago.");
+        assert_eq!(step("categorize").detail.text, "1 transaction needs a category.");
+        assert!(!step("categorize").done);
+        // The fixture's purchases are cleared, and none has been reconciled.
+        assert!(!step("reconcile").done);
+        assert!(step("cover").done);
+        assert_eq!(step("assign").detail.amounts.len(), 1);
+        // Groceries… here Food, spent from most, has money left for the 12 days to the 31st.
+        assert_eq!(c.closing.text, "Food has {amount} left for the 12 days left this month.");
+        // A category spent to nothing isn't the one to name.
+        let mut gone = b.clone();
+        let mut rent = purchase();
+        rent.id = "rent".into();
+        rent.account_id = "cash".into();
+        rent.amount = -19_000;
+        rent.splits[0].amount = -19_000;
+        gone.transactions.push(rent);
+        let food_left = engine::calculate(&gone, "2026-10").unwrap().categories.into_iter().find(|c| c.id == "food").unwrap().available;
+        assert_eq!(food_left, 0, "Food is spent to nothing");
+        assert_eq!(checkin(&gone, TODAY).unwrap().closing.text, "That's it for this week.");
+    }
+
+    #[test]
+    fn with_nothing_cleared_there_is_nothing_to_check() {
+        let c = checkin(&sample(), TODAY).unwrap();
+        let reconcile = c.steps.iter().find(|s| s.id == "reconcile").unwrap();
+        assert!(reconcile.done);
+        assert_eq!(reconcile.detail.text, "Nothing has cleared your bank yet, so there's nothing to check.");
+    }
+
+    #[test]
+    fn an_account_never_checked_is_asked_about() {
+        let mut b = sample();
+        let mut t = Transaction { status: Cleared::Cleared, ..purchase() };
+        t.account_id = "cash".into();
+        b.transactions.push(t);
+        let c = checkin(&b, TODAY).unwrap();
+        let reconcile = c.steps.iter().find(|s| s.id == "reconcile").unwrap();
+        assert!(!reconcile.done);
+        assert_eq!(reconcile.account_id.as_deref(), Some("cash"));
+        assert_eq!(reconcile.detail.text, "Cash hasn't been checked against your bank yet.");
+    }
+}

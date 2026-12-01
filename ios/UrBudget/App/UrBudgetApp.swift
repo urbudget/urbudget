@@ -480,18 +480,30 @@ struct MainTabs: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: actions.panel?.id)
-        // The tour of Budget, over the tabs and their bar; asked for from anywhere, it goes there.
+        // A page's tour, over the tabs and their bar; asked for from anywhere, it goes to the page.
         .overlay { GuideTourLayer() }
-        .onChange(of: GuideTour.shared.request) { _, request in if request != nil { tab = .budget } }
-        // Another tab (a keyboard shortcut) ends it: its stops are Budget's.
-        .onChange(of: tab) { _, tab in if tab != .budget { GuideTour.shared.end() } }
+        .onChange(of: GuideTour.shared.request) { _, request in if request != nil { tab = Self.tab(for: GuideTour.shared.page) } }
+        // Another tab (a keyboard shortcut) ends it: its stops are its page's.
+        .onChange(of: tab) { _, tab in if tab != Self.tab(for: GuideTour.shared.page) { GuideTour.shared.end() } }
         .onDisappear { GuideTour.shared.end() }
+        // The weekly check-in (its reminder, or Help) opens on Budget.
+        .onChange(of: AppActions.shared.checkin, initial: true) { _, request in if request != nil { tab = .budget } }
         .measuringSpan($window)
         .onChange(of: side != nil, initial: true) { _, fits in
             actions.besideFits = fits
             // The window narrowed (or the phone folded) with the assistant beside the app: it
             // closes, its conversation kept.
             if !fits { actions.panel = nil }
+        }
+    }
+
+    /// The tab a page's tour is on.
+    private static func tab(for page: String) -> AppTab {
+        switch page {
+        case "transactions": return .transactions
+        case "accounts": return .accounts
+        case "reports": return .reports
+        default: return .budget
         }
     }
 
@@ -597,8 +609,8 @@ struct TransactionEditorRequest: Identifiable {
 struct AddTransactionButton: View {
     var account = ""
     var compact = false
-    /// Budget's, which the tour points at.
-    var guide = false
+    /// The tour stop it is (Budget's, or the Transactions tab's), when a tour points at it.
+    var guide: GuideStop?
     @State private var editing: TransactionEditorRequest?
     /// On a wide window's Transactions tab the new transaction opens beside the register.
     @Environment(\.editorPane) private var pane
@@ -637,7 +649,7 @@ struct AddTransactionButton: View {
         }
         .buttonStyle(.plain)
         .glassCapsule()
-        .guideTarget(.add, guide)
+        .guideTarget(guide)
         .animation(.snappy(duration: 0.28), value: compact)
         .padding(.trailing, 16)
         .padding(.bottom, 12 + dockRoom + rise)
@@ -698,11 +710,15 @@ struct BudgetActionsMenu: View {
     var place = "assistant"
     var account = ""
     var category = ""
+    /// Budget's weekly check-in, in its menu.
+    var checkin: (() -> Void)?
+    /// The page whose help the menu offers, where the bar has no room for its own ? (Transactions).
+    var help: String?
     @State private var page: Page?
     @State private var asking: AssistantRequest?
 
     enum Page: String, Identifiable {
-        case library, settings, sync, assistant
+        case library, settings, sync, assistant, help
         var id: String { rawValue }
     }
 
@@ -715,6 +731,14 @@ struct BudgetActionsMenu: View {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!store.redoAvailable || store.busy)
             Divider()
+            if let checkin {
+                Button(action: checkin) { Label("Weekly check-in", systemImage: "checklist") }
+                Divider()
+            }
+            if help != nil {
+                Button { page = .help } label: { Label("Help with this page", systemImage: "questionmark.circle") }
+                Divider()
+            }
             Button { page = .library } label: { Label("Budgets", systemImage: "books.vertical") }
             // Also a button on the bar; here too, for a bar too crowded to show it (an iPad's, with its tabs).
             Button {
@@ -736,10 +760,15 @@ struct BudgetActionsMenu: View {
                 }
         }
         .accessibilityLabel(sync.conflicts > 0 ? Text("More actions, a synced budget needs review") : sync.needsYou ? Text("More actions, sync is paused") : Text("More actions"))
+        // Help's tour and weekly check-in go to their page: Settings, open from here, makes way.
+        .onChange(of: GuideTour.shared.request) { _, request in if request != nil { page = nil } }
+        .onChange(of: AppActions.shared.checkin) { _, request in if request != nil { page = nil } }
         .sheet(item: $page) { page in
             switch page {
             case .assistant:
                 AssistantView(request: asking)
+            case .help:
+                GuidePageHelp(page: help ?? "")
             case .library, .settings, .sync:
                 NavigationStack {
                     Group {

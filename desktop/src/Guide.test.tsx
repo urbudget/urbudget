@@ -1,9 +1,53 @@
+import type React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const learnContent: Learn = {
+  tracks: [
+    {
+      id: "method",
+      title: "The method",
+      lessons: [
+        {
+          id: "numbers",
+          title: "Three numbers on every category",
+          summary: "Assigned, Activity and Available.",
+          cards: [{ id: "available", title: "Available: what's left, and it stays", text: "It carries over.", rows: [{ label: "Assigned", amount: 30000 }], total: { label: "Available", amount: 30000 } }],
+          question: { text: "What happens to what's left?", answers: ["It goes back", "It stays", "It's gone"], right: 1, why: "What's left carries over." },
+        },
+        {
+          id: "cardPay",
+          title: "Paying by card",
+          summary: "Where the money goes.",
+          cards: [{ id: "moves", title: "The money moves", text: "To the card's category.", rows: [] }],
+          task: "cardBuy",
+        },
+      ],
+    },
+  ],
+  glossary: [
+    { id: "available", term: "Available", text: "What a category has left.", lesson: "numbers" },
+    { id: "cashAge", term: "Cash age", text: "How long money waits.", lesson: "ahead" },
+  ],
+  tours: [{ page: "transactions", title: "Tour of Transactions", stops: [{ id: "add", text: "Add what you spend here." }] }],
+  tasks: [
+    { id: "cardBuy", title: "Buy dinner by card", hint: "Add a purchase on the card.", done: "Dining out went down." },
+    { id: "cardPay", title: "Pay the card", hint: "Add a transfer.", done: "The payment category went down." },
+  ],
+};
 
 vi.mock("./bridge", () => ({
   api: {
     guideTip: vi.fn(),
+    guideExplain: vi.fn(),
+    guideCheckin: vi.fn(),
+    guideJourney: vi.fn(async () => null),
+    guideTasks: vi.fn(async () => []),
+    practiceBudget: vi.fn(),
+    createBudget: vi.fn(),
+    listBudgets: vi.fn(async () => []),
+    deleteBudget: vi.fn(),
+    guideLearn: vi.fn(async () => learnContent),
     guideLesson: vi.fn(async () => [
       { id: "have", title: "Budget the money you have", text: "Start with today.", rows: [{ label: "Checking", amount: 80000 }] },
       { id: "again", title: "When money comes in, do it again", text: "New money lands in Unassigned.", rows: [{ label: "Pay", amount: 120000, tone: "positive" }] },
@@ -17,7 +61,7 @@ vi.mock("./cloud", async (original) => {
 import { api } from "./bridge";
 import { cloud } from "./cloud";
 import { GuideHost, GuideRows, GuideTipCard } from "./Guide";
-import { fillTip, markSeen, seenTips, startTour, TOUR_STOPS, type Tip } from "./guideState";
+import { addToList, fillPhrase, fillTip, GuideActionsContext, guideList, markSeen, openCheckin, openExplain, openLearn, practice, seenTips, startTour, TOUR_STOPS, type GuideActions, type Learn, type Tip } from "./guideState";
 import { money } from "./format";
 import { getPref, setPref } from "./prefs";
 import { ToastProvider } from "./ui";
@@ -123,7 +167,7 @@ it("the welcome tip opens How it works, whose last card starts the tour", async 
   render(
     <ToastProvider>
       <GuideTipCard budget={budget} month={month} onCover={vi.fn()} onAssign={vi.fn()} />
-      <GuideHost toBudget={toBudget} />
+      <GuideHost toPage={toBudget} />
     </ToastProvider>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "How it works" }));
@@ -131,11 +175,12 @@ it("the welcome tip opens How it works, whose last card starts the tour", async 
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   const dialog = screen.getByRole("dialog", { name: "How budgeting works" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Show me around" }));
-  expect(toBudget).toHaveBeenCalledOnce();
+  expect(toBudget).toHaveBeenCalledWith("budget");
   expect(seenTips()).toEqual(["welcome"]);
+  expect(guideList("lessons")).toEqual(["minute"]);
 });
 
-it("a card tip opens urbudget.app's guide to cards", async () => {
+it("the first version's card tip still opens urbudget.app's guide to cards", async () => {
   vi.mocked(api.guideTip).mockResolvedValue({
     id: "card",
     title: "Paying by card",
@@ -177,11 +222,11 @@ it("the tour goes to Budget and walks its stops, then closes", async () => {
   render(
     <ToastProvider>
       {page()}
-      <GuideHost toBudget={toBudget} />
+      <GuideHost toPage={toBudget} />
     </ToastProvider>,
   );
   act(() => startTour());
-  expect(toBudget).toHaveBeenCalledOnce();
+  expect(toBudget).toHaveBeenCalledWith("budget");
   const tour = await screen.findByRole("dialog", { name: "Tour of the Budget page" });
   for (const [i, stop] of TOUR_STOPS.entries()) {
     expect(within(tour).getByText(stop.text)).toBeTruthy();
@@ -196,7 +241,7 @@ it("leaves out a stop whose control isn't on the page, and Escape ends the tour"
   render(
     <ToastProvider>
       {page({ categories: false })}
-      <GuideHost toBudget={vi.fn()} />
+      <GuideHost toPage={vi.fn()} />
     </ToastProvider>,
   );
   act(() => startTour());
@@ -206,28 +251,198 @@ it("leaves out a stop whose control isn't on the page, and Escape ends the tour"
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("Settings opens the lesson and the tour any time, and switches the tips", async () => {
+it("Settings opens Learn and the tour any time, and switches the tips", async () => {
   laidOut();
   const toBudget = vi.fn();
   render(
     <ToastProvider>
       {page()}
       <GuideRows />
-      <GuideHost toBudget={toBudget} />
+      <GuideHost toPage={toBudget} />
     </ToastProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Open" }));
-  await screen.findByRole("heading", { name: "Budget the money you have" });
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  // From Settings it simply ends.
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }));
+  fireEvent.click(screen.getByRole("button", { name: "Learn" }));
+  const learn = await screen.findByRole("dialog", { name: "Learn" });
+  expect(within(learn).getByText("Three numbers on every category")).toBeTruthy();
+  fireEvent.keyDown(learn, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show me around" }));
-  expect(toBudget).toHaveBeenCalledOnce();
+  expect(toBudget).toHaveBeenCalledWith("budget");
   expect(await screen.findByRole("dialog", { name: "Tour of the Budget page" })).toBeTruthy();
   fireEvent.keyDown(document, { key: "Escape" });
   const tips = screen.getByRole("switch", { name: /Tips for new budgets/ });
   expect((tips as HTMLInputElement).checked).toBe(true);
   fireEvent.click(tips);
   expect(getPref("tips")).toBe(false);
+});
+
+// Part two (learn-the-method-2.md).
+
+const actions = (over: Partial<GuideActions> = {}): GuideActions => ({
+  categorize: vi.fn(),
+  reconcile: vi.fn(),
+  add: vi.fn(),
+  import: vi.fn(),
+  addAccount: vi.fn(),
+  openBudget: vi.fn(async () => {}),
+  budgetId: "mine",
+  ...over,
+});
+const withActions = (a: GuideActions, children: React.ReactNode) => (
+  <ToastProvider>
+    <GuideActionsContext.Provider value={a}>{children}</GuideActionsContext.Provider>
+  </ToastProvider>
+);
+
+it("fills every amount and month a phrase has", () => {
+  const parts = fillPhrase(
+    { text: "{amount} set aside of {amount2}; {amount3} to go by {month2}, from {month}.", amounts: [100, 200, 300], months: ["2026-10", "2026-11"] },
+    (c) => "$" + c / 100,
+    (m) => m,
+  );
+  expect(parts.filter((p) => p.bold).map((p) => p.text)).toEqual(["$1", "$2", "$3"]);
+  expect(parts.map((p) => p.text).join("")).toBe("$1 set aside of $2; $3 to go by 2026-11, from 2026-10.");
+});
+
+it("Learn walks a lesson to its question, says why, and keeps it done", async () => {
+  render(withActions(actions(), <GuideHost toPage={vi.fn()} budget={budget} month={month} />));
+  act(() => openLearn("numbers"));
+  const dialog = await screen.findByRole("dialog", { name: "Three numbers on every category" });
+  expect(within(dialog).getByText("Available: what's left, and it stays")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  expect(within(dialog).getByText("Check yourself")).toBeTruthy();
+  expect(guideList("lessons")).toEqual(["numbers"]);
+  fireEvent.click(within(dialog).getByRole("radio", { name: /It goes back/ }));
+  expect(within(dialog).getByText(/Not quite/)).toBeTruthy();
+  expect(within(dialog).getByText(/What's left carries over\./)).toBeTruthy();
+  // Every answer is settled once one is chosen.
+  expect((within(dialog).getByRole("radio", { name: /It stays/ }) as HTMLButtonElement).disabled).toBe(true);
+  // Done goes back to the list, where the lesson is ticked.
+  fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+  const list = await screen.findByRole("dialog", { name: "Learn" });
+  expect(within(list).getByText("1 of 2")).toBeTruthy();
+});
+
+it("the glossary finds a word, and its lesson is a click away", async () => {
+  render(withActions(actions(), <GuideHost toPage={vi.fn()} budget={budget} month={month} />));
+  act(() => openLearn(undefined, true));
+  const dialog = await screen.findByRole("dialog", { name: "Glossary" });
+  fireEvent.change(within(dialog).getByRole("searchbox", { name: "Search the glossary" }), { target: { value: "waits" } });
+  expect(within(dialog).queryByText("Available")).toBeNull();
+  expect(within(dialog).getByText("Cash age")).toBeTruthy();
+  fireEvent.change(within(dialog).getByRole("searchbox", { name: "Search the glossary" }), { target: { value: "" } });
+  fireEvent.click(within(dialog).getAllByRole("button", { name: "Lesson" })[0]);
+  expect(await screen.findByRole("dialog", { name: "Three numbers on every category" })).toBeTruthy();
+});
+
+it("Try it makes the practice budget, keeps it apart, and opens it on the task", async () => {
+  const practiceBudget: Budget = { ...budget, name: "Practice" };
+  vi.mocked(api.practiceBudget).mockResolvedValue(practiceBudget);
+  vi.mocked(api.createBudget).mockResolvedValue("practice-1");
+  const a = actions();
+  render(withActions(a, <GuideHost toPage={vi.fn()} budget={budget} month={month} />));
+  act(() => openLearn("cardPay"));
+  const dialog = await screen.findByRole("dialog", { name: "Paying by card" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Try it" }));
+  await vi.waitFor(() => expect(a.openBudget).toHaveBeenCalledWith("practice-1"));
+  // Local only: never synced.
+  expect(api.createBudget).toHaveBeenCalledWith(practiceBudget, undefined, true);
+  expect(practice.id()).toBe("practice-1");
+  expect(practice.from()).toBe("mine");
+  expect(practice.task()).toBe("cardBuy");
+});
+
+it("How it adds up shows the sum, what it means, and the lesson", async () => {
+  vi.mocked(api.guideExplain).mockResolvedValue({
+    title: "How Unassigned adds up",
+    lines: [
+      { label: "In your budget accounts", amount: 240000 },
+      { label: "Held in categories", amount: -233580 },
+    ],
+    total: { label: "Unassigned", amount: 6420 },
+    says: [{ text: "{amount} has no job yet.", amounts: [6420], months: [] }],
+    action: { kind: "assign", label: "Assign" },
+    lesson: "numbers",
+  });
+  render(withActions(actions(), <GuideHost toPage={vi.fn()} budget={budget} month={month} />));
+  act(() => openExplain({ kind: "unassigned" }));
+  const dialog = await screen.findByRole("dialog", { name: "How Unassigned adds up" });
+  expect(api.guideExplain).toHaveBeenCalledWith(budget, month, { kind: "unassigned" }, expect.anything());
+  expect(within(dialog).getByText("Held in categories")).toBeTruthy();
+  expect(within(dialog).getByText(money(6420, { symbol: true }), { selector: "strong" })).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Learn more" }));
+  expect(await screen.findByRole("dialog", { name: "Three numbers on every category" })).toBeTruthy();
+});
+
+it("the weekly check-in lists its steps, and a step's button does its job", async () => {
+  vi.mocked(api.guideCheckin).mockResolvedValue({
+    steps: [
+      { id: "spending", title: "Bring in what you spent", detail: { text: "Last entry 3 days ago.", amounts: [], months: [] }, done: false, action: { kind: "add", label: "Add a transaction" } },
+      { id: "reconcile", title: "Check an account against your bank", detail: { text: "Checking hasn't been checked yet.", amounts: [], months: [] }, done: false, action: { kind: "reconcile", label: "Reconcile" }, accountId: "checking" },
+      { id: "cover", title: "Cover what's red", detail: { text: "Nothing is overspent.", amounts: [], months: [] }, done: true },
+    ],
+    closing: { text: "That's it for this week.", amounts: [], months: [] },
+  });
+  const a = actions();
+  render(withActions(a, <GuideHost toPage={vi.fn()} budget={budget} month={month} />));
+  act(() => openCheckin());
+  const dialog = await screen.findByRole("dialog", { name: "Weekly check-in" });
+  expect(within(dialog).getByText("That's it for this week.")).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reconcile" }));
+  expect(a.reconcile).toHaveBeenCalledWith("checking");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("a tip that teaches opens its lesson in Learn", async () => {
+  vi.mocked(api.guideTip).mockResolvedValue({
+    id: "cardPaid",
+    title: "Paying a card",
+    text: "Paying Visa is a transfer, not spending.",
+    action: { kind: "learn", label: "How card payments work" },
+    lesson: "cardPay",
+    amounts: [],
+    months: [],
+  });
+  render(
+    withActions(
+      actions(),
+      <>
+        <GuideTipCard budget={budget} month={month} onCover={vi.fn()} onAssign={vi.fn()} />
+        <GuideHost toPage={vi.fn()} budget={budget} month={month} />
+      </>,
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "How card payments work" }));
+  expect(await screen.findByRole("dialog", { name: "Paying by card" })).toBeTruthy();
+  expect(seenTips()).toEqual(["cardPaid"]);
+});
+
+it("another page's tour comes from the engine, pointing at that page's controls", async () => {
+  laidOut();
+  const toPage = vi.fn();
+  render(
+    withActions(
+      actions(),
+      <>
+        <button data-tour="transactions-add">Add transaction</button>
+        <GuideHost toPage={toPage} budget={budget} month={month} />
+      </>,
+    ),
+  );
+  await vi.waitFor(() => expect(api.guideLearn).toHaveBeenCalled());
+  await act(async () => {});
+  act(() => startTour("transactions"));
+  expect(toPage).toHaveBeenCalledWith("transactions");
+  const tour = await screen.findByRole("dialog", { name: "Tour of Transactions" });
+  expect(within(tour).getByText("Add what you spend here.")).toBeTruthy();
+  expect(within(tour).getByText("1 of 1")).toBeTruthy();
+});
+
+it("a list kept on the device holds each id once", () => {
+  addToList("ticks", "moved", "a");
+  addToList("ticks", "moved", "a");
+  addToList("ticks", "accounts", "a");
+  expect(guideList("ticks", "a")).toEqual(["moved", "accounts"]);
+  // Each budget's first month is its own.
+  expect(guideList("ticks", "b")).toEqual([]);
 });

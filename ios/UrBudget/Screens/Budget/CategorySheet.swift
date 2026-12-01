@@ -72,6 +72,9 @@ struct CategorySheet: View {
     @State private var started = false
     @State private var paying: String?
     @State private var loanFor: String?
+    /// How this category's Available adds up, for the month shown (GuideLearn.swift).
+    @State private var explanation: GuideExplanation?
+    @State private var lesson: GuideLessonRequest?
 
     private var category: JSON? { store.budget?.row("categories", id: categoryId) }
     private var total: JSON? { store.summary?.rows("categories").first { $0.text("id") == categoryId } }
@@ -103,6 +106,13 @@ struct CategorySheet: View {
             try await loadSuggestions(categoryId, editing: editingAssigned)
         }
         .sheet(isPresented: $noting) { NoteEditor(categoryId: categoryId) }
+        .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
+        .task(id: "\(store.version)|\(store.month)|\(categoryId)") {
+            let next = await Guide.explain(store, ["kind": "category", "id": .string(categoryId)])
+            guard !Task.isCancelled else { return }
+            // Another category's sum goes at once; this one's new figures move in.
+            if next?.categoryId != explanation?.categoryId { explanation = next } else if next != explanation { withAnimation(.snappy) { explanation = next } }
+        }
         .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
         .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
         .assistant($asking)
@@ -301,6 +311,16 @@ struct CategorySheet: View {
                     NavigationLink(value: CategoryRoute.target) {
                         Label(target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
                     }
+                }
+                // Covering is the Cover overspending button above, so the sum's own is left out.
+                if let explanation, explanation.categoryId == categoryId {
+                    GuideExplainSection(explanation: explanation, skip: ["cover"], act: { action in
+                        switch action.kind {
+                        case "fund": beginAssigning()
+                        case "cover": move(categoryId, "from")
+                        default: break
+                        }
+                    }, learn: { lesson = GuideLessonRequest(lesson: $0) })
                 }
                 ForEach(loans, id: \.account.idText) { loan in loanSection(loan.terms, loan.account, category, currency) }
                 Section("Note") {

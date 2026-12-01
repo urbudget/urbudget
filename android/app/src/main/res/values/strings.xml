@@ -225,6 +225,52 @@
     <string name="guide_tour_available">Available is what\'s left to spend. Green is fine; red means overspent: tap it to move money over.</string>
     <string name="guide_tour_add">Add what you spend here. Each purchase comes out of its category.</string>
     <string name="guide_tour_month">Each month starts with what was left in every category. Come back when money comes in.</string>
+    <!-- Learning the method, part two (docs/plans/learn-the-method-2.md): Learn, practice, How it adds up, the first
+         month, the weekly check-in and each page's help. The engine writes the lessons, tips, sums and steps; these
+         are the app's own words around them. -->
+    <string name="guide_learn">Learn</string>
+    <string name="guide_learn_row">Learn how budgeting works</string>
+    <string name="guide_learn_detail">Lessons on the method, cards and debt, and the app.</string>
+    <string name="guide_practice">Practice</string>
+    <string name="guide_practice_budget">Practice budget</string>
+    <string name="guide_practice_detail">A budget to try things in, with tasks that check themselves.</string>
+    <string name="guide_try_it">Try it</string>
+    <string name="guide_check_yourself">Check yourself</string>
+    <string name="guide_right">That\'s right</string>
+    <string name="guide_not_quite">Not quite</string>
+    <string name="guide_glossary">Glossary</string>
+    <string name="guide_glossary_detail">The words the app uses, in a line or two.</string>
+    <string name="guide_glossary_search">Search the glossary</string>
+    <string name="guide_glossary_none">Nothing in the glossary matches “%1$s”.</string>
+    <string name="guide_learn_more">Learn more</string>
+    <string name="guide_adds_up">How it adds up</string>
+    <!-- Practice's bar on Budget: "Task 3 of 10". -->
+    <string name="guide_task_of">Task %1$s of %2$s</string>
+    <string name="guide_tasks">Tasks</string>
+    <string name="guide_next_task">Next task</string>
+    <string name="guide_leave_practice">Leave practice</string>
+    <string name="guide_start_over">Start over</string>
+    <string name="guide_all_tasks_done">All done: you\'ve tried every task.</string>
+    <string name="guide_practice_not_synced">The practice budget isn\'t synced.</string>
+    <string name="guide_first_month">Your first month</string>
+    <!-- The first month's card, folded: the milestone to do next. -->
+    <string name="guide_next_step">Next: %1$s</string>
+    <string name="guide_hide">Hide</string>
+    <string name="guide_first_month_done">Your first month is done</string>
+    <string name="guide_checkin">Weekly check-in</string>
+    <string name="guide_checkin_detail">Five steps, about ten minutes.</string>
+    <string name="guide_reminder">Weekly check-in reminder</string>
+    <string name="guide_reminder_detail">Sundays at 6 pm, on this phone.</string>
+    <!-- The reminder's notification. -->
+    <string name="guide_reminder_text">A few minutes with your budget: bring in what you spent and give new money its jobs.</string>
+    <string name="guide_reminder_blocked">Notifications are off for UrBudget, so the reminder can\'t show. Turn them on in Android\'s settings.</string>
+    <string name="guide_page_help">Help with this page</string>
+    <string name="guide_page_tour">Tour of this page</string>
+    <string name="guide_lessons">Lessons</string>
+    <string name="guide_page_words">Words on this page</string>
+    <!-- Lines under the transaction form's fields: money in with a category, and a transfer out of the budget. -->
+    <string name="guide_refund_line">Money in with a category is a refund to it. Pay and other income go to Unassigned.</string>
+    <string name="guide_leaves_line">This leaves your budget, so it needs a category, like spending.</string>
     <string name="feedback_title">Send feedback</string>
     <string name="feedback_detail">Email %1$s</string>
     <string name="feedback_no_mail">No email app on this phone. The address is copied: %1$s</string>

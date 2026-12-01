@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.PageHelp
+import app.urbudget.nativeapp.pageTarget
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -141,7 +143,13 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
     }
     Box(Modifier.fillMaxSize()) {
         GlassTop(Modifier.fillMaxSize(), top = {
-            PhoneTopBar(stringResource(R.string.tab_accounts), actions = { RoundIconButton(Icons.Outlined.Add, stringResource(R.string.account_add), add); bar() })
+            // Learn's practice budget says so on every page.
+            val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
+            PhoneTopBar(stringResource(R.string.tab_accounts), subtitle = if (practicing) stringResource(R.string.guide_practice_budget) else null, actions = {
+                PageHelpButton(PageHelp.ACCOUNTS)
+                RoundIconButton(Icons.Outlined.Add, stringResource(R.string.account_add), add, Modifier.tourTarget(pageTarget(PageHelp.ACCOUNTS, "add")))
+                bar()
+            })
             PageProgress(page)
         }) { PageContent(page) {
             PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
@@ -174,7 +182,10 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
                     }
                     if (isOpen) itemsIndexed(section.lines, key = { _, line -> "account:${line.id}" }, contentType = { _, _ -> "account" }) { index, line ->
                         // A row acts on the account as drawn (its menu moves, closes, reconciles it): not while that's being replaced.
-                        AccountRow(line, pageItem().cardSegment(index, section.lines.size, cardFill()).heldBack(page), divider = index < section.lines.lastIndex,
+                        // The first account is where the tour points to say what the list is.
+                        val first = section === sections?.firstOrNull() && index == 0
+                        AccountRow(line, pageItem().cardSegment(index, section.lines.size, cardFill()).heldBack(page)
+                            .then(if (first) Modifier.tourTarget(pageTarget(PageHelp.ACCOUNTS, "list")) else Modifier), divider = index < section.lines.lastIndex,
                             open = { open(line.account) }, edit = { edit(line.account) }, reconcile = { reconcile(line.account) },
                             loan = if (line.loan && loans != null) ({ loans.plan(line.account) }) else null,
                             moveUp = if (index > 0) ({ move(line, section, -1) }) else null,

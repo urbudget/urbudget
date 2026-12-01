@@ -212,3 +212,577 @@
     animation: none;
   }
 }
+
+/* Part two (learn-the-method-2.md) */
+
+/* A lesson's question */
+.guide-question h3 {
+  margin: 2px 0 12px;
+  font-size: 17px;
+  line-height: 1.35;
+}
+.guide-answers {
+  display: grid;
+  gap: 8px;
+}
+.guide-answer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  text-align: start;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.guide-answer:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.guide-answer:disabled {
+  /* Settled, not unavailable: the answers stay as readable as before. */
+  opacity: 1;
+  color: var(--text);
+  cursor: default;
+}
+.guide-answer.right {
+  border-color: var(--positive);
+  background: var(--positive-soft);
+}
+.guide-answer.wrong {
+  border-color: var(--negative);
+  background: var(--negative-soft);
+}
+.guide-answer svg {
+  flex: none;
+}
+.guide-why {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--zero-soft);
+  line-height: 1.5;
+}
+.guide-why.right strong {
+  color: var(--positive);
+}
+
+/* How it adds up */
+.guide-explain {
+  display: grid;
+  gap: 10px;
+  text-align: start;
+}
+.guide-explain .guide-example {
+  min-height: 0;
+}
+.guide-says {
+  margin: 0;
+  line-height: 1.5;
+}
+.guide-explain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.guide-explain-actions .link-button,
+.inspector-explain,
+.guide-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.inspector-explain {
+  margin-top: 8px;
+}
+.popover-explain {
+  justify-self: start;
+}
+[dir="rtl"] .guide-back-icon,
+[dir="rtl"] .guide-chevron {
+  transform: scaleX(-1);
+}
+
+/* Learn */
+.guide-learn {
+  width: min(560px, 100%);
+  text-align: start;
+}
+/* A lesson keeps one height from card to card, so its buttons stay put; the example is as tall
+   as its rows. */
+.guide-learn .guide-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 400px;
+  margin-top: 6px;
+}
+.guide-learn .guide-example {
+  min-height: 0;
+}
+.guide-learn .guide-dots {
+  margin-top: auto;
+  padding-top: 14px;
+}
+.guide-learn-list {
+  display: grid;
+  gap: 18px;
+}
+.guide-practice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface));
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.guide-practice > svg:first-child {
+  flex: none;
+  color: var(--accent);
+}
+.guide-practice span,
+.guide-lesson-row > span:nth-child(2) {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.guide-practice small,
+.guide-lesson-row small,
+.guide-help-tour small,
+.guide-help-list small {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.guide-glossary-row {
+  border-color: var(--border);
+  background: var(--surface);
+}
+.guide-glossary-row > svg:first-child {
+  color: var(--text-2);
+}
+.guide-chevron {
+  flex: none;
+  color: var(--muted);
+}
+.guide-track {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.guide-track small {
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.guide-lessons {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.guide-lessons li + li {
+  border-top: 1px solid var(--border);
+}
+.guide-lesson-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.guide-lesson-row:hover {
+  background: var(--hover);
+}
+.guide-done {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+}
+.guide-done.on {
+  border-color: var(--positive);
+  background: var(--positive);
+  color: var(--surface);
+}
+.guide-back {
+  margin-bottom: 2px;
+}
+
+/* The glossary */
+.guide-glossary {
+  display: grid;
+  gap: 12px;
+}
+.guide-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+}
+.guide-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  padding: 8px 0;
+}
+.guide-terms {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.guide-terms dt {
+  font-weight: 600;
+}
+.guide-terms dd {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+/* A page's help */
+.guide-help {
+  width: min(480px, 100%);
+  text-align: start;
+}
+.guide-help-tour {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.guide-help-tour:hover {
+  background: var(--hover);
+}
+.guide-help-tour > svg {
+  flex: none;
+  color: var(--accent);
+}
+.guide-help-tour span {
+  display: grid;
+  gap: 2px;
+}
+.guide-help-head {
+  margin: 16px 0 6px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+}
+.guide-help-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-help-list li {
+  display: grid;
+  gap: 1px;
+}
+.guide-help-list .link-button {
+  justify-self: start;
+  padding: 0;
+  font-weight: 600;
+}
+.page-help {
+  color: var(--muted);
+}
+
+/* Practice's bar */
+.practice-bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin: 10px var(--gutter, 16px) 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--attention) 45%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--warning-soft) 70%, var(--surface));
+}
+.practice-bar.finished {
+  border-color: color-mix(in srgb, var(--positive) 45%, var(--border));
+  background: color-mix(in srgb, var(--positive-soft) 70%, var(--surface));
+}
+.practice-icon {
+  flex: none;
+  color: var(--attention-ink, var(--text-2));
+}
+.practice-body {
+  flex: 1;
+  min-width: 0;
+}
+.practice-body p {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+.practice-step {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.practice-check {
+  color: var(--positive);
+  vertical-align: -2px;
+}
+.practice-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.practice-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.practice-tasks ol {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.practice-tasks button:not(.link-button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.practice-tasks button:not(.link-button):hover,
+.practice-tasks button.current {
+  background: var(--hover);
+}
+.practice-tasks svg {
+  flex: none;
+  color: var(--muted);
+}
+
+/* Your first month */
+.journey-card {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-block: 10px;
+  padding-inline: 14px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  animation: guide-in 0.25s var(--ease);
+}
+.journey-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+.journey-body {
+  flex: 1;
+  min-width: 0;
+}
+.journey-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.journey-count {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.journey-meter {
+  display: inline-flex;
+  gap: 3px;
+}
+.journey-meter span {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+.journey-meter span.on {
+  background: var(--positive);
+}
+.journey-next {
+  margin: 4px 0 8px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+.journey-next span {
+  color: var(--text);
+  font-weight: 600;
+}
+.journey-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.journey-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.journey-list li > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.journey-list li.done > svg {
+  color: var(--positive);
+}
+.journey-list li.done strong {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.journey-list li span {
+  display: grid;
+  gap: 1px;
+}
+.journey-list small {
+  color: var(--muted);
+  line-height: 1.4;
+}
+.journey-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.journey-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.journey-card.finished {
+  align-items: center;
+  border-color: color-mix(in srgb, var(--positive) 35%, var(--border));
+  background: color-mix(in srgb, var(--positive-soft) 60%, var(--surface));
+}
+.journey-card.finished p {
+  margin: 2px 0 0;
+  line-height: 1.45;
+}
+
+/* The weekly check-in */
+.guide-checkin {
+  width: min(500px, 100%);
+  text-align: start;
+}
+.checkin-steps {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checkin-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.checkin-steps p {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+.checkin-steps li.done strong {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.checkin-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+}
+.checkin-mark.on {
+  border-color: var(--positive);
+  background: var(--positive);
+  color: var(--surface);
+}
+.checkin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.checkin-closing {
+  margin: 18px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  line-height: 1.5;
+}
+
+/* The transaction form's hints */
+.guide-form-hint {
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--zero-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .journey-card {
+    animation: none;
+  }
+}

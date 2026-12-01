@@ -433,7 +433,7 @@ export function Sidebar({
           <div className="accounts" data-tour="accounts">
             <div className="accounts-heading">
               <span>{t("Accounts")}</span>
-              <button className="icon-button" title={t("Add account")} aria-label={t("Add account")} onClick={onAddAccount}>
+              <button className="icon-button" data-tour="accounts-add" title={t("Add account")} aria-label={t("Add account")} onClick={onAddAccount}>
                 <Plus size={15} />
               </button>
             </div>

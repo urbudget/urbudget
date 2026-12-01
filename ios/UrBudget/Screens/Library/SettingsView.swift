@@ -15,10 +15,10 @@ struct SettingsView: View {
     @AppStorage("startPage") private var startPage = "budget"
     /// Read by UsageCounts each time the app comes to the front.
     @AppStorage(UsageCounts.key) private var usageCounts = true
-    /// Read by Budget: its tips for new budgets show unless this is "off" (Guide.swift).
+    /// Read by Budget: its tips show unless this is "off" (Guide.swift).
     @AppStorage(Guide.tipsKey) private var guideTips = "on"
-    /// How budgeting works, from Help.
-    @State private var learning = false
+    /// The weekly check-in's reminder on this phone: "on", or off (GuideJourney.swift).
+    @AppStorage(Guide.reminderKey) private var guideReminder = "off"
     @State private var name = ""
     @State private var namingIdentity: String?
     @FocusState private var naming: Bool
@@ -73,10 +73,6 @@ struct SettingsView: View {
         .onChange(of: naming) { _, focused in if !focused { commitName() } }
         .onDisappear { commitName() }
         .sheet(isPresented: $editingFlags) { FlagNamesForm() }
-        .sheet(isPresented: $learning) {
-            let currency = store.budget == nil ? (Locale.current.currency?.identifier ?? "SAR") : store.currency
-            GuideLesson(ending: .done, amount: { money($0, currency) })
-        }
         .fileExporter(isPresented: $exporting, document: export?.file, contentType: export?.type ?? .json, defaultFilename: export?.name) { result in
             switch result {
             case .success: store.showToast(export?.done ?? String(localized: "Exported"))
@@ -295,24 +291,21 @@ struct SettingsView: View {
         }
     }
 
-    /// The method in five cards, a tour of Budget, the tips' switch, and the website's guide, as
-    /// desktop's and Android's Help have them (docs/plans/learn-the-method.md).
+    /// Learn, a tour of Budget, the weekly check-in, the website's guide, the tips' switch and the
+    /// check-in's reminder, as desktop's and Android's Help have them (docs/plans/learn-the-method-2.md).
     private var helpSection: some View {
         Section {
-            Button { learning = true } label: {
-                rowLabel(String(localized: "How budgeting works"), String(localized: "The method in five cards, about a minute."), "graduationcap")
+            NavigationLink { GuideLearnView() } label: {
+                rowLabel(String(localized: "Learn how budgeting works"), String(localized: "Lessons on the method, cards and debt, and the app."), "graduationcap")
             }
             if store.budget != nil {
                 // Goes to Budget, which starts it.
                 Button { GuideTour.shared.ask() } label: {
                     rowLabel(String(localized: "Tour of the Budget page"), String(localized: "Where things are on Budget, in five stops."), "hand.point.up.left")
                 }
-            }
-            Toggle(isOn: Binding(get: { Guide.tipsOn(guideTips) }, set: { guideTips = $0 ? "on" : "off" })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tips for new budgets")
-                    Text("A short tip on Budget at moments that matter, like your first overspending or a new month.")
-                        .font(.footnote).foregroundStyle(Color.secondary)
+                // Goes to Budget, which opens it.
+                Button { AppActions.shared.checkin = UUID() } label: {
+                    rowLabel(String(localized: "Weekly check-in"), String(localized: "Five steps, about ten minutes."), "checklist")
                 }
             }
             Button {
@@ -323,8 +316,38 @@ struct SettingsView: View {
                 rowLabel(String(localized: "How this works"),
                          String(localized: "A short guide: envelope budgeting in five steps and a weekly routine"), "questionmark.circle")
             }
+            Toggle(isOn: Binding(get: { Guide.tipsOn(guideTips) }, set: { guideTips = $0 ? "on" : "off" })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tips for new budgets")
+                    Text("A short tip on Budget at moments that matter, like your first overspending or a new month.")
+                        .font(.footnote).foregroundStyle(Color.secondary)
+                }
+            }
+            Toggle(isOn: Binding(get: { guideReminder == "on" }, set: { setReminder($0) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Weekly check-in reminder")
+                    Text("Sundays at 6 pm, on this phone.").font(.footnote).foregroundStyle(Color.secondary)
+                }
+            }
         } header: {
             Text("Help")
+        }
+    }
+
+    /// Switched on, asks for permission to notify (the first time) and schedules the reminder; if
+    /// notifications aren't allowed it stays off and says where to allow them.
+    private func setReminder(_ on: Bool) {
+        guard on else {
+            guideReminder = "off"
+            GuideReminder.turnOff()
+            return
+        }
+        guideReminder = "on"
+        Task {
+            if await !GuideReminder.turnOn() {
+                guideReminder = "off"
+                error = String(localized: "Notifications are off for UrBudget. Allow them in the Settings app to get the reminder.")
+            }
         }
     }
 

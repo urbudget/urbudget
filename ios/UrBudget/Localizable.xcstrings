@@ -32537,6 +32537,413 @@
           }
         }
       }
+    },
+    "Learn how budgeting works" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعلّم طريقة الميزانية"
+          }
+        }
+      }
+    },
+    "Lessons on the method, cards and debt, and the app." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دروس عن الطريقة والبطاقات والديون والتطبيق."
+          }
+        }
+      }
+    },
+    "Learn" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعلّم"
+          }
+        }
+      }
+    },
+    "Practice" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التدريب"
+          }
+        }
+      }
+    },
+    "Practice budget" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ميزانية التدريب"
+          }
+        }
+      }
+    },
+    "A budget to try things in, with tasks that check themselves." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ميزانية تجرّب فيها ما تشاء، مع مهام تتحقق من نفسها."
+          }
+        }
+      }
+    },
+    "Try it" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جرّبها"
+          }
+        }
+      }
+    },
+    "Check yourself" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختبر نفسك"
+          }
+        }
+      }
+    },
+    "That's right" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "صحيح"
+          }
+        }
+      }
+    },
+    "Not quite" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ليس تمامًا"
+          }
+        }
+      }
+    },
+    "Glossary" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المصطلحات"
+          }
+        }
+      }
+    },
+    "The words the app uses, in a line or two." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الكلمات التي يستخدمها التطبيق، في سطر أو اثنين."
+          }
+        }
+      }
+    },
+    "Search the glossary" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ابحث في المصطلحات"
+          }
+        }
+      }
+    },
+    "Learn more" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعرف المزيد"
+          }
+        }
+      }
+    },
+    "How it adds up" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيف يتكوّن"
+          }
+        }
+      }
+    },
+    "Task %lld of %lld" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المهمة %1$lld من %2$lld"
+          }
+        }
+      }
+    },
+    "Tasks" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المهام"
+          }
+        }
+      }
+    },
+    "Next task" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المهمة التالية"
+          }
+        }
+      }
+    },
+    "Leave practice" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اخرج من التدريب"
+          }
+        }
+      }
+    },
+    "guide.startOver" : {
+      "comment" : "Makes the practice budget afresh.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ابدأ من جديد"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start over"
+          }
+        }
+      }
+    },
+    "All done: you've tried every task." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهيت: جرّبت كل المهام."
+          }
+        }
+      }
+    },
+    "The practice budget isn't synced." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ميزانية التدريب لا تُزامَن."
+          }
+        }
+      }
+    },
+    "Your first month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شهرك الأول"
+          }
+        }
+      }
+    },
+    "Next: %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التالي: ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Hide" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إخفاء"
+          }
+        }
+      }
+    },
+    "Your first month is done" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اكتمل شهرك الأول"
+          }
+        }
+      }
+    },
+    "Weekly check-in" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المراجعة الأسبوعية"
+          }
+        }
+      }
+    },
+    "Five steps, about ten minutes." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خمس خطوات، في نحو عشر دقائق."
+          }
+        }
+      }
+    },
+    "Weekly check-in reminder" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تذكير بالمراجعة الأسبوعية"
+          }
+        }
+      }
+    },
+    "Sundays at 6 pm, on this phone." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أيام الأحد الساعة 6 مساءً، على هذا الهاتف."
+          }
+        }
+      }
+    },
+    "A few minutes with your budget: bring in what you spent and give new money its jobs." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دقائق قليلة مع ميزانيتك: أضف ما أنفقته وحدّد مهام المال الجديد."
+          }
+        }
+      }
+    },
+    "Help with this page" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مساعدة في هذه الصفحة"
+          }
+        }
+      }
+    },
+    "Tour of this page" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جولة في هذه الصفحة"
+          }
+        }
+      }
+    },
+    "Lessons" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الدروس"
+          }
+        }
+      }
+    },
+    "Words on this page" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كلمات في هذه الصفحة"
+          }
+        }
+      }
+    },
+    "Money in with a category is a refund to it. Pay and other income go to Unassigned." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المال الوارد مع فئة يُعدّ استردادًا لها. أما الراتب وغيره من الدخل فيذهب إلى «غير المخصَّص»."
+          }
+        }
+      }
+    },
+    "This leaves your budget, so it needs a category, like spending." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا المبلغ يخرج من ميزانيتك، لذا يحتاج إلى فئة كالإنفاق."
+          }
+        }
+      }
+    },
+    "Notifications are off for UrBudget. Allow them in the Settings app to get the reminder." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإشعارات متوقفة لـ UrBudget. اسمح بها من تطبيق «الإعدادات» ليصلك التذكير."
+          }
+        }
+      }
+    },
+    "Expanded" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "موسَّع"
+          }
+        }
+      }
+    },
+    "Collapsed" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مطويّ"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -33,6 +33,10 @@ enum BudgetSheet: Identifiable {
     case moveToGroup(String)
     case quickAssign(group: String)
     case arrange(ArrangeStart)
+    case checkin
+    case reconcile(String)
+    case importFile
+    case practiceTasks
 
     var id: String {
         switch self {
@@ -50,6 +54,10 @@ enum BudgetSheet: Identifiable {
         case .moveToGroup(let id): return "moveToGroup:\(id)"
         case .quickAssign(let group): return "quickAssign:\(group)"
         case .arrange(let start): return "arrange:\(start.tab):\(start.focus ?? "")"
+        case .checkin: return "checkin"
+        case .reconcile(let account): return "reconcile:\(account)"
+        case .importFile: return "importFile"
+        case .practiceTasks: return "practiceTasks"
         }
     }
 }
@@ -65,8 +73,6 @@ struct BudgetView: View {
     // Hidden categories start folded, as on the desktop; folds are kept per budget.
     @State private var collapsed: Set<String> = [HiddenGroup]
     @State private var foldsLoaded = false
-    /// The getting-started steps, for a budget set up from the welcome screen until they're hidden.
-    @State private var checklist = false
     @State private var sheet: BudgetSheet?
     @State private var path: [RegisterTarget] = []
     /// The list for the budget's month. Another month's opens on its own figures, so the last
@@ -84,12 +90,20 @@ struct BudgetView: View {
     /// Categories an assistant's card named ("Show in the budget"): marked until one is opened or
     /// the tab is left.
     @State private var marked: Set<String> = []
-    /// The tip this new budget is at today (Guide.swift), and what's kept about tips on this device.
+    /// The tip this budget is at today (Guide.swift), and what's kept about tips on this device.
     @State private var tip: GuideTip?
     @AppStorage(Guide.seenKey) private var guideSeen = ""
     @AppStorage(Guide.tipsKey) private var guideTips = "on"
-    /// How budgeting works, opened from a tip: its last button starts the tour.
-    @State private var lesson: GuideLessonEnding?
+    /// A lesson opened from a tip, the first month or How it adds up. The minute lesson from the
+    /// welcome tip ends with the tour.
+    @State private var lesson: GuideLessonRequest?
+    /// Your first month, while this new budget has one and it isn't hidden (GuideJourney.swift).
+    @State private var journey: GuideJourney?
+    /// The first month in numbers, once all of it is done: shown this once.
+    @State private var journeySummary: AttributedString?
+    @State private var journeyDone = false
+    /// Counts the ticks recorded here ("That's all of them"), so the first month is read again.
+    @State private var ticked = 0
 
     static let page = "budget"
     /// The first row of the list, which the tour starts scrolled to.
@@ -102,6 +116,17 @@ struct BudgetView: View {
         var month: String
         var asks: Bool
     }
+
+    /// When Budget asks for the first month again: the budget or its month changed, or a tick.
+    private struct JourneyQuery: Equatable {
+        var identity: String?
+        var version: Int
+        var month: String
+        var ticked: Int
+    }
+
+    /// The practice budget is open: its task bar shows in place of the tips and the first month.
+    private var practice: Bool { GuidePractice.isPractice(store.budget) }
 
     /// A category beside the budget: the one asked for (which the pane is made for), and the one
     /// it's on now, as its arrows step through them.
@@ -176,12 +201,21 @@ struct BudgetView: View {
             return await Task.detached(priority: .userInitiated) { buildBudgetModel(budget: budget, summary: summary, month: month) }.value
         }
         .sheet(item: $sheet) { sheetContent($0) }
-        .sheet(item: $lesson) { ending in
-            GuideLesson(ending: ending, amount: { money($0, store.currency) }) { GuideTour.shared.ask() }
+        .sheet(item: $lesson) { request in
+            GuideLesson(lesson: request.lesson, ending: request.ending, amount: { money($0, store.currency) }) { GuideTour.shared.ask() }
         }
         .task(id: TipQuery(identity: store.identity, version: store.version, month: store.month,
                            asks: Guide.asksForTip(month: store.month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)))) {
             await loadTip()
+        }
+        .task(id: JourneyQuery(identity: store.identity, version: store.version, month: store.month, ticked: ticked)) {
+            await loadJourney()
+        }
+        // The weekly check-in, asked for by its reminder or by Help.
+        .onChange(of: AppActions.shared.checkin, initial: true) { _, request in
+            guard request != nil else { return }
+            AppActions.shared.checkin = nil
+            openCheckin()
         }
         .assistant($asking)
         .cover(item: $launchEditor) { TransactionEditor(request: $0) }
@@ -224,7 +258,7 @@ struct BudgetView: View {
             case "month": sheet = .month
             case "planning": sheet = .planning
             // The guide: How budgeting works as a tip opens it, and the tour of this page.
-            case "lesson": lesson = .tour
+            case "lesson": lesson = GuideLessonRequest(lesson: "minute", ending: .tour)
             case "tour": GuideTour.shared.ask()
             case "edit":
                 if let last = store.budget?.rows("transactions").last { launchEditor = TransactionEditorRequest(transaction: last) }
@@ -246,11 +280,12 @@ struct BudgetView: View {
                 .toolbar {
                     ToolbarItem(placement: .leadingBar) { viewsMenu }
                     ToolbarItem(placement: .principal) { monthSwitcher }
+                    ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "budget") }
                     ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "budget") }
-                    ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
+                    ToolbarItem(placement: .trailingBar) { BudgetActionsMenu(checkin: openCheckin) }
                 }
                 .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
-                .overlay(alignment: .bottomTrailing) { AddTransactionButton(compact: addCompact, guide: true) }
+                .overlay(alignment: .bottomTrailing) { AddTransactionButton(compact: addCompact, guide: .add) }
                 .startPaneContent()
         }
     }
@@ -260,26 +295,13 @@ struct BudgetView: View {
         foldsLoaded = true
         guard let key = store.budgetKey else { return }
         if let saved = UserDefaults.standard.stringArray(forKey: "folds.\(key)") { collapsed = Set(saved) }
-        checklist = StarterBudget.checklistShown(store)
     }
 
-    private func hideChecklist() {
-        if let key = store.budgetKey { UserDefaults.standard.set("off", forKey: "setup.\(key)") }
-        withAnimation { checklist = false }
-    }
-
-    /// Whether the getting-started steps show: for a budget set up from the welcome screen, not a
-    /// sample or an import, until they're hidden.
-    private var checklistShown: Bool {
-        guard checklist, let budget = store.budget else { return false }
-        return !StarterBudget.isSample(budget) && budget["importedFrom"].isNull && budget["ynabPlanId"].isNull
-    }
-
-    /// Asks the engine which tip this budget is at today, if any; none on another month or with
-    /// the switch off.
+    /// Asks the engine which tip this budget is at today, if any; none on another month, with the
+    /// switch off, or in practice (its tasks have the top of the page).
     private func loadTip() async {
         let month = store.month
-        guard store.budget != nil, Guide.asksForTip(month: month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)) else {
+        guard store.budget != nil, !practice, Guide.asksForTip(month: month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)) else {
             tip = nil
             return
         }
@@ -294,18 +316,102 @@ struct BudgetView: View {
     private func act(_ action: GuideTip.Action?, on shown: GuideTip) {
         guideSeen = Guide.marking(shown.id, seen: guideSeen)
         withAnimation(.snappy) { tip = nil }
-        switch action?.kind {
-        case "lesson": lesson = .tour
-        case "tour": GuideTour.shared.ask()
-        case "cover":
-            if let category = shown.categoryId { sheet = .move(MoveRequest(category: category, direction: "from")) }
-        case "assign": sheet = .unassigned
-        case "guide":
+        guard let action else { return }
+        if action.kind == "guide" {
             let path = Guide.sitePath(shown.path)
             Task {
                 do { _ = try await store.service("account_open", ["next": .string(path)]) } catch { store.error = BudgetStore.readable(error) }
             }
+        } else {
+            perform(action.kind, category: shown.categoryId, account: shown.accountId, lesson: shown.lesson)
+        }
+    }
+
+    /// What a guide's button does (a tip's, the first month's, How it adds up's), as this app's own
+    /// flow for it (guide.rs `TipAction`).
+    private func perform(_ kind: String, category: String? = nil, account: String? = nil, lesson about: String? = nil) {
+        switch kind {
+        case "lesson": lesson = GuideLessonRequest(lesson: "minute", ending: .tour)
+        case "learn": lesson = GuideLessonRequest(lesson: about ?? "minute")
+        case "tour": GuideTour.shared.ask()
+        case "cover":
+            if let category { sheet = .move(MoveRequest(category: category, direction: "from")) }
+        case "assign": sheet = .unassigned
+        case "fund":
+            if let category { show(.category(category, assign: true)) } else { sheet = .unassigned }
+        case "target":
+            if let category { show(.categoryPage(category, .target)) }
+        case "categorize": path.append(RegisterTarget(category: NeedsCategory))
+        case "reconcile":
+            if let account { sheet = .reconcile(account) }
+        case "add": launchEditor = TransactionEditorRequest()
+        case "import": sheet = .importFile
+        case "addAccount": sheet = .addAccount
         default: break
+        }
+    }
+
+    /// Asks the engine for this budget's first month, keeping every milestone done that ever was;
+    /// none on another month, on a sample or in practice, or once hidden. With all five done, the summary shows
+    /// this once and the card is hidden from then on.
+    private func loadJourney() async {
+        // A sample is for looking around, not a first month (its banner has the way out of it).
+        guard let key = store.budgetKey, let budget = store.budget, !practice, !StarterBudget.isSample(budget), store.month == Dates.currentMonth else {
+            if journey != nil { journey = nil }
+            return
+        }
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: Guide.journeyHiddenKey(key)) != "on" || journeySummary != nil else {
+            journey = nil
+            return
+        }
+        let ticks = Guide.seen(defaults.string(forKey: Guide.ticksKey(key)))
+        let reply = try? await store.query("guideJourney", ["today": .string(Dates.today), "ticks": JSON(ticks)])
+        guard !Task.isCancelled, key == store.budgetKey else { return }
+        guard let reply, let found = GuideJourney(reply) else {
+            if journey != nil { withAnimation(.snappy) { journey = nil } }
+            return
+        }
+        let (kept, stored) = Guide.sticky(found, done: defaults.string(forKey: Guide.milestonesKey(key)))
+        defaults.set(stored, forKey: Guide.milestonesKey(key))
+        if kept.milestones.allSatisfy(\.done), !journeyDone {
+            let currency = store.currency
+            journeyDone = true
+            defaults.set("on", forKey: Guide.journeyHiddenKey(key))
+            withAnimation(.snappy) {
+                journeySummary = kept.summary.map {
+                    Guide.phrase($0.text, amounts: $0.amounts, months: $0.months, money: { money($0, currency) }, monthName: Dates.monthName)
+                } ?? AttributedString()
+            }
+        }
+        if kept != journey { withAnimation(.snappy) { journey = kept } }
+    }
+
+    /// A milestone's button: its tick, or its flow.
+    private func act(_ action: GuideTip.Action, on milestone: GuideMilestone) {
+        if action.kind == "tick" {
+            if let key = store.budgetKey { Guide.mark(milestone.id, in: Guide.ticksKey(key)) }
+            ticked += 1
+        } else {
+            perform(action.kind, lesson: milestone.lesson)
+        }
+    }
+
+    private func hideJourney() {
+        if let key = store.budgetKey { UserDefaults.standard.set("on", forKey: Guide.journeyHiddenKey(key)) }
+        withAnimation(.snappy) {
+            journey = nil
+            journeySummary = nil
+        }
+    }
+
+    /// The weekly check-in, once whatever was over the page (Help, a sheet) has gone.
+    private func openCheckin() {
+        sheet = nil
+        lesson = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            sheet = .checkin
         }
     }
 
@@ -372,7 +478,7 @@ struct BudgetView: View {
         let availableWidth = max(80, figureWidth(model.widestAvailable, size: 14, bold: true) + 22)
         let current = Dates.currentMonth
         let sample = store.budget.map(StarterBudget.isSample) ?? false
-        let checklistShown = checklistShown
+        let practice = practice
         // The tour points at the first category in view, its Assigned and its Available: the first
         // spending category, a card's payment category only when there's nothing else.
         let shownRows = visible.filter { !collapsed.contains($0.group.name) }.flatMap(\.rows)
@@ -380,6 +486,7 @@ struct BudgetView: View {
         return ScrollViewReader { proxy in AppList {
             Section {
                 if sample { SampleBanner().id(Self.top) }
+                if practice { GuidePracticeBar { sheet = .practiceTasks }.id(Self.top) }
                 // With the figures it's about, not ahead of them.
                 if store.month != current {
                     Button { store.selectMonth(current) } label: {
@@ -392,28 +499,24 @@ struct BudgetView: View {
                 }
                 UnassignedBanner(amount: model.readyToAssign, currency: currency) { sheet = .unassigned }
                     .guideTarget(.unassigned)
-                    .id(sample ? "unassigned" : Self.top)
-                // Only on today's month; beside the getting-started steps, only the welcome.
-                if let tip, store.month == current, Guide.shows(tip.id, checklist: checklistShown) {
-                    GuideTipCard(tip: tip, text: Guide.filled(tip.text, amount: tip.amount.map { money($0, currency) }, month: Dates.monthName(store.month)),
+                    .id(sample || practice ? "unassigned" : Self.top)
+                // Only on today's month.
+                if let tip, store.month == current {
+                    GuideTipCard(tip: tip, text: Guide.phrase(tip.text, amounts: tip.amounts, months: tip.months, shown: store.month,
+                                                              money: { money($0, currency) }, monthName: Dates.monthName),
                                  act: { act($0, on: tip) }, hide: { act(nil, on: tip) })
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-                if checklistShown, let budget = store.budget {
-                    GettingStartedCard(budget: budget, unassigned: model.readyToAssign, addAccount: { sheet = .addAccount }, assign: { sheet = .unassigned },
-                                       addTransaction: { launchEditor = TransactionEditorRequest() },
-                                       setTarget: {
-                                           let categories = budget.rows("categories").filter { !$0.flag("hidden") && $0.text("paymentAccountId").isEmpty }
-                                           if let first = categories.first(where: { $0.long("target") == 0 && !$0["goal"].isObject }) ?? categories.first {
-                                               show(.categoryPage(first.text("id"), .target))
-                                           } else {
-                                               sheet = .newCategory(group: nil)
-                                           }
-                                       },
-                                       hide: hideChecklist)
+                if let journeySummary, store.month == current {
+                    GuideJourneySummary(summary: journeySummary.characters.isEmpty ? nil : journeySummary, hide: hideJourney)
+                        .transition(.opacity)
+                } else if let journey, store.month == current {
+                    GuideJourneyCard(journey: journey, act: { act($1, on: $0) },
+                                     checkin: Guide.offersCheckin(journey) ? openCheckin : nil, hide: hideJourney)
+                        .transition(.opacity)
                 }
-                // The getting-started steps say this too, with their own button.
-                if store.budget?.rows("accounts").isEmpty == true && !checklist {
+                // The first month says this too, with its own button.
+                if store.budget?.rows("accounts").isEmpty == true && journey == nil {
                     Notice(text: String(localized: "Add the account your money is in. Its balance becomes money to assign."), tone: "info",
                            icon: "building.columns.fill", action: String(localized: "Add account")) { sheet = .addAccount }
                 }
@@ -527,7 +630,7 @@ struct BudgetView: View {
         // The tour, asked for here or from elsewhere (a tip, the lesson, Help): this page gets
         // ready for it and starts it.
         .onChange(of: GuideTour.shared.request, initial: true) { _, request in
-            if request != nil { startTour(proxy) }
+            if request != nil, GuideTour.shared.page == "budget" { startTour(proxy) }
         }
         .listStyle(.plain)
         .pageGround()
@@ -705,6 +808,14 @@ struct BudgetView: View {
             GroupQuickAssignSheet(group: group)
         case .arrange(let start):
             ArrangeCategoriesView(start: start)
+        case .checkin:
+            GuideCheckinSheet()
+        case .reconcile(let id):
+            if let account = store.budget?.row("accounts", id: id) { ReconcileSheet(account: account) }
+        case .importFile:
+            BankFileImportView()
+        case .practiceTasks:
+            GuidePracticeTasks()
         }
     }
 }

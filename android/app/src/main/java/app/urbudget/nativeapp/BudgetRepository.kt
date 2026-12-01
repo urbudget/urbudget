@@ -205,6 +205,24 @@ class BudgetRepository(
         persist(value, retainPrevious = true, createNew = true, localOnly = localOnly)
     }
 
+    /**
+     * The practice budget (guide/practice.rs): the sample under the name Practice, for today, in
+     * [currency], marked so the app knows it. A new one is kept on this device only, as the sample is,
+     * so it's never synced; [replace] starts the open one over in place instead, keeping its place in
+     * the library, with no copy of the practice kept for recovery.
+     */
+    suspend fun practice(currency: String, replace: Boolean, guard: BudgetReplacementGuard? = null): BudgetSnapshot = mutex.withLock {
+        val today = java.time.LocalDate.now()
+        val params = JSONObject().put("month", YearMonth.from(today).toString()).put("today", today.toString()).put("currency", currency.uppercase())
+        val value = call("practiceBudget", null, params) as? JSONObject ?: error(Words[R.string.model_invalid_budget])
+        value.put("practice", JSONObject())
+        DeviceFormats.applyTo(value, DeviceFormats.deviceLocale())
+        if (replace) {
+            guard?.verify(root, current, storage.identity)
+            replacing(guard) { persist(value) }
+        } else persist(value, retainPrevious = true, createNew = true, localOnly = true)
+    }
+
     suspend fun importBudget(json: String, guard: BudgetReplacementGuard? = null): BudgetSnapshot = mutex.withLock {
         guard?.verify(root, current, storage.identity)
         require(json.toByteArray(Charsets.UTF_8).size <= MAX_IMPORT_BYTES) { Words[R.string.model_backup_too_large] }

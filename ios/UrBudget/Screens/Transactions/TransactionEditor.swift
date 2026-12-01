@@ -172,7 +172,7 @@ struct TransactionEditor: View {
                     if !splitMode && needsCategory {
                         NavigationLink(value: EditorRoute.category) {
                             formRow("tag", String(localized: "Category"), categoryName(category), placeholder: String(localized: "Choose category"),
-                                    attention: category.isEmpty)
+                                    attention: category.isEmpty, note: categoryNote)
                         }
                     }
                     NavigationLink(value: EditorRoute.account) {
@@ -389,11 +389,32 @@ struct TransactionEditor: View {
         }
     }
 
-    private func formRow(_ icon: String, _ label: String, _ value: String?, placeholder: String, attention: Bool = false) -> some View {
+    /// What the category means here, said as it's chosen (learn-the-method-2.md): money coming in
+    /// with a category is a refund to it, and money leaving the budget for a tracking account is
+    /// spending.
+    private var categoryNote: String? {
+        let tracking = { (id: String) in budget.row("accounts", id: id)?.text("kind") == "tracking" }
+        if !transfer.isEmpty {
+            // Out of a budget account into a tracking one, from whichever side it's entered.
+            let leaves = direction == "out" ? !tracking(account) && tracking(transfer) : tracking(account) && !tracking(transfer)
+            return leaves ? String(localized: "This leaves your budget, so it needs a category, like spending.") : nil
+        }
+        let refund = direction == "in" && !category.isEmpty && category != Unassigned
+            && budget.row("categories", id: category)?.text("paymentAccountId").isEmpty != false
+        return refund ? String(localized: "Money in with a category is a refund to it. Pay and other income go to Unassigned.") : nil
+    }
+
+    private func formRow(_ icon: String, _ label: String, _ value: String?, placeholder: String, attention: Bool = false,
+                         note: String? = nil) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
                 if value != nil { Text(label).font(.caption).foregroundStyle(Color.secondary) }
                 Text(value ?? placeholder).foregroundStyle(value != nil ? .primary : attention ? Color.urWarning : .secondary).lineLimit(1)
+                if let note {
+                    Text(note).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 3)
+                        .transition(.opacity)
+                }
             }
         } icon: {
             Image(systemName: icon).foregroundStyle(attention ? Color.urWarning : .secondary)

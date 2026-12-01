@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// The tip a new budget is at, as a card at the top of Budget: what it says, its button (and the
+/// The tip a budget is at, as a card at the top of Budget: what it says, its button (and the
 /// welcome's quieter second way on), and a close. Any of them marks it seen.
 struct GuideTipCard: View {
     var tip: GuideTip
-    /// The tip's sentence, its amount and month filled in.
-    var text: String
+    /// The tip's sentence, its amounts (in bold) and months filled in (`Guide.phrase`).
+    var text: AttributedString
     var act: (GuideTip.Action) -> Void
     var hide: () -> Void
 
@@ -54,7 +54,7 @@ struct GuideTourLayer: View {
         }
         .overlay {
             if let stop = tour.current, let frame = tour.frames[stop] {
-                GuideTourOverlay(stop: stop, target: frame, step: tour.step, total: tour.stops.count)
+                GuideTourOverlay(text: tour.text(stop), target: frame, step: tour.step, total: tour.stops.count)
                     .ignoresSafeArea()
                     .transition(.opacity)
             }
@@ -64,7 +64,8 @@ struct GuideTourLayer: View {
 }
 
 private struct GuideTourOverlay: View {
-    var stop: GuideStop
+    /// What the bubble says at this stop.
+    var text: String
     /// The control, in window coordinates.
     var target: CGRect
     var step: Int
@@ -150,7 +151,7 @@ private struct GuideTourOverlay: View {
                 .accessibilityLabel("Close")
                 .keyboardShortcut(.cancelAction)
             }
-            Text(stop.text).font(.subheadline).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.subheadline).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
                 .accessibilityFocused($focused)
             HStack {
                 Spacer()
@@ -168,6 +169,37 @@ private struct GuideTourOverlay: View {
         .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
         .environment(\.layoutDirection, direction)
         .accessibilityElement(children: .contain)
+    }
+}
+
+extension View {
+    /// Starts `page`'s tour when one is asked for (from its help, a lesson or Help), once whatever
+    /// asked has gone and the page is laid out: the stops are the engine's for the page, as on
+    /// desktop and Android. `prepare` gets the page ready first (its list at the top).
+    func startsGuideTour(_ page: String, prepare: @escaping () -> Void = {}) -> some View {
+        modifier(GuideTourStarter(page: page, prepare: prepare))
+    }
+}
+
+private struct GuideTourStarter: ViewModifier {
+    var page: String
+    var prepare: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: GuideTour.shared.request, initial: true) { _, request in
+            guard request != nil, GuideTour.shared.page == page else { return }
+            prepare()
+            Task { await start() }
+        }
+    }
+
+    @MainActor private func start() async {
+        try? await Task.sleep(for: .milliseconds(450))
+        let learn = await Task.detached(priority: .userInitiated) { Guide.learn() }.value
+        let stops = learn?.stops(page) ?? []
+        var texts: [GuideStop: String] = [:]
+        for stop in stops { texts[stop.stop] = stop.text }
+        withAnimation(.easeInOut(duration: 0.2)) { GuideTour.shared.begin(stops.map(\.stop), texts: texts) }
     }
 }
 

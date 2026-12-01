@@ -31,6 +31,8 @@ export function MoveMoneyPopover({
   readyToAssign,
   onMove,
   onClose,
+  into = false,
+  onExplain,
 }: {
   budget: Budget;
   anchor: RefObject<HTMLElement | null>;
@@ -41,17 +43,21 @@ export function MoveMoneyPopover({
   readyToAssign: number;
   onMove: (from: string, to: string, amount: number) => Promise<void>;
   onClose: () => void;
+  /** Opens giving this category money (from Unassigned to start with), as covering does. */
+  into?: boolean;
+  /** How Unassigned adds up, from its own popover. */
+  onExplain?: () => void;
 }) {
   const fromReady = source === READY_TO_ASSIGN;
   const withReady = new Map(balances).set(READY_TO_ASSIGN, readyToAssign);
   // Covering this category's overspending: the amount is what the place it comes from can give of it.
   const overspent = available < 0 && !fromReady ? -available : 0;
   const covered = (from: string | null) => coverAmount(overspent, from == null ? null : withReady.get(from) ?? 0);
-  const [direction, setDirection] = useState<"out" | "in">(available < 0 ? "in" : "out");
-  const [other, setOther] = useState<string | null>(available < 0 ? READY_TO_ASSIGN : null);
+  const [direction, setDirection] = useState<"out" | "in">(available < 0 || into ? "in" : "out");
+  const [other, setOther] = useState<string | null>(available < 0 || into ? READY_TO_ASSIGN : null);
   // Assigning from Unassigned starts empty: all of it rarely belongs in one category.
   const [amount, setAmount] = useState(() =>
-    fromReady && available >= 0 ? "" : editableAmount(overspent > 0 ? covered(available < 0 ? READY_TO_ASSIGN : null) : Math.abs(available)));
+    (fromReady && available >= 0) || (into && overspent === 0) ? "" : editableAmount(overspent > 0 ? covered(available < 0 ? READY_TO_ASSIGN : null) : Math.abs(available)));
   // Until an amount is typed, a new place to take from puts in what it can give.
   const [typed, setTyped] = useState(false);
   const [error, setError] = useState("");
@@ -138,6 +144,11 @@ export function MoveMoneyPopover({
           <p className="form-error" role="alert">
             {error}
           </p>
+        )}
+        {onExplain && (
+          <button type="button" className="link-button popover-explain" onClick={onExplain}>
+            {t("How it adds up")}
+          </button>
         )}
         <div className="modal-actions">
           <button type="button" className="secondary" onClick={onClose}>

@@ -54,6 +54,8 @@ import { useSteady } from "./useSteady";
 import { useCategoryCreator } from "./NewCategory";
 import { CardPaymentForm } from "./CardPayment";
 import { GuideHost } from "./Guide";
+import { PracticeBar } from "./GuideHabit";
+import { GuideActionsContext, usePracticeId, type GuideActions, type PageTour } from "./guideState";
 import { getPref, resetLayout, usePref } from "./prefs";
 import { TitleBar, customTitleBar } from "./WindowControls";
 import { keyLabel } from "./platform";
@@ -333,7 +335,6 @@ export default function App() {
     setPage("settings");
   };
   /** The tour points at Budget's controls, so it starts there. */
-  const toBudget = useCallback(() => setPage("budget"), []);
   // Never so wide that the page between it and the sidebar has no room left.
   const assistantWidth = useAssistantWidth(layout.width);
   // The assistant's changes applied in this window, each with the budget as it was just before
@@ -523,6 +524,34 @@ export default function App() {
       fail(e, t("Couldn't open that budget: "));
       throw e;
     });
+  // The guide's buttons that open the app's own dialogs and pages (guideState.ts).
+  const guideActions: GuideActions = {
+    categorize: () => {
+      setAccountId("all");
+      setRegisterFilter({ uncategorized: true });
+      setPage("transactions");
+    },
+    reconcile: (id) => {
+      const account = budget?.accounts.find((a) => a.id === id);
+      if (account && currentSummary) setDialog({ type: "reconcile", account });
+    },
+    add: () => setDialog({ type: "transaction", isNew: true }),
+    import: () => {
+      // A bank's file goes into an account the money is spent from: the first that isn't a card.
+      const open = budget?.accounts.filter((a) => !a.archived && a.kind !== "tracking") ?? [];
+      const account = open.find((a) => a.kind === "cash") ?? open[0];
+      if (account) openImport({ account: account.id });
+      else openSettings("import");
+    },
+    addAccount: () => setDialog({ type: "account" }),
+    openBudget: switchBudget,
+    budgetId,
+  };
+  // Accounts live in the sidebar, on every page: their tour stays where it is.
+  const toGuidePage = useCallback((guide: PageTour) => {
+    if (guide !== "accounts") setPage(guide);
+  }, []);
+  const practiceId = usePracticeId();
   const loadImport = async (file: File) => {
     try {
       const raw = JSON.parse(await file.text());
@@ -868,6 +897,7 @@ export default function App() {
 
   return (
     <HeaderSlotElements.Provider value={headerSlots}>
+    <GuideActionsContext.Provider value={guideActions}>
     <LoanActionsContext.Provider value={loanActions}>
     <InvestmentActionsContext.Provider value={investmentActions}>
     <div
@@ -967,6 +997,7 @@ export default function App() {
         {/* The window's one progress line: the month's totals when they're slow (the page is inert
             meanwhile), or a page being slow to load or refresh. */}
         <PageProgressSlot active={calculating} label={t("Updating {month} totals…", { month: monthName(month) })}>
+        {budget && practiceId && budgetId === practiceId && ["budget", "transactions"].includes(page) && <PracticeBar budget={budget} />}
         <div key={formatKey} inert={calculating && ["budget", "transactions"].includes(page)} aria-busy={!currentSummary} className={`page-scroll${page === "transactions" || page === "budget" || page === "reports" ? " fill" : ""}`}>
           {/* A budget with no accounts isn't set up, whatever made it: one page offers the walkthrough. */}
           {page === "budget" && !budget.accounts.length && (
@@ -1255,8 +1286,8 @@ export default function App() {
           }}
         />
       )}
-      {/* How it works and the tour, opened from a tip, Settings or the welcome page. */}
-      <GuideHost toBudget={toBudget} />
+      {/* The guide's dialogs and tours, opened from a tip, Settings, a page's help or the welcome page. */}
+      <GuideHost toPage={toGuidePage} budget={budget ?? undefined} month={shownMonth} />
       {dialog?.type === "transaction" && (
         <TransactionForm
           budget={budget}
@@ -1417,6 +1448,7 @@ export default function App() {
     </div>
     </InvestmentActionsContext.Provider>
     </LoanActionsContext.Provider>
+    </GuideActionsContext.Provider>
     </HeaderSlotElements.Provider>
   );
 }

@@ -986,6 +986,14 @@ export function TransactionForm({
       {splits.length > 1 && (
         <p className="help">{t("Split amounts must add up to the total above. Use a negative split for a refund within a purchase.")}</p>
       )}
+      {/* What a category does here, where people get it wrong (docs/plans/learn-the-method-2.md). */}
+      {kind === "inflow" &&
+        splits.some((s) => s.categoryId && s.categoryId !== READY_TO_ASSIGN && !budget.categories.find((c) => c.id === s.categoryId)?.paymentAccountId) && (
+          <p className="help guide-form-hint">{t("Money in with a category is a refund to it. Pay and other income go to Unassigned.")}</p>
+        )}
+      {kind === "transfer" && !tracking && budget.accounts.find((a) => a.id === other)?.kind === "tracking" && (
+        <p className="help guide-form-hint">{t("This leaves your budget, so it needs a category, like spending.")}</p>
+      )}
     </div>
   );
   const flags = flagsOf(budget);

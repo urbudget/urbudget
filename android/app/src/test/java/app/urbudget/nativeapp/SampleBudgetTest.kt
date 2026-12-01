@@ -34,4 +34,33 @@ class SampleBudgetTest {
         assertEquals("recent", sampleExit(marked("gone"), library)?.optString("id"))
         assertNull(sampleExit(marked(), listOf(JSONObject().put("id", "sample").put("current", true))))
     }
+
+    @Test fun thePracticeBudgetIsKnownByItsMarkAndIsntTheSample() {
+        // The sample's records under the name Practice: practice's bar, not the sample's banner.
+        val practice = JSONObject().put("practice", JSONObject()).put("accounts", rows("sample-checking")).put("transactions", rows("sample-market"))
+        assertTrue(isPracticeBudget(practice))
+        assertFalse(isSampleBudget(practice))
+        assertFalse(isPracticeBudget(marked()))
+    }
+
+    @Test fun leavingPracticeGoesBackWhereItWasOpenedFromNeverToItself() {
+        val library = listOf(
+            JSONObject().put("id", "practice").put("current", true),
+            JSONObject().put("id", "trashed").put("lifecycle", "trashed"),
+            JSONObject().put("id", "online").put("availability", "remote"),
+            JSONObject().put("id", "recent"),
+            JSONObject().put("id", "home"),
+        )
+        assertEquals("home", practiceReturn("home", "practice", library)?.optString("id"))
+        // Gone, or one that can't open here: the one opened most recently.
+        assertEquals("recent", practiceReturn("trashed", "practice", library)?.optString("id"))
+        assertEquals("recent", practiceReturn("", "practice", library)?.optString("id"))
+        // Opened from the library while not current, it still isn't where practice goes back to.
+        val notCurrent = library.map { JSONObject(it.toString()).put("current", false) }
+        assertEquals("recent", practiceReturn("practice", "practice", notCurrent)?.optString("id"))
+        assertNull(practiceReturn("home", "practice", library.take(1)))
+        assertTrue(opensFromLibrary(JSONObject().put("id", "x")))
+        assertFalse(opensFromLibrary(JSONObject().put("id", "x").put("missing", true)))
+        assertFalse(opensFromLibrary(JSONObject().put("id", "x").put("lifecycle", "recovery")))
+    }
 }

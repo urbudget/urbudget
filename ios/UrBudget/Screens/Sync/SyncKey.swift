@@ -231,7 +231,8 @@ enum SyncBudgets {
     static func action(_ entry: JSON, protocolNumber: Int64) -> Action {
         switch entry.text("state") {
         case "conflict": return .review
-        case "local_only": return .startSyncing
+        // Learn's practice budget stays on this device.
+        case "local_only": return GuidePractice.isPractice(entry: entry.text("id")) ? .none : .startSyncing
         case "recovery": return .library
         case "cloud_only": return protocolNumber == 2 ? .none : .download
         default: return .none

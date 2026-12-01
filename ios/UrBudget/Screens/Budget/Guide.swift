@@ -1,16 +1,33 @@
 import SwiftUI
 
-/// The optional guide for people new to envelope budgeting (docs/plans/learn-the-method.md): How
-/// budgeting works in five cards, a tour of Budget, and one tip at a time on a new budget. What the
-/// cards and tips say, and which tip a budget is at, are the engine's (guide.rs), as on desktop and
-/// Android; this is what the app decides itself.
+/// The optional guide for people new to envelope budgeting (docs/plans/learn-the-method.md and
+/// learn-the-method-2.md): Learn's lessons, glossary and practice, the tours of the main pages, one
+/// tip at a time on Budget, How it adds up, the first month and the weekly check-in. What they say,
+/// and when, is the engine's (guide.rs and guide/), as on desktop and Android; this is what the app
+/// decides and keeps itself.
 enum Guide {
     /// The tips seen on this device, their ids comma-separated.
     static let seenKey = "guide.seen"
     /// The switch in Settings: tips show unless it's "off".
     static let tipsKey = "guide.tips"
+    /// The lessons whose last step has been shown on this device.
+    static let lessonsKey = "guide.lessons"
+    /// The practice budget's library id, and the one to go back to when practice is left.
+    static let practiceKey = "guide.practice"
+    static let practiceFromKey = "guide.practiceFrom"
+    /// The practice tasks done.
+    static let tasksKey = "guide.tasks"
+    /// The weekly check-in reminder: "on" or off.
+    static let reminderKey = "guide.reminder"
 
-    /// The ids of the tips seen, in the order they were, from what's kept.
+    /// The first month's milestones done, the ticks the app recorded ("accounts", "moved"), and
+    /// whether the card was hidden. Kept for each budget (`budgetKey`): one budget's first month
+    /// isn't another's, as the getting-started steps before it were kept.
+    static func milestonesKey(_ budget: String) -> String { "guide.milestones.\(budget)" }
+    static func ticksKey(_ budget: String) -> String { "guide.ticks.\(budget)" }
+    static func journeyHiddenKey(_ budget: String) -> String { "guide.journeyHidden.\(budget)" }
+
+    /// The ids in a kept list, in the order they were added, from what's kept.
     static func seen(_ stored: String?) -> [String] {
         var ids: [String] = []
         for part in (stored ?? "").split(separator: ",") {
@@ -20,10 +37,16 @@ enum Guide {
         return ids
     }
 
-    /// What's kept once `id` has been seen too.
+    /// What's kept once `id` is in the list too.
     static func marking(_ id: String, seen stored: String?) -> String {
         let ids = seen(stored)
         return (ids.contains(id) || id.isEmpty ? ids : ids + [id]).joined(separator: ",")
+    }
+
+    /// Adds `id` to the list kept under `key` in `defaults`.
+    static func mark(_ id: String, in key: String, defaults: UserDefaults = .standard) {
+        let next = marking(id, seen: defaults.string(forKey: key))
+        if next != defaults.string(forKey: key) { defaults.set(next, forKey: key) }
     }
 
     /// Whether tips show: on unless the switch says "off".
@@ -34,22 +57,42 @@ enum Guide {
         tipsOn && month == currentMonth
     }
 
-    /// Whether a tip shows beside the getting-started steps: those teach the rest by doing them,
-    /// so only the welcome shows with them.
-    static func shows(_ tip: String, checklist: Bool) -> Bool { !checklist || tip == "welcome" }
-
-    /// A tip's sentence with the amount and month it leaves for the app filled in.
-    static func filled(_ text: String, amount: String?, month: String?) -> String {
-        var text = text
-        if let amount { text = text.replacingOccurrences(of: "{amount}", with: amount) }
-        if let month { text = text.replacingOccurrences(of: "{month}", with: month) }
-        return text
+    /// A sentence from the engine with its amounts and months filled in: `{amount}`, `{amount2}` and
+    /// `{amount3}` as money in the budget's format, in bold, and `{month}` and `{month2}` as month
+    /// names. A `{month}` with no months is `shown`, the month on screen (a tip's). A placeholder
+    /// with nothing to fill it is left as it is.
+    static func phrase(_ text: String, amounts: [Int64], months: [String], shown: String? = nil,
+                       money: (Int64) -> String, monthName: (String) -> String) -> AttributedString {
+        var out = AttributedString()
+        var rest = Substring(text)
+        while let open = rest.firstIndex(of: "{") {
+            out += AttributedString(String(rest[..<open]))
+            guard let close = rest[open...].firstIndex(of: "}") else { rest = rest[open...]; break }
+            let name = String(rest[rest.index(after: open)..<close])
+            let token = String(rest[open...close])
+            rest = rest[rest.index(after: close)...]
+            let amountAt = ["amount": 0, "amount2": 1, "amount3": 2][name]
+            let monthAt = ["month": 0, "month2": 1][name]
+            if let index = amountAt, amounts.indices.contains(index) {
+                var figure = AttributedString(AppLanguage.leftToRight(money(amounts[index])))
+                figure.inlinePresentationIntent = .stronglyEmphasized
+                out += figure
+            } else if let index = monthAt, months.indices.contains(index) {
+                out += AttributedString(monthName(months[index]))
+            } else if monthAt == 0, months.isEmpty, let shown {
+                out += AttributedString(monthName(shown))
+            } else {
+                out += AttributedString(token)
+            }
+        }
+        out += AttributedString(String(rest))
+        return out
     }
 
-    /// The tour's stops whose controls are on screen, in the tour's order: most of the control
-    /// inside `visible`. A stop whose control isn't there (no categories yet) is left out.
-    static func keptStops(_ frames: [GuideStop: CGRect], visible: CGRect) -> [GuideStop] {
-        GuideStop.allCases.filter { stop in
+    /// The tour's stops whose controls are on screen, in `order`: most of the control inside
+    /// `visible`. A stop whose control isn't there (no categories yet) is left out.
+    static func keptStops(_ frames: [GuideStop: CGRect], visible: CGRect, order: [GuideStop] = GuideStop.budget) -> [GuideStop] {
+        order.filter { stop in
             guard let frame = frames[stop], frame.width >= 1, frame.height >= 1 else { return false }
             let shown = frame.intersection(visible)
             return !shown.isNull && shown.width * shown.height >= 0.6 * frame.width * frame.height
@@ -70,7 +113,7 @@ enum Guide {
         ["month": .string(month), "today": .string(today), "seen": JSON(seen)]
     }
 
-    /// The cards of the engine's `guideLesson` reply.
+    /// The cards of the engine's `guideLesson` reply, or of a lesson in `guideLearn`'s.
     static func cards(_ reply: JSON) -> [GuideCard] {
         reply.rows("cards").map { card in
             GuideCard(id: card.text("id"), title: card.text("title"), text: card.text("text"),
@@ -78,27 +121,132 @@ enum Guide {
         }
     }
 
+    static func action(_ value: JSON) -> GuideTip.Action? {
+        value.isObject && !value.text("kind").isEmpty ? GuideTip.Action(kind: value.text("kind"), label: value.text("label")) : nil
+    }
+
+    private static func optional(_ reply: JSON, _ key: String) -> String? {
+        reply.text(key).isEmpty ? nil : reply.text(key)
+    }
+
     /// The tip of the engine's `guideTip` reply; none for null.
     static func tip(_ reply: JSON) -> GuideTip? {
         guard reply.isObject, !reply.text("id").isEmpty else { return nil }
-        func action(_ value: JSON) -> GuideTip.Action? {
-            value.isObject ? GuideTip.Action(kind: value.text("kind"), label: value.text("label")) : nil
-        }
+        var amounts = reply["amounts"].array.map(\.int)
+        // The first version's engines gave one `amount`.
+        if amounts.isEmpty, reply.has("amount"), !reply["amount"].isNull { amounts = [reply.long("amount")] }
         return GuideTip(id: reply.text("id"), title: reply.text("title"), text: reply.text("text"),
                         action: action(reply["action"]) ?? GuideTip.Action(kind: "done", label: String(localized: "Done")),
-                        other: action(reply["other"]),
-                        amount: reply.has("amount") && !reply["amount"].isNull ? reply.long("amount") : nil,
-                        categoryId: reply.text("categoryId").isEmpty ? nil : reply.text("categoryId"),
-                        path: reply.text("path").isEmpty ? nil : reply.text("path"))
+                        other: action(reply["other"]), amounts: amounts, months: reply["months"].array.map(\.string),
+                        categoryId: optional(reply, "categoryId"), accountId: optional(reply, "accountId"),
+                        lesson: optional(reply, "lesson"), path: optional(reply, "path"))
     }
 
     /// The method in five cards, in the language in use; none if the engine can't say.
     static func lesson() -> [GuideCard] {
         (try? NativeCore.engine("guideLesson")).map(cards) ?? []
     }
+
+    // MARK: Learn
+
+    /// Learn's lessons, glossary, tours and practice tasks (guide/content.rs), in the language in
+    /// use: asked once, as the language holds for the life of the app.
+    static func learn() -> GuideLearn? {
+        if let kept = learnCache.withLock({ $0 }) { return kept }
+        guard let reply = try? NativeCore.engine("guideLearn", params: ["platform": "ios"]) else { return nil }
+        let learn = GuideLearn(reply)
+        guard !learn.tracks.isEmpty else { return nil }
+        learnCache.withLock { $0 = learn }
+        return learn
+    }
+    private static let learnCache = GuideKept<GuideLearn?>(nil)
+
+    /// What a page's help lists, by the engine's ids: its lessons, and the words on it. Ids this
+    /// app's Learn doesn't have are left out where they're shown.
+    static func pageLessons(_ page: String) -> [String] {
+        switch page {
+        case "budget": return ["minute", "numbers", "unassigned", "overspend", "bills", "targets", "weekly"]
+        case "transactions": return ["adding", "importing", "income", "future", "repeating"]
+        case "accounts": return ["accounts", "tracking", "reconcile", "cardDebt", "starting", "loans"]
+        case "reports": return ["reports", "ahead"]
+        default: return []
+        }
+    }
+
+    static func pageTerms(_ page: String) -> [String] {
+        switch page {
+        case "budget": return ["unassigned", "assigned", "activity", "available", "carried", "overspent", "overspentCard", "payment",
+                               "target", "needed", "underfunded", "quickAssign", "hidden"]
+        case "transactions": return ["transfer", "income", "refund", "split", "cleared", "scheduled", "needsCategory"]
+        case "accounts": return ["budgetAccount", "trackingAccount", "transfer", "cleared", "reconciled", "adjustment"]
+        case "reports": return ["cashAge", "income", "trackingAccount"]
+        default: return []
+        }
+    }
+
+    /// The glossary's terms matching what's typed: in the word or what it says, any case.
+    static func search(_ terms: [GuideTerm], _ query: String) -> [GuideTerm] {
+        let words = query.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return terms }
+        return terms.filter { $0.term.localizedCaseInsensitiveContains(words) || $0.text.localizedCaseInsensitiveContains(words) }
+    }
+
+    // MARK: Practice and the first month
+
+    /// The practice task to show: the one picked, else the first not done, else the last.
+    static func currentTask(_ order: [String], done: [String], picked: String?) -> String? {
+        if let picked, order.contains(picked) { return picked }
+        return order.first { !done.contains($0) } ?? order.last
+    }
+
+    /// The task after `id` that isn't done yet, going round to the start; none when all are done.
+    static func nextTask(after id: String, _ order: [String], done: [String]) -> String? {
+        guard let at = order.firstIndex(of: id) else { return order.first { !done.contains($0) } }
+        let rest = order[(at + 1)...] + order[..<at]
+        return rest.first { !done.contains($0) }
+    }
+
+    /// The journey with every milestone that was ever done still done (they never come undone),
+    /// and what to keep: the ids done before and the ones done now.
+    static func sticky(_ journey: GuideJourney, done stored: String?) -> (journey: GuideJourney, stored: String) {
+        var kept = seen(stored)
+        var journey = journey
+        for index in journey.milestones.indices {
+            let id = journey.milestones[index].id
+            if journey.milestones[index].done {
+                if !kept.contains(id) { kept.append(id) }
+            } else if kept.contains(id) {
+                journey.milestones[index].done = true
+            }
+        }
+        return (journey, kept.joined(separator: ","))
+    }
+
+    /// The milestone the card offers next: the first not done.
+    static func nextMilestone(_ journey: GuideJourney) -> GuideMilestone? {
+        journey.milestones.first { !$0.done }
+    }
+
+    /// The first-month card offers the weekly check-in once money is in and has its jobs (from the
+    /// third milestone on).
+    static func offersCheckin(_ journey: GuideJourney) -> Bool {
+        journey.milestones.prefix(2).allSatisfy(\.done)
+    }
 }
 
-/// One card of How budgeting works.
+/// A lock around a value, for what's kept across threads (Learn, asked off the main thread).
+final class GuideKept<Value>: @unchecked Sendable {
+    private var value: Value
+    private let lock = NSLock()
+    init(_ value: Value) { self.value = value }
+    func withLock<T>(_ body: (inout Value) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&value)
+    }
+}
+
+/// One card of a lesson.
 struct GuideCard: Identifiable, Equatable {
     var id: String
     var title: String
@@ -130,31 +278,250 @@ struct GuideRow: Equatable {
     }
 }
 
-/// The one tip a new budget is at: what it says, its button, and what that's about.
+/// The one tip a budget is at: what it says, its button, and what that's about.
 struct GuideTip: Equatable {
     struct Action: Equatable {
-        /// "lesson", "tour", "cover", "assign", "guide" or "done".
+        /// What the button does (guide.rs `TipAction`): "lesson", "learn", "tour", "cover", "assign",
+        /// "fund", "target", "categorize", "reconcile", "add", "import", "addAccount", "tick",
+        /// "guide" or "done".
         var kind: String
         var label: String
     }
 
     var id: String
     var title: String
-    /// With `{amount}` and `{month}` for the app to fill in.
+    /// With `{amount}`… and `{month}`… for the app to fill in (`Guide.phrase`).
     var text: String
     var action: Action
     /// A quieter second way on (the welcome's tour).
     var other: Action?
-    var amount: Int64?
+    var amounts: [Int64] = []
+    var months: [String] = []
     var categoryId: String?
+    var accountId: String?
+    /// The lesson a "learn" action opens.
+    var lesson: String?
     var path: String?
+
+    var amount: Int64? { amounts.first }
 }
 
-/// The tour's stops on Budget, in order.
-enum GuideStop: String, CaseIterable, Hashable, Sendable {
-    case unassigned, assigned, available, add, month
+/// A sentence with amounts and months for the app to fill in (guide.rs `Phrase`).
+struct GuidePhrase: Equatable {
+    var text: String
+    var amounts: [Int64] = []
+    var months: [String] = []
 
-    /// What the bubble says at the stop (the phones' words: "Tap").
+    init(text: String, amounts: [Int64] = [], months: [String] = []) {
+        self.text = text
+        self.amounts = amounts
+        self.months = months
+    }
+
+    init(_ json: JSON) {
+        self.init(text: json.text("text"), amounts: json["amounts"].array.map(\.int), months: json["months"].array.map(\.string))
+    }
+}
+
+/// One question to check yourself with: three answers, which is right, and why.
+struct GuideQuestion: Equatable {
+    var text: String
+    var answers: [String]
+    var right: Int
+    var why: String
+}
+
+/// A lesson of Learn: its cards, its question, and what its last step offers.
+struct GuideLessonInfo: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var summary: String
+    var cards: [GuideCard]
+    var question: GuideQuestion?
+    /// The practice task Try it starts.
+    var task: String?
+    /// The page Show me around tours.
+    var tour: String?
+}
+
+struct GuideTrack: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var lessons: [GuideLessonInfo]
+}
+
+/// A word the app uses, in a line or two, with the lesson that explains it.
+struct GuideTerm: Identifiable, Equatable {
+    var id: String
+    var term: String
+    var text: String
+    var lesson: String?
+}
+
+/// A practice task's words: what to do, and what to notice once it's done.
+struct GuideTaskWords: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var hint: String
+    var done: String
+}
+
+/// What Learn shows (the engine's `guideLearn` for "ios").
+struct GuideLearn {
+    var tracks: [GuideTrack]
+    var glossary: [GuideTerm]
+    /// Each page's tour: its title and what each stop says, by page and stop id.
+    var tours: [String: (title: String, stops: [(id: String, text: String)])]
+    var tasks: [GuideTaskWords]
+
+    init(_ reply: JSON) {
+        tracks = reply.rows("tracks").map { track in
+            GuideTrack(id: track.text("id"), title: track.text("title"), lessons: track.rows("lessons").map { lesson in
+                let question = lesson["question"]
+                return GuideLessonInfo(
+                    id: lesson.text("id"), title: lesson.text("title"), summary: lesson.text("summary"), cards: Guide.cards(lesson),
+                    question: question.isObject && question["answers"].array.count == 3
+                        ? GuideQuestion(text: question.text("text"), answers: question["answers"].array.map(\.string),
+                                        right: Int(question.long("right")), why: question.text("why"))
+                        : nil,
+                    task: lesson.text("task").isEmpty ? nil : lesson.text("task"),
+                    tour: lesson.text("tour").isEmpty ? nil : lesson.text("tour"))
+            })
+        }
+        glossary = reply.rows("glossary").map {
+            GuideTerm(id: $0.text("id"), term: $0.text("term"), text: $0.text("text"), lesson: $0.text("lesson").isEmpty ? nil : $0.text("lesson"))
+        }
+        var tours: [String: (title: String, stops: [(id: String, text: String)])] = [:]
+        for tour in reply.rows("tours") {
+            tours[tour.text("page")] = (tour.text("title"), tour.rows("stops").map { ($0.text("id"), $0.text("text")) })
+        }
+        self.tours = tours
+        tasks = reply.rows("tasks").map { GuideTaskWords(id: $0.text("id"), title: $0.text("title"), hint: $0.text("hint"), done: $0.text("done")) }
+    }
+
+    func lesson(_ id: String) -> GuideLessonInfo? {
+        tracks.lazy.flatMap(\.lessons).first { $0.id == id }
+    }
+
+    func term(_ id: String) -> GuideTerm? { glossary.first { $0.id == id } }
+
+    /// A page's tour stops, in order, with what each says: Budget's are the app's own words
+    /// (`GuideStop.budget`); the others' come from the engine.
+    func stops(_ page: String) -> [(stop: GuideStop, text: String)] {
+        if page == "budget" { return GuideStop.budget.map { ($0, $0.text) } }
+        return (tours[page]?.stops ?? []).map { (GuideStop(page: page, id: $0.id), $0.text) }
+    }
+}
+
+/// How a number on Budget adds up (the engine's `guideExplain`): the sum with the budget's own
+/// figures, what it means, what to do, and the lesson.
+struct GuideExplanation: Equatable {
+    struct Line: Equatable {
+        var label: String
+        var amount: Int64
+    }
+
+    var title: String
+    var lines: [Line]
+    var total: Line
+    var says: [GuidePhrase]
+    var action: GuideTip.Action?
+    var lesson: String
+    var categoryId: String?
+
+    init?(_ reply: JSON) {
+        guard reply.isObject, reply["total"].isObject else { return nil }
+        let line = { (json: JSON) in Line(label: json.text("label"), amount: json.long("amount")) }
+        title = reply.text("title")
+        lines = reply.rows("lines").map(line)
+        total = line(reply["total"])
+        says = reply.rows("says").map(GuidePhrase.init)
+        action = Guide.action(reply["action"])
+        lesson = reply.text("lesson")
+        categoryId = reply.text("categoryId").isEmpty ? nil : reply.text("categoryId")
+    }
+}
+
+/// One of the first month's five milestones.
+struct GuideMilestone: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var text: String
+    var done: Bool
+    var action: GuideTip.Action?
+    var other: GuideTip.Action?
+    var lesson: String?
+}
+
+/// The first month (the engine's `guideJourney`): its milestones, and once all are done what the
+/// month came to.
+struct GuideJourney: Equatable {
+    var milestones: [GuideMilestone]
+    var summary: GuidePhrase?
+
+    init(milestones: [GuideMilestone], summary: GuidePhrase? = nil) {
+        self.milestones = milestones
+        self.summary = summary
+    }
+
+    /// None for null: a budget that isn't new has no first month.
+    init?(_ reply: JSON) {
+        guard reply.isObject, !reply.rows("milestones").isEmpty else { return nil }
+        milestones = reply.rows("milestones").map {
+            GuideMilestone(id: $0.text("id"), title: $0.text("title"), text: $0.text("text"), done: $0.flag("done"),
+                           action: Guide.action($0["action"]), other: Guide.action($0["other"]),
+                           lesson: $0.text("lesson").isEmpty ? nil : $0.text("lesson"))
+        }
+        summary = reply["summary"].isObject ? GuidePhrase(reply["summary"]) : nil
+    }
+
+    var doneCount: Int { milestones.count { $0.done } }
+}
+
+/// The weekly check-in (the engine's `guideCheckin`): five steps in order, and the line it ends with.
+struct GuideCheckin: Equatable {
+    struct Step: Identifiable, Equatable {
+        var id: String
+        var title: String
+        var detail: GuidePhrase
+        var done: Bool
+        var action: GuideTip.Action?
+        var other: GuideTip.Action?
+        var accountId: String?
+        var categoryId: String?
+    }
+
+    var steps: [Step]
+    var closing: GuidePhrase
+
+    init?(_ reply: JSON) {
+        guard reply.isObject, !reply.rows("steps").isEmpty else { return nil }
+        steps = reply.rows("steps").map {
+            Step(id: $0.text("id"), title: $0.text("title"), detail: GuidePhrase($0["detail"]), done: $0.flag("done"),
+                 action: Guide.action($0["action"]), other: Guide.action($0["other"]),
+                 accountId: $0.text("accountId").isEmpty ? nil : $0.text("accountId"),
+                 categoryId: $0.text("categoryId").isEmpty ? nil : $0.text("categoryId"))
+        }
+        closing = GuidePhrase(reply["closing"])
+    }
+}
+
+/// A stop of a page's tour: the page, and the control's id there (the engine's stop ids;
+/// Budget's are the app's own).
+struct GuideStop: Hashable, Sendable {
+    var page: String
+    var id: String
+
+    static let unassigned = GuideStop(page: "budget", id: "unassigned")
+    static let assigned = GuideStop(page: "budget", id: "assigned")
+    static let available = GuideStop(page: "budget", id: "available")
+    static let add = GuideStop(page: "budget", id: "add")
+    static let month = GuideStop(page: "budget", id: "month")
+
+    /// Budget's stops, in order.
+    static let budget: [GuideStop] = [.unassigned, .assigned, .available, .add, .month]
+
+    /// What the bubble says at one of Budget's stops (the phones' words: "Tap").
     var text: String {
         switch self {
         case .unassigned: return String(localized: "Unassigned is money without a job yet. Tap it to give it one. When it says 0, all of your money has a job.")
@@ -162,18 +529,19 @@ enum GuideStop: String, CaseIterable, Hashable, Sendable {
         case .available: return String(localized: "Available is what's left to spend. Green is fine; red means overspent: tap it to move money over.")
         case .add: return String(localized: "Add what you spend here. Each purchase comes out of its category.")
         case .month: return String(localized: "Each month starts with what was left in every category. Come back when money comes in.")
+        default: return ""
         }
     }
 }
 
-/// The tour of Budget: where its stops' controls are, and which stop it's at while it runs. Asked
-/// for from a tip, the lesson or Help; the tabs go to Budget, which starts it once it's laid out,
-/// and the tabs draw it over everything (`GuideTourLayer`).
+/// A page's tour: where its stops' controls are, and which stop it's at while it runs. Asked for
+/// from a tip, a lesson, a page's help or Help; the tabs go to the page, which starts it once it's
+/// laid out, and the tabs draw it over everything (`GuideTourLayer`).
 @MainActor @Observable
 final class GuideTour {
     static let shared = GuideTour()
 
-    /// Where each stop's control is in the window, as Budget lays it out.
+    /// Where each stop's control is in the window, as its page lays it out.
     private(set) var frames: [GuideStop: CGRect] = [:]
     /// Which view put each frame there, so one leaving doesn't take another's away.
     @ObservationIgnored private var owners: [GuideStop: UUID] = [:]
@@ -181,21 +549,37 @@ final class GuideTour {
     var visible: CGRect = .zero
     /// The stops of the tour running; empty when none is.
     private(set) var stops: [GuideStop] = []
+    /// What the bubble says at each stop of the tour running.
+    private(set) var texts: [GuideStop: String] = [:]
     private(set) var step = 0
-    /// A tour asked for and not yet started: Budget starts it.
+    /// A tour asked for and not yet started: its page starts it.
     private(set) var request: UUID?
+    /// The page of the tour asked for, or running.
+    private(set) var page = "budget"
 
     var current: GuideStop? { stops.indices.contains(step) ? stops[step] : nil }
     var running: Bool { current != nil }
 
-    func ask() { request = UUID() }
+    func ask(_ page: String = "budget") {
+        self.page = page
+        request = UUID()
+    }
 
     /// Starts at the first stop whose control is on screen; with none, there's no tour.
-    func begin() {
+    func begin(_ order: [GuideStop] = GuideStop.budget, texts: [GuideStop: String] = [:]) {
         request = nil
-        stops = Guide.keptStops(frames, visible: visible)
+        page = order.first?.page ?? page
+        self.texts = texts
+        stops = Guide.keptStops(frames, visible: visible, order: order)
         step = 0
     }
+
+    /// Whether any of a page's stops is on screen now: its help offers the tour only then.
+    func canTour(_ order: [GuideStop]) -> Bool {
+        !Guide.keptStops(frames, visible: visible, order: order).isEmpty
+    }
+
+    func text(_ stop: GuideStop) -> String { texts[stop] ?? stop.text }
 
     func next() {
         if step + 1 < stops.count { step += 1 } else { end() }
@@ -220,15 +604,20 @@ final class GuideTour {
 }
 
 extension View {
-    /// Marks this view as the control a stop of the tour points at, while `active`.
+    /// Marks this view as the control a stop of a tour points at, while `active`.
     func guideTarget(_ stop: GuideStop, _ active: Bool = true) -> some View {
         background { if active { GuideTargetMark(stop: stop) } }
+    }
+
+    /// Marks this view as the control a stop points at, when there's one.
+    func guideTarget(_ stop: GuideStop?) -> some View {
+        background { if let stop { GuideTargetMark(stop: stop) } }
     }
 }
 
 /// Reports where a stop's control is, in window coordinates, which hold across the list's cells
 /// and the bar's items alike. It reports again whenever the control appears, not only when it
-/// moves: Budget's controls leave the tour's map while another tab shows, and come back unmoved
+/// moves: a page's controls leave the tour's map while another tab shows, and come back unmoved
 /// (a tour started from Settings).
 private struct GuideTargetMark: View {
     var stop: GuideStop

@@ -31,6 +31,8 @@ import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
+import app.urbudget.nativeapp.isPracticeBudget
+import app.urbudget.nativeapp.GuideMemory
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.Dispatchers
@@ -107,14 +109,14 @@ private fun cadenceLabel(goal: JSONObject?): String? {
 @Composable
 internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSONObject?, summary: JSONObject?, month: String, vm: BudgetViewModel,
                            startAssigning: Boolean, close: () -> Unit, move: (String) -> Unit, transactions: (RegisterTarget) -> Unit, payCard: (String) -> Unit,
-                           arrange: (() -> Unit)? = null) {
+                           arrange: (() -> Unit)? = null, startPage: String = "main") {
     val currency = budget.text("currency")
     val id = category.text("id")
     val toast = LocalToast.current
     val state = remember(category, total, month) { CategoryStatuses.of(category, total, month) }
     val language = languageKey()
     val words = remember(category, total, state, language) { CategoryStatuses.targetWords(category, total, state, budget.text("dateFormat") == "mdy") }
-    var page by remember { mutableStateOf("main") }
+    var page by remember { mutableStateOf(startPage) }
     var editingAssigned by remember { mutableStateOf(startAssigning) }
     var noting by remember { mutableStateOf(false) }
     // Move to group: the groups to pick from, then a new group's name when that's the pick.
@@ -140,6 +142,9 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             })
         }
     }
+    // How its Available adds up (guide/explain.rs), with the budget's own figures.
+    val explanation = rememberExplanation(vm, budget, summary, month, JSONObject().put("kind", "category").put("id", id))
+    val guide = LocalGuide.current
     if (page != "main") {
         CategoryEditor(page, category, budget, total, month, vm, back = { page = "main"; error = null }, close = close)
         return
@@ -201,6 +206,11 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     value = money(category.optLong("target"), currency), onClick = { page = "target" })
             }
             error?.let { Box(Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { FormError(it) } }
+            // Covering and the target are the sheet's own buttons just under it, so the sum offers only Assign,
+            // which here is the Assigned row's keypad.
+            if (!editingAssigned) AddsUpCard(explanation?.let { e -> e.copy(action = e.action?.takeIf { it.kind == "fund" }) }, currency, month, act = {
+                editingAssigned = true; pad.set(assigned + maxOf(state.needed, -available, 0L))
+            }, learnMore = { guide?.openLearn(it) }, modifier = Modifier.padding(horizontal = Gutter).padding(top = 12.dp))
             if (!editingAssigned) {
                 // A loan's payment category: the loans it pays, and paying them (LoanHeader.kt).
                 CategoryLoans(category, budget, summary, vm, close)
@@ -562,6 +572,7 @@ internal fun moveStartAmount(fromUnassigned: Boolean, start: Long, cover: Long?)
 @Composable
 internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: JSONObject?, month: String, vm: BudgetViewModel, close: () -> Unit) {
     val openedBudget = remember { budget }
+    val prefs = LocalPreferences.current
     val toast = LocalToast.current
     val currency = budget.text("currency")
     val totals = remember(summary) { summary?.rows("categories")?.associateBy { it.text("id") }.orEmpty() }
@@ -625,6 +636,9 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
                     require(amount > 0) { Words[R.string.move_amount_required] }
                     vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "moveMoney").put("month", month).put("from", from).put("to", to).put("amount", amount)))
                     toast(Words[R.string.move_toast, money(amount, currency), name(from), name(to)], true)
+                    // The first month's "The plan bent": a cover, or money moved between two categories. Not in practice.
+                    if ((overspent > 0 || from != Unassigned && to != Unassigned) && !isPracticeBudget(openedBudget))
+                        prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
                 }.onSuccess { close() }.onFailure { error = it.message }
             }, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
         }
@@ -791,6 +805,9 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
     val (needed, targets, carried) = figures
     val income = if (budget.isNull("expectedIncome") || !budget.has("expectedIncome")) null else budget.optLong("expectedIncome")
     val changes = remember(budget, month) { budget.rows("moneyMoves").filter { it.text("month") == month }.reversed() }
+    // How Unassigned adds up (guide/explain.rs), with the budget's own figures.
+    val explanation = rememberExplanation(vm, budget, summary, month, JSONObject().put("kind", "unassigned"))
+    val guide = LocalGuide.current
     strategy?.let { mode -> QuickAssignDialog(budget, summary, month, vm, mode) { strategy = null; close() }; return }
     UrSheet(close) {
         SheetHeader(monthLabel(month), close, null, null)
@@ -803,6 +820,8 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
             if (needed > 0) Notice(stringResource(R.string.unassigned_still_needed, money(needed, currency)), tone = "attention", icon = Icons.Outlined.TrackChanges)
             else Notice(stringResource(R.string.unassigned_funding_complete), tone = "positive", icon = Icons.Outlined.CheckCircle)
             PrimaryButton(if (rta < 0) stringResource(R.string.unassigned_take_back) else stringResource(R.string.unassigned_assign_to_category), assignTo, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
+            // Its action is the button just above, so the sum doesn't offer it twice.
+            AddsUpCard(explanation?.copy(action = null), currency, month, act = {}, learnMore = { guide?.openLearn(it) })
             ListCard {
                 ListRow(stringResource(R.string.unassigned_carried), value = money(carried, currency), divider = true)
                 ListRow(stringResource(R.string.unassigned_income), value = money(summary.optLong("income"), currency), divider = true)

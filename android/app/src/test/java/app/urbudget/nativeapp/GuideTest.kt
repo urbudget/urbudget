@@ -6,6 +6,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.DayOfWeek
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /** The guide's logic outside its drawing (Guide.kt): what's kept, the engine's replies, the markers, and the tour's stops. */
 class GuideTest {
@@ -144,5 +147,200 @@ class GuideTest {
         val place = placeBubble(Area(100f, 400f, 300f, 600f), 600f, 700f, tall, margin = 20f, gap = 20f)
         assertTrue(place.y >= 20f && place.y + 700f <= 980f)
         assertEquals(20f, place.x)
+    }
+
+    // Part two (docs/plans/learn-the-method-2.md).
+
+    @Test fun everyListIsKeptAsCommaSeparatedIdsAndTheRemindersAreChosen() {
+        assertEquals(listOf("minute", "numbers"), GuideMemory.parseIds("minute,numbers,minute").toList())
+        assertEquals("accounts,moved", GuideMemory.formatIds(linkedSetOf("accounts", "moved")))
+        // Off unless turned on: the weekly reminder and the first month's hiding.
+        assertFalse(GuideMemory.chosen(null))
+        assertFalse(GuideMemory.chosen("off"))
+        assertTrue(GuideMemory.chosen(GuideMemory.tipsValue(true)))
+    }
+
+    @Test fun theFirstMonthIsKeptPerBudget() {
+        // The library keeps each budget in a folder named for its id: the same budget, the same key; another, its own.
+        val home = "/data/user/0/app.urbudget/files/native/v2/budgets/b18ed35fd3a03a132ff0cec9e/budget.sqlite3"
+        assertEquals("b18ed35fd3a03a132ff0cec9e", GuideMemory.budgetKey(home))
+        assertEquals("guide.milestones.b18ed35fd3a03a132ff0cec9e", GuideMemory.forBudget(GuideMemory.MILESTONES, GuideMemory.budgetKey(home)))
+        assertTrue(GuideMemory.budgetKey("/x/budgets/a/budget.sqlite3") != GuideMemory.budgetKey("/x/budgets/b/budget.sqlite3"))
+        // A database named for itself is known by its name; nothing can break the key apart; a key even with no identity.
+        assertEquals("3f2a-9c", GuideMemory.budgetKey("/x/library/3f2a-9c.sqlite"))
+        assertEquals("ab", GuideMemory.budgetKey("/x/budgets/a,b/budget.sqlite3"))
+        assertEquals("budget", GuideMemory.budgetKey(null))
+    }
+
+    @Test fun aSentencesAmountsComeApartToBeDrawnBold() {
+        val parts = fillPhrase("{amount} is set aside for Visa, which is owed {amount2}. The other {amount3} isn't covered yet.", listOf("364.20", "1,564.20", "1,200.00"), emptyList())
+        assertEquals(listOf("364.20", "1,564.20", "1,200.00"), parts.filter { it.amount }.map { it.text })
+        assertEquals("364.20 is set aside for Visa, which is owed 1,564.20. The other 1,200.00 isn't covered yet.", parts.joinToString("") { it.text })
+        // {amount} isn't taken for the start of {amount2}, and months are plain words.
+        val months = fillPhrase("In {month} you planned {amount} and carried {amount3} into {month2}.", listOf("2,400.00", "1,870.40", "529.60"), listOf("October", "November"))
+        assertEquals("In October you planned 2,400.00 and carried 529.60 into November.", months.joinToString("") { it.text })
+        assertEquals(listOf("2,400.00", "529.60"), months.filter { it.amount }.map { it.text })
+        // Nothing to fill a marker with: it stays, joined to the words around it.
+        val short = fillPhrase("{amount} of {amount2}", listOf("5.00"), emptyList())
+        assertEquals(listOf(PhrasePart("5.00", true), PhrasePart(" of {amount2}", false)), short)
+        assertEquals(listOf(PhrasePart("No markers.", false)), fillPhrase("No markers.", listOf("1.00"), listOf("May")))
+    }
+
+    @Test fun aQuirkTipsAmountsMonthsAndWayOnAreRead() {
+        val tip = parseTip(JSONObject("""{"id":"billSoon","title":"A bill on the way","text":"{amount} {amount2} {amount3}","action":{"kind":"fund","label":"Assign"},
+            "amount":150000,"amounts":[150000,90000,60000],"months":[],"categoryId":"rent","lesson":"future"}"""))!!
+        assertEquals(listOf(150_000L, 90_000L, 60_000L), tip.amounts)
+        assertEquals(150_000L, tip.amount)
+        assertEquals("future", tip.lesson)
+        val reconcile = parseTip(JSONObject("""{"id":"reconcile","title":"…","text":"…","action":{"kind":"reconcile","label":"Reconcile"},"amounts":[],"months":["2026-11"],"accountId":"cash"}"""))!!
+        assertEquals("cash", reconcile.accountId)
+        assertEquals(listOf("2026-11"), reconcile.months)
+        assertNull(reconcile.amount)
+    }
+
+    private val learnJson = JSONObject("""{"tracks":[{"id":"method","title":"The method","lessons":[
+        {"id":"minute","title":"The method in a minute","summary":"Five ideas.","cards":[{"id":"have","title":"Have","text":"…","rows":[]}],
+         "question":{"text":"Where does pay go?","answers":["Savings","Unassigned","Groceries"],"right":1,"why":"It waits for jobs."}},
+        {"id":"unassigned","title":"Unassigned","summary":"…","cards":[{"id":"rest","title":"…","text":"…","rows":[]}],"task":"assignAll"}]},
+        {"id":"app","title":"Using UrBudget","lessons":[{"id":"adding","title":"Adding a purchase","summary":"…","cards":[],"tour":"transactions"}]}],
+        "glossary":[{"id":"unassigned","term":"Unassigned","text":"Money no category holds.","lesson":"unassigned"},{"id":"hidden","term":"Hidden category","text":"Out of sight."},
+          {"id":"split","term":"Split","text":"One transaction, several categories.","lesson":"adding"}],
+        "tours":[{"page":"transactions","title":"Tour of Transactions","stops":[{"id":"add","text":"Add here."},{"id":"search","text":"Find."},{"id":"row","text":"Tap one."}]}],
+        "tasks":[{"id":"assignAll","title":"Give every unit a job","hint":"Assign.","done":"All of it has a job."}]}""")
+
+    @Test fun learnIsReadWithItsQuestionsToursAndTasks() {
+        val learn = parseLearn(learnJson)!!
+        assertEquals(listOf("minute", "unassigned", "adding"), learn.lessons.map { it.id })
+        val minute = learn.lesson("minute")!!
+        assertEquals(2, minute.steps) // A card, then the question.
+        assertEquals(1, minute.question!!.right)
+        assertEquals("assignAll", learn.lesson("unassigned")!!.task)
+        assertEquals(1, learn.lesson("unassigned")!!.steps)
+        assertNull(learn.lesson("nope"))
+        assertNull(learn.glossary.first { it.id == "hidden" }.lesson)
+        // Adding a transaction is the one add button; the other stops are the page's own.
+        assertEquals(listOf("add", "transactions:search", "transactions:row"), learn.tour("transactions")!!.stops.map { it.target })
+        assertEquals("Find.", learn.tour("transactions")!!.stops[1].text)
+        assertNull(parseLearn(JSONObject("{}")))
+        assertNull(parseLearn(null))
+    }
+
+    @Test fun eachPageHelpsWithItsOwnLessonsFirstAndItsWords() {
+        val learn = parseLearn(learnJson)!!
+        assertEquals(listOf("adding"), PageHelp.lessons(PageHelp.TRANSACTIONS, learn).map { it.id })
+        assertEquals(listOf("minute", "unassigned"), PageHelp.lessons(PageHelp.BUDGET, learn).map { it.id })
+        assertEquals(listOf("unassigned", "hidden"), PageHelp.words(PageHelp.BUDGET, learn).map { it.id })
+        assertEquals(listOf("split"), PageHelp.words(PageHelp.TRANSACTIONS, learn).map { it.id })
+    }
+
+    @Test fun anotherPagesTourKeepsItsBarsControlsAndWhatsOnScreenBelowTheBar() {
+        val stops = listOf(TourStop("add", "add", "Add."), TourStop("search", "transactions:search", "Find."), TourStop("row", "transactions:row", "Tap."))
+        // The bar's foot at 250px: search is in the bar, the first row under it.
+        val targets = mapOf("add" to Area(700f, 1950f, 1040f, 2080f), "transactions:search" to Area(900f, 100f, 1000f, 200f), "transactions:row" to Area(0f, 300f, 1080f, 420f))
+        assertEquals(listOf("add", "search", "row"), pageStops(stops, targets, window, 250f).map { it.name })
+        // A row scrolled under the bar's glass isn't on screen; the bar's own control still is.
+        assertEquals(listOf("add", "search"), pageStops(stops, targets + ("transactions:row" to Area(0f, 180f, 1080f, 300f)), window, 250f).map { it.name })
+        // A stop with no control here is left out.
+        assertEquals(listOf("add", "search"), pageStops(stops, targets - "transactions:row", window, 250f).map { it.name })
+        assertEquals(setOf("transactions:search", "accounts:add"), barTargets)
+    }
+
+    @Test fun howItAddsUpIsReadLineByLine() {
+        val explained = parseExplanation(JSONObject("""{"title":"How Groceries adds up","lines":[{"label":"Carried over from last month","amount":4000},
+            {"label":"Assigned this month","amount":30000},{"label":"Spent this month","amount":-26420}],"total":{"label":"Available","amount":7580},
+            "says":[{"text":"{amount} left to spend.","amounts":[7580],"months":[]}],"lesson":"numbers","categoryId":"food"}"""))!!
+        assertEquals(explained.total.amount, explained.lines.sumOf { it.amount })
+        assertEquals(Phrase("{amount} left to spend.", listOf(7_580L)), explained.says.single())
+        assertNull(explained.action)
+        assertEquals("numbers", explained.lesson)
+        assertNull(parseExplanation(JSONObject("""{"items":null}""")))
+    }
+
+    private val journeyJson = JSONObject("""{"milestones":[
+        {"id":"accounts","title":"Your money is in","text":"…","done":true,"action":{"kind":"addAccount","label":"Add an account"},"other":{"kind":"tick","label":"That's all of them"}},
+        {"id":"assigned","title":"All of it has a job","text":"…","done":false,"action":{"kind":"assign","label":"Assign"}},
+        {"id":"spending","title":"Spending gets in","text":"…","done":false,"action":{"kind":"add","label":"Add a transaction"}},
+        {"id":"bent","title":"The plan bent","text":"…","done":false,"action":{"kind":"learn","label":"How overspending works"},"lesson":"overspend"},
+        {"id":"second","title":"A second month","text":"…","done":false,"action":{"kind":"learn","label":"Getting a month ahead"},"lesson":"ahead"}]}""")
+
+    @Test fun milestonesStayDoneOnceTheyHaveBeen() {
+        val journey = parseJourney(journeyJson)!!
+        assertEquals(1, journey.doneCount)
+        assertEquals("assigned", journey.next!!.id)
+        assertEquals(TipAction("tick", "That's all of them"), journey.milestones[0].other)
+        assertEquals("overspend", journey.milestones[3].lesson)
+        // Unassigned has since moved off 0, but it was 0 once: it stays done.
+        val kept = journey.keeping(setOf("assigned", "bent"))
+        assertEquals(3, kept.doneCount)
+        assertEquals("spending", kept.next!!.id)
+        assertNull(journey.keeping(journey.milestones.map { it.id }.toSet()).next)
+        assertNull(journey.summary)
+        // A budget that isn't new has none.
+        assertNull(parseJourney(JSONObject("""{"items":null}""")))
+    }
+
+    @Test fun theCheckinsStepsAndClosingAreRead() {
+        val checkin = parseCheckin(JSONObject("""{"steps":[
+            {"id":"spending","title":"Bring in what you spent","detail":{"text":"Last entry 2 days ago.","amounts":[],"months":[]},"done":false,
+             "action":{"kind":"add","label":"Add a transaction"},"other":{"kind":"import","label":"Import a file"}},
+            {"id":"cover","title":"Cover what's red","detail":{"text":"1 category is overspent.","amounts":[],"months":[]},"done":false,"action":{"kind":"cover","label":"Cover it"},"categoryId":"gifts"},
+            {"id":"reconcile","title":"Check an account","detail":{"text":"…","amounts":[],"months":[]},"done":false,"action":{"kind":"reconcile","label":"Reconcile"},"accountId":"cash"},
+            {"id":"assign","title":"Give new money its jobs","detail":{"text":"All of your money has a job.","amounts":[],"months":[]},"done":true}],
+            "closing":{"text":"Groceries has {amount} left for the 9 days left this month.","amounts":[7580],"months":[]}}"""))!!
+        assertEquals(listOf("spending", "cover", "reconcile", "assign"), checkin.steps.map { it.id })
+        assertEquals("import", checkin.steps[0].other!!.kind)
+        assertEquals("gifts", checkin.steps[1].categoryId)
+        assertEquals("cash", checkin.steps[2].accountId)
+        assertTrue(checkin.steps[3].done)
+        assertNull(checkin.steps[3].action)
+        assertEquals(listOf(7_580L), checkin.closing.amounts)
+    }
+
+    @Test fun practiceShowsThePickedTaskElseTheFirstNotDoneAndGoesRound() {
+        val order = listOf("assignAll", "cover", "cardBuy", "cardPay")
+        assertEquals(listOf("assignAll" to true, "cover" to false), parseTasks(JSONObject("""{"items":[{"id":"assignAll","done":true},{"id":"cover","done":false}]}""")))
+        assertTrue(parseTasks(JSONObject("""{"items":null}""")).isEmpty())
+        assertEquals("assignAll", practiceTask(order, emptySet(), null))
+        assertEquals("cover", practiceTask(order, setOf("assignAll"), null))
+        // A task picked stays shown once it's done, to say what to notice.
+        assertEquals("assignAll", practiceTask(order, setOf("assignAll"), "assignAll"))
+        assertEquals("assignAll", practiceTask(order, emptySet(), "gone"))
+        assertNull(practiceTask(order, order.toSet(), null))
+        assertEquals("cardBuy", nextTask(order, setOf("assignAll", "cover"), "cover"))
+        // From the last, round to the first not done.
+        assertEquals("cover", nextTask(order, setOf("assignAll", "cardBuy", "cardPay"), "cardPay"))
+        assertNull(nextTask(order, order.toSet(), "cardPay"))
+    }
+
+    @Test fun theReminderIsSundayAtSixOnThePhonesClock() {
+        val riyadh = ZoneId.of("Asia/Riyadh")
+        // A Tuesday: the coming Sunday.
+        val tuesday = ZonedDateTime.of(2026, 12, 1, 9, 30, 0, 0, riyadh)
+        val next = nextReminder(tuesday)
+        assertEquals(DayOfWeek.SUNDAY, next.dayOfWeek)
+        assertEquals(ZonedDateTime.of(2026, 12, 6, 18, 0, 0, 0, riyadh), next)
+        // Sunday before six is today; at six or after, next week.
+        assertEquals(ZonedDateTime.of(2026, 12, 6, 18, 0, 0, 0, riyadh), nextReminder(ZonedDateTime.of(2026, 12, 6, 17, 59, 0, 0, riyadh)))
+        assertEquals(ZonedDateTime.of(2026, 12, 13, 18, 0, 0, 0, riyadh), nextReminder(ZonedDateTime.of(2026, 12, 6, 18, 0, 0, 0, riyadh)))
+        // Across a change of the clocks it's still six.
+        val london = ZoneId.of("Europe/London")
+        val spring = nextReminder(ZonedDateTime.of(2027, 3, 26, 12, 0, 0, 0, london))
+        assertEquals(18, spring.hour)
+        assertEquals(28, spring.dayOfMonth)
+    }
+
+    @Test fun theFormsLinesSayWhatACategoryMeansThere() {
+        assertTrue(refundLine("in", categorized = true, transfer = false, split = false))
+        assertFalse(refundLine("out", categorized = true, transfer = false, split = false))
+        assertFalse(refundLine("in", categorized = false, transfer = false, split = false))
+        assertFalse(refundLine("in", categorized = true, transfer = true, split = false))
+        assertFalse(refundLine("in", categorized = true, transfer = false, split = true))
+        // Out of Checking to the brokerage, or seen from the brokerage, money in from Checking.
+        assertTrue(leavesBudget("out", accountTracking = false, transferTracking = true))
+        assertTrue(leavesBudget("in", accountTracking = true, transferTracking = false))
+        // Money coming back into the budget, and moves within it, don't leave it.
+        assertFalse(leavesBudget("in", accountTracking = false, transferTracking = true))
+        assertFalse(leavesBudget("out", accountTracking = false, transferTracking = false))
+        assertFalse(leavesBudget("out", accountTracking = true, transferTracking = true))
     }
 }

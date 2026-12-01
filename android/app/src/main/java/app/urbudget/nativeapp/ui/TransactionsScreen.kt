@@ -68,6 +68,10 @@ import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.PageHelp
+import app.urbudget.nativeapp.leavesBudget
+import app.urbudget.nativeapp.pageTarget
+import app.urbudget.nativeapp.refundLine
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.Dispatchers
@@ -380,6 +384,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         else -> stringResource(R.string.tab_transactions)
     }
     val earliest = remember(budget) { budget.rows("transactions").minOfOrNull { it.text("date") } }
+    val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
     // On a large screen the register is the list, and a transaction opens beside it (the app puts the form there).
     ListDetail(detail = { RegisterPaneHint() }, list = { Box(Modifier.fillMaxSize()) {
         // The bar, and the search under it while it's open, float over the register, glass once transactions have scrolled under them.
@@ -399,9 +404,13 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 TextButton({ selected = if (allSelected) emptySet() else visibleIds.toSet() }, enabled = page.current) {
                     Text(if (allSelected) stringResource(R.string.selection_none) else stringResource(R.string.selection_all), color = ur.accent, fontWeight = FontWeight.Bold)
                 }
-            } else PhoneTopBar(title, subtitle = account?.let { accountTypeLabel(it) } ?: if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through) else null,
+            } else PhoneTopBar(title, subtitle = account?.let { accountTypeLabel(it) } ?: if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through)
+                // Learn's practice budget says so on every page.
+                else if (practicing) stringResource(R.string.guide_practice_budget) else null,
                 onBack = onBack, actions = {
-                RoundIconButton(Icons.Outlined.Search, stringResource(R.string.common_search), { searching = !searching; if (!searching) search = "" }, tint = if (searching) ur.accent else ur.text, dot = activeFilters > 0 && !searching)
+                PageHelpButton(PageHelp.TRANSACTIONS)
+                RoundIconButton(Icons.Outlined.Search, stringResource(R.string.common_search), { searching = !searching; if (!searching) search = "" },
+                    Modifier.tourTarget(pageTarget(PageHelp.TRANSACTIONS, "search")), tint = if (searching) ur.accent else ur.text, dot = activeFilters > 0 && !searching)
                 bar()
             })
             }
@@ -482,6 +491,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     }
                 }
                 val list = lines
+                val firstLine = list?.firstOrNull { it is TxLine }
                 // Lines that are worked out quickly come in with nothing before them; only a slow start shows the bar.
                 page.error?.let { message -> item(key = "error", contentType = "notice") { PageError(message, page.retry, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp)) } }
                 if (list == null) { if (page.error == null) item(key = "loading", contentType = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) } }
@@ -518,7 +528,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         else -> null
                     }
                     // A line acts on what it says (cleared, approved, which transaction): not while it's being replaced.
-                    Box(pageItem().then(if (edge != null) Modifier.clip(edge) else Modifier).heldBack(page)) { when (line) {
+                    // The first transaction is where the tour points to say a tap opens one.
+                    val first = line is TxLine && line === firstLine
+                    Box(pageItem().then(if (edge != null) Modifier.clip(edge) else Modifier).heldBack(page)
+                        .then(if (first) Modifier.tourTarget(pageTarget(PageHelp.TRANSACTIONS, "row")) else Modifier)) { when (line) {
                         is DayLine -> Band(line.label)
                         is TxLine -> TransactionLine(line, selecting, line.id in selected || !selecting && line.id == openId,
                             open = {
@@ -911,6 +924,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val needsCategory = remember(budget, account, transfer) {
         transfer.isBlank() || categorizeTransfers && (budget.row("accounts", account)?.text("kind") == "tracking") != (budget.row("accounts", transfer)?.text("kind") == "tracking")
     }
+    // Money in with a category is a refund to it; a transfer out to a tracking account is spending, so it takes one.
+    val tracking = { id: String -> budget.row("accounts", id)?.text("kind") == "tracking" }
+    val refunds = refundLine(direction, category.isNotBlank() && category != Unassigned, transfer.isNotBlank(), splitMode)
+    val leaves = transfer.isNotBlank() && needsCategory && leavesBudget(direction, tracking(account), tracking(transfer))
     val rawDraft = JSONObject().put("account", account).put("payee", payee).put("date", date).put("memo", memo)
         .put("amountExpression", pad.text).put("direction", direction).put("status", status).put("transfer", transfer)
         .put("peerStatus", peerStatus).put("flag", flag).put("approved", approved).put("splitMode", splitMode)
@@ -997,8 +1014,17 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                         else -> payee.ifBlank { null }
                     }, stringResource(R.string.payee_choose), divider = true) { keypad = false; picker = "payee" }
                     AnimatedVisibility(!splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                        FormRow(Icons.Outlined.Category, stringResource(R.string.category_label), categoryName(category), stringResource(R.string.category_choose),
-                            divider = true, attention = category.isBlank()) { keypad = false; picker = "category" }
+                        Column {
+                            FormRow(Icons.Outlined.Category, stringResource(R.string.category_label), categoryName(category), stringResource(R.string.category_choose),
+                                divider = !refunds && !leaves, attention = category.isBlank()) { keypad = false; picker = "category" }
+                            // What the category means here, at the moment of choosing it (docs/plans/learn-the-method-2.md, part 2).
+                            AnimatedVisibility(refunds || leaves, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                Column {
+                                    FormLine(stringResource(if (leaves) R.string.guide_leaves_line else R.string.guide_refund_line))
+                                    Hairline(start = 52.dp)
+                                }
+                            }
+                        }
                     }
                     FormRow(budget.row("accounts", account)?.let(::accountIcon) ?: Icons.Outlined.AccountBalance, stringResource(R.string.account_label), accountName(account), stringResource(R.string.account_choose), divider = true) {
                         keypad = false; picker = "account"
@@ -1322,4 +1348,11 @@ private fun BulkTransactionDialog(ids: Set<String>, account: String, budget: JSO
             }
         }
     }
+}
+
+/** A line of words under a field of the transaction form, lined up with the fields' text. */
+@Composable
+private fun FormLine(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(start = 52.dp, end = 16.dp, top = 2.dp, bottom = 12.dp).testTag("tx-guide-line"),
+        style = MaterialTheme.typography.bodySmall, color = ur.text2)
 }

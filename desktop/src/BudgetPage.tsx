@@ -22,7 +22,9 @@ import { uncategorizedCounts } from "./uncategorized";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
 import { SetupCard, setupCardKind, useSetupMark } from "./SetupWalkthrough";
-import { GuideTipCard } from "./Guide";
+import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction } from "./Guide";
+import { JourneyCard } from "./GuideHabit";
+import { addToList, openExplain, usePracticeId } from "./guideState";
 import type { KeepRoute } from "./setup";
 import { autoAssignAction } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
@@ -197,6 +199,8 @@ export function BudgetPage({
     name: string;
     available: number;
     anchor: RefObject<HTMLElement | null>;
+    /** Giving the category money rather than moving its own (the guide's Assign). */
+    into?: boolean;
   } | null>(null);
   const [deleting, setDeleting] = useState<
     { kind: "category"; category: Category } | { kind: "group"; name: string } | null
@@ -425,6 +429,23 @@ export function BudgetPage({
     [],
   );
   const showMoves = useCallback((c: Category, el: HTMLElement) => setMoves({ category: c, anchor: { current: el } }), []);
+  // The guide's buttons that act on Budget (a tip, the first-month card, the check-in, "How it
+  // adds up"): the popover opens beside the category, brought into view first.
+  const guideAction = (action: BudgetAction) => {
+    const c = action.categoryId ? budgetRef.current.categories.find((x) => x.id === action.categoryId) : undefined;
+    const row = c ? document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(c.id)}"] .available`) : null;
+    row?.scrollIntoView?.({ block: "nearest" });
+    const el = row ?? rtaButton.current;
+    if (action.kind === "assign" || !c) {
+      if (rtaButton.current) setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rtaRef.current, anchor: rtaButton });
+    } else if (action.kind === "target") {
+      setSelected([c.id]);
+      setTargetFor(c.id);
+    } else if (el) {
+      setMover({ source: c.id, name: c.name, available: summariesRef.current.get(c.id)?.available ?? 0, anchor: { current: el }, into: action.kind === "fund" });
+    }
+  };
+  useBudgetActions(guideAction);
 
   // Drag and drop: categories within and across groups, groups among groups.
   const dragRef = useRef<{ kind: "category" | "group"; id: string } | null>(null);
@@ -501,7 +522,11 @@ export function BudgetPage({
   }, [selected.length]);
 
   const moveMoney = async (from: string, to: string, amount: number) => {
+    const covering = (available.get(to) ?? 0) < 0;
     await transform((b) => api.action(b, { type: "moveMoney", month, from, to, amount }));
+    // The plan bent: money moved between categories, or an overspent one was covered (the
+    // first month's milestone, GuideHabit.tsx).
+    if (from !== READY_TO_ASSIGN || covering) addToList("ticks", "moved", budgetId);
     const name = (id: string) =>
       id === READY_TO_ASSIGN ? t("Unassigned") : (budget.categories.find((c) => c.id === id)?.name ?? id);
     undoToast(t("Moved {amount} from {from} to {to}.", { amount: money(amount, { symbol: true }), from: name(from), to: name(to) }));
@@ -517,6 +542,9 @@ export function BudgetPage({
   };
 
   const rta = summary.readyToAssign;
+  const practiceId = usePracticeId();
+  const rtaRef = useRef(rta);
+  rtaRef.current = rta;
   // The month's figures fade in when they change; the first ones the page opens on simply show.
   const figuresChanged = useChanged(`${month}|${rta}|${summary.assigned}|${monthActivity}|${monthAvailable}`);
   const fresh = figuresChanged ? "fresh" : undefined;
@@ -626,7 +654,10 @@ export function BudgetPage({
               if (c && el) openMover(c, el);
             }}
             onAssign={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}
+            onFund={(id) => guideAction({ kind: "fund", categoryId: id })}
           />
+          {/* Not on the sample or practice budgets: their milestones aren't anyone's. */}
+          {!setupShown && !budget.sample && budgetId !== practiceId && <JourneyCard budget={budget} budgetId={budgetId} month={month} />}
           <div className="summary-strip">
             <button
               ref={rtaButton}
@@ -740,6 +771,7 @@ export function BudgetPage({
               <button className="secondary" onClick={() => setAddingGroup(true)}>
                 <FolderPlus size={15} /> {t("Group")}
               </button>
+              <PageHelpButton page="budget" />
             </span>
           </div>
         </div>
@@ -976,6 +1008,15 @@ export function BudgetPage({
           readyToAssign={rta}
           onMove={moveMoney}
           onClose={() => setMover(null)}
+          into={mover.into}
+          onExplain={
+            mover.source === READY_TO_ASSIGN
+              ? () => {
+                  setMover(null);
+                  openExplain({ kind: "unassigned" });
+                }
+              : undefined
+          }
         />
       )}
       {deleting?.kind === "category" && (
