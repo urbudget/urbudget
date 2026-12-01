@@ -61,7 +61,8 @@ class WeeklyReminder(context: Context, params: WorkerParameters) : CoroutineWork
         fun ensure(context: Context) { if (NativePreferences(context).guideReminder) schedule(context) }
 
         private fun notify(context: Context) {
-            if (!allowed(context)) return
+            // Checked here, not through allowed(): lint looks for the check beside notify().
+            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
             val manager = context.getSystemService(NotificationManager::class.java)
             val title = context.getString(R.string.guide_checkin)
             if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_DEFAULT)
