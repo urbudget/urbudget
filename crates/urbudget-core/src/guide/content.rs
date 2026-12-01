@@ -406,7 +406,7 @@ fn method() -> Vec<Lesson> {
             tr("The weekly check-in"),
             tr("Ten minutes a week keeps it true."),
             vec![
-                words("in", tr("Bring in what you spent"), tr("Add what you spent this week, or import your bank's file. A plan only helps when it knows what happened.")),
+                words("in", tr("Add what you spent"), tr("Add what you spent this week, or import your bank's file. A plan only helps when it knows what happened.")),
                 words("check", tr("Categorize, check, cover, assign"), tr("Give anything new a category, check an account against your bank now and then, cover what's red, and give new money its jobs.")),
                 words("when", tr("Same time each week"), tr("Pick a day and keep it short. The Weekly check-in on Budget walks you through it.")),
             ],
@@ -1000,8 +1000,8 @@ fn forms(platform: Platform) -> Vec<Tour> {
 fn task_words() -> Vec<TaskWords> {
     let task = |id, title, hint, done| TaskWords { id, title, hint, done };
     vec![
-        task("assignAll", tr("Give every unit a job"), tr("Assign what's in Unassigned until it shows 0."), tr("All of it has a job. That's the whole method; the rest is keeping it that way.")),
-        task("cover", tr("Cover the overspending"), tr("A category is red. Move money to it from one that has some left."), tr("You moved money from one plan to another. That's normal: the plan is a guess, and it bends.")),
+        task("assignAll", tr("Assign all the money"), tr("Assign what's in Unassigned until it shows 0."), tr("All of it has a job. That's the whole method; the rest is keeping it that way.")),
+        task("cover", tr("Fix the overspending"), tr("A category is red. Move money to it from one that has some left."), tr("You moved money from one plan to another. That's normal: the plan is a guess, and it bends.")),
         task("cardBuy", tr("Buy dinner by card"), tr("Add a purchase on the Credit card with the category Dining out."), tr("Dining out went down, and the card's payment category went up by the same amount: the bill's money is set aside.")),
         task("cardPay", tr("Pay the card"), tr("Add a transfer from the Everyday account to the Credit card."), tr("The payment category went down, and so did what you owe. Your spending didn't change: the purchases were already counted.")),
         task("cardOver", tr("Overspend on the card"), tr("Buy something by card for more than its category has left."), tr("Unassigned didn't move. The extra is new debt on the card, with nothing set aside for it.")),
@@ -1009,7 +1009,7 @@ fn task_words() -> Vec<TaskWords> {
         task("savings", tr("Move money to savings"), tr("Add a transfer from the Everyday account to Savings."), tr("Unassigned and every category stayed the same: both accounts are in your budget. To save, assign money to Peace of mind.")),
         task("target", tr("Plan for a yearly bill"), tr("Give a category a target that repeats every year, or one with a date."), tr("It works out this month's share and shows it as needed.")),
         task("refund", tr("Get a refund"), tr("Add money coming in to the Everyday account, with a category."), tr("It went back into that category, not to Unassigned.")),
-        task("ahead", tr("Fund next month"), tr("Go to next month and assign some of what's in Unassigned there. If it shows 0 or less, take a little back from a category first."), tr("This month's Unassigned went down by the same amount: it's held for next month.")),
+        task("ahead", tr("Assign next month early"), tr("Go to next month and assign some of what's in Unassigned there. If it shows 0 or less, take a little back from a category first."), tr("This month's Unassigned went down by the same amount: it's held for next month.")),
     ]
 }
 

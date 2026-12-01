@@ -55,7 +55,7 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
     let milestones = vec![
         milestone(
             "accounts",
-            tr("Your money is in"),
+            tr("Add your accounts"),
             tr("Add every account you spend from, cards included, with today's balance."),
             has_account && ticked("accounts"),
             action("addAccount", tr("Add an account")),
@@ -64,8 +64,8 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
         ),
         milestone(
             "assigned",
-            tr("All of it has a job"),
-            tr("Give what's in Unassigned jobs until it shows 0."),
+            tr("Assign all your money"),
+            tr("Put your money into categories until Unassigned shows 0."),
             summary.ready_to_assign == 0 && assigned_now,
             action("assign", tr("Assign")),
             None,
@@ -73,8 +73,8 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
         ),
         milestone(
             "spending",
-            tr("Spending gets in"),
-            tr("Add what you spend as you go, or bring in your bank's file."),
+            tr("Add what you spend"),
+            tr("Add purchases as you make them, or import your bank's file."),
             spending_gets_in(budget),
             action("add", tr("Add a transaction")),
             None,
@@ -82,8 +82,8 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
         ),
         milestone(
             "bent",
-            tr("The plan bent"),
-            tr("When a category goes red, cover it from one with money left. Changing the plan is part of it."),
+            tr("Move money between categories"),
+            tr("When a category runs low or goes red, move money to it from one that has some left. Plans change; that's normal."),
             ticked("moved"),
             action("learn", tr("How overspending works")),
             None,
@@ -91,8 +91,8 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
         ),
         milestone(
             "second",
-            tr("A second month"),
-            tr("When next month starts, give its money jobs. Or, if money is left once this month is covered, assign it to next month now."),
+            tr("Plan your second month"),
+            tr("When next month starts, assign its money. If you have money left over now, you can assign some to next month early."),
             // Assigning a month with money this one doesn't have leaves that month short: not ahead yet.
             months.len() >= 2 && summary.future_ready_to_assign >= 0,
             action("learn", tr("Getting a month ahead")),
@@ -243,7 +243,7 @@ pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
         other: Some(action("import", tr("Import a file"))),
         ..step(
             "spending",
-            tr("Bring in what you spent"),
+            tr("Add what you spent"),
             Phrase::new(match since {
                 None => t!("Nothing entered yet."),
                 Some(0) => t!("Last entry today."),
@@ -300,7 +300,7 @@ pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
                 (t.status == Cleared::Reconciled || t.transfer_status == Some(Cleared::Reconciled))
                     && days_between(&t.date, today).is_some_and(|days| days <= RECONCILE_DAYS)
             });
-            let said = if checked { t!("Everything that has cleared has been checked this month.") } else { t!("Nothing has cleared your bank yet, so there's nothing to check.") };
+            let said = if checked { t!("Every account with cleared transactions has been checked this month.") } else { t!("Nothing is marked cleared yet, so there's nothing to check.") };
             step("reconcile", tr("Check an account against your bank"), Phrase::new(said), true, None)
         }
     };
@@ -312,17 +312,17 @@ pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
         category_id: red.first().map(|c| c.id.clone()),
         ..step(
             "cover",
-            tr("Cover what's red"),
+            tr("Fix overspending"),
             Phrase::new(if red.is_empty() { t!("Nothing is overspent.") } else { t!("{count|# category is|# categories are} overspent.", count = red.len()) }),
             red.is_empty(),
-            (!red.is_empty()).then(|| action("cover", tr("Cover it"))),
+            (!red.is_empty()).then(|| action("cover", tr("Move money"))),
         )
     };
 
     let ready = summary.ready_to_assign;
     let assign = step(
         "assign",
-        tr("Give new money its jobs"),
+        tr("Assign new money"),
         match ready {
             0 => Phrase::new(t!("All of your money has a job.")),
             n if n > 0 => Phrase::new(t!("{amount} is waiting for a job.", amount = "{amount}")).amounts(vec![n]),
@@ -570,7 +570,7 @@ mod tests {
         let c = checkin(&sample(), TODAY).unwrap();
         let reconcile = c.steps.iter().find(|s| s.id == "reconcile").unwrap();
         assert!(reconcile.done);
-        assert_eq!(reconcile.detail.text, "Nothing has cleared your bank yet, so there's nothing to check.");
+        assert_eq!(reconcile.detail.text, "Nothing is marked cleared yet, so there's nothing to check.");
     }
 
     #[test]

@@ -311,8 +311,8 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
                 Tip::new(
                     "cardPaidShort",
                     tr("Paid more than was set aside"),
-                    t!("You paid {card} {amount} more than its payment category had. Unless you cover it, it comes out of next month's Unassigned.", card = card, amount = "{amount}"),
-                    action("cover", tr("Cover it")),
+                    t!("You paid {card} {amount} more than you'd set aside for it. Unless you move money to it, that comes out of next month's Unassigned.", card = card, amount = "{amount}"),
+                    action("cover", tr("Move money")),
                 )
                 .amounts(vec![-row.available])
                 .category(&category.id)
@@ -326,8 +326,8 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
                 Tip::new(
                     "cardOverspent",
                     tr("Overspent on a card"),
-                    t!("{category} went {amount} over on a card. That isn't taken from Unassigned: it becomes card debt unless you cover it.", category = category.name, amount = "{amount}"),
-                    action("cover", tr("Cover it")),
+                    t!("{category} went {amount} over on a card. That's new card debt with nothing set aside for it, until you move money to {category}.", category = category.name, amount = "{amount}"),
+                    action("cover", tr("Move money")),
                 )
                 .amounts(vec![row.credit_overspending])
                 .category(&category.id)
@@ -349,7 +349,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
                     "overspent",
                     tr("Overspending happens"),
                     t!("{category} is {amount} over. Move money from a category that has some left: changing the plan is part of the plan.", category = category.name, amount = "{amount}"),
-                    action("cover", tr("Cover it")),
+                    action("cover", tr("Move money")),
                 )
                 .amounts(vec![amount])
                 .category(&category.id)
@@ -415,7 +415,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
                 Tip::new(
                     "cardDebt",
                     tr("Debt from before"),
-                    t!("You owed {amount} on {card} when you added it. Its payment category starts at 0: put something toward the debt each month.", card = card.name, amount = "{amount}"),
+                    t!("You owed {amount} on {card} when you added it. Nothing is set aside for that yet: assign something toward it each month.", card = card.name, amount = "{amount}"),
                     action("fund", tr("Assign")),
                 )
                 .amounts(vec![-card.opening_balance])
@@ -468,7 +468,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
             return Ok(Some(learn(
                 "cardPaid",
                 tr("Paying a card"),
-                t!("Paying {card} is a transfer, not spending: it uses what's set aside in its payment category and lowers what you owe.", card = card.name),
+                t!("Paying {card} is a transfer, not spending: it uses the money you set aside for the card and lowers what you owe.", card = card.name),
                 tr("How card payments work"),
                 "cardBill",
             )));
@@ -557,7 +557,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
                 learn(
                     "ahead",
                     tr("Assigned ahead"),
-                    t!("You've started on {month}. What's assigned there is held back from this month's Unassigned.", month = "{month}"),
+                    t!("You've already assigned some money to {month}. It's set aside for then, so it's not in this month's Unassigned.", month = "{month}"),
                     tr("Getting a month ahead"),
                     "ahead",
                 )
@@ -579,7 +579,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
                 ..Tip::new(
                     "reconcile",
                     tr("Check it against your bank"),
-                    t!("Check {account} against your bank. Reconcile compares the balances and fixes any difference.", account = a.name),
+                    t!("Check that {account} matches your bank. Reconcile compares the two balances and helps you fix any difference.", account = a.name),
                     action("reconcile", tr("Reconcile")),
                 )
                 .lesson("reconcile")

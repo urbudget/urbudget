@@ -134,7 +134,7 @@ fn spending(category: &Category, row: &crate::domain::CategorySummary) -> Explan
                 lesson = "cardOver";
             }
         }
-        act = Some(action("cover", tr("Cover it")));
+        act = Some(action("cover", tr("Move money")));
     } else {
         says.push(Phrase::new(t!("{amount} left to spend. What's left at the end of the month stays here for next month.", amount = "{amount}")).amounts(vec![row.available]));
     }
@@ -204,7 +204,7 @@ fn payment(budget: &Budget, month: &str, summary: &Summary, category: &Category,
         lines,
         total: line(tr("Available"), set),
         says,
-        action: if set < 0 { Some(action("cover", tr("Cover it"))) } else if owed > set { Some(action("fund", tr("Assign"))) } else { None },
+        action: if set < 0 { Some(action("cover", tr("Move money"))) } else if owed > set { Some(action("fund", tr("Assign"))) } else { None },
         lesson: if set < 0 { "cardShort" } else if owed > set && row.activity + paid == 0 { "cardDebt" } else { "cardPay" },
         category_id: Some(category.id.clone()),
     }
