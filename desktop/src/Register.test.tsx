@@ -23,7 +23,16 @@ import { Register, registerEntries, saveSchedule, saveTransaction, scheduledMess
 import { ToastProvider } from "./ui";
 import { today } from "./types";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+/**
+ * The demo budget's transactions fall on the 2nd and later of this month, so on the 1st they'd be
+ * dated ahead (scheduled): tests that need them in the register run on this month's 15th.
+ */
+const onTheFifteenth = () => vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${today().slice(0, 7)}-15T12:00:00`) });
+
 beforeEach(() => vi.clearAllMocks());
 
 function setup(accountId = "all", initial: Budget = demoBudget(), props: Partial<Parameters<typeof Register>[0]> = {}) {
@@ -283,6 +292,7 @@ it("opens on the transactions an assistant's card names, all of them selected", 
 });
 
 it("distinguishes spending awaiting a category from explicit Unassigned money and filters it", () => {
+  onTheFifteenth();
   const b = produce(demoBudget(), (d) => {
     const base = d.transactions.find((t) => t.accountId === "checking")!;
     d.transactions.push(
@@ -817,6 +827,7 @@ it("schedules a repeating transaction from the row editor, entering nothing date
 });
 
 it("saves a transaction dated ahead as a scheduled one, moving an existing one out of the register", async () => {
+  onTheFifteenth();
   const b = demoBudget();
   b.transactions[0].status = "uncleared";
   const t = b.transactions[0];

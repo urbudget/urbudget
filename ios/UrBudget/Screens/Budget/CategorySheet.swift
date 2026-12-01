@@ -58,7 +58,14 @@ struct CategorySheet: View {
     @State private var asking: AssistantRequest?
     @State private var editingAssigned = false
     @State private var pad = PadState(nil)
-    @State private var suggestions: [String: Int64] = [:]
+    /// What the per-category Quick assign options would set Assigned to, kept per category and
+    /// month, so the keypad opens with its chips; they come in together, once all are worked out,
+    /// rather than one chip at a time each pushing the rest along.
+    @State private var suggestions = Loaded<[String: Int64]>()
+    private struct SuggestionScope: Hashable {
+        var category: String
+        var month: String
+    }
     @State private var error: String?
     @State private var route: [CategoryRoute] = []
     @State private var noting = false
@@ -91,7 +98,10 @@ struct CategorySheet: View {
             started = true
             if startAssigning { beginAssigning() }
         }
-        .task(id: editingAssigned) { await loadSuggestions() }
+        .loadPage("category.suggestions", scope: SuggestionScope(category: categoryId, month: store.month),
+                  version: "\(store.version)|\(editingAssigned)", into: $suggestions) { [categoryId, editingAssigned] in
+            try await loadSuggestions(categoryId, editing: editingAssigned)
+        }
         .sheet(isPresented: $noting) { NoteEditor(categoryId: categoryId) }
         .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
         .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
@@ -112,7 +122,6 @@ struct CategorySheet: View {
     private func show(_ id: String) {
         editingAssigned = false
         error = nil
-        suggestions = [:]
         withAnimation(.snappy) { categoryId = id }
     }
 
@@ -163,18 +172,21 @@ struct CategorySheet: View {
         editingAssigned = true
     }
 
-    /// What the per-category Quick assign options would set Assigned to, while the keypad is open.
-    private func loadSuggestions() async {
-        guard editingAssigned, let budget = store.budget else { return }
+    /// The suggestions, worked out only while the keypad is open.
+    private func loadSuggestions(_ categoryId: String, editing: Bool) async throws -> [String: Int64] {
+        guard editing, let budget = store.budget else { throw CancellationError() }
         let month = store.month
+        var found: [String: Int64] = [:]
         for mode in ["assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent"] {
             var params = quickAssignParams(budget, month: month, mode: mode, categories: [categoryId], limit: false)
             params["previewMonth"] = .string(month)
-            guard let result = try? await store.query("workflow", params), !Task.isCancelled else { continue }
-            if let row = result["summary"].rows("categories").first(where: { $0.text("id") == categoryId }) {
-                suggestions[mode] = row.long("assigned")
+            let result = try? await store.query("workflow", params)
+            try Task.checkCancellation()
+            if let row = result?["summary"].rows("categories").first(where: { $0.text("id") == categoryId }) {
+                found[mode] = row.long("assigned")
             }
         }
+        return found
     }
 
     private func details(_ category: JSON) -> some View {
@@ -201,6 +213,8 @@ struct CategorySheet: View {
                         .font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         .foregroundStyle(state.status == "zero" ? .primary : colors.ink)
                         .lineLimit(1).minimumScaleFactor(0.5)
+                        // What an assignment leaves rolls in, with the sheet staying open on it.
+                        .contentTransition(.numericText(value: Double(available)))
                     Text(state.status == "negative" ? "Overspent" : state.status == "credit" ? "Overspent on a card" : payment ? "Set aside for the card" : "Available")
                         .foregroundStyle(Color.secondary)
                     if let words {
@@ -229,6 +243,7 @@ struct CategorySheet: View {
                                 .font(.title3.weight(.heavy)).monospacedDigit().foregroundStyle(Color.urAccent)
                         } else {
                             Text(money(assigned, currency)).monospacedDigit().foregroundStyle(Color.urAccent)
+                                .contentTransition(.numericText(value: Double(assigned)))
                             Image(systemName: "pencil").foregroundStyle(Color.urAccent)
                         }
                     }
@@ -264,8 +279,9 @@ struct CategorySheet: View {
                             }
                             if available < 0 { chip(String(localized: "Cover \(plus(-available, currency))")) { pad.set(assigned - available) } }
                             ForEach(["assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent"], id: \.self) { mode in
-                                if let value = suggestions[mode], value != assigned {
+                                if let value = suggestions.value?[mode], value != assigned {
                                     chip(suggestion(mode, money(value, currency))) { pad.set(value) }
+                                        .heldStill(suggestions.held)
                                 }
                             }
                             Button("Cancel") { editingAssigned = false; error = nil }.buttonStyle(.borderless).foregroundStyle(Color.secondary)
@@ -476,7 +492,7 @@ private struct NoteEditor: View {
                 TextField("Note", text: $note, axis: .vertical).lineLimit(5...12)
                 if let error { FormErrorView(message: error) }
             }
-            .disabled(saving)
+            .lockedWhileSaving(saving)
             .navigationTitle(store.budget?.row("categories", id: categoryId)?.text("name") ?? String(localized: "Note"))
             .inlineTitle()
             .toolbar {
@@ -563,7 +579,8 @@ private struct TargetEditor: View {
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
             }
             Section("Target") {
-                Picker("Target", selection: $behaviour) {
+                // The rows a choice brings or takes away below come and go in place.
+                Picker("Target", selection: $behaviour.animation(.snappy)) {
                     ForEach(options, id: \.id) { option in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(option.label)
@@ -577,7 +594,7 @@ private struct TargetEditor: View {
             }
             Section {
                 if need {
-                    Picker("Repeats", selection: $cadence) {
+                    Picker("Repeats", selection: $cadence.animation(.snappy)) {
                         Text("Once by a date").tag(0)
                         Text("Monthly").tag(1)
                         Text("Weekly").tag(2)
@@ -586,7 +603,7 @@ private struct TargetEditor: View {
                         Text("Every two years").tag(14)
                     }
                     if [1, 2, 13].contains(cadence) {
-                        Stepper(value: $interval, in: 1...100) { intervalLabel }
+                        Stepper(value: $interval.animation(.snappy), in: 1...100) { intervalLabel }
                     }
                     if cadence == 2 {
                         Picker("Day of week", selection: $weekday) {
@@ -620,7 +637,7 @@ private struct TargetEditor: View {
                 }
             }
         }
-        .disabled(saving)
+        .lockedWhileSaving(saving)
         .navigationTitle(hasTarget ? "Edit target" : "Create target")
         .inlineTitle()
         .toolbar { ToolbarItem(placement: .confirmationAction) { SaveButton(saving: saving, action: save) } }
@@ -734,7 +751,7 @@ private struct CategoryDetailsEditor: View {
             }
             if let error { FormErrorView(message: error) }
         }
-        .disabled(saving)
+        .lockedWhileSaving(saving)
         .navigationTitle("Name, group & note")
         .inlineTitle()
         .toolbar {
@@ -814,10 +831,13 @@ private struct DeleteCategoryView: View {
                 } label: {
                     HStack {
                         Text("Delete \(name)")
-                        if saving { Spacer(); ProgressView() }
+                        Spacer()
+                        // The spinner's room is kept from the start, for it to show in if the delete takes a moment.
+                        SlowSpinner(busy: saving) { Color.clear.frame(width: 20, height: 20) }
                     }
                 }
-                .disabled(used && !confirmed || saving)
+                .disabled(used && !confirmed)
+                .lockedWhileSaving(saving)
             }
         }
         .navigationTitle("Delete category")

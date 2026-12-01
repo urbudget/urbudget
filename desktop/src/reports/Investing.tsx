@@ -1,11 +1,10 @@
 import { Fragment, useState, type ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
 import { daysAgo } from "../BankSync";
 import { BarList, ColumnChart, Donut, Legend, type Series } from "../charts/Charts";
 import { formatDate, money, monthName, percent } from "../format";
 import { holdingLine, kindName, ownAmount, sourceName } from "../holdings";
 import { lackOf, staleHoldings } from "../Investments";
-import { Tabs } from "../ui";
+import { Held, PageProgress, Placeholder, Tabs, useKeptRoom } from "../ui";
 import { list, ltr, msg, t, tn } from "../i18n";
 import type { Budget, Portfolio, PortfolioAccount, PortfolioPart } from "../types";
 import { usePortfolio } from "./portfolio";
@@ -48,10 +47,12 @@ export function Investing({
   filter: { from: string; to: string; accountIds: string[] };
   onOpenAccount?: OpenAccount;
 }) {
-  const { data, error, retry } = usePortfolio(budget, filter);
+  const { data, current, slow, error, retry } = usePortfolio(budget, filter);
+  // Other months' or accounts' holdings can't stand in while these are read: their room is kept.
+  const room = useKeptRoom<HTMLDivElement>(!data && !error);
   if (!data)
     return (
-      <div className="report-body">
+      <div className="report-body" ref={room.ref} style={room.style}>
         {error ? (
           <p className="form-error" role="alert">
             {error}{" "}
@@ -60,16 +61,27 @@ export function Investing({
             </button>
           </p>
         ) : (
-          <div className="empty-state compact">
-            <LoaderCircle className="spin" />
-          </div>
+          <Placeholder />
         )}
       </div>
     );
   const body = { portfolio: data, budget, onOpenAccount };
   return (
-    <div className="report-body" key={report}>
-      {report === "performance" ? <Performance {...body} /> : report === "allocation" ? <Allocation {...body} /> : <Earnings {...body} />}
+    <div className="report-body" key={report} ref={room.ref}>
+      <PageProgress active={slow} />
+      {/* Reading them again failed: the last figures stay, held, and it says so over them. */}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}{" "}
+          <button className="link-button" onClick={retry}>
+            {t("Retry report")}
+          </button>
+        </p>
+      )}
+      {/* Holdings of the budget before an edit can't be used until they're read again. */}
+      <Held when={!current}>
+        {report === "performance" ? <Performance {...body} /> : report === "allocation" ? <Allocation {...body} /> : <Earnings {...body} />}
+      </Held>
     </div>
   );
 }

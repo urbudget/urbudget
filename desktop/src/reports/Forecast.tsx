@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LoaderCircle } from "lucide-react";
 import { read } from "../bridge";
 import { Legend, LinesChart } from "../charts/Charts";
-import { editableAmount, errorText, evaluateAmount, formatDate, money, shiftDate } from "../format";
-import { Tabs, useVirtualRows } from "../ui";
+import { editableAmount, evaluateAmount, formatDate, money, shiftDate } from "../format";
+import { Held, PageProgress, Placeholder, Tabs, useKeptRoom, usePageData, useVirtualRows, warmPage, type WarmOptions } from "../ui";
 import { today, type Budget } from "../types";
 import type { RegisterFilter } from "../Register";
 import { Panel, SERIES, Tiles, fmt, signed, sum, useReportColumns } from "./shared";
@@ -23,29 +22,29 @@ type Event = {
 type ForecastData = { balances: Record<string, number>; events: Event[]; recentSpending: number };
 const ROW = 37;
 
-/** The forecast's figures for these accounts from `start` through `through`, read again when any of them changes. */
+const FORECAST = "forecast";
+const forecastKey = (accounts: Set<string>, start: string, through: string) => JSON.stringify([start, through, [...accounts].sort()]);
+const readForecast = (budget: Budget, key: string) => (signal: AbortSignal) => {
+  const [today, through, accountIds] = JSON.parse(key) as [string, string, string[]];
+  return read<ForecastData>(budget, "forecast", { today, through, accountIds }, signal);
+};
+
+/**
+ * The forecast's figures for these accounts from `start` through `through` (ui/page.tsx keeps
+ * them): what it last had for the same shows while it's read again for the budget as it stands
+ * (`current` false); figures for other accounts or months never do.
+ */
 export function useForecast(budget: Budget, accounts: Set<string>, start: string, through: string) {
-  const [result, setResult] = useState<{ budget: Budget; key: string; attempt: number; data?: ForecastData; error?: string } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const accountKey = JSON.stringify([...accounts].sort());
-  const key = JSON.stringify([start, through, accountKey]);
-  const matches = result?.budget === budget && result.key === key && result.attempt === attempt;
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    read<ForecastData>(budget, "forecast", { today: start, through, accountIds: JSON.parse(accountKey) }, controller.signal)
-      .then((d) => {
-        if (cancelled) return;
-        setResult({ budget, key, attempt, data: d });
-      })
-      .catch((e) => !cancelled && setResult({ budget, key, attempt, error: errorText(e) }));
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [budget, start, through, accountKey, key, attempt]);
-  return { data: matches ? result.data : undefined, error: matches ? result.error : undefined, retry: () => setAttempt((n) => n + 1) };
+  const key = forecastKey(accounts, start, through);
+  const page = usePageData(FORECAST, key, readForecast(budget, key), [budget]);
+  return { data: page.data, current: page.current, slow: page.slow, error: page.error, retry: page.reload };
 }
+
+/** Works the forecast out ahead: the overview's card, or the report's other spans once one is in. */
+export const warmForecast = (budget: Budget, accounts: Set<string>, start: string, through: string, options?: WarmOptions) => {
+  const key = forecastKey(accounts, start, through);
+  return warmPage(FORECAST, key, readForecast(budget, key), [budget], options);
+};
 
 /**
  * What the figures say of the chosen accounts over `months` months: where they stand today, what
@@ -93,7 +92,18 @@ export function Forecast({
   const [focused, setFocused] = useState(false);
   const start = today();
   const through = shiftDate(start, 0, Number(ahead));
-  const { data, error, retry } = useForecast(budget, accounts, start, through);
+  const { data, current, slow, error, retry } = useForecast(budget, accounts, start, through);
+  // Once this span is in, the others are worked out ahead, so switching between them doesn't wait.
+  const accountKey = [...accounts].sort().join();
+  useEffect(() => {
+    if (!current) return;
+    const stops = (["3", "6", "12"] as const)
+      .filter((span) => span !== ahead)
+      .map((span) => warmForecast(budget, accounts, start, shiftDate(start, 0, Number(span)), { after: 0 }));
+    return () => stops.forEach((stop) => stop());
+  }, [budget, current, ahead, accountKey, start]);
+  // Another span's figures can't stand in while these are read: their room is kept.
+  const room = useKeptRoom<HTMLDivElement>(!data && !error);
   const view = useMemo(
     () => (data ? projection(data, accounts, start, through, Number(ahead)) : null),
     [data, accounts, ahead, start, through],
@@ -112,10 +122,10 @@ export function Forecast({
   />;
   if (!view || !data)
     return (
-      <div className="report-body">
+      <div className="report-body" ref={room.ref} style={room.style}>
         <Panel title={t("Balance ahead")} aside={rangeControl}>
           {error ? <p className="form-error" role="alert">{error} <button className="link-button" onClick={retry}>{t("Retry forecast")}</button></p>
-            : <div className="empty-state compact"><LoaderCircle className="spin" /></div>}
+            : <Placeholder height={280} />}
         </Panel>
       </div>
     );
@@ -137,8 +147,18 @@ export function Forecast({
     }
     setDraft(null);
   };
+  // Figures of the budget before an edit can't be used until they're worked out again; how far
+  // ahead to look can always be chosen. Reading them again failed: they stay, and it says so.
+  const held = !current;
   return (
-    <div className="report-body">
+    <div className="report-body" ref={room.ref}>
+      <PageProgress active={slow} />
+      {error && (
+        <p className="form-error" role="alert">
+          {error} <button className="link-button" onClick={retry}>{t("Retry forecast")}</button>
+        </p>
+      )}
+      <Held when={held}>
       <Tiles
         items={[
           {
@@ -162,10 +182,12 @@ export function Forecast({
           { label: t("Known money out"), value: fmt(knownOut), note: t("scheduled or entered") },
         ]}
       />
+      </Held>
       <Panel
         title={t("Balance ahead")}
         aside={rangeControl}
       >
+        <Held when={held}>
         <LinesChart
           keys={view.days}
           series={[
@@ -233,11 +255,13 @@ export function Forecast({
             )}
           </p>
         </div>
+        </Held>
       </Panel>
       <Panel
         title={t("Coming up")}
         aside={<span className="muted">{tn(view.events.length, "{count} transactions", "{count} transactions")}</span>}
       >
+        <Held when={held}>
         {view.events.length ? (
           <div className="report-table scrolls forecast-table" ref={scroller}>
             <table className="fixed" style={table.style}>
@@ -300,6 +324,7 @@ export function Forecast({
             {t("See entered ones in the register")}
           </button>
         </p>
+        </Held>
       </Panel>
     </div>
   );

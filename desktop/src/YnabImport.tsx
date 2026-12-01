@@ -4,6 +4,8 @@ import { KeyRound, MessageSquareText, Trash2, TriangleAlert } from "lucide-react
 import { api } from "./bridge";
 import { errorText, formatDate, money, monthName } from "./format";
 import { Modal } from "./forms";
+import { BusyLabel, SLOW_MS } from "./ui";
+import { useLasted } from "./useSteady";
 import type { ImportDifference, ImportResult, SavedYnabToken, YnabImportRequest, YnabPlan } from "./types";
 import { KEYRING, os, tokenStore as systemStore } from "./platform";
 import { ltr, msg, msgc, t, tc, tn } from "./i18n";
@@ -123,6 +125,8 @@ export function YnabImport({
   const [plans, setPlans] = useState<YnabPlan[] | null>(null);
   const [plansError, setPlansError] = useState("");
   const [loadingPlans, setLoadingPlans] = useState(false);
+  // The plan select says it's reading the plans only once that's slow (a request to YNAB).
+  const plansSlow = useLasted(loadingPlans, SLOW_MS);
   const asked = useRef(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -493,7 +497,7 @@ export function YnabImport({
             ) : (
               <option value={planId}>
                 {loadingPlans
-                  ? t("Loading your plans…")
+                  ? plansSlow ? t("Loading your plans…") : ""
                   : plansError
                     ? t("No plans to show")
                     : t("Paste your token to choose a plan")}
@@ -523,7 +527,7 @@ export function YnabImport({
         )}
         <div className="form-actions">
           <button className="primary" disabled={busy || loadingPlans || !planId} type="submit">
-            {busy ? t("Importing…") : t("Import & save")}
+            <BusyLabel busy={busy} idle={t("Import & save")} working={t("Importing…")} />
           </button>
         </div>
       </form>

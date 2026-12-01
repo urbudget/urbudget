@@ -180,7 +180,8 @@ export function RegisterToolbar({
         {chips ? chips : null}
       </button>
       {anyFilter(filters) && (
-        <button className="link-button" onClick={() => onChange({ ...emptyFilters() })}>
+        // Fades in (.fresh) rather than popping in beside the filter it clears.
+        <button className="link-button fresh" onClick={() => onChange({ ...emptyFilters() })}>
           {t("Clear filters")}
         </button>
       )}
@@ -332,9 +333,12 @@ export function BulkBar({
   onDelete,
   onClear,
   onAsk,
+  leaving = false,
 }: {
   /** Opens the assistant with the selection attached. */
   onAsk?: () => void;
+  /** The selection has ended: the bar is on its way out, out of reach. */
+  leaving?: boolean;
   budget: Budget;
   count: number;
   /** The selection's outflows and inflows, both positive, in minor units. */
@@ -428,7 +432,7 @@ export function BulkBar({
   // the selection), what they come to, and icons for what can be done to them, each named in its
   // tooltip with its key.
   return (
-    <div className="bulk-dock">
+    <div className={`bulk-dock${leaving ? " leaving" : ""}`} inert={leaving || undefined}>
       <div className="bulk-bar" role="toolbar" aria-label={t("Selected transactions")}>
         <span className="bulk-count">
           <span aria-live="polite">{tn(count, "{count} selected", "{count} selected", { count: formatCount(count) })}</span>
@@ -444,11 +448,19 @@ export function BulkBar({
           </span>
         )}
         <span className="bulk-actions">
-          {needsApproval && (
-            <button className="bulk-action bulk-approve" aria-label={t("Approve")} title={t("Approve (A)")} onClick={() => onRun("approve", "", t("Approved {transactions}.", { transactions: n }))}>
-              <Check size={16} />
-            </button>
-          )}
+          {/* Always there, folded away while none needs approving, so the bar eases wider and
+              narrower as the selection changes rather than the buttons jumping along. */}
+          <button
+            className={`bulk-action bulk-approve${needsApproval ? "" : " off"}`}
+            aria-label={t("Approve")}
+            aria-hidden={!needsApproval || undefined}
+            tabIndex={needsApproval ? undefined : -1}
+            disabled={!needsApproval}
+            title={needsApproval ? t("Approve (A)") : undefined}
+            onClick={() => onRun("approve", "", t("Approved {transactions}.", { transactions: n }))}
+          >
+            <Check size={16} />
+          </button>
           <button className="bulk-action" aria-label={t("Mark cleared")} title={t("Mark cleared (C)")} onClick={() => onRun("status", "cleared", t("Marked {transactions} cleared.", { transactions: n }))}>
             <CheckCheck size={16} />
           </button>

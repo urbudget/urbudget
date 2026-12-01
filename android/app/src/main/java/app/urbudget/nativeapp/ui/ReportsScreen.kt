@@ -1,5 +1,17 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -146,6 +158,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -191,7 +204,8 @@ private data class ReportKey(val budget: JSONObject, val from: String, val to: S
     fun filter(): JSONObject = JSONObject().put("from", from).put("to", to).put("accountIds", JSONArray(accounts)).put("categoryIds", JSONArray(categories))
 }
 /** Models carry words, so each key holds the interface's language too: a new language rebuilds them. */
-private data class OverviewKey(val budget: JSONObject, val month: String, val attempt: Int, val language: Any?, val holdings: Boolean, val today: LocalDate)
+/** What the overview's cards are about: its month, in a language, with or without the Investments card, as of a day. */
+private data class OverviewScope(val month: String, val language: Any?, val holdings: Boolean, val today: LocalDate)
 private data class ViewKey(val data: ReportKey, val id: String, val options: ReportOptions, val scope: ReportScope, val language: Any?)
 private data class ForecastKey(val budget: JSONObject, val today: LocalDate, val months: Int, val accounts: List<String>, val attempt: Int)
 private data class ForecastViewKey(val data: ForecastKey, val everyday: Long?, val language: Any?)
@@ -208,19 +222,16 @@ private class ReportBudgetCache {
     }
 }
 
-/** A query as a suspending call; leaving the caller's scope cancels the engine's work. */
-private suspend fun BudgetViewModel.await(method: String, params: JSONObject): Result<JSONObject> {
-    val response = CompletableDeferred<Result<JSONObject>>()
-    val request = query(method, params, onError = { response.complete(Result.failure(IllegalStateException(it))) }) { response.complete(Result.success(it)) }
-    return try { response.await() } finally { request.cancel() }
-}
-
-/** A thin bar under the top bar while new figures load over the last ones. */
-@Composable
-private fun ProgressLine(active: Boolean) {
-    Box(Modifier.fillMaxWidth().height(2.dp)) {
-        if (active) LinearProgressIndicator(Modifier.fillMaxSize(), color = ur.accent, trackColor = Color.Transparent)
+/**
+ * The last few reports' figures, by their exact request: stepping back to a period, or to one
+ * fetched ahead, needs no new request. Belongs to one snapshot of the budget.
+ */
+private class FigureCache {
+    private val held = object : LinkedHashMap<ReportKey, ReportData>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ReportKey, ReportData>?) = size > 8
     }
+    operator fun get(key: ReportKey): ReportData? = held[key]
+    operator fun set(key: ReportKey, value: ReportData) { held[key] = value }
 }
 
 /**
@@ -244,7 +255,7 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     val today = remember { LocalDate.now() }
     val cache = remember { ReportBudgetCache() }
     // Names, groups and accounts for the filters; the last snapshot's stay until the next is read.
-    val context by produceState<ReportBudget?>(null, budget, languageKey()) { value = withContext(Dispatchers.Default) { cache.get(budget, today) } }
+    val context = rememberPrepared(budget, languageKey()) { cache.get(budget, today) }
     val chooseView: (String) -> Unit = { view -> lastViews = rememberView(lastViews, view); open = view }
     val openReport: (String) -> Unit = { id -> viewToOpen(id, lastViews)?.let(chooseView) }
     // The Investments report is there only while an account has holdings; left open, it goes with them.
@@ -298,63 +309,93 @@ private fun ReportsIndex(open: String?, onOpen: (String) -> Unit, holdings: Bool
 /** From this much room the overview's cards stand two across. */
 private val TwoCards = 640.dp
 
+/** The room one of the overview's cards takes, with the gap under it: kept for each while a month's are first worked out. */
+private val OverviewCardRoom = 276.dp
+
+/** Where the overview keeps its cards, one set for each month it shows. */
+private const val OverviewPage = "overview"
+
+/** What the overview's cards are worked out from; null when the engine couldn't say. */
+private suspend fun loadOverview(vm: BudgetViewModel, budget: JSONObject, scope: OverviewScope, cache: ReportBudgetCache): OverviewModel? = coroutineScope {
+    val filter = JSONObject().put("from", shiftMonth(scope.month, -5)).put("to", scope.month).put("accountIds", JSONArray()).put("categoryIds", JSONArray())
+    // The investments and the forecast have figures of their own; without them the other cards still show.
+    val held = async { if (scope.holdings) vm.await("investmentsReport", filter).getOrNull() else null }
+    val ahead = async {
+        vm.await("forecast", JSONObject().put("today", scope.today.toString()).put("through", scope.today.plusMonths(6).toString()).put("accountIds", JSONArray())).getOrNull()
+    }
+    val json = vm.await("reports", filter).getOrElse { held.cancel(); ahead.cancel(); throw IllegalStateException(it.message ?: Words[R.string.reports_failed]) }
+    val portfolio = held.await()
+    val forecast = ahead.await()
+    withContext(Dispatchers.Default) {
+        overviewModel(parseReport(json), cache.get(budget, scope.today), portfolio?.let(::parsePortfolio), forecast?.let(::parseForecast), scope.today)
+    }
+}
+
+/**
+ * Works the overview's cards out ahead (App.kt): for the budget's month while another tab is open, so
+ * opening Reports shows them at once rather than a blank page for the second they take, and for the
+ * months either side, so going to one of them on the overview shows its cards at once too.
+ */
+internal fun warmReportsOverview(vm: BudgetViewModel, budget: JSONObject, month: String, language: Any?, open: Boolean) {
+    val holdings = holdingAccountIds(budget).isNotEmpty()
+    val today = LocalDate.now()
+    val shown = runCatching { YearMonth.parse(month) }.getOrNull() ?: return
+    val months = listOfNotNull(if (open) null else "this" to month, "before" to shown.minusMonths(1).toString(), "after" to shown.plusMonths(1).toString())
+    for ((lane, which) in months) {
+        val scope = OverviewScope(which, language, holdings, today)
+        vm.warm(OverviewPage, scope, listOf(budget), lane = "$OverviewPage:$lane") { loadOverview(vm, budget, scope, ReportBudgetCache()) }
+    }
+}
+
 @Composable
 private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String) -> Unit, vm: BudgetViewModel, bar: @Composable RowScope.() -> Unit,
                             cache: ReportBudgetCache, today: LocalDate, onOpen: (String) -> Unit, holdings: Boolean,
                             title: String = stringResource(R.string.tab_reports)) {
-    var attempt by remember { mutableIntStateOf(0) }
-    val key = OverviewKey(budget, month, attempt, languageKey(), holdings, today)
-    var result by remember { mutableStateOf<ScopedResult<OverviewModel?>?>(null) }
-    var error by remember { mutableStateOf<ScopedResult<String>?>(null) }
-    LaunchedEffect(key) {
-        val filter = JSONObject().put("from", shiftMonth(key.month, -5)).put("to", key.month).put("accountIds", JSONArray()).put("categoryIds", JSONArray())
-        coroutineScope {
-            // The investments and the forecast have figures of their own; without them the other cards still show.
-            val held = async { if (key.holdings) vm.await("investmentsReport", filter).getOrNull() else null }
-            val ahead = async {
-                vm.await("forecast", JSONObject().put("today", key.today.toString()).put("through", key.today.plusMonths(6).toString()).put("accountIds", JSONArray())).getOrNull()
-            }
-            vm.await("reports", filter).fold(
-                { json ->
-                    val portfolio = held.await()
-                    val forecast = ahead.await()
-                    result = ScopedResult(key, withContext(Dispatchers.Default) {
-                        overviewModel(parseReport(json), cache.get(key.budget, today), portfolio?.let(::parsePortfolio), forecast?.let(::parseForecast), key.today)
-                    })
-                },
-                { held.cancel(); ahead.cancel(); error = ScopedResult(key, it.message ?: Words[R.string.reports_failed]) })
-        }
-    }
-    val failed = error?.forScope(key)
-    val current = result?.scope == key
-    val model = result?.value
+    // The cards last worked out for this month stand in while this snapshot's are, so the page opens on
+    // them rather than blank; another month's never do. The months either side are worked out ahead.
+    val scope = OverviewScope(month, languageKey(), holdings, today)
+    val page = rememberPage(vm, OverviewPage, scope, budget) { loadOverview(vm, budget, scope, cache) }
+    val failed = page.error
+    val model = page.value
     GlassTop(Modifier.fillMaxSize(), top = {
         PhoneTopBar(title, actions = bar)
-        ProgressLine(failed == null && !current)
+        // Only a slow update says so; the cards it's updating are on the page meanwhile.
+        PageProgress(page)
     }) {
-        CompositionLocalProvider(LocalStale provides !current) {
+        CompositionLocalProvider(LocalStale provides page.held) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 // One card to a row on a phone, two where the pane has the room.
                 val across = if (maxWidth >= TwoCards) 2 else 1
-                PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
+                // Nothing here is held back: the month, and a card's way into its report, act on nothing the
+                // cards say; a card's own taps on its chart wait for current figures (LocalStale).
+                PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
                     item(key = "month", contentType = "month") { Row(Modifier.fillMaxWidth()) { MonthSelector(month, onMonth) } }
                     if (failed != null) item(key = "error", contentType = "error") {
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             FormError(failed)
-                            PrimaryButton(stringResource(R.string.reports_retry_all), { attempt++ })
+                            PrimaryButton(stringResource(R.string.reports_retry_all), page.retry)
                         }
-                    } else if (result == null) item(key = "loading", contentType = "loading") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ur.accent) }
-                    } else model?.cards?.filter { it.report != INVESTMENTS_REPORT || holdings }?.chunked(across)?.forEach { row ->
+                    }
+                    // The cards' room while a month's are first worked out (never another month's cards meanwhile),
+                    // so they come in without the page moving; a spinner in the first only once it's slow.
+                    if (failed == null && model == null && !page.current) {
+                        val rows = (ReportList.count { it.id != INVESTMENTS_REPORT || holdings } + across - 1) / across
+                        repeat(rows) { row ->
+                            item(key = "waiting:$row", contentType = "waiting") {
+                                if (row == 0) DelayedSpinner(Modifier.fillMaxWidth().height(OverviewCardRoom)) else Placeholder(OverviewCardRoom)
+                            }
+                        }
+                    }
+                    model?.cards?.filter { it.report != INVESTMENTS_REPORT || holdings }?.chunked(across)?.forEach { row ->
                         item(key = row.first().report, contentType = "cards") {
-                            if (across == 1) OverviewCardView(row.first(), Modifier, onOpen)
-                            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                            if (across == 1) OverviewCardView(row.first(), pageItem(), onOpen)
+                            else Row(pageItem().fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                                 row.forEach { card -> OverviewCardView(card, Modifier.weight(1f), onOpen) }
                                 if (row.size < across) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
-                }
+                } }
             }
         }
     }
@@ -368,6 +409,7 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
 private fun OverviewCardView(card: OverviewCard, modifier: Modifier, onOpen: (String) -> Unit) {
     val info = ReportList.firstOrNull { it.id == card.report } ?: return
     var picked by remember(card) { mutableIntStateOf(-1) }
+    OnTapAway { picked = -1 }
     val title = stringResource(info.name)
     CardPart(top = true, bottom = true, modifier) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -445,12 +487,14 @@ private fun FilterLine(text: String, active: Boolean, onClick: () -> Unit) {
  * arrows to the one before and the one after ([steps]: all dates has neither).
  */
 @Composable
-private fun PeriodBar(label: String, steps: Boolean, back: (() -> Unit)?, forward: (() -> Unit)?, onChoose: () -> Unit) {
+private fun PeriodBar(label: String, at: String, steps: Boolean, back: (() -> Unit)?, forward: (() -> Unit)?, onChoose: () -> Unit) {
+    // A later period comes in from the end and an earlier one from the start, as the arrows point.
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = stringResource(R.string.period_choose), role = Role.Button, onClick = onChoose)
                 .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // The new period's name is the one drawn from the first frame, sliding in from the side it comes from.
+                SlidingLabel(label, at, Modifier.weight(1f, fill = false))
                 Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.padding(start = 2.dp), tint = ur.text)
             }
         }
@@ -505,14 +549,27 @@ private fun ReportPage(
     val latestKey by rememberUpdatedState(key)
     var data by remember { mutableStateOf<ScopedResult<ReportData>?>(null) }
     var error by remember { mutableStateOf<ScopedResult<String>?>(null) }
+    val figures = remember(budget) { FigureCache() }
     LaunchedEffect(key, forecast, investing) {
         if (forecast || investing) return@LaunchedEffect
+        figures[key]?.let { data = ScopedResult(key, it); return@LaunchedEffect }
         // A report belongs to its exact snapshot and filters; new labels must never describe old figures.
         vm.await("reports", key.filter()).fold(
-            { json -> data = ScopedResult(key, withContext(Dispatchers.Default) { parseReport(json) }) },
+            { json -> data = ScopedResult(key, withContext(Dispatchers.Default) { parseReport(json) }.also { figures[key] = it }) },
             { error = ScopedResult(key, it.message ?: Words[R.string.reports_failed_one]) })
     }
-    val current = data?.takeIf { it.scope == key }
+    // Figures already in hand are shown at once.
+    val current = data?.takeIf { it.scope == key } ?: figures[key]?.let { ScopedResult(key, it) }
+    // Once these are in, the periods either side are fetched ahead, so the arrows step without waiting.
+    LaunchedEffect(key, current != null, forecast, investing) {
+        if (forecast || investing || current == null) return@LaunchedEffect
+        val shown = MonthRange(range.preset, key.from, key.to)
+        val earliest = context?.earliestMonth ?: thisMonth
+        for (delta in listOf(-1, 1)) {
+            val next = stepPeriod(shown, delta, thisMonth, earliest)?.let { key.copy(from = it.from, to = it.to) } ?: continue
+            if (figures[next] == null) vm.await("reports", next.filter()).onSuccess { json -> figures[next] = withContext(Dispatchers.Default) { parseReport(json) } }
+        }
+    }
     // The strip's twelve months, under the report's own filters: the report's own figures when they are those months.
     // It is an extra: where they can't be had, the report shows without it.
     val stripKey = remember(key, thisMonth) { stripWindow(key.from, key.to, thisMonth).let { (from, to) -> key.copy(from = from, to = to) } }
@@ -562,6 +619,8 @@ private fun ReportPage(
     val stale = shownKey != null && shownKey.data != key
     val failed = error?.forScope(key)
     val ready = shownKey?.data == key
+    // The last figures dim only once the new ones are slow to come, and fade rather than flash.
+    val dim = animateFloatAsState(if (heldFor(stale)) .55f else 1f, tween(200), label = "dim")
 
     // Forecast
     var ahead by rememberSaveable(info.id) { mutableIntStateOf(6) }
@@ -590,16 +649,17 @@ private fun ReportPage(
     val forecastStale = forecastShownKey != null && forecastShownKey.data != forecastKey
     val forecastFailed = forecastError?.forScope(forecastKey)
     val forecastLoading = forecast && forecastFailed == null && forecastShownKey?.data != forecastKey
+    val forecastDim = animateFloatAsState(if (heldFor(forecastStale)) .55f else 1f, tween(200), label = "forecast dim")
 
     // The transactions behind a figure, for this exact report.
     var drill by remember { mutableStateOf<DrillRequest?>(null) }
     val listState = rememberLazyListState()
     val coroutines = rememberCoroutineScope()
     val payeeView = shown?.value as? PayeeView
-    val filteredPayees by produceState<List<PayeeRow>?>(null, payeeView, payeeQuery) {
+    val filteredPayees = rememberPrepared(payeeView, payeeQuery) {
         val rows = payeeView?.rows.orEmpty()
         val q = payeeQuery.trim().lowercase()
-        value = if (q.isEmpty()) rows else withContext(Dispatchers.Default) { rows.filter { it.name.lowercase().contains(q) } }
+        if (q.isEmpty()) rows else rows.filter { it.name.lowercase().contains(q) }
     }
     val currency = budget.text("currency")
     val uncategorized = if (info.categories) current?.value?.categories?.get(UNCATEGORIZED_BUCKET) ?: 0L else 0L
@@ -635,6 +695,7 @@ private fun ReportPage(
     val stripMonths = stripCurrent ?: strip?.value
     // While a group is open on the Category view, the strip is of that group's spending.
     val stripGroup = group.takeIf { info.id == "categories" }
+    val stripDim = animateFloatAsState(if (heldFor(stripCurrent == null)) .55f else 1f, tween(200), label = "strip dim")
     val stripShown = remember(stripMonths, context, key.from, key.to, language, stripGroup) {
         if (stripMonths != null && context != null) stripModel(stripMonths, context, key.from, key.to, thisMonth, stripGroup) else null
     }
@@ -688,6 +749,7 @@ private fun ReportPage(
     }
     // Nothing stays picked once the figures change.
     val pick = remember(key, info.id, shown?.value) { ChartPick() }
+    OnTapAway { pick.key = null }
     val views = reportOfView(info.id)?.views.orEmpty()
     val stripOn = ranged && strips
     val chromeItems = (if (views.size > 1) 3 else 2) + (if (ranged) 1 else 0) + (if (stripOn) 1 else 0) + (if (investedText != null) 1 else 0) + (if (notice != null) 1 else 0) + (if (failed != null && !forecast) 1 else 0) + (if (exportError != null) 1 else 0)
@@ -699,9 +761,9 @@ private fun ReportPage(
 
     GlassTop(Modifier.fillMaxSize(), top = {
         PhoneTopBar(stringResource(place.name), onBack = back, actions = bar)
-        ProgressLine(if (forecast) forecastLoading else failed == null && !ready)
+        PageProgress(heldFor(if (forecast) forecastLoading else failed == null && !ready))
     }) {
-        CompositionLocalProvider(LocalStale provides (if (forecast) forecastStale else stale)) {
+        CompositionLocalProvider(LocalStale provides (if (forecast) forecastStale else stale), LocalDim provides (if (forecast) forecastDim else dim)) {
             PageList(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
                 item(key = "question", contentType = "chrome") {
                     Text(stringResource(place.question), Modifier.padding(top = 2.dp, bottom = 10.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
@@ -712,12 +774,12 @@ private fun ReportPage(
                 }
                 // The period, with the arrows to the one before and after; over the views that say where a period's spending went, the strip of months.
                 if (ranged) item(key = "period", contentType = "chrome") {
-                    PeriodBar(periodLabel(shownRange), steps = periodKind(shownRange) != PeriodKind.All,
+                    PeriodBar(periodLabel(shownRange), shownRange.from, steps = periodKind(shownRange) != PeriodKind.All,
                         back = stepPeriod(shownRange, -1, thisMonth, earliest)?.let { { setRange(it) } },
                         forward = stepPeriod(shownRange, 1, thisMonth, earliest)?.let { { setRange(it) } }) { periodOpen = true }
                 }
                 if (stripOn) item(key = "strip", contentType = "chrome") {
-                    if (stripShown != null) MonthStrip(stripShown, Modifier.padding(top = 2.dp).graphicsLayer { alpha = if (stripCurrent == null) .55f else 1f },
+                    if (stripShown != null) MonthStrip(stripShown, Modifier.padding(top = 2.dp).graphicsLayer { alpha = stripDim.value },
                         onPick = { setRange(period(PeriodKind.Month, it, thisMonth)) })
                     else Spacer(Modifier.height(72.dp))
                 }
@@ -749,9 +811,7 @@ private fun ReportPage(
                     val body = shown?.value
                     if (body != null) reportBody(body, bodyActions, expanded, payeeQuery, { payeeQuery = it }, filteredPayees ?: payeeView?.rows.orEmpty(), pick)
                     else if (view?.scope == viewKey) item(key = "empty", contentType = "empty") { EmptyState(stringResource(R.string.reports_empty_title), stringResource(R.string.reports_empty_detail)) }
-                    else item(key = "loading", contentType = "loading") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ur.accent) }
-                    }
+                    else item(key = "loading", contentType = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(320.dp)) }
                 }
             }
         }
@@ -848,7 +908,7 @@ private fun DrillSheet(request: DrillRequest, vm: BudgetViewModel, cache: Report
                 if (register != null) SecondaryButton(stringResource(R.string.reports_open_in_register), register, Modifier.fillMaxWidth().padding(bottom = 12.dp), icon = Icons.AutoMirrored.Outlined.ReceiptLong)
                 Hairline()
             }
-            if (model == null && error == null) item(key = "loading", contentType = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 16.dp), color = ur.accent) }
+            if (model == null && error == null) item(key = "loading", contentType = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
             error?.let { message -> item(key = "error", contentType = "error") { Box(Modifier.padding(top = 12.dp)) { FormError(message) } } }
             model?.let { m ->
                 if (m.lines.isEmpty()) item(key = "empty", contentType = "empty") { Text(stringResource(R.string.reports_no_transactions), Modifier.padding(vertical = 16.dp), color = ur.muted) }

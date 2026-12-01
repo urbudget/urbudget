@@ -1,5 +1,14 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.State
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,7 +40,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +54,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import app.urbudget.nativeapp.AccountChip
 import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.AgeView
 import app.urbudget.nativeapp.AllocationView
@@ -89,6 +104,7 @@ import app.urbudget.nativeapp.Tone
 import app.urbudget.nativeapp.customRange
 import app.urbudget.nativeapp.filterIsOn
 import app.urbudget.nativeapp.filterToggle
+import app.urbudget.nativeapp.FOLD_ROWS
 import app.urbudget.nativeapp.foldRows
 import app.urbudget.nativeapp.shownRows
 import app.urbudget.nativeapp.folds
@@ -103,6 +119,18 @@ import java.time.YearMonth
 
 /** Whether the figures on screen belong to an earlier request while a new one loads: they dim and stop taking taps. */
 internal val LocalStale = compositionLocalOf { false }
+
+/**
+ * How brightly the figures on screen are drawn: dimmed only once new ones have been loading for a
+ * moment, so stepping through periods that load quickly never flickers. A state read while
+ * drawing, so the fade redraws without recomposing.
+ */
+internal val LocalDim = staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(1f) }
+
+/** How a report's rows come and go as its figures change: new ones fade in, the rest slide to their places. */
+internal fun LazyItemScope.reportItem(): Modifier =
+    Modifier.animateItem(fadeInSpec = tween(220), placementSpec = spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold),
+        fadeOutSpec = tween(140))
 
 /** What a report's rows and charts can ask of the screen. */
 @Stable
@@ -142,10 +170,10 @@ private fun live(onClick: (() -> Unit)?): (() -> Unit)? = if (LocalStale.current
  */
 @Composable
 internal fun CardPart(top: Boolean, bottom: Boolean, modifier: Modifier = Modifier, live: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    val dim = !live && LocalStale.current
+    val dim = LocalDim.current
     val shape = RoundedCornerShape(topStart = if (top) 18.dp else 0.dp, topEnd = if (top) 18.dp else 0.dp,
         bottomStart = if (bottom) 18.dp else 0.dp, bottomEnd = if (bottom) 18.dp else 0.dp)
-    Column(modifier.fillMaxWidth().padding(top = if (top) 12.dp else 0.dp).graphicsLayer { alpha = if (dim) 0.55f else 1f }
+    Column(modifier.fillMaxWidth().padding(top = if (top) 12.dp else 0.dp).graphicsLayer { alpha = if (live) 1f else dim.value }
         .clip(shape).background(ur.surface), content = content)
 }
 
@@ -170,7 +198,7 @@ private fun EmptyText(text: String) {
 /** A card of one part: a title and its chart. */
 internal fun LazyListScope.panel(key: String, content: @Composable ColumnScope.() -> Unit) {
     item(key = key, contentType = "panel") {
-        CardPart(top = true, bottom = true) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content) }
+        CardPart(top = true, bottom = true, reportItem()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content) }
     }
 }
 
@@ -196,26 +224,26 @@ internal fun <T> LazyListScope.card(
     val folding = fold != null && folds(rows.size)
     val shown = if (fold != null) foldRows(rows, fold.open) else rows
     if (head != null) item(key = "$key:head", contentType = "$rowType:head") {
-        CardPart(top = true, bottom = rows.isEmpty() && !hasFoot) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = head) }
+        CardPart(top = true, bottom = rows.isEmpty() && !hasFoot, reportItem()) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = head) }
     }
     itemsIndexed(shown, key = { _, r -> "$key:${rowKey(r)}" }, contentType = { _, _ -> rowType }) { i, r ->
-        CardPart(top = head == null && i == 0, bottom = !hasFoot && !folding && i == shown.lastIndex) { row(r, i < shown.lastIndex || folding) }
+        CardPart(top = head == null && i == 0, bottom = !hasFoot && !folding && i == shown.lastIndex, reportItem()) { row(r, i < shown.lastIndex || folding) }
     }
     if (folding && fold != null) item(key = "$key:fold", contentType = "fold") {
-        CardPart(top = false, bottom = !hasFoot) {
+        CardPart(top = false, bottom = !hasFoot, reportItem()) {
             FoldText(if (fold.open) stringResource(R.string.ibkr_show_fewer) else stringResource(R.string.show_all_count, Money.count(rows.size.toLong())), fold.toggle)
             if (hasFoot) Hairline(start = 16.dp)
         }
     }
     if (foot != null) item(key = "$key:foot", contentType = "$rowType:foot") {
-        CardPart(top = head == null && rows.isEmpty(), bottom = true) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = foot) }
+        CardPart(top = head == null && rows.isEmpty(), bottom = true, reportItem()) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = foot) }
     }
 }
 
 /** What opens a folded list out, or folds it again. */
 @Composable
-private fun FoldText(text: String, toggle: () -> Unit) {
-    Text(text, Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle).padding(horizontal = 16.dp, vertical = 14.dp),
+private fun FoldText(text: String, toggle: () -> Unit, start: Dp = 16.dp) {
+    Text(text, Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle).padding(start = start, end = 16.dp, top = 14.dp, bottom = 14.dp),
         color = ur.accent, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
 }
 
@@ -223,8 +251,8 @@ private fun FoldText(text: String, toggle: () -> Unit) {
 internal fun LazyListScope.tileRows(key: String, tiles: List<Tile>) {
     tiles.chunked(2).forEachIndexed { i, pair ->
         item(key = "$key:tiles:$i", contentType = "tiles") {
-            val dim = LocalStale.current
-            TilePair(pair, Modifier.padding(top = if (i == 0) 12.dp else 10.dp).graphicsLayer { alpha = if (dim) 0.55f else 1f })
+            val dim = LocalDim.current
+            TilePair(pair, reportItem().padding(top = if (i == 0) 12.dp else 10.dp).graphicsLayer { alpha = dim.value })
         }
     }
 }
@@ -234,7 +262,7 @@ internal fun tileRowCount(tiles: List<Tile>) = (tiles.size + 1) / 2
 
 /** A row of a report's list: its title over a detail line, and its figure. */
 @Composable
-internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Boolean, expanded: Boolean = false) {
+internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Boolean, expanded: Boolean = false, next: RowStyle? = null) {
     val click = live(onClick)
     if (row.style == RowStyle.Section) {
         Text(row.title, Modifier.fillMaxWidth().background(ur.surface2).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -249,27 +277,84 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
         return
     }
     val strong = row.style == RowStyle.Total || row.style == RowStyle.Net || row.style == RowStyle.Group
-    Column {
-        Row(Modifier.fillMaxWidth().then(if (click != null) Modifier.clickable(onClick = click) else Modifier).heightIn(min = 50.dp)
-            .padding(start = if (row.style == RowStyle.Child) 34.dp else 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+    // A group's own rows (its categories, a section's accounts) sit in under it, quieter, on a line that joins them to it.
+    val child = row.style == RowStyle.Child
+    val guide = ur.borderStrong
+    Column(when {
+        child -> Modifier.childGuide(guide, last = next != null && next != RowStyle.Child)
+        next == RowStyle.Child && row.expand != null -> Modifier.childGuide(guide, last = false, fromMiddle = true)
+        else -> Modifier
+    }) {
+        Row(Modifier.fillMaxWidth().then(if (click != null) Modifier.clickable(onClick = click) else Modifier).heightIn(min = if (child) 44.dp else 50.dp)
+            .padding(start = if (child) ChildIndent else 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (row.expand != null) {
                 Icon(if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = ur.text2)
                 Spacer(Modifier.width(4.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(Money.own(row.title), color = if (row.style == RowStyle.Muted) ur.muted else ur.text, style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (strong) FontWeight.Bold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(Money.own(row.title), color = if (row.style == RowStyle.Muted) ur.muted else if (child) ur.text2 else ur.text,
+                    style = if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Normal else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 row.subtitle?.let { Text(it, color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
             if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp),
-                color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> ur.text },
-                style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = if (strong) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
+                color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> if (child) ur.text2 else ur.text },
+                style = (if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).merge(Tabular),
+                fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1)
             if (onClick != null && row.expand == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(18.dp), tint = ur.muted)
         }
-        if (divider) Hairline(start = 16.dp)
+        // A group and its own rows read as one block on their line: no rule between them, only after the last.
+        if (divider && next != RowStyle.Child) Hairline(start = 16.dp)
     }
 }
+
+/** Where a group's own rows start: past the group's chevron and name. */
+internal val ChildIndent = 52.dp
+
+/** The line joining a group's own rows to it, under the middle of its chevron. */
+private val GuideAt = 26.dp
+
+/**
+ * The line down a group's rows: through each of them, ending short of the last one's foot. A
+ * group row that opens them starts it under its chevron ([fromMiddle]).
+ */
+internal fun Modifier.childGuide(color: Color, last: Boolean, fromMiddle: Boolean = false): Modifier = drawBehind {
+    val x = if (layoutDirection == LayoutDirection.Rtl) size.width - GuideAt.toPx() else GuideAt.toPx()
+    val top = if (fromMiddle) size.height / 2 + 12.dp.toPx() else 0f
+    val bottom = if (last) size.height - 16.dp.toPx() else size.height
+    if (bottom > top) drawLine(color, Offset(x, top), Offset(x, bottom), 2.dp.toPx(), StrokeCap.Round)
+}
+
+/**
+ * A table's rows with each section folded on its own, as [card] folds a list: a section of nine or
+ * more of its own rows (sources, groups) shows six, then a More row for the rest; its total and
+ * the rows outside any section stay. [under] gives the rows shown under one, such as an open group's categories.
+ */
+private fun foldedSections(key: String, table: List<FigureRow>, folds: Folds, under: (FigureRow) -> List<FigureRow>): List<FigureRow> = buildList {
+    fun own(r: FigureRow) = r.style == RowStyle.Plain || r.style == RowStyle.Group || r.style == RowStyle.Muted
+    // The table in runs, each from a section's heading to the next.
+    val runs = mutableListOf<MutableList<FigureRow>>()
+    table.forEach { r -> if (r.style == RowStyle.Section || runs.isEmpty()) runs.add(mutableListOf()); runs.last().add(r) }
+    runs.forEachIndexed { i, run ->
+        val mine = run.count(::own)
+        val fold = "$key:$i"
+        val folding = folds(mine)
+        val open = folds.of(fold).open
+        var place = 0
+        run.forEach { r ->
+            if (!own(r)) add(r)
+            else {
+                if (!folding || open || place < FOLD_ROWS) { add(r); addAll(under(r)) }
+                if (folding && place == mine - 1) add(FigureRow("more:$key:$i", Words[R.string.show_all_count, Money.count(mine.toLong())], style = RowStyle.More, expand = fold))
+                place++
+            }
+        }
+    }
+}
+
+/** The style of the row after each, by key: a row knows when a group's own rows follow it, or stop. */
+private fun nextStyles(rows: List<FigureRow>): Map<String, RowStyle> = rows.zipWithNext().associate { (a, b) -> a.key to b.style }
 
 /** Lays out a report's body as lazy items. */
 internal fun LazyListScope.reportBody(view: ReportView, actions: ReportActions, expanded: Set<String>, payeeQuery: String, onPayeeQuery: (String) -> Unit, payees: List<PayeeRow>,
@@ -410,6 +495,7 @@ private fun PickedPayee(item: app.urbudget.nativeapp.TreemapItem, open: (() -> U
 @Composable
 private fun HeatPanel(heat: HeatModel, drill: (DrillTarget) -> Unit) {
     var day by remember(heat) { mutableIntStateOf(-1) }
+    OnTapAway { day = -1 }
     val stale = LocalStale.current
     val open = { i: Int -> if (!stale && heat.spent[i]) drill(DrillTarget(heat.titles[i], "day", heat.days[i], heat.days[i], heat.days[i])) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -456,9 +542,17 @@ private fun LazyListScope.incomeExpenseBody(v: IncomeExpenseView, a: ReportActio
         PanelTitle(stringResource(R.string.report_cumulative_surplus), stringResource(R.string.reports_surplus_added_up))
         LinesChart(v.cumulative, height = 200.dp)
     }
-    val rows = v.table.flatMap { r -> if (r.expand != null && r.expand in expanded) listOf(r) + v.children[r.expand].orEmpty() else listOf(r) }
-    card("incomeExpense:table", rows, { it.key }, "figure", fold = folds.of("incomeExpense:table"), head = { PanelTitle(stringResource(R.string.reports_income_and_spending), stringResource(R.string.reports_select_group)) }) { row, divider ->
-        FigureRowView(row, row.expand?.let { g -> { a.toggleExpand(g) } }, divider, expanded = row.expand in expanded)
+    // As on iPhone, each section folds on its own: its sources or groups show six of nine or more,
+    // its total and the surplus stay in view, and a group opened shows its categories under it.
+    val rows = foldedSections("incomeExpense:table", v.table, folds) { r -> if (r.expand != null && r.expand in expanded) v.children[r.expand].orEmpty() else emptyList() }
+    val after = nextStyles(rows)
+    card("incomeExpense:table", rows, { it.key }, "figure",
+        head = { PanelTitle(stringResource(R.string.reports_income_and_spending), stringResource(R.string.reports_select_group)) }) { row, divider ->
+        val fold = row.expand?.takeIf { row.style == RowStyle.More }?.let(folds::of)
+        if (fold != null) Column {
+            FoldText(if (fold.open) stringResource(R.string.ibkr_show_fewer) else row.title, fold.toggle)
+            if (divider) Hairline(start = 16.dp)
+        } else FigureRowView(row, row.expand?.let { g -> { a.toggleExpand(g) } }, divider && row.style != RowStyle.Section, expanded = row.expand in expanded, next = after[row.key])
     }
     card("incomeExpense:months", v.months, { it.key }, "figure", fold = folds.of("incomeExpense:months"), head = { PanelTitle(stringResource(R.string.reports_by_month), stringResource(R.string.reports_surplus_each_month)) }) { row, divider -> FigureRowView(row, null, divider) }
 }
@@ -536,13 +630,15 @@ private fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds) {
     }
     // The statement stays open, but a section of many holdings shows six until it's opened out.
     val statement = shownRows(v.statement) { folds.of(it).open }
+    // A section's "Show all" is one of its rows, on the line that joins them to it.
+    val after = nextStyles(statement).mapValues { (_, style) -> if (style == RowStyle.More) RowStyle.Child else style }
     card("balance:statement", statement, { it.key }, "figure", head = { PanelTitle(stringResource(R.string.reports_statement), v.statementAside); HelpText(v.dates) },
         foot = { HelpText(v.help) }) { row, divider ->
         val fold = row.expand?.takeIf { row.style == RowStyle.More }?.let(folds::of)
-        if (fold != null) Column {
-            FoldText(if (fold.open) stringResource(R.string.ibkr_show_fewer) else row.title, fold.toggle)
+        if (fold != null) Column(Modifier.childGuide(ur.borderStrong, last = after[row.key] != RowStyle.Child)) {
+            FoldText(if (fold.open) stringResource(R.string.ibkr_show_fewer) else row.title, fold.toggle, start = ChildIndent)
             if (divider) Hairline(start = 16.dp)
-        } else FigureRowView(row, null, divider && row.style != RowStyle.Section)
+        } else FigureRowView(row, null, divider && row.style != RowStyle.Section, next = after[row.key])
     }
 }
 
@@ -650,8 +746,11 @@ private fun LazyListScope.investIncomeBody(v: InvestIncomeView, a: ReportActions
     if (v.lines.isNotEmpty()) card("investIncome:lines", v.lines, { it.key }, "figure", head = { PanelTitle(stringResource(R.string.report_total), v.dates) }) { row, divider ->
         FigureRowView(row, null, divider)
     }
-    if (v.accounts.isNotEmpty()) card("investIncome:accounts", v.accounts, { it.key }, "figure", fold = folds.of("investIncome:accounts"), head = { PanelTitle(stringResource(R.string.reports_by_account)) }) { row, divider ->
-        FigureRowView(row, null, divider)
+    if (v.accounts.isNotEmpty()) {
+        val after = nextStyles(v.accounts)
+        card("investIncome:accounts", v.accounts, { it.key }, "figure", fold = folds.of("investIncome:accounts"), head = { PanelTitle(stringResource(R.string.reports_by_account)) }) { row, divider ->
+            FigureRowView(row, null, divider, next = after[row.key])
+        }
     }
     if (v.holdings.isNotEmpty()) card("investIncome:holdings", v.holdings, { it.key }, "figure", fold = folds.of("investIncome:holdings"),
         head = { PanelTitle(stringResource(R.string.reports_by_holding)) }) { row, divider -> FigureRowView(row, null, divider) }
@@ -702,7 +801,7 @@ internal fun LazyListScope.forecastBody(
                 FormError(error)
                 TextButton(retry) { Text(stringResource(R.string.reports_retry_forecast), color = ur.accent, fontWeight = FontWeight.Bold) }
             }
-            else -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 24.dp), color = ur.accent)
+            else -> DelayedSpinner(Modifier.fillMaxWidth().height(120.dp))
         }
     }
     if (v != null) card("forecast:events", v.rows, { it.key }, "event", fold = Fold(eventsOpen, toggleEvents), head = {

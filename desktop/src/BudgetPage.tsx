@@ -12,11 +12,12 @@ import {
   Plus,
   Target,
   Trash2,
+  TriangleAlert,
 } from "lucide-react";
 import { api } from "./bridge";
 import { CommitInput, Modal } from "./forms";
 import { HIDDEN_GROUP, groupNames, orderedGroups } from "./categories";
-import { errorText, money, monthName, tone } from "./format";
+import { errorText, money, monthName, shiftMonth, tone } from "./format";
 import { uncategorizedCounts } from "./uncategorized";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
@@ -45,9 +46,15 @@ import {
   CategoryPicker,
   Menu,
   READY_TO_ASSIGN,
+  Reveal,
+  SlowSpinner,
   Tabs,
+  useChanged,
+  useHeldView,
+  usePageData,
   usePinned,
   useToast,
+  warmPage,
   type Anchor,
   type MenuItem,
 } from "./ui";
@@ -62,30 +69,25 @@ const monthEnd = (month: string) => {
   return `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
 };
 
+const AGE = "ageOfMoney";
+const readAge = (budget: Budget, month: string) => async (signal: AbortSignal) =>
+  (await api.reports(budget, { from: month, to: month, accountIds: [], categoryIds: [] }, signal)).ageOfMoney;
+
 /**
- * Age of money for the month, worked out in the background after transactions change.
- * Keeps showing the last value while it updates, so switching months doesn't flicker.
+ * Age of money for the month, worked out again after transactions change (assigning doesn't
+ * change it): the last figure for the month stays meanwhile, and after a failure; another month's
+ * never stands in. Once it's in, the months either side are worked out ahead. Its `data` is
+ * undefined until there's a figure, and null when there's none to give.
  */
 function useAgeOfMoney(budget: Budget, month: string, enabled: boolean) {
-  const [age, setAge] = useState<number | null | undefined>(undefined);
-  const latest = useRef(budget);
-  latest.current = budget;
+  const deps = [budget.transactions, budget.accounts];
+  const age = usePageData<number | null>(AGE, month, enabled ? readAge(budget, month) : null, deps);
   useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      api
-        .reports(latest.current, { from: month, to: month, accountIds: [], categoryIds: [] }, controller.signal)
-        .then((r) => !cancelled && setAge(r.ageOfMoney))
-        .catch(() => !cancelled && setAge(null));
-    }, 250);
-    return () => {
-      cancelled = true;
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [budget.transactions, budget.accounts, month, enabled]);
+    if (!enabled || !age.current) return;
+    const stops = [-1, 1].map((step) => warmPage(AGE, shiftMonth(month, step), readAge(budget, shiftMonth(month, step)), deps, { after: 0 }));
+    return () => stops.forEach((stop) => stop());
+    // `deps` are the budget's transactions and accounts.
+  }, [enabled, age.current, month, budget.transactions, budget.accounts]);
   return age;
 }
 
@@ -180,6 +182,8 @@ export function BudgetPage({
   const toast = useToast();
   const collapsedKey = `lb:budget:collapsed:${budgetId}`;
   const [view, setView] = useState<View>("all");
+  /** Choosing the view that's open looks again (useHeldView). */
+  const [looks, setLooks] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(store.get(collapsedKey) ?? [HIDDEN_GROUP]));
   const [selected, setSelected] = useState<string[]>([]);
   const anchor = useRef<string | null>(null);
@@ -248,11 +252,17 @@ export function BudgetPage({
       snoozed: count("snoozed"),
     };
   }, [budget.categories, matches]);
+  // A view keeps the categories it showed while it's open: one funded in Underfunded stays put.
+  const matching = useMemo(
+    () => (view === "all" ? null : new Set(budget.categories.filter((c) => matches(c, view)).map((c) => c.id))),
+    [budget.categories, matches, view],
+  );
+  const held = useHeldView(`${budgetId}\n${month}\n${view}\n${looks}`, matching);
   const shown = useMemo(
     () => groups
-      .map((g) => ({ ...g, categories: g.categories.filter((c) => matches(c, view)) }))
-      .filter((g) => view === "all" || g.categories.length),
-    [groups, matches, view],
+      .map((g) => ({ ...g, categories: held ? g.categories.filter((c) => held.has(c.id)) : g.categories }))
+      .filter((g) => !held || g.categories.length),
+    [groups, held],
   );
   // The engine keeps Uncategorized separate from category balances for RTA accounting.
   // Display it alongside the categories in the whole month's Activity and Available totals.
@@ -271,7 +281,7 @@ export function BudgetPage({
     };
     include({ assigned: summary.assigned, activity: monthActivity, available: monthAvailable });
     include({ assigned: 0, activity: monthUncategorized, available: monthUncategorized });
-    for (const group of shown) {
+    for (const group of groups) {
       const totals = { assigned: 0, activity: 0, available: 0 };
       for (const category of group.categories) {
         const values = summaries.get(category.id);
@@ -281,6 +291,7 @@ export function BudgetPage({
       }
       include(totals);
     }
+    // Over every category, not just the view's, so choosing a view doesn't move the columns.
     // Only the extremes need measuring: tabular digits have equal width. Leave room for
     // cell padding, the Assigned history button, and the Available credit-card icon.
     const padding = { assigned: 48, activity: 28, available: 52 };
@@ -288,7 +299,12 @@ export function BudgetPage({
       `--${key}-width`,
       `${Math.max(textWidth(money(low[key]), 13, 650, true), textWidth(money(high[key]), 13, 650, true)) + padding[key]}px`,
     ])) as CSSProperties;
-  }, [shown, summaries, summary.assigned, monthActivity, monthAvailable, monthUncategorized, budget.currency, budget.numberFormat]);
+  }, [groups, summaries, summary.assigned, monthActivity, monthAvailable, monthUncategorized, budget.currency, budget.numberFormat]);
+  // The month's figures share the widest one's width, so a figure gaining a digit doesn't push
+  // the others along.
+  const statWidth = {
+    "--stat-width": `${Math.max(...[summary.assigned, monthActivity, monthAvailable].map((n) => textWidth(money(n), 16, 600, true)))}px`,
+  } as CSSProperties;
   const visibleOrder = shown.flatMap((g) => (collapsed.has(g.name) ? [] : g.categories.map((c) => c.id)));
   const visibleIds = useMemo(
     () => budget.categories.filter((c) => !c.hidden).map((c) => c.id),
@@ -500,6 +516,9 @@ export function BudgetPage({
   };
 
   const rta = summary.readyToAssign;
+  // The month's figures fade in when they change; the first ones the page opens on simply show.
+  const figuresChanged = useChanged(`${month}|${rta}|${summary.assigned}|${monthActivity}|${monthAvailable}`);
+  const fresh = figuresChanged ? "fresh" : undefined;
   // Spending with no category yet: overspending until it has one, as in YNAB (uncategorized.ts).
   const uncategorized = useMemo(
     () => uncategorizedCounts(budget),
@@ -573,6 +592,12 @@ export function BudgetPage({
     { id: "overspent", label: t("Overspent"), count: counts.overspent },
     { id: "snoozed", label: t("Snoozed"), count: counts.snoozed },
   ];
+  // A view is offered while it has categories; once offered it stays for the month, at 0, so
+  // funding the last underfunded category doesn't pull the tabs along under the pointer.
+  const offered = useRef({ key: "", views: new Set<View>() });
+  if (offered.current.key !== `${budgetId}\n${month}`) offered.current = { key: `${budgetId}\n${month}`, views: new Set() };
+  const listedTabs = tabs.filter((tab) => tab.id === "all" || tab.id === view || tab.count || offered.current.views.has(tab.id));
+  for (const tab of listedTabs) offered.current.views.add(tab.id);
   // One toggle: collapse every group, or expand them all once they're collapsed.
   const foldable = groups.filter((g) => g.name !== HIDDEN_GROUP);
   const folded = foldable.length > 0 && foldable.every((g) => collapsed.has(g.name));
@@ -592,7 +617,8 @@ export function BudgetPage({
               onClick={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}
             >
               <span>{t("Unassigned")}</span>
-              <strong>{money(rta, { symbol: true })}</strong>
+              {/* Another month's figure fades in where the last one was. */}
+              <strong key={rta} className={fresh}>{money(rta, { symbol: true })}</strong>
               <small className="rta-hint">
                 {rta < 0
                   ? t("More is assigned than you have")
@@ -601,30 +627,44 @@ export function BudgetPage({
                     : t("Select to assign")}
               </small>
             </button>
-            <dl className="stats">
+            <dl className="stats" style={statWidth}>
               <div>
                 <dt>{t("Assigned")}</dt>
-                <dd>{money(summary.assigned)}</dd>
+                <dd key={summary.assigned} className={fresh}>{money(summary.assigned)}</dd>
               </div>
               <div>
                 <dt title={t("Changes to category balances, including uncategorized spending and credit-card payment reserves. See Reports for spending totals.")}>{t("Activity")}</dt>
-                <dd>{money(monthActivity)}</dd>
+                <dd key={monthActivity} className={fresh}>{money(monthActivity)}</dd>
               </div>
               <div>
                 <dt>{t("Available")}</dt>
-                <dd>{money(monthAvailable)}</dd>
+                <dd key={monthAvailable} className={fresh}>{money(monthAvailable)}</dd>
               </div>
               {showAgeOfMoney && (
                 <div title={t("How long your money waits before you spend it: the average age, in days, of the money in your last 10 payments from cash accounts, spending the oldest money first. Until there are 10, the missing ones count as 0 days. An estimate.")}>
                   <dt>{t("Cash age")}</dt>
-                  <dd>{ageOfMoney === undefined ? "…" : ageOfMoney === null ? "—" : tn(ageOfMoney, "{count} day", "{count} days")}</dd>
+                  <dd>
+                    {ageOfMoney.data === undefined ? (
+                      ageOfMoney.error ? "—" : <SlowSpinner size={12} label={t("Cash age")} />
+                    ) : ageOfMoney.data === null ? (
+                      "—"
+                    ) : (
+                      tn(ageOfMoney.data, "{count} day", "{count} days")
+                    )}
+                    {/* Working it out (again) failed: the last figure stays, and a mark says why, to try again. */}
+                    {ageOfMoney.error && (
+                      <button className="icon-button age-problem" title={ageOfMoney.error} aria-label={t("Try again")} onClick={ageOfMoney.reload}>
+                        <TriangleAlert size={12} aria-hidden />
+                      </button>
+                    )}
+                  </dd>
                 </div>
               )}
             </dl>
           </div>
           {/* The engine lists each short future month, from the calculation month on. Before it,
               money that came in later funds the later months, so a past month lists none. */}
-          {(!!summary.futureAssigned || !!summary.futureShortfalls?.length) && (
+          <Reveal open={!!summary.futureAssigned || !!summary.futureShortfalls?.length}>
             <div className={`notice${summary.futureShortfalls?.length ? " error" : ""}`}>
               {!!summary.futureAssigned && <>{t("Assigned in future months: {amount}.", { amount: money(summary.futureAssigned, { symbol: true }) })} </>}
               {summary.futureShortfalls?.length
@@ -632,9 +672,9 @@ export function BudgetPage({
                 : (summary.futureAssigned ?? 0) > 0 && (summary.futureReadyToAssign ?? 0) + (summary.futureAssigned ?? 0) >= 0
                   && t("It is held back from this month's unassigned money.")}
             </div>
-          )}
-          {uncategorized.total > 0 && (
-            // As the register marks them: the attention colour, and what it costs until it's fixed.
+          </Reveal>
+          {/* As the register marks them: the attention colour, and what it costs until it's fixed. */}
+          <Reveal open={uncategorized.total > 0}>
             <div className="needs-banner" role="status">
               <Info size={18} aria-hidden />
               <p>
@@ -657,13 +697,16 @@ export function BudgetPage({
                 </button>
               )}
             </div>
-          )}
+          </Reveal>
           <div className="budget-toolbar">
             <Tabs<View>
               label={t("Show categories")}
               value={view}
-              onChange={setView}
-              tabs={tabs.filter((tab) => tab.id === "all" || tab.id === view || tab.count)}
+              onChange={(next) => {
+                if (next === view) setLooks((n) => n + 1);
+                setView(next);
+              }}
+              tabs={listedTabs}
             />
             <MonthNote budget={budget} month={month} edit={edit} />
             <span className="toolbar-buttons">
@@ -723,9 +766,10 @@ export function BudgetPage({
               </div>
             </div>
           )}
-          {showUncategorized && (
+          {/* It comes and goes as spending gets its categories: the rows below ease to their place. */}
+          <Reveal key={view} open={showUncategorized}>
             <UncategorizedRow activity={monthUncategorized} credit={summary.uncategorizedCredit ?? 0} onReview={reviewUncategorized} />
-          )}
+          </Reveal>
           {shown.map(({ name, categories }) => {
             const totals = categories.reduce(
               (t, c) => {

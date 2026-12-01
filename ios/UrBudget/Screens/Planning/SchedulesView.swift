@@ -169,6 +169,8 @@ struct SchedulesView: View {
             }
         }
         .padding(.vertical, 4)
+        // Entering, skipping or pausing one rolls the counts and sums to what's left, as its row moves.
+        .contentTransition(.numericText())
         .accessibilityElement(children: .combine)
     }
 

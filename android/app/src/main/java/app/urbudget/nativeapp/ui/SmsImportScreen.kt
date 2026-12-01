@@ -12,6 +12,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -259,18 +270,24 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
         saveCards = page::cards, finish = { ids, rest, outcomes -> page.finish(ids, rest = rest, outcomes = outcomes) }, again = { note -> page.prepare(reviewBatch.messages, note) }, discard = { discarding = true },
         edited = page::edited, accuracy = stored.templates.accuracy)
     else Box(Modifier.fillMaxSize()) {
+        // The room kept under the list for what's over its foot (the choosing bar, the dock) eases as that changes.
+        val footRoom by animateDpAsState(when { selecting -> 120.dp; disclosing -> 48.dp; else -> DockRoom }, tween(220), label = "inbox foot")
+        // What's stored is read afresh each visit, never opened on from before: a text settled in the
+        // background since must not show (SmsPage). The read is quick; what it finds the first time just
+        // shows rather than fading in, and changes after that move.
+        key(page.loaded) {
         LazyColumn(Modifier.fillMaxSize().testTag("sms-inbox"), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 8.dp,
-            bottom = when { selecting -> 120.dp; disclosing -> 48.dp; else -> DockRoom }),
+            bottom = footRoom),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // The assistant reads every text, so without one the page can do nothing: said first, before SMS access is asked for,
             // with the way there.
-            if (page.loaded && !ready) item(key = "assistant") {
+            if (page.loaded && !ready) item(key = "assistant") { Box(pageItem()) {
                 if (connection == null) Notice(stringResource(R.string.sms_assistant_unknown), Modifier.testTag("sms-assistant-unknown"),
                     action = stringResource(R.string.assistant_try_again), onAction = page::retry)
                 else Notice(stringResource(R.string.sms_connect_assistant), Modifier.testTag("sms-connect-assistant"), tone = "info",
                     action = stringResource(R.string.sms_open_assistant), onAction = { PageRequests.page.value = "Assistant" })
-            }
-            if (!page.allowed) item {
+            } }
+            if (!page.allowed) item(key = "intro") { Box(pageItem()) {
                 ListCard { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.sms_intro_title), style = MaterialTheme.typography.titleMedium, color = ur.text)
                     Text(stringResource(R.string.sms_intro), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
@@ -283,25 +300,26 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                     TextButton({ context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) },
                         Modifier.align(Alignment.CenterHorizontally)) { Text(stringResource(R.string.sms_open_settings), color = ur.accent) }
                 } }
-            }
+            } }
             page.error?.let { message ->
-                item(key = "error") {
+                item(key = "error") { Box(pageItem()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         FormError(message)
                         TextButton(page::retry, Modifier.align(Alignment.End).testTag("sms-retry")) {
                             Text(stringResource(R.string.assistant_try_again), color = ur.accent, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                }
+                } }
             }
             // What's stored is being read for the first time: the page says so rather than showing nothing.
-            if (page.allowed && !page.loaded) item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
-            if (page.allowed && stored.sources.isEmpty() && page.loaded) item {
+            if (page.allowed && !page.loaded) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(200.dp)) }
+            if (page.allowed && stored.sources.isEmpty() && page.loaded) item(key = "empty") { Box(pageItem()) {
                 EmptyState(stringResource(R.string.sms_choose_bank_title), stringResource(R.string.sms_choose_bank_detail), stringResource(R.string.sms_choose_senders)) { pickSenders = true }
-            }
+            } }
             if (page.allowed && stored.sources.isNotEmpty()) {
-                item(key = "status") {
-                    ListCard(Modifier.testTag("sms-status")) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(key = "status") { Box(pageItem()) {
+                    // One stage of reading gives way to the next inside the card, which eases to its new height.
+                    ListCard(Modifier.testTag("sms-status").animateContentSize()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val found = page.sorted
                         when {
                             reading != null -> {
@@ -336,8 +354,10 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                                 }
                             }
                             batch != null && found == null -> {
-                                Text(stringResource(R.string.sms_checking), style = MaterialTheme.typography.titleMedium, color = ur.text)
-                                LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent)
+                                // Checking is usually done in a moment: it says so only once it's slow, in room kept meanwhile.
+                                val slow = heldFor(true)
+                                Text(stringResource(R.string.sms_checking), Modifier.alpha(if (slow) 1f else 0f), style = MaterialTheme.typography.titleMedium, color = ur.text)
+                                PageProgress(slow)
                             }
                             batch != null && found != null -> {
                                 Text(countText(R.plurals.sms_to_review, found.needs), style = MaterialTheme.typography.titleMedium, color = ur.text, modifier = Modifier.testTag("sms-needs"))
@@ -376,32 +396,32 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                             }
                         }
                     } }
-                }
-                if (!page.receiving) item { Notice(stringResource(R.string.sms_receive_needed), action = stringResource(R.string.sms_allow), onAction = { permission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)) }) }
+                } }
+                if (!page.receiving) item(key = "receive") { Box(pageItem()) { Notice(stringResource(R.string.sms_receive_needed), action = stringResource(R.string.sms_allow), onAction = { permission.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)) }) } }
                 if (waiting.isNotEmpty()) {
                     // The texts themselves, mostly codes and alerts, wait folded below what needs the user.
-                    item(key = "messages") {
+                    item(key = "messages") { Box(pageItem()) {
                         ListCard(Modifier.testTag("sms-waiting")) {
                             ListRow(stringResource(R.string.sms_waiting_title), subtitle = stringResource(R.string.sms_waiting_detail), onClick = { listing = !listing; if (!listing) { selecting = false; selected = emptySet() } },
                                 chevron = false, trailing = { Text(stringResource(if (listing) R.string.sms_hide else R.string.sms_show), color = ur.accent, fontWeight = FontWeight.SemiBold) })
                         }
-                    }
+                    } }
                     if (listing) {
-                        item(key = "choose") {
+                        item(key = "choose") { Box(pageItem()) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 if (reading == null) TextButton({ selecting = !selecting; selected = emptySet() }, Modifier.testTag("sms-choose")) {
                                     Text(stringResource(if (selecting) R.string.common_done else R.string.sms_choose_messages), color = ur.accent, fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                        }
+                        } }
                         val shown = waiting.asReversed()
-                        itemsIndexed(shown, key = { _, it -> it.id }) { index, message ->
+                        itemsIndexed(shown, key = { _, it -> it.id }) { index, message -> Box(pageItem()) {
                             SmsMessageRow(message, index, shown.size, stored.sources.size > 1, if (selecting) message.id in selected else null,
                                 enabled = true) { on -> selected = if (on) selected + message.id else selected - message.id }
-                        }
+                        } }
                     }
                 }
-                item(key = "settings") {
+                item(key = "settings") { Box(pageItem()) {
                     Column(Modifier.padding(top = 12.dp)) { ListCard {
                         ListRow(stringResource(R.string.sms_senders), subtitle = names, onClick = { if (reading == null && !page.busy) pickSenders = true }, divider = true)
                         ListRow(stringResource(R.string.sms_collecting), Modifier.testTag("sms-collecting"), subtitle = smsCollectingText(stored),
@@ -425,9 +445,9 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                         if (consented) ListRow(stringResource(R.string.sms_sending), subtitle = stringResource(R.string.sms_sending_allowed), onClick = { revoke = true }, divider = true)
                         ListRow(stringResource(R.string.sms_stop), titleColor = ur.negative, onClick = { if (reading == null && !page.busy) clear = true }, chevron = false)
                     } }
-                }
+                } }
                 // How to know it's reading everything: what the phone holds from each sender, against what's collected.
-                if (stored.coverage.isNotEmpty()) item(key = "coverage") {
+                if (stored.coverage.isNotEmpty()) item(key = "coverage") { Box(pageItem()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.sms_on_phone), style = MaterialTheme.typography.titleSmall, color = ur.text, modifier = Modifier.padding(top = 4.dp))
                         ListCard(Modifier.testTag("sms-coverage")) {
@@ -436,10 +456,13 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                             }
                         }
                     }
-                }
+                } }
             }
         }
-        if (selecting) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(ur.bg).navigationBarsPadding().padding(horizontal = Gutter, vertical = 12.dp)) {
+        }
+        // Choosing brings its bar up from the foot, as the register's selection does, and takes it down again.
+        AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+        Column(Modifier.fillMaxWidth().background(ur.bg).navigationBarsPadding().padding(horizontal = Gutter, vertical = 12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Dismissed texts leave for good: it asks first.
                 SecondaryButton(countText(R.plurals.sms_dismiss_count, selected.size), { dismissing = true }, Modifier.weight(1f).testTag("sms-dismiss-selected"),
@@ -447,6 +470,7 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                 PrimaryButton(countText(R.plurals.sms_read_count, selected.size), { page.prepare(waiting.filter { it.id in selected }, base = batch) }, Modifier.weight(1f).testTag("sms-prepare-selected"),
                     enabled = selected.isNotEmpty() && ready && reading == null && !page.busy)
             }
+        }
         }
     }
     if (pickSenders && page.allowed) SmsSenderPicker(stored.sources, { pickSenders = false; pickFailure = null }, suggested = remember(budget) { SmsStart.suggested(budget) },
@@ -591,8 +615,13 @@ private fun SmsMessageRow(message: BankSms, index: Int, count: Int, showSender: 
     }
     Column(Modifier.cardSegment(0, 1, cardFill()).testTag("sms-message:${message.id}")
         .then(if (checked != null) Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = toggle) else Modifier)) {
-        Row(Modifier.padding(start = if (checked != null) 4.dp else 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
-            if (checked != null) Checkbox(checked, null, Modifier.testTag("sms-select:${message.id}"), enabled = enabled, colors = CheckboxDefaults.colors(checkedColor = ur.accent))
+        // Choosing opens a column for the boxes: the texts ease over to make room rather than jumping.
+        val start by animateDpAsState(if (checked != null) 4.dp else 16.dp, tween(220), label = "choosing inset")
+        Row(Modifier.padding(start = start, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
+            AnimatedVisibility(checked != null, enter = expandHorizontally(tween(220), expandFrom = Alignment.Start) + fadeIn(tween(160, delayMillis = 60)),
+                exit = shrinkHorizontally(tween(220), shrinkTowards = Alignment.Start) + fadeOut(tween(120))) {
+                Checkbox(checked == true, null, Modifier.testTag("sms-select:${message.id}"), enabled = enabled, colors = CheckboxDefaults.colors(checkedColor = ur.accent))
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(listOfNotNull(Money.own(message.sender).takeIf { showSender }, Money.date(message.receivedDate), time).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1)
@@ -660,7 +689,7 @@ internal fun SmsSenderPicker(sources: List<SmsSource>, close: () -> Unit, save: 
         if (sources.isEmpty() && building) item { Text(stringResource(R.string.sms_start_builds), Modifier.testTag("sms-start-builds"), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
         item { SearchField(search, { search = it }, stringResource(R.string.common_search)) }
         error?.let { item { FormError(it) } }
-        if (found == null && error == null) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
+        if (found == null && error == null) item { DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
         if (found?.isEmpty() == true) item { Text(stringResource(R.string.sms_no_senders), color = ur.muted) }
         if (banks.isNotEmpty()) item(key = "banks") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

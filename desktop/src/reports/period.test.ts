@@ -77,11 +77,20 @@ it("opens the views that say where a period went on the budget's month, and the 
 });
 
 it("shows twelve months on the strip, and says how a single month compares with the one before", () => {
-  // Up to this month for a recent period; from the period's first month for an older one; a longer range's last twelve.
-  expect(stripWindow("2026-11", "2026-11", now)).toEqual({ from: "2025-12", to: "2026-11" });
+  // Pages of twelve counted back from this month: every month of a page shows the same twelve.
+  const window = (from: string, to: string) => Object.values(stripWindow(from, to, now));
+  expect(window("2026-11", "2026-11")).toEqual(["2025-12", "2026-11"]);
+  expect(window("2025-12", "2025-12")).toEqual(["2025-12", "2026-11"]);
   expect(stripWindow("2026-03", "2026-03", now).to).toBe("2026-11");
-  expect(stripWindow("2025-02", "2025-02", now)).toEqual({ from: "2025-02", to: "2026-01" });
-  expect(stripWindow("2024-01", "2026-06", now)).toEqual({ from: "2025-07", to: "2026-06" });
+  // An older month turns to the page it's on, and stays there while stepping inside it.
+  expect(window("2025-11", "2025-11")).toEqual(["2024-12", "2025-11"]);
+  expect(window("2025-02", "2025-02")).toEqual(["2024-12", "2025-11"]);
+  expect(window("2024-12", "2024-12")).toEqual(["2024-12", "2025-11"]);
+  expect(window("2024-11", "2024-11")).toEqual(["2023-12", "2024-11"]);
+  // A period across two pages ends the strip with it; a longer one shows its last twelve.
+  expect(window("2025-09", "2025-11")).toEqual(["2024-12", "2025-11"]);
+  expect(window("2025-10", "2025-12")).toEqual(["2025-01", "2025-12"]);
+  expect(window("2024-01", "2026-06")).toEqual(["2025-07", "2026-06"]);
 
   const months = [
     { month: "2026-08", spending: 40_000 },

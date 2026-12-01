@@ -160,7 +160,8 @@ internal fun AddDeviceDialog(close: () -> Unit, added: () -> Unit) {
                     Text(stringResource(R.string.pair_code_expired), color = ur.text2)
                     SecondaryButton(stringResource(R.string.pair_new_code), { attempt++ })
                 }
-                made == null -> if (offerError == null) CircularProgressIndicator(Modifier.padding(vertical = 24.dp).size(28.dp), color = ur.accent) else {
+                // The code's room while it's made, so it comes in without the sheet growing; a spinner only once it's slow.
+                made == null -> if (offerError == null) DelayedSpinner(Modifier.fillMaxWidth().height(232.dp), size = 28.dp) else {
                     FormError(offerError)
                     SecondaryButton(stringResource(R.string.pair_new_code), { attempt++ })
                 }

@@ -42,13 +42,11 @@ struct RecoveryCodeSheet: View {
                 if let error { FormErrorView(message: error) }
                 Section {
                     Button(action: confirm) {
-                        HStack {
-                            Text("I've saved it").fontWeight(.semibold).frame(maxWidth: .infinity)
-                            if saving { ProgressView() }
-                        }
+                        SlowSpinner(busy: saving, tint: .white) { Text("I've saved it").fontWeight(.semibold) }
+                            .frame(maxWidth: .infinity)
                     }
                     .primaryAction()
-                    .disabled(saving)
+                    .lockedWhileSaving(saving)
                 }
             }
             .navigationTitle("Save your recovery code")
@@ -122,7 +120,8 @@ struct AddDeviceSheet: View {
                     Button { approvalError = nil; scanning = true } label: {
                         HStack {
                             Label("Scan a computer's code", systemImage: "qrcode.viewfinder")
-                            if busy { Spacer(); ProgressView() }
+                            Spacer()
+                            ProgressMark(busy: busy)
                         }
                     }
                     .disabled(busy)
@@ -170,7 +169,8 @@ struct AddDeviceSheet: View {
                 FormErrorView(message: offerError)
                 Button("Try again") { attempt += 1 }.buttonStyle(.bordered)
             } else {
-                ProgressView().padding(.vertical, 24)
+                // The code's room, while it's made: a spinner in it only once that takes a moment.
+                ProgressMark(busy: true).padding(.vertical, 24)
             }
         }
         .multilineTextAlignment(.center)

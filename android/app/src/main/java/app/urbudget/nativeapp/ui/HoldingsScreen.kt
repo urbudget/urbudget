@@ -338,21 +338,20 @@ private val ColumnGap = 16.dp
 internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetViewModel, onBack: () -> Unit, bar: @Composable RowScope.() -> Unit) {
     val accountId = account.text("id")
     val currency = budget.text("currency")
-    val requests = rememberPreviewJobs(accountId)
-    var page by remember(accountId) { mutableStateOf<JSONObject?>(null) }
-    var error by remember(accountId) { mutableStateOf<String?>(null) }
     val choices = PageChoices(
         rememberSaveable(accountId) { mutableStateOf("1y") }, rememberSaveable(accountId) { mutableStateOf("value") },
         rememberSaveable(accountId) { mutableStateOf("value") }, rememberSaveable(accountId) { mutableStateOf(false) },
         rememberSaveable(accountId) { mutableStateOf(false) }, remember(accountId) { mutableStateOf(null) })
-    // Read again when the budget changes under the page: a sync brings new days and prices.
-    LaunchedEffect(budget, accountId) {
-        requests.track(vm.query("investmentPage", JSONObject().put("accountId", accountId), onError = { error = it }) { read ->
-            if (read.has("periods")) { page = read; error = null }
-        })
-    }
+    // Kept, so the page opens on what it showed. Read again when the budget changes under it (a sync
+    // brings new days and prices), once for each snapshot; a new period or order is worked out from
+    // that read, the last view standing in (taking no taps) meanwhile.
     val language = languageKey()
-    val view = rememberPrepared(page, choices.period, choices.sort, language) { page?.let { buildView(it, choices.period, choices.sort, currency) } }
+    val holdings = rememberPage(vm, "holdings", accountId to language, budget, choices.period, choices.sort) {
+        val read = vm.pages.derived("holdings:read", budget to accountId) { vm.await("investmentPage", JSONObject().put("accountId", accountId)).getOrThrow() }
+        read.takeIf { it.has("periods") }?.let { buildView(it, choices.period, choices.sort, currency) }
+    }
+    val view = holdings.value
+    val error = holdings.error
     // Each layout's lists keep their place while the phone folds and unfolds and comes back; opened
     // again, the page starts at its top (the choices above are kept).
     val single = remember { LazyListState() }
@@ -362,18 +361,22 @@ internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetV
     val flat = remember { LazyListState() }
     val topBar: @Composable ColumnScope.() -> Unit = {
         PhoneTopBar(account.text("name"), stringResource(R.string.ibkr_details), onBack = onBack, actions = bar)
-        if (view == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Gutter).height(2.dp), color = ur.accent, trackColor = Color.Transparent)
+        PageProgress(holdings)
     }
+    val waiting = view == null && error == null && !holdings.current
     val hinge = verticalHinge()
     val table = tableTop()
     // Half open like a book: a phone on each side of the hinge, the bar and the dock on the start side.
+    // Nothing here is held back: its Back, period and order act on nothing the page shows, and its
+    // rows only open and fold.
+    PageContent(holdings) { Box(Modifier.fillMaxSize()) {
     if (hinge != null) Row(Modifier.fillMaxSize()) {
         Box(Modifier.width(hinge.start).fillMaxHeight()) {
             GlassTop(Modifier.fillMaxSize(), top = topBar) {
                 val room = glassRoom(start)
                 LazyColumn(Modifier.fillMaxSize(), start, PaddingValues(start = Gutter, end = Gutter, top = room + 4.dp, bottom = DockRoom),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    status(error)
+                    status(error, waiting, holdings.retry)
                     if (view != null) { performance(view, choices, 240.dp); months(view) }
                 }
             }
@@ -406,7 +409,7 @@ internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetV
                     // The holdings' side a little wider: a row's name, value and return sit side by side.
                     LazyColumn(Modifier.weight(1f).fillMaxHeight(), start, PaddingValues(start = Gutter, top = room + 4.dp, bottom = footRoom()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        status(error)
+                        status(error, waiting, holdings.retry)
                         if (view != null) { performance(view, choices, 260.dp); months(view) }
                     }
                     Spacer(Modifier.width(ColumnGap))
@@ -419,13 +422,14 @@ internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetV
                     val room = glassRoom(single)
                     LazyColumn(Modifier.fillMaxSize(), single, PaddingValues(start = Gutter, end = Gutter, top = room + 4.dp, bottom = if (wideWindow()) footRoom() else DockRoom),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        status(error)
+                        status(error, waiting, holdings.retry)
                         if (view != null) { performance(view, choices, 220.dp); holds(view, choices); months(view); income(view); footnote(view) }
                     }
                 }
             }
         }
     }
+    } }
 }
 
 /** A page's top bar under the status bar (PhoneTopBar). */
@@ -435,8 +439,10 @@ private val BarHeight = 64.dp
 @Composable
 private fun footRoom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
 
-private fun LazyListScope.status(error: String?) {
-    error?.let { item(key = "holdings:error") { Box(Modifier.animateItem()) { FormError(it) } } }
+private fun LazyListScope.status(error: String?, waiting: Boolean, retry: () -> Unit) {
+    error?.let { item(key = "holdings:error") { PageError(it, retry, Modifier.animateItem()) } }
+    // The first read, in the room its chart will take; a spinner only once it's slow.
+    if (waiting) item(key = "holdings:waiting") { DelayedSpinner(Modifier.fillMaxWidth().height(320.dp)) }
 }
 
 /** How it did: the figures and chart, what the statement lacks, and the period's ups and downs. */
@@ -648,6 +654,7 @@ private fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier) {
 /** What the account is made of: a ring by kind beside its key, then a few facts. */
 @Composable
 private fun MadeOf(view: PageView, choices: PageChoices, modifier: Modifier = Modifier) {
+    OnTapAway { choices.kind = null }
     ListCard(modifier) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             if (view.kinds.size > 1) {

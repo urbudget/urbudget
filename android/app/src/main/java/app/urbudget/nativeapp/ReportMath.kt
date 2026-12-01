@@ -608,12 +608,18 @@ fun periodLabel(range: MonthRange): String = when (periodKind(range)) {
 fun showsStrip(view: String): Boolean = view == "categories" || view == "payees" || view == "calendar"
 
 /**
- * The twelve months the strip shows for a report's months: the twelve up to this month, or for an
- * earlier period, the twelve that start with it.
+ * The twelve months the strip shows for a report's months. They are pages of twelve counted back
+ * from this month, so stepping through the months of one page leaves the strip where it is and only
+ * crossing into the page before turns it. A period across two pages ends the strip with it, and one
+ * longer than twelve months shows its last twelve.
  */
 fun stripWindow(from: String, to: String, today: String): Pair<String, String> {
-    val end = min(monthIndex(today), max(monthIndex(to), monthIndex(from) + 11))
-    return monthAt(end - 11) to monthAt(end)
+    val now = monthIndex(today)
+    val start = monthIndex(from)
+    val last = min(monthIndex(to), now)
+    if (last - start + 1 > 12) return monthAt(last - 11) to monthAt(last)
+    val end = now - 12 * ((now - last) / 12)
+    return if (start >= end - 11) monthAt(end - 11) to monthAt(end) else monthAt(last - 11) to monthAt(last)
 }
 
 /**
@@ -848,12 +854,12 @@ data class MiniBarsModel(
     val bottom: Long = min(0L, series.flatMap { it.values }.minOrNull() ?: 0L)
 }
 
-/** A slice of a ring; [shade] is how strongly its colour is drawn (a category is a tint of its group's colour). */
-@Immutable data class SliceModel(val key: String, val label: String, val value: Long, val color: Int, val valueText: String = "", val share: String = "", val shade: Float = 1f)
-/** A ranked bar: its name, figure and share; [note] is a line under the name (a currency's own amount, or a category's group); [shade] as a slice's. */
+/** A slice of a ring; [tint] mixes its colour toward white or black (a category is a tint of its group's colour, [categoryTint]). */
+@Immutable data class SliceModel(val key: String, val label: String, val value: Long, val color: Int, val valueText: String = "", val share: String = "", val tint: Float = 0f)
+/** A ranked bar: its name, figure and share; [note] is a line under the name (a currency's own amount, or a category's group); [tint] as a slice's. */
 @Immutable
 data class BarRowModel(val key: String, val label: String, val valueText: String, val detail: String?, val color: Int?, val fraction: Float, val drill: Boolean = false,
-                       val note: String? = null, val shade: Float = 1f)
+                       val note: String? = null, val tint: Float = 0f)
 @Immutable data class DivRowModel(val key: String, val label: String, val valueText: String, val detail: String, val fraction: Float, val color: Int)
 @Immutable data class TreemapItem(
     val key: String, val label: String, val value: Long, val valueText: String, val detail: String, val more: String, val level: Int,
@@ -980,20 +986,41 @@ private fun barRows(rows: List<Triple<String, String, Long>>, colors: (String) -
     }
 }
 
-/** How strongly a category's colour is drawn on the ring of every category: its group's colour, lighter the further down its group it comes. */
-fun categoryShade(rank: Int): Float = max(0.35f, 1f - 0.18f * rank)
+/**
+ * A category's tint of its group's colour on the ring of every category: 0 is the colour itself,
+ * above it mixed toward white, below toward black. Down the group's order they alternate lighter
+ * and darker, spread evenly over the group, so neighbours never look alike, every one is drawn
+ * solid, and a category keeps its tint from one period to the next.
+ */
+fun categoryTint(place: Int, count: Int): Float {
+    if (place <= 0 || count <= 1) return 0f
+    val step = (place + 1) / 2
+    return if (place % 2 == 1) LIGHTEST * step / (count / 2) else -DARKEST * step / ((count - 1) / 2)
+}
+/** How far the lightest and darkest of a group's categories go toward white and black. */
+private const val LIGHTEST = 0.4f
+private const val DARKEST = 0.3f
+
+/** A group's categories in the budget's order, then any the report has that the budget doesn't list (such as spending with no category). */
+private fun groupOrder(ctx: ReportBudget, group: String, reported: Collection<String>): List<String> = LinkedHashSet<String>().apply {
+    ctx.categories.filter { it.group == group && !it.payment }.forEach { add(it.id) }
+    reported.filter { ctx.groupOf[it] == group }.forEach { add(it) }
+}.toList()
 
 /**
  * Where spending went, every category on one ring: the groups in the budget's order, each group's
- * categories largest first and in tints of the group's colour, so the ring still reads by group.
- * The list under it ranks the categories, each with its group.
+ * categories in theirs and in tints of the group's colour, so the ring still reads by group and a
+ * category keeps its place and its tint from one period to the next. The list under it ranks the
+ * categories, each with its group.
  */
 fun flatCategoryView(data: ReportData, ctx: ReportBudget, today: LocalDate): CategoryView {
     val totals = totalsBy(data.categories, ctx, null, flat = true)
-    data class Row(val key: String, val label: String, val group: String, val value: Long, val color: Int, val shade: Float)
+    data class Row(val key: String, val label: String, val group: String, val value: Long, val color: Int, val tint: Float)
     val ringed = ctx.spendingGroups.flatMap { group ->
-        totals.entries.filter { ctx.groupOf[it.key] == group && it.value != 0L }.sortedByDescending { it.value }
-            .mapIndexed { rank, e -> Row(e.key, ctx.nameOf[e.key] ?: e.key, ctx.groupLabel(group), e.value, ctx.colorOf(group), categoryShade(rank)) }
+        val order = groupOrder(ctx, group, totals.keys)
+        order.mapIndexedNotNull { place, id ->
+            totals[id]?.takeIf { it != 0L }?.let { value -> Row(id, ctx.nameOf[id] ?: id, ctx.groupLabel(group), value, ctx.colorOf(group), categoryTint(place, order.size)) }
+        }
     }
     val rows = ringed.sortedByDescending { it.value }
     val total = rows.sumOf { it.value }
@@ -1007,9 +1034,9 @@ fun flatCategoryView(data: ReportData, ctx: ReportBudget, today: LocalDate): Cat
         Tile(Words[R.string.report_categories_with_spending], rows.count { it.value > 0 }.toString()),
     )
     return CategoryView(null, tiles,
-        ringed.filter { it.value > 0 }.map { SliceModel(it.key, it.label, it.value, it.color, ctx.money(it.value), share(it.value, positiveTotal), it.shade) },
+        ringed.filter { it.value > 0 }.map { SliceModel(it.key, it.label, it.value, it.color, ctx.money(it.value), share(it.value, positiveTotal), it.tint) },
         ctx.money(total), Words[R.string.report_spent],
-        rows.map { BarRowModel(it.key, it.label, ctx.money(it.value), share(it.value, total), it.color, (max(0L, it.value).toDouble() / most).toFloat(), drill = true, note = it.group, shade = it.shade) },
+        rows.map { BarRowModel(it.key, it.label, ctx.money(it.value), share(it.value, total), it.color, (max(0L, it.value).toDouble() / most).toFloat(), drill = true, note = it.group, tint = it.tint) },
         Words[R.string.report_categories_help_group] + " " + Words[R.string.report_categories_help_refunds],
         if (data.months.size >= 2) changesView(data, ctx, null, YearMonth.from(today).toString(), flat = true) else null, flat = true)
 }
@@ -1024,10 +1051,7 @@ private fun averageTile(data: ReportData, ctx: ReportBudget, total: Long, today:
 
 /** Where spending went, by group or by category within one group, with the last month against the average. */
 fun categoryView(data: ReportData, ctx: ReportBudget, group: String?, today: LocalDate): CategoryView {
-    val order = if (group != null) LinkedHashSet<String>().apply {
-        ctx.categories.filter { it.group == group && !it.payment }.forEach { add(it.id) }
-        data.categories.keys.filter { ctx.groupOf[it] == group }.forEach { add(it) }
-    }.toList() else emptyList()
+    val order = if (group != null) groupOrder(ctx, group, data.categories.keys) else emptyList()
     fun catColor(id: String) = order.indexOf(id).let { if (it in 0..6) it else ReportColors.OTHER }
     val totals = totalsBy(data.categories, ctx, group)
     data class Row(val key: String, val label: String, val value: Long, val color: Int)
@@ -1037,7 +1061,10 @@ fun categoryView(data: ReportData, ctx: ReportBudget, group: String?, today: Loc
     val total = rows.sumOf { it.value }
     val other = rows.filter { it.color == ReportColors.OTHER && it.value > 0 }
     val positiveTotal = rows.filter { it.value > 0 }.sumOf { it.value }
-    val slices = rows.filter { it.color != ReportColors.OTHER && it.value > 0 }.map { SliceModel(it.key, it.label, it.value, it.color, ctx.money(it.value), share(it.value, positiveTotal)) } +
+    // The ring keeps the budget's order, so each slice stays in its place from one period to the next; the list ranks them.
+    val ringOrder = if (group != null) order else ctx.spendingGroups
+    val slices = rows.filter { it.color != ReportColors.OTHER && it.value > 0 }.sortedBy { ringOrder.indexOf(it.key) }
+        .map { SliceModel(it.key, it.label, it.value, it.color, ctx.money(it.value), share(it.value, positiveTotal)) } +
         (if (other.isNotEmpty()) other.sumOf { it.value }.let { v -> listOf(SliceModel("__other", Words[R.string.report_other], v, ReportColors.OTHER, ctx.money(v), share(v, positiveTotal))) } else emptyList())
     val top = rows.firstOrNull()
     val tiles = listOf(
@@ -1664,7 +1691,8 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
         add(FigureRow("__net", netWorth, ctx.money(netEnd), subtitle(netStart, netEnd, null), if (netEnd < 0) Tone.Negative else Tone.None, RowStyle.Net))
         if (apart.isNotEmpty()) {
             add(FigureRow("h:apart", Words[R.string.report_not_counted], style = RowStyle.Section))
-            apart.forEach { l -> add(FigureRow("x:${l.account.id}", "${Money.own(l.account.name)} · ${sectionLabel(l.section).lowercase(Locale.ROOT)}", ctx.money(l.end), subtitle(l.start, l.end, null), style = RowStyle.Child)) }
+            // Under their own heading, not a group's: rows of their own, not a group's.
+            apart.forEach { l -> add(FigureRow("x:${l.account.id}", "${Money.own(l.account.name)} · ${sectionLabel(l.section).lowercase(Locale.ROOT)}", ctx.money(l.end), subtitle(l.start, l.end, null))) }
         }
     }
     return BalanceSheetView(listOf(

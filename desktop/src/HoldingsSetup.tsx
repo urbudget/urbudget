@@ -6,7 +6,7 @@ import { errorText, evaluateAmount, formatDate, money } from "./format";
 import { holdings, plain, type PositionsFile } from "./holdings";
 import { t, tn } from "./i18n";
 import { today, type Account, type Budget } from "./types";
-import { DateInput } from "./ui";
+import { BusyLabel, DateInput, SlowSpinner } from "./ui";
 
 type Transform = (work: (b: Budget) => Promise<Budget>) => Promise<void>;
 
@@ -106,7 +106,7 @@ export function PositionsFileDialog({
           }
         }}
       >
-        {!read && !error && <p className="help">{t("Reading the file…")}</p>}
+        {!read && !error && <p className="help"><SlowSpinner size={14}>{t("Reading the file…")}</SlowSpinner></p>}
         {!read && error && (
           <>
             <p className="form-error">{error}</p>
@@ -185,7 +185,7 @@ export function PositionsFileDialog({
               </button>
               {read.skipped > 0 && toAssistant}
               <button className="primary" disabled={busy || (foreign && !(rate.trim() || remembered))}>
-                {busy ? t("Saving…") : t("Save holdings")}
+                <BusyLabel busy={busy} idle={t("Save holdings")} working={t("Saving…")} />
               </button>
             </div>
           </>
@@ -263,7 +263,7 @@ export function TypedValueDialog({
             {t("Cancel")}
           </button>
           <button className="primary" disabled={busy || !value.trim()}>
-            {busy ? t("Saving…") : t("Save value")}
+            <BusyLabel busy={busy} idle={t("Save value")} working={t("Saving…")} />
           </button>
         </div>
       </form>

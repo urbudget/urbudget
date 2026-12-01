@@ -52,6 +52,14 @@ enum ReportPalette {
         Color(light: blend(surfaceLight, light[0], amount), dark: blend(surfaceDark, dark[0], amount))
     }
 
+    /// A series colour mixed toward white (`tint` above 0) or black (below), solid either way: a
+    /// category's tint of its group's colour.
+    static func tinted(_ code: Int?, _ tint: Double) -> Color {
+        guard tint != 0, let code, (0...7).contains(code) else { return color(code) }
+        let target: UInt32 = tint > 0 ? 0xFFFFFF : 0x000000
+        return Color(light: blend(light[code], target, abs(tint)), dark: blend(dark[code], target, abs(tint)))
+    }
+
     private static func blend(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
         func channel(_ shift: UInt32) -> UInt32 {
             let x = Double((a >> shift) & 0xFF)
@@ -362,6 +370,8 @@ struct ReportColumnChart: View {
         }
         .onChange(of: full.keys) { selected = nil }
         .onChange(of: legend?.map(\.label)) { hidden = [] }
+        // A tap anywhere off the chart lets go of the picked month.
+        .onTapAway { if selected != nil { selected = nil } }
     }
 
     private func value(_ series: ReportColumnSeries, _ index: Int) -> Double { index < series.values.count ? series.values[index] : 0 }
@@ -558,6 +568,8 @@ struct ReportLinesChart: View {
         }
         .onChange(of: full.keys) { selected = nil }
         .onChange(of: legend?.map(\.label)) { hidden = [] }
+        // A tap anywhere off the chart lets go of the picked month.
+        .onTapAway { if selected != nil { selected = nil } }
     }
 
     private func points() -> [ReportLinePoint] {
@@ -695,7 +707,9 @@ struct ReportDonut: View {
                     // A ring of many thin slices keeps narrower gaps, so the slices still show.
                     SectorMark(angle: .value("Amount", Double(slice.value)), innerRadius: .ratio(0.62),
                                outerRadius: .ratio(chosen == nil || slice.key == picked ? 1 : 0.95), angularInset: shown.count > 12 ? 0.5 : shown.count > 1 ? 1 : 0)
-                        .foregroundStyle(ReportPalette.color(slice.color).opacity(slice.shade * (chosen == nil || slice.key == picked ? 1 : 0.35)))
+                        // A picked slice comes nearer its group's own colour, so even a light tint stands out from the faded rest.
+                        .foregroundStyle(ReportPalette.tinted(slice.color, chosen != nil && slice.key == picked ? slice.tint / 2 : slice.tint)
+                            .opacity(chosen == nil || slice.key == picked ? 1 : 0.35))
                         .cornerRadius(2)
                         .accessibilityLabel(slice.label)
                         .accessibilityValue("\(slice.valueText), \(ReportMath.share(slice.value, total))")
@@ -722,6 +736,7 @@ struct ReportDonut: View {
                     if opens { Text(openLabel).font(.caption.weight(.semibold)).foregroundStyle(Color.urAccent).padding(.top, 2) }
                 } else {
                     Text(centerValue).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                        .contentTransition(.numericText())
                     Text(centerLabel).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
                 }
             }
@@ -735,6 +750,7 @@ struct ReportDonut: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .sensoryFeedback(.selection, trigger: picked)
         .accessibilityAction(named: Text(openLabel)) { if let chosen, opens { onOpen?(chosen.key) } }
+        .onTapAway { if picked != nil { onPick?(nil) } }
     }
 
     private func canOpen(_ key: String) -> Bool { onOpen != nil && key != "__other" }
@@ -781,10 +797,13 @@ struct ReportBarRowView: View {
     /// With something picked on the chart: whether it's this row. The others fade.
     var picked: Bool? = nil
 
+    /// As on the ring: the picked row's colour comes nearer its group's own.
+    private var tint: Double { picked == true ? row.tint / 2 : row.tint }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                if let color = row.color { ReportLegendKey(color: ReportPalette.color(color).opacity(row.shade)) }
+                if let color = row.color { ReportLegendKey(color: ReportPalette.tinted(color, tint)) }
                 // The name has what the figures leave, on two lines if it must: they're never cut.
                 Text(row.label).lineLimit(2).layoutPriority(1)
                 Spacer(minLength: 4)
@@ -800,7 +819,7 @@ struct ReportBarRowView: View {
             }
             GeometryReader { geometry in
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(ReportPalette.color(row.color ?? defaultColor).opacity(row.shade))
+                    .fill(ReportPalette.tinted(row.color ?? defaultColor, tint))
                     .frame(width: max(0, geometry.size.width * min(1, max(0, row.fraction))))
             }
             .frame(height: 8)
@@ -1075,6 +1094,7 @@ struct ReportTreemap: View {
         .environment(\.layoutDirection, .leftToRight)
         .frame(height: height)
         .sensoryFeedback(.selection, trigger: picked)
+        .onTapAway { if picked != nil { onPick(nil) } }
     }
 
     private func tile(_ box: ReportTileBox<ReportTreemapItem>, width: CGFloat) -> some View {
@@ -1232,10 +1252,15 @@ struct ReportMonthStrip: View {
             .buttonStyle(.borderless)
             // Months run left to right, as on the reports' other charts.
             .environment(\.layoutDirection, .leftToRight)
-            if let note = model.note {
-                Text(note).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+            // Over a single month the comparison's line keeps its height when there's none (the strip's
+            // first month), so stepping doesn't move the rows under it.
+            if model.note != nil || model.selected.map({ $0.lowerBound == $0.upperBound }) == true {
+                Text(model.note ?? " ").font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
             }
         }
+        // A new period moves the columns and the marking to it rather than redrawing them.
+        .animation(.smooth(duration: 0.4), value: model)
     }
 }
 
@@ -1269,6 +1294,8 @@ struct ReportTileCard: View {
             Text(tile.label).font(.caption).foregroundStyle(Color.secondary).lineLimit(2)
             Text(tile.value).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 .fixedSize(horizontal: false, vertical: true)
+                // A new period's figure rolls in over the last one's.
+                .contentTransition(.numericText())
                 .foregroundStyle(tile.tone == .negative ? Color.urNegative : tile.tone == .positive ? Color.urPositive : Color.primary)
             if let note = tile.note {
                 Text(note).font(.caption).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
@@ -1307,28 +1334,54 @@ struct ReportTilesView: View {
 /// A row of a report's list: its title over a detail line, and its figure.
 struct ReportFigureRowView: View {
     var row: ReportFigureRow
+    /// A group's last row: the line that joins its rows to it stops short of the row's foot.
+    var last = false
 
     var body: some View {
         let strong = row.style == .total || row.style == .net || row.style == .group
+        // A group's own rows (its categories, a section's accounts) sit in under it, a step smaller
+        // and quieter, on a line that joins them to it.
+        let child = row.style == .child
+        let ink = child ? Color.primary.opacity(0.78) : Color.primary
         if row.style == .note {
             // A sentence under the figures, at its full length.
             Text(row.title).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).fontWeight(strong ? .semibold : .regular).foregroundStyle(row.style == .muted ? .secondary : .primary).lineLimit(2)
+                    Text(row.title).font(child ? .subheadline : .body).fontWeight(strong ? .semibold : .regular)
+                        .foregroundStyle(row.style == .muted ? Color.secondary : ink).lineLimit(2)
                     if let subtitle = row.subtitle {
                         Text(subtitle).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(3)
                     }
                 }
                 Spacer(minLength: 8)
                 if !row.value.isEmpty {
-                    Text(row.value).fontWeight(strong ? .bold : .medium).monospacedDigit().lineLimit(1)
-                        .foregroundStyle(row.tone == .negative ? Color.urNegative : row.tone == .positive ? Color.urPositive : Color.primary)
+                    Text(row.value).font(child ? .subheadline : .body).fontWeight(strong ? .bold : child ? .regular : .medium).monospacedDigit().lineLimit(1)
+                        .foregroundStyle(row.tone == .negative ? Color.urNegative : row.tone == .positive ? Color.urPositive : ink)
                 }
             }
-            .padding(.leading, row.style == .child ? 14 : 0)
+            .padding(.leading, child ? 20 : 0)
+            .overlay(alignment: .topLeading) {
+                if child { ReportGuide(last: last) }
+            }
             .accessibilityElement(children: .combine)
         }
+    }
+}
+
+/// The line down the side of a group's rows, through the space between them; at the group's last
+/// row it stops short of the row's foot.
+struct ReportGuide: View {
+    var last: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            Capsule().fill(Color.urTertiary)
+                .frame(width: 2, height: max(0, geometry.size.height + (last ? 14 : 48)))
+                .offset(x: 5, y: -24)
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }

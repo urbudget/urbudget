@@ -14,7 +14,14 @@ import { demoBudget } from "./demo";
 import { ToastProvider } from "./ui";
 import { today, type Budget, type Summary } from "./types";
 
+/**
+ * The demo budget's transactions fall on the 2nd and later of this month, so on the 1st they'd be
+ * dated ahead (scheduled): tests that need them in the register run on this month's 15th.
+ */
+const onTheFifteenth = () => vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${today().slice(0, 7)}-15T12:00:00`) });
+
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
 });
 const month = today().slice(0, 7);
@@ -72,6 +79,49 @@ it("filters the plan to underfunded or overspent categories", () => {
   fireEvent.click(screen.getByRole("tab", { name: /Overspent/ }));
   expect(within(grid).getByText("Rent")).toBeTruthy();
   expect(within(grid).queryByText("Groceries")).toBeNull();
+});
+
+it("keeps a category it funds in a filtered view until the view is chosen again", () => {
+  const budget = demoBudget();
+  const summary = (needed: number): Summary => ({
+    readyToAssign: 1000,
+    assigned: 0,
+    activity: 0,
+    available: 0,
+    income: 0,
+    netWorth: 0,
+    accounts: [],
+    categories: budget.categories.map((c) => ({
+      id: c.id,
+      assigned: 0,
+      activity: 0,
+      available: c.id === "groceries" ? 1200 - needed : 0,
+      carried: 0,
+      needed: c.id === "groceries" ? needed : 0,
+    })),
+  });
+  const page = (s: Summary) => (
+    <ToastProvider>
+      <BudgetPage budget={budget} summary={s} month={month} edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} />
+    </ToastProvider>
+  );
+  const view = render(page(summary(1200)));
+  const grid = screen.getByRole("grid", { name: "Monthly plan" });
+  fireEvent.click(screen.getByRole("tab", { name: /Underfunded/ }));
+  expect(within(grid).getByText("Groceries")).toBeTruthy();
+  // Funded, it stays where it is, under the pointer, rather than leaving the list.
+  view.rerender(page(summary(0)));
+  expect(within(grid).getByText("Groceries")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /Underfunded/ }).textContent).toBe("Underfunded0");
+  // Choosing the view again looks again.
+  fireEvent.click(screen.getByRole("tab", { name: /Underfunded/ }));
+  expect(within(grid).queryByText("Groceries")).toBeNull();
+  // Back on every category, the emptied view's tab stays for the month, so the tabs hold still.
+  fireEvent.click(screen.getByRole("tab", { name: "All" }));
+  expect(screen.getByRole("tab", { name: /Underfunded/ })).toBeTruthy();
+  view.rerender(page(summary(1200)));
+  fireEvent.click(screen.getByRole("tab", { name: /Underfunded/ }));
+  expect(within(grid).getByText("Groceries")).toBeTruthy();
 });
 
 it("renames a category in place with F2 and Enter", () => {
@@ -268,6 +318,7 @@ it.each([
 });
 
 it("says how much spending needs a category, and opens it", () => {
+  onTheFifteenth();
   const b = demoBudget();
   const t = b.transactions[0];
   b.transactions.push(

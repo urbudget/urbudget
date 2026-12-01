@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,14 +80,6 @@ fun UrBudgetApp(vm: BudgetViewModel = viewModel()) {
     CompositionLocalProvider(LocalPreferences provides preferences) { ProvideFold { key(state.budgetIdentity) { BudgetContent(vm, state) } } }
 }
 
-/** Shows `message` above the tab bar, with Undo for the last change when asked. */
-private fun SnackbarHostState.toast(scope: kotlinx.coroutines.CoroutineScope, vm: BudgetViewModel, message: String, undo: Boolean, undoLabel: String) {
-    scope.launch {
-        currentSnackbarData?.dismiss()
-        if (showSnackbar(message, actionLabel = if (undo) undoLabel else null, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) vm.undo()
-    }
-}
-
 /** Budget, Transactions, Accounts and Reports are tabs; More opens a drawer of everything else. */
 private val tabs = listOf(R.string.tab_budget to Icons.Outlined.GridView, R.string.tab_transactions to Icons.Outlined.SwapHoriz,
     R.string.tab_accounts to Icons.Outlined.AccountBalance, R.string.tab_reports to Icons.Outlined.BarChart, R.string.tab_more to Icons.Outlined.Menu)
@@ -124,28 +119,6 @@ internal val LocalImportSaid = staticCompositionLocalOf<(before: JSONObject?, af
 
 /** Where an assistant card's "Show in the budget" last led, for the page it led to: [key] tells one request from the next. */
 internal class Showing(val key: Int, val what: AssistantShow)
-
-/** A snackbar's colours: dark in either theme, its action the accent's. */
-internal class SnackColors(val fill: androidx.compose.ui.graphics.Color, val ink: androidx.compose.ui.graphics.Color, val action: androidx.compose.ui.graphics.Color)
-
-@Composable
-internal fun snackColors(): SnackColors = if (ur.dark) SnackColors(androidx.compose.ui.graphics.Color(0xFF262C3E), ur.text, ur.accent)
-    else SnackColors(androidx.compose.ui.graphics.Color(0xFF1D1D1F), androidx.compose.ui.graphics.Color(0xFFF5F5F7), androidx.compose.ui.graphics.Color(0xFF78A7FF))
-
-/** The app's snackbar, the same wherever it shows. */
-@Composable
-internal fun UrSnackbar(data: SnackbarData) {
-    val colors = snackColors()
-    Snackbar(data, Modifier.padding(horizontal = 12.dp), shape = RoundedCornerShape(16.dp), containerColor = colors.fill, contentColor = colors.ink, actionColor = colors.action)
-}
-
-/** A message with something to do about it besides Undo: the offer is the snackbar's action. */
-private class OfferVisuals(override val message: String, val offer: String) : SnackbarVisuals {
-    override val actionLabel: String get() = offer
-    override val withDismissAction: Boolean get() = false
-    // Long enough to read the offer and reach it.
-    override val duration: SnackbarDuration get() = SnackbarDuration.Long
-}
 
 /** A page's title in the interface's language, from its key. */
 @Composable
@@ -209,7 +182,21 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     var pendingImport by remember { mutableStateOf<String?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
     var pendingCreate by remember { mutableStateOf<NewBudget?>(null) }
-    val snack = remember { SnackbarHostState() }
+    // Messages over the page, above the dock (Toasts.kt); their glass blurs the page under them.
+    val toasts = remember { Toasts() }
+    val toastBackdrop = rememberToastBackdrop()
+    // A debug copy started with `--ez toasts true` shows a few messages one after another, to see how they stack.
+    if (app.urbudget.nativeapp.BuildConfig.DEBUG) LaunchedEffect(Unit) {
+        if ((context as? android.app.Activity)?.intent?.getBooleanExtra("toasts", false) != true) return@LaunchedEffect
+        val undo = ToastAction(context.getString(R.string.common_undo), undo = true) {}
+        kotlinx.coroutines.delay(1_500)
+        toasts.show("Moved 50.00 SAR from Groceries to Dining out.", undo, lastChange = true)
+        kotlinx.coroutines.delay(700)
+        toasts.show("Always use Starbucks for bank payees with “STARBUCKS 0412”?", ToastAction("Add rule") {})
+        kotlinx.coroutines.delay(700)
+        toasts.show("Imported 12 transactions into Checking. They're waiting for your approval.", undo,
+            ToastAction(context.getString(R.string.assistant_categorize)) {}, lastChange = true)
+    }
     // A large screen has the tabs in a rail at its start instead of the dock. With room for both, the
     // register and Reports show their list and detail side by side, and the register's transaction
     // form opens beside it rather than over the screen (Adaptive.kt).
@@ -509,11 +496,13 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     val besideList = remember(paneForm) { FormHost.Beside(paneForm) }
     val undoLabel = stringResource(R.string.common_undo)
-    val toast = remember(snack, scope, vm, undoLabel) { { message: String, undo: Boolean -> snack.toast(scope, vm, message, undo, undoLabel) } }
+    val undoLast = remember(vm, undoLabel) { ToastAction(undoLabel, undo = true) { vm.undo() } }
+    // A message above the tab bar, with Undo for the last change when asked.
+    val toast = remember(toasts, undoLast) { { message: String, undo: Boolean -> toasts.show(message, if (undo) undoLast else null, lastChange = undo) } }
     LaunchedEffect(state.exported) { if (state.exported) { vm.exportSaid(); toast(context.getString(R.string.backup_exported), false) } }
     // An import added transactions: said with Undo, and with those still without a category offered to the assistant.
     val categorizeLabel = stringResource(R.string.assistant_categorize)
-    val importSaid = remember(snack, scope, toast, askAssistant, categorizeLabel) {
+    val importSaid = remember(toasts, scope, toast, askAssistant, categorizeLabel) {
         { before: JSONObject?, after: JSONObject?, fromBank: Boolean ->
             if (before != null && after != null) scope.launch {
                 // Two budgets are compared, off the main thread.
@@ -521,10 +510,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 if (imported.added > 0) {
                     val message = Words.count(if (fromBank) R.plurals.bank_sync_imported_review else R.plurals.bank_imported_review, imported.added.toLong())
                     if (imported.ids.isEmpty()) toast(message, true)
-                    else {
-                        snack.currentSnackbarData?.dismiss()
-                        if (snack.showSnackbar(OfferVisuals(message, categorizeLabel)) == SnackbarResult.ActionPerformed) askAssistant.request(AssistantStart.categorize(imported), imported.ids)
-                    }
+                    // With Undo beside the words and the offer on a line of its own.
+                    else toasts.show(message, undoLast, ToastAction(categorizeLabel) { askAssistant.request(AssistantStart.categorize(imported), imported.ids) }, lastChange = true)
                 }
             }
             Unit
@@ -536,7 +523,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val investmentActions = remember(holdingsSetup) { InvestmentActions(connection = { openPage("Interactive Brokers") }, setup = holdingsSetup, holdings = { holdingsFor = it }) }
     // Its accounts sync by themselves once a day when the app opens, where this device has the token.
     DailyIbkrSync(budget, vm, toast)
-    CompositionLocalProvider(LocalToast provides toast, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
+    if (budget != null && !state.loading) WarmPages(vm, budget, state.summary, state.month,
+        tab, registerOpen = tab == 1 && accountFilter.isEmpty() && categoryFilter.isEmpty())
+    CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
         LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant,
         LocalImportSaid provides importSaid) {
     Box(Modifier.fillMaxSize().background(ur.bg).nestedScroll(scrollWatcher)) {
@@ -555,8 +544,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             FoldSideHint()
         }
         Box(Modifier.widthIn(max = pageWidth).fillMaxSize()) {
+        // The page alone, drawn again for the messages over it to blur (not the add button or the messages themselves).
+        Box(Modifier.fillMaxSize().toastBackdrop(toastBackdrop)) {
         when {
-            state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = ur.accent)
+            state.loading -> DelayedSpinner(Modifier.fillMaxSize())
             morePage == "Account & sync" && budget == null -> GlassTop(Modifier.fillMaxSize(), top = {
                 PhoneTopBar(pageTitle("Account & sync"), onBack = { morePage = ""; tab = 0 })
             }) { CloudScreen(vm) { morePage = "Budget library" } }
@@ -614,7 +605,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 if (account != null) pageStates.SaveableStateProvider("holdings:$openId") {
                     HoldingsScreen(account, budget, vm, onBack = { holdingsFor = "" }, bar = common)
                 }
-            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$rangeFrom|$rangeThrough|$rangeSearch" else "tab:$tab") { when (tab) {
+            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$rangeFrom|$rangeThrough|$rangeSearch" else "tab:$tab") {
+                when (tab) {
                 0 -> BudgetScreen(budget, state.summary, state.month, vm::selectMonth, vm, common,
                     onTransactions = { target -> openRegister(target, 0) },
                     onPayCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, addAccount = { openEditor("account") }, showing = showing)
@@ -643,6 +635,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             }
             }
         }
+        }
         // The form beside the register, over the pane the register leaves for it. It's here, not in the
         // register, so a change of the register's filter can't reset what's being typed.
         if (formOpenBeside && budget != null && splitList != null) {
@@ -652,31 +645,21 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         // rail itself, where it's tall enough). Beside a hinge they keep to the dock's side of it, clear
         // of whatever is open on the other.
         val dockSide = if (hingeRoom != null) Modifier.width(hingeRoom) else Modifier.fillMaxWidth()
+        // Messages stand just above the dock (whose top is 76dp up), and the add button rises over them.
+        val toastFloor = if (rail) 16.dp else 84.dp
+        val addRise by animateDpAsState(if (toasts.height > 0.dp) toasts.height + toastFloor + 10.dp - (if (rail) 16.dp else 92.dp) else 0.dp,
+            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), label = "add button")
         if (budget != null) {
             val showAdd = tab in 0..2 && morePage.isEmpty() && !dockHidden && !state.loading && !formOpenBeside && !railAdd && !holdingsOpen && canAddTransaction
             Box(Modifier.align(Alignment.BottomStart).then(dockSide), contentAlignment = Alignment.BottomEnd) {
-                AnimatedVisibility(showAdd, Modifier.navigationBarsPadding().padding(end = 16.dp, bottom = if (rail) 16.dp else 92.dp),
+                AnimatedVisibility(showAdd, Modifier.navigationBarsPadding().padding(end = 16.dp, bottom = (if (rail) 16.dp else 92.dp) + addRise),
                     enter = fadeIn() + scaleIn(initialScale = .8f), exit = fadeOut() + scaleOut(targetScale = .8f)) {
                     AddButton(addExpanded) { openEditor("transaction") }
                 }
             }
         }
         Box(Modifier.align(Alignment.BottomStart).then(dockSide), contentAlignment = Alignment.BottomCenter) {
-        SnackbarHost(snack, Modifier.navigationBarsPadding().padding(bottom = if (rail) 16.dp else 96.dp)) { data ->
-            val offer = data.visuals as? OfferVisuals
-            if (offer == null) UrSnackbar(data)
-            // A message with an offer keeps Undo beside it, on a line of their own under the words.
-            else {
-                val colors = snackColors()
-                Snackbar(Modifier.padding(horizontal = 12.dp).testTag("import-said"), shape = RoundedCornerShape(16.dp), containerColor = colors.fill, contentColor = colors.ink, actionOnNewLine = true,
-                    action = {
-                        Row {
-                            TextButton({ vm.undo(); data.dismiss() }) { Text(undoLabel, color = colors.action) }
-                            TextButton({ data.performAction() }) { Text(offer.offer, color = colors.action) }
-                        }
-                    }) { Text(offer.message) }
-            }
-        }
+        ToastHost(toasts, Modifier.navigationBarsPadding().padding(bottom = toastFloor).padding(horizontal = 12.dp).widthIn(max = 560.dp), toastBackdrop)
         }
         } }
         BusyBar(vm, Modifier.align(Alignment.TopCenter))
@@ -855,6 +838,21 @@ private fun TabButton(index: Int, active: Boolean, onTab: (Int) -> Unit, modifie
     }
 }
 
+/**
+ * Works the main pages out ahead, a moment after the app (or the budget, or its month) settles, so
+ * opening one shows its content at once: Reports' overview, Accounts, the whole register's first view
+ * and the budget's months either side of the one shown. A page that's open isn't worked out ahead:
+ * it does its own work.
+ */
+@Composable
+private fun WarmPages(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, month: String, tab: Int, registerOpen: Boolean) {
+    val language = languageKey()
+    LaunchedEffect(budget, month, language, tab == 3) { warmReportsOverview(vm, budget, month, language, open = tab == 3) }
+    LaunchedEffect(budget, summary, language, tab == 2) { if (tab != 2) warmAccounts(vm, budget, summary, language) }
+    LaunchedEffect(budget, language, registerOpen) { if (!registerOpen) warmRegister(vm, budget, language) }
+    LaunchedEffect(budget, summary, month, language, tab == 0) { warmBudgetMonths(vm, budget, summary, month, language, open = tab == 0) }
+}
+
 /** "+ Transaction" floats above the tab bar, and shrinks to its plus while a list scrolls down. */
 @Composable
 private fun AddButton(expanded: Boolean, onClick: () -> Unit) {
@@ -867,12 +865,16 @@ private fun AddButton(expanded: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** A thin bar while an edit is being saved; it reads the busy flag itself. */
+/**
+ * A thin bar while an edit is being saved; it reads the busy flag itself. Most saves are done in a
+ * moment, so only one that takes a while shows it: a run of quick edits never flickers the bar.
+ */
 @Composable
 private fun BusyBar(vm: BudgetViewModel, modifier: Modifier) {
-    val flow = remember(vm) { vm.state.map { it.busy }.distinctUntilChanged() }
-    val busy by flow.collectAsStateWithLifecycle(remember(vm) { vm.state.value.busy })
-    if (busy) LinearProgressIndicator(modifier.fillMaxWidth().statusBarsPadding().height(2.dp), color = ur.accent, trackColor = ur.bg)
+    // Not while the budget first loads: the page's spinner says that, and one indicator is enough.
+    val flow = remember(vm) { vm.state.map { it.busy && !it.loading }.distinctUntilChanged() }
+    val busy by flow.collectAsStateWithLifecycle(remember(vm) { vm.state.value.let { it.busy && !it.loading } })
+    BusyProgress(busy, modifier.statusBarsPadding().padding(top = 2.dp))
 }
 
 /** The ⋯ menu: undo, redo, the budget library and Settings. It follows only the undo, redo and busy flags. */

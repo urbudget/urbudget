@@ -650,7 +650,11 @@ it("shows a cell's new value at once, while the file reads again", async () => {
   expect(shown.className).toContain("waiting");
   await waitFor(() => expect(api.bankStatement).toHaveBeenCalledTimes(2));
   release();
-  // Read again, it reads: every line does, and the tab says so.
+  // Read again, it reads: it stays where it is in the tab, under the pointer, no longer waiting.
+  await waitFor(() => expect(screen.getByRole("cell", { name: "Amount of line 30: -12.40" }).className).not.toContain("waiting"));
+  expect(screen.queryByText(/Every line reads now/)).toBeNull();
+  // Chosen again, the tab looks again: every line reads, and it says so.
+  fireEvent.click(screen.getByRole("tab", { name: /Need attention/ }));
   expect(await screen.findByText(/Every line reads now/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Show all lines" }));
   expect((await screen.findByRole("cell", { name: "Amount of line 30: -12.40" })).className).not.toContain("waiting");

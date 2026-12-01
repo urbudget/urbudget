@@ -146,9 +146,7 @@ struct ScheduleEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
+                    SlowSpinner(busy: saving) {
                         Button(due ? "Save & enter" : "Save", action: save).fontWeight(.semibold).disabled(accounts.isEmpty)
                     }
                 }

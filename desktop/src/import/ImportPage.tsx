@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { Download, FileText, FileUp, LoaderCircle, MessageSquareText, Table2, X } from "lucide-react";
+import { Download, FileText, FileUp, MessageSquareText, Table2, X } from "lucide-react";
 import { api, type BankFixes, type BankRow, type BankSession, type Statement } from "../bridge";
 import {
   ImportReview,
@@ -12,8 +12,7 @@ import {
 } from "../BankImport";
 import { errorText } from "../format";
 import type { Budget } from "../types";
-import { Tabs, useToast } from "../ui";
-import { useSteady } from "../useSteady";
+import { BusyLabel, SlowSpinner, Tabs, useToast } from "../ui";
 import { StatementGrid } from "./StatementGrid";
 import { applyToLatest, leftOut, needsEditor } from "./model";
 import { t, tn } from "../i18n";
@@ -253,9 +252,6 @@ export function ImportPage({
       onState((was) => ({ ...was, view: "editor" }));
     }
   }, [reviewed, state.view, message]);
-  // A wait shows only once it's long enough to notice.
-  const reading = useSteady(!!session && !statement && !message, (r) => r, 300);
-  const checking = useSteady(state.view === "review" && !reviewed && !continuing && !message, (c) => c, 300);
   const assisted = useMemo(() => new Set(state.assisted ?? []), [state.assisted]);
   const out = shown ? leftOut(shown) : 0;
   const attention = shown?.counts.attention ?? 0;
@@ -331,11 +327,15 @@ export function ImportPage({
             <span>
               <strong>{file ? file.name : t("Choose a file")}</strong>
               <small>
-                {busy
-                  ? t("Reading the file…")
-                  : file
-                    ? t("{size} KB · click to choose another", { size: Math.max(1, Math.round(file.size / 1024)) })
-                    : t("or drop it here · CSV, Excel, OFX, QFX, QIF, CAMT.053 or MT940, or a PDF through the assistant")}
+                <BusyLabel
+                  busy={busy}
+                  idle={
+                    file
+                      ? t("{size} KB · click to choose another", { size: Math.max(1, Math.round(file.size / 1024)) })
+                      : t("or drop it here · CSV, Excel, OFX, QFX, QIF, CAMT.053 or MT940, or a PDF through the assistant")
+                  }
+                  working={t("Reading the file…")}
+                />
               </small>
             </span>
             {file && (
@@ -379,9 +379,10 @@ export function ImportPage({
           </div>
         </>
       ) : !statement ? (
-        reading && (
-          <p className="help import-wait" role="status">
-            <LoaderCircle size={14} className="spin" aria-hidden /> {t("Reading {name}…", { name: file?.name ?? "" })}
+        // A wait says so only once it's long enough to notice (its line keeps its room meanwhile).
+        !!session && !message && (
+          <p className="help import-wait">
+            <SlowSpinner size={14}>{t("Reading {name}…", { name: file?.name ?? "" })}</SlowSpinner>
           </p>
         )
       ) : state.view === "editor" || (continuing && !reviewed) ? (
@@ -410,9 +411,9 @@ export function ImportPage({
           />
         </div>
       ) : !reviewed ? (
-        checking && (
-          <p className="help import-wait" role="status">
-            <LoaderCircle size={14} className="spin" aria-hidden /> {t("Checking the lines against your budget…")}
+        !message && (
+          <p className="help import-wait">
+            <SlowSpinner size={14}>{t("Checking the lines against your budget…")}</SlowSpinner>
           </p>
         )
       ) : (

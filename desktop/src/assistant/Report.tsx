@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { FileDown, LoaderCircle, X } from "lucide-react";
-import { errorText, formatDate } from "../format";
+import { FileDown, X } from "lucide-react";
+import { formatDate } from "../format";
+import { SlowSpinner, usePageData } from "../ui";
 import { assistant, type ReportView } from "./api";
 import { Markdown } from "./Markdown";
 import "./report-doc.css";
@@ -127,8 +128,10 @@ export async function printReport(report: ReportView, mode: "frame" | "page" = f
 
 /** A full-size preview of a report, to print or save as a PDF. */
 export function ReportPreview({ threadId, proposalId, onClose }: { threadId: string; proposalId: string; onClose: () => void }) {
-  const [report, setReport] = useState<ReportView | null>(null);
-  const [error, setError] = useState("");
+  // A report doesn't change once written: kept (ui/page.tsx), a second preview opens on it at once.
+  const read = usePageData<ReportView>("assistantReport", [threadId, proposalId], () => assistant.report(threadId, proposalId), []);
+  const report = read.data ?? null;
+  const error = report ? "" : (read.error ?? "");
   const close = useRef(onClose);
   close.current = onClose;
   const dialog = useRef<HTMLDivElement>(null);
@@ -136,7 +139,6 @@ export function ReportPreview({ threadId, proposalId, onClose }: { threadId: str
   const opener = useRef(typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null));
   const controls = () => [...(dialog.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
   useEffect(() => {
-    void assistant.report(threadId, proposalId).then(setReport).catch((e) => setError(errorText(e)));
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") close.current();
       // The keyboard stays in the preview: Tab goes round its controls.
@@ -186,7 +188,7 @@ export function ReportPreview({ threadId, proposalId, onClose }: { threadId: str
               {error}
             </p>
           ) : (
-            <LoaderCircle size={20} className="spin" />
+            <SlowSpinner size={20} label={tc("noun", "Report")} />
           )}
         </div>
       </div>

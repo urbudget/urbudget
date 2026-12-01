@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { monthName } from "../format";
 import { MonthPicker, Popover, Tabs } from "../ui";
@@ -40,6 +40,12 @@ export function PeriodBar({
   onChange: (period: Period) => void;
 }) {
   const anchor = periodAnchor(period, today);
+  // A later period's name comes in from the end and an earlier one's from the start, as the arrows point.
+  const was = useRef(period.from);
+  const from = period.from < was.current ? "start" : "end";
+  useEffect(() => {
+    was.current = period.from;
+  }, [period.from]);
   const back = stepPeriod(period, -1, today, earliest);
   const forward = stepPeriod(period, 1, today, earliest);
   const count = monthCount(period);
@@ -61,7 +67,11 @@ export function PeriodBar({
         <MonthPicker
           value={anchor}
           onChange={(month) => onChange(periodAt(period, month, today))}
-          text={periodLabel(period)}
+          text={
+            <span key={periodLabel(period)} className={`period-text from-${from}`}>
+              {periodLabel(period)}
+            </span>
+          }
           label={t("Choose period")}
           className="secondary period-name"
         />
@@ -192,6 +202,7 @@ export function MonthStrip({
   to,
   today,
   stale = false,
+  slow = false,
   label = t("Spending by month"),
   onPick,
 }: {
@@ -200,8 +211,10 @@ export function MonthStrip({
   from: string;
   to: string;
   today: string;
-  /** The columns belong to an earlier request while new ones load. */
+  /** The columns are of the budget before an edit while new ones load: they can't be picked. */
   stale?: boolean;
+  /** That has taken long enough to show: they dim. */
+  slow?: boolean;
   /** What the columns are of, read out: all spending, or a group's. */
   label?: string;
   onPick: (month: string) => void;
@@ -209,7 +222,7 @@ export function MonthStrip({
   const top = Math.max(1, ...months.map((m) => m.spending));
   const note = stripNote(months, from, to, today, fmt);
   return (
-    <div className={`month-strip${stale ? " stale" : ""}`}>
+    <div className={`month-strip${stale && slow ? " stale" : ""}`} inert={stale || undefined}>
       {/* Months run left to right in either language, as on the reports' charts. */}
       <div className="month-strip-columns" dir="ltr" role="group" aria-label={label}>
         {months.map((m) => {

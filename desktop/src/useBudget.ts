@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { produce, setAutoFreeze } from "immer";
 import { api, desktop } from "./bridge";
 import { useCalculationMonth } from "./useCalculationMonth";
+import { shiftMonth } from "./format";
 import { msg, t } from "./i18n";
 import {
   type Budget,
@@ -47,10 +48,21 @@ export function useBudget(month: string, editorOpen = false) {
   const sameContext = calculated?.month === month && calculated.asOfMonth === calculationMonth;
   const calculationError = calculationFailure?.budget === budget && calculationFailure?.month === month && calculationFailure.asOfMonth === calculationMonth && calculationFailure.attempt === calculationAttempt
     ? calculationFailure.message : "";
-  const summary = !calculationError && sameContext && calculated?.budget === budget && calculated.attempt === calculationAttempt ? calculated.summary : null;
+  // Each month's figures for this budget as it stands, so stepping back to one shows it at once,
+  // and the months either side are worked out ahead (below): most steps never wait.
+  const months = useRef<{ budget: Budget; asOfMonth: string; attempt: number; figures: Map<string, Summary> } | null>(null);
+  const known = (b: Budget | null, m: string) => {
+    const kept = months.current;
+    return b && kept?.budget === b && kept.asOfMonth === calculationMonth && kept.attempt === calculationAttempt ? kept.figures.get(m) ?? null : null;
+  };
+  const summary = calculationError ? null
+    : (sameContext && calculated?.budget === budget && calculated.attempt === calculationAttempt ? calculated.summary : null) ?? known(budget, month);
   // App can keep a same-month editor mounted while the replacement is pending, but must
-  // make that display inert. A failure or calendar/viewed-month change hides old figures.
-  const displaySummary = !calculationError && sameContext ? calculated.summary : null;
+  // make that display inert. A failure or a calendar change hides old figures; another month
+  // not worked out yet keeps the last one on screen, as that month (displayMonth), until it is.
+  const held = !calculationError && !sameContext && calculated?.asOfMonth === calculationMonth ? calculated : null;
+  const displaySummary = !calculationError && sameContext ? calculated.summary : held?.summary ?? null;
+  const displayMonth = summary || sameContext ? month : held?.month ?? month;
   const [sync, setSync] = useState<SyncState>("loading");
   const [recoveryReady, setRecoveryReady] = useState(false);
   const [operation, setOperation] = useState("");
@@ -317,13 +329,28 @@ export function useBudget(month: string, editorOpen = false) {
     };
   }, [accept]);
 
+  /** Keeps a month's figures for the budget as it stands. */
+  const remember = (b: Budget, m: string, asOfMonth: string, attempt: number, s: Summary) => {
+    const kept = months.current;
+    if (!kept || kept.budget !== b || kept.asOfMonth !== asOfMonth || kept.attempt !== attempt)
+      months.current = { budget: b, asOfMonth, attempt, figures: new Map([[m, s]]) };
+    else kept.figures.set(m, s);
+  };
+
   useEffect(() => {
     if (!budget) return;
+    const ready = known(budget, month);
+    if (ready) {
+      setCalculated({ budget, month, asOfMonth: calculationMonth, attempt: calculationAttempt, summary: ready });
+      setCalculationFailure(null);
+      return;
+    }
     const controller = new AbortController();
     void api
       .calculate(budget, month, { asOfMonth: calculationMonth, signal: controller.signal })
       .then((s) => {
         if (!controller.signal.aborted) {
+          remember(budget, month, calculationMonth, calculationAttempt, s);
           setCalculated({ budget, month, asOfMonth: calculationMonth, attempt: calculationAttempt, summary: s });
           setCalculationFailure(null);
         }
@@ -335,7 +362,29 @@ export function useBudget(month: string, editorOpen = false) {
     return () => {
       controller.abort();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `known` reads the kept months for these.
   }, [budget, month, calculationMonth, calculationAttempt]);
+
+  // Once a month is on screen, the months either side are worked out ahead, one after the other,
+  // so the arrows step at once. A step or an edit before they're done drops what's left.
+  useEffect(() => {
+    if (!budget || !summary) return;
+    const controller = new AbortController();
+    void (async () => {
+      for (const m of [shiftMonth(month, 1), shiftMonth(month, -1)]) {
+        if (controller.signal.aborted) return;
+        if (known(budget, m)) continue;
+        try {
+          const s = await api.calculate(budget, m, { asOfMonth: calculationMonth, signal: controller.signal });
+          if (!controller.signal.aborted) remember(budget, m, calculationMonth, calculationAttempt, s);
+        } catch {
+          return;
+        }
+      }
+    })();
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once a month's figures are in.
+  }, [budget, month, calculationMonth, calculationAttempt, !!summary]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -638,6 +687,8 @@ export function useBudget(month: string, editorOpen = false) {
       }),
     summary,
     displaySummary,
+    /** The month `displaySummary` is for: the month asked for, or the last one while it's worked out. */
+    displayMonth,
     calculationMonth,
     calculationError,
     retryCalculation: () => setCalculationAttempt((n) => n + 1),

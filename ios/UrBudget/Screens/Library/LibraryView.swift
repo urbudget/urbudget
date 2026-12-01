@@ -7,15 +7,13 @@ struct LibraryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(BudgetStore.self) private var store
     @Environment(SyncCoordinator.self) private var sync
-    @State private var budgets: [JSON] = []
+    /// The library as last read, kept so the screen opens on it, and read again every few seconds
+    /// while it's open and after each action.
+    @State private var library = Loaded<LibraryState>()
+    /// Counts the reads asked for: each one reads the library again.
+    @State private var reads = 0
     @State private var drafts: [JSON] = []
-    @State private var backups: [LibraryBackup] = []
-    @State private var keep = 0
-    /// `read_recovery`'s reply, { budget, matches }, when a save didn't finish.
-    @State private var recovery: JSON?
-    @State private var loaded = false
     @State private var working = false
-    @State private var loadError: String?
     @State private var creating = false
     @State private var freshStarting = false
     @State private var deleting: JSON?
@@ -28,6 +26,35 @@ struct LibraryView: View {
     @State private var discarding = false
     @State private var export: LibraryExport?
     @State private var exporting = false
+    /// The library is busy and has been for a moment: only then does it say so, so a quick action doesn't flash it.
+    @State private var slowBusy = false
+
+    /// What the library holds: its budgets, the open one's backups and how many are kept, and
+    /// `read_recovery`'s reply ({ budget, matches }) when a save didn't finish.
+    private struct LibraryState {
+        var budgets: [JSON] = []
+        var backups: [LibraryBackup] = []
+        var keep = 0
+        var recovery: JSON?
+    }
+
+    private struct LibraryRead: Hashable {
+        var version: Int
+        var reads: Int
+    }
+
+    private var budgets: [JSON] { library.value?.budgets ?? [] }
+    private var backups: [LibraryBackup] { library.value?.backups ?? [] }
+    private var keep: Int { library.value?.keep ?? 0 }
+    private var recovery: JSON? { library.value?.recovery }
+    private var loaded: Bool { library.value != nil }
+
+    /// Changes what's shown, as an action's answer does, before the library is read again.
+    private func change(_ edit: (inout LibraryState) -> Void) {
+        var next = library.value ?? LibraryState()
+        edit(&next)
+        withAnimation(.snappy) { library.put(next) }
+    }
 
     init() {}
 
@@ -45,24 +72,21 @@ struct LibraryView: View {
             if let recovery { recoverySection(recovery, busy: busy) }
             backupSettingsSection(busy: busy)
             backupsSection(busy: busy, name: name, excess: excess)
-            if let loadError { Section { FormErrorView(message: loadError) } }
+            if let loadError = library.error { Section { FormErrorView(message: loadError) } }
         }
         .groupedList()
         .navigationTitle("Budget library")
         .inlineTitle()
-        .toolbar {
-            if busy {
-                ToolbarItem(placement: .trailingBar) { ProgressView().accessibilityLabel("Working") }
-            }
-        }
-        .task(id: store.version) { await reload() }
+        .pageProgress(updating: busy && slowBusy || library.slow && loaded, starting: library.slow && library.waiting)
+        .whenSlow(busy, $slowBusy)
+        .loadPage("library", version: LibraryRead(version: store.version, reads: reads), refresh: .everyVisit, into: $library) { try await read() }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
-                if !Task.isCancelled && !working { await reload() }
+                if !Task.isCancelled && !working { reads += 1 }
             }
         }
-        .refreshable { await reload() }
+        .refreshable { reads += 1 }
         .sheet(isPresented: $creating) { NewBudgetForm() }
         .sheet(isPresented: $freshStarting) {
             FreshStartForm(defaultName: String(localized: "\(name ?? "") · Fresh start")) { freshStart(name: $0, asOf: $1) }
@@ -144,7 +168,6 @@ struct LibraryView: View {
     private func budgetsSection(busy: Bool) -> some View {
         Section {
             ForEach(budgets.filter { !LibraryTrash.holds($0) }, id: \.idText) { (entry: JSON) in budgetRow(entry) }
-            if !loaded && budgets.isEmpty { ProgressView().frame(maxWidth: .infinity) }
             Button { creating = true } label: { Label("New budget", systemImage: "plus") }
                 .disabled(busy)
         } header: {
@@ -356,26 +379,18 @@ struct LibraryView: View {
 
     // MARK: Actions
 
-    private func reload() async {
-        do {
-            budgets = try await store.listBudgets()
-            if store.budget != nil {
-                backups = try await store.service("list_backups").array.filter(\.isObject).map(LibraryBackup.init)
-            } else {
-                backups = []
-            }
-            if store.budget != nil { keep = Int(try await store.service("backup_retention").int) }
-            loadError = nil
-        } catch {
-            loadError = BudgetStore.readable(error)
+    /// Everything is read first and shown together, rather than section by section as each answer
+    /// arrives; a change after that (a budget added, a backup made) moves the rest along.
+    private func read() async throws -> LibraryState {
+        var state = LibraryState()
+        state.budgets = try await store.listBudgets()
+        if store.budget != nil {
+            state.backups = try await store.service("list_backups").array.filter(\.isObject).map(LibraryBackup.init)
+            state.keep = Int(try await store.service("backup_retention").int)
         }
         // A recovery file that can't be read is left alone, as the desktop does after reporting it.
-        if store.budget != nil, let value = try? await store.service("read_recovery"), value["budget"].isObject {
-            recovery = value
-        } else {
-            recovery = nil
-        }
-        loaded = true
+        if store.budget != nil, let value = try? await store.service("read_recovery"), value["budget"].isObject { state.recovery = value }
+        return state
     }
 
     /// Runs one library action at a time, reporting failure in the app's alert, then reloads the lists.
@@ -390,7 +405,7 @@ struct LibraryView: View {
                 store.error = BudgetStore.readable(error)
             }
             working = false
-            await reload()
+            reads += 1
         }
     }
 
@@ -416,7 +431,10 @@ struct LibraryView: View {
 
     private func delete(_ entry: JSON) {
         let id = entry.text("id"), name = entry.text("name")
-        run(String(localized: "Deleted \(name)")) { budgets = try await store.deleteBudget(id: id) }
+        run(String(localized: "Deleted \(name)")) {
+            let left = try await store.deleteBudget(id: id)
+            change { $0.budgets = left }
+        }
     }
 
     /// The engine carries the open budget's accounts, categories and pending activity into a new one, which then opens.
@@ -436,12 +454,12 @@ struct LibraryView: View {
 
     private func setRetention(_ value: Int) {
         let previous = keep
-        keep = value
+        change { $0.keep = value }
         run {
             do {
                 _ = try await store.service("set_backup_retention", ["keep": .int(Int64(value))])
             } catch {
-                keep = previous
+                change { $0.keep = previous }
                 throw error
             }
         }
@@ -488,7 +506,7 @@ struct LibraryView: View {
     private func discardRecovery() {
         run(String(localized: "Unsaved changes discarded")) {
             _ = try await store.service("discard_recovery")
-            recovery = nil
+            change { $0.recovery = nil }
         }
     }
 

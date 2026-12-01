@@ -47,7 +47,17 @@ private struct LinkRequest: Identifiable {
 /// and review it one account at a time. Nothing is added until it's reviewed.
 struct BankConnectionsView: View {
     @Environment(BudgetStore.self) private var store
-    @State private var status: JSON?
+    /// Opens on the connection as it was last read for this budget, while it's read again: the
+    /// screen doesn't start on "Checking the connection…" and then rebuild itself each visit.
+    @State private var connection = Loaded<JSON>()
+    /// Counts the times the connection is asked to be read again (Try again).
+    @State private var statusReads = 0
+    private var status: JSON? { connection.value }
+    /// Work under way has taken a moment: only then is there a spinner, and only then are the
+    /// buttons greyed (a second tap waits for the work either way), so a quick check of the
+    /// connection on opening doesn't flicker the whole screen.
+    @State private var slow = false
+    private var looksBusy: Bool { busy && slow }
     @State private var token = ""
     @State private var download: JSON?
     @State private var entries: [SyncEntry] = []
@@ -101,12 +111,12 @@ struct BankConnectionsView: View {
             if let notice {
                 Notice(text: notice, tone: "info").listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
-            if let error { FormErrorView(message: error) }
+            if let error = error ?? connection.error { FormErrorView(message: error) }
             if status == nil {
-                if busy {
-                    HStack(spacing: 10) { ProgressView(); Text("Checking the connection…").foregroundStyle(Color.secondary) }
-                } else {
-                    Button("Try again") { loadStatus() }
+                if connection.error != nil {
+                    Button("Try again") { statusReads += 1 }
+                } else if connection.slow {
+                    ProgressRow("Checking the connection…")
                 }
             } else if !connected {
                 connectSection
@@ -120,15 +130,16 @@ struct BankConnectionsView: View {
             if download != nil { downloadSection }
             if connected {
                 Section {
-                    Button("Disconnect this device", role: .destructive) { confirmDisconnect = true }.disabled(busy)
+                    Button("Disconnect this device", role: .destructive) { confirmDisconnect = true }.disabled(looksBusy)
                 }
             }
         }
         .groupedList()
         .navigationTitle("Bank connections")
         .inlineTitle()
-        .overlay(alignment: .top) { if busy && status != nil { ProgressView().padding(8) } }
-        .task { if status == nil { loadStatus() } }
+        .pageProgress(updating: status != nil && (looksBusy || connection.slow))
+        .whenSlow(busy, $slow)
+        .loadPage("bank.status", version: statusReads, refresh: .everyVisit, into: $connection) { try await store.service("simplefin_status") }
         .sheet(item: $linking) { request in
             BankLinkSheet(bank: request.bank) {
                 // A changed link changes what a download brings in.
@@ -187,7 +198,7 @@ struct BankConnectionsView: View {
             Button { connect() } label: { Label("Connect", systemImage: "link") }
                 .disabled(!available || busy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button { run { _ = try await store.service("simplefin_open") } } label: { Label("Get a setup token", systemImage: "safari") }
-                .disabled(busy)
+                .disabled(looksBusy)
         } header: {
             Text("Connect your bank")
         } footer: {
@@ -213,12 +224,12 @@ struct BankConnectionsView: View {
                               detail: linked ? String(localized: "From every linked account, then review one account at a time") : String(localized: "Link a budget account first"),
                               symbol: "icloud.and.arrow.down")
             }
-            .disabled(busy || !linked)
-            Button { run { status = try await store.service("simplefin_accounts") } } label: {
+            .disabled(looksBusy || !linked)
+            Button { run { show(try await store.service("simplefin_accounts")) } } label: {
                 BankActionRow(title: String(localized: "Refresh accounts"), detail: String(localized: "Lists your bank accounts and balances again. Uses one request."),
                               symbol: "arrow.clockwise")
             }
-            .disabled(busy)
+            .disabled(looksBusy)
         } footer: {
             Text("Each download uses one request for every 45 days of history it brings in.")
         }
@@ -229,7 +240,7 @@ struct BankConnectionsView: View {
         if bankAccounts.isEmpty {
             Section {
                 Text("SimpleFIN hasn't listed your accounts yet.").foregroundStyle(Color.secondary)
-                Button("List my accounts") { run { status = try await store.service("simplefin_accounts") } }.disabled(busy)
+                Button("List my accounts") { run { show(try await store.service("simplefin_accounts")) } }.disabled(looksBusy)
             } header: {
                 Text("Bank accounts")
             }
@@ -238,7 +249,7 @@ struct BankConnectionsView: View {
                 ForEach(bankAccounts, id: \.idText) { bank in
                     let account = linked[bank.text("id")]
                     Button { linking = LinkRequest(bank: bank) } label: { bankRow(bank, linked: account) }
-                        .disabled(busy)
+                        .disabled(looksBusy)
                         .swipeActions(edge: .trailing) {
                             if account != nil {
                                 Button("Unlink", role: .destructive) { unlinking = bank }
@@ -298,7 +309,7 @@ struct BankConnectionsView: View {
                         notice = nil
                         reviewing = true
                     } label: { entryRow(entry, open: true) }
-                    .disabled(busy)
+                    .disabled(looksBusy)
                 } else {
                     entryRow(entry, open: false)
                 }
@@ -311,7 +322,7 @@ struct BankConnectionsView: View {
                     Text("Review \(pending.count) accounts")
                         .fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
-                .disabled(busy)
+                .disabled(looksBusy)
             }
         } header: {
             Text("Downloaded activity")
@@ -351,7 +362,8 @@ struct BankConnectionsView: View {
 
     @ViewBuilder private var reviewSheet: some View {
         NavigationStack {
-            if let current = pending.first, !busy || importing {
+            // A quick check of the rows again (the budget changed) leaves the review where it is.
+            if let current = pending.first, !looksBusy || importing {
                 BankSyncReview(entry: current, through: through, budget: reviewBudget, after: pending.count - 1,
                                ours: ourBalance(current.accountId), importing: importing, error: error, notice: notice,
                                onCancel: { reviewing = false },
@@ -365,11 +377,9 @@ struct BankConnectionsView: View {
             } else {
                 Group {
                     if busy {
-                        VStack(spacing: 12) {
-                            ProgressView()
-                            Text("Checking matches…").foregroundStyle(Color.secondary)
+                        if slow {
+                            ProgressRow("Checking matches…").frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         EmptyState(title: String(localized: "Nothing left to review"),
                                    detail: error ?? String(localized: "Every downloaded account is reviewed or skipped."), symbol: "checkmark.circle")
@@ -413,19 +423,20 @@ struct BankConnectionsView: View {
         }
     }
 
-    private func loadStatus() {
-        run { status = try await store.service("simplefin_status") }
+    /// The connection as an action brought it back, moving the screen to it.
+    private func show(_ next: JSON) {
+        withAnimation(.snappy) { connection.put(next) }
     }
 
     private func connect() {
         let pasted = token.trimmingCharacters(in: .whitespacesAndNewlines)
         token = ""
-        run { status = try await store.service("simplefin_connect", ["token": .string(pasted)]) }
+        run { show(try await store.service("simplefin_connect", ["token": .string(pasted)])) }
     }
 
     private func disconnect() {
         run {
-            status = try await store.service("simplefin_disconnect")
+            show(try await store.service("simplefin_disconnect"))
             download = nil
             entries = []
             reviewing = false
@@ -458,7 +469,7 @@ struct BankConnectionsView: View {
         reviewRevision = revision
         entries = SyncEntry.all(result, budget: budget)
         // The download also lists the accounts again, with today's request count.
-        if let fresh = try? await store.service("simplefin_status") { status = fresh }
+        if let fresh = try? await store.service("simplefin_status") { show(fresh) }
     }
 
     private func downloadActivity() {
@@ -711,6 +722,8 @@ private struct BankSyncReview: View {
     @State private var summary: BankReviewSummary?
     @State private var decisions: [Int: String] = [:]
     @State private var problem: String?
+    /// The matches have taken a moment to check: only then is there a spinner.
+    @State private var slow = false
 
     var body: some View {
         let counts = rows.map { BankReview.counts($0, decisions) } ?? (importing: 0, undecided: 0)
@@ -743,7 +756,7 @@ private struct BankSyncReview: View {
                     }
                 }
             } else if problem == nil {
-                HStack(spacing: 10) { ProgressView(); Text("Checking matches…").foregroundStyle(Color.secondary) }
+                if slow { ProgressRow("Checking matches…") }
             }
         }
         .groupedList()
@@ -752,9 +765,7 @@ private struct BankSyncReview: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel).disabled(importing) }
             ToolbarItem(placement: .confirmationAction) {
-                if importing {
-                    ProgressView()
-                } else {
+                SlowSpinner(busy: importing) {
                     Button(counts.importing > 0 ? "Import \(counts.importing)" : "Mark checked") { submit(count: counts.importing) }
                         .fontWeight(.semibold)
                         .disabled(rows == nil || counts.undecided > 0 || !entry.error.isEmpty)
@@ -765,6 +776,7 @@ private struct BankSyncReview: View {
             }
         }
         .task { await prepare() }
+        .whenSlow(rows == nil && problem == nil, $slow)
     }
 
     private var headerSection: some View {

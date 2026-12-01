@@ -594,6 +594,9 @@ label > textarea {
   gap: 4px;
   min-width: 0;
 }
+.field > .reveal {
+  --reveal-gap: 4px;
+}
 .field > span:first-child {
   color: var(--text-2);
   font-size: 12px;
@@ -695,6 +698,15 @@ progress {
   flex-direction: column;
   gap: 12px;
   padding: 16px;
+}
+/* A panel that opens once what it shows is read (Reveal): it folds with the gap above it, and
+   its clipping leaves room for the panel's shadow. */
+.page > .reveal {
+  --reveal-gap: 12px;
+}
+.page > .reveal > div {
+  margin: -4px;
+  padding: 4px;
 }
 /* Settings › Flag names: each color beside its name. */
 .flag-names {
@@ -805,10 +817,16 @@ progress {
   gap: 6px;
   margin: 0 0 12px;
 }
-.detail-list > div {
+.detail-list > div,
+.detail-list > .reveal > div > div {
   display: flex;
   justify-content: space-between;
   gap: 16px;
+}
+/* A line that comes and goes (Reveal) folds with the gap above it. */
+.detail-list > .reveal {
+  --reveal-gap: 6px;
+  display: grid;
 }
 .detail-list dt {
   color: var(--muted);

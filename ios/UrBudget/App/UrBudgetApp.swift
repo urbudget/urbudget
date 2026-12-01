@@ -7,6 +7,8 @@ struct UrBudgetApp: App {
     @State private var store = BudgetStore()
     @State private var sync = SyncCoordinator()
     @State private var appStore = AppStoreSubscription()
+    /// Taps that land away from a chart let go of what's picked on it (UI/Platform.swift).
+    @State private var tapAway = TapAway()
     @AppStorage("theme") private var theme = "system"
     /// Unit tests open their own temporary library; the app's must stay closed.
     private let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -36,6 +38,8 @@ struct UrBudgetApp: App {
                 .environment(store)
                 .environment(sync)
                 .environment(appStore)
+                .environment(\.tapAway, tapAway)
+                .background(TapAwayWatcher(taps: tapAway))
                 // The app's language, with Western digits in counts and other numbers, as budgets write them.
                 .environment(\.locale, .app)
                 .tint(.urAccent)
@@ -68,12 +72,21 @@ struct RootView: View {
     @State private var newTransaction: TransactionEditorRequest?
     /// Account & sync, over whatever is on screen, for a sync code the Camera opened the app with.
     @State private var showingSyncLink = false
+    /// The library has taken a moment to open: only then is there a spinner.
+    @State private var slowStart = false
 
     /// Opens the budget this device used last when none is open and the library has one.
     private func openAnotherBudget() async {
         guard !store.loading, store.budget == nil, !welcomePreview,
               let library = try? await store.service("library_snapshot") else { return }
         let usable = library.rows("entries").filter { ["", "active"].contains($0.text("lifecycle")) }
+        #if DEBUG
+        // `-sample` on a fresh Simulator starts on the sample budget, so a `-open` route has a budget to show.
+        if usable.isEmpty, ProcessInfo.processInfo.arguments.contains("-sample") {
+            store.createBudget(name: String(localized: "Sample budget"), currency: "USD", sample: true)
+            return
+        }
+        #endif
         guard let next = usable.max(by: { $0.text("lastOpened") < $1.text("lastOpened") }) else { return }
         store.openBudget(id: next.text("id"))
     }
@@ -81,7 +94,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if store.loading {
-                ProgressView().controlSize(.large)
+                Color.clear.pageProgress(updating: false, starting: slowStart).whenSlow(store.loading, $slowStart)
             } else if store.budget == nil {
                 WelcomeView(openLibrary: { showingLibrary = true })
             } else {
@@ -96,7 +109,10 @@ struct RootView: View {
         } message: {
             Text(store.error ?? "")
         }
-        .overlay(alignment: .bottom) { ToastView() }
+        .overlay { ToastStack() }
+        #if DEBUG
+        .task { await showSampleToasts() }
+        #endif
         .onChange(of: History(revision: store.revision, undo: store.undoAvailable)) { _, _ in offerUndo() }
         .onChange(of: AppRating.shared.due) { _, due in if due { askForRating() } }
         .onChange(of: phase) { _, phase in
@@ -180,7 +196,8 @@ struct RootView: View {
         guard store.undoAvailable else { return }
         undoManager.registerUndo(withTarget: store) { store in
             MainActor.assumeIsolated {
-                store.toast = nil
+                // The message offering Undo for that change has nothing left to offer.
+                store.toasts.removeAll { $0.undo }
                 store.undo()
             }
         }
@@ -191,6 +208,21 @@ struct RootView: View {
         if let name = backup?.url.lastPathComponent { return Text("Open \(name)?") }
         return Text("Open this backup?")
     }
+
+    #if DEBUG
+    /// `-toasts` shows a few messages one after another, to see how they stack.
+    private func showSampleToasts() async {
+        guard ProcessInfo.processInfo.arguments.contains("-toasts"),
+              (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+        store.showToast("Moved 50.00 SAR from Groceries to Dining out.", undo: true)
+        try? await Task.sleep(for: .seconds(0.7))
+        store.showToast("Always use Starbucks for bank payees with “STARBUCKS 0412”?",
+                        action: ToastAction(label: "Add rule") {})
+        try? await Task.sleep(for: .seconds(0.7))
+        store.showToast("Imported 12 transactions into Checking. They're waiting for your approval.", undo: true,
+                        offer: ToastAction(label: "Categorize with the assistant") {})
+    }
+    #endif
 
     private func takeAction() {
         guard AppActions.shared.pending == .newTransaction, !store.loading, store.budget != nil else { return }
@@ -459,6 +491,12 @@ struct MainTabs: View {
 
     private var tabs: some View {
         tabView
+            // The main pages are worked out a moment after the budget or its month settles, while
+            // another is open, so each opens on its content the first time too.
+            .task(id: "\(store.pageOwner ?? "")|\(store.month)|\(store.budget != nil)") {
+                guard store.budget != nil else { return }
+                await PageWarm.run(PageWarm.pages(store), owner: store.pageOwner)
+            }
             .measuringWidth($width)
             .environment(\.windowWidth, width)
             .background {
@@ -536,79 +574,8 @@ struct MainTabs: View {
             }
         }
         .tabBarOffFold()
-    }
-}
-
-/// A short message above the tab bar, with Undo for the change it describes.
-struct ToastView: View {
-    @Environment(BudgetStore.self) private var store
-    @Environment(\.fold) private var fold
-    @State private var span = WindowSpan()
-
-    var body: some View {
-        ZStack {
-            if let toast = store.toast {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 12) {
-                        Text(toast.message).font(.subheadline).foregroundStyle(Color.primary).frame(maxWidth: .infinity, alignment: .leading)
-                        if let action = toast.action {
-                            Button(action.label) {
-                                store.toast = nil
-                                action.run()
-                            }
-                            .font(.subheadline.bold())
-                            .foregroundStyle(Color.urAccent)
-                        } else if toast.undo {
-                            Button("Undo") {
-                                store.toast = nil
-                                store.undo()
-                            }
-                            .font(.subheadline.bold())
-                            .foregroundStyle(Color.urAccent)
-                        }
-                    }
-                    // Something more the message offers, on a line of its own: its words are
-                    // longer than there's room for beside Undo.
-                    if let offer = toast.offer {
-                        Button(offer.label) {
-                            store.toast = nil
-                            offer.run()
-                        }
-                        .font(.subheadline.bold())
-                        .foregroundStyle(Color.urAccent)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .glassCard(cornerRadius: 22)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 120)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                // Swiping it down puts it away early.
-                .gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.height > 12 { store.toast = nil } })
-                .task(id: toast.id) {
-                    // VoiceOver reads it out; one with Undo stays long enough to reach the button.
-                    let offer = toast.action?.label ?? (toast.undo ? String(localized: "Undo") : nil)
-                    AccessibilityNotification.Announcement(announcement(toast.message, offer: offer)).post()
-                    // An offer (Add rule, Apply, the assistant) waits longest, as the desktop's does.
-                    let seconds = toast.action != nil || toast.offer != nil ? 10 : toast.undo ? 8 : 4
-                    try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning && offer != nil ? 14 : seconds))
-                    if store.toast?.id == toast.id { store.toast = nil }
-                }
-            }
-        }
-        // On a fold a message keeps to the start side, over the dock, clear of what's open on the other.
-        .frame(width: WideLayout.hinge(across: span, fold: fold)?.before)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .measuringSpan($span)
-        .animation(.spring(duration: 0.3), value: store.toast)
-        .sensoryFeedback(.success, trigger: store.toast?.id) { _, new in new != nil }
-    }
-
-    /// What VoiceOver reads: the message, then the button it offers ("Rule added. Undo available.").
-    private func announcement(_ message: String, offer: String?) -> String {
-        guard let offer else { return message }
-        return String(localized: "\(message) \(offer) available.")
+        // The messages over the tabs stand just above the tab bar.
+        .toastFloor()
     }
 }
 
@@ -629,6 +596,12 @@ struct AddTransactionButton: View {
     @Environment(\.editorPane) private var pane
     /// On a fold the tabs stand in a dock at this screen's foot, which the button floats over.
     @Environment(\.dockRoom) private var dockRoom
+
+    /// While messages show above the tab bar, the button rises over them.
+    private var rise: CGFloat {
+        let stack = ToastFloor.shared.stackHeight
+        return stack > 0 ? stack + 8 : 0
+    }
 
     var body: some View {
         Button {
@@ -658,7 +631,8 @@ struct AddTransactionButton: View {
         .glassCapsule()
         .animation(.snappy(duration: 0.28), value: compact)
         .padding(.trailing, 16)
-        .padding(.bottom, 12 + dockRoom)
+        .padding(.bottom, 12 + dockRoom + rise)
+        .animation(.spring(duration: 0.42, bounce: 0.2), value: rise)
         .accessibilityLabel("Add transaction")
         .keyboardShortcut("n", modifiers: .command)
         .sensoryFeedback(.impact(weight: .light), trigger: editing != nil)
@@ -674,16 +648,6 @@ extension View {
         } else {
             background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.14), radius: 14, y: 5)
-        }
-    }
-
-    /// Glass for a floating message card, tinted with the background so its text reads over a busy list.
-    @ViewBuilder func glassCard(cornerRadius: CGFloat) -> some View {
-        if #available(iOS 26.0, *) {
-            glassEffect(.regular.tint(Color.groupedBackground.opacity(0.7)), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        } else {
-            background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .shadow(color: .black.opacity(0.14), radius: 14, y: 5)
         }
     }

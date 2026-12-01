@@ -42,7 +42,7 @@ import { Modal } from "../forms";
 import { errorText, monthName } from "../format";
 import { keyLabel } from "../platform";
 import { today, type Budget, type Summary } from "../types";
-import { useToast } from "../ui";
+import { BusySpinner, SlowSpinner, keepEra, keepPage, keptPage, useToast } from "../ui";
 import {
   ACCEPT,
   assistant,
@@ -781,21 +781,40 @@ export function AssistantPanel({
   /** Where a card's Show leads, as it is now: the listener for replies outlives a render. */
   const shows = useRef(onShow);
   shows.current = onShow;
-  const [status, setStatus] = useState<Status | null>(null);
+  // The assistant's settings and the open conversation as last read are kept (ui/page.tsx), so the
+  // panel opens again on them at once, and reads them afresh in place, rather than building in
+  // steps: empty, then the settings, then the conversation.
+  const [status, setStatusNow] = useState<Status | null>(() => keptPage<Status>("assistantStatus", "") ?? null);
+  const setStatus = useCallback((next: Status) => {
+    keepPage("assistantStatus", "", next);
+    setStatusNow(next);
+  }, []);
   /** The status couldn't be read: the panel says so, with a way to try again. */
   const [unreachable, setUnreachable] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(() => store.get(threadKey));
+  const keptView = () => {
+    const id = store.get(threadKey);
+    return id ? keptPage<ThreadView>("assistantThread", id) : undefined;
+  };
   /**
    * A conversation being opened: on its way, or it couldn't be read. Null once it is there, and
    * when there is none. Until it's known, nothing is offered that would send into it.
    */
-  const [opening, setOpening] = useState<"loading" | "failed" | null>(() => (store.get(threadKey) ? "loading" : null));
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [opening, setOpening] = useState<"loading" | "failed" | null>(() => (store.get(threadKey) && !keptView() ? "loading" : null));
+  const [entries, setEntries] = useState<Entry[]>(() => keptView()?.entries ?? []);
   /** The open conversation besides what was said in it: its title, what it has used, whether it has grown long, what it carries on, and what's waiting in the budget to offer under its last reply. */
-  const [meta, setMeta] = useState<Pick<ThreadView, "title" | "usage" | "long" | "continuedFrom" | "next"> | null>(null);
-  /** Entries from this index on arrived while the panel was open, and fade in. */
-  const [freshFrom, setFreshFrom] = useState(0);
-  const [running, setRunning] = useState(false);
+  const [meta, setMeta] = useState<Pick<ThreadView, "title" | "usage" | "long" | "continuedFrom" | "next"> | null>(() => {
+    const view = keptView();
+    return view ? { title: view.title, usage: view.usage, long: view.long, continuedFrom: view.continuedFrom, next: view.next } : null;
+  });
+  /** Entries from this index on arrived while the panel was open, and fade in. What it opens on just shows. */
+  const [freshFrom, setFreshFrom] = useState(() => keptView()?.entries.length ?? 0);
+  const [running, setRunning] = useState(() => keptView()?.running ?? false);
+  /**
+   * The conversation on screen is as it was kept, and is being read again: nothing in it can be
+   * used until then (a card Applied since would still offer Apply). "failed" when that read failed.
+   */
+  const [keptOnly, setKeptOnly] = useState<boolean | "failed">(() => !!keptView());
   /** When the reply now running began, for saying how long it has been coming. */
   const runningSince = useRef(0);
   if (running && !runningSince.current) runningSince.current = Date.now();
@@ -834,6 +853,8 @@ export function AssistantPanel({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [carrying, setCarrying] = useState(false);
+  // Opening the panel the first time reads the assistant's settings and the conversation, usually
+  // in a few ms: the space stays empty meanwhile, and says so only once that's taking longer.
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<{ threadId: string; id: string } | null>(null);
   /** The app's version, for a report's details; empty when it can't be read. */
@@ -864,12 +885,25 @@ export function AssistantPanel({
       setEntries([]);
       setMeta(null);
       setOpening(null);
+      setKeptOnly(false);
       setFreshFrom(0);
       setRunning(false);
       setLive(null);
       return;
     }
-    if (opening) {
+    const kept = opening ? keptPage<ThreadView>("assistantThread", id) : undefined;
+    // Taken before the read: what comes back after another budget has opened isn't kept under it.
+    const era = keepEra();
+    if (opening) setKeptOnly(!!kept);
+    if (kept) {
+      // As it was last read: there at once, held, and read again in place.
+      setEntries(kept.entries);
+      setMeta({ title: kept.title, usage: kept.usage, long: kept.long, continuedFrom: kept.continuedFrom, next: kept.next });
+      setOpening(null);
+      setFreshFrom(kept.entries.length);
+      setRunning(kept.running);
+      landing.current = true;
+    } else if (opening) {
       // Nothing of the conversation left behind shows while this one is on its way.
       setOpening("loading");
       setEntries([]);
@@ -877,7 +911,9 @@ export function AssistantPanel({
     }
     try {
       const view = await assistant.thread(budgetNow.current, id);
+      keepPage("assistantThread", id, view, era);
       if (current.current !== id) return;
+      setKeptOnly(false);
       setEntries((prev) => (same(prev, view.entries) ? prev : view.entries));
       setMeta({ title: view.title, usage: view.usage, long: view.long, continuedFrom: view.continuedFrom, next: view.next });
       setOpening(null);
@@ -892,8 +928,11 @@ export function AssistantPanel({
         setActivity("");
       }
     } catch {
-      // It says so instead of forgetting the conversation: one that can't be read now may read later.
-      if (opening && current.current === id) setOpening("failed");
+      // It says so instead of forgetting the conversation: one that can't be read now may read
+      // later. One shown as it was kept stays, held, with the same words over it.
+      if (current.current !== id) return;
+      if (kept) setKeptOnly("failed");
+      else if (opening) setOpening("failed");
     }
   }, []);
 
@@ -1272,17 +1311,24 @@ export function AssistantPanel({
       toast({ message: errorText(e), tone: "error" });
     }
   };
-  const replace = (p: Proposal) =>
-    setEntries((list) => list.map((e) => (e.kind === "proposal" && e.proposal.id === p.id ? { kind: "proposal", proposal: p } : e)));
+  /** A card as it is now, on screen and in what's kept of the conversation, so it opens again as it is. */
+  const replace = (p: Proposal, era = keepEra()) => {
+    const swap = (list: Entry[]) => list.map((e): Entry => (e.kind === "proposal" && e.proposal.id === p.id ? { kind: "proposal", proposal: p } : e));
+    setEntries(swap);
+    const id = current.current;
+    const kept = id ? keptPage<ThreadView>("assistantThread", id) : undefined;
+    if (id && kept) keepPage("assistantThread", id, { ...kept, entries: swap(kept.entries) }, era);
+  };
   /**
    * What a card's button does, and the card as it is afterwards. When it can't be done (the
    * proposal is gone, or was handled somewhere else), that is said and the conversation is read
    * again, so the card shows what the core has and not a button that no longer works.
    */
   const act = <A extends unknown[]>(work: (...args: A) => Promise<Proposal>) => async (...args: A) => {
+    const era = keepEra();
     try {
       const now = await work(...args);
-      replace(now);
+      replace(now, era);
       return now;
     } catch (e) {
       toast({ message: errorText(e), tone: "error" });
@@ -1478,7 +1524,7 @@ export function AssistantPanel({
                 ) : action === "signIn" ? (
                   <>
                     <button className="primary small" disabled={signingIn} aria-busy={signingIn} onClick={() => void signInAgain(true)}>
-                      {signingIn && <LoaderCircle size={13} className="spin" aria-hidden />} {t("Continue with ChatGPT")}
+                      <BusySpinner busy={signingIn} size={13} /> {t("Continue with ChatGPT")}
                     </button>
                     {signingIn && (
                       <button className="link-button" onClick={() => void assistant.cancelSignIn()}>
@@ -1743,18 +1789,30 @@ export function AssistantPanel({
             </button>
           </div>
         ) : (
-          <div className="assistant-loading" role="status">
-            <LoaderCircle size={15} className="spin" aria-hidden /> {t("Checking the assistant…")}
+          <div className="assistant-loading">
+            <SlowSpinner size={15}>{t("Checking the assistant…")}</SlowSpinner>
           </div>
         )
       ) : settingUp ? (
         <SignIn status={status} onStatus={setStatus} onOpenSettings={onOpenSettings} />
       ) : (
         <>
+          {keptOnly === "failed" && (
+            <div className="assistant-problem" role="alert">
+              <p>{t("This conversation couldn't be loaded.")}</p>
+              <div className="assistant-problem-actions">
+                <button className="secondary small" onClick={() => void load(threadId, true)}>
+                  {t("Try again")}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="assistant-body" ref={body} onScroll={scroll.onScroll} onWheel={scroll.onWheel}>
             {/* A click on something that opens in place (data-grows) makes the conversation taller by the user's own doing. */}
             <div
               className="assistant-feed"
+              inert={!!keptOnly || undefined}
+              aria-busy={!!keptOnly || undefined}
               ref={feed}
               onClickCapture={(e) => {
                 if ((e.target as Element).closest?.("[data-grows]")) scroll.own();
@@ -1763,8 +1821,8 @@ export function AssistantPanel({
               {meta?.continuedFrom && <div className="assistant-continued">{t("Continued from “{title}”", { title: meta.continuedFrom })}</div>}
               {opening === "loading" ? (
                 // Nothing to send into yet: no starting points until it's known what the conversation holds.
-                <div className="assistant-opening" role="status">
-                  <LoaderCircle size={15} className="spin" aria-hidden /> {t("Loading…")}
+                <div className="assistant-opening">
+                  <SlowSpinner size={15}>{t("Opening…")}</SlowSpinner>
                 </div>
               ) : opening === "failed" ? (
                 <div className="assistant-problem" role="alert">
@@ -1814,7 +1872,7 @@ export function AssistantPanel({
                   <>
                     <span>{t("Sign in to use the assistant")}</span>
                     <button className="primary small" disabled={signingIn} aria-busy={signingIn} onClick={() => void signInAgain(false)}>
-                      {signingIn && <LoaderCircle size={13} className="spin" aria-hidden />} {t("Continue with ChatGPT")}
+                      <BusySpinner busy={signingIn} size={13} /> {t("Continue with ChatGPT")}
                     </button>
                     {signingIn && (
                       <button className="link-button" onClick={() => void assistant.cancelSignIn()}>
@@ -1832,11 +1890,12 @@ export function AssistantPanel({
                 )}
               </div>
             ) : (
-              meta?.long &&
-              !running && (
+              // It stays while a reply comes in, only its button waiting, rather than going and
+              // coming back with every reply and moving the box under it.
+              meta?.long && (
                 <div className="assistant-banner" role="status">
                   <span>{t("This conversation is getting long, so replies are slower and use more of your plan or key.")}</span>
-                  <button className="secondary small" disabled={carrying} onClick={() => void carryOn()}>
+                  <button className="secondary small" disabled={carrying || running} onClick={() => void carryOn()}>
                     {t("Continue in a new conversation")}
                   </button>
                 </div>

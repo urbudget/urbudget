@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { money } from "../format";
 import { ltr, t } from "../i18n";
 import { tableWidth, textWidth, useColumns } from "../ui/columns";
+import { useChanged } from "../ui/page";
 import type { Budget } from "../types";
 import type { RegisterFilter } from "../Register";
 
@@ -202,12 +203,17 @@ export function useReportColumns(id: string, values: number, label = 170, value 
 export type Tile = { label: string; value: ReactNode; note?: ReactNode; tone?: "negative" | "positive" };
 /** The headline figures of a report. */
 export function Tiles({ items }: { items: Tile[] }) {
+  // The first figures simply show; later ones fade in.
+  const changed = useChanged(items.map((t) => (typeof t.value === "string" || typeof t.value === "number" ? t.value : "")).join("\u0001"));
   return (
     <dl className="report-tiles">
       {items.map((t) => (
         <div key={t.label}>
           <dt>{t.label}</dt>
-          <dd className={t.tone ?? ""}>{t.value}</dd>
+          {/* A new figure fades in over the last one's place. */}
+          <dd key={typeof t.value === "string" || typeof t.value === "number" ? t.value : undefined} className={`${changed ? "fresh " : ""}${t.tone ?? ""}`}>
+            {t.value}
+          </dd>
           {t.note && <dd className="tile-note">{t.note}</dd>}
         </div>
       ))}

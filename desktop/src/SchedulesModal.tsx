@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { CornerDownLeft, Pause, Play, Plus, SkipForward, Trash2 } from "lucide-react";
 import { Modal } from "./forms";
 import { formatDate, money } from "./format";
@@ -5,6 +6,7 @@ import { frequencies } from "./Planning";
 import type { Schedule } from "./types";
 import type { Upcoming } from "./Register";
 import { t, tn } from "./i18n";
+import { useFlip } from "./ui";
 
 /**
  * A register's scheduled transactions in one list (its Scheduled button): what's due in the next
@@ -44,6 +46,14 @@ export function SchedulesModal({
   const paused = list.filter((u) => u.s.paused).length;
   const out = due.reduce((n, u) => n + Math.max(0, -u.amount), 0);
   const into = due.reduce((n, u) => n + Math.max(0, u.amount), 0);
+  // Entered, skipped or paused, a schedule moves to its new date's place: it glides there, and
+  // the others make room, rather than the list reshuffling under the pointer.
+  const listRef = useRef<HTMLUListElement>(null);
+  const shown = useRef(items);
+  useFlip(listRef, shown.current !== items);
+  useLayoutEffect(() => {
+    shown.current = items;
+  });
   return (
     <Modal title={title} close={close} wide className="schedules-modal">
       <div className="schedules-intro">
@@ -81,11 +91,11 @@ export function SchedulesModal({
           <p>{t("Add a transaction with a later date, or choose how often it repeats, and it waits here.")}</p>
         </div>
       ) : (
-        <ul className="schedule-list" aria-label={t("Scheduled transactions")}>
+        <ul ref={listRef} className="schedule-list" aria-label={t("Scheduled transactions")}>
           {list.map((u) => {
             const often = t(frequencies[u.s.frequency] ?? u.s.frequency);
             return (
-              <li key={u.s.id} className={u.s.paused ? "paused" : undefined}>
+              <li key={u.s.id} data-flip={u.s.id} className={u.s.paused ? "paused" : undefined}>
                 <button className="schedule-main" onClick={() => onEdit(u.s)} title={t("Edit")}>
                   <span className="schedule-date">{formatDate(u.date)}</span>
                   <span className="schedule-name">{u.transfer?.label ?? u.payee}</span>

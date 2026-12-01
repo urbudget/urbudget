@@ -118,9 +118,7 @@ private fun preparedMarkdown(source: String, document: Boolean = false): List<As
         if (document) null else MarkdownCache.get(source) ?: if (source.length <= 6_000) markdownBlocks(source).also { MarkdownCache.put(source, it) } else null
     }
     if (ready != null) return ready
-    val prepared by produceState<Pair<String, List<AssistantMarkdownBlock>>?>(null, source, document) {
-        value = withContext(Dispatchers.Default) { source to if (document) markdownDocumentBlocks(source) else markdownBlocks(source).also { MarkdownCache.put(source, it) } }
-    }
+    val prepared = rememberPrepared(source, document) { source to if (document) markdownDocumentBlocks(source) else markdownBlocks(source).also { MarkdownCache.put(source, it) } }
     return prepared?.takeIf { it.first == source }?.second
 }
 

@@ -1,5 +1,6 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
@@ -15,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.BankReviewRow
 import app.urbudget.nativeapp.BankReviewSummary
 import app.urbudget.nativeapp.BudgetViewModel
@@ -56,7 +58,11 @@ private fun syncEntries(download: JSONObject?, budget: JSONObject): List<SyncEnt
 internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
     val scope = rememberCoroutineScope()
     val summary = vm.state.collectAsStateWithLifecycle().value.summary
-    var status by remember { mutableStateOf<JSONObject?>(null) }
+    // The connection as last read is kept, so coming back opens on it: a connected bank showed the
+    // form for a new connection until the status came back. Each action's answer takes its place.
+    // Asked for again each time the page opens, over what it showed last time (which takes no taps meanwhile).
+    val page = rememberPage(vm, "bank:status", Unit, remember { Fresh.of(Any()) }) { vm.serve("simplefin_status") as? JSONObject }
+    val status = page.value
     var token by remember { mutableStateOf("") }
     var download by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -79,7 +85,7 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
     val pending = remember(entries, skipped, imported, first) {
         entries.filter { !it.quiet && it.error.isBlank() && it.accountId !in skipped && it.accountId !in imported }.sortedByDescending { it.accountId == first }
     }
-    fun call(method: String, params: JSONObject = JSONObject(), callback: (JSONObject) -> Unit = { status = it }) {
+    fun call(method: String, params: JSONObject = JSONObject(), callback: (JSONObject) -> Unit = { page.put(it) }) {
         loading = true; error = null
         requests.track(vm.service(method, params, onError = { error = it; loading = false }) { value -> loading = false; (value as? JSONObject)?.let(callback) })
     }
@@ -118,15 +124,24 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
             }
         }
     }
-    LaunchedEffect(Unit) { call("simplefin_status") }
     LaunchedEffect(reviewing, pending, loading, ready) { if (reviewing && ready && !loading && pending.isEmpty()) reviewing = false }
-    PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text(stringResource(R.string.bank_sync_intro), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
-        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
-        error?.let { item { FormError(it) } }
-        if (status?.optBoolean("connected") != true) {
-            item {
-                ListCard {
+    // Until the connection is known neither way is shown, and a request that's answered in a moment shows no line.
+    val known = status != null || error != null || page.error != null
+    val slow = heldFor(loading) || page.slow && status != null
+    // What acts on the connection as read (its rows, the bank's accounts) is held back while it's read
+    // again; the token field and Connect never are.
+    PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Under the page's bar: where slow work says so, the same height whether it shows or not.
+        item(key = "progress") { PageProgress(slow) }
+        item(key = "intro") { Text(stringResource(R.string.bank_sync_intro), pageItem().padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
+        page.error?.let { item(key = "status-error") { PageError(it, page.retry, pageItem()) } }
+        error?.let { item(key = "error") { Box(pageItem()) { FormError(it) } } }
+        if (!known) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(200.dp)) }
+        // A connection that couldn't be read is neither: only why, and Try again.
+        else if (status == null) Unit
+        else if (status.optBoolean("connected") != true) {
+            item(key = "connect") {
+                ListCard(pageItem()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(stringResource(R.string.bank_login_note),
                             color = ur.text2, style = MaterialTheme.typography.bodyMedium)
@@ -139,22 +154,22 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
                 }
             }
         } else {
-            item {
-                ListCard {
+            item(key = "connected") {
+                ListCard(pageItem().heldBack(page)) {
                     ListRow(stringResource(R.string.bank_connected), subtitle = stringResource(R.string.bank_requests_used, "${status?.optInt("requestsToday")}", "${status?.optInt("dailyLimit")}"), icon = Icons.Outlined.Link,
                         iconTint = ur.positive, iconFill = ur.positiveSoft, chevron = false, divider = true)
                     ListRow(stringResource(R.string.bank_download_activity), subtitle = stringResource(if (linkedAccounts.isEmpty()) R.string.bank_link_first else R.string.bank_download_detail),
                         icon = Icons.Outlined.CloudDownload, onClick = if (!loading && linkedAccounts.isNotEmpty()) ({ downloadActivity() }) else null, chevron = false, divider = true)
                     ListRow(stringResource(R.string.bank_refresh_accounts), icon = Icons.Outlined.Refresh, onClick = { if (!loading) call("simplefin_accounts") }, chevron = false, divider = true)
-                    ListRow(stringResource(R.string.bank_disconnect), titleColor = ur.negative, onClick = { if (!loading) call("simplefin_disconnect") { status = it; download = null; reviewing = false } }, chevron = false)
+                    ListRow(stringResource(R.string.bank_disconnect), titleColor = ur.negative, onClick = { if (!loading) call("simplefin_disconnect") { page.put(it); download = null; reviewing = false } }, chevron = false)
                 }
             }
             if (bankAccounts.isNotEmpty()) {
-                item { SectionTitle(stringResource(R.string.bank_accounts), stringResource(R.string.bank_accounts_detail)) }
-                item {
+                item(key = "accounts:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.bank_accounts), stringResource(R.string.bank_accounts_detail)) } }
+                item(key = "accounts") {
                     val never = stringResource(R.string.bank_never_synced)
                     val notLinked = stringResource(R.string.bank_not_linked)
-                    ListCard {
+                    ListCard(pageItem().animateContentSize().heldBack(page)) {
                         bankAccounts.forEachIndexed { index, bank ->
                             val linked = linkedAccounts[bank.text("id")]
                             ListRow(bank.text("name"), subtitle = listOfNotNull(bank.text("org").ifBlank { null }?.let(Money::own),
@@ -168,11 +183,11 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
             }
         }
         val messages = (status?.optJSONArray("messages")?.let { (0 until it.length()).map(it::optString) }.orEmpty() + download?.optJSONArray("messages")?.let { (0 until it.length()).map(it::optString) }.orEmpty()).distinct()
-        items(messages) { Notice(it, tone = "attention", icon = Icons.Outlined.WarningAmber) }
+        items(messages, key = { "message:$it" }) { Notice(it, pageItem(), tone = "attention", icon = Icons.Outlined.WarningAmber) }
         if (download != null) {
-            item { SectionTitle(stringResource(R.string.bank_downloaded_activity), stringResource(R.string.bank_downloaded_detail, Money.date(download?.text("through").orEmpty()), "${download?.optInt("requestsToday")}", "${download?.optInt("dailyLimit")}")) }
-            if (entries.isNotEmpty()) item {
-                ListCard {
+            item(key = "download:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.bank_downloaded_activity), stringResource(R.string.bank_downloaded_detail, Money.date(download?.text("through").orEmpty()), "${download?.optInt("requestsToday")}", "${download?.optInt("dailyLimit")}")) } }
+            if (entries.isNotEmpty()) item(key = "download") {
+                ListCard(pageItem().animateContentSize()) {
                     entries.forEachIndexed { index, entry ->
                         val open = !entry.quiet && entry.error.isBlank() && entry.accountId !in imported
                         ListRow(entry.name, subtitle = listOfNotNull(when {
@@ -188,11 +203,11 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
                     }
                 }
             }
-            if (pending.isNotEmpty() && !reviewing) item {
-                PrimaryButton(countText(R.plurals.bank_review_accounts, pending.size), { first = null; reviewing = true }, Modifier.fillMaxWidth(), enabled = !loading)
+            if (pending.isNotEmpty() && !reviewing) item(key = "review") {
+                PrimaryButton(countText(R.plurals.bank_review_accounts, pending.size), { first = null; reviewing = true }, pageItem().fillMaxWidth(), enabled = !loading)
             }
         }
-    }
+    } }
     linking?.let { bank -> BankLinkDialog(bank, budget, vm) { linking = null; download = null; reviewing = false } }
     val current = pending.firstOrNull()
     if (reviewing && ready && !loading && current != null) key(current.accountId) {
@@ -250,20 +265,21 @@ private fun BankConnectionReview(entry: SyncEntry, through: String, reviewedBudg
     val importSaid = LocalImportSaid.current
     val requests = rememberPreviewJobs(review)
     // The options name themselves in the interface language; the choices made so far stay.
-    val preparationKey = remember(review, reviewedBudget, budget, languageKey()) { Any() }
-    val prepared by produceState<ScopedResult<Pair<List<BankReviewRow>, BankReviewSummary>>?>(null, preparationKey) {
-        value = withContext(Dispatchers.Default) {
-            val rows = prepareBankReview(review.rows("rows"), reviewedBudget ?: budget, false, review.optJSONArray("candidateSets"))
-            ScopedResult(preparationKey, rows to summarizeBankReview(rows))
-        }
+    // Rows are only ever for this review and these snapshots: decisions are made by a row's place.
+    val prepared = rememberPage(vm, "bank:review", review to languageKey(), reviewedBudget, budget) {
+        val rows = prepareBankReview(review.rows("rows"), reviewedBudget ?: budget, false, review.optJSONArray("candidateSets"))
+        rows to summarizeBankReview(rows)
     }
-    val ready = prepared?.forScope(preparationKey)
+    val ready = prepared.value?.takeIf { prepared.current }
+    val preparing = prepared.error
     val rows = ready?.first
     val decisions = remember(review) { mutableStateMapOf<Int, String>() }
     val counts by rememberBankReviewCounts(rows, decisions)
     val (importing, undecided) = counts
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
+    // Matches are usually found in a moment: only a slow check, or a slow import, shows the bar.
+    val slow = heldFor(loading || rows == null)
     LazyFormDialog(stringResource(R.string.bank_review_title), close, confirm = if (loading) stringResource(R.string.bank_importing) else if (importing > 0) stringResource(R.string.bank_import_count, "$importing") else stringResource(R.string.bank_mark_checked),
         enabled = rows != null && !loading && undecided == 0 && review.text("error").isBlank(), onConfirm = {
         if (reviewedBudget !== vm.state.value.budget) error = Words[R.string.bank_budget_changed_close]
@@ -301,7 +317,8 @@ private fun BankConnectionReview(entry: SyncEntry, through: String, reviewedBudg
                 }
             }
         }
-        if (loading || rows == null) item(key = "sync:loading") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
+        item(key = "sync:progress") { PageProgress(slow) }
+        preparing?.let { item(key = "sync:preparing") { PageError(it, prepared.retry) } }
         error?.let { item(key = "sync:error") { FormError(it) } }
         ready?.second?.let { bankReviewNotes(it, undecided) }
         rows?.let { suggestedTransfers(it, decisions, !loading) }

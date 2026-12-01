@@ -10,8 +10,17 @@ struct AccountSyncView: View {
     @Environment(AppStoreSubscription.self) private var appStore
     @AppStorage(SyncCoordinator.automaticKey) private var automatic = true
 
-    @State private var overview: JSON?
+    /// The subscription's details (`account_overview`), kept so the screen opens on them. Optional:
+    /// a slow request mustn't hold up the local controls.
+    @State private var plan = Loaded<JSON?>()
+    @State private var planReads = 0
+    private var overview: JSON? { plan.value ?? nil }
+    /// Something the person asked for is under way: another tap waits for it.
     @State private var busy = false
+    /// …and has taken a moment. Only then does the screen look busy (the spinner, its buttons
+    /// greyed): most of what's asked here is done before that, and the screen would only flicker.
+    @State private var slowBusy = false
+    private var looksBusy: Bool { busy && slowBusy }
     @State private var error: String?
     @State private var notice: String?
     @State private var email = ""
@@ -19,8 +28,10 @@ struct AccountSyncView: View {
     @State private var sent = false
     /// What the account's sync key is, as `sync_key_info` last answered: asked while sync is
     /// locked here, since that decides between turning sync on and unlocking it.
-    @State private var keyInfo: JSON?
-    @State private var keyInfoError: String?
+    @State private var key = Loaded<JSON?>()
+    @State private var keyReads = 0
+    private var keyInfo: JSON? { key.value ?? nil }
+    private var keyInfoError: String? { key.value == nil ? key.error : nil }
     /// A code or passphrase typed to unlock sync, and what the engine said of the last one tried.
     @State private var typedSecret = ""
     @State private var showingTyped = false
@@ -36,10 +47,15 @@ struct AccountSyncView: View {
     @State private var confirmingReset = false
     /// What few people need, and nobody often, is folded away until asked for.
     @State private var more = false
-    /// The devices that sync with the account (`sync_devices`), this one first.
-    @State private var devices: [SyncDevice] = []
-    /// Counts devices added from here, so the list is asked for again.
+    /// The devices that sync with the account (`sync_devices`), this one first. The screen opens
+    /// on the list as it was last read, rather than the list arriving under it a moment later; a
+    /// device joining or going moves the rest along.
+    @State private var listed = Loaded<[SyncDevice]>()
+    private var devices: [SyncDevice] { listed.value ?? [] }
+    /// Counts devices added from here, so the list is asked for again, and the times it was asked
+    /// again for a new device's name.
     @State private var devicesAdded = 0
+    @State private var devicesAsked = 0
     @State private var showingLibrary = false
     @State private var conflict: IdentifiedJSON?
     @State private var removing: JSON?
@@ -49,6 +65,11 @@ struct AccountSyncView: View {
     @FocusState private var typingCode: Bool
 
     private var status: JSON { sync.status ?? [:] }
+    /// What the Budgets section lists: the budgets that need something, and how many simply sync.
+    private var budgetsShown: [String] {
+        SyncBudgets.needing(sync.lastReport, protocolNumber: status["sync"]["protocol"].int).map { $0.idText + $0.text("state") }
+            + [String(SyncBudgets.syncingCount(sync.lastReport))]
+    }
     private var signedIn: String { status.text("email") }
     private var stage: SyncKey.Stage { SyncKey.stage(status, info: keyInfo) }
 
@@ -65,21 +86,25 @@ struct AccountSyncView: View {
             if let error { FormErrorView(message: error) }
             accountSection
             if !signedIn.isEmpty {
-                SyncSubscriptionSection(overview: overview, reload: loadOverview)
+                SyncSubscriptionSection(overview: overview, reload: { planReads += 1 })
                 syncSection
                 if stage == .unlocked { devicesSection }
                 budgetsSection
                 moreSection
             } else {
                 Section {
-                    Button("Privacy & your choices", action: openPrivacy).disabled(busy)
+                    Button("Privacy & your choices", action: openPrivacy).disabled(looksBusy)
                 }
             }
         }
+        // A budget coming to need something after a sync, or the line counting those that sync,
+        // makes room for itself.
+        .animation(.snappy, value: budgetsShown)
         .navigationDestination(isPresented: $showingLibrary) { LibraryView() }
         .navigationTitle("Account & sync")
         .inlineTitle()
-        .overlay(alignment: .top) { if busy { ProgressView().padding(8) } }
+        .pageProgress(updating: looksBusy)
+        .whenSlow(busy, $slowBusy)
         .task {
             // Status follows sign-ins and sync attempts while the screen is open.
             while !Task.isCancelled {
@@ -88,17 +113,34 @@ struct AccountSyncView: View {
             }
         }
         .task(id: signedIn) {
-            guard !signedIn.isEmpty else { overview = nil; return }
+            guard !signedIn.isEmpty else { return }
             // An App Store purchase made while signed out or offline reaches the account now.
             await appStore.deliverUnfinished()
-            await loadOverview()
+            planReads += 1
         }
         // A renewal, refund or approved purchase arrived while the screen is open.
-        .onChange(of: appStore.deliveries) { Task { await loadOverview() } }
-        .task(id: "\(signedIn)|\(sync.unlocked)") { await loadKeyInfo() }
+        .onChange(of: appStore.deliveries) { planReads += 1 }
+        .loadPage("sync.plan", scope: signedIn, version: planReads, refresh: .everyVisit, into: $plan) { [signedIn] in
+            signedIn.isEmpty ? nil : try await store.service("account_overview")
+        }
+        .loadPage("sync.key", scope: signedIn, version: "\(sync.unlocked)|\(keyReads)", refresh: .everyVisit, into: $key) { [signedIn, unlocked = sync.unlocked] in
+            signedIn.isEmpty || unlocked ? nil : try await store.service("sync_key_info")
+        }
         // Asked again after each sync pass while the screen is open: a device added or cut off
-        // from another one, and when each last synced.
-        .task(id: "\(signedIn)|\(sync.unlocked)|\(devicesAdded)|\(status["sync"]["last"].text("at"))") { await loadDevices() }
+        // from another one, and when each last synced. Not before the status is known: the list
+        // kept from last time stays until it is.
+        .loadPage("sync.devices", scope: signedIn,
+                  version: "\(sync.unlocked)|\(sync.status != nil)|\(devicesAdded)|\(devicesAsked)|\(status["sync"]["last"].text("at"))",
+                  refresh: .everyVisit, into: $listed) { [signedIn, unlocked = sync.unlocked, known = sync.status != nil] in
+            guard known else { throw CancellationError() }
+            guard !signedIn.isEmpty, unlocked else { return [] }
+            return SyncDevice.list(try await store.service("sync_devices"))
+        }
+        // A device added a moment ago gives its name with its first sync: asked once more for it.
+        .task(id: devicesAdded) {
+            guard devicesAdded > 0, (try? await Task.sleep(for: .seconds(8))) != nil else { return }
+            devicesAsked += 1
+        }
         // A code the phone's own Camera opened the app with. Signed out, it waits for the sign-in.
         .task(id: "\(sync.scannedLink ?? "")|\(signedIn)|\(sync.unlocked)") { takeScannedLink() }
         // The key goes to whoever shows that code, so the person says yes first.
@@ -216,13 +258,13 @@ struct AccountSyncView: View {
                     } label: { Text("Sign in").fontWeight(.semibold).frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                     .listRowSeparator(.hidden)
-                    .disabled(busy || code.trimmingCharacters(in: .whitespaces).isEmpty)
-                    Button("Send a new code", action: sendCode).disabled(busy || !email.contains("@"))
+                    .disabled(looksBusy || code.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Send a new code", action: sendCode).disabled(looksBusy || !email.contains("@"))
                 } else {
                     Button(action: sendCode) { Text("Send sign-in code").fontWeight(.semibold).frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                         .listRowSeparator(.hidden)
-                        .disabled(busy || !email.contains("@"))
+                        .disabled(looksBusy || !email.contains("@"))
                 }
             } else {
                 // One row: the email, and signing out as a quiet action on it.
@@ -232,7 +274,7 @@ struct AccountSyncView: View {
                         Button("Sign out on this device") { confirmSignOut = true }
                             .buttonStyle(.borderless)
                             .font(.footnote)
-                            .disabled(busy)
+                            .disabled(looksBusy)
                     }
                 } icon: {
                     Image(systemName: "person.crop.circle.fill").foregroundStyle(Color.urAccent).font(.title2)
@@ -250,12 +292,6 @@ struct AccountSyncView: View {
 
     private func openPrivacy() {
         run { _ = try await store.service("account_open", ["next": "/privacy/app/"]) }
-    }
-
-    /// Optional subscription details: a slow request mustn't hold up the local controls.
-    private func loadOverview() async {
-        guard !signedIn.isEmpty else { return }
-        overview = try? await store.service("account_overview")
     }
 
     private func sendCode() {
@@ -280,7 +316,7 @@ struct AccountSyncView: View {
                 .font(.footnote).foregroundStyle(Color.secondary)
         }
         Button("Move to the new sync") { moving = true }
-            .disabled(busy)
+            .disabled(looksBusy)
     }
 
     @ViewBuilder private var syncSection: some View {
@@ -299,13 +335,13 @@ struct AccountSyncView: View {
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .listRowSeparator(.hidden)
-                .disabled(busy || overview?["sync"]["active"] == JSON.bool(false))
+                .disabled(looksBusy || overview?["sync"]["active"] == JSON.bool(false))
             case .asking:
                 if let keyInfoError {
                     FormErrorView(message: keyInfoError)
-                    Button("Try again") { Task { await loadKeyInfo() } }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity)
+                    Button("Try again") { keyReads += 1 }
+                } else if key.slow {
+                    ProgressRow()
                 }
             }
             if SyncMove.offered(status) { moveRows }
@@ -323,19 +359,22 @@ struct AccountSyncView: View {
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // A pass that's over in a moment (most are) leaves the button and the line as they were.
             Button {
                 run { try await sync.syncNow() }
             } label: {
-                if sync.syncing { ProgressView() } else { Text("Sync now").fontWeight(.semibold) }
+                Text("Sync now").fontWeight(.semibold)
+                    .opacity(sync.showsSyncing ? 0 : 1)
+                    .overlay { ProgressMark(busy: sync.showsSyncing, label: "Syncing…", after: .zero) }
             }
             .buttonStyle(.bordered).buttonBorderShape(.capsule)
             .fixedSize()
-            .disabled(busy || sync.syncing)
+            .disabled(looksBusy || sync.showsSyncing)
         }
     }
 
     private func statusLine(now: Date) -> String {
-        switch SyncLine.line(syncing: sync.syncing, pending: sync.pending, report: sync.lastReport) {
+        switch SyncLine.line(syncing: sync.showsSyncing, pending: sync.pending, report: sync.lastReport) {
         case .syncing:
             return String(localized: "Syncing…")
         case .needsYou(let count):
@@ -377,7 +416,7 @@ struct AccountSyncView: View {
                 }
             }
             Button { addingDevice = true } label: { Label("Add a device", systemImage: "plus") }
-                .disabled(busy)
+                .disabled(looksBusy)
         } header: {
             Text("Devices")
         } footer: {
@@ -412,17 +451,6 @@ struct AccountSyncView: View {
         }
     }
 
-    private func loadDevices() async {
-        guard !signedIn.isEmpty, sync.unlocked else { devices = []; return }
-        // A list that didn't arrive leaves the last one shown.
-        if let answer = try? await store.service("sync_devices") { devices = SyncDevice.list(answer) }
-        // A device added a moment ago gives its name with its first sync: asked once more for it.
-        guard devicesAdded > 0 else { return }
-        try? await Task.sleep(for: .seconds(8))
-        guard !Task.isCancelled, let answer = try? await store.service("sync_devices") else { return }
-        devices = SyncDevice.list(answer)
-    }
-
     private func deviceAdded() {
         notice = String(localized: "Device added.")
         devicesAdded += 1
@@ -443,16 +471,16 @@ struct AccountSyncView: View {
                 if stage == .unlocked {
                     if SyncKey.canReplaceRecoveryCode(status) {
                         Button { confirmingNewCode = true } label: { Label("New recovery code", systemImage: "key") }
-                            .disabled(busy)
+                            .disabled(looksBusy)
                     }
                     Button { run { _ = try await store.service("sync_lock") } } label: { Label("Lock sync on this device", systemImage: "lock") }
-                        .disabled(busy)
+                        .disabled(looksBusy)
                     Button(role: .destructive) { confirmingReset = true } label: {
                         Label("Reset sync", systemImage: "arrow.counterclockwise").foregroundStyle(Color.urNegative)
                     }
-                    .disabled(busy)
+                    .disabled(looksBusy)
                 }
-                SyncPlanRows(overview: overview, reload: loadOverview)
+                SyncPlanRows(overview: overview, reload: { planReads += 1 })
                 // The old sync only: any budget's cloud copy can be removed, listed above or not.
                 if !removable.isEmpty {
                     Menu("Remove cloud copy") {
@@ -460,11 +488,11 @@ struct AccountSyncView: View {
                             Button(entry.text("name")) { removing = entry }
                         }
                     }
-                    .disabled(busy)
+                    .disabled(looksBusy)
                 }
-                Button("Privacy & your choices", action: openPrivacy).disabled(busy)
+                Button("Privacy & your choices", action: openPrivacy).disabled(looksBusy)
                 Button("Delete account and cloud data", role: .destructive) { deletingAccount = true }
-                    .disabled(busy)
+                    .disabled(looksBusy)
             }
         }
     }
@@ -488,7 +516,7 @@ struct AccountSyncView: View {
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
         .listRowSeparator(.hidden)
-        .disabled(busy)
+        .disabled(looksBusy)
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(.subheadline).foregroundStyle(Color.secondary)
             HStack(spacing: 12) {
@@ -518,10 +546,10 @@ struct AccountSyncView: View {
             if let unlockError { FormErrorView(message: unlockError) }
         }
         Button("Unlock sync", action: unlockTyped)
-            .disabled(busy || typedSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(looksBusy || typedSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         Button("Can't unlock?") { confirmingReset = true }
             .font(.footnote)
-            .disabled(busy)
+            .disabled(looksBusy)
     }
 
     // MARK: Budgets
@@ -540,7 +568,7 @@ struct AccountSyncView: View {
                         Text(sentence(entry)).font(.subheadline).foregroundStyle(Color.secondary)
                         ForEach(entry["notes"].array.map(\.string), id: \.self) { Text($0).font(.footnote).foregroundStyle(Color.secondary) }
                         budgetAction(entry, protocolNumber: protocolNumber)
-                            .disabled(busy)
+                            .disabled(looksBusy)
                     }
                     .padding(.vertical, 4)
                 }
@@ -625,20 +653,6 @@ struct AccountSyncView: View {
 
     // MARK: The sync key
 
-    private func loadKeyInfo() async {
-        guard !signedIn.isEmpty, !sync.unlocked else {
-            keyInfo = nil
-            keyInfoError = nil
-            return
-        }
-        do {
-            keyInfo = try await store.service("sync_key_info")
-            keyInfoError = nil
-        } catch {
-            keyInfoError = BudgetStore.readable(error)
-        }
-    }
-
     private func showUnsavedCode() async {
         guard SyncKey.recoveryUnsaved(status), recoveryCode == nil else { return }
         guard let kept = try? await store.service("sync_recovery_unsaved"), let shown = RecoveryCode(kept) else { return }
@@ -652,7 +666,7 @@ struct AccountSyncView: View {
                 recoveryCode = RecoveryCode(try await store.service("sync_setup")) ?? recoveryCode
             } catch {
                 // Another device may have set sync up since this screen asked.
-                await loadKeyInfo()
+                keyReads += 1
                 throw error
             }
             try await sync.syncNow()
@@ -694,7 +708,7 @@ struct AccountSyncView: View {
                 _ = try await store.service("sync_unlock", ["secret": .string(secret)])
             } catch {
                 unlockError = BudgetStore.readable(error)
-                await loadKeyInfo()
+                keyReads += 1
                 return
             }
             typedSecret = ""

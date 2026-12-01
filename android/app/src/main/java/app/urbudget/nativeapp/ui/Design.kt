@@ -401,7 +401,9 @@ internal fun statusColors(status: String): StatusColors {
 internal fun AvailablePill(amount: Long, currency: String, status: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
                            label: String? = null) {
     val colors = statusColors(status)
-    Row(modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(colors.fill)
+    // A pill that turns red or green fades to its colour.
+    val fill by androidx.compose.animation.animateColorAsState(colors.fill, androidx.compose.animation.core.tween(220), label = "pill")
+    Row(modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(fill)
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier)
         .padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         if (status == "credit") { Icon(Icons.Outlined.CreditCard, null, Modifier.size(13.dp), tint = colors.content); Spacer(Modifier.width(4.dp)) }
@@ -412,13 +414,15 @@ internal fun AvailablePill(amount: Long, currency: String, status: String, modif
 /** A target's 4dp bar: amber while short, a lighter green once funded, red when overspent. */
 @Composable
 internal fun TargetBar(progress: Int, status: String, modifier: Modifier = Modifier) {
-    val fill = when {
+    // Another month's progress grows or shrinks the bar, and its colour fades to the new one.
+    val fill by androidx.compose.animation.animateColorAsState(when {
         status == "negative" -> ur.negative
         progress >= 100 -> ur.positive.copy(alpha = .55f)
         else -> ur.warning
-    }
+    }, androidx.compose.animation.core.tween(220), label = "target")
+    val reach by androidx.compose.animation.core.animateFloatAsState(progress.coerceIn(0, 100) / 100f, androidx.compose.animation.core.tween(320), label = "target")
     Box(modifier.height(4.dp).clip(RoundedCornerShape(2.dp)).background(ur.text.copy(alpha = .08f))) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0, 100) / 100f).clip(RoundedCornerShape(2.dp)).background(fill))
+        Box(Modifier.fillMaxHeight().fillMaxWidth(reach).clip(RoundedCornerShape(2.dp)).background(fill))
     }
 }
 
@@ -680,6 +684,33 @@ internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> 
             contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = ReadableWidth).fillMaxSize()) { content() } }
     }
     } }
+}
+
+/**
+ * A screen of its own opened from deep inside a page (arranging the budget's categories): a window of
+ * its own, so it covers the whole app (the app's side beside the assistant), drawn under the system
+ * bars in the app's theme. Back calls [onDismiss]; its own sheets and dialogs still rise over it.
+ */
+@Composable
+internal fun ScreenWindow(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val dark = ur.dark
+    PanelWindow(LocalAppArea.current) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        SideEffect {
+            window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
+        }
+        androidx.activity.compose.BackHandler(onBack = onDismiss)
+        FollowLanguage {
+            val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+            androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 6 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200))) {
+                Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = ReadableWidth).fillMaxSize()) { content() }
+                }
+            }
+        }
+    }
 }
 
 /** The same form in the pane beside a list on a large screen (ListDetail), rather than over the screen. */

@@ -1,5 +1,10 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -43,39 +48,42 @@ internal fun reviewCounts(summary: BankReviewSummary) = listOfNotNull(
 internal fun rememberBankReviewCounts(rows: List<BankReviewRow>?, decisions: Map<Int, String>): State<Pair<Int, Int>> =
     remember(rows, decisions) { derivedStateOf { bankReviewCounts(rows.orEmpty(), decisions) } }
 
-/** What the review says before its rows: how matching works, files without bank IDs, and rows still to decide. */
+/**
+ * What the review says before its rows: how matching works, files without bank IDs, and rows still to
+ * decide. A note that goes once the last row is decided fades, and the rows slide up into its room.
+ */
 internal fun LazyListScope.bankReviewNotes(summary: BankReviewSummary, undecided: Int, matchingNote: Int = R.string.bank_matching_note) {
-    item(key = "review:matching") {
+    item(key = "review:matching") { Box(pageItem()) {
         Text(stringResource(matchingNote),
             style = MaterialTheme.typography.bodySmall, color = ur.muted)
-    }
-    if (summary.transfers) item(key = "review:transfers") {
+    } }
+    if (summary.transfers) item(key = "review:transfers") { Box(pageItem()) {
         Text(stringResource(R.string.bank_transfers_note),
             style = MaterialTheme.typography.bodySmall, color = ur.muted)
-    }
-    if (summary.idless) item(key = "review:idless") {
+    } }
+    if (summary.idless) item(key = "review:idless") { Box(pageItem()) {
         Notice(stringResource(R.string.bank_idless_note),
             tone = "info", icon = Icons.Outlined.Info)
-    }
-    if (undecided > 0) item(key = "review:undecided") {
+    } }
+    if (undecided > 0) item(key = "review:undecided") { Box(pageItem()) {
         Notice(countText(R.plurals.bank_rows_need_choice, undecided), icon = Icons.Outlined.WarningAmber)
-    }
+    } }
 }
 
 /** Transfers that are only suggested (the bank text doesn't back them up) and still to decide, with a way to pair them all. */
 internal fun LazyListScope.suggestedTransfers(rows: List<BankReviewRow>, decisions: MutableMap<Int, String>, enabled: Boolean) {
     val suggested = rows.indices.filter { rows[it].transfer != null && rows[it].decision(decisions[it]) == "review" }
-    if (suggested.isNotEmpty()) item(key = "review:suggested") {
+    if (suggested.isNotEmpty()) item(key = "review:suggested") { Box(pageItem()) {
         Notice(countText(R.plurals.bank_transfers_suggested, suggested.size),
             tone = "info", action = stringResource(if (suggested.size == 1) R.string.bank_pair_it else R.string.bank_pair_all),
             onAction = { if (enabled) suggested.forEach { decisions[it] = "match:${rows[it].transfer}" } }, icon = Icons.Outlined.SwapHoriz)
-    }
+    } }
 }
 
 /** Each row of a bank review, a card of its own: what the bank says, and what to do with it (add, match, skip). */
 internal fun LazyListScope.bankReviewRows(rows: List<BankReviewRow>, decisions: Map<Int, String>, enabled: Boolean, choose: (Int, String) -> Unit) {
     itemsIndexed(rows, key = { _, row -> "review:${row.key}" }, contentType = { _, _ -> "review-row" }) { index, row ->
-        BankReviewItem(row, row.decision(decisions[index]), enabled, Modifier.cardSegment(0, 1, cardFill()), false) { choose(index, it) }
+        BankReviewItem(row, row.decision(decisions[index]), enabled, pageItem().cardSegment(0, 1, cardFill()), false) { choose(index, it) }
     }
 }
 
@@ -96,8 +104,11 @@ internal fun BankReviewItem(row: BankReviewRow, decision: String, enabled: Boole
             if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (row.locked) Text(stringResource(R.string.bank_already_imported_skipped), style = MaterialTheme.typography.bodySmall, color = ur.muted, fontWeight = FontWeight.SemiBold)
             else {
-                if (decision == "review") Text(stringResource(if (row.possibleDuplicate) R.string.bank_may_be_imported else R.string.bank_choose_matching),
-                    style = MaterialTheme.typography.bodySmall, color = ur.warning, fontWeight = FontWeight.SemiBold)
+                // Decided, the line asking for a choice folds away rather than the card jumping shorter.
+                AnimatedVisibility(decision == "review", enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    Text(stringResource(if (row.possibleDuplicate) R.string.bank_may_be_imported else R.string.bank_choose_matching),
+                        style = MaterialTheme.typography.bodySmall, color = ur.warning, fontWeight = FontWeight.SemiBold)
+                }
                 Box(Modifier.padding(top = 4.dp)) { Choice(stringResource(R.string.bank_what_to_do), decision, row.options) { if (enabled) choose(it) } }
             }
         }

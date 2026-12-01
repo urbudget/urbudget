@@ -15,6 +15,8 @@ internal object NativeServicePolicy {
         "native_budget_status", "database_status", "list_budgets", "list_backups", "backup_retention",
         "simplefin_status", "simplefin_accounts", "simplefin_sync", "ynab_tokens", "ynab_plans", "ibkr_status", "ibkr_review_compact")
     fun coalesce(method: String) = method in reads
+    /** Services that replace the open budget's content whole while it keeps its identity: every page forgets what it kept of it. */
+    fun replaces(method: String) = method in setOf("restore_backup_file", "sync_reset", "sync_resolve")
     fun independent(method: String) = method in bankState || method in reads || method in setOf("forget_ynab_token", "sync_ynab") ||
         method.startsWith("account_") || method.startsWith("billing_") || method.startsWith("sync_")
     fun budgetResult(method: String) = method in setOf("sync_ynab", "sync_now", "sync_resolve")

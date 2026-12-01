@@ -15,7 +15,7 @@ vi.mock("./Spending", () => ({
 }));
 import { Reports } from "../Reports";
 import { Register } from "../Register";
-import { ToastProvider } from "../ui";
+import { ToastProvider, keepPagesFor } from "../ui";
 import { reportTransactionIds } from "./TransactionsDialog";
 import { Forecast } from "./Forecast";
 
@@ -93,10 +93,11 @@ it("hides old report figures and drilldowns when filters change, including after
   const data = { months: [], categories: { food: 2000 }, incomeSources: {}, income: 0,
     spending: 2000, ageOfMoney: null, ageOfMoneyByMonth: {} };
   let reject!: (error: Error) => void;
-  // The strip of months over the report asks for its own twelve months; these are the report's own requests.
+  // The strip of months over the report asks for its own twelve months, and the months either side
+  // are fetched ahead; these are the report's own requests, for October.
   const report = vi.fn().mockResolvedValueOnce(data).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
   read.mockImplementation((_budget: unknown, _command: string, args: { filter: { from: string; to: string } }) =>
-    args.filter.from === args.filter.to ? report() : Promise.resolve(data));
+    args.filter.from === "2026-10" && args.filter.to === "2026-10" ? report() : Promise.resolve(data));
   render(<ToastProvider><Reports budget={budget()} budgetId="test" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Inspect Food" }));
   expect(screen.getByRole("dialog", { name: "Food" })).toBeTruthy();
@@ -106,6 +107,9 @@ it("hides old report figures and drilldowns when filters change, including after
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("button", { name: "Inspect Food" })).toBeNull();
   expect(screen.queryByRole("dialog", { name: "Food" })).toBeNull();
+  // Figures for other accounts can't stand in, even for a moment: their room is kept, empty, until these are in.
+  expect(document.querySelector(".report-body")).toBeNull();
+  expect(document.querySelector(".page-placeholder")).toBeTruthy();
   await act(async () => reject(new Error("Report unavailable")));
   expect(screen.getByRole("alert").textContent).toContain("Report unavailable");
   expect(screen.queryByRole("button", { name: "Inspect Food" })).toBeNull();
@@ -115,17 +119,77 @@ it("hides old report figures and drilldowns when filters change, including after
   await screen.findByRole("button", { name: "Inspect Food" });
 });
 
-it("does not reuse a prior report while a changed budget snapshot is pending", async () => {
+it("refreshing slowly after an edit, holds the last figures and shows one progress line, nothing else", async () => {
   const b = budget();
   const empty = { months: [], categories: {}, incomeSources: {}, income: 0, spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} };
-  // The report's own requests; the strip of months over it asks for its own twelve.
-  const report = vi.fn().mockResolvedValueOnce(empty).mockImplementationOnce(() => new Promise(() => {}));
+  const report = vi.fn().mockResolvedValueOnce(empty).mockImplementation(() => new Promise(() => {}));
   read.mockImplementation((_budget: unknown, _command: string, args: { filter: { from: string; to: string } }) =>
-    args.filter.from === args.filter.to ? report() : Promise.resolve(empty));
+    args.filter.from === "2026-10" && args.filter.to === "2026-10" ? report() : Promise.resolve(empty));
   const view = render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   await screen.findByRole("button", { name: "Inspect Food" });
+  view.rerender(<Reports budget={{ ...b, name: "Edited" }} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
+  // Quick so far: held, can't be used, and nothing says it's waiting.
+  const held = document.querySelector(".report-body")!;
+  expect(held.hasAttribute("inert")).toBe(true);
+  expect(document.querySelector(".page-progress.on")).toBeNull();
+  expect(held.classList.contains("loading")).toBe(false);
+  // Slow: the line, and the held figures dimmed; no spinner, no placeholder.
+  await waitFor(() => expect(document.querySelector(".page-progress.on")).toBeTruthy());
+  expect(held.classList.contains("loading")).toBe(true);
+  expect(document.querySelector(".slow-spinner, .page-placeholder")).toBeNull();
+});
+
+it("holds a report's figures while an edited budget is worked out: unusable, unheard, and only for their own months", async () => {
+  const b = budget();
+  const empty = { months: [], categories: {}, incomeSources: {}, income: 0, spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} };
+  // October's figures come back once; after that nothing does, so what's on screen is what's held.
+  let answered = false;
+  read.mockImplementation((_budget: unknown, _command: string, args: { filter: { from: string; to: string } }) => {
+    if (!answered && args.filter.from === "2026-10" && args.filter.to === "2026-10") {
+      answered = true;
+      return Promise.resolve(empty);
+    }
+    return args.filter.from === args.filter.to ? new Promise(() => {}) : Promise.resolve(empty);
+  });
+  const view = render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
+  await screen.findByRole("button", { name: "Inspect Food" });
+  const period = () => screen.getByRole("button", { name: "Choose period" }).textContent;
+  const october = period();
   view.rerender(<Reports budget={{ ...b, name: "New snapshot" }} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
+  // Still there, under the months they're of, but they can't be used or read out.
+  const held = document.querySelector(".report-body")!;
+  expect(held.hasAttribute("inert")).toBe(true);
+  expect(held.getAttribute("aria-hidden")).toBe("true");
+  expect(within(held as HTMLElement).getByText("Inspect Food")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Inspect Food" })).toBeNull();
+  expect(period()).toBe(october);
+  // Another month's figures, still on their way: these never stand in for them.
+  fireEvent.click(screen.getByRole("button", { name: "Next period" }));
+  expect(period()).not.toBe(october);
+  expect(document.querySelector(".report-body")).toBeNull();
+  expect(document.querySelector(".page-placeholder")).toBeTruthy();
+  expect(screen.queryByText("Inspect Food")).toBeNull();
+});
+
+it("keeps a forecast's last figures held when reading them again fails, says so, and tries again", async () => {
+  const b = budget();
+  const data = { balances: { checking: 1000000, savings: 1000000 }, events: [], recentSpending: 300000 };
+  read.mockResolvedValueOnce(data);
+  const view = render(<Forecast budget={b} accounts={new Set(["checking"])} inspect={vi.fn()} />);
+  await screen.findByLabelText("Everyday spending a month");
+  // An edit: the same accounts and span, a new snapshot, whose figures can't be read.
+  read.mockRejectedValue(new Error("The engine is busy."));
+  view.rerender(<Forecast budget={{ ...b }} accounts={new Set(["checking"])} inspect={vi.fn()} />);
+  expect((await screen.findByRole("alert")).textContent).toContain("The engine is busy.");
+  // The last figures stay, held; how far ahead to look can still be chosen.
+  const field = screen.getByLabelText("Everyday spending a month");
+  expect(field.closest("[inert]")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "3 months" }).closest("[inert]")).toBeNull();
+  read.mockReset();
+  read.mockResolvedValue(data);
+  fireEvent.click(screen.getByRole("button", { name: "Retry forecast" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await waitFor(() => expect(screen.getByLabelText("Everyday spending a month").closest("[inert]")).toBeNull());
 });
 
 it("keeps forecast range controls available after failure and clears old errors while recalculating", async () => {
@@ -208,13 +272,15 @@ it("remembers what each budget's reports leave out, shows it, and lets each item
   expect(screen.getByText("Categories left out:").parentElement!.textContent).toContain("travel");
   again.unmount();
 
-  // Another budget leaves out nothing.
+  // Another budget leaves out nothing (opening it forgets the last one's figures, as the window does).
+  keepPagesFor("work");
   const other = render(<ToastProvider><Reports budget={b} budgetId="work" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   await screen.findByRole("button", { name: "Inspect Food" });
   expect(sent().categoryIds).toEqual([]);
   expect(screen.queryByText("Categories left out:")).toBeNull();
   other.unmount();
 
+  keepPagesFor("home");
   render(<ToastProvider><Reports budget={b} budgetId="home" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Show travel in reports" }));
   await waitFor(() => expect(sent().categoryIds).toEqual([]));

@@ -5,6 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AccountTypes
@@ -58,6 +65,7 @@ import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
+import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
@@ -77,6 +85,62 @@ import kotlin.math.abs
 
 /** A day's band, or a transaction under it, ready to draw. */
 private sealed interface RegisterLine
+
+/** The selection's count and total as its bar last showed them, for the bar to keep while it fades away. */
+private class LastSelection { var count = 0; var total = 0L }
+
+/**
+ * What a register is of: an account or a category (or neither, for all of them), and the dates and
+ * search it was opened on (a report's figure opens it on its months), in a language, as of a day.
+ */
+private data class RegisterScope(val account: String, val category: String, val from: String, val through: String, val search: String,
+                                 val language: Any?, val today: String)
+
+/** A register's lines, and how many of its transactions wait for approval, worked out together so they change together. */
+private class RegisterContent(val lines: List<RegisterLine>, val awaiting: Int)
+
+/** Where the register keeps its lines, for the last accounts or categories it showed. */
+private const val RegisterPage = "register"
+
+/** How many registers' lines are kept: each is a whole register's formatted lines. */
+private const val RegisterScopes = 2
+
+/** The register's lines for [filter], from the snapshot's index (made once for each snapshot, whichever asks first). */
+private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, filter: RegisterIndex.Filter, today: String): RegisterContent {
+    val index = vm.pages.derived("registerIndex", budget) { traced("ui.registerIndex") { RegisterIndex.build(budget) } }
+    val lines = traced("ui.registerLines") { registerLines(index.matching(filter), filter.order, filter.account, budget, today) }
+    return RegisterContent(lines, index.awaitingApproval(filter.account))
+}
+
+/**
+ * Works the whole register's first view (every account, nothing filtered, newest first) out ahead
+ * while another page is open (App.kt), as the register itself keeps it.
+ */
+internal fun warmRegister(vm: BudgetViewModel, budget: JSONObject, language: Any?) {
+    val today = LocalDate.now().toString()
+    val filter = RegisterIndex.Filter()
+    vm.warm(RegisterPage, RegisterScope("", "", "", "", "", language, today), listOf(budget, filter), scopes = RegisterScopes) { registerContent(vm, budget, filter, today) }
+}
+
+/**
+ * The register's count of transactions to approve as it's worked out while the register is open, to
+ * tell the last of them being approved here from a count that was simply kept from before.
+ */
+private class ApprovalWatch {
+    private var seen: RegisterContent? = null
+    private var account: String? = null
+    private var count = -1
+    /** The lines in which the last approval here was seen, while the notice says so. */
+    var approvedIn: RegisterContent? = null
+        private set
+
+    fun see(content: RegisterContent?, current: Boolean, account: String) {
+        if (content == null || !current || content === seen) return
+        val before = if (account == this.account) count else -1
+        approvedIn = if (content.awaiting == 0 && (before > 0 || approvedIn != null && before == 0)) content else null
+        seen = content; this.account = account; count = content.awaiting
+    }
+}
 @Immutable private data class DayLine(val date: String, val label: String) : RegisterLine
 @Immutable private data class TxChip(val text: String, val kind: Int)
 /** One transaction as the register draws it: everything formatted once, off the main thread. */
@@ -224,13 +288,6 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val categories = remember(budget) { budget.rows("categories").associate { it.text("id") to it.text("name") } }
     val language = languageKey()
     val flags = remember(budget, language) { flagChoices(budget) }
-    // The index for this snapshot, kept in the view model so revisiting the tab doesn't rebuild it.
-    // Its build and matching are suspend only to check for cancellation, so a trace section can hold them: they stay on one thread.
-    val cachedIndex = remember { (vm.screenCache["registerIndex"] as? Pair<*, *>)?.takeIf { it.first === budget }?.second as? RegisterIndex }
-    val index by produceState(cachedIndex, budget) {
-        val hit = (vm.screenCache["registerIndex"] as? Pair<*, *>)?.takeIf { it.first === budget }?.second as? RegisterIndex
-        value = hit ?: withContext(Dispatchers.Default) { traced("ui.registerIndex") { RegisterIndex.build(budget) } }.also { vm.screenCache["registerIndex"] = budget to it }
-    }
     val minimumAmount = remember(budget, minimum) { if (minimum.isBlank()) null else runCatching { amountValue(minimum) }.getOrNull() }
     val maximumAmount = remember(budget, maximum) { if (maximum.isBlank()) null else runCatching { amountValue(maximum) }.getOrNull() }
     val filter = remember(accountFilter, status, categoryFilter, flagFilter, from, through, minimum, maximum, minimumAmount, maximumAmount, query, order) {
@@ -238,17 +295,27 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
             minimum.isNotBlank() && minimumAmount == null || maximum.isNotBlank() && maximumAmount == null, query, order)
     }
     val today = LocalDate.now().toString()
-    // The last result stays on screen while a newer one is worked out, unless it was another account's.
-    var computing by remember { mutableStateOf(false) }
-    val produced by produceState<Pair<String, List<RegisterLine>>?>(null, index, filter, language) {
-        val prepared = index ?: return@produceState
-        // Only a slow recompute shows the bar, so typing doesn't make it flicker.
-        val busy = launch { delay(150); computing = true }
-        value = accountFilter to withContext(Dispatchers.Default) { traced("ui.registerLines") { registerLines(prepared.matching(filter), filter.order, accountFilter, budget, today) } }
-        busy.cancel()
-        computing = false
+    // One visit to this register: what's on it (the holdings card's broker answer) is asked for again each time it opens.
+    val visit = remember { Fresh.of(Any()) }
+    // The lines are kept, so coming back to this register opens on them rather than on a loading bar;
+    // after an edit made elsewhere, or while a search or filter changes, the last lines stand in
+    // (taking no taps) while the new ones are worked out. Another account's or category's never do.
+    // The filter (search, dates, status and the rest) is a choice made here: lines kept for other
+    // choices never show when the register opens, though within a visit the last lines stay, held,
+    // while a new search or filter is worked out.
+    val page = rememberPage(vm, RegisterPage, RegisterScope(accountFilter, categoryFilter, initialFrom, initialThrough, initialSearch, language, today),
+        budget, filter, scopes = RegisterScopes) {
+        registerContent(vm, budget, filter, today)
     }
-    val lines = produced?.takeIf { it.first == accountFilter }?.second
+    val lines = page.value?.lines
+    // How many wait for approval, counted with the lines so the notice and the rows change in the same frame;
+    // once the last of them is approved here, the notice says so for a moment, then folds away.
+    val approvals = remember { ApprovalWatch() }
+    approvals.see(page.value, page.current, accountFilter)
+    var said by remember { mutableStateOf<Any?>(null) }
+    val approvedIn = approvals.approvedIn
+    LaunchedEffect(approvedIn) { if (approvedIn != null) { delay(1600); said = approvedIn } }
+    val latestLines by rememberUpdatedState(page.value)
     // "Show in the budget" on an assistant's card that names transactions: they're selected here, in
     // the register's own selection, with the search and filters that could hide them put away and
     // the first of them in view. Each request is taken once, so coming back doesn't select them again.
@@ -259,10 +326,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         shownKey = target.key
         val wanted = target.what.transactions.toSet()
         val unfiltered = search.isEmpty() && status.isEmpty() && flagFilter.isEmpty() && from.isEmpty() && through.isEmpty() && minimum.isEmpty() && maximum.isEmpty()
-        val before = produced
+        val before = latestLines
         searching = false; search = ""; status = ""; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""
         // The whole register's lines: the ones here now, or the next ones once the filters are gone.
-        val whole = snapshotFlow { produced }.first { it != null && (unfiltered || it !== before) }?.second.orEmpty()
+        val whole = snapshotFlow { latestLines }.first { it != null && (unfiltered || it !== before) }?.lines.orEmpty()
         // One that has gone from the budget since the card was made isn't there to select.
         val found = whole.mapNotNullTo(LinkedHashSet()) { line -> (line as? TxLine)?.id?.takeIf { it in wanted } }
         selected = found
@@ -273,10 +340,18 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         registerList.scrollToItem((whole.indexOfFirst { it is TxLine && it.id in found } - 1).coerceAtLeast(0))
     }
     val visibleIds = remember(lines) { lines.orEmpty().mapNotNull { (it as? TxLine)?.id } }
+    // What's selected among the lines as they are now: one a sync took away, or a filter now hides, isn't acted on.
+    fun chosen(): Set<String> = selected intersect visibleIds.toSet()
+    val lastSelection = remember { LastSelection() }
     val allSelected = selecting && selected.size >= visibleIds.size && selected.containsAll(visibleIds)
     val selectedTotal = remember(selected, lines) { lines.orEmpty().sumOf { if (it is TxLine && it.id in selected) it.amount else 0L } }
     val anyUnapproved = remember(selected, lines) { lines.orEmpty().any { it is TxLine && it.id in selected && !it.approved } }
-    val toApprove = remember(index, accountFilter) { index?.awaitingApproval(accountFilter) ?: 0 }
+    val toApprove = page.value?.awaiting ?: 0
+    val approvedHere = approvedIn != null && said !== approvedIn && lines != null
+    // The notice (or the bands a selection put away) coming back while the list is at its top shows there,
+    // rather than landing above the screen's edge as the list holds its first line in place.
+    val noticeShown = (toApprove > 0 || approvedHere) && status != "approval" && selected.isEmpty()
+    KeepAtTop(registerList, noticeShown to selected.isEmpty())
     val schedules = remember(budget, accountFilter, categoryFilter) {
         if (categoryFilter.isNotBlank()) emptyList() else budget.rows("schedules").filter { schedule ->
             // A schedule with no next date has finished.
@@ -307,13 +382,19 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     ListDetail(detail = { RegisterPaneHint() }, list = { Box(Modifier.fillMaxSize()) {
         // The bar, and the search under it while it's open, float over the register, glass once transactions have scrolled under them.
         GlassTop(Modifier.fillMaxSize(), top = {
-            if (selecting) Row(Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            // A selection's bar takes the title bar's place with a fade, keeping the count it last had as it goes.
+            if (selecting) { lastSelection.count = selected.size; lastSelection.total = selectedTotal }
+            AnimatedContent(selecting, transitionSpec = {
+                (fadeIn(tween(200, delayMillis = 60)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
+            }, contentAlignment = Alignment.TopStart, label = "selection bar") { selectionBar ->
+            if (selectionBar) Row(Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundIconButton(Icons.Outlined.Close, stringResource(R.string.selection_end), { selected = emptySet() })
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(countText(R.plurals.transactions_selected, selected.size), style = MaterialTheme.typography.headlineSmall, color = ur.text)
-                    Text(money(selectedTotal, currency), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted)
+                    Text(countText(R.plurals.transactions_selected, if (selecting) selected.size else lastSelection.count), style = MaterialTheme.typography.headlineSmall, color = ur.text)
+                    Text(money(if (selecting) selectedTotal else lastSelection.total, currency), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted)
                 }
-                TextButton({ selected = if (allSelected) emptySet() else visibleIds.toSet() }) {
+                // All of the lines as they are, not as they were while new ones are worked out.
+                TextButton({ selected = if (allSelected) emptySet() else visibleIds.toSet() }, enabled = page.current) {
                     Text(if (allSelected) stringResource(R.string.selection_none) else stringResource(R.string.selection_all), color = ur.accent, fontWeight = FontWeight.Bold)
                 }
             } else PhoneTopBar(title, subtitle = account?.let { accountTypeLabel(it) } ?: if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through) else null,
@@ -321,6 +402,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 RoundIconButton(Icons.Outlined.Search, stringResource(R.string.common_search), { searching = !searching; if (!searching) search = "" }, tint = if (searching) ur.accent else ur.text, dot = activeFilters > 0 && !searching)
                 bar()
             })
+            }
             AnimatedVisibility(searching && !selecting) {
                 Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SearchField(search, { search = it }, stringResource(R.string.register_search_hint), Modifier.padding(horizontal = Gutter))
@@ -335,8 +417,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(2.dp)) { if (computing && lines != null) LinearProgressIndicator(Modifier.matchParentSize(), color = ur.accent, trackColor = Color.Transparent) }
-        }) {
+            PageProgress(page)
+        }) { PageContent(page) {
             val room = glassRoom(registerList)
             // Beside a transaction the register is a card of its own, inset from the pane's edges, so its
             // bands don't run up against the rail or the form: its first band rounds at the top, its last
@@ -349,39 +431,47 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 if (account != null && summary != null) item(key = "summary", contentType = "summary") {
                     AccountSummaryCard(account, summary.rows("accounts").firstOrNull { it.text("id") == accountFilter }, currency,
                         { reconcile(account) }, { editAccount(account) }, if (account.text("kind") == "credit") ({ payCard(account.text("id")) }) else null,
-                        Modifier.padding(horizontal = cardInset).padding(bottom = 14.dp))
+                        pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
                 // A loan's figures and payoff planner (LoanHeader.kt), or a debt's prompt to add them.
                 if (account != null && summary != null && loanShown) item(key = "loan", contentType = "loan") {
-                    LoanHeader(account, budget, accountBalance, vm, Modifier.padding(horizontal = cardInset).padding(bottom = 14.dp))
+                    LoanHeader(account, budget, accountBalance, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
                 // What an investment account holds, as its broker reports it (InvestmentsScreen.kt).
                 if (account != null && holdingsShown) item(key = "holdings", contentType = "holdings") {
-                    HoldingsCard(account, budget, vm, Modifier.padding(horizontal = cardInset).padding(bottom = 14.dp))
+                    HoldingsCard(account, budget, vm, visit, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
                 if (brokerPrompt && !selecting) item(key = "broker-prompt", contentType = "holdings") {
-                    IbkrPrompt(accountFilter, Modifier.padding(horizontal = cardInset).padding(bottom = 14.dp))
+                    IbkrPrompt(accountFilter, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
-                if (toApprove > 0 && status != "approval" && !selecting) item(key = "approve", contentType = "notice") {
-                    Notice(countText(R.plurals.transactions_to_approve, toApprove), Modifier.padding(horizontal = cardInset).padding(bottom = 12.dp),
-                        tone = "info", action = stringResource(R.string.common_review), onAction = { status = "approval"; searching = true }, icon = Icons.Outlined.NewReleases)
+                if ((toApprove > 0 || approvedHere) && status != "approval" && !selecting) item(key = "approve", contentType = "notice") {
+                    // The count rolls as transactions are approved; the last one turns the notice to a tick before it goes.
+                    AnimatedContent(toApprove, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp), transitionSpec = {
+                        (fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
+                    }, contentAlignment = Alignment.TopStart, label = "to approve") { count ->
+                        if (count > 0) Notice(countText(R.plurals.transactions_to_approve, count), tone = "info", action = stringResource(R.string.common_review),
+                            onAction = { status = "approval"; searching = true }, icon = Icons.Outlined.NewReleases)
+                        else Notice(stringResource(R.string.transactions_all_approved), tone = "positive", icon = Icons.Outlined.CheckCircle)
+                    }
                 }
                 if (scheduledShown) {
                     item(key = "scheduled", contentType = "band") {
                         val (incoming, outgoing) = scheduledSoon
                         val soon = listOfNotNull(if (incoming != 0L) Money.signed(incoming, currency) else null, if (outgoing != 0L) money(outgoing, currency) else null)
-                        Box(if (beside) Modifier.clip(PaneListShape) else Modifier) {
+                        Box(pageItem().then(if (beside) Modifier.clip(PaneListShape) else Modifier)) {
                             Band(stringResource(R.string.scheduled_band, "${schedules.size}"), trailing = if (soon.isEmpty()) null else stringResource(R.string.scheduled_band_30_days, soon.joinToString("  ")),
                                 open = scheduledOpen, onClick = { scheduledOpen = !scheduledOpen })
                         }
                     }
                     val shown = if (!scheduledOpen) emptyList() else if (showAllScheduled) schedules else schedules.take(3)
                     items(shown, key = { "s:${it.text("id")}" }, contentType = { "schedule" }) { schedule ->
-                        ScheduleLine(schedule, budget, categories, currency, accountFilter, edit = { editSchedule(schedule) }, vm = vm,
-                            last = schedule === shown.last() && schedules.size <= 3)
+                        Box(pageItem()) {
+                            ScheduleLine(schedule, budget, categories, currency, accountFilter, edit = { editSchedule(schedule) }, vm = vm,
+                                last = schedule === shown.last() && schedules.size <= 3)
+                        }
                     }
                     if (scheduledOpen && schedules.size > 3) item(key = "scheduled-more", contentType = "more") {
-                        Column(Modifier.background(ur.surface)) {
+                        Column(pageItem().background(ur.surface)) {
                             Hairline(start = Gutter)
                             TextButton({ showAllScheduled = !showAllScheduled }, Modifier.padding(horizontal = 6.dp)) {
                                 Text(if (showAllScheduled) stringResource(R.string.show_fewer) else countText(R.plurals.show_more, schedules.size - 3), color = ur.accent, fontWeight = FontWeight.SemiBold)
@@ -390,14 +480,32 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     }
                 }
                 val list = lines
-                if (list == null) item(key = "loading", contentType = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(Gutter), color = ur.accent) }
+                // Lines that are worked out quickly come in with nothing before them; only a slow start shows the bar.
+                page.error?.let { message -> item(key = "error", contentType = "notice") { PageError(message, page.retry, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp)) } }
+                if (list == null) { if (page.error == null) item(key = "loading", contentType = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) } }
                 else if (list.isEmpty()) item(key = "empty", contentType = "empty") {
-                    if (search.isNotBlank() || activeFilters > 0) EmptyState(stringResource(R.string.register_no_matches), stringResource(R.string.register_no_matches_detail), stringResource(R.string.filters_clear)) {
-                        search = ""; status = ""; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""; order = "newest"
+                    val empty = when {
+                        // Reviewing what waits for approval, once the last of it is approved.
+                        status == "approval" && search.isBlank() && toApprove == 0 -> "approved"
+                        search.isNotBlank() || activeFilters > 0 -> "matches"
+                        // A transaction needs an account to go in: with none open, that's what's asked for.
+                        budget.rows("accounts").none { !it.optBoolean("archived") } -> "accounts"
+                        else -> "register"
                     }
-                    // A transaction needs an account to go in: with none open, that's what's asked for.
-                    else if (budget.rows("accounts").none { !it.optBoolean("archived") }) EmptyState(stringResource(R.string.accounts_empty_title), stringResource(R.string.accounts_empty_detail), stringResource(R.string.account_add), addAccount)
-                    else EmptyState(stringResource(R.string.register_empty_title), stringResource(R.string.register_empty_detail), stringResource(R.string.transaction_add), add)
+                    // The empty list fades in and out with the lines, and one reason for it gives way to the next in place.
+                    AnimatedContent(empty, pageItem(), transitionSpec = {
+                        (fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
+                    }, contentAlignment = Alignment.TopCenter, label = "register empty") { shown ->
+                        when (shown) {
+                            "approved" -> EmptyState(stringResource(R.string.transactions_all_approved), stringResource(R.string.transactions_all_approved_detail),
+                                stringResource(R.string.transactions_show_all)) { status = ""; searching = false }
+                            "matches" -> EmptyState(stringResource(R.string.register_no_matches), stringResource(R.string.register_no_matches_detail), stringResource(R.string.filters_clear)) {
+                                search = ""; status = ""; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""; order = "newest"
+                            }
+                            "accounts" -> EmptyState(stringResource(R.string.accounts_empty_title), stringResource(R.string.accounts_empty_detail), stringResource(R.string.account_add), addAccount)
+                            else -> EmptyState(stringResource(R.string.register_empty_title), stringResource(R.string.register_empty_detail), stringResource(R.string.transaction_add), add)
+                        }
+                    }
                 }
                 items(list.orEmpty(), key = { line -> when (line) { is DayLine -> "d:${line.date}"; is TxLine -> line.id } },
                     contentType = { if (it is DayLine) 0 else 1 }) { line ->
@@ -407,7 +515,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         line === list?.lastOrNull() -> PaneListFoot
                         else -> null
                     }
-                    Box(if (edge != null) Modifier.clip(edge) else Modifier) { when (line) {
+                    // A line acts on what it says (cleared, approved, which transaction): not while it's being replaced.
+                    Box(pageItem().then(if (edge != null) Modifier.clip(edge) else Modifier).heldBack(page)) { when (line) {
                         is DayLine -> Band(line.label)
                         is TxLine -> TransactionLine(line, selecting, line.id in selected || !selecting && line.id == openId,
                             open = {
@@ -428,26 +537,27 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     } }
                 }
             }
-        }
+        } }
         AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            // Acts on the selection among the lines as they are: not while they're being replaced.
             SelectionDock(
-                approve = if (anyUnapproved) ({ withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(selected, "approve", "", accountFilter)); selected = emptySet() } }) else null,
+                approve = if (anyUnapproved) ({ withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "approve", "", accountFilter)); selected = emptySet() } }) else null,
                 category = { bulkCategory = true },
-                cleared = { withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(selected, "status", "cleared", accountFilter)); selected = emptySet() } },
-                flag = { value -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(selected, "flag", value, accountFilter)); selected = emptySet() } },
+                cleared = { withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "status", "cleared", accountFilter)); selected = emptySet() } },
+                flag = { value -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "flag", value, accountFilter)); selected = emptySet() } },
                 delete = { confirmDelete = true },
-                more = { bulk = "payee" }, flags = flags)
+                more = { bulk = "payee" }, flags = flags, modifier = Modifier.heldBack(page))
         }
     } })
     if (filtersOpen) FiltersSheet(budget, status, { status = it }, flagFilter, { flagFilter = it }, minimum, { minimum = it }, maximum, { maximum = it },
         order, { order = it }, categoryFilter, setCategory, accountFilter.isBlank()) { filtersOpen = false }
     if (datesOpen) DatesSheet(from, through, { f, t -> from = f; through = t }, earliest) { datesOpen = false }
-    bulk?.let { operation -> BulkTransactionDialog(selected, accountFilter, budget, vm, operation, { bulk = null }) { bulk = null; selected = emptySet() } }
+    bulk?.let { operation -> BulkTransactionDialog(chosen(), accountFilter, budget, vm, operation, { bulk = null }) { bulk = null; selected = emptySet() } }
     if (bulkCategory) CategoryPickerSheet(budget, summary, LocalDate.now().toString().take(7), "", stringResource(R.string.bulk_categorize, "${selected.size}"), includeUnassigned = true, includePayment = false,
-        onPick = { id -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(selected, "category", id, accountFilter)); selected = emptySet() }; bulkCategory = false }) { bulkCategory = false }
+        onPick = { id -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "category", id, accountFilter)); selected = emptySet() }; bulkCategory = false }) { bulkCategory = false }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(countText(R.plurals.delete_transactions_title, selected.size)) },
         text = { Text(stringResource(R.string.delete_transactions_message)) }, containerColor = ur.surface,
-        confirmButton = { TextButton({ withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(selected, "delete", "", accountFilter)); selected = emptySet() }; confirmDelete = false }) { Text(stringResource(R.string.common_delete), color = ur.negative) } },
+        confirmButton = { TextButton({ withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "delete", "", accountFilter)); selected = emptySet() }; confirmDelete = false }) { Text(stringResource(R.string.common_delete), color = ur.negative) } },
         dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } })
 }
 
@@ -484,8 +594,9 @@ internal fun Band(text: String, trailing: String? = null, open: Boolean? = null,
         Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClickLabel = if (open == true) stringResource(R.string.band_fold, text) else stringResource(R.string.band_show, text), onClick = onClick) else Modifier)
             .heightIn(min = 44.dp).padding(horizontal = Gutter), verticalAlignment = Alignment.CenterVertically) {
             if (open != null) Icon(if (open) Icons.Outlined.ExpandMore else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(end = 6.dp).size(20.dp), tint = ur.muted)
-            Text(text, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ur.text)
-            trailing?.let { Text(it, color = ur.muted, fontWeight = FontWeight.SemiBold, style = Tabular) }
+            // The title keeps its line; figures beside it in a narrow pane wrap onto a second line of their own.
+            Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            trailing?.let { Text(it, Modifier.weight(1f).padding(start = 12.dp), color = ur.muted, fontWeight = FontWeight.SemiBold, style = Tabular, textAlign = TextAlign.End, maxLines = 2) }
         }
         Hairline()
     }
@@ -495,12 +606,17 @@ internal fun Band(text: String, trailing: String? = null, open: Boolean? = null,
 @Composable
 private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean, open: () -> Unit, select: () -> Unit, toggleCleared: () -> Unit,
                             approve: () -> Unit, jump: () -> Unit) {
+    // Starting a selection opens a column for the checks: the lines ease over to make room rather than jumping.
+    val start by animateDpAsState(if (selecting) 12.dp else Gutter, tween(220), label = "selection inset")
     Column(Modifier.chosenWash(selected, ur.accentSoft, ur.surface).then(if (line.future) Modifier.alpha(.6f) else Modifier)) {
         Row(Modifier.fillMaxWidth().testTag("tx:${line.id}").combinedClickable(onClick = open, onLongClick = select, onClickLabel = if (selecting) stringResource(R.string.selection_select) else stringResource(R.string.transaction_edit))
-            .padding(start = if (selecting) 12.dp else Gutter, end = 10.dp, top = 9.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (selecting) Box(Modifier.padding(end = 10.dp).size(24.dp).clip(CircleShape).background(if (selected) ur.accent else Color.Transparent)
-                .border(1.5.dp, if (selected) ur.accent else ur.borderStrong, CircleShape), contentAlignment = Alignment.Center) {
-                if (selected) Icon(Icons.Outlined.Check, null, Modifier.size(15.dp), tint = ur.surface)
+            .padding(start = start, end = 10.dp, top = 9.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            AnimatedVisibility(selecting, enter = expandHorizontally(tween(220), expandFrom = Alignment.Start) + fadeIn(tween(160, delayMillis = 60)),
+                exit = shrinkHorizontally(tween(220), shrinkTowards = Alignment.Start) + fadeOut(tween(120))) {
+                Box(Modifier.padding(end = 10.dp).size(24.dp).clip(CircleShape).background(if (selected) ur.accent else Color.Transparent)
+                    .border(1.5.dp, if (selected) ur.accent else ur.borderStrong, CircleShape), contentAlignment = Alignment.Center) {
+                    if (selected) Icon(Icons.Outlined.Check, null, Modifier.size(15.dp), tint = ur.surface)
+                }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -509,8 +625,9 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
                         Icon(if (line.card) Icons.Outlined.CreditCard else Icons.Outlined.SwapHoriz, null, Modifier.size(16.dp), tint = ur.accent)
                     }
                     if (line.flag.isNotBlank()) FlagDot(line.flag, Modifier.padding(end = 6.dp), 10.dp)
+                    val payeeInk by animateColorAsState(if (!line.approved) ur.accent else ur.text, tween(260), label = "payee")
                     Text(Money.own(line.payee), Modifier.weight(1f), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (!line.approved) ur.accent else ur.text)
+                        color = payeeInk)
                     Text(line.amountText, Modifier.padding(start = 8.dp), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
                         color = if (line.amount > 0) ur.positive else ur.text, style = Tabular, maxLines = 1)
                     // Cleared sits beside the amount it's about, in a column of its own.
@@ -525,11 +642,16 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
                     }
                     if (line.accountName.isNotBlank()) Text(Money.own(line.accountName), Modifier.padding(start = 8.dp), color = ur.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
-                    if (!line.approved && !selecting) Row(Modifier.padding(start = 8.dp).height(26.dp).clip(RoundedCornerShape(13.dp)).background(ur.accentSoft).testTag("tx-approve:${line.id}")
-                        .clickable(role = Role.Button, onClick = approve).padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Outlined.Check, null, Modifier.size(15.dp), tint = ur.accent)
-                        Text(stringResource(R.string.common_approve), color = ur.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    // Once approved it shrinks away rather than vanishing.
+                    // It comes back a beat after a selection ends, by when the rows that selection approved have gone.
+                    AnimatedVisibility(!line.approved && !selecting, enter = fadeIn(tween(180, delayMillis = 200)) + expandHorizontally(tween(220, delayMillis = 200)),
+                        exit = fadeOut(tween(140)) + shrinkHorizontally(tween(240))) {
+                        Row(Modifier.padding(start = 8.dp).height(26.dp).clip(RoundedCornerShape(13.dp)).background(ur.accentSoft).testTag("tx-approve:${line.id}")
+                            .clickable(role = Role.Button, onClick = approve).padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Outlined.Check, null, Modifier.size(15.dp), tint = ur.accent)
+                            Text(stringResource(R.string.common_approve), color = ur.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
                     }
                     Spacer(Modifier.width(ClearedColumn))
                 }
@@ -622,10 +744,10 @@ private fun AccountSummaryCard(account: JSONObject, total: JSONObject?, currency
 /** The selection's actions, on the same glass as the tab bar whose place they take. */
 @Composable
 private fun SelectionDock(approve: (() -> Unit)?, category: () -> Unit, cleared: () -> Unit, flag: (String) -> Unit, delete: () -> Unit, more: () -> Unit,
-                          flags: List<Pair<String, String>>) {
+                          flags: List<Pair<String, String>>, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(32.dp)
     var flagMenu by remember { mutableStateOf(false) }
-    Row(Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 10.dp).fillMaxWidth().height(66.dp)
+    Row(modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 10.dp).fillMaxWidth().height(66.dp)
         .floating(shape, ur.dark, ur.border).clip(shape).background(ur.glass).border(0.5.dp, ur.border, shape).padding(5.dp)) {
         @Composable
         fun RowScope.Action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color = ur.text, onClick: () -> Unit) {
@@ -867,8 +989,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                         transfer.isNotBlank() -> stringResource(if (direction == "out") R.string.transfer_to else R.string.transfer_from, accountName(transfer) ?: stringResource(R.string.account_fallback_lower))
                         else -> payee.ifBlank { null }
                     }, stringResource(R.string.payee_choose), divider = true) { keypad = false; picker = "payee" }
-                    if (!splitMode && needsCategory) FormRow(Icons.Outlined.Category, stringResource(R.string.category_label), categoryName(category), stringResource(R.string.category_choose),
-                        divider = true, attention = category.isBlank()) { keypad = false; picker = "category" }
+                    AnimatedVisibility(!splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        FormRow(Icons.Outlined.Category, stringResource(R.string.category_label), categoryName(category), stringResource(R.string.category_choose),
+                            divider = true, attention = category.isBlank()) { keypad = false; picker = "category" }
+                    }
                     FormRow(budget.row("accounts", account)?.let(::accountIcon) ?: Icons.Outlined.AccountBalance, stringResource(R.string.account_label), accountName(account), stringResource(R.string.account_choose), divider = true) {
                         keypad = false; picker = "account"
                     }
@@ -896,8 +1020,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     }
                 }
                 // The split takes the category's place, under the fields it belongs with.
-                if (splitMode && needsCategory) SplitCard(splitRows, { splitRows = it }, pad.cents ?: 0L, currency, ::categoryName,
-                    pickCategory = { keypad = false; splitPicker = it }, unsplit = { splitMode = false; category = splitRows.firstOrNull()?.category ?: "" })
+                AnimatedVisibility(splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    SplitCard(splitRows, { splitRows = it }, pad.cents ?: 0L, currency, ::categoryName,
+                        pickCategory = { keypad = false; splitPicker = it }, unsplit = { splitMode = false; category = splitRows.firstOrNull()?.category ?: "" })
+                }
                 extraFields?.invoke()
                 ListCard {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.Top) {
@@ -925,18 +1051,25 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                             flags.forEach { (id, name) -> UrMenuItem(text = { Text(Money.own(name)) }, leadingIcon = { FlagDot(id, size = 14.dp) }, onClick = { flag = id; flagMenu = false }) }
                         }
                     }
-                    if (!approved) Hairline(start = 52.dp)
-                    if (!approved) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.NewReleases, null, Modifier.size(22.dp), tint = ur.accent)
-                        Text(stringResource(R.string.transaction_imported_unapproved), Modifier.weight(1f).padding(start = 14.dp), color = ur.text, style = MaterialTheme.typography.bodyLarge)
-                        TextButton({ approved = true }) { Text(stringResource(R.string.common_approve), color = ur.accent, fontWeight = FontWeight.Bold) }
+                    // Approving folds the row away, and splitting folds its row away as the split opens above.
+                    AnimatedVisibility(!approved, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        Column {
+                            Hairline(start = 52.dp)
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.NewReleases, null, Modifier.size(22.dp), tint = ur.accent)
+                                Text(stringResource(R.string.transaction_imported_unapproved), Modifier.weight(1f).padding(start = 14.dp), color = ur.text, style = MaterialTheme.typography.bodyLarge)
+                                TextButton({ approved = true }) { Text(stringResource(R.string.common_approve), color = ur.accent, fontWeight = FontWeight.Bold) }
+                            }
+                        }
                     }
-                    if (!splitMode && needsCategory) {
-                        Hairline(start = 52.dp)
-                        FormRow(Icons.AutoMirrored.Outlined.CallSplit, stringResource(R.string.split_label), null, stringResource(R.string.split_between_categories), onClick = {
-                            keypad = false; splitMode = true
-                            if (splitRows.size < 2) splitRows = firstSplit(category, pad.cents ?: 0L)
-                        })
+                    AnimatedVisibility(!splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                        Column {
+                            Hairline(start = 52.dp)
+                            FormRow(Icons.AutoMirrored.Outlined.CallSplit, stringResource(R.string.split_label), null, stringResource(R.string.split_between_categories), onClick = {
+                                keypad = false; splitMode = true
+                                if (splitRows.size < 2) splitRows = firstSplit(category, pad.cents ?: 0L)
+                            })
+                        }
                     }
                 }
                 FormError(error)
@@ -1041,7 +1174,8 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
     // A new total (the amount changed under the split) is taken up by the line that fills itself.
     LaunchedEffect(total) { balanced(latest, total).takeIf { it != latest }?.let(update) }
     fun change(index: Int, edit: (SplitDraft) -> SplitDraft) = update(balanced(rows.mapIndexed { i, row -> if (i == index) edit(row) else row }, total))
-    ListCard(Modifier.testTag("split-card")) {
+    // A line added or taken away grows or shrinks the card, rather than the fields under it jumping.
+    ListCard(Modifier.testTag("split-card").animateContentSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Outlined.CallSplit, null, Modifier.size(22.dp), tint = ur.accent)
             Text(stringResource(R.string.split_label), Modifier.weight(1f).padding(start = 14.dp), style = MaterialTheme.typography.titleMedium, color = ur.text)

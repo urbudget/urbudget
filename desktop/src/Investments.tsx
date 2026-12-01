@@ -11,7 +11,6 @@ import {
   Gem,
   Landmark,
   Layers,
-  LoaderCircle,
   RefreshCw,
   TrendingUp,
   X,
@@ -28,7 +27,7 @@ import { activeFormat, errorText, formatDate, money, monthName, percent, tone } 
 import { ibkr, type IbkrLink, type IbkrReview, type IbkrReviewAccount, type IbkrStatus } from "./ibkr";
 import type { Tile } from "./reports/shared";
 import { id, today, type Account, type Budget, type Holdings, type HoldingsPage } from "./types";
-import { Tabs, useToast } from "./ui";
+import { BusyLabel, BusySpinner, Placeholder, SlowSpinner, Tabs, useKeptRoom, usePageData, useToast } from "./ui";
 import { daysAgo } from "./BankSync";
 import { monthNames, t, tn } from "./i18n";
 import "./import.css";
@@ -161,11 +160,27 @@ function Deposits({
   );
 }
 
+/**
+ * Interactive Brokers' connection on this computer, one keep for Settings and each account's page
+ * (ui/page.tsx), read again each time either opens: what one changes, the other shows.
+ */
+const useIbkrConnection = (on: boolean) => usePageData<IbkrStatus>("ibkrStatus", "", on ? () => ibkr.status() : null, [], { service: true });
+
 /** Interactive Brokers' part of Settings › Import › Investments: connect it and choose the account each of its accounts fills. */
 export function IbkrSettings({ budget, transform }: { budget: Budget; transform: Transform }) {
   const toast = useToast();
-  const [status, setStatus] = useState<IbkrStatus | null>(null);
-  const [review, setReview] = useState<IbkrReview | null>(null);
+  // The connection (one keep with an account's own page: connecting here shows there) and the
+  // statement's accounts against the budget, kept (ui/page.tsx): coming back shows them at once,
+  // read again in place. The first time, the panel waits for both, rather than showing one and
+  // then growing to add the other. (Held a moment after the panel's own changes, it isn't made
+  // inert: that would take the keyboard's place.)
+  const connection = useIbkrConnection(true);
+  const status = connection.data ?? null;
+  const connected = !!status?.accounts.length;
+  const statement = usePageData<IbkrReview>("ibkrReviewAll", "", connected ? () => ibkr.review(budget) : null, [budget.accounts, budget.investments], { service: true });
+  const review = connected ? (statement.data ?? null) : null;
+  const setReview = (next: IbkrReview | null) => next && statement.set(next);
+  const problem = connection.error ?? statement.error;
   const [token, setToken] = useState("");
   const [query, setQuery] = useState("");
   // Where each new Interactive Brokers account goes: "new", a tracking account's id, or "" for nowhere.
@@ -182,12 +197,12 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
   const latest = useRef(budget);
   latest.current = budget;
   const show = async (s: IbkrStatus) => {
-    setStatus(s);
-    setReview(s.accounts.length ? await ibkr.review(latest.current) : null);
+    try {
+      if (s.accounts.length) statement.set(await ibkr.review(latest.current));
+    } finally {
+      connection.set(s);
+    }
   };
-  useEffect(() => {
-    ibkr.status().then(show, () => setStatus(null));
-  }, []);
   const run = async (what: string, work: () => Promise<void>) => {
     setBusy(what);
     setMessage("");
@@ -201,7 +216,11 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
       setBusy("");
     }
   };
-  if (!status) return null;
+  // The first time, room for the panel while the connection is read; one that can't be read isn't shown.
+  // The first time, room for the panel while the connection and its accounts are read; one that
+  // can't be read the first time says so. Later, a read that fails keeps the panel and says so in it.
+  if (!status || (connected && !statement.data && !statement.error))
+    return problem && !status ? <p className="form-error" role="alert">{problem} <button className="link-button" onClick={connection.reload}>{t("Try again")}</button></p> : <Placeholder height={96} />;
   // The statement's accounts. Ones the budget only keeps (their login isn't here) are listed
   // after them, as what they are.
   const accounts = (review?.accounts ?? []).filter((a) => !a.kept);
@@ -230,9 +249,9 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
     run("sync", async () => {
       const count = adding.length;
       const next = await sync(latest.current, transform, links(), fetch);
-      setReview(next);
       const latestStatus = await ibkr.status();
-      setStatus(latestStatus);
+      statement.set(next);
+      connection.set(latestStatus);
       const failed = next.accounts.find((a) => a.accountId && a.error);
       if (failed) setMessage(failed.error!);
       // A login that couldn't be fetched says why in the list of logins.
@@ -349,12 +368,12 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
             }
           }}
         >
-          {busy === "connect" ? t("Connecting…") : t("Connect")}
+          <BusyLabel busy={busy === "connect"} idle={t("Connect")} working={t("Connecting…")} />
         </button>
       </div>
       {busy === "connect" && (
         <p className="bank-sync-wait">
-          <LoaderCircle size={16} className="spin" aria-hidden /> {t("Interactive Brokers is preparing your statement. This can take a minute.")}
+          <SlowSpinner>{t("Interactive Brokers is preparing your statement. This can take a minute.")}</SlowSpinner>
         </p>
       )}
       <details className="ibkr-help">
@@ -386,6 +405,21 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
     : [];
   return (
     <div className="bank-sync ibkr">
+      {/* Reading the connection again failed: what it last said stays, and this says so. */}
+      {problem && (
+        <p className="form-error" role="alert">
+          {problem}{" "}
+          <button
+            className="link-button"
+            onClick={() => {
+              connection.reload();
+              statement.reload();
+            }}
+          >
+            {t("Try again")}
+          </button>
+        </p>
+      )}
       {!status.connected && !accounts.length && !linked.length ? (
         <>
           <p className="import-lead">
@@ -530,7 +564,7 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
           )}
           {busy === "sync" && status.connected && !adding.length && (
             <p className="bank-sync-wait">
-              <LoaderCircle size={16} className="spin" aria-hidden /> {t("Interactive Brokers is preparing your statement. This can take a minute.")}
+              <SlowSpinner>{t("Interactive Brokers is preparing your statement. This can take a minute.")}</SlowSpinner>
             </p>
           )}
           {accounts.some((a) => a.needsRate) && (
@@ -644,13 +678,13 @@ export function IbkrSettings({ budget, transform }: { budget: Budget; transform:
               </button>
               {adding.length ? (
                 <button className="primary" disabled={!ready || !!busy} onClick={() => void bring(false)}>
-                  {busy === "sync" ? t("Adding…") : t("Add to my budget")}
+                  <BusyLabel busy={busy === "sync"} idle={t("Add to my budget")} working={t("Adding…")} />
                 </button>
               ) : (
                 // Without a token there is nothing to fetch: the next statement comes from a file.
                 status.connected && (
                   <button className="primary" disabled={!!busy} onClick={() => void bring(true)}>
-                    <RefreshCw size={14} className={busy === "sync" ? "spin" : undefined} /> {busy === "sync" ? t("Syncing…") : t("Sync now")}
+                    <BusySpinner busy={busy === "sync"} icon={RefreshCw} /> <BusyLabel busy={busy === "sync"} idle={t("Sync now")} working={t("Syncing…")} />
                   </button>
                 )
               )}
@@ -932,32 +966,23 @@ type Period = (typeof PERIODS)[number];
 
 /**
  * The engine's figures for an account's page (investment_stats.rs `page`), read again when the
- * budget changes. While a new read is on its way the last page for the same account stays, so
- * an edit elsewhere doesn't blank the view; `on` false asks for nothing.
+ * budget changes (ui/page.tsx keeps them per account). While a new read is on its way the last
+ * page for the same account stays, held (`current` false), so an edit elsewhere doesn't blank the
+ * view; another account's never shows. `on` false asks for nothing.
  */
 function useHoldingsPage(budget: Budget, accountId: string, on: boolean) {
-  const [result, setResult] = useState<{ accountId: string; budget: Budget; attempt: number; data?: HoldingsPage; error?: string } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!on) return;
-    let cancelled = false;
-    const controller = new AbortController();
-    api
-      .investmentPage(budget, accountId, controller.signal)
-      .then((data) => !cancelled && setResult({ accountId, budget, attempt, data: data ?? undefined, error: data ? undefined : t("No holdings for this account.") }))
-      .catch((e) => !cancelled && setResult({ accountId, budget, attempt, error: errorText(e) }));
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [budget, accountId, attempt, on]);
-  const mine = on && result?.accountId === accountId ? result : null;
-  const current = mine?.budget === budget && mine.attempt === attempt;
-  return {
-    data: mine?.data,
-    error: current ? mine.error : undefined,
-    retry: () => setAttempt((n) => n + 1),
-  };
+  return usePageData<HoldingsPage>(
+    "holdingsPage",
+    accountId,
+    on
+      ? async (signal) => {
+          const data = await api.investmentPage(budget, accountId, signal);
+          if (!data) throw new Error(t("No holdings for this account."));
+          return data;
+        }
+      : null,
+    [budget],
+  );
 }
 
 /**
@@ -1036,8 +1061,19 @@ export function HoldingsHeader({
   const actions = useContext(InvestmentActionsContext);
   const toast = useToast();
   const held = holdingsOf(budget, account.id);
-  const [status, setStatus] = useState<IbkrStatus | null>(null);
-  const [review, setReview] = useState<IbkrReviewAccount | undefined>();
+  // Only Interactive Brokers has a connection to ask about and deposits to review. What the last
+  // sync, on any device, left to review: the budget keeps it, so no statement is needed here.
+  // Both are kept (ui/page.tsx), so coming back to the account shows its Sync button at once.
+  const ibkrHeld = held?.source === "ibkr";
+  const connection = useIbkrConnection(ibkrHeld);
+  const reviewed = usePageData<IbkrReviewAccount | null>(
+    "ibkrReview",
+    account.id,
+    ibkrHeld ? async () => (await ibkr.review(budget)).accounts.find((a) => a.accountId === account.id) ?? null : null,
+    [held?.syncedAt],
+  );
+  const status = connection.data ?? null;
+  const review = reviewed.data ?? undefined;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [reviewing, setReviewing] = useState(false);
@@ -1050,23 +1086,13 @@ export function HoldingsHeader({
   const [setup, setSetup] = useState<{ file: File } | "value" | null>(null);
   const latest = useRef(budget);
   latest.current = budget;
-  const check = async () => {
-    const next = await ibkr.review(latest.current);
-    setReview(next.accounts.find((a) => a.accountId === account.id));
-  };
   useEffect(() => {
-    setReview(undefined);
     setMessage("");
     setAll(false);
-    setStatus(null);
-    // Only Interactive Brokers has a connection to ask about and deposits to review.
-    if (!held || held.source !== "ibkr") return;
-    ibkr.status().then(setStatus, () => setStatus(null));
-    // What the last sync, on any device, left to review: the budget keeps it, so no statement
-    // is needed here.
-    void check().catch(() => {});
-  }, [account.id, !!held, held?.syncedAt]);
+  }, [account.id]);
   const page = useHoldingsPage(budget, account.id, !!held);
+  // Another account's figures can't stand in while this one's are read: the room is kept.
+  const room = useKeptRoom<HTMLElement>(!page.data && !page.error);
   const fromFile = async () => {
     const file = await pickPositionsFile();
     if (file) setSetup({ file });
@@ -1140,10 +1166,10 @@ export function HoldingsHeader({
     try {
       const next = await sync(latest.current, actions.transform, [], true);
       const mine = next.accounts.find((a) => a.accountId === account.id);
-      setReview(mine);
+      reviewed.set(mine ?? null);
       // With several logins the others can come in while this account's own is refused.
       const now = await ibkr.status();
-      setStatus(now);
+      connection.set(now);
       const refused = now.logins.find((l) => l.error && l.accounts.includes(held?.sourceAccount ?? ""));
       if (refused) setMessage(refused.error!);
       else if (mine?.error) setMessage(mine.error);
@@ -1178,7 +1204,7 @@ export function HoldingsHeader({
         {actions &&
           (status?.connected ? (
             <button className="secondary" disabled={busy} onClick={() => void syncNow()}>
-              <RefreshCw size={14} className={busy ? "spin" : undefined} /> {busy ? t("Syncing…") : t("Sync")}
+              <BusySpinner busy={busy} icon={RefreshCw} /> <BusyLabel busy={busy} idle={t("Sync")} working={t("Syncing…")} />
             </button>
           ) : (
             status && (
@@ -1224,7 +1250,7 @@ export function HoldingsHeader({
           close={() => setReviewing(false)}
           onDone={(count) => {
             setReviewing(false);
-            void check().catch(() => {});
+            reviewed.reload();
             if (count) toast({ message: tn(count, "{count} deposit is in your budget.", "{count} deposits are in your budget.") });
           }}
         />
@@ -1233,22 +1259,22 @@ export function HoldingsHeader({
   );
   // The engine's figures for the page, read when the account or the budget changes.
   const p = page.data;
+  // Figures of the budget before an edit, while they're read again or after that failed.
+  const heldFigures = !page.current;
   if (!p)
     return (
-      <section className="holdings-view" aria-label={t("Holdings")}>
+      <section className="holdings-view" aria-label={t("Holdings")} ref={room.ref} style={room.style}>
         {bar}
         <div className="holdings-card">
           {page.error ? (
             <p className="form-error" role="alert">
               {page.error}{" "}
-              <button className="link-button" onClick={page.retry}>
+              <button className="link-button" onClick={page.reload}>
                 {t("Try again")}
               </button>
             </p>
           ) : (
-            <div className="empty-state compact">
-              <LoaderCircle className="spin" />
-            </div>
+            <Placeholder height={240} />
           )}
         </div>
         {after}
@@ -1433,14 +1459,27 @@ export function HoldingsHeader({
     </>
   );
   return (
-    <section className={`holdings-view${paid || byMonth.length > 1 ? " with-side" : ""}`} aria-label={t("Holdings")}>
+    <section className={`holdings-view${paid || byMonth.length > 1 ? " with-side" : ""}`} aria-label={t("Holdings")} ref={room.ref}>
       {bar}
-      {/* How it's doing: its value and its gain over a period, a chart of either, and the figures. */}
+      {/* Reading them again failed: the last figures stay, and say so. */}
+      {page.error && (
+        <p className="form-error" role="alert">
+          {page.error}{" "}
+          <button className="link-button" onClick={page.reload}>
+            {t("Try again")}
+          </button>
+        </p>
+      )}
+      {/* How it's doing: its value and its gain over a period, a chart of either, and the figures.
+          Figures of the budget before an edit can't be used until they're read again; the period
+          can always be chosen. */}
       <div className="holdings-card holdings-perf">
       <div className="holdings-tabs">
         {charted ? (
           <div
             className="holdings-metrics"
+            inert={heldFigures || undefined}
+            aria-busy={heldFigures || undefined}
             role="tablist"
             aria-label={t("Chart")}
             onKeyDown={(e) => {
@@ -1458,7 +1497,7 @@ export function HoldingsHeader({
             </button>
           </div>
         ) : (
-          <div className="holdings-metrics">
+          <div className="holdings-metrics" aria-busy={heldFigures || undefined}>
             <div className="holdings-metric">{worth}</div>
             {gained && <div className="holdings-metric">{gained}</div>}
           </div>
@@ -1471,7 +1510,7 @@ export function HoldingsHeader({
           className="holdings-period"
         />
       </div>
-      <div className="holdings-body">
+      <div className="holdings-body" inert={heldFigures || undefined} aria-busy={heldFigures || undefined}>
       {lacking.length > 0 && (
         <div className="notice holdings-notice">
           <p>{t("Your Flex Query leaves some sections out, so parts of this page are missing:")}</p>
@@ -1571,7 +1610,7 @@ export function HoldingsHeader({
       {/* What it holds: what it is made of and a few facts about it, then each holding. Nothing
           for an account whose value alone is known. */}
       {p.holdings.length + p.cash.length > 0 && (
-      <div className="holdings-card holdings-holds">
+      <div className="holdings-card holdings-holds" inert={heldFigures || undefined} aria-busy={heldFigures || undefined}>
         <div className="holdings-holds-head">
           <h3>{t("What it holds")}</h3>
           {p.holdings.length > 0 && <span className="holdings-label">{tn(p.holdings.length, "{count} holding", "{count} holdings")}</span>}
@@ -1707,7 +1746,7 @@ export function HoldingsHeader({
       </div>
       )}
       {(paid || byMonth.length > 1) && (
-      <div className="holdings-side">
+      <div className="holdings-side" inert={heldFigures || undefined} aria-busy={heldFigures || undefined}>
       {byMonth.length > 1 && (
         <div className="holdings-card">
           <h3>{t("Month by month")}</h3>

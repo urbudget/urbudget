@@ -87,6 +87,25 @@ internal fun rememberProjection(vm: BudgetViewModel, owed: Long, terms: JSONObje
     return if (!active) Projection(null, null, false) else result?.forScope(key) ?: Projection(null, null, true)
 }
 
+/**
+ * A loan's projection as its header and its category show it: from its next payment, worked out with
+ * it, and kept, so the figures come back with the register rather than as dashes for a moment. After
+ * a payment the last figures stand in until the new ones are back; another loan's never do.
+ */
+@Composable
+internal fun rememberLoanPlan(vm: BudgetViewModel, budget: JSONObject, accountId: String, owed: Long, terms: JSONObject?): Projection {
+    val today = remember { LocalDate.now().toString() }
+    val termsText = remember(terms) { terms?.toString() }
+    val active = termsText != null && owed > 0
+    val page = rememberPage(vm, "loanPlan", accountId to today, budget, owed, termsText) {
+        val start = if (termsText == null || owed <= 0) null else nextLoanPayment(budget, accountId, today)
+        if (termsText == null || start == null) null
+        else vm.await("loanProjection", JSONObject().put("balance", owed).put("terms", JSONObject(termsText)).put("start", start).put("extra", 0L).put("lump", 0L),
+            anyRevision = true).getOrThrow()
+    }
+    return if (!active) Projection(null, null, false) else Projection(page.value, page.error, !page.current && page.error == null)
+}
+
 /** When a loan is paid off, as its header and its category say it ("Oct 2031"). */
 @Composable
 private fun payoffText(owed: Long, plan: Projection): String = when {
@@ -111,8 +130,7 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
     val archived = account.optBoolean("archived")
     val owed = maxOf(0L, -balance)
     val today = remember { LocalDate.now().toString() }
-    val start = rememberPrepared(budget, accountId) { nextLoanPayment(budget, accountId, today) }
-    val plan = rememberProjection(vm, owed, terms, start)
+    val plan = rememberLoanPlan(vm, budget, accountId, owed, terms)
     if (terms == null) {
         if (loanType && !archived) LoanPrompt(modifier) { actions.details(account) }
         return
@@ -175,9 +193,7 @@ private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONO
     val accountId = account.text("id")
     val balance = remember(summary, accountId) { summary?.rows("accounts")?.firstOrNull { it.text("id") == accountId }?.optLong("balance") } ?: account.optLong("openingBalance")
     val owed = maxOf(0L, -balance)
-    val today = remember { LocalDate.now().toString() }
-    val start = rememberPrepared(budget, accountId) { nextLoanPayment(budget, accountId, today) }
-    val plan = rememberProjection(vm, owed, terms, start)
+    val plan = rememberLoanPlan(vm, budget, accountId, owed, terms)
     val payment = terms.optLong("monthlyPayment")
     val targeted = category.optLong("target") == payment && category.optJSONObject("goal")?.text("goal_type") == "DEBT"
     // A monthly debt payment target, as an imported one is saved.

@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, act } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, act } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { CategoryPicker, PayeeInput, ToastProvider, useToast } from ".";
+import { CategoryPicker, PayeeInput, ToastProvider, useHeldView, useToast } from ".";
 import { demoBudget } from "../demo";
 
 afterEach(cleanup);
@@ -115,4 +115,23 @@ it("toasts show an action and dismiss themselves", () => {
   });
   expect(screen.queryByRole("status")).toBeNull();
   vi.useRealTimers();
+});
+
+it("a filtered list keeps what it has shown until it's chosen again, and takes in what comes to fit", () => {
+  const { result, rerender } = renderHook(({ key, matching }: { key: string; matching: ReadonlySet<string> | null }) => useHeldView(key, matching), {
+    initialProps: { key: "underfunded", matching: new Set(["rent", "food"]) as ReadonlySet<string> | null },
+  });
+  expect([...result.current!]).toEqual(["rent", "food"]);
+  // Rent is funded: it no longer fits, but stays. Gifts comes to fit, and joins.
+  rerender({ key: "underfunded", matching: new Set(["food", "gifts"]) });
+  expect([...result.current!].sort()).toEqual(["food", "gifts", "rent"]);
+  // Unchanged, it's the same set, so nothing worked out from it is worked out again.
+  const same = result.current;
+  rerender({ key: "underfunded", matching: new Set(["food"]) });
+  expect(result.current).toBe(same);
+  // Chosen again (another key), it starts afresh; with no filter there's nothing to hold.
+  rerender({ key: "underfunded again", matching: new Set(["food"]) });
+  expect([...result.current!]).toEqual(["food"]);
+  rerender({ key: "all", matching: null });
+  expect(result.current).toBeNull();
 });

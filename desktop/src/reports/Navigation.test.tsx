@@ -5,7 +5,8 @@ import { today, type Budget } from "../types";
 
 const read = vi.hoisted(() => vi.fn());
 vi.mock("../bridge", () => ({ read, api: {} }));
-import { Reports, placeOf } from "../Reports";
+import { Reports, placeOf, warmReports } from "../Reports";
+import { WARM_AFTER } from "../ui";
 import { investingBudget, investingReport, portfolio } from "./portfolio.fixture";
 
 /** Six months' figures for the overview: the fixture's balances, with income and spending in each month. */
@@ -153,6 +154,26 @@ it("shows a card for each report over the last six months", async () => {
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Balance sheet");
 });
 
+it("opens the overview on its figures worked out ahead, asking for none of them again", async () => {
+  vi.useFakeTimers();
+  const budget = investingBudget();
+  const stop = warmReports(budget, "test");
+  await vi.advanceTimersByTimeAsync(WARM_AFTER - 1);
+  expect(read).not.toHaveBeenCalled();
+  // The shared report, the investments' and the forecast's, one after another.
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.runAllTimersAsync();
+  expect(read.mock.calls.map((call) => call[1])).toEqual(["calculate_reports", "investments_report", "forecast"]);
+  vi.useRealTimers();
+  stop();
+  open(budget);
+  // At once: no spinner, no room waiting, and nothing asked again.
+  expect(document.querySelector(".report-card-waiting")).toBeNull();
+  expect(card("Spending").textContent).toContain("$30.00");
+  expect(card("Forecast").textContent).toContain("Lowest balance ahead");
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
 it("leaves the investments card out without holdings, and says what the overview leaves out", async () => {
   localStorage.setItem("lb:reports:hidden:test", JSON.stringify({ accounts: ["card"], categories: [] }));
   const budget = { ...investingBudget(), investments: [] };
@@ -236,9 +257,12 @@ it("opens the views that say where a month went on the budget's month, and steps
   expect(screen.getByText(`$10.00 more than ${monthName(shiftMonth(now, -1))} so far`)).toBeTruthy();
   // Nothing comes after this month; the arrow before goes back one.
   expect((screen.getByRole("button", { name: "Next period" }) as HTMLButtonElement).disabled).toBe(true);
+  // The month before is fetched ahead, so the arrow steps to it without asking again.
+  const before = () => asked().filter((f) => f.from === shiftMonth(now, -1) && f.to === shiftMonth(now, -1));
+  await waitFor(() => expect(before()).toHaveLength(1));
   fireEvent.click(screen.getByRole("button", { name: "Previous period" }));
   expect(name()).toBe(monthName(shiftMonth(now, -1)));
-  await waitFor(() => expect(asked()).toContainEqual(expect.objectContaining({ from: shiftMonth(now, -1), to: shiftMonth(now, -1) })));
+  expect(before()).toHaveLength(1);
   // The strip's twelve months were asked for once: stepping inside them asks for the month alone.
   expect(asked().filter((f) => f.from === shiftMonth(now, -11) && f.to === now)).toHaveLength(1);
   // A column of the strip goes to its month.
@@ -252,7 +276,8 @@ it("opens the views that say where a month went on the budget's month, and steps
   fireEvent.click(tab("Over time"));
   expect(screen.queryByRole("group", { name: "Spending by month" })).toBeNull();
   expect(name()).toMatch(/^\w{3} \d{4} – \w{3} \d{4}$/);
-  expect(asked()[asked().length - 1].from).toBe(shiftMonth(asked()[asked().length - 1].to, -11));
+  // Its figures are the strip's twelve months, already in: they aren't asked for again.
+  expect(asked().filter((f) => f.from === shiftMonth(now, -11) && f.to === now)).toHaveLength(1);
   // The rest is behind one button: all dates has no before or after.
   fireEvent.click(screen.getByRole("button", { name: "More periods: More" }));
   fireEvent.click(screen.getByRole("option", { name: "All dates" }));

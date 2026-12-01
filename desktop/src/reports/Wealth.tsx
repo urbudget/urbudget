@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { LoaderCircle } from "lucide-react";
 import { BarList, ColumnChart, Legend, LineChart, LinesChart } from "../charts/Charts";
 import { formatDate, money, monthName } from "../format";
 import { cashByCurrency, holdingLine as aboutHolding } from "../holdings";
@@ -7,6 +6,7 @@ import { inNetWorth } from "../accounts";
 import { today, type Account, type Portfolio } from "../types";
 import { list, ltr, t, tn } from "../i18n";
 import { textWidth } from "../ui/columns";
+import { Held, PageProgress, Placeholder } from "../ui";
 import { ASSET_SECTIONS, DEBT_SECTIONS, LIQUID, balanceSheet, heldLines, sectionTotal, type HeldLine, type SheetLine } from "./balanceSheet";
 import { holdingAccounts, usePortfolio } from "./portfolio";
 import {
@@ -225,14 +225,11 @@ export function BalanceSheet({ scope }: { scope: Scope }) {
   const { budget, accounts } = scope;
   const holds = holdingAccounts(budget).length > 0;
   const portfolio = usePortfolio(budget, { from: scope.from, to: scope.to, accountIds: [...accounts] }, holds);
-  if (holds && !portfolio.data && !portfolio.error)
-    return (
-      <div className="empty-state compact">
-        <LoaderCircle className="spin" />
-      </div>
-    );
+  if (holds && !portfolio.data && !portfolio.error) return <Placeholder height={320} />;
   return (
     <>
+      <PageProgress active={holds && portfolio.slow} />
+      {/* Reading them again failed: the last holdings stay, held, and it says so over them. */}
       {portfolio.error && (
         <p className="form-error" role="alert">
           {portfolio.error}{" "}
@@ -241,7 +238,10 @@ export function BalanceSheet({ scope }: { scope: Scope }) {
           </button>
         </p>
       )}
-      <BalanceStatement scope={scope} portfolio={portfolio.data ?? null} />
+      {/* Holdings of the budget before an edit can't be used until they're read again. */}
+      <Held when={holds && !portfolio.current}>
+        <BalanceStatement scope={scope} portfolio={portfolio.data ?? null} />
+      </Held>
     </>
   );
 }
@@ -487,8 +487,9 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
               {sheet.apart.length > 0 && (
                 <>
                   <SectionRow title={t("Not counted in net worth")} columns={6} />
+                  {/* Under their own heading, not a group's: rows of their own. */}
                   {sheet.apart.map((l) => (
-                    <tr key={l.a.id} className="child-line">
+                    <tr key={l.a.id}>
                       <td>
                         {l.a.name} <span className="muted">· {t(l.section).toLowerCase()}</span>
                       </td>

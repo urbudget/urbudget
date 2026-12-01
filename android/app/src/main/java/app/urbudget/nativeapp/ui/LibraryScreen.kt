@@ -2,6 +2,7 @@ package app.urbudget.nativeapp.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,10 +34,19 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var drafts by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var entries by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var backups by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var keep by remember { mutableStateOf("0") }
-    var token by remember { mutableStateOf("") }
+    var revision by remember { mutableIntStateOf(0) }
+    // The library as last read is kept, so coming back opens on it whole (taking no taps until it's read
+    // again); the first time, the page waits for it rather than showing an empty list of budgets that
+    // then fills. Read again each visit, and whenever the budget, sync or an action here changes it.
+    // Not on every new sync status (one comes with each save): only a sync pass ending, or budgets
+    // starting or ending waiting to sync, change what the library shows.
+    val syncPass = syncStatus?.optJSONObject("sync")?.optJSONObject("last")?.optString("at").orEmpty() to (syncStatus?.optBoolean("libraryPending") == true)
+    val page = rememberPage(vm, "library", Unit, budget, Fresh.of(revision), Fresh.of(syncPass), remember { Fresh.of(Any()) }) { readLibrary(budget != null) }
+    val loaded = page.value != null
+    val entries = page.value?.entries.orEmpty()
+    val backups = page.value?.backups.orEmpty()
+    val keep = page.value?.keep ?: "0"
+    val token = page.value?.token.orEmpty()
     var restoreToken by remember { mutableStateOf("") }
     var dialog by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<JSONObject?>(null) }
@@ -49,7 +59,6 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     var asOf by remember { mutableStateOf(LocalDate.now().toString()) }
     var exportPath by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
     val exportBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val path = exportPath
         if (uri != null && path != null) scope.launch {
@@ -60,20 +69,6 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             } }.onSuccess { notice = context.getString(R.string.library_backup_exported) }.onFailure { vm.notifyError(it.message ?: context.getString(R.string.library_export_backup_failed)) }
             exportPath = null
         }
-    }
-    LaunchedEffect(budget, revision, syncStatus) {
-        runCatching {
-            withContext(Dispatchers.IO) {
-                val list = (NativeServices.call("library_snapshot") as JSONObject).getJSONArray("entries")
-                val backupList = if (budget != null) NativeServices.call("list_backups") as JSONArray else JSONArray()
-                val status = NativeServices.call("native_budget_status") as JSONObject
-                val retention = if (budget != null) NativeServices.call("backup_retention") else 0
-                listOf(list, backupList, status, retention)
-            }
-        }.onSuccess { values ->
-            entries = (values[0] as JSONArray).objects(); backups = (values[1] as JSONArray).objects()
-            token = (values[2] as JSONObject).getString("token"); keep = values[3].toString()
-        }.onFailure { vm.notifyError(it.message ?: context.getString(R.string.library_load_failed)) }
     }
     @Composable fun BudgetRow(entry: JSONObject, divider: Boolean = true) {
         val current = entry.optBoolean("current")
@@ -118,9 +113,13 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
             }
         }
     }
-    PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (drafts.isNotEmpty()) item {
-            ListCard {
+    PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Under the page's bar: where a slow read says so, the same height whether it shows or not.
+        item(key = "progress") { PageProgress(page) }
+        page.error?.let { item(key = "error") { PageError(it, page.retry, pageItem()) } }
+        if (!loaded && page.error == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) }
+        if (drafts.isNotEmpty()) item(key = "drafts") {
+            ListCard(pageItem()) {
                 drafts.forEach { draft ->
                     Text(draft.optJSONObject("draft")?.toString(2).orEmpty(), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
                     TextButton({ vm.service("editor_discard", JSONObject().put("budgetId", draft.getString("budgetId")).put("id", draft.getString("editorId")).put("epoch", draft.getString("epoch"))) { drafts = drafts.filter { it !== draft } } }) {
@@ -129,20 +128,23 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 }
             }
         }
-        notice?.let { item { Notice(it, tone = "positive", icon = Icons.Outlined.CheckCircle) } }
-        item { SectionTitle(stringResource(R.string.library_budgets), stringResource(R.string.library_budgets_detail)) }
-        item {
-            ListCard {
-                entries.filterNot(::inTrash).forEach { entry -> key(entry.text("id")) { BudgetRow(entry) } }
+        notice?.let { item(key = "notice") { Notice(it, pageItem(), tone = "positive", icon = Icons.Outlined.CheckCircle) } }
+        if (loaded) {
+        item(key = "budgets:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_budgets), stringResource(R.string.library_budgets_detail)) } }
+        item(key = "budgets") {
+            // A budget added, opened elsewhere or moved to the trash grows or shrinks the card rather than jumping it.
+            // Its rows act on the budgets as read: not while they're read again. New budget stays live.
+            ListCard(pageItem().animateContentSize()) {
+                entries.filterNot(::inTrash).forEach { entry -> key(entry.text("id")) { Box(Modifier.heldBack(page)) { BudgetRow(entry) } } }
                 ListRow(stringResource(R.string.library_new_budget), icon = Icons.Outlined.Add, titleColor = ur.accent, onClick = { if (!state.busy) { name = defaultName; currency = budget?.text("currency") ?: "SAR"; template = DEFAULT_TEMPLATE; dialog = "new" } }, chevron = false)
             }
         }
-        item { Text(stringResource(R.string.library_help), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
+        item(key = "help") { Text(stringResource(R.string.library_help), pageItem().padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
         val trash = entries.filter(::inTrash)
         if (trash.isNotEmpty()) {
-            item { SectionTitle(stringResource(R.string.library_trash), stringResource(R.string.library_trash_detail)) }
-            item {
-                ListCard {
+            item(key = "trash:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_trash), stringResource(R.string.library_trash_detail)) } }
+            item(key = "trash") {
+                ListCard(pageItem().animateContentSize().heldBack(page)) {
                     val device = trash.count(::deviceTrash)
                     if (device > 0) ListRow(stringResource(R.string.library_empty_trash), subtitle = countText(R.plurals.library_empty_trash_detail, device), icon = Icons.Outlined.DeleteForever,
                         iconTint = ur.negative, iconFill = ur.negativeSoft, titleColor = ur.negative, chevron = false, divider = true, onClick = { if (!state.busy) dialog = "empty" })
@@ -150,26 +152,26 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 }
             }
         }
-        item { SectionTitle(stringResource(R.string.library_start_new)) }
-        item {
+        item(key = "start:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_start_new)) } }
+        item(key = "start") {
             val freshName = stringResource(R.string.library_fresh_name, budget?.text("name").orEmpty())
-            ListCard {
+            ListCard(pageItem()) {
                 ListRow(stringResource(R.string.library_fresh_start), subtitle = stringResource(R.string.library_fresh_start_detail),
                     icon = Icons.Outlined.AutoAwesome, onClick = { if (!state.busy && budget != null) { name = freshName; asOf = LocalDate.now().toString(); dialog = "fresh" } })
             }
         }
-        item { SectionTitle(stringResource(R.string.library_backups), stringResource(R.string.library_backups_detail)) }
-        item {
-            ListCard {
+        item(key = "backups:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.library_backups), stringResource(R.string.library_backups_detail)) } }
+        item(key = "backups:actions") {
+            ListCard(pageItem()) {
                 ListRow(stringResource(R.string.library_create_backup), subtitle = stringResource(R.string.library_create_backup_detail), icon = Icons.Outlined.Backup,
                     onClick = { if (!state.busy && budget != null) vm.service("backup_database") { path -> exportPath = path as? String; revision++; if (exportPath != null) exportBackup.launch("UrBudget-${LocalDate.now()}.json") } }, divider = true)
                 ListRow(stringResource(R.string.library_export_json), icon = Icons.Outlined.FileUpload, onClick = exportFile, divider = true)
                 ListRow(stringResource(R.string.library_import_json), icon = Icons.Outlined.FileDownload, onClick = importFile)
             }
         }
-        if (budget != null) item { Choice(stringResource(R.string.library_keep_backups), keep, listOf("0" to stringResource(R.string.library_keep_all)) + listOf("5", "10", "30").map { it to stringResource(R.string.library_keep_newest, it) }, { value -> keep = value; vm.service("set_backup_retention", JSONObject().put("keep", value.toInt())) }) }
-        if (backups.isNotEmpty()) item {
-            ListCard {
+        if (budget != null) item(key = "backups:keep") { Box(pageItem()) { Choice(stringResource(R.string.library_keep_backups), keep, listOf("0" to stringResource(R.string.library_keep_all)) + listOf("5", "10", "30").map { it to stringResource(R.string.library_keep_newest, it) }, { value -> page.value?.let { read -> page.put(LibraryRead(read.entries, read.backups, read.token, value)) }; vm.service("set_backup_retention", JSONObject().put("keep", value.toInt())) }) } }
+        if (backups.isNotEmpty()) item(key = "backups") {
+            ListCard(pageItem().animateContentSize().heldBack(page)) {
                 backups.forEachIndexed { index, backup ->
                     ListRow(backup.text("name"), subtitle = stringResource(R.string.library_size_kib, "${backup.optLong("bytes") / 1024}"), icon = Icons.Outlined.History, iconTint = ur.text2, iconFill = ur.zeroSoft, chevron = false,
                         trailing = { TextButton({ selected = backup; restoreToken = token; dialog = "restore" }, enabled = !state.busy && token.isNotBlank()) { Text(stringResource(R.string.common_restore), fontWeight = FontWeight.SemiBold) } },
@@ -177,8 +179,9 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
                 }
             }
         }
-        item { Text(stringResource(R.string.library_settings_hint), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
-    }
+        item(key = "hint") { Text(stringResource(R.string.library_settings_hint), pageItem().padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
+        }
+    } }
     if (dialog == "settings" && budget != null) BudgetSettingsDialog(budget, vm) { dialog = "" }
     if (dialog == "new") FormDialog(stringResource(R.string.create_budget_action), { dialog = "" }, enabled = !state.busy && name.isNotBlank() && currency.isNotBlank(), onConfirm = {
         vm.createBudget(name, currency, localOnly = localOnly, template = template); dialog = ""
@@ -229,3 +232,15 @@ private fun inTrash(entry: JSONObject) = entry.text("lifecycle") in setOf("trash
 
 /** A budget in Trash that lives only on this phone: it can be deleted permanently. */
 private fun deviceTrash(entry: JSONObject) = entry.text("lifecycle") in setOf("trashed", "recovery") && entry.text("scope") != "account"
+
+/** What the library page last read: its budgets, backups, the token a restore needs and how many backups are kept. */
+private class LibraryRead(val entries: List<JSONObject>, val backups: List<JSONObject>, val token: String, val keep: String)
+
+/** The library as the page shows it; a budget's backups only with one open. */
+private suspend fun readLibrary(open: Boolean): LibraryRead = withContext(Dispatchers.IO) {
+    val list = (NativeServices.call("library_snapshot") as JSONObject).getJSONArray("entries")
+    val backupList = if (open) NativeServices.call("list_backups") as JSONArray else JSONArray()
+    val status = NativeServices.call("native_budget_status") as JSONObject
+    val retention = if (open) NativeServices.call("backup_retention") else 0
+    LibraryRead(list.objects(), backupList.objects(), status.getString("token"), retention.toString())
+}

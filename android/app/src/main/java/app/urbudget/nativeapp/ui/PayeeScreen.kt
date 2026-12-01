@@ -38,6 +38,9 @@ private data class PayeeLine(val name: String, val record: JSONObject, val subti
 /** An import rule row. */
 private data class RuleLine(val rule: JSONObject, val title: String, val subtitle: String)
 
+/** What Payees & rules shows: the payees, the rules, and how many transactions the rules would change. */
+private class PayeesContent(val payees: List<PayeeLine>, val rules: List<RuleLine>, val pending: Int)
+
 private suspend fun payeeLines(budget: JSONObject): List<PayeeLine> {
     val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
     val context = currentCoroutineContext()
@@ -63,47 +66,61 @@ private fun ruleLines(budget: JSONObject): List<RuleLine> {
 internal fun PayeesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String, JSONObject?) -> Unit) {
     var search by rememberSaveable { mutableStateOf("") }
     val language = languageKey()
-    val all = rememberPrepared(budget, language) { payeeLines(budget) }
-    val shown = rememberPrepared(all, search) {
+    // The payees and rules are one page's content, so coming back opens on them whole rather than on
+    // a loading bar and then a notice of rules to apply arriving over them. With no search the list is
+    // all of them as they are, not a search worked out a moment later.
+    val page = rememberPage(vm, "payees", language, budget) {
+        PayeesContent(payeeLines(budget), ruleLines(budget), PayeeRules.changes(budget, budget.rows("payeeRules")))
+    }
+    val all = page.value?.payees
+    val found = rememberPrepared(all, search) {
         val query = search.trim()
         if (query.isEmpty()) all else all?.filter { it.name.contains(query, ignoreCase = true) }
     }
-    val rules = rememberPrepared(budget, language) { ruleLines(budget) }
-    val pending = rememberPrepared(budget) { PayeeRules.changes(budget, budget.rows("payeeRules")) }
+    val shown = if (search.isBlank()) all else found
+    val rules = page.value?.rules
+    val pending = page.value?.pending
     val reapply = { withCurrentBudget(budget, vm) { vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules"))) } }
-    PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom)) {
+    PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom)) {
+        // Under the page's bar: where a slow update says so, the same height whether it shows or not.
+        item(key = "payees:progress") { PageProgress(page) }
         item(key = "payees:title") {
             SectionTitle(stringResource(R.string.payees_title), stringResource(R.string.payees_detail)) { IconButton({ edit("payee", null) }) { Icon(Icons.Outlined.Add, stringResource(R.string.payee_add), tint = ur.accent) } }
         }
         item(key = "payees:search") { SearchField(search, { search = it }, stringResource(R.string.payees_search), Modifier.padding(top = 4.dp, bottom = 10.dp)) }
+        if (shown != null) page.error?.let { message -> item(key = "payees:error") { PageError(message, page.retry, Modifier.padding(bottom = 10.dp)) } }
         when {
-            shown == null -> item(key = "payees:loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp), color = ur.accent) }
+            shown == null -> item(key = "payees:loading") { page.error?.let { PageError(it, page.retry) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
             shown.isEmpty() -> item(key = "payees:empty") {
                 Text(if (search.isBlank()) stringResource(R.string.payees_empty) else stringResource(R.string.reports_no_payees_match), Modifier.padding(4.dp), color = ur.muted)
             }
             else -> itemsIndexed(shown, key = { _, line -> "payee:${line.name}" }, contentType = { _, _ -> "payee" }) { index, line ->
-                ListRow(line.name, Modifier.cardSegment(index, shown.size, cardFill()), subtitle = line.subtitle, onClick = { edit("payee", line.record) }, divider = index < shown.lastIndex)
+                // A row opens the payee as drawn: not while that's being replaced. The search and the add buttons stay live.
+                ListRow(line.name, Modifier.cardSegment(index, shown.size, cardFill()).heldBack(page), subtitle = line.subtitle, onClick = { edit("payee", line.record) }, divider = index < shown.lastIndex)
             }
         }
-        item(key = "rules:title") {
+        // The rules once they're read, so "no rules yet" is never said of rules still being read.
+        if (page.value != null) item(key = "rules:title") {
             Box(Modifier.padding(top = 16.dp)) {
                 SectionTitle(stringResource(R.string.rules_title), stringResource(R.string.rules_detail)) { IconButton({ edit("rule", null) }) { Icon(Icons.Outlined.Add, stringResource(R.string.rule_add), tint = ur.accent) } }
             }
         }
+        // Nothing here fades or slides: the payees above change with each letter of a search, and the
+        // rules under them would be sent sliding up and down the page with every one.
         if ((pending ?: 0) > 0) item(key = "rules:pending") {
             Notice(counted(R.plurals.rules_pending, pending ?: 0), Modifier.padding(bottom = 10.dp),
                 tone = "info", action = stringResource(R.string.common_apply), onAction = reapply, icon = Icons.Outlined.AutoFixHigh)
         }
         val ruleList = rules.orEmpty()
-        if (ruleList.isEmpty()) item(key = "rules:empty") {
+        if (rules != null && ruleList.isEmpty()) item(key = "rules:empty") {
             Text(stringResource(R.string.rules_empty), Modifier.padding(4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
         } else itemsIndexed(ruleList, key = { _, line -> "rule:${line.rule.text("id")}" }, contentType = { _, _ -> "rule" }) { index, line ->
-            ListRow(line.title, Modifier.cardSegment(index, ruleList.size, cardFill()), subtitle = line.subtitle, onClick = { edit("rule", line.rule) }, divider = index < ruleList.lastIndex)
+            ListRow(line.title, Modifier.cardSegment(index, ruleList.size, cardFill()).heldBack(page), subtitle = line.subtitle, onClick = { edit("rule", line.rule) }, divider = index < ruleList.lastIndex)
         }
         if (ruleList.isNotEmpty()) item(key = "rules:apply") {
             TextButton(reapply, Modifier.padding(top = 4.dp)) { Text(stringResource(R.string.rules_apply_existing), color = ur.accent) }
         }
-    }
+    } }
 }
 
 private data class RecentLine(val key: String, val title: String, val detail: String, val amount: String, val positive: Boolean)

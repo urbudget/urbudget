@@ -4,6 +4,7 @@ import { api } from "./bridge";
 import { errorText, money, numberFormatFor } from "./format";
 import type { Budget } from "./types";
 import { list, msg, t, tn } from "./i18n";
+import { SlowSpinner } from "./ui";
 
 type Order = "" | "dmy" | "mdy" | "ymd";
 type Difference = { month: string; category: string; field: string; expected: number; actual: number };
@@ -52,7 +53,7 @@ export function YnabFileImport({
     createdId.current = null;
     setBusy(true);
     setPreview(null);
-    setMessage(t("Reading the export…"));
+    setMessage("");
     try {
       if (chosen.length > MAX_FILES) throw new Error(t("Choose at most 8 export files at once."));
       const oversized = chosen.find((f) => f.size > MAX_FILE);
@@ -142,6 +143,12 @@ export function YnabFileImport({
         <FileArchive size={15} /> {files.length ? t("Choose other files…") : t("Choose export file…")}
       </button>
       {files.length > 0 && <p className="help">{list(files.map((f) => f.name))}</p>}
+      {/* Reading the export says so only once that's slow. */}
+      {busy && !message && (
+        <p className="import-result">
+          <SlowSpinner size={14}>{t("Reading the export…")}</SlowSpinner>
+        </p>
+      )}
       {message && (
         <p className="import-result" role="status">
           {message}

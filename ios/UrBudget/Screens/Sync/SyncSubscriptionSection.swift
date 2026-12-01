@@ -49,7 +49,8 @@ struct SyncSubscriptionSection: View {
             Button { subscribe(product) } label: {
                 HStack {
                     Text("Subscribe for \(product.displayPrice) a \(unit(product))")
-                    if busy { Spacer(); ProgressView() }
+                    Spacer()
+                    ProgressMark(busy: busy)
                 }
             }
             .fontWeight(.semibold)
@@ -60,13 +61,15 @@ struct SyncSubscriptionSection: View {
             Button(action: askAgain) {
                 HStack {
                     Text("Subscribe")
-                    if busy { Spacer(); ProgressView() }
+                    Spacer()
+                    ProgressMark(busy: busy)
                 }
             }
             .fontWeight(.semibold)
             .disabled(busy)
         } else {
-            ProgressView()
+            // The App Store hasn't answered yet: a spinner where the offer will be, once that takes a moment.
+            ProgressMark(busy: true)
         }
     }
 
@@ -210,7 +213,8 @@ struct SyncPlanRows: View {
         Button(action: restore) {
             HStack {
                 Text("Restore purchases")
-                if busy { Spacer(); ProgressView() }
+                Spacer()
+                ProgressMark(busy: busy)
             }
         }
         .disabled(busy)

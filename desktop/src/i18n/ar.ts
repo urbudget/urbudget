@@ -351,7 +351,7 @@ export const ar: Catalog = {
   "Keeps the same currency, balances, pending and future transactions, categories, targets, payees, rules and schedules. Settled history is removed; bank accounts need linking again.": "تحتفظ بالعملة نفسها والأرصدة والمعاملات المعلّقة والمستقبلية والفئات والأهداف والمستفيدين والقواعد والمعاملات المجدولة. تُحذف المعاملات السابقة المكتملة، ويلزم ربط الحسابات البنكية من جديد.",
   "Last synced {time}": "آخر مزامنة {time}",
   "Let's set up your budget": "لنُعِدّ ميزانيتك",
-  "Loading…": "جارٍ التحميل…",
+  "Loading": "جارٍ التحميل",
   "Loan details & payoff…": "تفاصيل القرض والسداد…",
   "Loan": "القرض",
   "Main navigation": "التنقل الرئيسي",

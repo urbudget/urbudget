@@ -83,14 +83,11 @@ struct MoveMoneySheet: View {
                 if !keypad {
                     Section {
                         Button(action: save) {
-                            HStack(spacing: 8) {
-                                if saving { ProgressView().tint(.white) }
-                                Text(from == Unassigned ? "Assign" : "Move").fontWeight(.semibold)
-                            }
-                            .frame(maxWidth: .infinity)
+                            SlowSpinner(busy: saving, tint: .white) { Text(from == Unassigned ? "Assign" : "Move").fontWeight(.semibold) }
+                                .frame(maxWidth: .infinity)
                         }
                         .primaryAction()
-                        .disabled(saving)
+                        .lockedWhileSaving(saving)
                     }
                 }
             }

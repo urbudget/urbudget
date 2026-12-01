@@ -233,12 +233,12 @@ struct TransactionEditor: View {
             // The next transaction after Save & add another starts back at the top, on its amount.
             .onChange(of: addedAnother) { _, _ in withAnimation { scroll.scrollTo("saved", anchor: .top) } }
             }
-            .disabled(saving)
+            .lockedWhileSaving(saving)
             .interactiveDismissDisabled(saving)
             .navigationTitle(original == nil ? "New transaction" : "Edit transaction")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { checkpoint?.discard(); close() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { checkpoint?.discard(); close() }.lockedWhileSaving(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     SaveButton(title: scheduled || repeatable && repeatEvery != "never" && date > today ? String(localized: "Schedule") : String(localized: "Save"),
                                saving: saving) { save() }
@@ -417,10 +417,13 @@ struct TransactionEditor: View {
         return categoryName(part.category) ?? String(localized: "Choose category")
     }
 
+    /// The category row gives way to the split's lines in place, as a line added or taken away does.
     private func startSplit() {
-        splitMode = true
-        if splits.count < 2 {
-            splits = [SplitDraft(category: category, amount: Money.editable(pad.cents ?? 0)), SplitDraft(amount: Money.editable(0))]
+        withAnimation(.snappy) {
+            splitMode = true
+            if splits.count < 2 {
+                splits = [SplitDraft(category: category, amount: Money.editable(pad.cents ?? 0)), SplitDraft(amount: Money.editable(0))]
+            }
         }
     }
 
@@ -443,7 +446,7 @@ struct TransactionEditor: View {
                         }
                         .buttonStyle(.borderless)
                         Spacer()
-                        Button { splits.removeAll { $0.id == part.id } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.urTertiary) }
+                        Button { withAnimation(.snappy) { splits.removeAll { $0.id == part.id } } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.urTertiary) }
                             .buttonStyle(.borderless)
                             .accessibilityLabel("Remove split line \(index + 1)")
                     }
@@ -459,11 +462,13 @@ struct TransactionEditor: View {
                 }
                 .padding(.vertical, 4)
             }
-            Button { splits.append(SplitDraft(amount: Money.editable(0))) } label: { Label("Add line", systemImage: "plus") }
+            Button { withAnimation(.snappy) { splits.append(SplitDraft(amount: Money.editable(0))) } } label: { Label("Add line", systemImage: "plus") }
             if splits.count <= 1 {
                 Button("Undo split") {
-                    splitMode = false
-                    category = splits.first?.category ?? ""
+                    withAnimation(.snappy) {
+                        splitMode = false
+                        category = splits.first?.category ?? ""
+                    }
                 }
             }
         } header: {

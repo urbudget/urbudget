@@ -17,7 +17,7 @@ import { TargetFields, type TargetMonthContext } from "./TargetFields";
 import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
 import { uncategorizedTest } from "./uncategorized";
-import { CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN } from "./ui";
+import { BusyLabel, CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN } from "./ui";
 import { editableAmount, errorText, evaluateAmount } from "./format";
 import { getPref } from "./prefs";
 import { ACCOUNT_TYPES, accountType, creditLimitOf, isLiability, isLoanType, kindForType, typeName } from "./accounts";
@@ -1083,7 +1083,7 @@ export function TransactionForm({
         {t("Cancel")}
       </button>
       <button className="primary" disabled={busy}>
-        {busy ? t("Saving…") : saveLabel ?? (ahead ? t("Schedule") : isNew ? t("Add transaction") : t("Update transaction"))}
+        <BusyLabel busy={busy} idle={saveLabel ?? (ahead ? t("Schedule") : isNew ? t("Add transaction") : t("Update transaction"))} working={t("Saving…")} />
       </button>
     </div>
   );
@@ -1259,11 +1259,7 @@ export function ReconcileForm({
             {t("Cancel")}
           </button>
           <button className="primary" disabled={busy}>
-            {busy
-              ? t("Reconciling…")
-              : difference
-                ? t("Add adjustment & reconcile")
-                : t("Finish reconciliation")}
+            <BusyLabel busy={busy} idle={difference ? t("Add adjustment & reconcile") : t("Finish reconciliation")} working={t("Reconciling…")} />
           </button>
         </div>
       </form>

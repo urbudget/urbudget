@@ -61,8 +61,13 @@ struct PayeesView: View {
     @Environment(BudgetStore.self) private var store
     @State private var tab = "payees"
     @State private var search = ""
-    @State private var lines: [PayeeLine]?
-    @State private var pending: Int?
+    /// The payees as last listed, kept so the page opens on them; a payee renamed, merged or added
+    /// moves the others along.
+    @State private var listed = Loaded<[PayeeLine]>()
+    /// How many transactions the rules would change, worked out after the payees are listed.
+    @State private var changes = Loaded<Int?>()
+    private var lines: [PayeeLine]? { listed.value }
+    private var pending: Int? { changes.value ?? nil }
     @State private var editingPayee: PayeeEditorRequest?
     @State private var editingRule: PayeeRuleRequest?
     @State private var deletingRule: PayeeRuleLine?
@@ -97,13 +102,15 @@ struct PayeesView: View {
                 .accessibilityLabel(tab == "payees" ? "Add payee" : "Add import rule")
             }
         }
-        .task(id: store.version) {
-            guard let budget = store.budget else { return }
-            let prepared = await Task.detached(priority: .userInitiated) { payeeLines(budget) }.value
-            guard !Task.isCancelled else { return }
-            lines = prepared
-            let count = await Task.detached(priority: .utility) { try? PayeeRulePreview.changes(budget: budget) }.value
-            if !Task.isCancelled { pending = count }
+        .pageProgress(listed)
+        .loadPage("payees", version: store.version, into: $listed) {
+            guard let budget = store.budget else { throw CancellationError() }
+            return await Task.detached(priority: .userInitiated) { payeeLines(budget) }.value
+        }
+        // Worked out after the payees are listed, at a lower priority.
+        .loadPage("payees.rules", version: listed.current ? store.version : -1, into: $changes) {
+            guard listed.current, let budget = store.budget else { throw CancellationError() }
+            return await Task.detached(priority: .utility) { try? PayeeRulePreview.changes(budget: budget) }.value
         }
         .sheet(item: $editingPayee) { PayeeEditor(name: $0.name) }
         .sheet(item: $editingRule) { PayeeRuleEditor(rule: $0.rule, payee: $0.payee) }
@@ -147,8 +154,6 @@ struct PayeesView: View {
                     Text("Tidy names, and give payees a default category for new transactions.")
                 }
             }
-        } else {
-            Section { ProgressView().frame(maxWidth: .infinity) }
         }
     }
 
@@ -306,9 +311,7 @@ private struct PayeeEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
+                    SlowSpinner(busy: saving) {
                         Button(merging ? "Merge" : "Save", action: save).fontWeight(.semibold).disabled(trimmed.isEmpty)
                     }
                 }
@@ -325,10 +328,14 @@ private struct PayeeEditor: View {
                 (payeeIndex(budget), original.map { PayeeDetail(budget: budget, name: $0) }, original.map { PayeeUsage(budget: budget, name: $0) })
             }.value
             guard !Task.isCancelled else { return }
-            names = prepared.0.map(\.name)
-            info = prepared.0.first { $0.name == original }
-            detail = prepared.1
-            usage = prepared.2
+            // After an edit (a transaction changed from the list below) the payee's figures and
+            // recent lines move to their new state; the first reading just shows.
+            withAnimation(detail == nil ? nil : .snappy) {
+                names = prepared.0.map(\.name)
+                info = prepared.0.first { $0.name == original }
+                detail = prepared.1
+                usage = prepared.2
+            }
         }
         .cover(item: $editing) { TransactionEditor(request: $0) }
     }
@@ -615,6 +622,8 @@ private struct PayeeRuleEditor: View {
 
     private var ready: Bool { !match.trimmingCharacters(in: .whitespaces).isEmpty && (!payee.trimmingCharacters(in: .whitespaces).isEmpty || !category.isEmpty) }
     private var key: PayeeRuleKey { PayeeRuleKey(match: match, payee: payee, category: category, version: store.version) }
+    /// The rule as typed has been tried a moment without an answer: only then does it say so.
+    @State private var checkingSlow = false
     private var previewed: Bool { changes?.key == key }
     private var count: Int? { previewed ? changes?.count : nil }
     private var rules: [JSON] { store.budget?.rows("payeeRules") ?? [] }
@@ -672,9 +681,7 @@ private struct PayeeRuleEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving {
-                        ProgressView()
-                    } else {
+                    SlowSpinner(busy: saving) {
                         Button("Save") { save(apply: false) }.fontWeight(.semibold).disabled(!ready)
                     }
                 }
@@ -691,6 +698,7 @@ private struct PayeeRuleEditor: View {
         .retainingEditorDraft("payeeRule", values: ["match": .string(match), "payee": .string(payee), "category": .string(category)])
         .onAppear(perform: load)
         .task(id: key) { await preview() }
+        .whenSlow(ready && !previewed, $checkingSlow)
         .task(id: store.version) {
             guard let budget = store.budget else { return }
             let prepared = await Task.detached(priority: .utility) { payeeIndex(budget).map(\.name) }.value
@@ -711,10 +719,13 @@ private struct PayeeRuleEditor: View {
                     Text("It wouldn't change any transactions you already have.")
                 }
             } else {
+                // Its line's room is kept while the rule is tried, so the words under it don't move;
+                // what it's doing shows only once that takes a moment.
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
+                    ProgressMark(busy: true)
                     Text("Checking your transactions…")
                 }
+                .opacity(checkingSlow ? 1 : 0)
             }
             Text("A rule matches when the bank's payee contains its text from the start of a word, ignoring case and punctuation; the longest match wins. It renames the payee and fills in the category if there's none.")
         }

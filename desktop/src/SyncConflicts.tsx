@@ -1,11 +1,10 @@
 // Settings › Account & sync: the changes two devices made differently, record by record, for
 // the person to choose between. Everything else was already combined by sync (sync_merge.rs).
 import { useState } from "react";
-import { LoaderCircle } from "lucide-react";
 import type { BudgetSync, SyncConflict } from "./cloud";
 import { errorText, formatDate, money, monthName } from "./format";
 import { Modal } from "./forms";
-import { useToast } from "./ui";
+import { BusySpinner, useToast } from "./ui";
 import { list, msg, msgc, t, tn } from "./i18n";
 
 export type Side = "local" | "cloud";
@@ -281,7 +280,7 @@ export function SyncConflicts({
             }
           }}
         >
-          {busy && <LoaderCircle size={14} className="spin" />} {t("Keep these and sync")}
+          <BusySpinner busy={busy} /> {t("Keep these and sync")}
         </button>
       </div>
     </Modal>

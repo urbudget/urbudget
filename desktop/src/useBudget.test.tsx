@@ -94,8 +94,10 @@ describe("calculation identity and calendar rollover", () => {
     await act(async () => {});
     expect(result.current.summary?.categories[0].needed).toBe(10000);
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    expect(mocked.calculate).toHaveBeenCalledTimes(2);
-    expect(mocked.calculate.mock.calls.at(-1)?.slice(1)).toEqual(["2026-11", expect.objectContaining({ asOfMonth: "2026-11" })]);
+    // The months either side are worked out ahead too; the viewed month is worked out again for the new calendar month.
+    const viewed = mocked.calculate.mock.calls.filter((call) => call[1] === "2026-11");
+    expect(viewed).toHaveLength(2);
+    expect(viewed.at(-1)?.slice(1)).toEqual(["2026-11", expect.objectContaining({ asOfMonth: "2026-11" })]);
     expect(result.current.summary?.categories[0].needed).toBe(5000);
   });
 
@@ -104,14 +106,19 @@ describe("calculation identity and calendar rollover", () => {
     vi.setSystemTime(new Date("2026-11-01T09:00:00"));
     await act(async () => { (event === "focus" ? window : document).dispatchEvent(new Event(event)); });
     expect(result.current.calculationMonth).toBe("2026-11");
-    expect(mocked.calculate).toHaveBeenCalledTimes(2);
     // Viewing October is intentional: the clock must not navigate the user's plan.
-    expect(mocked.calculate.mock.calls.at(-1)?.[1]).toBe("2026-10");
+    const viewed = mocked.calculate.mock.calls.filter((call) => call[1] === "2026-10");
+    expect(viewed).toHaveLength(2);
+    expect(viewed.at(-1)?.[2]).toEqual(expect.objectContaining({ asOfMonth: "2026-11" }));
   });
 
   it("hides a mismatched month's summary on failure and retries calculation independently of saves", async () => {
     const original = { ...summary, readyToAssign: 10000 };
-    mocked.calculate.mockResolvedValueOnce(original).mockRejectedValueOnce(new Error("Calculation unavailable"));
+    let failing = true;
+    mocked.calculate.mockImplementation(async (_budget: Budget, month: string) => {
+      if (month === "2026-11" && failing) throw new Error("Calculation unavailable");
+      return month === "2026-10" ? original : summary;
+    });
     const hook = renderHook(({ month }) => useBudget(month), { initialProps: { month: "2026-10" } });
     await act(async () => {});
     await act(async () => hook.rerender({ month: "2026-11" }));
@@ -122,10 +129,41 @@ describe("calculation identity and calendar rollover", () => {
     expect(hook.result.current.error).toBe("");
     act(() => hook.result.current.dismissError());
     expect(hook.result.current.calculationError).toContain("Calculation unavailable");
+    failing = false;
     await act(async () => hook.result.current.retryCalculation());
     expect(hook.result.current.summary).toBe(summary);
     expect(hook.result.current.calculationError).toBe("");
     expect(mocked.commit).not.toHaveBeenCalled();
+  });
+
+  it("works out the months either side ahead, so stepping to one shows it at once", async () => {
+    const months: Record<string, Summary> = { "2026-09": { ...summary, readyToAssign: 9 }, "2026-10": summary, "2026-11": { ...summary, readyToAssign: 11 } };
+    mocked.calculate.mockImplementation(async (_budget: Budget, month: string) => months[month] ?? summary);
+    const hook = renderHook(({ month }) => useBudget(month), { initialProps: { month: "2026-10" } });
+    await act(async () => {});
+    await act(async () => {});
+    expect(mocked.calculate.mock.calls.map((call) => call[1])).toEqual(["2026-10", "2026-11", "2026-09"]);
+    // The step shows November's own figures in the same render, with no wait and no recalculation.
+    hook.rerender({ month: "2026-11" });
+    expect(hook.result.current.summary?.readyToAssign).toBe(11);
+    expect(hook.result.current.displayMonth).toBe("2026-11");
+    await act(async () => {});
+    expect(mocked.calculate.mock.calls.filter((call) => call[1] === "2026-11")).toHaveLength(1);
+  });
+
+  it("keeps the last month on screen, as that month, while a month not worked out yet calculates", async () => {
+    const { result, rerender } = renderHook(({ month }) => useBudget(month), { initialProps: { month: "2026-10" } });
+    await act(async () => {});
+    await act(async () => {});
+    const later = deferred<Summary>();
+    mocked.calculate.mockReturnValueOnce(later.promise);
+    rerender({ month: "2027-03" });
+    expect(result.current.summary).toBeNull();
+    expect(result.current.displaySummary).toBe(summary);
+    expect(result.current.displayMonth).toBe("2026-10");
+    await act(async () => later.resolve({ ...summary, readyToAssign: 3 }));
+    expect(result.current.summary?.readyToAssign).toBe(3);
+    expect(result.current.displayMonth).toBe("2027-03");
   });
 
   it("keeps only a same-month inert display while the current draft calculates and ignores obsolete results", async () => {

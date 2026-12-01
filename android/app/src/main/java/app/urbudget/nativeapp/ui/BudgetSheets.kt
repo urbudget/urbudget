@@ -106,7 +106,8 @@ private fun cadenceLabel(goal: JSONObject?): String? {
  */
 @Composable
 internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSONObject?, summary: JSONObject?, month: String, vm: BudgetViewModel,
-                           startAssigning: Boolean, close: () -> Unit, move: (String) -> Unit, transactions: (RegisterTarget) -> Unit, payCard: (String) -> Unit) {
+                           startAssigning: Boolean, close: () -> Unit, move: (String) -> Unit, transactions: (RegisterTarget) -> Unit, payCard: (String) -> Unit,
+                           arrange: (() -> Unit)? = null) {
     val currency = budget.text("currency")
     val id = category.text("id")
     val toast = LocalToast.current
@@ -116,6 +117,9 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     var page by remember { mutableStateOf("main") }
     var editingAssigned by remember { mutableStateOf(startAssigning) }
     var noting by remember { mutableStateOf(false) }
+    // Move to group: the groups to pick from, then a new group's name when that's the pick.
+    var regrouping by remember { mutableStateOf(false) }
+    var namingGroup by remember { mutableStateOf(false) }
     val assigned = total?.optLong("assigned") ?: 0
     val available = total?.optLong("available") ?: 0
     // Keyed on the category, so a sync arriving while typing doesn't wipe the keypad.
@@ -156,7 +160,8 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                         vm.upsert("categories", category.copyJson().put("hidden", action == "hide"))
                         toast(Words[if (action == "hide") R.string.category_hid else R.string.category_shown_again, category.text("name")], true)
                         close()
-                    } else page = action
+                    } else if (action == "move") regrouping = true
+                    else page = action
                 })
                 IconButton(close) { Icon(Icons.Outlined.Close, stringResource(R.string.common_close), tint = ur.muted) }
             }
@@ -247,6 +252,25 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     }
     // Its note floats over the budget, even while the category is docked beside it.
     if (noting) CompositionLocalProvider(LocalSheetPane provides false) { NoteDialog(category, budget, vm) { noting = false } }
+    if (regrouping || namingGroup) CompositionLocalProvider(LocalSheetPane provides false) {
+        val name = category.text("name")
+        val group = category.text("group")
+        val counts = remember(budget) { budget.rows("categories").filter { !it.optBoolean("hidden") }.groupingBy { it.text("group", "Everyday") }.eachCount() }
+        val names = remember(budget) { groupNames(budget) }
+        val moveTo = { target: String ->
+            regrouping = false; namingGroup = false
+            if (target != group) withCurrentBudget(budget, vm) {
+                // At the end of the group it joins; the whole arrangement is a step away for anything finer.
+                vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "organizeCategory").put("id", id).put("group", target).put("beforeId", JSONObject.NULL)))
+                toast(Words[R.string.moved_to_group, name, target], true)
+                // As Hide does: the list shows where it went, with Undo in reach.
+                close()
+            }
+        }
+        if (regrouping) MoveToGroupSheet(stringResource(R.string.move_to_group_named, name), names.map { it to (counts[it] ?: 0) }, group, moveTo,
+            newGroup = { namingGroup = true }, arrange = arrange?.let { open -> { regrouping = false; open() } }, close = { regrouping = false })
+        if (namingGroup) GroupNameDialog(names, close = { namingGroup = false }, done = moveTo)
+    }
 }
 
 /** A row that scrolls sideways when its chips don't fit. */
@@ -266,7 +290,7 @@ private fun CategoryMenu(payment: Boolean, hidden: Boolean, assistant: Boolean, 
         UrMenu(expanded, { expanded = false }) {
             val items = buildList {
                 if (!payment) add(Triple("details", R.string.category_details, Icons.Outlined.Edit))
-                add(Triple("organize", R.string.category_organize, Icons.Outlined.SwapVert))
+                add(Triple("move", R.string.move_to_group, Icons.AutoMirrored.Outlined.DriveFileMove))
                 if (!payment) add(Triple("renameGroup", R.string.group_rename_or_merge, Icons.Outlined.DriveFileRenameOutline))
                 add(Triple("history", R.string.category_moves_menu, Icons.Outlined.History))
                 add(if (hidden) Triple("show", R.string.category_show, Icons.Outlined.Visibility) else Triple("hide", R.string.category_hide, Icons.Outlined.VisibilityOff))
@@ -314,8 +338,6 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
     var name by remember { mutableStateOf(category.text("name")) }
     var group by remember { mutableStateOf(category.text("group")) }
     var hidden by remember { mutableStateOf(category.optBoolean("hidden")) }
-    var before by remember { mutableStateOf("") }
-    var groupBefore by remember { mutableStateOf("__keep") }
     var renameGroup by remember { mutableStateOf(category.text("group")) }
     var replacement by remember { mutableStateOf(Unassigned) }
     var deleteConfirmed by remember { mutableStateOf(false) }
@@ -329,12 +351,11 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
     val moves = remember(budget, category, month, total, languageKey()) { categoryMoves(budget, category.text("id"), month, total?.optLong("assigned") ?: 0) }
     if (section != "history") retainEditorDraft(vm, "category:$section", openedBudget,
         JSONObject().put("categoryId", category.text("id")).put("name", name).put("note", note).put("group", group)
-            .put("hidden", hidden).put("before", before).put("groupBefore", groupBefore).put("renameGroup", renameGroup).put("replacement", replacement))
+            .put("hidden", hidden).put("renameGroup", renameGroup).put("replacement", replacement))
     val save: (() -> Unit)? = if (section == "history") null else ({
         runCatching {
             requireCurrentBudget(openedBudget, vm)
             when (section) {
-                "organize" -> vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "organizeCategory").put("id", category.text("id")).put("group", group).put("beforeId", before.ifBlank { null } ?: JSONObject.NULL).also { if (groupBefore != "__keep") it.put("groupBefore", groupBefore.ifBlank { null } ?: JSONObject.NULL) }))
                 "renameGroup" -> {
                     require(renameGroup.isNotBlank()) { Words[R.string.group_name_required] }
                     vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "renameGroup").put("from", category.text("group")).put("to", renameGroup.trim())))
@@ -349,11 +370,8 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
             }
         }.onSuccess { close() }.onFailure { error = it.message }
     })
-    val title = when (section) { "details" -> stringResource(R.string.category_details); "organize" -> stringResource(R.string.category_organize)
+    val title = when (section) { "details" -> stringResource(R.string.category_details)
         "renameGroup" -> stringResource(R.string.group_rename); "history" -> stringResource(R.string.category_money_moves); else -> stringResource(R.string.category_delete) }
-    val endOfGroup = stringResource(R.string.organize_end_of_group)
-    val keepPosition = stringResource(R.string.organize_keep_group_position)
-    val endOfGroups = stringResource(R.string.organize_end_of_groups)
     UrSheet(close) {
         SheetHeader(title, close, if (section == "delete") stringResource(R.string.common_delete) else stringResource(R.string.common_save), save, enabled = section != "delete" || !used || deleteConfirmed, onBack = back)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = screenHeight() * .8f),
@@ -377,11 +395,6 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
                             Choice(stringResource(R.string.group_label), group, groups.map { it to it } + if (group !in groups) listOf(group to group) else emptyList(), { group = it })
                             Field(note, { note = it }, stringResource(R.string.note_label), lines = 4)
                             ListCard { SwitchRow(stringResource(R.string.category_hidden), hidden, { hidden = it }, subtitle = stringResource(R.string.category_hidden_detail)) }
-                        }
-                        "organize" -> {
-                            Choice(stringResource(R.string.group_label), group, groups.map { it to it }, { group = it; before = "" })
-                            Choice(stringResource(R.string.organize_place_before), before, remember(categories, group, endOfGroup) { listOf("" to endOfGroup) + categories.filter { it.text("group") == group }.map { it.text("id") to it.text("name") } }, { before = it })
-                            Choice(stringResource(R.string.organize_place_group_before), groupBefore, remember(budget, group, keepPosition, endOfGroups) { listOf("__keep" to keepPosition, "" to endOfGroups) + groups.filter { it != group }.map { it to it } }, { groupBefore = it })
                         }
                         "renameGroup" -> { Field(renameGroup, { renameGroup = it }, stringResource(R.string.group_name)); Text(stringResource(R.string.group_rename_help), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
                         "delete" -> if (!used) {
@@ -852,27 +865,24 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
     val toast = LocalToast.current
     val option = quickAssignModes.first { it.id == mode }
     val params = remember(budget, month, mode) { quickAssignParams(budget, month, mode) }
-    var preview by remember(budget, month, mode) { mutableStateOf<JSONObject?>(null) }
-    var failed by remember(budget, month, mode) { mutableStateOf<String?>(null) }
-    val jobs = rememberPreviewJobs(budget, month, mode)
-    LaunchedEffect(params) { jobs.track(vm.query("workflow", params.copyJson().put("previewMonth", month), onError = { failed = it }) { preview = it }) }
-    val rows by produceState<List<QuickRow>?>(null, preview) {
-        val result = preview ?: return@produceState
-        value = withContext(Dispatchers.Default) {
-            val before = summary.rows("categories").associateBy { it.text("id") }
-            val after = result.optJSONObject("summary")?.rows("categories")?.associateBy { it.text("id") }.orEmpty()
-            val ranks = orderedGroups(budget).flatMap { it.second }.mapIndexed { i, c -> c.text("id") to i }.toMap()
-            budget.rows("categories").mapNotNull { c ->
-                val id = c.text("id")
-                val b = before[id]?.optLong("assigned") ?: 0
-                val a = after[id]?.optLong("assigned") ?: b
-                if (a == b) null else QuickRow(id, c.text("name"), b, a, before[id]?.optLong("available") ?: 0, after[id]?.optLong("available") ?: 0, c.text("paymentAccountId").isNotBlank())
-            }.sortedBy { ranks[it.id] ?: Int.MAX_VALUE }
-        }
+    // The preview, and the rows it changes, for this month and option: kept, so opening it again shows
+    // it at once; after an edit the last one stands in (and can't be applied) until it's worked out again.
+    val quick = rememberPage(vm, "quickAssign", month to mode, budget, summary) {
+        val result = vm.await("workflow", params.copyJson().put("previewMonth", month)).getOrThrow()
+        val before = summary.rows("categories").associateBy { it.text("id") }
+        val after = result.optJSONObject("summary")?.rows("categories")?.associateBy { it.text("id") }.orEmpty()
+        val ranks = orderedGroups(budget).flatMap { it.second }.mapIndexed { i, c -> c.text("id") to i }.toMap()
+        result.optJSONObject("summary") to budget.rows("categories").mapNotNull { c ->
+            val id = c.text("id")
+            val b = before[id]?.optLong("assigned") ?: 0
+            val a = after[id]?.optLong("assigned") ?: b
+            if (a == b) null else QuickRow(id, c.text("name"), b, a, before[id]?.optLong("available") ?: 0, after[id]?.optLong("available") ?: 0, c.text("paymentAccountId").isNotBlank())
+        }.sortedBy { ranks[it.id] ?: Int.MAX_VALUE }
     }
-    val after = preview?.optJSONObject("summary")
+    val failed = quick.error
+    val after = quick.value?.first
     val visible = remember(budget) { budget.rows("categories").count { !it.optBoolean("hidden") } }
-    val list = rows
+    val list = quick.value?.second
     val assigns = list?.filter { it.after > it.before }?.sumOf { it.after - it.before } ?: 0
     val returns = list?.filter { it.after < it.before }?.sumOf { it.before - it.after } ?: 0
     val apply = {
@@ -890,8 +900,10 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                 Text(remember(mode, month, languageKey()) { explain(mode, month) }, color = ur.text2, style = MaterialTheme.typography.bodyMedium)
                 Text(countText(R.plurals.quick_visible_categories, visible, monthLabel(month)), Modifier.padding(top = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
             }
-            failed?.let { item(key = "error") { FormError(it) } }
-            if (list == null && failed == null) item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth(), color = ur.accent) }
+            // A slow preview says so in a line that's always there; a first one has its rows' room meanwhile.
+            item(key = "progress") { PageProgress(quick) }
+            failed?.let { item(key = "error") { PageError(it, quick.retry) } }
+            if (list == null && failed == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
             if (list != null && after != null) {
                 item(key = "figures") {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).padding(14.dp)) {
@@ -924,7 +936,7 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
         }
         val count = list?.size ?: 0
         PrimaryButton(if (count == 0) stringResource(R.string.quick_nothing_to_apply) else countText(R.plurals.quick_apply_to, count), apply,
-            Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp), enabled = count > 0, color = if (mode in resets) ur.negative else ur.accent)
+            Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp), enabled = count > 0 && quick.current, color = if (mode in resets) ur.negative else ur.accent)
     }
 }
 

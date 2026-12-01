@@ -368,8 +368,8 @@ final class AssistantPresentationTests: XCTestCase {
     }
 
     func testAConversationThatCantBeCarriedOnSaysTheOneThingThatHelps() {
-        func banner(started: Bool = true, status: JSON?, failed: Bool = false, signingIn: Bool = false, long: Bool = false, running: Bool = false) -> AssistantComposerBanner? {
-            AssistantComposerBanner.of(started: started, status: status, statusFailed: failed, signingIn: signingIn, long: long, running: running)
+        func banner(started: Bool = true, status: JSON?, failed: Bool = false, signingIn: Bool = false, long: Bool = false) -> AssistantComposerBanner? {
+            AssistantComposerBanner.of(started: started, status: status, statusFailed: failed, signingIn: signingIn, long: long)
         }
         let ready: JSON = ["ready": true, "provider": "chatgpt"]
         let signedOut: JSON = ["ready": false, "provider": "chatgpt"]
@@ -387,9 +387,8 @@ final class AssistantPresentationTests: XCTestCase {
         // A key's service with no key that works.
         XCTAssertEqual(banner(status: ["ready": false, "provider": "anthropic"]), .setUp)
         XCTAssertEqual(banner(status: ["ready": false, "provider": "openai"], signingIn: true), .setUp)
-        // Long, and nothing running.
+        // Long, whether or not a reply is being written (its button waits for the reply).
         XCTAssertEqual(banner(status: ready, long: true), .long)
-        XCTAssertNil(banner(status: ready, long: true, running: true))
     }
 
     func testRepliesWrittenLiveAreRememberedToStayWhole() {

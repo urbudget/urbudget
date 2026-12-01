@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { Lock, MoreHorizontal, Plus, Repeat, Split as SplitIcon, X } from "lucide-react";
-import { CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN, transferPayee } from "./ui";
+import { CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN, growFrom, transferPayee } from "./ui";
 import { editableAmount, errorText, evaluateAmount, flowAmountChange, money } from "./format";
 import { id, scheduledAhead, today, type Budget, type Split, type Status, type Transaction } from "./types";
 import { getPref } from "./prefs";
@@ -152,7 +152,10 @@ export function TransactionEditor({
   onMore,
   onLines,
   onCreateCategory,
+  openFrom = 0,
 }: {
+  /** How tall it opens from: the row it replaces, or nothing for a new one. */
+  openFrom?: number;
   budget: Budget;
   /** The register's account, or "all" to choose one per transaction. */
   accountId: string;
@@ -315,6 +318,12 @@ export function TransactionEditor({
   }, []);
   useLayoutEffect(() => {
     onLines?.(lines?.length ?? 0);
+  }, [lines?.length]);
+  // It opens from the row it replaces (or from nothing), and grows and shrinks as lines are added
+  // and removed, so the rows below slide rather than jump.
+  const height = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    height.current = growFrom(row.current, height.current ?? openFrom);
   }, [lines?.length]);
 
   const total = () => amountOf({ outflow, inflow });

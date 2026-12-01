@@ -1,6 +1,10 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -151,8 +155,8 @@ import kotlin.math.sin
  * one. The month under the finger lifts, the rest fade, a guide snaps to it and a small bubble over
  * it says its figures, with a light tick at each new month; the readout above holds them all.
  * Charts open on the last complete month; the month still under way is drawn lighter, its line
- * dashed. Bars grow and lines rise as a chart first shows, and move to new figures rather than
- * jumping. A legend's names hide and show their series.
+ * dashed. A chart shows its figures as they are when it first shows (a page's first look doesn't
+ * move), and moves to new figures rather than jumping. A legend's names hide and show their series.
  */
 
 private val LightSeries = listOf(Color(0xFF2A78D6), Color(0xFFEB6834), Color(0xFF1BAF7A), Color(0xFFEDA100), Color(0xFFE87BA4), Color(0xFF008300), Color(0xFF6250D6), Color(0xFFE34948))
@@ -435,7 +439,7 @@ private fun Density.soFarDash() = PathEffect.dashPathEffect(floatArrayOf(3.dp.to
 
 /**
  * What a chart draws while it moves, from what was on screen to its model: each series' values
- * (by key) and the scale. A first showing rises from zero; new figures over the same months (a
+ * (by key) and the scale. A first showing is drawn as it is; new figures over the same months (a
  * series hidden, by group or in total) move there; other months start again from zero.
  */
 @Stable
@@ -484,18 +488,11 @@ private class Morph(private var keys: List<String>, values: Map<String, List<Dou
     }
 }
 
-/**
- * The chart's moving figures, kept across scrolling: a chart shows its rise once, not each time it
- * comes back into view.
- */
+/** The chart's moving figures: drawn as they are when the chart first shows, moving to each change after that. */
 @Composable
-private fun rememberMorph(label: String, keys: List<String>, values: Map<String, List<Double?>>, lo: Double, hi: Double): Morph {
-    val seen = rememberSaveable(label) { mutableStateOf(false) }
-    val morph = remember { Morph(keys, values, lo, hi, seen.value) }
-    LaunchedEffect(keys, values, lo, hi) {
-        seen.value = true
-        morph.go(keys, values, lo, hi)
-    }
+private fun rememberMorph(keys: List<String>, values: Map<String, List<Double?>>, lo: Double, hi: Double): Morph {
+    val morph = remember { Morph(keys, values, lo, hi, shown = true) }
+    LaunchedEffect(keys, values, lo, hi) { morph.go(keys, values, lo, hi) }
     return morph
 }
 
@@ -521,9 +518,10 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
     val axis = rememberAxis(m.tickLabels, measurer, palette.axis)
     val count = m.keys.size
     var selected by remember(m.label, m.keys) { mutableIntStateOf(-1) }
+    OnTapAway { selected = -1 }
     val shown = if (selected in 0 until count) selected else m.opening
     val values = remember(m) { buildMap { m.series.forEach { put(it.key, it.values) }; m.line?.let { put("__line", it.values) } } }
-    val morph = rememberMorph(m.label, m.keys, values, m.ticks.first(), m.ticks.last())
+    val morph = rememberMorph(m.keys, values, m.ticks.first(), m.ticks.last())
     val haptics = LocalHapticFeedback.current
     var width by remember { mutableIntStateOf(0) }
     Column(modifier.fillMaxWidth()) {
@@ -661,9 +659,10 @@ internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(
     val axis = rememberAxis(m.tickLabels, measurer, palette.axis)
     val count = m.keys.size
     var selected by remember(m.label, m.keys) { mutableIntStateOf(-1) }
+    OnTapAway { selected = -1 }
     val shown = if (selected in 0 until count) selected else m.opening
     val values = remember(m) { m.series.associate { it.key to it.values } }
-    val morph = rememberMorph(m.label, m.keys, values, m.ticks.first(), m.ticks.last())
+    val morph = rememberMorph(m.keys, values, m.ticks.first(), m.ticks.last())
     val haptics = LocalHapticFeedback.current
     var width by remember { mutableIntStateOf(0) }
     fun Density.at(x: Float, width: Int): Int {
@@ -761,11 +760,20 @@ internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: S
         shown.map { s -> val a0 = a; a += s.value / total * 360.0; a0 to a }
     }
     val chosen = shown.indexOfFirst { it.key == picked }
+    // New figures move the slices there from where they are, rather than redrawing the ring.
+    val target = remember(shown) { arcsOf(shown) }
+    var origin by remember { mutableStateOf(target) }
+    var aim by remember { mutableStateOf(target) }
+    val move = remember { Animatable(1f) }
+    LaunchedEffect(target) {
+        if (target === aim) return@LaunchedEffect
+        origin = between(origin, aim, move.value)
+        aim = target
+        move.snapTo(0f)
+        move.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+    }
     val pull = remember(picked) { Animatable(0f) }
     LaunchedEffect(picked) { pull.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)) }
-    val grow = rememberSaveable { mutableStateOf(false) }
-    val sweep = remember { Animatable(if (grow.value) 1f else 0f) }
-    LaunchedEffect(Unit) { grow.value = true; sweep.animateTo(1f, tween(700, easing = FastOutSlowInEasing)) }
     Box(modifier.size(size)
         .pointerInput(shown, picked, onOpen) {
             detectTapGestures { o ->
@@ -793,19 +801,20 @@ internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: S
             val arc = Size(mid * 2, mid * 2)
             // A 2dp surface gap between slices, as an angle at the ring's middle.
             val gapDeg = if (shown.size > 1) Math.toDegrees((2.dp.toPx() / mid).toDouble()).toFloat() else 0f
-            val t = sweep.value
             val out = 6.dp.toPx() * pull.value
             onDrawBehind {
-                if (shown.isEmpty()) drawCircle(palette.colors.surface2, mid, middle, style = ring)
-                shown.forEachIndexed { i, s ->
-                    val (a0, a1) = angles[i]
-                    val start = (a0 * t).toFloat()
-                    val span = ((a1 - a0) * t).toFloat() - gapDeg
-                    if (span <= 0f) return@forEachIndexed
+                val arcs = between(origin, aim, move.value)
+                if (arcs.isEmpty()) drawCircle(palette.colors.surface2, mid, middle, style = ring)
+                arcs.forEach { piece ->
+                    val (s, a0, a1) = Triple(piece.slice, piece.start, piece.end)
+                    val start = a0.toFloat()
+                    val span = (a1 - a0).toFloat() - gapDeg
+                    if (span <= 0f) return@forEach
                     // A category is a tint of its group's colour.
-                    val color = palette.color(s.color).let { if (s.shade < 1f) it.copy(alpha = s.shade) else it }
-                    if (i == chosen) {
-                        val rad = Math.toRadians((a0 + a1) / 2 * t)
+                    // A picked slice comes nearer its group's own colour, so even a light tint stands out from the faded rest.
+                    val color = palette.color(s.color).tinted(if (chosen >= 0 && s.key == picked) s.tint / 2 else s.tint)
+                    if (chosen >= 0 && s.key == picked) {
+                        val rad = Math.toRadians((a0 + a1) / 2)
                         translate(sin(rad).toFloat() * out, -cos(rad).toFloat() * out) {
                             drawArc(color, start - 90 + gapDeg / 2, span, false, topLeft, arc, style = Stroke(outer - inner + 4.dp.toPx() * pull.value))
                         }
@@ -814,6 +823,45 @@ internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: S
             }
         }, contentAlignment = Alignment.Center) {
         DonutMiddle(shown.getOrNull(chosen), centerValue, centerLabel, size, onOpen != null, openLabel)
+    }
+}
+
+/** A slice of the ring where it is drawn, from [start] to [end] degrees clockwise from the top. */
+private class Arc(val slice: SliceModel, val start: Double, val end: Double)
+
+/** The slices round the ring, each after the one before, in proportion to their values. */
+private fun arcsOf(shown: List<SliceModel>): List<Arc> {
+    val total = shown.sumOf { it.value }.toDouble()
+    var at = 0.0
+    return shown.map { s -> val a0 = at; at += s.value / total * 360.0; Arc(s, a0, at) }
+}
+
+/**
+ * The ring [t] of the way (0 to 1) from [from] to [to]: a slice in both moves and resizes, a new
+ * one opens from nothing in its place, and one that has gone closes where it was. The slices keep
+ * one order, so none crosses another.
+ */
+private fun between(from: List<Arc>, to: List<Arc>, t: Float): List<Arc> {
+    if (t >= 1f || from === to) return to
+    val keys = to.map { it.slice.key }.toMutableList()
+    from.forEachIndexed { i, arc ->
+        if (arc.slice.key !in keys) {
+            val before = (i - 1 downTo 0).map { from[it].slice.key }.firstOrNull { it in keys }
+            keys.add(if (before == null) 0 else keys.indexOf(before) + 1, arc.slice.key)
+        }
+    }
+    val was = from.associateBy { it.slice.key }
+    val now = to.associateBy { it.slice.key }
+    var atWas = 0.0
+    var atNow = 0.0
+    return keys.map { key ->
+        val a = was[key]
+        val b = now[key]
+        val (s0, e0) = (a?.start ?: atWas) to (a?.end ?: atWas)
+        val (s1, e1) = (b?.start ?: atNow) to (b?.end ?: atNow)
+        atWas = e0
+        atNow = e1
+        Arc((b ?: a)!!.slice, s0 + (s1 - s0) * t, e0 + (e1 - e0) * t)
     }
 }
 
@@ -869,12 +917,16 @@ private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: St
 @Composable
 internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Unit)?, picked: Boolean? = null) {
     val palette = reportPalette()
+    // New figures grow or shrink the bar from where it was.
+    val fraction by animateFloatAsState(row.fraction.coerceIn(0f, 1f), tween(480, easing = FastOutSlowInEasing), label = "bar")
     Column(Modifier.fillMaxWidth().chosenWash(picked == true, ur.surface2, Color.Transparent)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         val fade = if (picked == false) .45f else 1f
+        // As on the ring: the picked row's colour comes nearer its group's own.
+        val tint = if (picked == true) row.tint / 2 else row.tint
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (row.color != null) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(palette.color(row.color).copy(alpha = fade * row.shade))); Spacer(Modifier.width(8.dp)) }
+            if (row.color != null) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(palette.color(row.color).tinted(tint).copy(alpha = fade))); Spacer(Modifier.width(8.dp)) }
             Text(Money.own(row.label), Modifier.weight(1f), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(row.valueText, Modifier.padding(start = 8.dp), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
             row.detail?.let { Text(it, Modifier.widthIn(min = 52.dp), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), textAlign = TextAlign.End, maxLines = 1) }
@@ -882,8 +934,8 @@ internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Uni
         }
         row.note?.let { Text(it, Modifier.padding(start = if (row.color != null) 18.dp else 0.dp), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1) }
         Box(Modifier.fillMaxWidth().height(10.dp)) {
-            if (row.fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(row.fraction.coerceIn(0f, 1f))
-                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(palette.color(row.color ?: defaultColor).copy(alpha = fade * row.shade)))
+            if (fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fraction)
+                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(palette.color(row.color ?: defaultColor).tinted(tint).copy(alpha = fade)))
         }
     }
 }
@@ -904,13 +956,14 @@ internal fun MonthStrip(model: StripModel, modifier: Modifier = Modifier, onPick
                 model.months.forEachIndexed { i, month ->
                     val on = model.selected?.contains(i) == true
                     val spoken = model.texts.getOrElse(i) { "" }
+                    val height by animateDpAsState(maxOf(2.dp, 44.dp * (max(0L, model.values.getOrElse(i) { 0L }).toFloat() / top)), tween(420, easing = FastOutSlowInEasing), label = "column")
+                    val fill by animateColorAsState(if (on) palette.series[0] else palette.other.copy(alpha = .5f), tween(220), label = "column colour")
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
                         .then(if (onPick != null) Modifier.clickable(onClickLabel = hint, role = Role.Button) { onPick(month) } else Modifier)
                         .semantics { contentDescription = spoken; selected = on }
                         .padding(top = 4.dp, bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.height(44.dp).padding(horizontal = 5.dp).widthIn(max = 22.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                            Box(Modifier.fillMaxWidth().height(maxOf(2.dp, 44.dp * (max(0L, model.values.getOrElse(i) { 0L }).toFloat() / top)))
-                                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(if (on) palette.series[0] else palette.other.copy(alpha = .5f)))
+                            Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(fill))
                         }
                         Text(if (model.labelled(i)) model.labels.getOrElse(i) { "" } else " ", color = if (on) ur.text else ur.muted, fontSize = 11.sp,
                             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
@@ -918,7 +971,11 @@ internal fun MonthStrip(model: StripModel, modifier: Modifier = Modifier, onPick
                 }
             }
         }
-        model.note?.let { Text(it, Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular)) }
+        // The comparison under it fades from one month's to the next. Over a single month the line keeps
+        // its height when there's none (the first month of the strip), so stepping doesn't move the page.
+        if (model.note != null || model.selected?.let { it.first == it.last } == true) Crossfade(model.note, animationSpec = tween(220), label = "strip note") { note ->
+            Text(note ?: " ", Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular))
+        }
     }
 }
 
@@ -1104,9 +1161,6 @@ internal fun MiniBars(model: MiniBarsModel, modifier: Modifier = Modifier, selec
     val both = stringResource(R.string.chart_and)
     val description = stringResource(R.string.chart_by_month, model.series.map { it.label }.reduceOrNull { a, b -> both.format(a, b) }.orEmpty())
     val n = model.labels.size
-    val seen = rememberSaveable { mutableStateOf(false) }
-    val grow = remember { Animatable(if (seen.value) 1f else 0f) }
-    LaunchedEffect(Unit) { seen.value = true; grow.animateTo(1f, tween(600, easing = FastOutSlowInEasing)) }
     val labelled = model.series.size == 1 && model.short.isNotEmpty()
     val current by rememberUpdatedState(selected)
     Column(modifier.fillMaxWidth()) {
@@ -1142,7 +1196,6 @@ internal fun MiniBars(model: MiniBarsModel, modifier: Modifier = Modifier, selec
                 val barGap = 3.dp.toPx()
                 val barWidth = min(22.dp.toPx(), (colWidth - barGap * (ns - 1)) / ns)
                 val radius = 4.dp.toPx()
-                val g = grow.value
                 val bars = ArrayList<Bar>()
                 val tops = FloatArray(n) { base }
                 for (i in 0 until n) {
@@ -1152,11 +1205,11 @@ internal fun MiniBars(model: MiniBarsModel, modifier: Modifier = Modifier, selec
                         val v = s.values.getOrElse(i) { 0L }
                         val left = colLeft + (colWidth - groupWidth) / 2 + k * (barWidth + barGap)
                         if (v > 0 && model.top > 0) {
-                            val h = upHeight * v / model.top * g
+                            val h = upHeight * v / model.top
                             barPath(left, base - h, barWidth, h, true, true, radius)?.let { bars.add(Bar(it, palette.color(s.color), i)) }
                             tops[i] = min(tops[i], base - h)
                         } else if (v < 0 && model.bottom < 0) {
-                            val h = downHeight * v / model.bottom * g
+                            val h = downHeight * v / model.bottom
                             barPath(left, base, barWidth, h, false, true, radius)?.let { bars.add(Bar(it, palette.colors.negative, i)) }
                         }
                     }
@@ -1187,7 +1240,7 @@ internal fun MiniBars(model: MiniBarsModel, modifier: Modifier = Modifier, selec
                     }
                     if (picked < 0) marks.forEach { (i, layout, top) ->
                         val cx = i * (colWidth + colGap) + colWidth / 2
-                        drawText(layout, topLeft = Offset((cx - layout.size.width / 2f).coerceIn(0f, max(0f, size.width - layout.size.width)), top - layout.size.height - 2.dp.toPx()), alpha = g)
+                        drawText(layout, topLeft = Offset((cx - layout.size.width / 2f).coerceIn(0f, max(0f, size.width - layout.size.width)), top - layout.size.height - 2.dp.toPx()))
                     }
                 }
             })
@@ -1220,9 +1273,12 @@ internal fun TileCard(tile: Tile, modifier: Modifier = Modifier) {
     Column(modifier.clip(shape).background(ur.surface).then(if (ur.dark) Modifier.border(1.dp, ur.border, shape) else Modifier)
         .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(tile.label, color = ur.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(tile.value, color = when (tile.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> ur.text },
-            fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        tile.note?.let { Text(it, color = ur.muted, fontSize = 12.sp, lineHeight = 16.sp) }
+        // A new figure fades in over the last one.
+        Crossfade(tile.value to tile.tone, animationSpec = tween(220), label = "tile") { (value, tone) ->
+            Text(value, color = when (tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> ur.text },
+                fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        tile.note?.let { note -> Crossfade(note, animationSpec = tween(220), label = "note") { Text(it, color = ur.muted, fontSize = 12.sp, lineHeight = 16.sp) } }
     }
 }
 
@@ -1233,4 +1289,12 @@ internal fun TilePair(tiles: List<Tile>, modifier: Modifier = Modifier) {
         tiles.forEach { TileCard(it, Modifier.weight(1f).fillMaxHeight()) }
         if (tiles.size == 1) Spacer(Modifier.weight(1f))
     }
+}
+
+/** A colour mixed toward white ([t] above 0) or black (below), solid either way: a category's tint of its group's colour. */
+internal fun Color.tinted(t: Float): Color {
+    if (t == 0f) return this
+    val to = if (t > 0f) 1f else 0f
+    val k = abs(t)
+    return Color(red + (to - red) * k, green + (to - green) * k, blue + (to - blue) * k, alpha)
 }

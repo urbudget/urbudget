@@ -44,23 +44,46 @@ function totalsBy(categories: Record<string, number>, scope: Scope, group: strin
 
 /** Whether the Category view shows every category on one ring, in place of the groups: kept, as it is how someone likes to read it. */
 const BY_KEY = "lb:reports:spendingBy";
-/** How strongly a category's colour is drawn on the ring of every category: its group's colour, lighter the further down its group it comes. */
-export const categoryShade = (rank: number) => Math.max(0.35, 1 - 0.18 * rank);
+/**
+ * A category's tint of its group's colour on the ring of every category: 0 is the colour itself,
+ * above it mixed toward white, below toward black (`tinted`). Down the group's order they alternate
+ * lighter and darker, spread evenly over the group, so neighbours never look alike, every one is
+ * drawn solid, and a category keeps its tint from one period to the next.
+ */
+export function categoryTint(place: number, count: number) {
+  if (place <= 0 || count <= 1) return 0;
+  const step = Math.ceil(place / 2);
+  return place % 2 ? (LIGHTEST * step) / Math.floor(count / 2) : (-DARKEST * step) / Math.floor((count - 1) / 2);
+}
+/** How far the lightest and darkest of a group's categories go toward white and black. */
+const LIGHTEST = 0.4,
+  DARKEST = 0.3;
 
-type CategoryRow = { key: string; label: string; value: number; color: string; shade?: number; sub?: string };
+type CategoryRow = { key: string; label: string; value: number; color: string; tint?: number; sub?: string };
+
+/** A group's categories in the budget's order, then any the report has that the budget doesn't list (such as spending with no category). */
+function groupOrder(scope: Scope, group: string, reported: Iterable<string>) {
+  return [
+    ...new Set([
+      ...scope.budget.categories.filter((c) => c.group === group && !c.paymentAccountId).map((c) => c.id),
+      ...[...reported].filter((id) => scope.groupOf.get(id) === group),
+    ]),
+  ];
+}
 
 /**
- * Every category on one ring: the groups in the budget's order, each group's categories largest
- * first and in tints of the group's colour, so the ring still reads by group. The list beside it
- * ranks the categories, each with its group.
+ * Every category on one ring: the groups in the budget's order, each group's categories in theirs
+ * and in tints of the group's colour, so the ring still reads by group and a category keeps its
+ * place and its tint from one period to the next. The list beside it ranks the categories, each
+ * with its group.
  */
 export function flatCategories(categories: Record<string, number>, scope: Scope): { ring: CategoryRow[]; rows: CategoryRow[] } {
   const totals = totalsBy(categories, scope, null, true);
   const ring = scope.spendingGroups.flatMap((g) =>
-    [...totals]
-      .filter(([id, value]) => scope.groupOf.get(id) === g && value !== 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([id, value], rank) => ({ key: id, label: scope.nameOf.get(id) ?? id, value, color: scope.colorOf(g), shade: categoryShade(rank), sub: g })),
+    groupOrder(scope, g, totals.keys()).flatMap((id, place, order) => {
+      const value = totals.get(id) ?? 0;
+      return value ? [{ key: id, label: scope.nameOf.get(id) ?? id, value, color: scope.colorOf(g), tint: categoryTint(place, order.length), sub: g }] : [];
+    }),
   );
   return { ring, rows: [...ring].sort((a, b) => b.value - a.value) };
 }
@@ -83,7 +106,7 @@ export function ByCategory({
   group?: string | null;
   onGroup?: (group: string | null) => void;
 }) {
-  const { data, budget, nameOf, spendingGroups, colorOf } = scope;
+  const { data, nameOf, spendingGroups, colorOf } = scope;
   const [ownGroup, setOwnGroup] = useState<string | null>(null);
   const group = onGroup ? (openGroup ?? null) : ownGroup;
   const setGroup = onGroup ?? setOwnGroup;
@@ -111,11 +134,8 @@ export function ByCategory({
   // One month's average is over its days (those so far, this month); a longer period's, over its months.
   const single = data.months.length === 1;
   // Colours follow the entity: groups by budget order; categories by their order in the group.
-  const order = group ? [...new Set([
-    ...budget.categories.filter((c) => c.group === group && !c.paymentAccountId).map((c) => c.id),
-    // Report-only buckets have names/groups, but never become budget envelopes.
-    ...Object.keys(data.categories).filter((id) => scope.groupOf.get(id) === group),
-  ])] : [];
+  // Report-only buckets have names and groups, but never become budget envelopes.
+  const order = group ? groupOrder(scope, group, Object.keys(data.categories)) : [];
   const catColor = (id: string) => {
     const i = order.indexOf(id);
     return i >= 0 && i < 7 ? SERIES(i) : OTHER;
@@ -136,10 +156,12 @@ export function ByCategory({
   const total = sum(rows.map((r) => r.value));
   const other = rows.filter((r) => r.color === OTHER && r.value > 0);
   // Every category has its own slice on the one ring; groups and a group's categories past the seventh share "Other".
+  // The ring keeps the budget's order, so each slice stays in its place from one period to the next; the list ranks them.
+  const ringOrder = group ? order : spendingGroups;
   const slices = all
     ? all.ring.filter((r) => r.value > 0)
     : [
-        ...rows.filter((r) => r.color !== OTHER && r.value > 0),
+        ...rows.filter((r) => r.color !== OTHER && r.value > 0).sort((a, b) => ringOrder.indexOf(a.key) - ringOrder.indexOf(b.key)),
         ...(other.length ? [{ key: "__other", label: t("Other"), value: sum(other.map((r) => r.value)), color: OTHER }] : []),
       ];
   const top = rows[0];

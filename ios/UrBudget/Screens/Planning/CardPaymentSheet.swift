@@ -128,9 +128,7 @@ struct CardPaymentSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                if saving {
-                    ProgressView()
-                } else {
+                SlowSpinner(busy: saving) {
                     Button("Pay", action: pay).fontWeight(.semibold).disabled(amount <= 0 || sources.isEmpty || keypad && pad.cents == nil)
                 }
             }
@@ -151,7 +149,7 @@ struct CardPaymentSheet: View {
                 .padding(.bottom, 8)
                 // The page's own ground behind it, so what scrolls under isn't read through its edges.
                 .background(Color.groupedBackground)
-                .disabled(saving)
+                .lockedWhileSaving(saving)
             }
         }
     }

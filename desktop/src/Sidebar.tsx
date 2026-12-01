@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Archive, ArchiveRestore, ArrowDown, ArrowLeftRight, ArrowUp, ChartColumn, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsUpDown, Download, FileUp, FolderOpen, Info, Landmark, LayoutGrid, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Tags } from "lucide-react";
-import { Menu, startEdge, useContextMenu, useToast, type MenuItem } from "./ui";
+import { Menu, Reveal, startEdge, useChanged, useContextMenu, usePageData, useToast, type MenuItem } from "./ui";
 import { accountType, inNetWorth, typeName } from "./accounts";
 import { uncategorizedCounts } from "./uncategorized";
 import { api, type BudgetListing } from "./bridge";
@@ -104,6 +104,9 @@ function ResizeHandle({ width, setWidth }: { width: number; setWidth: (w: number
   );
 }
 
+/** The budgets the switcher lists: the library's, less those in Trash. */
+const readBudgets = async () => (await api.listBudgets()).filter((row) => !["trashed", "purged"].includes(row.lifecycle ?? "active"));
+
 function BudgetSwitcher({
   budget,
   collapsed,
@@ -119,9 +122,19 @@ function BudgetSwitcher({
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [budgets, setBudgets] = useState<BudgetListing[]>([]);
+  // The library is read as the budget opens (it's quick, and local), so the menu opens on it at
+  // once; each time it opens it's read again, in place. Another budget reads it afresh.
+  const library = usePageData<BudgetListing[]>("budgetList", "", readBudgets, [], { service: true });
+  const budgets = library.data ?? (library.error ? [] : null);
+  // Clicked before the first read is in: the menu opens once it is, rather than empty and growing.
+  const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    if (!opening || !budgets) return;
+    setOpening(false);
+    setOpen(true);
+  }, [opening, budgets]);
   const items: MenuItem[] = [
-    ...budgets.map((b) => ({
+    ...(budgets ?? []).map((b) => ({
       label: b.name,
       icon: b.current ? <Check size={14} /> : undefined,
       hint: b.currency,
@@ -141,8 +154,10 @@ function BudgetSwitcher({
         aria-expanded={open}
         title={collapsed ? budget.name : t("Switch budget")}
         onClick={() => {
-          void api.listBudgets().then(rows => setBudgets(rows.filter(row => !["trashed", "purged"].includes(row.lifecycle ?? "active")))).catch(() => setBudgets([]));
-          setOpen(!open);
+          if (open) return setOpen(false);
+          library.reload();
+          if (budgets) setOpen(true);
+          else setOpening(true);
         }}
       >
         <span className="brand-mark">{budget.name.trim().slice(0, 2).toUpperCase() || "LB"}</span>
@@ -397,11 +412,12 @@ export function Sidebar({
           <NavItem collapsed={collapsed} active={page === "payees"} icon={<Tags size={16} strokeWidth={1.75} />} onClick={() => onNavigate("payees")}>
             {t("Payees & rules")}
           </NavItem>
-          {importing !== undefined && (
+          {/* It opens and folds as an import starts and ends, rather than shoving the rest down. */}
+          <Reveal open={importing !== undefined} className="nav-reveal">
             <NavItem collapsed={collapsed} active={page === "import"} icon={<FileUp size={16} strokeWidth={1.75} />} onClick={() => onNavigate("import")}>
               {importing ? t("Importing into {account}", { account: importing }) : t("Importing a file")}
             </NavItem>
-          )}
+          </Reveal>
           {/* All transactions sits last, just above the accounts it covers. */}
           <NavItem
             collapsed={collapsed}
@@ -506,11 +522,7 @@ export function Sidebar({
                                   <span className="sr-only">{tn(needs, ", {count} needs a category", ", {count} need a category")}</span>
                                 </span>
                               )}
-                              {!!pending && (
-                                <span className="badge" title={tn(pending, "{count} to approve", "{count} to approve")}>
-                                  {pending}
-                                </span>
-                              )}
+                              <ApprovalBadge pending={pending ?? 0} />
                               <span className={`num ${tone(balance)}`}>{money(balance)}</span>
                             </button>
                             <button
@@ -556,4 +568,38 @@ export function Sidebar({
       )}
     </aside>
   );
+}
+
+/**
+ * An account's count of transactions to approve. A new count pops in; once the last is approved,
+ * a tick shows for a moment and fades rather than the count vanishing.
+ */
+function ApprovalBadge({ pending }: { pending: number }) {
+  const [last, setLast] = useState(pending);
+  const [done, setDone] = useState(false);
+  // Worked out while rendering, so the tick takes the count's place in the same frame.
+  if (pending !== last) {
+    setLast(pending);
+    setDone(pending === 0 && last > 0);
+  }
+  useEffect(() => {
+    if (!done) return;
+    const id = setTimeout(() => setDone(false), 1600);
+    return () => clearTimeout(id);
+  }, [done]);
+  // The count the sidebar opens with simply shows; it pops only to a new one.
+  const changed = useChanged(pending);
+  if (pending > 0)
+    return (
+      <span key={pending} className={`badge${changed ? " pop" : ""}`} title={tn(pending, "{count} to approve", "{count} to approve")}>
+        {pending}
+      </span>
+    );
+  if (done)
+    return (
+      <span className="badge done" aria-hidden>
+        <Check size={10} strokeWidth={3} />
+      </span>
+    );
+  return null;
 }

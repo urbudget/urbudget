@@ -47,6 +47,8 @@ class BudgetEditGuard private constructor(
                 "assignAmount" -> records(budget, identity, listOf("assignments" to mapOf("month" to action.optString("month"), "categoryId" to action.optString("categoryId"))))
                 "setBudgetPlanning" -> records(budget, identity, listOf("ynabMonths" to mapOf("month" to action.optString("month"))), listOf("expectedIncome"))
                 "organizeCategory" -> records(budget, identity, listOf("categories" to mapOf("id" to action.optString("id"))), listOf("categoryOrder", "groupOrder"))
+                // The engine applies a whole arrangement to the budget as it is then (a sync meanwhile included), so only the budget must be the same.
+                "arrangeCategories" -> records(budget, identity, emptyList())
                 "reorderPayeeRule" -> records(budget, identity, emptyList(), listOf("payeeRules"))
                 else -> whole(budget, identity)
             }

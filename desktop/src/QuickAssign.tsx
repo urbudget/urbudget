@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ChevronRight, LoaderCircle } from "lucide-react";
+import { AlertTriangle, ChevronRight } from "lucide-react";
 import { api } from "./bridge";
 import { useCalculationMonth } from "./useCalculationMonth";
 import { Modal } from "./forms";
@@ -8,6 +8,7 @@ import { money, monthOnly, shiftMonth } from "./format";
 import type { CategorySummary } from "./CategoryRow";
 import type { Budget, Summary } from "./types";
 import { getLanguage, msg, t, tn } from "./i18n";
+import { PageProgress, Reveal, SlowSpinner, useOpenWhenReady, usePageData } from "./ui";
 
 type Group = "fund" | "history" | "cleanup";
 export const AUTO_ASSIGN: { mode: string; label: string; group: Group; hint: string }[] = [
@@ -44,51 +45,29 @@ type Change = { id: string; before: number; after: number };
 type Outcome = { total: number; changes: Change[] };
 
 type Preview = Record<string, Outcome | null>;
-/**
- * Previews already worked out, per budget (the same object until it changes) and per month and
- * selection. Coming back to the budget, another month or an earlier selection costs nothing.
- */
-const previews = new WeakMap<Budget, Map<string, Preview>>();
 
-/** What each quick-assign option would change, worked out in one call. Null while it works. */
+/**
+ * What each quick-assign option would change, worked out in one call (ui/page.tsx keeps it, per
+ * month and selection): `preview` is null while it works. `shown` is what to show meanwhile:
+ * after an edit, the same categories' last figures, rather than every option blanking at each
+ * change; never another selection's or month's.
+ */
 function useAutoAssignPreview(budget: Budget, month: string, ids: string[], all: boolean, asOfMonth: string) {
-  const key = JSON.stringify([month, asOfMonth, all, ids]);
-  const cached = () => previews.get(budget)?.get(key) ?? null;
-  const [state, setState] = useState<{ budget: Budget; key: string; preview: Preview | null; error: boolean }>(() => ({ budget, key, preview: cached(), error: false }));
-  const matches = state.budget === budget && state.key === key;
-  const preview = matches ? state.preview : cached();
-  const error = matches && state.error;
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const known = cached();
-    setState({ budget, key, preview: known, error: false });
-    if (known) return;
-    const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      let out: Preview;
-      try {
-        const result = await api.autoAssignPreview(budget, month, ids, all, { asOfMonth, signal: controller.signal });
-        out = Object.fromEntries(
-          AUTO_ASSIGN.map(({ mode }) => {
-            const changes = result[mode];
-            return [mode, changes ? { total: changes.reduce((n, c) => n + c.after - c.before, 0), changes } : null];
-          }),
-        );
-      } catch {
-        if (!controller.signal.aborted) setState({ budget, key, preview: null, error: true });
-        return;
-      }
-      if (controller.signal.aborted) return;
-      if (!previews.has(budget)) previews.set(budget, new Map());
-      previews.get(budget)!.set(key, out);
-      setState({ budget, key, preview: out, error: false });
-    }, 300);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [budget, key, attempt]);
-  return { preview, error, retry: () => setAttempt((n) => n + 1) };
+  const page = usePageData<Preview>(
+    "quickAssign",
+    [month, asOfMonth, all, ids],
+    async (signal) => {
+      const result = await api.autoAssignPreview(budget, month, ids, all, { asOfMonth, signal });
+      return Object.fromEntries(
+        AUTO_ASSIGN.map(({ mode }) => {
+          const changes = result[mode];
+          return [mode, changes ? { total: changes.reduce((n, c) => n + c.after - c.before, 0), changes } : null];
+        }),
+      );
+    },
+    [budget],
+  );
+  return { preview: page.current ? page.data! : null, shown: page.data ?? null, slow: page.slow, error: !!page.error, retry: page.reload };
 }
 
 /** "+1,234.56" or "−1,234.56", with a real minus sign. */
@@ -113,13 +92,17 @@ export function QuickAssign({
   onApply: (mode: string, label: string, change: number, asOfMonth: string) => void;
 }) {
   const asOfMonth = useCalculationMonth();
-  const { preview, error, retry } = useAutoAssignPreview(budget, month, ids, all, asOfMonth);
+  const { preview, shown, slow, error, retry } = useAutoAssignPreview(budget, month, ids, all, asOfMonth);
   const [open, setOpen] = useState<string | null>(null);
   const option = AUTO_ASSIGN.find((o) => o.mode === open);
+  // Figures held from before an edit can't be opened until they're worked out again: the window's
+  // line, and dimming them, only once that's slow. With none yet, the spinner beside the title.
+  const held = !!shown && !preview && !error;
   return (
-    <section className="quick-assign" aria-label={t("Quick assign")}>
+    <section className={`quick-assign${slow && shown ? " stale" : ""}`} aria-label={t("Quick assign")} aria-busy={!preview && !error}>
+      <PageProgress active={slow && held} />
       <h3>
-        {t("Quick assign")} {!preview && !error && <LoaderCircle size={12} className="spin muted" aria-label={t("Calculating")} />}
+        {t("Quick assign")} {!shown && !error && <SlowSpinner size={12} label={t("Calculating")} />}
       </h3>
       <p className="quick-hint">{t("Each option shows its changes first.")}</p>
       {error && (
@@ -128,12 +111,12 @@ export function QuickAssign({
         </p>
       )}
       {GROUPS.map((g) => (
-        <div key={g.id} className="quick-group" role="group" aria-label={t(g.title)}>
+        <div key={g.id} className="quick-group" role="group" aria-label={t(g.title)} inert={held || undefined}>
           <h4>{t(g.title)}</h4>
           {AUTO_ASSIGN.filter((o) => o.group === g.id).map(({ mode, label, hint }) => {
-            const outcome = preview?.[mode];
+            const outcome = shown?.[mode];
             const change = outcome?.total ?? 0;
-            const ready = preview !== null;
+            const ready = shown !== null;
             return (
               <button
                 key={mode}
@@ -144,7 +127,7 @@ export function QuickAssign({
               >
                 <span className="quick-label">{t(label)}</span>
                 <span className={`quick-amount${change > 0 ? " up" : change < 0 ? " down" : ""}`}>
-                  {!ready ? "…" : outcome === null ? "—" : outcome?.changes.length ? signed(change) : t("No change")}
+                  {!ready ? "" : outcome === null ? "—" : outcome?.changes.length ? signed(change) : t("No change")}
                 </span>
                 <ChevronRight size={14} className="quick-chevron" aria-hidden />
               </button>
@@ -155,6 +138,7 @@ export function QuickAssign({
       {option &&
         createPortal(
           <QuickAssignDialog
+            key={option.mode}
             option={option}
             outcome={error ? null : preview ? preview[option.mode] : undefined}
             budget={budget}
@@ -270,32 +254,30 @@ function QuickAssignDialog({
   close: () => void;
   confirm: (change: number) => void;
 }) {
-  const key = JSON.stringify([month, asOfMonth, option.mode, ids, all]);
-  const [result, setResult] = useState<{ budget: Budget; key: string; summary?: Summary; error?: string } | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const resultMatches = result?.budget === budget && result.key === key;
-  const after = resultMatches ? result.summary : undefined;
-  const resultError = resultMatches ? result.error : undefined;
-  useEffect(() => {
-    setResult(null);
-    if (!outcome) return;
-    const controller = new AbortController();
-    void api.autoAssignResult(budget, month, option.mode, ids, all, { asOfMonth, signal: controller.signal })
-      .then((summary) => {
-        if (controller.signal.aborted) return;
-        const categories = new Set(summary.categories.map((c) => c.id));
-        if (outcome.changes.some((c) => !categories.has(c.id))) throw new Error("The resulting summary is missing a changed category.");
-        setResult({ budget, key, summary });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) setResult({ budget, key, error: String(error) });
-      });
-    return () => controller.abort();
-  }, [budget, key, outcome, attempt]);
+  // A change from elsewhere while it's open (a sync, say) works it out again: the last figures
+  // stay meanwhile, rather than the dialog emptying, and only fresh ones can be applied.
+  const heldOutcome = useRef(outcome);
+  if (outcome !== undefined) heldOutcome.current = outcome;
+  const shownOutcome = outcome !== undefined ? outcome : heldOutcome.current;
+  const result = usePageData<Summary>(
+    "quickAssignResult",
+    [month, asOfMonth, option.mode, ids, all],
+    shownOutcome === null ? null : (signal) => api.autoAssignResult(budget, month, option.mode, ids, all, { asOfMonth, signal }),
+    [budget],
+  );
+  const after = result.data;
+  // Every category the preview changes is in the budget it leaves, or the figures don't add up.
+  const missing = !!after && !!shownOutcome && shownOutcome.changes.some((c) => !after.categories.some((x) => x.id === c.id));
+  const resultError = result.error ?? (missing ? "missing" : undefined);
+  const resultFresh = result.current && !resultError;
+  // It opens once its figures are in, when that's soon, so it doesn't open small and grow.
+  // When they take longer it opens saying it's working them out, and grows to them.
+  const pending = !resultError && shownOutcome !== null && !after;
+  const visible = useOpenWhenReady(!pending);
   const reset = RESETS.has(option.mode);
   const name = (id: string) => budget.categories.find((c) => c.id === id)?.name ?? id;
   const availableAfter = new Map(after?.categories.map((c) => [c.id, c.available]) ?? []);
-  const rows: Row[] = (after ? outcome?.changes ?? [] : [])
+  const rows: Row[] = (after ? shownOutcome?.changes ?? [] : [])
     .map((c) => {
       const availableBefore = summaries.get(c.id)?.available ?? 0;
       const card = !!budget.categories.find((x) => x.id === c.id)?.paymentAccountId;
@@ -304,13 +286,16 @@ function QuickAssignDialog({
     .sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before) || a.name.localeCompare(b.name));
   // The example names a category that gets money where it can: "spent 0.00 on average" explains little.
   const sample = RESETS.has(option.mode) ? rows[0] : (rows.find((r) => r.after > 0) ?? rows[0]);
-  const total = outcome?.total ?? 0;
+  const total = shownOutcome?.total ?? 0;
+  // What Apply names: the categories the preview counted, known before the rest is worked out.
+  const changing = resultError || !shownOutcome ? 0 : shownOutcome.changes.length;
   const unassignedAfter = after?.readyToAssign ?? 0;
   const shortfalls = after?.futureShortfalls ?? [];
   const overspent = rows.filter((r) => r.availableAfter < 0 && r.availableAfter < r.availableBefore).length;
   const scope = all
     ? tn(count, "All {count} visible category in {month}", "All {count} visible categories in {month}", { month: monthOnly(month) })
     : tn(count, "{count} selected category in {month}", "{count} selected categories in {month}", { month: monthOnly(month) });
+  if (!visible) return null;
   return (
     <Modal title={t("Quick assign: {option}", { option: t(option.label) })} close={close}>
       <div className="qa-dialog">
@@ -318,16 +303,22 @@ function QuickAssignDialog({
         <p className="qa-scope">{scope}</p>
         {resultError ? (
           <p className="notice error" role="alert">
-            {t("Could not calculate the resulting budget.")} <button className="link-button" onClick={() => setAttempt((n) => n + 1)}>{t("Retry result")}</button>
+            {t("Could not calculate the resulting budget.")}{" "}
+            <button className="link-button" onClick={result.reload}>
+              {t("Retry result")}
+            </button>
           </p>
-        ) : outcome === undefined || (outcome && !after) ? (
-          <p className="qa-loading">
-            <LoaderCircle size={14} className="spin" /> {t("Working out the changes…")}
-          </p>
-        ) : outcome === null ? (
-          <p className="notice error">{t("This option can’t be worked out for these categories.")}</p>
         ) : (
-          <>
+          shownOutcome === null && <p className="notice error">{t("This option can’t be worked out for these categories.")}</p>
+        )}
+        {/* Open while waiting only when that's slow: say so at once. */}
+        <Reveal open={pending}>
+          <p className="qa-loading">
+            <SlowSpinner size={14} wait={0}>{t("Working out the changes…")}</SlowSpinner>
+          </p>
+        </Reveal>
+        <Reveal open={!resultError && !!shownOutcome && !!after}>
+          <div className="qa-result">
             <div className="qa-stats">
               <div>
                 <span>{total >= 0 ? t("Assigns") : t("Returns")}</span>
@@ -404,8 +395,8 @@ function QuickAssignDialog({
                 </span>
               </p>
             )}
-          </>
-        )}
+          </div>
+        </Reveal>
         <div className="modal-actions qa-actions">
           <small className="muted">{t("You can undo this afterwards.")}</small>
           <button className="secondary" onClick={close} data-autofocus={reset || undefined}>
@@ -413,11 +404,11 @@ function QuickAssignDialog({
           </button>
           <button
             className={reset ? "danger" : "primary"}
-            disabled={!after || !!resultError || !outcome?.changes.length}
+            disabled={!resultFresh || !after || !outcome?.changes.length}
             data-autofocus={!reset || undefined}
             onClick={() => confirm(total)}
           >
-            {rows.length ? tn(rows.length, "Apply to {count} category", "Apply to {count} categories") : t("Apply")}
+            {changing ? tn(changing, "Apply to {count} category", "Apply to {count} categories") : t("Apply")}
           </button>
         </div>
       </div>

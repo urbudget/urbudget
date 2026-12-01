@@ -51,10 +51,12 @@ struct UnassignedSheet: View {
     @Environment(\.dismiss) private var dismiss
     var assignTo: () -> Void
     var editIncome: () -> Void
-    @State private var outcomes: [String: Int64] = [:]
+    /// What each Quick assign option would change, kept per month, so the sheet opens with them.
+    @State private var outcomes = Loaded<[String: Int64]>()
     @State private var allChanges = false
-    /// Cash age in days (nil while it's worked out, -1 when there isn't one yet).
-    @State private var cashAge: Int64?
+    /// Cash age in days (-1 when there isn't one yet), kept per month.
+    @State private var age = Loaded<Int64>()
+    private var cashAge: Int64? { age.value }
 
     var body: some View {
         let currency = store.currency
@@ -107,9 +109,10 @@ struct UnassignedSheet: View {
                 ForEach(quickAssignGroups, id: \.self) { group in
                     Section(groupTitle(group)) {
                         ForEach(quickAssignModes.filter { $0.group == group }) { mode in
-                            QuickModeRow(mode: mode, outcome: outcomes[mode.id], currency: currency)
+                            QuickModeRow(mode: mode, outcome: outcomes.value?[mode.id], currency: currency)
                         }
                     }
+                    .heldStill(outcomes.held)
                 }
                 if !changes.isEmpty { changesSection(changes) }
             }
@@ -121,13 +124,13 @@ struct UnassignedSheet: View {
             .navigationDestination(for: QuickMode.self) { QuickAssignPreview(mode: $0) { dismiss() } }
         }
         .sheetDetents([.large])
-        .task(id: store.version) { await quickAssignOutcomes(store, into: $outcomes) }
-        .task(id: "\(store.version):\(store.month)") {
+        .loadPage("unassigned.outcomes", scope: store.month, version: store.version, into: $outcomes) {
+            try await quickAssignOutcomes(store)
+        }
+        .loadPage("unassigned.age", scope: store.month, version: store.version, into: $age) { [month = store.month] in
             // As the desktop's month summary works it out: the reports engine for this month alone.
-            let month = store.month
             let report = try? await store.query("reports", ["from": .string(month), "to": .string(month), "accountIds": [], "categoryIds": []])
-            guard !Task.isCancelled else { return }
-            cashAge = report.map { $0["ageOfMoney"].isNull ? -1 : $0.long("ageOfMoney") } ?? -1
+            return report.map { $0["ageOfMoney"].isNull ? -1 : $0.long("ageOfMoney") } ?? -1
         }
     }
 
@@ -201,16 +204,21 @@ struct UnassignedSheet: View {
 
 /// What each Quick assign option would change in total (for `categories`, or every visible one),
 /// worked out while a sheet is open.
-@MainActor func quickAssignOutcomes(_ store: BudgetStore, categories: [String]? = nil, into outcomes: Binding<[String: Int64]>) async {
-    guard let budget = store.budget, let summary = store.summary else { return }
+/// They're shown together once all are known: one row at a time, each changing its look, the list
+/// would ripple for as long as they took. Until then the last ones stay.
+@MainActor func quickAssignOutcomes(_ store: BudgetStore, categories: [String]? = nil) async throws -> [String: Int64] {
+    guard let budget = store.budget, let summary = store.summary else { throw CancellationError() }
     let month = store.month
     let before = summary.long("assigned")
+    var found: [String: Int64] = [:]
     for mode in quickAssignModes {
         var params = quickAssignParams(budget, month: month, mode: mode.id, categories: categories)
         params["previewMonth"] = .string(month)
-        guard let result = try? await store.query("workflow", params), !Task.isCancelled else { continue }
-        outcomes.wrappedValue[mode.id] = result["summary"].long("assigned") - before
+        let result = try? await store.query("workflow", params)
+        try Task.checkCancellation()
+        if let result { found[mode.id] = result["summary"].long("assigned") - before }
     }
+    return found
 }
 
 /// A Quick assign option with what it would change; it opens its preview unless it changes nothing.
@@ -227,11 +235,11 @@ private struct QuickModeRow: View {
         let value = Text(outcomeText)
             .monospacedDigit()
             .foregroundStyle(outcome == nil || outcome == 0 ? Color.secondary : outcome! > 0 ? Color.urPositive : Color.urNegative)
-        if outcome == 0 {
-            HStack { label; Spacer(); value }
-        } else {
-            NavigationLink(value: mode) { HStack { label; Spacer(); value } }
-        }
+            .contentTransition(.numericText())
+        // Always a link, turned off when it would change nothing, so the row keeps its shape (and
+        // its figure its place) as what it would do is worked out.
+        NavigationLink(value: mode) { HStack { label; Spacer(); value } }
+            .disabled(outcome == 0)
     }
 
     /// "+45.00", "No change", or "…" while it's worked out.
@@ -247,7 +255,12 @@ struct GroupQuickAssignSheet: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var group: String
-    @State private var outcomes: [String: Int64] = [:]
+    @State private var outcomes = Loaded<[String: Int64]>()
+
+    private struct GroupScope: Hashable {
+        var group: String
+        var month: String
+    }
 
     private var ids: [String] {
         (store.budget?.rows("categories") ?? []).filter { !$0.flag("hidden") && $0.text("group") == group }.map { $0.text("id") }
@@ -260,9 +273,10 @@ struct GroupQuickAssignSheet: View {
                 ForEach(quickAssignGroups, id: \.self) { section in
                     Section(quickAssignGroupName(section)) {
                         ForEach(quickAssignModes.filter { $0.group == section }) { mode in
-                            QuickModeRow(mode: mode, outcome: outcomes[mode.id], currency: store.currency)
+                            QuickModeRow(mode: mode, outcome: outcomes.value?[mode.id], currency: store.currency)
                         }
                     }
+                    .heldStill(outcomes.held)
                 }
             }
             .groupedList()
@@ -272,7 +286,9 @@ struct GroupQuickAssignSheet: View {
             .navigationDestination(for: QuickMode.self) { QuickAssignPreview(mode: $0, categories: ids, scope: group) { dismiss() } }
         }
         .sheetDetents([.large])
-        .task(id: store.version) { await quickAssignOutcomes(store, categories: ids, into: $outcomes) }
+        .loadPage("group.outcomes", scope: GroupScope(group: group, month: store.month), version: store.version, into: $outcomes) {
+            try await quickAssignOutcomes(store, categories: ids)
+        }
     }
 }
 
@@ -295,9 +311,19 @@ private struct QuickAssignPreview: View {
     var categories: [String]? = nil
     var scope: String? = nil
     var done: () -> Void
-    @State private var preview: JSON?
-    @State private var failed: String?
+    /// What the option would do, kept per option and month, so going back to one opens on it.
+    @State private var previewed = Loaded<JSON>()
     @State private var saving = false
+    /// Why applying it failed.
+    @State private var applyError: String?
+    private var preview: JSON? { previewed.value }
+    private var failed: String? { applyError ?? previewed.error }
+
+    private struct PreviewScope: Hashable {
+        var mode: String
+        var categories: [String]?
+        var month: String
+    }
 
     var body: some View {
         let currency = store.currency
@@ -315,7 +341,6 @@ private struct QuickAssignPreview: View {
                 Text(scopeText(visible: visible, month: month))
             }
             if let failed { FormErrorView(message: failed) }
-            if preview == nil && failed == nil { ProgressView().frame(maxWidth: .infinity) }
             if let after {
                 figuresSection(after, summary: summary, assigns: assigns, returns: returns, changed: rows.count, visible: visible, currency: currency)
                 if after.long("readyToAssign") < 0 {
@@ -338,23 +363,26 @@ private struct QuickAssignPreview: View {
         .inlineTitle()
         .safeAreaInset(edge: .bottom) {
             Button(action: apply) {
-                HStack(spacing: 8) {
-                    if saving { ProgressView().tint(.white) }
-                    applyLabel(rows.count)
-                }
-                .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
+                SlowSpinner(busy: saving, tint: .white) { applyLabel(rows.count) }
+                    .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.borderedProminent)
             .tint(["resetAvailable", "resetAssigned"].contains(mode.id) ? .urNegative : .urAccent)
-            .disabled(rows.isEmpty || saving)
+            // What it would do is shown for the budget as it stands before it applies: not while
+            // an earlier snapshot's preview is held.
+            .disabled(rows.isEmpty || previewed.held)
+            .lockedWhileSaving(saving)
             .padding()
             .background(.bar)
         }
-        .task(id: store.version) {
-            guard let budget = store.budget else { return }
+        .pageProgress(previewed)
+        // A preview worked out again (the budget changed under it) moves to its new figures.
+        .loadPage("quickAssign.preview", scope: PreviewScope(mode: mode.id, categories: categories, month: month),
+                  version: store.version, into: $previewed) { [mode, categories] in
+            guard let budget = store.budget else { throw CancellationError() }
             var params = quickAssignParams(budget, month: month, mode: mode.id, categories: categories)
             params["previewMonth"] = .string(month)
-            do { preview = try await store.query("workflow", params) } catch { failed = BudgetStore.readable(error) }
+            return try await store.query("workflow", params)
         }
     }
 
@@ -424,7 +452,7 @@ private struct QuickAssignPreview: View {
         let params = quickAssignParams(budget, month: store.month, mode: mode.id, categories: categories)
         let rows = preview.map(changedRows) ?? []
         let change = rows.reduce(Int64(0)) { $0 + $1.after - $1.before }
-        attempt($failed, saving: $saving) {
+        attempt($applyError, saving: $saving) {
             try await store.committing("workflow", params)
             let amount = money(Int64(change.magnitude), store.currency)
             store.showToast(change >= 0 ? String(localized: "\(mode.label): assigned \(amount).")

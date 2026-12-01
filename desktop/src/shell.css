@@ -58,6 +58,9 @@ nav,
   flex-direction: column;
   gap: var(--stack-gap);
 }
+nav > .nav-reveal {
+  --reveal-gap: var(--stack-gap);
+}
 .nav-item {
   position: relative;
   display: flex;
@@ -427,31 +430,6 @@ nav,
   min-height: 0;
   overflow: auto;
 }
-/* "Updating totals" floats over the top of the page in a small pill: out of the flow, so it
-   comes and goes without moving the page under it. */
-.calculating {
-  position: relative;
-  flex: none;
-  height: 0;
-}
-.calculating > span {
-  position: absolute;
-  top: 8px;
-  left: 50%;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-  box-shadow: 0 0 0 1px var(--border), var(--shadow);
-  transform: translateX(-50%);
-  pointer-events: none;
-}
 .page-scroll.fill {
   display: flex;
   flex-direction: column;
@@ -734,6 +712,43 @@ nav,
   line-height: 16px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+/* A new count pops in; the last approval leaves a tick that fades (ApprovalBadge). */
+.badge.pop {
+  animation: badge-pop 0.24s var(--ease);
+}
+.badge.done {
+  display: grid;
+  place-items: center;
+  background: var(--positive-soft);
+  color: var(--positive);
+  animation: badge-done 1.6s var(--ease) forwards;
+}
+@keyframes badge-pop {
+  from {
+    transform: scale(0.7);
+  }
+}
+@keyframes badge-done {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  15%,
+  75% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .badge.pop,
+  .badge.done {
+    animation: none;
+  }
 }
 
 /* A tracking account left out of net worth: its balance is shown, but muted and in italics. */

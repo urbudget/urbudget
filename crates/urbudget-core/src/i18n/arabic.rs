@@ -401,6 +401,8 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("The month note is too long.", "ملاحظة الشهر طويلة جدًا."),
     ("Invalid saved month notes.", "ملاحظات الأشهر المحفوظة غير صالحة."),
     ("Enter a category group name.", "أدخل اسم مجموعة الفئات."),
+    ("Choose how to arrange the categories.", "اختر طريقة ترتيب الفئات."),
+    ("Two groups have the same name.", "مجموعتان بالاسم نفسه."),
     ("Category not found.", "الفئة غير موجودة."),
     ("Enter a group name.", "أدخل اسم المجموعة."),
     ("Credit payment categories belong to their accounts and cannot be deleted.", "فئات دفعات بطاقات الائتمان تتبع حساباتها، ولا يمكن حذفها."),

@@ -27,7 +27,7 @@ import { ImportPage, type ImportState } from "./import/ImportPage";
 import { applyToLatest, fixesNote } from "./import/model";
 import { BankSync, BankSyncDetails, syncHelpText } from "./BankSync";
 import { Payees } from "./PayeesPage";
-import { Reports } from "./Reports";
+import { Reports, warmReports } from "./Reports";
 import { BudgetPage } from "./BudgetPage";
 import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
 import { useCloud } from "./cloud";
@@ -47,7 +47,7 @@ import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
 import { groupNames } from "./categories";
-import { HeaderSlotElements, Menu, MonthPicker, useToast } from "./ui";
+import { HeaderSlotElements, Menu, MonthPicker, PageProgressSlot, SlowSpinner, keepPagesFor, useToast } from "./ui";
 import { useTheme } from "./theme";
 import { useLearnPayee } from "./useLearnPayee";
 import { useSteady } from "./useSteady";
@@ -60,6 +60,9 @@ import { getDirection, list, msg, t, tn, useLanguage } from "./i18n";
 import { id, today, type Account, type Budget, type Category, type Transaction } from "./types";
 import type { RegisterFilter } from "./Register";
 import "./shell.css";
+
+/** How long after the last change the window counts as quiet, for work done ahead. */
+const QUIET_AFTER = 3000;
 
 type Dialog =
   | { type: "account"; account?: Account; focusLoan?: boolean }
@@ -198,7 +201,7 @@ function SyncStatus({
 
 export default function App() {
   // The whole window renders again in a newly chosen language, keeping everything open.
-  useLanguage();
+  const language = useLanguage();
   const [month, setMonth] = useState(today().slice(0, 7));
   const [dialog, setDialog] = useState<Dialog>(null);
   // The setup walkthrough, when it has the window: on answers for a budget not made yet, or on the open budget.
@@ -212,16 +215,30 @@ export default function App() {
       (!!dialog && !["confirm", "newBudget", "manageBudgets", "planner"].includes(dialog.type)),
   );
   const { budget, summary: currentSummary, edit, sync, metadata, budgetId } = model;
+  // What pages keep of what they showed is of the budget open: opening another forgets it, here,
+  // before any page renders, so none can show the last budget's figures even for a frame.
+  keepPagesFor(budgetId);
   // The budget's Interactive Brokers accounts sync once a day, shortly after the app opens.
   useDailyIbkrSync(budget, model.transform);
   const summary = currentSummary ?? model.displaySummary;
+  // The month the Budget page shows: the one asked for once its figures are in, the last one until then.
+  const shownMonth = currentSummary ? month : model.displayMonth;
+  // Which way the last step went, for the month's name to slide in from that side.
+  const lastShown = useRef(shownMonth);
+  const stepFrom = useRef<"end" | "start" | null>(null);
+  if (lastShown.current !== shownMonth) {
+    stepFrom.current = shownMonth > lastShown.current ? "end" : "start";
+    lastShown.current = shownMonth;
+  }
   // What the window shows of a save in progress: nothing for a quick one (most take ~50 ms), so
   // adding a transaction doesn't flash a dialog, a spinner and greyed-out buttons.
   const operation = useSteady(model.operation, (o) => !!o);
   // Longer than the 400 ms autosave delay, so an ordinary edit doesn't blink "Unsaved".
   const shownSync = useSteady(sync, (s) => s === "saving" || s === "pending", 700);
   // Every edit recalculates the month, usually in a few ms, so "Updating totals" shows only when
-  // that's slow. The page goes inert straight away either way, so nothing acts on stale totals.
+  // that's slow, and only then does the page go inert. Going inert at every edit dropped the
+  // keyboard's place (Enter after an amount moves to the next, which then lost focus) and the
+  // pointer's hover; edits made meanwhile are turned away anyway (editCalculated).
   const calculating = useSteady(!currentSummary, (c) => c);
   const learn = useLearnPayee(model.transform, model.undo);
   // "Create category" in the transaction dialog's category field.
@@ -247,6 +264,24 @@ export default function App() {
   useUsageCounts();
   const startPage = (): Page => (getPref("startPage") === "transactions" ? "transactions" : "budget");
   const [page, setPage] = useState<Page>(startPage);
+  // Reports' overview is worked out ahead, so opening it finds its figures: once for the budget
+  // and language (an edit since leaves them held, worked out again in place when Reports opens),
+  // never while Reports is open, which reads its own, and only while the window is quiet, so it
+  // never goes ahead of a save or a recalculation in the engine's one queue. (The register's
+  // default view and the sidebar read nothing that isn't already in the budget; the budget
+  // switcher reads its list as the budget opens.)
+  const lastChange = useRef(0);
+  useEffect(() => {
+    lastChange.current = Date.now();
+  }, [budget]);
+  const quiet = useRef<() => boolean>(() => false);
+  quiet.current = () => !!currentSummary && sync === "saved" && !model.operation && Date.now() - lastChange.current > QUIET_AFTER;
+  const opened = useRef(budget);
+  opened.current = budget;
+  useEffect(() => {
+    if (!opened.current || page === "reports") return;
+    return warmReports(opened.current, budgetId, { settled: () => quiet.current() });
+  }, [budgetId, page, language, !!budget]);
   // A bank file being imported is kept while someone looks elsewhere.
   /** The assistant has a message being written or sent (AssistantPanel's onWorking). */
   const assistantWorking = useRef(false);
@@ -566,7 +601,7 @@ export default function App() {
             {t("Try again")}
           </button>
         ) : (
-          <LoaderCircle className="spin" />
+          <SlowSpinner size={24} />
         )}
         {budget && model.calculationError && <CalculationRecovery
           month={month} currentMonth={model.calculationMonth ?? today().slice(0, 7)} changeMonth={setMonth}
@@ -582,7 +617,10 @@ export default function App() {
     setRegisterFilter(undefined);
   };
   const thisMonth = model.calculationMonth ?? today().slice(0, 7);
-  const editCalculated: typeof edit = (update) => { if (currentSummary) edit(update); };
+  // An edit made while the month's totals are worked out again (an amount typed just after the
+  // last) goes in: it changes the draft, which the engine works the totals out from, not the
+  // figures on screen. Only a slow recalculation makes the page inert (above).
+  const editCalculated = edit;
   const transformCalculated: typeof model.transform = (work) => currentSummary
     ? model.transform(work) : Promise.reject(new Error(t("Wait for the budget calculation to finish before changing these amounts.")));
   // A loan's actions, from its register, its payment category and its account menus. Without
@@ -771,8 +809,10 @@ export default function App() {
           <ChevronLeft size={16} />
         </button>
         <h1>
-          <span className="month-long">{monthName(month)}</span>
-          <span className="month-short">{monthName(month, "short")}</span>
+          <span key={shownMonth} className={stepFrom.current ? `period-text from-${stepFrom.current}` : undefined}>
+            <span className="month-long">{monthName(shownMonth)}</span>
+            <span className="month-short">{monthName(shownMonth, "short")}</span>
+          </span>
         </h1>
         <button className="icon-button" aria-label={t("Next month")} onClick={() => setMonth(shiftMonth(month, 1))}>
           <ChevronRight size={16} />
@@ -921,10 +961,10 @@ export default function App() {
             )}
           </div>
         )}
-        {calculating && (
-          <div className="calculating" role="status"><span><LoaderCircle size={12} className="spin" />{t("Updating {month} totals…", { month: monthName(month) })}</span></div>
-        )}
-        <div key={formatKey} inert={!currentSummary && ["budget", "transactions"].includes(page)} aria-busy={!currentSummary} className={`page-scroll${page === "transactions" || page === "budget" || page === "reports" ? " fill" : ""}`}>
+        {/* The window's one progress line: the month's totals when they're slow (the page is inert
+            meanwhile), or a page being slow to load or refresh. */}
+        <PageProgressSlot active={calculating} label={t("Updating {month} totals…", { month: monthName(month) })}>
+        <div key={formatKey} inert={calculating && ["budget", "transactions"].includes(page)} aria-busy={!currentSummary} className={`page-scroll${page === "transactions" || page === "budget" || page === "reports" ? " fill" : ""}`}>
           {/* A budget with no accounts isn't set up, whatever made it: one page offers the walkthrough. */}
           {page === "budget" && !budget.accounts.length && (
             <Welcome
@@ -947,7 +987,7 @@ export default function App() {
               budgetId={budgetId}
               undo={model.undo}
               summary={summary}
-              month={month}
+              month={shownMonth}
               edit={editCalculated}
               transform={transformCalculated}
               onEditorChange={setPlanningEditor}
@@ -1086,6 +1126,7 @@ export default function App() {
             />
           )}
         </div>
+        </PageProgressSlot>
       </main>
       {assistantOpen && (
         <AssistantBoundary budgetId={budgetId} onClose={() => showAssistant(false)}>
@@ -1131,7 +1172,8 @@ export default function App() {
       {operation && updates.phase !== "installing" && (
         <Blocking title={t(operation)}>
           <p role="status">{t("Please keep this window open; this only takes a moment.")}</p>
-          <LoaderCircle className="spin" />
+          {/* It opens only once the save has lasted (useSteady): the spinner shows with it. */}
+          <SlowSpinner size={24} wait={0} />
         </Blocking>
       )}
       {updates.phase === "installing" && (

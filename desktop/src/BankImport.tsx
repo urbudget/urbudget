@@ -4,7 +4,7 @@ import { api, type BankRow, type RefundOf } from "./bridge";
 import { placeholder } from "./bankNames";
 import { formatDate, money } from "./format";
 import { today, type Budget } from "./types";
-import { Combobox, useVirtualRows, type Option } from "./ui";
+import { BusyLabel, Combobox, useVirtualRows, type Option } from "./ui";
 import { list, t, tn } from "./i18n";
 import "./import.css";
 
@@ -250,6 +250,8 @@ export function ImportReview({
   // Rows still to decide whose transfer is only suggested.
   const suggested = rows.filter((r) => choice(r) === "review" && r.transferCandidates?.length);
   const undecided = rows.filter((r) => choice(r) === "review").length;
+  // An import usually lands at once: the button says it's importing only if that takes a while
+  // (BusyLabel), rather than its label (and the buttons beside it) changing for a moment.
   const duplicates = rows.filter((r) => r.duplicate).length;
   const renamed = rows.filter((r) => !r.duplicate && r.rename).length;
   const refunds = rows.filter((r) => !r.duplicate && r.refundOf).length;
@@ -440,8 +442,8 @@ export function ImportReview({
         <button className="secondary" disabled={busy} onClick={onCancel}>
           {cancelLabel}
         </button>
-        <button className="primary" disabled={busy || undecided > 0 || !importing} onClick={() => onImport(chosen(), importing)}>
-          {busy ? t("Importing…") : tn(importing, "Import {count} transaction", "Import {count} transactions")}
+        <button className="primary import-go" disabled={busy || undecided > 0 || !importing} onClick={() => onImport(chosen(), importing)}>
+          <BusyLabel busy={busy} idle={tn(importing, "Import {count} transaction", "Import {count} transactions")} working={t("Importing…")} />
         </button>
       </div>
     </>

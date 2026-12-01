@@ -51,7 +51,6 @@ import app.urbudget.nativeapp.summarizeBankReview
 import app.urbudget.nativeapp.wholeBatchFix
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -181,13 +180,7 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
     val busy = loading || saving || session != null && (st == null || st.revision != session.optLong("revision"))
     // Most changes take a moment: the sheet only looks busy (greyed, with a progress line) for one
     // that lasts, so a quick one doesn't flash it.
-    val slow by produceState(false, busy) {
-        value = false
-        if (busy) {
-            delay(300)
-            value = true
-        }
-    }
+    val slow = heldFor(busy)
     fun read(more: JSONObject.() -> Unit = {}) = JSONObject().put("accountId", draft.account).put("content", content).put("session", session).apply(more)
 
     // A file chosen, or the assistant's: an import of it, read as the account's last file was
@@ -315,36 +308,38 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
             else -> st != null && st.canContinue
         }) {
         // Always there, shown only for a change that lasts: it never pushes the sheet's content down.
-        item(key = "import:loading") { LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).alpha(if (slow || saving) 1f else 0f), color = ur.accent) }
-        error?.let { item(key = "import:error") { FormError(it) } }
-        readError?.takeIf { it != error }?.let { item(key = "import:read-error") { FormError(it) } }
-        draft.notice?.let { item(key = "import:notice") { Notice(it, tone = "info", icon = Icons.Outlined.AutoAwesome) } }
+        item(key = "import:loading") { PageProgress(slow || saving) }
+        // What comes and goes as the file is read and fixed (a problem, a question answered, a line put
+        // right moving to the changed ones) fades, and the rest of the sheet slides to make room.
+        error?.let { item(key = "import:error") { Box(pageItem()) { FormError(it) } } }
+        readError?.takeIf { it != error }?.let { item(key = "import:read-error") { Box(pageItem()) { FormError(it) } } }
+        draft.notice?.let { item(key = "import:notice") { Box(pageItem()) { Notice(it, tone = "info", icon = Icons.Outlined.AutoAwesome) } } }
         when {
             session == null -> chooser(draft, accountChoices, loading, askAssistant, { account -> update { newBankImport(budget, account) } }) { picker.launch(arrayOf("*/*")) }
-            st == null -> item(key = "import:reading") {
+            st == null -> item(key = "import:reading") { Box(pageItem()) {
                 Text(if (draft.fileName.isEmpty()) stringResource(R.string.bank_reading_file) else stringResource(R.string.bank_reading_named, draft.fileName),
                     style = MaterialTheme.typography.bodyMedium, color = ur.text2)
-            }
+            } }
             view == "review" -> {
-                item(key = "import:summary") {
+                item(key = "import:summary") { Box(pageItem()) {
                     ImportHeading(stringResource(R.string.bank_source_into, draft.fileName.ifEmpty { stringResource(R.string.bank_statement_label) }, accountName),
                         summary?.let(::reviewCounts), if (draft.prepared == null) stringResource(R.string.bank_change_file) else null, !saving) {
                         update { newBankImport(budget, it.account) }
                     }
-                }
+                } }
                 val out = st.leftOutCount
-                if (st.attention > 0 || out > 0) item(key = "import:check") {
+                if (st.attention > 0 || out > 0) item(key = "import:check") { Box(pageItem()) {
                     Notice(stringResource(R.string.bank_not_imported, listOfNotNull(st.attention.takeIf { it > 0 }?.let { countText(R.plurals.bank_need_attention, it) },
                         out.takeIf { it > 0 }?.let { countText(R.plurals.bank_lines_left_out, it) }).joinToString(" · ")),
                         tone = "info", action = stringResource(R.string.bank_check_file), onAction = { update { it.copy(view = "lines") } }, icon = Icons.Outlined.TableRows)
-                }
-                if (reviewing == null) item(key = "import:checking") { Text(stringResource(R.string.bank_checking_lines), style = MaterialTheme.typography.bodyMedium, color = ur.text2) }
+                } }
+                if (reviewing == null) item(key = "import:checking") { Box(pageItem()) { Text(stringResource(R.string.bank_checking_lines), style = MaterialTheme.typography.bodyMedium, color = ur.text2) } }
                 else {
                     val all = summary
-                    if (all?.allIn == true && st.format == "csv" && session.optJSONObject("structure")?.optBoolean("flipSigns") != true) item(key = "import:all-in") {
+                    if (all?.allIn == true && st.format == "csv" && session.optJSONObject("structure")?.optBoolean("flipSigns") != true) item(key = "import:all-in") { Box(pageItem()) {
                         Notice(stringResource(R.string.bank_all_in_note), action = stringResource(R.string.bank_reverse_signs_action),
                             onAction = { fix(restructured(session) { put("flipSigns", true) }) }, icon = Icons.Outlined.SwapVert)
-                    }
+                    } }
                     all?.let { bankReviewNotes(it, undecided) }
                     suggestedTransfers(reviewing, decisions, !slow && !saving)
                     bankReviewRows(reviewing, decisions, !slow && !saving) { index, value -> decisions[index] = value }
@@ -369,28 +364,28 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
 /** Choosing the account and the file. */
 private fun LazyListScope.chooser(draft: BankImportDraft, accounts: List<Pair<String, String>>, loading: Boolean, askAssistant: ((Uri) -> Unit)?,
                                   account: (String) -> Unit, choose: () -> Unit) {
-    item(key = "import:lead") {
+    item(key = "import:lead") { Box(pageItem()) {
         Text(stringResource(R.string.bank_import_lead),
             style = MaterialTheme.typography.bodyMedium, color = ur.text2)
-    }
-    item(key = "import:account") { Choice(stringResource(R.string.bank_into_account), draft.account, accounts) { if (!loading) account(it) } }
-    item(key = "import:file") {
+    } }
+    item(key = "import:account") { Box(pageItem()) { Choice(stringResource(R.string.bank_into_account), draft.account, accounts) { if (!loading) account(it) } } }
+    item(key = "import:file") { Box(pageItem()) {
         ListCard {
             ListRow(draft.fileName.ifEmpty { stringResource(R.string.bank_choose_file) },
                 subtitle = stringResource(if (draft.pdf) R.string.bank_pdf_choose_another else if (draft.content == null) R.string.bank_file_formats else R.string.bank_reading),
                 icon = if (draft.fileName.isEmpty()) Icons.Outlined.FileOpen else Icons.Outlined.Description, onClick = { if (!loading) choose() })
         }
-    }
+    } }
     val file = draft.file
-    if (draft.pdf && file != null) item(key = "import:pdf") {
+    if (draft.pdf && file != null) item(key = "import:pdf") { Box(pageItem()) {
         if (askAssistant != null) Notice(stringResource(R.string.bank_pdf_note), tone = "info",
             action = stringResource(R.string.bank_pdf_read_with_assistant), onAction = { askAssistant(file) }, icon = Icons.Outlined.AutoAwesome)
         else Notice(stringResource(R.string.bank_pdf_attach_note), tone = "info")
-    }
-    item(key = "import:help") {
+    } }
+    item(key = "import:help") { Box(pageItem()) {
         Text(stringResource(R.string.bank_import_help),
             style = MaterialTheme.typography.bodySmall, color = ur.muted)
-    }
+    } }
 }
 
 /** The file's lines that need something, as a phone checks them: the questions the file leaves open, then each line with what can be done. */
@@ -398,57 +393,57 @@ private fun LazyListScope.statementLines(st: BankStatement, session: JSONObject,
                                          fixWithAssistant: (() -> Unit)?, restart: () -> Unit, sheet: (String) -> Unit,
                                          edit: (StatementLine) -> Unit, fix: (JSONObject) -> Unit) {
     val structure = session.optJSONObject("structure") ?: JSONObject()
-    item(key = "lines:summary") {
+    item(key = "lines:summary") { Box(pageItem()) {
         ImportHeading(stringResource(R.string.bank_source_into, draft.fileName.ifEmpty { stringResource(R.string.bank_statement_label) }, accountName), statementCounts(st),
             if (draft.prepared == null) stringResource(R.string.bank_change_file) else null, !saving, restart)
-    }
-    if (draft.sheets.size > 1) item(key = "lines:sheet") { Choice(stringResource(R.string.bank_sheet), draft.sheet ?: draft.sheets.first(), draft.sheets.map { it to it }) { if (!busy && it != draft.sheet) sheet(it) } }
-    if (st.sources.size > 1) item(key = "lines:source") {
+    } }
+    if (draft.sheets.size > 1) item(key = "lines:sheet") { Box(pageItem()) { Choice(stringResource(R.string.bank_sheet), draft.sheet ?: draft.sheets.first(), draft.sheets.map { it to it }) { if (!busy && it != draft.sheet) sheet(it) } } }
+    if (st.sources.size > 1) item(key = "lines:source") { Box(pageItem()) {
         Choice(stringResource(R.string.bank_account_in_file), st.sources.getOrNull(st.source ?: 0)?.label.orEmpty(), st.sources.map { it.label to sourceText(it) }) { label ->
             if (!busy) fix(restructured(session) { put("source", label) })
         }
-    }
-    if (st.format == "csv") item(key = "lines:signs") {
+    } }
+    if (st.format == "csv") item(key = "lines:signs") { Box(pageItem()) {
         // Some card issuers write a purchase as a positive number and a payment as a negative one.
         Choice(stringResource(R.string.bank_purchases_in_file), if (structure.optBoolean("flipSigns")) "positive" else "negative",
             listOf("negative" to stringResource(R.string.bank_purchases_negative), "positive" to stringResource(R.string.bank_purchases_positive_cards))) { which ->
             if (!busy && (which == "positive") != structure.optBoolean("flipSigns")) fix(restructured(session) { put("flipSigns", which == "positive") })
         }
-    }
-    st.elsewhere?.let { other -> item(key = "lines:elsewhere") {
+    } }
+    st.elsewhere?.let { other -> item(key = "lines:elsewhere") { Box(pageItem()) {
         Notice(stringResource(R.string.bank_amounts_elsewhere, other), icon = Icons.Outlined.WarningAmber)
-    } }
-    st.currency?.let { other -> item(key = "lines:currency") {
+    } } }
+    st.currency?.let { other -> item(key = "lines:currency") { Box(pageItem()) {
         Notice(stringResource(R.string.bank_account_currency, other), icon = Icons.Outlined.WarningAmber)
-    } }
+    } } }
     val example = st.dateExample
     // Answered once, the date order and the signs stay one choice away.
-    if (!st.dateUnconfirmed && example != null) item(key = "lines:dates-chosen") {
+    if (!st.dateUnconfirmed && example != null) item(key = "lines:dates-chosen") { Box(pageItem()) {
         val named = dateReadings(example)
         Choice(stringResource(R.string.dates_title), st.dateOrder ?: "dmy", listOf(
             "dmy" to (named?.let { stringResource(R.string.bank_day_first_example, example, it.first) } ?: stringResource(R.string.bank_day_first)),
             "mdy" to (named?.let { stringResource(R.string.bank_month_first_example, example, it.second) } ?: stringResource(R.string.bank_month_first)))) { which ->
             if (!busy && which != st.dateOrder) fix(restructured(session) { put("dateOrder", JSONObject().put("order", which).put("confirmed", true)) })
         }
-    }
-    if (!st.signsUnconfirmed && st.signsByType != null) item(key = "lines:signs-chosen") {
+    } }
+    if (!st.signsUnconfirmed && st.signsByType != null) item(key = "lines:signs-chosen") { Box(pageItem()) {
         Choice(stringResource(R.string.bank_money_out), if (st.signsByType) "type" else "written",
             listOf("type" to stringResource(R.string.bank_signs_by_type), "written" to stringResource(R.string.bank_signs_as_written))) { which ->
             if (!busy && (which == "type") != st.signsByType) fix(restructured(session) { put("signsByType", which == "type") })
         }
-    }
-    if (st.dateUnconfirmed && example != null) item(key = "lines:dates") {
+    } }
+    if (st.dateUnconfirmed && example != null) item(key = "lines:dates") { Box(pageItem()) {
         val named = dateReadings(example)
         val order = { which: String -> fix(restructured(session) { put("dateOrder", JSONObject().put("order", which).put("confirmed", true)) }) }
         ImportQuestion(stringResource(R.string.bank_date_question, example), listOf(
             (named?.first ?: stringResource(R.string.bank_day_first)) to { order("dmy") }, (named?.second ?: stringResource(R.string.bank_month_first)) to { order("mdy") }),
             if (st.dateOrder == "mdy") 1 else 0, !slow)
-    }
-    if (st.signsUnconfirmed) item(key = "lines:types") {
+    } }
+    if (st.signsUnconfirmed) item(key = "lines:types") { Box(pageItem()) {
         ImportQuestion(stringResource(R.string.bank_signs_question), listOf(
             stringResource(R.string.bank_signs_yes) to { fix(restructured(session) { put("signsByType", true) }) },
             stringResource(R.string.bank_signs_no) to { fix(restructured(session) { put("signsByType", false) }) }), 0, !slow)
-    }
+    } }
     val attention = st.attentionLines
     val out = st.leftOutLines
     val changed = st.changedLines
@@ -464,29 +459,29 @@ private fun LazyListScope.statementLines(st: BankStatement, session: JSONObject,
     }
     fun undo(line: StatementLine) = if (line.fixed || line.included) Words[if (line.id in draft.assisted) R.string.bank_undo_assistant_fix else R.string.common_undo] to { fix(revertFix(session, line)) } else null
     if (attention.isNotEmpty()) {
-        item(key = "lines:attention") { SectionTitle(stringResource(R.string.bank_needs_attention), stringResource(R.string.bank_needs_attention_detail)) }
-        if (fixWithAssistant != null) item(key = "lines:assistant") {
+        item(key = "lines:attention") { Box(pageItem()) { SectionTitle(stringResource(R.string.bank_needs_attention), stringResource(R.string.bank_needs_attention_detail)) } }
+        if (fixWithAssistant != null) item(key = "lines:assistant") { Box(pageItem()) {
             Notice(stringResource(R.string.bank_assistant_fix_note), tone = "info",
                 // Not while a change applies: the sheet leaves for the assistant, and the change with it.
                 action = stringResource(R.string.bank_fix_with_assistant), onAction = { if (!busy) fixWithAssistant() }, icon = Icons.Outlined.AutoAwesome)
-        }
-        items(attention, key = { "attention:${it.id}" }, contentType = { "statement-line" }) { line ->
+        } }
+        items(attention, key = { "attention:${it.id}" }, contentType = { "statement-line" }) { line -> Box(pageItem()) {
             StatementLineItem(line, line.problem, ur.warning, listOfNotNull(batchAction(line), undo(line)), !slow) { edit(line) }
-        }
+        } }
     }
     if (out.isNotEmpty()) {
-        item(key = "lines:out") { SectionTitle(stringResource(R.string.bank_left_out), stringResource(R.string.bank_left_out_section_detail)) }
-        items(out, key = { "out:${it.id}" }, contentType = { "statement-line" }) { line ->
+        item(key = "lines:out") { Box(pageItem()) { SectionTitle(stringResource(R.string.bank_left_out), stringResource(R.string.bank_left_out_section_detail)) } }
+        items(out, key = { "out:${it.id}" }, contentType = { "statement-line" }) { line -> Box(pageItem()) {
             val include = if (line.includable && !line.included) stringResource(R.string.bank_include) to { fix(includeFix(session, line, true)) } else null
             StatementLineItem(line, leftOutText(line), ur.muted, listOfNotNull(include, batchAction(line), undo(line)), !slow)
-        }
+        } }
     }
     if (changed.isNotEmpty()) {
-        item(key = "lines:changed") { SectionTitle(stringResource(R.string.bank_changed), stringResource(R.string.bank_changed_detail)) }
-        items(changed, key = { "changed:${it.id}" }, contentType = { "statement-line" }) { line ->
+        item(key = "lines:changed") { Box(pageItem()) { SectionTitle(stringResource(R.string.bank_changed), stringResource(R.string.bank_changed_detail)) } }
+        items(changed, key = { "changed:${it.id}" }, contentType = { "statement-line" }) { line -> Box(pageItem()) {
             StatementLineItem(line, stringResource(if (line.id in draft.assisted) R.string.bank_fixed_by_assistant else if (line.included) R.string.bank_included else R.string.bank_changed_from_file), ur.accent,
                 listOfNotNull(undo(line)), !slow) { edit(line) }
-        }
+        } }
     }
 }
 

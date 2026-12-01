@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { produce } from "immer";
 import type { Budget } from "./types";
@@ -226,7 +226,8 @@ it("reviews each account with something new, starting with the one asked for", a
   vi.mocked(simplefin.import).mockImplementation(async (b) => ({ ...b }));
   const close = vi.fn();
   render(<Dialog first="credit" close={close} />);
-  expect(screen.getByText(/Getting your transactions from SimpleFIN/)).toBeTruthy();
+  // A quick sync doesn't flash its wait: it says so only once it's slow.
+  expect(screen.queryByText(/Getting your transactions from SimpleFIN/)).toBeNull();
   // Savings had nothing new: it's marked synced without a review.
   expect(await screen.findByText(/Bank credit/)).toBeTruthy();
   expect(simplefin.sync).toHaveBeenNthCalledWith(1, expect.anything(), true);
@@ -251,6 +252,16 @@ it("reviews each account with something new, starting with the one asked for", a
   fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
   await waitFor(() => expect(close).toHaveBeenCalled());
   expect(vi.mocked(simplefin.sync).mock.calls.filter(([, refresh]) => refresh)).toHaveLength(1);
+});
+
+it("says it's getting the transactions once the sync is slow", async () => {
+  let answer!: (value: Awaited<ReturnType<typeof simplefin.sync>>) => void;
+  vi.mocked(simplefin.sync).mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  render(<Dialog />);
+  expect(screen.queryByText(/Getting your transactions from SimpleFIN/)).toBeNull();
+  expect(await screen.findByText(/Getting your transactions from SimpleFIN/)).toBeTruthy();
+  await act(async () => answer(synced([review("checking", [row("c1", "Grocery store", -4000)])])));
+  expect(screen.queryByText(/Getting your transactions from SimpleFIN/)).toBeNull();
 });
 
 it("skips an account for now and shows what SimpleFIN said", async () => {

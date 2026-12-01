@@ -96,7 +96,8 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
     LazyFormDialog(stringResource(R.string.import_ynab), close, onConfirm = null) {
         item { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Choice(stringResource(R.string.ynab_method), mode, listOf("api" to stringResource(R.string.ynab_method_account), "files" to stringResource(R.string.ynab_method_files)), { mode = it; error = null })
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        // Only a slow step says so, in a line that's always there, so the sheet never moves for it.
+        PageProgress(heldFor(loading))
         FormError(error)
         } }
         if (mode == "api") {

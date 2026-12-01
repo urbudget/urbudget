@@ -248,7 +248,10 @@ final class ImportYnabTests: XCTestCase {
     /// YNAB's own export files, written by the engine from a sample budget, make a budget again
     /// through the request ImportsEngine writes by hand.
     func testExportFilesMakeABudgetThroughTheEngine() throws {
-        let budget = try NativeCore.engine("sampleBudget", params: ["name": "Household", "currency": "SAR", "month": .string(Dates.currentMonth)])
+        // Dated no later than today, as a sample made in the app is: the register export leaves
+        // out what's still to come, and on the 1st to the 12th that was the card's purchases.
+        let budget = try NativeCore.engine("sampleBudget", params: ["name": "Household", "currency": "SAR", "month": .string(Dates.currentMonth),
+                                                                    "today": .string(Dates.today)])
         let register = try NativeCore.engine("exportRegister", budget: budget).string
         let plan = try NativeCore.engine("exportPlan", budget: budget).string
         let rebuilt = try ImportsEngine.importYnabFiles([ImportPickedFile(name: "Household - Register.csv", data: Data(register.utf8)),

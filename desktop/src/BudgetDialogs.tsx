@@ -6,7 +6,7 @@ import { BudgetFormatFields, type FormatValue } from "./BudgetFormatFields";
 import { newBudget, type BudgetStart } from "./newBudget";
 import { chosenTemplate, DEFAULT_TEMPLATE, TemplateSelect, useBudgetTemplates } from "./TemplatePicker";
 import { errorText, numberFormatFor } from "./format";
-import { useToast } from "./ui";
+import { BusyLabel, SlowSpinner, useOpenWhenReady, usePageData, useToast } from "./ui";
 import { localDate, t } from "./i18n";
 import type { Budget, Summary } from "./types";
 import { cloud } from "./cloud";
@@ -133,7 +133,7 @@ export function NewBudgetDialog({
             {t("Cancel")}
           </button>
           <button className="primary" disabled={busy}>
-            {busy ? (created ? t("Opening…") : t("Creating…")) : created ? t("Open created budget") : t("Create budget")}
+            <BusyLabel busy={busy} idle={created ? t("Open created budget") : t("Create budget")} working={created ? t("Opening…") : t("Creating…")} />
           </button>
         </div>
       </form>
@@ -146,20 +146,28 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, review }: {
   close: () => void; open: (id: string) => Promise<void>; onNew?: () => void; changed?: () => Promise<void>; review?: (id: string) => Promise<void>;
 }) {
   const toast = useToast();
-  const [budgets, setBudgets] = useState<BudgetListing[] | null>(null);
+  // The library, and whether sync's settings add a choice to its rows, as last read (ui/page.tsx):
+  // the dialog opens on them at once, reading the library again every few seconds while it's open.
+  const library = usePageData<BudgetListing[]>("budgetLibrary", "", () => api.listBudgets(), [], { service: true });
+  const budgets = library.data ?? null;
+  const setBudgets = library.set;
   const [confirm, setConfirm] = useState<BudgetListing | null>(null);
   const [busy, setBusy] = useState(false);
-  const [automaticLibrary, setAutomaticLibrary] = useState(false);
+  const syncing = usePageData<boolean>("automaticLibrary", "", async () => (await cloud.status()).sync.protocol === 2, [], { service: true });
+  const automaticLibrary = !!syncing.data;
   const [selected, setSelected] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<EditorDraft[] | null>(null);
+  /** Whether sync's settings have been read (or couldn't be): they add a choice to some rows. */
+  const readSync = syncing.data !== undefined || !!syncing.error;
   const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
   useEffect(() => {
-    let active = true;
-    const refresh = () => api.listBudgets().then((rows) => { if (active) setBudgets(rows); }).catch(fail);
-    void cloud.status().then(status => { if (active) setAutomaticLibrary(status.sync.protocol === 2); }).catch(fail);
-    void refresh(); const timer = setInterval(() => void refresh(), 3000);
-    return () => { active = false; clearInterval(timer); };
-  }, [toast]);
+    // Opened again on what it had, read afresh as it opens (a service read), then every few seconds.
+    const timer = setInterval(library.reload, 3000);
+    return () => clearInterval(timer);
+  }, []);
+  // A read that fails says so, once for each failure.
+  useEffect(() => { if (library.error) fail(library.error); }, [library.error]);
+  useEffect(() => { if (syncing.error) fail(syncing.error); }, [syncing.error]);
   const action = async (kind: "trash" | "restore" | "evict" | "recover" | "review_deletion", entry: BudgetListing) => {
     if (busy) return;
     setBusy(true);
@@ -176,6 +184,10 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, review }: {
       if (kind === "review_deletion") close();
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
+  // It opens once the list and sync's settings are read (a few ms), so it doesn't open empty and
+  // then grow, and then grow again; if they take longer, it opens and says it's reading them.
+  const shown = useOpenWhenReady(budgets !== null && readSync);
+  if (!shown) return null;
   return <Modal title={t("Budgets")} close={() => { if (!busy) close(); }}>
     {confirm ? <>
       <p>{confirm.scope === "account" ? t("Move this budget to Trash on all devices? You can restore it from Trash.") : t("Move this local budget to Trash? You can restore it later.")}</p>
@@ -206,7 +218,7 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, review }: {
             {!trashed && <button className="icon-button" disabled={busy} title={t("Move to Trash")} aria-label={t("Delete {budget}", { budget: b.name })} onClick={() => setConfirm(b)}><Trash2 size={15} /></button>}
           </div>
         </li>;
-      })}{!budgets && <li>{t("Loading…")}</li>}{budgets?.length === 0 && <li>{t("Your library is empty.")}</li>}</ul>
+      })}{!budgets && !library.error && <li><SlowSpinner wait={0} label={t("Budgets")} /></li>}{budgets?.length === 0 && <li>{t("Your library is empty.")}</li>}</ul>
       {selected.length > 0 && <button disabled={busy} onClick={async () => { setBusy(true); try { await api.associateBudgets(selected); setSelected([]); setBudgets(await api.listBudgets()); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Add selected budgets to sync")}</button>}
       {drafts && <section><h3>{t("Unfinished edits")}</h3><p>{t("These fields were saved before the editor closed. Review them and re-enter the changes you want to keep.")}</p>{drafts.length === 0 && <p>{t("No unfinished edits.")}</p>}{drafts.map(draft => <div key={draft.editorId}><pre style={{whiteSpace:"pre-wrap"}}>{JSON.stringify(draft.draft, null, 2)}</pre><button onClick={async () => { try { await discardEditorDraft(draft); setDrafts(rows => rows?.filter(row => row.editorId !== draft.editorId) ?? null); } catch(e) { fail(e); } }}>{t("Discard these edits")}</button></div>)}</section>}
       <div className="modal-actions"><button className="secondary" disabled={busy} onClick={close}>{t("Close")}</button>{onNew && <button className="primary" disabled={busy} onClick={onNew}>{t("New budget…")}</button>}</div>

@@ -634,7 +634,7 @@ struct AssistantProposalCard: View {
                          destructive: Bool = false) -> some View {
         Button(role: destructive ? .destructive : nil, action: action) {
             HStack(spacing: 8) {
-                if working == spins { ProgressView().controlSize(.small).tint(.white) } else { Image(systemName: symbol) }
+                SlowSpinner(busy: working == spins, tint: .white) { Image(systemName: symbol) }
                 Text(title)
             }
             .font(.subheadline.weight(.semibold))

@@ -63,10 +63,13 @@ export function Popover({
   const [position, setPosition] = useState<{ left: number; top: number; minWidth?: number } | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  /** It went above its anchor this time it opened. */
+  const above = useRef(false);
 
   useLayoutEffect(() => {
     if (!open) {
       setPosition(null);
+      above.current = false;
       return;
     }
     const place = () => {
@@ -94,8 +97,12 @@ export function Popover({
           : placement === "right-start"
             ? rect.top
             : rect.bottom + gap;
-      if (top + h > innerHeight - margin) top = Math.max(margin, rect.top - h - gap);
+      // Once above, it stays above while it fits there, rather than flipping back and forth as its
+      // content shrinks and grows (a list filtered as it's typed in).
+      const stays = above.current && rect.top - h - gap >= margin;
+      if (top + h > innerHeight - margin || stays) top = Math.max(margin, rect.top - h - gap);
       if (top < margin) top = margin;
+      above.current = top < rect.top;
       left = Math.min(Math.max(margin, left), innerWidth - w - margin);
       setPosition({ left, top, minWidth: matchWidth ? rect.width : undefined });
     };
