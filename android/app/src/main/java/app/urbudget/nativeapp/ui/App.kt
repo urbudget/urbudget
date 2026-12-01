@@ -528,11 +528,12 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
         LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant,
         LocalImportSaid provides importSaid) {
-    Box(Modifier.fillMaxSize().background(ur.bg).nestedScroll(scrollWatcher)) {
+    Box(Modifier.fillMaxSize().background(ur.bg)) {
     // The app's own screen: the whole window, or its start side while the assistant shares it. Under the
-    // assistant on a phone it's out of a screen reader's way, as a page under a sheet is.
+    // assistant on a phone it's out of a screen reader's way, as a page under a sheet is. Only its own
+    // lists fold the add button: scrolling the assistant beside it leaves the button as it is.
     Box(Modifier.align(Alignment.TopStart).fillMaxHeight().then(if (appWidth != null) Modifier.width(appWidth) else Modifier.fillMaxWidth())
-        .then(if (assistant && !assistantBeside && budget != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+        .then(if (assistant && !assistantBeside && budget != null) Modifier.clearAndSetSemantics { } else Modifier).nestedScroll(scrollWatcher)) {
     ProvideAppSide(appWidth) {
     Box(Modifier.fillMaxSize()) {
         // The page, its add button and messages. On a large screen they keep a readable width, centred
