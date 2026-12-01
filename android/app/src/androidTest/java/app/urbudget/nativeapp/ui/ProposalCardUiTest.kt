@@ -200,7 +200,8 @@ class ProposalCardUiTest {
         width.value = 300.dp
         compose.waitForIdle()
         assertTrue(undo().top >= state().bottom && show().top >= state().bottom)
-        assertEquals(whole, show().let { it.right - it.left })
+        // Whole to a hair: laid out at another place, a width can round a millionth of a dp apart.
+        assertEquals(whole.value, show().let { it.right - it.left }.value, 0.01f)
     }
 
     @Test fun aThingTheAssistantMadeHasItsOwnButtonsAndRemoveInItsMenu() {
