@@ -4,6 +4,9 @@
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--assistant-width);
 }
 .assistant {
+  /* How tall the tools under a reply are, thumbs and all: the line saying what the assistant is
+     doing keeps that much room under it, so the reply that takes its place moves nothing. */
+  --reply-tools: 20px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -131,6 +134,29 @@
     transform: translateY(4px);
   }
 }
+/* The user's own message rises into place as it's sent. */
+.assistant-item.enter:has(> .assistant-user) {
+  animation-name: assistant-rise;
+}
+@keyframes assistant-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+/* A card that arrives with the reply settles into place: it fades in, rising a little and
+   growing from just under its size. */
+.assistant-item.enter:has(> .proposal) {
+  transform-origin: 50% 0;
+  animation-name: assistant-card-in;
+  animation-duration: 0.28s;
+}
+@keyframes assistant-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
 .assistant-user {
   display: flex;
   flex-direction: column;
@@ -186,16 +212,20 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-/* Under a reply: reporting it, and the user's thumb on it. They hold their place while it arrives. */
+/* Under a reply: copying it, reporting it, and the user's thumb on it. They hold their place
+   (thumbs or not yet) while it arrives, and fade in once it's whole. */
 .assistant-reply-actions {
   display: flex;
   gap: 6px;
   align-items: center;
   align-self: flex-start;
+  min-height: var(--reply-tools);
   margin-top: 4px;
 }
 .assistant-reply-actions.waiting {
   visibility: hidden;
+  opacity: 0;
+  transition: none;
 }
 /*
  * Under the latest reply they show. Under an earlier one they stay out of the way until it's
@@ -203,7 +233,9 @@
  * room either way, so nothing moves.
  */
 .assistant-reply-actions {
-  transition: opacity 0.12s var(--ease);
+  transition:
+    opacity 0.2s var(--ease),
+    visibility 0s;
 }
 .assistant-item:not(:hover):not(:focus-within):has(~ .assistant-item .assistant-reply) .assistant-reply-actions:not(:has([aria-pressed="true"])) {
   opacity: 0;
@@ -225,6 +257,27 @@
   color: var(--text-2);
   text-decoration: underline;
 }
+/* Copy's icon, which turns into a check for a moment once the reply is copied. */
+.assistant-swap {
+  display: inline-grid;
+  flex: none;
+}
+.assistant-swap > svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity 0.15s var(--ease),
+    transform 0.22s var(--ease);
+}
+.assistant-swap > svg:last-child,
+.assistant-swap.on > svg:first-child {
+  opacity: 0;
+  transform: scale(0.5);
+}
+.assistant-swap.on > svg:last-child {
+  color: var(--positive);
+  opacity: 1;
+  transform: none;
+}
 /* Under the conversation's last reply: what in the budget is waiting that the assistant can help with. */
 /* What's waiting, under the last reply: small buttons in a row, as the starting ideas are. (An
    item is a column, which had stretched each to the panel's width, like a field.) */
@@ -234,6 +287,10 @@
   flex-wrap: wrap;
   gap: 6px;
   align-items: flex-start;
+}
+/* Offered once the reply above them is whole, so they rise in under its last words, not ahead of them. */
+.assistant-feed:has(.assistant-reply.typing) > .assistant-next {
+  display: none;
 }
 .assistant-thumb {
   display: grid;
@@ -245,6 +302,13 @@
   border-radius: 5px;
   background: none;
   color: var(--muted);
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+.assistant-thumb svg {
+  fill: transparent;
+  transition: fill 0.15s var(--ease);
 }
 .assistant-thumb:hover:not(:disabled),
 .assistant-thumb:focus-visible {
@@ -254,6 +318,24 @@
 .assistant-thumb[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent);
+}
+.assistant-thumb[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+/* A thumb pressed just now springs as it fills; one given earlier is simply there. */
+[data-pressed] > .assistant-thumb[aria-pressed="true"] svg {
+  animation: assistant-thumb 0.45s var(--ease);
+}
+@keyframes assistant-thumb {
+  0% {
+    transform: scale(0.8);
+  }
+  40% {
+    transform: scale(1.28);
+  }
+  70% {
+    transform: scale(0.94);
+  }
 }
 .reply-report textarea {
   width: 100%;
@@ -405,6 +487,9 @@
 .assistant-steps-toggle:hover {
   color: var(--text);
 }
+.assistant-steps-toggle svg {
+  transition: transform 0.15s var(--ease);
+}
 .assistant-steps-toggle[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
@@ -414,9 +499,15 @@
   flex-direction: row;
   gap: 9px;
   align-items: center;
+  /* As tall as a reply's first line, with the room its tools take under it. */
   min-height: 22px;
+  margin-bottom: calc(4px + var(--reply-tools));
   color: var(--muted);
   font-size: 12.5px;
+}
+/* It comes in a beat after the message it answers. */
+.assistant-activity.enter {
+  animation-delay: 0.08s;
 }
 .assistant-activity-text {
   overflow: hidden;
@@ -474,17 +565,41 @@
     transform: translateY(-2px);
   }
 }
-/* A reply still being written: a soft dot after its last words, gone once it's whole. */
-.assistant-reply.typing > p:last-child::after,
-.assistant-reply.typing > :is(ul, ol):last-child > li:last-child::after {
+/* A reply still being written (Markdown's caret): a soft dot after its last words, and a veil
+   over the words just before it that fades them in as they're revealed, as strong as the reveal
+   is behind (--veil, from Assistant.tsx). Neither takes room on the line, so nothing wraps onto a
+   line of its own that would close up, moving the conversation, as the reply finishes. */
+.md-caret {
+  position: relative;
   display: inline-block;
+  width: 0;
+  height: 0;
+}
+.md-caret::after {
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 5px;
   width: 6px;
   height: 6px;
-  margin-inline-start: 5px;
   border-radius: 50%;
   background: var(--muted);
   content: "";
   animation: assistant-writing 1s ease-in-out infinite;
+}
+.md-caret::before {
+  position: absolute;
+  bottom: -0.45em;
+  inset-inline-end: 0;
+  width: 4.5em;
+  height: 1.6em;
+  background: linear-gradient(to right, transparent, var(--surface));
+  content: "";
+  opacity: var(--veil, 0);
+  pointer-events: none;
+  transition: opacity 0.15s var(--ease);
+}
+.md-caret:dir(rtl)::before {
+  background: linear-gradient(to left, transparent, var(--surface));
 }
 @keyframes assistant-writing {
   0%,
@@ -517,21 +632,29 @@
   color: var(--text-2);
   font-size: 12px;
   font-weight: 600;
+  /* Hidden until the user reads further up; it then fades and grows into place, and back. */
+  visibility: hidden;
+  opacity: 0;
+  /* Shrunk, not moved down: hidden at the end, it must not reach past it (the box would scroll). */
+  transform: scale(0.85);
+  transition:
+    opacity 0.16s var(--ease),
+    transform 0.2s var(--ease),
+    visibility 0s 0.2s,
+    color 0.12s var(--ease);
+}
+.assistant-jump.shown {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.16s var(--ease),
+    transform 0.2s var(--ease),
+    visibility 0s,
+    color 0.12s var(--ease);
 }
 .assistant-jump:hover {
   color: var(--text);
-}
-@media (prefers-reduced-motion: reduce) {
-  .assistant-item.enter,
-  .assistant-dots i,
-  .assistant-activity-text,
-  .assistant-reply.typing > p:last-child::after,
-  .assistant-reply.typing > :is(ul, ol):last-child > li:last-child::after {
-    animation: none;
-  }
-  .assistant-activity-text {
-    color: var(--muted);
-  }
 }
 .assistant-problem {
   display: flex;
@@ -579,6 +702,18 @@
   font-size: 12.5px;
   font-weight: 600;
   text-align: start;
+  transition:
+    border-color 0.12s var(--ease),
+    color 0.12s var(--ease);
+  /* They rise in one after another as they appear (--i is each one's place, set where they're drawn). */
+  animation: assistant-idea 0.26s var(--ease) backwards;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+@keyframes assistant-idea {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 .assistant-idea:hover {
   border-color: var(--accent);
@@ -781,6 +916,13 @@
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
+  transition:
+    background-color 0.18s var(--ease),
+    color 0.18s var(--ease),
+    transform 0.1s var(--ease);
+}
+.assistant-send:active:not(:disabled) {
+  transform: scale(0.92);
 }
 .assistant-send:disabled {
   background: var(--zero-soft);
@@ -791,14 +933,62 @@
   background: var(--text);
   color: var(--surface);
 }
+/* Send's arrow and Stop's square share the button, one crossing over to the other. */
+.assistant-send > svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity 0.16s var(--ease),
+    transform 0.22s var(--ease);
+}
+.assistant-send > .assistant-stop-icon,
+.assistant-send.stop > .assistant-send-icon {
+  opacity: 0;
+  transform: scale(0.4);
+}
+.assistant-send.stop > .assistant-stop-icon {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-item.enter,
+  .assistant-dots i,
+  .assistant-activity-text,
+  .md-caret::after,
+  .assistant-item.enter:has(> .assistant-user),
+  .assistant-item.enter:has(> .proposal),
+  .assistant-idea,
+  [data-pressed] > .assistant-thumb[aria-pressed="true"] svg {
+    animation: none;
+  }
+  .assistant-activity-text {
+    color: var(--muted);
+  }
+  .md-caret::before {
+    display: none;
+  }
+  /* What fades still fades; nothing moves or grows on the way. */
+  .assistant-jump,
+  .assistant-swap > svg:last-child,
+  .assistant-swap.on > svg:first-child,
+  .assistant-send > .assistant-stop-icon,
+  .assistant-send.stop > .assistant-send-icon,
+  .assistant-send:active:not(:disabled) {
+    transform: none;
+  }
+}
 
 /* Proposal cards */
 .proposal {
+  position: relative;
   overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow);
+  transition:
+    border-color 0.2s var(--ease),
+    box-shadow 0.2s var(--ease),
+    color 0.2s var(--ease);
 }
 .proposal-head {
   display: flex;
@@ -860,12 +1050,29 @@
   margin-block: 0;
   margin-inline: 0 -2px;
 }
+.proposal-row > * {
+  transition: opacity 0.18s var(--ease);
+}
 .proposal-row.skipped > :not(.proposal-pick) {
   opacity: 0.5;
+}
+/* A part that can be left out carries its line-through all along, unseen, so leaving it out
+   draws the line in rather than it appearing at once. Unseen is every row's line colour until
+   it's left out, so a card that becomes one to choose from doesn't fade a line out first. */
+.proposal-label > span:first-child {
+  text-decoration-color: transparent;
+}
+.proposal-row:has(> .proposal-pick) .proposal-label > span:first-child {
+  text-decoration: line-through;
+  text-decoration-color: transparent;
+  transition: text-decoration-color 0.18s var(--ease);
 }
 .proposal-row.skipped .proposal-label > span:first-child {
   text-decoration: line-through;
   text-decoration-color: var(--muted);
+}
+.proposal-row .num {
+  transition: color 0.18s var(--ease);
 }
 .proposal-row.edited .num {
   color: var(--accent);
@@ -906,7 +1113,6 @@
   padding-inline: 34px 12px;
   background: color-mix(in srgb, var(--accent) 5%, var(--surface));
   box-shadow: inset 3px 0 0 var(--accent);
-  animation: pop-in 0.14s var(--ease);
 }
 /* Right to left, its accent edge is on the right. */
 [dir="rtl"] .proposal-editor {
@@ -1146,6 +1352,34 @@ button.proposal-more:hover {
   border-top: 1px solid var(--border);
   background: var(--surface-2);
 }
+/* The card's buttons dim and come back gently while what one started is under way. */
+.proposal :is(.primary, .secondary, .danger, .link-button) {
+  transition:
+    opacity 0.15s var(--ease),
+    background-color 0.12s var(--ease),
+    border-color 0.12s var(--ease),
+    box-shadow 0.12s var(--ease),
+    transform 0.06s var(--ease);
+}
+/* A button whose words can change (ProposalCard's CardButton): it eases to its new width, its
+   words kept to one line and inside it meanwhile, the old ones fading out over the new. */
+.card-button {
+  position: relative;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.card-button-was {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+/* A button's spinner, once what it started is slow, takes the place of its own icon. */
+.proposal button:has(> svg.spin) > svg:not(.spin) {
+  display: none;
+}
 /* Setting a card aside sits at the far end, away from the main button. */
 .proposal-actions .proposal-discard {
   order: 2;
@@ -1269,6 +1503,14 @@ button.proposal-fold:hover {
 .proposal-details > :first-child,
 .proposal-details > :first-child > .proposal-row {
   border-top: 0;
+}
+
+/* What a card was, fading out over what it has just become (ProposalCard's crossFade). */
+.proposal-ghost {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  pointer-events: none;
 }
 
 /* Conversations: a field to find one by its title over the list of them all, which scrolls. */

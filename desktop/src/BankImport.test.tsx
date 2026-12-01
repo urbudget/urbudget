@@ -403,6 +403,7 @@ it("finds the new transactions an import left without a category", () => {
   const next = after(
     b,
     imported("bank:a", "checking", "local-uncategorized"),
+    // Income with no category is Unassigned's: it needs none.
     imported("bank:b", "checking", null, 250000),
     // A payee rule categorized this one.
     imported("bank:c", "checking", "groceries"),
@@ -410,7 +411,7 @@ it("finds the new transactions an import left without a category", () => {
     // Tracking accounts don't use categories.
     imported("bank:e", "car", null),
   );
-  expect(uncategorizedImports(b, next)).toEqual({ ids: ["bank:a", "bank:b", "bank:d"], accounts: ["Everyday account", "Credit card"] });
+  expect(uncategorizedImports(b, next)).toEqual({ ids: ["bank:a", "bank:d"], accounts: ["Everyday account", "Credit card"] });
   // Transactions that were already there (a match) don't count, even without a category.
   expect(uncategorizedImports(next, next)).toEqual({ ids: [], accounts: [] });
 });

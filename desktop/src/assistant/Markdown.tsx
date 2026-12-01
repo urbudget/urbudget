@@ -1,4 +1,4 @@
-import { Fragment, memo, type ReactNode } from "react";
+import { Fragment, memo, useMemo, type ReactNode } from "react";
 
 /**
  * The Markdown the assistant writes: paragraphs, headings, bullet and numbered lists (one level
@@ -116,12 +116,38 @@ export function blocks(text: string): Block[] {
   return out;
 }
 
-/** Closes an unfinished ** or ` run at the end of streamed text, and hides a marker that hasn't opened a word yet. */
+/**
+ * A table's head is held back until the divider under it is whole: before that it isn't a table
+ * yet, and would show as a line of pipes, then a table, then pipes again as the divider is written.
+ */
+function holdTable(text: string) {
+  const ended = /\n\s*$/.test(text);
+  const lines = text.trimEnd().split("\n");
+  const n = lines.length;
+  const row = (i: number) => i >= 0 && lines[i].trim().startsWith("|");
+  if (!row(n - 1)) return text;
+  // A head with nothing under it yet.
+  if (!row(n - 2)) return lines.slice(0, -1).join("\n");
+  // A head over a divider still being written.
+  if (!row(n - 3) && !ended && /^[\s|:-]*$/.test(lines[n - 1])) return lines.slice(0, -2).join("\n");
+  return text;
+}
+
+/**
+ * Streamed text as far as it can be shown: an unfinished **, * or ` run is closed, and a marker
+ * that hasn't opened a word yet is hidden (a list's, a heading's, a number that may become a
+ * list's, a table's head before its divider), so markers never flash on screen.
+ */
 function closeOpen(text: string) {
-  let t = text.replace(/(^|\s)(\*{1,2}|`)$/, "$1").replace(/\n\s*([-*•+]|\d+[.)])\s*$/, "\n");
+  let t = holdTable(text.replace(/(^|\s)(\*{1,2}|`)$/, "$1").replace(/(^|\n)\s*([-*•+]|\d+[.)]?|#{1,6}|-{2}|_{1,2}|`{2,3})\s*$/, "$1"));
   if ((t.match(/`/g)?.length ?? 0) % 2) t += "`";
   const outside = t.replace(/`[^`]*`/g, "");
-  if ((outside.match(/\*\*/g)?.length ?? 0) % 2) t += "**";
+  // Half of a closing ** isn't shown on its own.
+  if ((outside.match(/\*\*/g)?.length ?? 0) % 2) t = `${t.replace(/([^*\s])\*$/, "$1")}**`;
+  else {
+    const single = outside.replace(/\*\*/g, "").replace(/^\s*\*\s/gm, "");
+    if ((single.match(/\*/g)?.length ?? 0) % 2 && /\*[^*\s][^*]*$/.test(single)) t += "*";
+  }
   return t;
 }
 
@@ -151,104 +177,161 @@ export function inline(text: string): ReactNode[] {
 /** A column's side as the table reads: "left" is where a row starts, "right" (amounts) where it ends. */
 const side = (align: "left" | "right" | "center") => (align === "left" ? "start" : align === "right" ? "end" : "center");
 
+/**
+ * Where the part of streamed text that can still change begins: after the last blank line
+ * (outside a code block) that is sure to end a block, so the blocks before it read the same
+ * whatever comes next. A blank line before a list item isn't one: the list may go on over it.
+ */
+export function settledEnd(text: string) {
+  let fenced = false;
+  let blank = false;
+  let end = 0;
+  let at = 0;
+  for (const line of text.split("\n")) {
+    const start = at;
+    at += line.length + 1;
+    if (/^\s*```/.test(line)) {
+      if (blank && !fenced) end = start;
+      fenced = !fenced;
+      blank = false;
+    } else if (!line.trim()) blank = !fenced;
+    else {
+      if (blank && !BULLET.test(line) && !NUMBER.test(line)) end = start;
+      blank = false;
+    }
+  }
+  return end;
+}
+
+/** The small dot after a reply's last words while it's written, over a veil that fades them in (assistant.css). */
+const caret = <span className="md-caret" aria-hidden />;
+
 // Each block takes its direction from its own text (dir="auto"), so an Arabic paragraph, list or
 // table reads right to left in the English layout and an English one left to right in the Arabic.
-// A list takes one direction for all its items, so its markers stay in its own margin.
+// A list takes one direction for all its items, so its markers stay in its own margin. Blocks are
+// keyed by their place, so a block read again as more text arrives stays the same element. `end`
+// goes after the last block's words: the caret, while a reply is written.
+function view(list: Block[], from = 0, end: ReactNode = null) {
+  return list.map((b, n) => {
+    const i = from + n;
+    const tail = n === list.length - 1 ? end : null;
+    switch (b.kind) {
+      case "p":
+        return (
+          <p key={i} dir="auto">
+            {b.lines.map((l, j) => (
+              <Fragment key={j}>
+                {j > 0 && <br />}
+                {inline(l)}
+              </Fragment>
+            ))}
+            {tail}
+          </p>
+        );
+      case "h":
+        return (
+          <h4 key={i} className="md-heading" dir="auto">
+            {inline(b.text)}
+            {tail}
+          </h4>
+        );
+      case "list": {
+        const items = b.items.map((item, j) => {
+          const last = j === b.items.length - 1 ? tail : null;
+          return (
+            <li key={j}>
+              {inline(item.text)}
+              {item.children.length > 0 ? (
+                <ul>
+                  {item.children.map((c, k) => (
+                    <li key={k}>
+                      {inline(c)}
+                      {k === item.children.length - 1 && last}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                last
+              )}
+            </li>
+          );
+        });
+        return b.ordered ? (
+          <ol key={i} start={b.start} dir="auto">
+            {items}
+          </ol>
+        ) : (
+          <ul key={i} dir="auto">
+            {items}
+          </ul>
+        );
+      }
+      case "table":
+        return (
+          <div key={i} className="md-table">
+            <table dir="auto">
+              <thead>
+                <tr>
+                  {b.head.map((h, j) => (
+                    <th key={j} style={{ textAlign: side(b.align[j] ?? "left") }}>
+                      {inline(h)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {b.rows.map((r, j) => (
+                  <tr key={j}>
+                    {b.head.map((_, k) => (
+                      <td key={k} style={{ textAlign: side(b.align[k] ?? "left") }}>
+                        {inline(r[k] ?? "")}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      case "quote":
+        return (
+          <blockquote key={i} dir="auto">
+            {b.lines.map((l, j) => (
+              <Fragment key={j}>
+                {j > 0 && <br />}
+                {inline(l)}
+              </Fragment>
+            ))}
+            {tail}
+          </blockquote>
+        );
+      case "code":
+        return (
+          // Code reads left to right whatever is around it.
+          <pre key={i} className="md-code" dir="ltr">
+            {b.text}
+          </pre>
+        );
+      case "hr":
+        return <hr key={i} />;
+    }
+  });
+}
+
+/**
+ * While a reply streams, only the part that can still change is read again as it grows: what's
+ * before its last settled blank line (settledEnd) is read and drawn once, and kept.
+ */
 function MarkdownView({ text, streaming = false }: { text: string; streaming?: boolean }) {
-  const source = streaming ? closeOpen(text) : text;
+  const cut = streaming ? settledEnd(text) : text.length;
+  const head = text.slice(0, cut);
+  const settled = useMemo(() => blocks(head), [head]);
+  const drawn = useMemo(() => view(settled), [settled]);
+  if (!streaming) return <>{drawn}</>;
   return (
     <>
-      {blocks(source).map((b, i) => {
-        switch (b.kind) {
-          case "p":
-            return (
-              <p key={i} dir="auto">
-                {b.lines.map((l, j) => (
-                  <Fragment key={j}>
-                    {j > 0 && <br />}
-                    {inline(l)}
-                  </Fragment>
-                ))}
-              </p>
-            );
-          case "h":
-            return (
-              <h4 key={i} className="md-heading" dir="auto">
-                {inline(b.text)}
-              </h4>
-            );
-          case "list": {
-            const items = b.items.map((item, j) => (
-              <li key={j}>
-                {inline(item.text)}
-                {item.children.length > 0 && (
-                  <ul>
-                    {item.children.map((c, k) => (
-                      <li key={k}>{inline(c)}</li>
-                    ))}
-                  </ul>
-                )}
-              </li>
-            ));
-            return b.ordered ? (
-              <ol key={i} start={b.start} dir="auto">
-                {items}
-              </ol>
-            ) : (
-              <ul key={i} dir="auto">
-                {items}
-              </ul>
-            );
-          }
-          case "table":
-            return (
-              <div key={i} className="md-table">
-                <table dir="auto">
-                  <thead>
-                    <tr>
-                      {b.head.map((h, j) => (
-                        <th key={j} style={{ textAlign: side(b.align[j] ?? "left") }}>
-                          {inline(h)}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {b.rows.map((r, j) => (
-                      <tr key={j}>
-                        {b.head.map((_, k) => (
-                          <td key={k} style={{ textAlign: side(b.align[k] ?? "left") }}>
-                            {inline(r[k] ?? "")}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-          case "quote":
-            return (
-              <blockquote key={i} dir="auto">
-                {b.lines.map((l, j) => (
-                  <Fragment key={j}>
-                    {j > 0 && <br />}
-                    {inline(l)}
-                  </Fragment>
-                ))}
-              </blockquote>
-            );
-          case "code":
-            return (
-              // Code reads left to right whatever is around it.
-              <pre key={i} className="md-code" dir="ltr">
-                {b.text}
-              </pre>
-            );
-          case "hr":
-            return <hr key={i} />;
-        }
-      })}
+      {drawn}
+      {view(blocks(closeOpen(text.slice(cut))), settled.length, caret)}
     </>
   );
 }

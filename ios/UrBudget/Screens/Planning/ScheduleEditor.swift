@@ -232,10 +232,13 @@ struct ScheduleEditor: View {
         direction = t.long("amount") > 0 ? "in" : "out"
         let parts = t.rows("splits")
         splitMode = parts.count > 1
-        if let first = parts.first { category = first.flag("unassigned") ? Unassigned : first.text("categoryId") }
+        // Income with no category opens on Unassigned, marked or not, as the money counts it.
+        let uncategorized = Uncategorized(budget: budget)
+        let unassigned = { (part: JSON) in uncategorized.unassigned(t, part) }
+        if let first = parts.first { category = unassigned(first) ? Unassigned : first.text("categoryId") }
         let sign: Int64 = t.long("amount") < 0 ? -1 : 1
         splits = parts.map { part in
-            ScheduleSplitDraft(original: part, category: part.flag("unassigned") ? Unassigned : part.text("categoryId"),
+            ScheduleSplitDraft(original: part, category: unassigned(part) ? Unassigned : part.text("categoryId"),
                                amount: Money.editable(part.long("amount") * sign), memo: part.text("memo"),
                                transfer: part.text("transferAccountId"), payee: part.text("payee"))
         }

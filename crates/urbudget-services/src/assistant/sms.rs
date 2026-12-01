@@ -728,7 +728,7 @@ fn correct(m: &Message, read: &sms_import::Item, c: Correction) -> Result<(sms_i
             date: get("date").unwrap_or_else(|| m.received_date.clone()), amount: get("amount"), currency: need("currency")?,
             written_amount: need("writtenAmount")?, payee: need("payee")?, memo: get("memo").unwrap_or_default(), kind: need("kind")?,
             account_ref: get("accountRef"), other_ref: get("otherRef"), other_account: get("otherAccount"), category_id: get("categoryId"),
-            account_id: None, transfer_account_id: None, balance: get("balance"), available: get("available"), splits: vec![],
+            account_id: None, transfer_account_id: None, balance: get("balance"), available: get("available"), splits: vec![], unassigned: false,
         });
         changed.push("outcome".into());
     } else if let Some(t) = item.transaction.as_mut() {

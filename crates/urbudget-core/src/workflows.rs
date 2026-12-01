@@ -748,10 +748,8 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                             {
                                 return Err(t!("Bulk categorization only supports ordinary, unsplit transactions. Select those entries separately."));
                             }
-                            t.splits[0].category_id = action["value"]
-                                .as_str()
-                                .filter(|x| *x != "__rta")
-                                .map(String::from);
+                            let category = action["value"].as_str().filter(|x| *x != "__rta").map(String::from);
+                            crate::ledger::set_category(&mut t.splits[0], category);
                         }
                         "status" => {
                             let status: Cleared = serde_json::from_value(action["value"].clone())
@@ -1029,7 +1027,7 @@ impl BankNames {
     }
 }
 /// A category id a bank import uses for rows that still need one.
-pub(crate) fn placeholder(b: &Budget, id: &str) -> bool {
+pub fn placeholder(b: &Budget, id: &str) -> bool {
     id == "local-uncategorized"
         || b.categories.iter().any(|c| {
             c.id == id && (c.name == "Uncategorized" || c.name == "Uncategorized Transactions")
@@ -1063,8 +1061,11 @@ fn apply_rule(b: &Budget, t: &mut Transaction, fresh: bool, only: Option<&HashSe
 fn fill_category(b: &Budget, t: &mut Transaction, fresh: bool, rule: Option<&str>, default: bool) -> bool {
     let on_budget = b.accounts.iter().any(|a| a.id == t.account_id && a.on_budget());
     let [split] = t.splits.as_slice() else { return false };
+    // Money out left to Unassigned on purpose is a choice, not a gap for a rule to fill, new or
+    // not. Money in with no category is Unassigned's anyway: a rule fills it only as it's added.
     let empty = match split.category_id.as_deref() {
-        None => fresh || t.amount < 0,
+        None if t.amount < 0 => !crate::ledger::explicitly_unassigned(t, split),
+        None => fresh,
         Some(id) => placeholder(b, id),
     };
     if !on_budget || !empty || crate::ledger::transfer(split).is_some() {
@@ -1079,7 +1080,7 @@ fn fill_category(b: &Budget, t: &mut Transaction, fresh: bool, rule: Option<&str
         .filter(|id| !placeholder(b, id) && b.categories.iter().any(|c| c.id == *id));
     match category {
         Some(id) if split.category_id.as_deref() != Some(id) => {
-            t.splits[0].category_id = Some(id.into());
+            crate::ledger::set_category(&mut t.splits[0], Some(id.into()));
             true
         }
         _ => false,
@@ -1679,6 +1680,51 @@ mod tests {
         )
         .unwrap();
         assert_eq!(b.transactions[0].status, Cleared::Reconciled);
+    }
+    #[test]
+    fn bulk_categorizing_to_unassigned_takes_money_out_from_unassigned() {
+        // Money out given Unassigned in bulk is taken from Unassigned, as the editors do it, not
+        // left needing a category; given a category again, the mark goes.
+        let mut b = sample();
+        let mut spent = purchase();
+        spent.account_id = "cash".into();
+        b.transactions.push(spent);
+        let b = apply(b, &json!({"type":"bulk","ids":["tx"],"operation":"category","value":"__rta"})).unwrap();
+        let (t, s) = (&b.transactions[0], &b.transactions[0].splits[0]);
+        assert_eq!((s.category_id.as_deref(), s.extra.get("unassigned")), (None, Some(&json!(true))));
+        assert_eq!(crate::ledger::classify(t, s, s.amount), crate::ledger::Flow::Income);
+        assert!(!crate::ledger::needs_category(&b, t, s));
+        assert_eq!(crate::domain::calculate(&b, "2026-10").unwrap().uncategorized, 0);
+        let b = apply(b, &json!({"type":"bulk","ids":["tx"],"operation":"category","value":"food"})).unwrap();
+        let s = &b.transactions[0].splits[0];
+        assert_eq!((s.category_id.as_deref(), s.extra.get("unassigned")), (Some("food"), None));
+    }
+    #[test]
+    fn payee_rules_leave_money_out_taken_from_unassigned_on_purpose() {
+        let mut b = rules(json!([{"id":"a","match":"shop","payee":"Shop","categoryId":"food"}]));
+        let mut t = purchase();
+        t.account_id = "cash".into();
+        t.splits[0].category_id = None;
+        t.extra.insert("importedPayee".into(), json!("SHOP"));
+        let mut chosen = t.clone();
+        chosen.id = "chosen".into();
+        chosen.splits[0].extra.insert("unassigned".into(), json!(true));
+        b.transactions = vec![t, chosen];
+        let b = apply(b, &json!({"type":"reapplyPayeeRules"})).unwrap();
+        let got: Vec<_> = b.transactions.iter().map(|t| t.splits[0].category_id.as_deref()).collect();
+        assert_eq!(got, [Some("food"), None], "only the one that needs a category is filled");
+        // So does one being added with Unassigned picked; one added with nothing picked is filled.
+        let added = |mark: Option<bool>| {
+            let mut t = purchase();
+            t.id = format!("new-{mark:?}");
+            t.account_id = "cash".into();
+            t.payee = "SHOP".into();
+            t.splits[0].category_id = None;
+            if let Some(mark) = mark { t.splits[0].extra.insert("unassigned".into(), json!(mark)); }
+            let after = upsert_transaction(b.clone(), t.clone()).unwrap();
+            after.transactions.iter().find(|x| x.id == t.id).unwrap().splits[0].category_id.clone()
+        };
+        assert_eq!((added(Some(true)), added(Some(false)), added(None)), (None, Some("food".into()), Some("food".into())));
     }
     #[test]
     fn underfunded_funds_this_months_bill_before_next_years_goal() {

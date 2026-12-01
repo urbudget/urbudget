@@ -1,6 +1,8 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -329,6 +332,17 @@ internal fun DelayedSpinner(modifier: Modifier = Modifier, size: Dp = 40.dp) {
         AnimatedVisibility(heldFor(true), enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
             CircularProgressIndicator(Modifier.size(size), color = ur.accent, strokeWidth = if (size < 24.dp) 2.dp else 4.dp)
         }
+    }
+}
+
+/**
+ * A button's own work under way: a small spinner before its words, in their colour, that comes in
+ * (opening room for itself) only once the work has been slow, and goes as it ends.
+ */
+@Composable
+internal fun ButtonProgress(busy: Boolean, color: Color) {
+    AnimatedVisibility(heldFor(busy), enter = fadeIn(tween(200)) + expandHorizontally(tween(200)), exit = fadeOut(tween(120)) + shrinkHorizontally(tween(160))) {
+        CircularProgressIndicator(Modifier.padding(end = 8.dp).size(14.dp), color = color, strokeWidth = 2.dp)
     }
 }
 

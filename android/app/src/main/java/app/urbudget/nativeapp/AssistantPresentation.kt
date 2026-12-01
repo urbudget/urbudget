@@ -531,7 +531,7 @@ internal object AssistantStart {
      * The transactions in [after] that weren't in [before], and of them those that still have no
      * category: none at all, or the Uncategorized placeholder (the desktop's uncategorizedImports).
      * Payee rules may have categorized the rest. Tracking accounts use no categories, and
-     * transfers need none.
+     * transfers need none; nor does income, which is Unassigned's.
      */
     fun uncategorized(before: JSONObject, after: JSONObject): Imported {
         val known = before.records("transactions").mapTo(HashSet()) { it.optString("id") }
@@ -540,6 +540,7 @@ internal object AssistantStart {
         val placeholders = after.records("categories").filter { it.optString("name") in setOf("Uncategorized", "Uncategorized Transactions") }
             .mapTo(hashSetOf("local-uncategorized")) { it.optString("id") }
         fun JSONObject.none(key: String) = isNull(key) || optString(key).isEmpty()
+        val lines = Uncategorized(after)
         var added = 0
         val ids = mutableListOf<String>()
         val accounts = LinkedHashSet<String>()
@@ -548,7 +549,9 @@ internal object AssistantStart {
             added++
             val name = budgeted[transaction.optString("accountId")] ?: continue
             if (!transaction.none("transferAccountId")) continue
-            val open = transaction.records("splits").all { part -> part.none("transferAccountId") && (part.none("categoryId") || part.optString("categoryId") in placeholders) }
+            val open = transaction.records("splits").all { part ->
+                part.none("transferAccountId") && (if (part.none("categoryId")) !lines.unassigned(transaction, part) else part.optString("categoryId") in placeholders)
+            }
             if (!open) continue
             ids += transaction.optString("id")
             accounts += name

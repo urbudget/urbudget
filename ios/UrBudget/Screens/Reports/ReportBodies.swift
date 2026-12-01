@@ -590,7 +590,7 @@ private struct ReportCashFlowBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Money in and out by month"))
         } footer: {
-            Text("Account movements across your budget boundary, including credit-card purchases and transfers to tracking accounts. Card payments, other transfers between budget accounts and starting balances are excluded. Split inflows and outflows may be netted; these are account movements rather than gross category splits.")
+            Text(model.help)
         }
         Section {
             ReportLinesChart(model: model.running, height: 200).padding(.vertical, 6)

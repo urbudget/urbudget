@@ -111,7 +111,10 @@ export function payeeIndex(b: Pick<Budget, "transactions" | "payees"> & Partial<
     const info = index.get(name) ?? { name, count: 0, last: "" };
     info.count++;
     if (t.date >= info.last) info.last = t.date;
-    if (t.splits.length === 1 && !t.splits[0].transferAccountId && t.date >= (categoryDate.get(name) ?? "")) {
+    // Spending still waiting for a category wasn't used with one: it isn't "Last used: Unassigned".
+    const [only] = t.splits;
+    const chosen = only && (only.categoryId !== null || t.amount >= 0 || leftUnassigned(t, only));
+    if (t.splits.length === 1 && !only.transferAccountId && chosen && t.date >= (categoryDate.get(name) ?? "")) {
       categoryDate.set(name, t.date);
       info.categoryId = t.splits[0].categoryId;
     }

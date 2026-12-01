@@ -4,6 +4,29 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- How budgeting works: the method in five short cards, with one small budget worked through them: budget the money you have, give all of it a job, spend and move money when you need to, get ready for big bills, and do it again when money comes in. It's a link on the first screen (ending on Create my budget) and on a budget with no accounts, and in Settings › General.
+- A tour of the Budget page: five stops that light up Unassigned, a category's Assigned and Available, your accounts and the month, each with a sentence on what it's for. Start it from the welcome tip or Settings › General; Escape or Close ends it at any stop.
+- Tips for new budgets: one card at the top of Budget at the moments that matter in a budget's first months, each shown once: a welcome offering the two above, a first overspending (with Cover it), a new month with nothing assigned, money that came in and waits for a job, a first card purchase, and the first time all of your money has a job. A budget brought over with history doesn't show them, and Settings › General › Tips for new budgets turns them off.
+
+### Changed
+
+- The first screen's "How this works" link, which opened urbudget.app, is now "New to budgeting? See how it works", in the app. The website's guide stays in Settings.
+- Assistant: a reply comes in at a steady pace, its newest words fading in, and the conversation glides along after it, rather than jumping a few words and a line at a time.
+- Assistant cards: a new card rises into place, and applying, undoing, discarding or opening one eases it to its new size while what it now shows fades in. A move you untick dims, "Apply" turns into "Apply 2 of 3" in place, and a spinner shows only if applying takes a moment. Copy shows a tick, a thumb springs as it fills, and the suggestions under a reply come in one after another.
+- Forecast: "Coming up" lines with no category read "Unassigned" or "Needs a category" instead of nothing.
+
+### Fixed
+
+- Forecast: a scheduled bill with no category was counted twice in the estimate of everyday spending.
+- Register: spending dated after today, and scheduled spending with no category, read "From Unassigned"; they say "Needs a category", and the filter for it finds them.
+- Payee rules replaced Unassigned picked on a new transaction, and a rule's preview counted transactions the rule then left alone.
+- Assistant: transactions, splits and schedules it added to Ready to Assign were saved as needing a category; and half-written tables and marks no longer flash as symbols while a reply is written.
+- A report's list of transactions behind a figure included money moved to or from investment accounts, which the figure leaves out.
+- Smaller: the register's CSV export put a tracking account transfer's category on the wrong row; sync conflicts called spending that needs a category "Ready to Assign"; the offer to categorize what an import brought included income; a payee's "Last used" ignored tracking accounts.
+- Budget: two amount fields focused at once could take focus from each other endlessly, using a lot of the processor; and an amount field only clicked into wrote its old amount back after an assistant card was applied, which took the card's Undo away.
+
 ## [1.0.18] - 2026-12-01
 
 This update makes every page steadier: pages open on what they last showed and update in place, stepping through months on Budget and periods on Reports is smooth, and fewer things pop in and out.

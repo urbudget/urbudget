@@ -32367,6 +32367,176 @@
           }
         }
       }
+    },
+    "How budgeting works" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيف تعمل الميزانية"
+          }
+        }
+      }
+    },
+    "The method in five cards, about a minute." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الطريقة في خمس بطاقات، في نحو دقيقة."
+          }
+        }
+      }
+    },
+    "New to budgeting? See how it works" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جديد على الميزانية؟ تعرّف على طريقتها"
+          }
+        }
+      }
+    },
+    "1 min" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دقيقة واحدة"
+          }
+        }
+      }
+    },
+    "Tour of the Budget page" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جولة في صفحة الميزانية"
+          }
+        }
+      }
+    },
+    "Where things are on Budget, in five stops." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أماكن الأشياء في صفحة الميزانية، في خمس محطات."
+          }
+        }
+      }
+    },
+    "Tips for new budgets" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نصائح للميزانيات الجديدة"
+          }
+        }
+      }
+    },
+    "A short tip on Budget at moments that matter, like your first overspending or a new month." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نصيحة قصيرة في صفحة الميزانية في اللحظات المهمة، مثل أول تجاوز للإنفاق أو بداية شهر جديد."
+          }
+        }
+      }
+    },
+    "Back" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رجوع"
+          }
+        }
+      }
+    },
+    "Show me around" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جولة في الصفحة"
+          }
+        }
+      }
+    },
+    "Hide tip" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إخفاء النصيحة"
+          }
+        }
+      }
+    },
+    "Help" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المساعدة"
+          }
+        }
+      }
+    },
+    "Unassigned is money without a job yet. Tap it to give it one. When it says 0, all of your money has a job." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«غير المخصَّص» هو المال الذي لم تُحدَّد له مهمة بعد. اضغط عليه لتحدّد له مهمة. وعندما يصل إلى 0 يكون لكل مالك مهمة."
+          }
+        }
+      }
+    },
+    "Assigned is what you've put in this category this month. Tap it to change it." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«المخصَّص» هو ما وضعته في هذه الفئة هذا الشهر. اضغط عليه لتغييره."
+          }
+        }
+      }
+    },
+    "Available is what's left to spend. Green is fine; red means overspent: tap it to move money over." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«المتاح» هو ما تبقى للإنفاق. الأخضر يعني أن الأمور بخير، والأحمر يعني تجاوز الإنفاق: اضغط عليه لتنقل إليه مالًا."
+          }
+        }
+      }
+    },
+    "Add what you spend here. Each purchase comes out of its category." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أضف ما تنفقه من هنا. تُخصم كل عملية شراء من فئتها."
+          }
+        }
+      }
+    },
+    "Each month starts with what was left in every category. Come back when money comes in." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبدأ كل شهر بما تبقى في كل فئة. عُد عندما يصلك مال جديد."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -24,5 +24,28 @@ export function splitRole(t: Transaction, s: Split, budgetAmount: number): "inco
   return budgetAmount >= 0 || leftUnassigned(t, s) ? "income" : "uncategorized";
 }
 
+/**
+ * A line's amount seen from the budget, or null when it moves nothing across the budget's edge: a
+ * tracking account's own line, or a move between two accounts on the same side.
+ */
+export function lineBudgetAmount(t: Transaction, s: Split, onBudget: (id: string) => boolean): number | null {
+  const self = onBudget(t.accountId);
+  const peer = s.transferAccountId ?? t.transferAccountId;
+  if (!peer) return self ? s.amount : null;
+  return self === onBudget(peer) ? null : self ? s.amount : -s.amount;
+}
+
+/**
+ * Whether a line is Unassigned's, as ledger::classify's income: no category and no transfer of its
+ * own, and money into the budget, or money out taken from Unassigned on purpose. Income needs no
+ * `unassigned` mark for it (imports, bank texts and the assistant leave none), and money out with
+ * no category and no mark is spending that needs a category, not Unassigned's.
+ */
+export function unassignedLine(t: Transaction, s: Split, onBudget: (id: string) => boolean): boolean {
+  if (s.categoryId !== null || s.transferAccountId) return false;
+  const amount = lineBudgetAmount(t, s, onBudget);
+  return amount === null ? s.unassigned === true : splitRole(t, s, amount) === "income";
+}
+
 /** Split payees mean the same thing in native aggregation and the rows behind a figure. */
 export const effectivePayee = (t: Transaction, s: Split): string => s.payee || t.payee;

@@ -314,6 +314,30 @@ it("distinguishes spending awaiting a category from explicit Unassigned money an
   expect(payees()).toEqual(["Correction"]);
 });
 
+it("says spending dated later or scheduled needs a category, as the engine counts it", () => {
+  onTheFifteenth();
+  const b = produce(demoBudget(), (d) => {
+    const base = d.transactions.find((t) => t.accountId === "checking")!;
+    d.transactions.push(
+      { ...base, id: "later", date: "2999-01-01", payee: "Later shop", amount: -5000, splits: [{ categoryId: null, amount: -5000 }] },
+      { ...base, id: "later-pot", date: "2999-01-01", payee: "Later pot", amount: -500, splits: [{ categoryId: null, amount: -500, unassigned: true }] },
+    );
+    const bill = (id: string, payee: string, unassigned?: boolean) => ({
+      id, nextDate: "2999-02-01", anchorDate: "2999-02-01", frequency: "monthly", paused: false,
+      transaction: { ...base, id: `${id}-t`, payee, amount: -3000, splits: [{ categoryId: null, amount: -3000, ...(unassigned ? { unassigned } : {}) }] },
+    });
+    d.schedules = [bill("gym", "Gym"), bill("pot", "Pot bill", true)];
+  });
+  setup("checking", b);
+  const category = (payee: string) => screen.getByText(payee).closest("[role=row]")!.querySelector("[data-field=Category]")?.textContent;
+  expect(category("Later shop")).toBe("Needs a category");
+  expect(category("Later pot")).toBe("From Unassigned");
+  const upcoming = (payee: string) => screen.getByText(payee).closest("[role=row]")!.textContent;
+  expect(upcoming("Gym")).toContain("Needs a category");
+  expect(upcoming("Pot bill")).toContain("From Unassigned");
+  expect(upcoming("Pot bill")).not.toContain("Needs a category");
+});
+
 it("creates a category from the category field and uses it", async () => {
   const { budget } = setup("checking");
   fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));

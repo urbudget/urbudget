@@ -144,12 +144,6 @@ const ALLOWED: { file: string; line: string; count: number; why: string }[] = [
     count: 1,
     why: "Signing in: waiting on the person, in their browser, on the button that cancels it.",
   },
-  {
-    file: "src/assistant/ProposalCard.tsx",
-    line: "const icon = (usual: ReactNode) => (slow && main ? <LoaderCircle size={13} className=\"spin\" aria-hidden /> : usual);",
-    count: 1,
-    why: "A card's action under way takes its button's icon only once it's slow (useLasted), so the button keeps its size.",
-  },
 ];
 
 describe("page loading", () => {

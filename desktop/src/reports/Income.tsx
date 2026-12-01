@@ -403,6 +403,7 @@ export function CashFlow({ scope }: { scope: Scope }) {
         />
         <p className="help">
           {t("Account movements across your budget boundary, including credit-card purchases and transfers to tracking accounts. Card payments, other transfers between budget accounts and starting balances are excluded. Split inflows and outflows may be netted; these are account movements rather than gross category splits.")}
+          {scope.someCategories && ` ${t("Income stays included; spending reflects the chosen categories.")}`}
         </p>
       </Panel>
       <Panel title={t("Running total")} aside={<span className="muted">{t("Net flow added up")}</span>}>

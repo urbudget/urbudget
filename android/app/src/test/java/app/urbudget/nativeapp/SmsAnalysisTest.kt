@@ -135,6 +135,15 @@ class SmsAnalysisTest {
         val t = edited.getJSONObject("transaction")
         assertEquals("-15.00", t.getString("amount")); assertEquals("15.00", t.getString("writtenAmount")); assertEquals("food", t.getString("categoryId"))
         assertEquals("visa", t.getString("accountId")); assertEquals("4417", t.getString("accountRef")); assertEquals(0, edited.getJSONArray("unsure").length())
+        assertFalse(t.has("unassigned"))
+        // Unassigned picked for the purchase is kept, so it's taken from Unassigned rather than left
+        // waiting for a category, and the editor opens on it again.
+        record.getJSONArray("splits").getJSONObject(0).put("categoryId", JSONObject.NULL).put("unassigned", true)
+        val pot = smsEdited(batch, items[0], record, budget)
+        val potT = pot.analysis.getJSONArray("items").getJSONObject(0).getJSONObject("transaction")
+        assertTrue(potT.isNull("categoryId")); assertTrue(potT.getBoolean("unassigned"))
+        val again = smsEditable(pot.items(SmsAccounts(accounts, JSONArray()))[0], "SAR").getJSONArray("splits").getJSONObject(0)
+        assertTrue(again.getBoolean("unassigned"))
         // Entering a message the assistant couldn't read makes it a transaction, ticked and no longer dismissed.
         val entered = smsEdited(batch, items[1], smsEditable(items[1], "SAR").put("accountId", "checking").put("amount", 5000L).put("payee", "Refund"), budget)
         val made = entered.analysis.getJSONArray("items").getJSONObject(1)

@@ -1,0 +1,214 @@
+/* The guide (Guide.tsx): How it works, the tip card on Budget and the tour's bubble. Colours come
+   from the theme's tokens, so light and dark follow it. */
+
+/* How it works */
+.guide-lesson {
+  width: min(460px, 100%);
+  /* Opened from the welcome page, whose text is centred. */
+  text-align: start;
+}
+.guide-card h3 {
+  margin: 2px 0 6px;
+  font-size: 19px;
+  line-height: 1.25;
+}
+.guide-count {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.guide-text {
+  margin: 0 0 14px;
+  color: var(--text);
+  line-height: 1.5;
+  /* Room for the longest card, so the buttons don't move from card to card. */
+  min-height: 4.5em;
+}
+.guide-example {
+  display: grid;
+  align-content: start;
+  /* Room for the fullest card (four rows and a total), so the dialog keeps its size. */
+  min-height: 168px;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--zero-soft);
+}
+.guide-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 4px 0;
+}
+.guide-total {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-strong);
+  font-weight: 600;
+}
+.guide-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.guide-amount.positive {
+  color: var(--positive);
+}
+.guide-amount.negative {
+  color: var(--negative);
+}
+.guide-amount.attention {
+  padding: 0 6px;
+  border-radius: var(--radius);
+  background: var(--attention);
+  color: var(--on-attention);
+}
+.guide-before {
+  color: var(--muted);
+  font-weight: 400;
+}
+.guide-before:has(+ .guide-arrow) {
+  text-decoration: none;
+}
+.guide-arrow {
+  color: var(--muted);
+}
+[dir="rtl"] .guide-arrow {
+  transform: scaleX(-1);
+}
+.guide-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+.guide-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  transition: background 0.2s var(--ease), width 0.2s var(--ease);
+}
+.guide-dots span.on {
+  width: 16px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.guide-actions {
+  margin-top: 10px;
+}
+.guide-loading {
+  display: block;
+  margin: 24px auto;
+}
+
+/* The first screen's link: on a line of its own, above the other ways in. */
+.guide-link {
+  display: inline-flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 6px;
+}
+.welcome-first .guide-link {
+  justify-content: center;
+}
+.guide-link small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The tip card on Budget, in the setup card's place */
+.guide-tip {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-block: 10px;
+  padding-inline: 14px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  animation: guide-in 0.25s var(--ease);
+}
+.guide-tip-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+.guide-tip-body {
+  flex: 1;
+  min-width: 0;
+}
+.guide-tip-body p {
+  margin: 2px 0 8px;
+  color: var(--text);
+  line-height: 1.45;
+}
+.guide-tip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+@keyframes guide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* The tour */
+.guide-tour {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}
+.guide-shade {
+  position: absolute;
+  inset: 0;
+}
+.guide-spot {
+  position: fixed;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 100vmax var(--scrim);
+  pointer-events: none;
+  transition: top 0.25s var(--ease), left 0.25s var(--ease), width 0.25s var(--ease), height 0.25s var(--ease);
+}
+.guide-bubble {
+  position: fixed;
+  width: min(320px, calc(100vw - 24px));
+  padding: 14px 16px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  transition: top 0.25s var(--ease), left 0.25s var(--ease);
+}
+.guide-bubble p {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+.guide-bubble-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.guide-bubble-foot .guide-count {
+  flex: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-spot,
+  .guide-bubble,
+  .guide-dots span {
+    transition: none;
+  }
+  .guide-tip {
+    animation: none;
+  }
+}

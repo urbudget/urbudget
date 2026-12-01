@@ -136,7 +136,14 @@ private suspend fun payeeSheet(budget: JSONObject, name: String?): PayeeSheet {
     val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
     val detail = name?.let { payeeDetail(budget, it) }
     val recent = detail?.recent.orEmpty().map { t ->
-        val category = if (t.splits > 1) Words[R.string.category_split_count, "${t.splits}"] else categories[t.categoryId] ?: Words[R.string.category_unassigned]
+        // Unassigned only for what is: income, or money out taken from it on purpose. Spending with
+        // no category needs one, and a move between budget accounts has none to name.
+        val category = when {
+            t.splits > 1 -> Words[R.string.category_split_count, "${t.splits}"]
+            t.unassigned -> Words[R.string.category_unassigned]
+            t.categoryId.isBlank() -> if (t.needsCategory) Words[R.string.category_needed] else null
+            else -> categories[t.categoryId] ?: Words[R.string.category_fallback]
+        }
         RecentLine(t.id.ifBlank { "${t.date}:${t.amount}" }, Money.date(t.date), Money.joined(listOfNotNull(accounts[t.accountId], category)), money(t.amount, currency), t.amount > 0)
     }
     return PayeeSheet(index.firstOrNull { it.name == name }, detail?.count ?: 0, detail?.total ?: 0L, money(detail?.total ?: 0L, currency), recent,

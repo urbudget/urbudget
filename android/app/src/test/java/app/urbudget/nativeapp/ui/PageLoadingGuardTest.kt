@@ -26,6 +26,8 @@ class PageLoadingGuardTest {
     private val emptyStarts = mapOf(
         "AccountsReports.kt: LaunchedEffect(Unit) {" to
             "The account form offers a loan's imported terms once they're found; nothing waits on them and nothing shows until they are.",
+        "BudgetScreen.kt: LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen) {" to
+            "The tip a new budget is at (GuideViews.kt): an optional card that shows once the engine names one. Nothing waits on it, the list keeps its place as it comes (KeepAtTop), and the last one stays while the next is asked for.",
         "BankImportDialog.kt: LaunchedEffect(content, session == null) {" to
             "Opens a reading session for a bank file just chosen, in its own sheet; its line under the header says when that's slow.",
         "BankImportDialog.kt: LaunchedEffect(session, content, budget) {" to
@@ -55,7 +57,7 @@ class PageLoadingGuardTest {
 
     /** A hand-timed wait outside the shared pieces, by file and a piece of its line, with why. */
     private val waits = mapOf(
-        "AssistantMarkdown.kt: delay(100)" to "A reply being written is laid out at most ten times a second, not on every token.",
+        "AssistantScreen.kt: delay(1500)" to "A reply's copy button shows a tick for a moment after copying.",
         "CloudScreen.kt: delay(5_000)" to "Account & sync asks for the sync status again every few seconds while it's in view.",
         "CloudScreen.kt: delay(30_00" to "\"Last synced 2 minutes ago\" counts on twice a minute.",
         "CloudScreen.kt: delay(6_000)" to "A device just added is asked about again once it has had a moment to sync.",

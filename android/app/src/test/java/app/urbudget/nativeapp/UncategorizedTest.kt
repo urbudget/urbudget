@@ -46,9 +46,9 @@ class UncategorizedTest {
     }
 
     /**
-     * The one gap: a bulk move to Unassigned clears the category and writes no `unassigned`, so an
-     * inflow row that had been categorized reads as needing one until the next load writes it. Rust
-     * counts it as income all along. Desktop's window does the same.
+     * Money out moved to Unassigned once cleared the category and wrote no `unassigned`, so it read
+     * as needing a category. The engine now writes the mark with the choice (ledger::set_category);
+     * rows saved before then still read as needing one, here as in the engine.
      */
     @Test fun anInflowRowMovedToUnassignedInBulkNeedsACategoryUntilItsLoaded() {
         val whole = tx("checking", -500, null).put("source", JSONObject().put("category_name", "Inflow: Ready to Assign"))
@@ -62,6 +62,25 @@ class UncategorizedTest {
         // Seen from the tracking side, money arriving there left the budget.
         assertTrue(test.needs(tx("loan", 500, null, transfer = "checking")))
     }
+
+    /** Unassigned is decided by the money, as ledger::classify does: what comes in with no category is income. */
+    @Test fun incomeWithNoCategoryIsUnassignedMarkedOrNot() {
+        // As the SMS reader, the assistant and bank imports leave it: no category and no mark.
+        assertTrue(lineUnassigned(tx("checking", 500, null)))
+        assertTrue(lineUnassigned(tx("checking", 500, null, unassigned = false)))
+        // Money out is Unassigned's only when taken from it on purpose.
+        assertTrue(lineUnassigned(tx("checking", -500, null, unassigned = true)))
+        assertFalse(lineUnassigned(tx("checking", -500, null)))
+        // A category, a move between budget accounts, or a tracking account's own line isn't.
+        assertFalse(lineUnassigned(tx("checking", 500, "food")))
+        assertFalse(lineUnassigned(tx("checking", 500, null, transfer = "card")))
+        assertFalse(lineUnassigned(tx("loan", 500, null)))
+        // Into the budget from tracking is income; out to it is spending that needs a category.
+        assertTrue(lineUnassigned(tx("loan", -500, null, transfer = "checking")))
+        assertFalse(lineUnassigned(tx("loan", 500, null, transfer = "checking")))
+    }
+
+    private fun lineUnassigned(t: JSONObject) = test.unassigned(t, t.getJSONArray("splits").getJSONObject(0))
 
     @Test fun countsByBudgetAccount() {
         val b = JSONObject(budget.toString()).put("transactions", JSONArray().put(tx("checking", -500, null)).put(tx("loan", 300, null, transfer = "card")).put(tx("checking", -100, "food")))

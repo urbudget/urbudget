@@ -22,8 +22,8 @@ class AssistantMarkdownTest {
     @Test fun chatAndReportKeepCodeHeadingsAndCompleteParagraphs() {
         val source = "# Summary\n\n- First item\n```text\nexact | values\n```\n---\n**Final** [source](https://example.com)"
         val blocks = markdownBlocks(source)
-        assertEquals(listOf("heading", "text", "code", "rule", "text"), blocks.map { it.kind })
-        assertEquals("• First item", blocks[1].text)
+        assertEquals(listOf("heading", "item", "code", "rule", "text"), blocks.map { it.kind })
+        assertEquals("First item" to "\u2022", blocks[1].text to blocks[1].marker)
         assertEquals("exact | values", blocks[2].text)
         assertEquals(blocks, markdownDocumentBlocks(source))
     }
@@ -99,6 +99,40 @@ class AssistantMarkdownTest {
         val rows = markdownDocumentBlocks("| A | Amount |\n| --- | ---: |\n| Rent | 6,500.00 |")
         assertEquals(listOf(table(rows[0]), table(rows[0])), rows.map(::table))
         assertEquals(listOf(MarkdownAlign.Start, MarkdownAlign.End), rows[1].aligns)
+    }
+
+    /** A list hangs from its marks (a bullet, or the number it was given), nested lists set further in, and a quotation stands apart. */
+    @Test fun listsKeepTheirMarksApartFromTheirWords() {
+        val blocks = markdownBlocks("1. First\n2) Second\n  - Inside\n* Star\n> Quoted")
+        assertEquals(listOf("item", "item", "item", "item", "quote"), blocks.map { it.kind })
+        assertEquals(listOf("1.", "2.", "\u2022", "\u2022", ""), blocks.map { it.marker })
+        assertEquals(listOf(0, 0, 1, 0, 0), blocks.map { it.depth })
+        assertEquals(listOf("First", "Second", "Inside", "Star", "Quoted"), blocks.map { it.text })
+    }
+
+    /** Words between single stars or underscores are in italics; a star that isn't one of a pair stays a star, and an open one being written shows its words. */
+    @Test fun italicsAreDrawnAndAnOpenOneNeverShowsItsStar() {
+        assertEquals(markdownColumnWidths(listOf(listOf("Fun money"))), markdownColumnWidths(listOf(listOf("*Fun money*"))))
+        assertEquals(markdownColumnWidths(listOf(listOf("Fun money"))), markdownColumnWidths(listOf(listOf("_Fun money_"))))
+        assertEquals("from *Fun mon*", markdownLive("from *Fun mon"))
+        assertEquals("- *Fun*", markdownLive("- *Fun"))
+        assertEquals("2 * 3 = 6", markdownLive("2 * 3 = 6"))
+        assertEquals("snake_case_name", markdownLive("snake_case_name"))
+    }
+
+    /**
+     * A reply being written settles at its last empty line, so only what follows is laid out again;
+     * never inside a block of code, where an empty line is part of the code. Laid out in two parts,
+     * it is laid out as it would be whole.
+     */
+    @Test fun aReplyBeingWrittenSettlesAtItsLastEmptyLineOutsideCode() {
+        assertEquals(0, settledEnd("Just one paragraph"))
+        val text = "## Covered\n\n- Rent\n- Fuel\n\n| A | B |\n|---|---|\n| 1 | 2"
+        val cut = settledEnd(text)
+        assertEquals("| A | B |", text.substring(cut).lines().first())
+        assertEquals(markdownBlocks(markdownLive(text)), markdownBlocks(text.substring(0, cut)) + markdownBlocks(markdownLive(text.substring(cut))))
+        val code = "Run:\n\n```\nfirst\n\nsecond"
+        assertEquals("```", code.substring(settledEnd(code)).lines().first())
     }
 
     private fun table(block: AssistantMarkdownBlock) = block.widths to block.aligns

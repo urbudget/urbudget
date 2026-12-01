@@ -433,6 +433,19 @@ fn reviewed_payee_and_uncategorized_choice_win_over_bank_defaults() {
 }
 
 #[test]
+fn spending_put_in_unassigned_in_the_review_is_taken_from_it_not_filed_to_wait_for_a_category() {
+    let b = common::budget("SAR");
+    let mut v = value();
+    v["items"][0]["transaction"]["unassigned"] = json!(true);
+    let saved = apply_batch(b, &messages(), &analysis(v), decisions()).unwrap();
+    let split = &saved.transactions[0].splits[0];
+    assert!(saved.transactions[0].amount < 0);
+    assert_eq!((split.category_id.as_deref(), split.extra.get("unassigned")), (None, Some(&json!(true))));
+    // Nothing waits in an Uncategorized made for it.
+    assert!(!saved.categories.iter().any(|c| c.id == "local-uncategorized"));
+}
+
+#[test]
 fn an_added_text_keeps_the_banks_words_beside_the_users_payee() {
     let b = common::budget("SAR");
     let mut v = value();

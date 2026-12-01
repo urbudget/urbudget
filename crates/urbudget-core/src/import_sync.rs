@@ -111,7 +111,8 @@ fn value_text(path: &str, value: &Value, local: &Budget, remote: &Budget) -> Opt
                 category(id).unwrap_or_else(|| t!("Unknown category"))
             } else if let Some(id) = s["transferAccountId"].as_str() {
                 t!("Transfer: {account}", account = account(id))
-            } else if s["unassigned"] == true {
+            } else if s["unassigned"] == true || s["amount"].as_i64().unwrap_or(0) >= 0 {
+                // Money in with no category is Ready to Assign's, marked or not (`ledger::classify`).
                 t!("Ready to Assign")
             } else {
                 t!("No category")

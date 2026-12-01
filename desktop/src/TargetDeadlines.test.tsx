@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CategoryRow, categoryState, targetSentence, targetText, type CategorySummary } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
-import { configureFormat, deadline, money, ordinal } from "./format";
+import { configureFormat, deadline, editableAmount, money, ordinal } from "./format";
 import { demoBudget } from "./demo";
 import type { Budget, Category, Summary } from "./types";
 
@@ -204,6 +204,20 @@ describe("the month's targets and expected income", () => {
     expect(current()).not.toHaveProperty("expectedIncome");
     expect(edit).toHaveBeenCalledTimes(1);
     expect(status()).toBeNull();
+  });
+
+  it("saves nothing from the income field when it was only focused, though the income changed meanwhile", () => {
+    const edit = vi.fn();
+    const budget = (expectedIncome: number): Budget => ({ ...demoBudget(), categories: [rent, car, hidden, savings], expectedIncome });
+    const view = render(inspector(budget(400000), rows, [], edit));
+    const income = screen.getByLabelText("Expected income") as HTMLInputElement;
+    fireEvent.focus(income);
+    // Changed somewhere else while the field has focus: it shows the new amount and keeps it.
+    view.rerender(inspector(budget(450000), rows, [], edit));
+    expect(income.value).toBe(editableAmount(450000));
+    fireEvent.blur(income);
+    expect(edit).not.toHaveBeenCalled();
+    expect(income.value).toBe(money(450000));
   });
 
   it("rejects a negative income without saving it", () => {

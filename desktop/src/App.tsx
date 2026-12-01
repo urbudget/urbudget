@@ -53,6 +53,7 @@ import { useLearnPayee } from "./useLearnPayee";
 import { useSteady } from "./useSteady";
 import { useCategoryCreator } from "./NewCategory";
 import { CardPaymentForm } from "./CardPayment";
+import { GuideHost } from "./Guide";
 import { getPref, resetLayout, usePref } from "./prefs";
 import { TitleBar, customTitleBar } from "./WindowControls";
 import { keyLabel } from "./platform";
@@ -331,6 +332,8 @@ export default function App() {
     setSettingsTab({ tab, key: Date.now() });
     setPage("settings");
   };
+  /** The tour points at Budget's controls, so it starts there. */
+  const toBudget = useCallback(() => setPage("budget"), []);
   // Never so wide that the page between it and the sidebar has no room left.
   const assistantWidth = useAssistantWidth(layout.width);
   // The assistant's changes applied in this window, each with the budget as it was just before
@@ -804,7 +807,7 @@ export default function App() {
 
   const title =
     page === "budget" ? (
-      <div className="month-nav">
+      <div className="month-nav" data-tour="month">
         <button className="icon-button" aria-label={t("Previous month")} onClick={() => setMonth(shiftMonth(month, -1))}>
           <ChevronLeft size={16} />
         </button>
@@ -1252,6 +1255,8 @@ export default function App() {
           }}
         />
       )}
+      {/* How it works and the tour, opened from a tip, Settings or the welcome page. */}
+      <GuideHost toBudget={toBudget} />
       {dialog?.type === "transaction" && (
         <TransactionForm
           budget={budget}

@@ -75,7 +75,7 @@ export type Searchable = {
   flag: string;
   status: Status;
   approved: boolean;
-  /** Spending that needs a category (uncategorized.ts); scheduled rows never do yet. */
+  /** Spending that needs a category (uncategorized.ts), entered or scheduled. */
   uncategorized?: boolean;
 };
 const matches = (t: Term, r: Searchable): boolean => {
@@ -87,9 +87,9 @@ const matches = (t: Term, r: Searchable): boolean => {
     case "memo":
       return r.memo.includes(t.value.toLowerCase());
     case "category":
-      return t.id
-        ? r.categoryIds.has(t.id === READY_TO_ASSIGN ? null : t.id)
-        : r.categories.includes(t.value.toLowerCase());
+      // Unassigned's lines carry its id (accounting.ts unassignedLine); a line with no category
+      // that needs one, or a move between budget accounts, carries none.
+      return t.id ? r.categoryIds.has(t.id) : r.categories.includes(t.value.toLowerCase());
     case "account":
       return t.id ? r.accountIds.has(t.id) : r.account.includes(t.value.toLowerCase());
     case "amount": {

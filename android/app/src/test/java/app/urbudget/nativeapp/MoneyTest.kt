@@ -36,6 +36,14 @@ class MoneyTest {
         assertEquals("Car (2024)", Money.own("Car (2024)"))
         assertEquals("-12.00 SAR", Money.format(-1200, "SAR"))
     }
+    @Test fun beforeThereIsABudgetAmountsAreWrittenAsTheNewOneWillWriteThem() {
+        // The first screen's lesson: no budget is open, so the default would say "800.00 $".
+        assertEquals("$800.00", Money.format(80000, "USD", Money.starting("USD", java.util.Locale.US)))
+        assertEquals("€1.000,00", Money.format(100000, "EUR", Money.starting("EUR", java.util.Locale.GERMANY)))
+        assertEquals("800.00 SAR", Money.format(80000, "SAR", Money.starting("SAR", java.util.Locale.US)))
+        Money.configure(JSONObject().put("currency", "USD").put("numberFormat", JSONObject().put("decimal", ".").put("group", ",")))
+        assertEquals(Money.format(80000, "USD"), Money.format(80000, "USD", Money.starting("USD", java.util.Locale.US)))
+    }
     @Test fun countsAreGroupedLikeTheBudgetsAmounts() {
         assertEquals("2,730", Money.count(2_730)); assertEquals("999", Money.count(999)); assertEquals("-1,234,567", Money.count(-1_234_567))
         Money.configure(JSONObject().put("currency", "EUR").put("numberFormat", JSONObject().put("decimal", ",").put("group", ".")))

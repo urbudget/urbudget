@@ -8,6 +8,18 @@ use super::llm::{excerpt, user_text, Call, Credentials, Delta, Failure, FailureK
 use serde_json::{json, Value};
 
 pub const API: &str = "https://api.openai.com/v1";
+
+/// Where OpenAI is. A debug build can be pointed at a stand-in on this computer with
+/// URBUDGET_OPENAI_API (scripts/assistant-standin.py), to watch replies being written without an account.
+fn api() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("URBUDGET_OPENAI_API") {
+        if url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:") {
+            return url.trim_end_matches('/').to_owned();
+        }
+    }
+    API.to_owned()
+}
 const NAMESPACE: &str = "budget";
 
 fn tools(request: &Request, flat: bool) -> Value {
@@ -144,7 +156,7 @@ async fn stream(
     on_delta: &mut (dyn FnMut(Delta) + Send),
 ) -> Result<Reply, Failure> {
     let mut response = client
-        .post(format!("{API}/responses"))
+        .post(format!("{}/responses", api()))
         .bearer_auth(&credentials.secret)
         .header("accept", "text/event-stream")
         .json(body)
@@ -311,7 +323,7 @@ pub fn classify(provider: Provider, status: u16, code: &str, message: &str) -> F
 
 pub async fn models(client: &reqwest::Client, credentials: &Credentials) -> Result<Vec<Model>, Failure> {
     let response = client
-        .get(format!("{API}/models"))
+        .get(format!("{}/models", api()))
         .bearer_auth(&credentials.secret)
         .send()
         .await

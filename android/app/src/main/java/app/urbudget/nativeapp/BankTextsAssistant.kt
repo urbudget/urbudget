@@ -801,11 +801,12 @@ internal fun bankTextsChangeRow(item: SmsItem, change: BankTextChange, names: Sm
         item.splits.isNotEmpty() -> item.splits.map { line ->
             val share = Money.format(abs(smsCents(line.text("amount")) ?: 0L), names.currency)
             val where = line.text("transferAccountId").ifBlank { null }?.let(::moved) ?: line.text("categoryId").ifBlank { null }?.let { names.categories[it] }
-                ?: Words[if (line.optBoolean("unassigned")) R.string.category_unassigned else R.string.sms_uncategorized]
+                ?: Words[if (line.optBoolean("unassigned") || names.income(t.text("accountId"), smsCents(line.text("amount")))) R.string.category_unassigned else R.string.sms_uncategorized]
             "$where $share"
         }
         t.text("kind") == "transfer" -> listOfNotNull(t.text("transferAccountId").ifBlank { null }?.let(::moved) ?: Words[R.string.transfer_label])
-        else -> listOf(t.text("categoryId").ifBlank { null }?.let { names.categories[it] } ?: Words[R.string.sms_uncategorized])
+        else -> listOf(t.text("categoryId").ifBlank { null }?.let { names.categories[it] }
+            ?: Words[if (t.optBoolean("unassigned") || names.income(t.text("accountId"), item.amount)) R.string.category_unassigned else R.string.sms_uncategorized])
     }
     val detail = listOfNotNull(names.accounts[t.text("accountId")]) + what + listOfNotNull(Words[R.string.sms_wont_add].takeIf { change.add == false })
     return Triple(Money.joined(listOf(t.text("payee"), Money.date(t.text("date")))), Money.joined(detail), item.amount)

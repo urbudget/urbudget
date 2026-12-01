@@ -760,6 +760,7 @@ impl Change {
                             return Err(t!("The parts for {payee} on {date} add up to {total}, not {amount}.", payee = t.payee, date = t.date, total = money(total), amount = money(t.amount)));
                         }
                         t.splits = parts.iter().map(|(category, amount, memo)| part(category, *amount, memo)).collect();
+                        unassigned_rest(t);
                     }
                     if let Some(date) = &e.date {
                         t.date = date.clone();
@@ -776,9 +777,15 @@ impl Change {
                         let inside = in_budget.contains(account.as_str());
                         match &t.transfer_account_id {
                             Some(other) if inside == in_budget.contains(other.as_str()) => t.splits.clear(),
-                            Some(_) if t.splits.is_empty() => t.splits.push(part(&None, t.amount, "")),
+                            Some(_) if t.splits.is_empty() => {
+                                t.splits.push(part(&None, t.amount, ""));
+                                unassigned_rest(t);
+                            }
                             Some(_) => {}
-                            None if !inside => t.splits.iter_mut().for_each(|s| s.category_id = None),
+                            None if !inside => t.splits.iter_mut().for_each(|s| {
+                                s.category_id = None;
+                                s.extra.remove("unassigned");
+                            }),
                             None => {}
                         }
                     }
@@ -786,7 +793,7 @@ impl Change {
                         if t.transfer_account_id.is_some() || t.splits.len() != 1 || ledger::transfer(&t.splits[0]).is_some() {
                             return Err(t!("{payee} on {date} is now a split or a transfer.", payee = t.payee, date = t.date));
                         }
-                        t.splits[0].category_id = category.clone();
+                        ledger::set_category(&mut t.splits[0], category.clone());
                     }
                     if let Some(p) = &e.payee {
                         t.payee = p.clone();
@@ -830,7 +837,10 @@ impl Change {
                         transfer_account_id: n.transfer.clone(),
                         transfer_status: n.transfer.as_ref().map(|_| Cleared::Uncleared),
                     };
+                    // A payee rule fills a part left without a category, as it does for one
+                    // added in the app; what it doesn't fill is Ready to Assign's, as the card says.
                     workflows::apply_payee_rules(&b, &mut t);
+                    unassigned_rest(&mut t);
                     ids.insert(t.id.clone());
                     b.transactions.push(t);
                 }
@@ -1013,7 +1023,9 @@ impl Change {
                                 }
                             }
                             if let Some(category) = category {
+                                // Ready to Assign chosen is marked, as `ledger::set_category` marks it.
                                 s["transaction"]["splits"][0]["categoryId"] = json!(category);
+                                s["transaction"]["splits"][0]["unassigned"] = json!(category.is_none());
                             }
                             if let Some(payee) = payee {
                                 s["transaction"]["payee"] = json!(payee);
@@ -1090,12 +1102,22 @@ impl Change {
     }
 }
 
-/// One part of a transaction: its category, amount and memo.
+/// One part of a transaction: its category, amount and memo. A part with no category is marked
+/// Ready to Assign's by `unassigned_rest` once it's in place.
 fn part(category: &Option<String>, amount: i64, memo: &str) -> Split {
     Split {
         extra: if memo.is_empty() { Default::default() } else { serde_json::Map::from_iter([("memo".to_string(), json!(memo))]).into() },
         category_id: category.clone(),
         amount,
+    }
+}
+
+/// A proposal's part with no category is Ready to Assign (the card says so, and choosing it on a
+/// row gives none): written as the editors write that choice (`ledger::set_category`), so money
+/// out is taken from Unassigned rather than left needing a category.
+fn unassigned_rest(t: &mut Transaction) {
+    for s in t.splits.iter_mut().filter(|s| s.category_id.is_none() && ledger::transfer(s).is_none()) {
+        ledger::set_category(s, None);
     }
 }
 

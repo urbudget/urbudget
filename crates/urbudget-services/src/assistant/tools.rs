@@ -134,7 +134,7 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "get_forecast",
-            description: "Projected balances of budget accounts through a date, from transactions already entered for later dates and scheduled ones. Includes each account's lowest point.",
+            description: "Projected balances of budget accounts through a date, from transactions already entered for later dates and scheduled ones. Includes each account's lowest point. averageMonthlySpending is the last three full months' spending, scheduled bills included; otherMonthlySpending is that less the scheduled spending in the events, so add only otherMonthlySpending to the events when estimating, or the bills count twice.",
             parameters: object(json!({ "through": { "type": "string", "description": DATE } }), &[]),
             proposes: false,
         },
@@ -793,6 +793,8 @@ impl<'a> Names<'a> {
     pub fn category(&self, id: Option<&str>) -> String {
         match id {
             None => "Ready to assign".into(),
+            // Reports' bucket for spending with no category.
+            Some(ledger::UNCATEGORIZED_CATEGORY) => "Uncategorized".into(),
             Some(id) => self.categories.get(id).map_or_else(|| id.to_owned(), |c| c.name.clone()),
         }
     }
@@ -800,6 +802,7 @@ impl<'a> Names<'a> {
     pub fn category_shown(&self, id: Option<&str>) -> String {
         match id {
             None => t!("Ready to assign"),
+            Some(ledger::UNCATEGORIZED_CATEGORY) => t!("Uncategorized"),
             Some(_) => self.category(id),
         }
     }
@@ -811,11 +814,9 @@ impl<'a> Names<'a> {
     pub fn same_side(&self, account: &str, other: &str) -> bool {
         self.on_budget(account) == self.on_budget(other)
     }
-    /// Spending in a budget account that has no category yet.
+    /// Spending that has no category yet, as the app counts it (`ledger::needs_category`).
     pub fn needs_category(&self, t: &Transaction) -> bool {
-        t.transfer_account_id.is_none()
-            && self.on_budget(&t.account_id)
-            && t.splits.iter().any(|s| s.category_id.is_none() && ledger::transfer(s).is_none() && s.amount < 0)
+        t.splits.iter().any(|s| ledger::needs_category(self.budget, t, s))
     }
     pub fn category_label(&self, t: &Transaction) -> String {
         if let Some(other) = &t.transfer_account_id {
@@ -833,7 +834,7 @@ impl<'a> Names<'a> {
         }
         match s.category_id.as_deref() {
             Some(id) => self.category(Some(id)),
-            None if s.amount < 0 => "Uncategorized".into(),
+            None if ledger::needs_category(self.budget, t, s) => "Uncategorized".into(),
             None => "Ready to assign".into(),
         }
     }
@@ -857,7 +858,7 @@ impl<'a> Names<'a> {
         }
         match s.category_id.as_deref() {
             Some(id) => self.category(Some(id)),
-            None if s.amount < 0 => t!("Uncategorized"),
+            None if ledger::needs_category(self.budget, t, s) => t!("Uncategorized"),
             None => t!("Ready to assign"),
         }
     }
@@ -884,7 +885,10 @@ impl<'a> Names<'a> {
             row["splits"] = t
                 .splits
                 .iter()
-                .map(|s| json!({ "category": self.category(s.category_id.as_deref()), "amount": money(s.amount) }))
+                .map(|s| json!({ "category": match s.category_id.as_deref() {
+                    None if ledger::needs_category(self.budget, t, s) => "Uncategorized".into(),
+                    id => self.category(id),
+                }, "amount": money(s.amount) }))
                 .collect();
         }
         row
@@ -1348,6 +1352,12 @@ fn get_forecast(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         }
     };
     let f = reports::forecast(b, ctx.today, &through)?;
+    // Spending the events already hold, a month: the recent average less this is the rest.
+    let days = chrono::NaiveDate::parse_from_str(&through, "%Y-%m-%d").ok()
+        .zip(chrono::NaiveDate::parse_from_str(ctx.today, "%Y-%m-%d").ok())
+        .map_or(0, |(end, start)| (end - start).num_days());
+    let months = (days as f64 * 12.0 / 365.0).max(1.0);
+    let scheduled = (f.events.iter().filter(|e| e.schedule_id.is_some()).map(|e| e.spending).sum::<i64>() as f64 / months).round() as i64;
     let mut running: BTreeMap<String, i64> = f.balances.clone();
     let mut lowest: BTreeMap<String, (i64, String)> =
         f.balances.iter().map(|(id, v)| (id.clone(), (*v, ctx.today.to_owned()))).collect();
@@ -1373,10 +1383,18 @@ fn get_forecast(args: &Value, ctx: &Context) -> Result<Outcome, String> {
             "account": names.account(&e.account_id),
             "payee": e.payee,
             "amount": money(e.amount),
+            "category": match (&e.peer_id, e.category_id.as_deref()) {
+                (Some(peer), _) => format!("Transfer: {}", names.account(peer)),
+                (None, Some(id)) => names.category(Some(id)),
+                (None, None) if e.needs_category => "Uncategorized".into(),
+                (None, None) => names.category(None),
+            },
             "scheduled": e.schedule_id.is_some(),
         })).collect::<Vec<_>>(),
         "moreEvents": f.events.len().saturating_sub(80),
         "averageMonthlySpending": money(f.recent_spending),
+        "scheduledMonthlySpending": money(scheduled),
+        "otherMonthlySpending": money((f.recent_spending - scheduled).max(0)),
     });
     read(output, t!("Ran the forecast through {through}", through))
 }
@@ -2624,6 +2642,9 @@ fn propose_schedule_changes(args: &Value, ctx: &Context) -> Result<Outcome, Stri
             Some(c) => category_or_rta(&names, c)?,
             None => None,
         };
+        // Ready to assign chosen is marked, as the editors mark it: each bill it posts is then
+        // taken from Unassigned rather than left needing a category. Left out, it needs one.
+        let unassigned = category.is_none() && a["categoryId"].as_str().is_some_and(|c| !c.is_empty());
         // A transfer that stays on one side of the budget has no category and no parts, as
         // the app's own don't.
         let plain = transfer.as_ref().is_some_and(|other| names.same_side(account, other));
@@ -2646,7 +2667,11 @@ fn propose_schedule_changes(args: &Value, ctx: &Context) -> Result<Outcome, Stri
                 memo: a["memo"].as_str().map(|m| truncate(m, 500)).unwrap_or_default(),
                 amount,
                 status: Cleared::Uncleared,
-                splits: if plain { vec![] } else { vec![Split { extra: Default::default(), category_id: category, amount }] },
+                splits: if plain { vec![] } else {
+                    let mut part = Split { extra: Default::default(), category_id: None, amount };
+                    if category.is_some() || unassigned { ledger::set_category(&mut part, category) }
+                    vec![part]
+                },
                 transfer_status: transfer.as_ref().map(|_| Cleared::Uncleared),
                 transfer_account_id: transfer,
             },
@@ -3262,6 +3287,80 @@ pub mod tests {
         assert_eq!(out.output["overspent"][0]["id"], "dining");
         assert_eq!(out.output["overspent"][0]["available"], "-240.00");
         assert!(out.step.starts_with("Checked October 2026: 1 category is overspent"), "{}", out.step);
+    }
+
+    #[test]
+    fn ready_to_assign_chosen_for_money_out_takes_it_from_unassigned() {
+        // Moved to Ready to assign on a card, money out is taken from Unassigned, as the editors
+        // do it: no longer counted, found or labelled as needing a category.
+        let (b, files) = (sample(), Files::empty());
+        let needs = |b: &Budget| { let names = Names::new(b); b.transactions.iter().filter(|t| names.needs_category(t)).map(|t| t.id.clone()).collect::<Vec<_>>() };
+        assert_eq!(needs(&b), ["t2"]);
+        let edit = proposals::Edit { id: "t2".into(), category: Some(None), ..Default::default() };
+        let after = proposals::Change::Edits { edits: vec![edit], rules: vec![] }.run(b.clone()).unwrap();
+        assert!(needs(&after).is_empty());
+        let t2 = after.transactions.iter().find(|t| t.id == "t2").unwrap();
+        assert_eq!(Names::new(&after).category_label(t2), "Ready to assign");
+        assert_eq!(call("find_transactions", &json!({ "uncategorized": true }), &ctx(&after, &files)).output["total"], 0);
+    }
+
+    #[test]
+    fn forecast_splits_recent_spending_from_the_scheduled_bills_so_none_counts_twice() {
+        let mut b = sample();
+        let line = |id: &str, date: &str, amount: i64| serde_json::from_value::<Transaction>(json!({
+            "id": id, "date": date, "accountId": "checking", "payee": "Gym", "memo": "", "amount": amount, "status": "cleared",
+            "splits": [{ "categoryId": null, "amount": amount }], "transferAccountId": null, "transferStatus": null })).unwrap();
+        // The gym, never given a category, three months running: spending that needs one.
+        for (n, month) in ["07", "08", "09"].iter().enumerate() { b.transactions.push(line(&format!("g{n}"), &format!("2026-{month}-01"), -3000)); }
+        let plan = |id: &str, t: Transaction| json!({ "id": id, "nextDate": "2026-11-01", "anchorDate": "2026-11-01", "frequency": "monthly", "transaction": t });
+        let mut salary = line("pay", "2026-11-01", 500000);
+        salary.payee = "Employer".into();
+        b.extra.insert("schedules".into(), json!([plan("gym", line("gym", "2026-11-01", -3000)), plan("salary", salary)]));
+        let files = Files::empty();
+        let out = call("get_forecast", &json!({ "through": "2027-01-15" }), &ctx(&b, &files)).output;
+        // (9000 + 2200) / 3 = 3733 a month lately; the three gym visits ahead, over 91 days, 3008.
+        assert_eq!(out["averageMonthlySpending"], money(3733));
+        assert_eq!(out["scheduledMonthlySpending"], money(3008));
+        assert_eq!(out["otherMonthlySpending"], money(725));
+        let category = |payee: &str| out["events"].as_array().unwrap().iter().find(|e| e["payee"] == payee).unwrap()["category"].clone();
+        assert_eq!(category("Gym"), "Uncategorized");
+        assert_eq!(category("Employer"), "Ready to assign");
+    }
+
+    #[test]
+    fn ready_to_assign_on_a_new_transaction_or_part_is_written_as_the_card_shows_it() {
+        // A new -30 with Ready to assign, a -12 with nothing (no rule for it): both read "Ready to
+        // assign" on the card, so both are taken from Unassigned once applied, not left needing a
+        // category. A payee rule still fills one left out, as it would in the app.
+        let mut b = sample();
+        b.extra.insert("payeeRules".into(), json!([{ "id": "r", "match": "bistro", "payee": "Bistro", "categoryId": "dining" }]));
+        let files = Files::empty();
+        let out = call("propose_transactions", &json!({ "accountId": "checking", "transactions": [
+            { "date": "2026-10-10", "payee": "Kiosk", "amount": -30, "categoryId": "ready_to_assign" },
+            { "date": "2026-10-10", "payee": "Stall", "amount": -12 },
+            { "date": "2026-10-10", "payee": "Bistro", "amount": -40 },
+            { "date": "2026-10-10", "payee": "Market", "amount": -50, "splits": [
+                { "categoryId": "groceries", "amount": -45 }, { "categoryId": "ready_to_assign", "amount": -5 }] },
+        ] }), &ctx(&b, &files));
+        let proposal = out.proposal.expect("a card");
+        let after = proposal.change.unwrap().run(b.clone()).unwrap();
+        let names = Names::new(&after);
+        let by = |payee: &str| after.transactions.iter().find(|t| t.payee == payee).unwrap();
+        for payee in ["Kiosk", "Stall"] {
+            assert_eq!(names.category_label(by(payee)), "Ready to assign", "{payee}");
+            assert!(!names.needs_category(by(payee)), "{payee}");
+        }
+        assert_eq!(by("Bistro").splits[0].category_id.as_deref(), Some("dining"));
+        assert!(!names.needs_category(by("Market")));
+        // A new schedule with Ready to assign posts bills taken from Unassigned; one left out needs a category.
+        let plan = |category: Option<&str>| {
+            let mut a = json!({ "add": [{ "accountId": "checking", "payee": "Gym", "amount": -20, "firstDate": "2026-11-01", "frequency": "monthly" }] });
+            if let Some(c) = category { a["add"][0]["categoryId"] = json!(c); }
+            let after = call("propose_schedule_changes", &a, &ctx(&b, &files)).proposal.unwrap().change.unwrap().run(b.clone()).unwrap();
+            let s = crate::schedules::read(&after).unwrap().pop().unwrap();
+            Names::new(&after).needs_category(&s.transaction)
+        };
+        assert_eq!((plan(Some("ready_to_assign")), plan(None)), (false, true));
     }
 
     #[test]

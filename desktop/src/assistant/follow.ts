@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { moving } from "../ui/Reveal";
 
 export const reducedMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * How quickly the conversation glides to its end as text arrives: a time constant, in
+ * milliseconds. Frame by frame, so a new line scrolls into view rather than jumping in.
+ */
+const GLIDE = 90;
 
 /** Where a scrolling box stands: how far down it is, how tall what's in it is, and how much of that shows. */
 export type Scroll = { top: number; height: number; view: number };
@@ -32,6 +39,8 @@ export function useFollow(box: RefObject<HTMLElement | null>, content: RefObject
   /** The next change of height is the user's own doing, not new text. */
   const owned = useRef(false);
   const [away, setAway] = useState(false);
+  /** The frame of a glide to the end under way, or 0. */
+  const glide = useRef(0);
 
   const measure = (): Scroll | null => {
     const el = box.current;
@@ -41,11 +50,44 @@ export function useFollow(box: RefObject<HTMLElement | null>, content: RefObject
     pinned.current = follows;
     setAway(!follows && !!now && !atEnd(now));
   };
+  const stopGlide = () => {
+    cancelAnimationFrame(glide.current);
+    glide.current = 0;
+  };
+  /** Goes to the end at once. */
   const toEnd = () => {
+    stopGlide();
     const el = box.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     top.current = el.scrollTop;
+  };
+  /**
+   * Glides to the end, a share of the way each frame, for as long as the user is still at it:
+   * a glide under way reads where the end is each frame, so more text arriving carries it on.
+   */
+  const glideToEnd = () => {
+    if (!moving()) return toEnd();
+    if (glide.current) return;
+    let last = performance.now();
+    const step = (now: number) => {
+      const el = box.current;
+      if (!el || !pinned.current) return void (glide.current = 0);
+      const end = el.scrollHeight - el.clientHeight;
+      const gap = end - el.scrollTop;
+      const dt = Math.min(64, Math.max(0, now - last));
+      last = now;
+      if (gap < 1) {
+        el.scrollTop = end;
+        top.current = el.scrollTop;
+        glide.current = 0;
+        return;
+      }
+      el.scrollTop += Math.max(1, gap * (1 - Math.exp(-dt / GLIDE)));
+      top.current = el.scrollTop;
+      glide.current = requestAnimationFrame(step);
+    };
+    glide.current = requestAnimationFrame(step);
   };
   /** Something new arrived: stay at the end, if that's where the user is. */
   const follow = useCallback(() => {
@@ -54,9 +96,12 @@ export function useFollow(box: RefObject<HTMLElement | null>, content: RefObject
     // A move up whose scroll event hasn't been heard yet counts already: the box is higher than
     // it was left, and not because what's in it got shorter.
     if (pinned.current && now.top < top.current - 1 && !atEnd(now)) pinned.current = false;
-    if (pinned.current) toEnd();
-    settle(pinned.current);
+    if (pinned.current) glideToEnd();
+    else stopGlide();
+    // Still following while it glides there: the end isn't reached yet, but nothing is "away".
+    settle(pinned.current, now);
   }, []);
+  useEffect(() => stopGlide, []);
 
   useEffect(() => {
     if (!shown || typeof ResizeObserver === "undefined") return;
@@ -87,7 +132,10 @@ export function useFollow(box: RefObject<HTMLElement | null>, content: RefObject
     },
     /** The wheel says so before the box has moved, so text arriving meanwhile doesn't pull it back. */
     onWheel: (e: { deltaY: number }) => {
-      if (e.deltaY < 0 && (box.current?.scrollTop ?? 0) > 0) settle(false);
+      if (e.deltaY < 0 && (box.current?.scrollTop ?? 0) > 0) {
+        stopGlide();
+        settle(false);
+      }
     },
     /** Goes to the end and follows again, at once: a conversation just opened, a message just sent. */
     land: () => {
@@ -97,6 +145,7 @@ export function useFollow(box: RefObject<HTMLElement | null>, content: RefObject
     },
     /** "Jump to latest": the same, moving there smoothly. */
     jump: () => {
+      stopGlide();
       pinned.current = true;
       setAway(false);
       const el = box.current;

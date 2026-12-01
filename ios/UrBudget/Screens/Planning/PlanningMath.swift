@@ -365,11 +365,12 @@ struct PayeeDetail {
         count = matching.count
         total = matching.reduce(0) { $0 + $1.long("amount") }
         let newest = matching.sorted { ($0.text("date"), $0.text("createdAt")) > ($1.text("date"), $1.text("createdAt")) }
+        let uncategorized = Uncategorized(budget: budget)
         recent = newest.prefix(limit).enumerated().map { index, t in
             let splits = t.rows("splits")
             return PayeeRecent(id: t.text("id").isEmpty ? "\(index):\(t.text("date"))" : t.text("id"), transaction: t, date: t.text("date"),
                                accountId: t.text("accountId"), splits: splits.count, categoryId: splits.first?.text("categoryId") ?? "",
-                               unassigned: splits.first?.flag("unassigned") ?? false, amount: t.long("amount"))
+                               unassigned: splits.first.map { uncategorized.unassigned(t, $0) } ?? false, amount: t.long("amount"))
         }
     }
 }

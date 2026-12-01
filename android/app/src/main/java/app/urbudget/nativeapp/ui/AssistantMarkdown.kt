@@ -1,27 +1,49 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -29,10 +51,10 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.R
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlin.math.exp
 
 /** Small native Markdown renderer for provider replies and report cards; no HTML execution. */
 @Composable
@@ -50,23 +72,87 @@ internal fun AssistantMarkdown(source: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * A reply as it's being written, formatted as the finished one will be. It's laid out again as
- * text arrives, at most about ten times a second and on a worker; what was laid out last stays on
- * screen meanwhile, so the reply never blinks.
+ * A reply as it's being written, formatted as it will be once it's whole. Its words come in bursts,
+ * as they're read; shown, they run on a few letters a frame toward what has come, the newest fading
+ * in, so they flow rather than land in lumps. What has settled (up to its last empty line outside a
+ * block of code) is laid out once; only what follows it is laid out again as it grows.
  */
 @Composable
 internal fun AssistantLiveMarkdown(source: String, modifier: Modifier = Modifier) {
     val latest by rememberUpdatedState(source)
-    // Scrolled away and back, it starts from what it last showed rather than from nothing.
-    val blocks by produceState(remember { MarkdownCache.live?.takeIf { source.startsWith(it.first) }?.second ?: MarkdownCache.get(source).orEmpty() }) {
-        snapshotFlow { latest }.collect { text ->
-            // Marks its last line hasn't finished making are tidied, so they never show as symbols.
-            value = MarkdownCache.get(text) ?: withContext(Dispatchers.Default) { markdownBlocks(markdownLive(text)) }
-            MarkdownCache.live = text to value
-            delay(100)
+    // Scrolled away and back, it carries on from what it showed rather than from nothing.
+    val shown = remember { mutableIntStateOf(MarkdownCache.live?.first?.takeIf { source.startsWith(it) }?.length ?: 0) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { latest.length }.collect {
+            var before = 0L
+            var carry = 0f
+            while (shown.intValue < latest.length) withFrameNanos { now ->
+                val frame = if (before == 0L) 16f else ((now - before) / 1_000_000f).coerceIn(1f, 64f)
+                before = now
+                // Most of the way to what has come within about a tenth of a second, and never slower than sixty letters a second.
+                carry += maxOf((latest.length - shown.intValue) * (1f - exp(-frame / LiveCatchUpMs)), frame * .06f)
+                val step = carry.toInt()
+                carry -= step
+                shown.intValue = minOf(latest.length, shown.intValue + step)
+            }
         }
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) { blocks.forEach { block -> AssistantMarkdownBlockView(block) } }
+    val text = source.take(shown.intValue.coerceAtMost(source.length))
+    val cut = remember(text) { settledEnd(text) }
+    val head = remember(cut) { markdownBlocks(text.substring(0, cut)) }
+    // Marks its last line hasn't finished making are tidied, so they never show as symbols.
+    val tail = remember(text) { markdownBlocks(markdownLive(text.substring(cut))) }
+    val blocks = head + tail
+    SideEffect { MarkdownCache.live = text to blocks }
+    // A dot after the last word, breathing, says it's still being written.
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEachIndexed { index, block -> AssistantMarkdownBlockView(block, writing = index == blocks.lastIndex) }
+        if (blocks.lastOrNull()?.kind.let { it == null || it !in MarkdownInlineKinds }) WritingDot()
+    }
+}
+
+/** How quickly the words shown catch up with those that have come: the time to cover most of the way. */
+private const val LiveCatchUpMs = 110f
+
+/** Where a reply being written has settled: just after its last empty line that isn't inside a block of code, or its start. */
+internal fun settledEnd(text: String): Int {
+    var at = text.lastIndexOf("\n\n")
+    while (at >= 0) {
+        if (codeFence.findAll(text.substring(0, at)).count() % 2 == 0) return at + 2
+        at = text.lastIndexOf("\n\n", at - 1)
+    }
+    return 0
+}
+
+/** The line that opens or closes a block of code. */
+private val codeFence = Regex("(?m)^\\s*```")
+
+/** The blocks whose words a writing dot can follow on their last line. */
+private val MarkdownInlineKinds = setOf("text", "heading", "item", "quote")
+
+/** A reply's words, with a writing dot after the last one when [writing]: there the newest letters are fainter, coming in to [ink]. */
+private fun inlineWithDot(text: String, writing: Boolean, ink: Color): AnnotatedString =
+    if (!writing) markdownInline(text) else buildAnnotatedString {
+        append(markdownInline(text))
+        val end = length
+        val fading = minOf(FadingLetters, end)
+        for (back in 1..fading) addStyle(SpanStyle(color = ink.copy(alpha = ink.alpha * back / (fading + 1f))), end - back, end - back + 1)
+        append(' ')
+        appendInlineContent(WritingDotKey, "\u2026")
+    }
+
+/** How many of the newest letters of a reply being written are still coming in. */
+private const val FadingLetters = 10
+
+private const val WritingDotKey = "writing"
+
+private val writingDotContent = mapOf(WritingDotKey to InlineTextContent(Placeholder(0.5.em, 0.5.em, PlaceholderVerticalAlign.TextCenter)) { WritingDot() })
+
+/** A small dot that breathes while a reply is written. */
+@Composable
+private fun WritingDot(modifier: Modifier = Modifier) {
+    val breath by rememberInfiniteTransition(label = "writing").animateFloat(.25f, .9f, infiniteRepeatable(tween(500, easing = LinearEasing), RepeatMode.Reverse), label = "dot")
+    Box(modifier.size(6.dp).graphicsLayer { alpha = breath }.clip(CircleShape).background(ur.muted))
 }
 
 /** A report owns the vertical viewport, so only visible paragraphs/table rows are composed. */
@@ -125,28 +211,57 @@ private fun preparedMarkdown(source: String, document: Boolean = false): List<As
 /** Text that isn't the interface's own (what the assistant or the user wrote, a name on a card) reads in its own direction, whatever the interface's. */
 internal val TextStyle.own get() = copy(textDirection = TextDirection.Content)
 
-/** [tableScroll] is the sideways scroll a table's row shares with the table's other rows, when each row is an item of its own. */
+/**
+ * [tableScroll] is the sideways scroll a table's row shares with the table's other rows, when each row is an item of its own.
+ * [writing] puts a writing dot after the block's last word: it's the end of a reply still being written.
+ */
 @Composable
-private fun AssistantMarkdownBlockView(block: AssistantMarkdownBlock, tableScroll: ScrollState? = null) {
+private fun AssistantMarkdownBlockView(block: AssistantMarkdownBlock, tableScroll: ScrollState? = null, writing: Boolean = false) {
+    // The words' own colours, for a reply's newest letters to come in to.
+    val ink = LocalContentColor.current.takeOrElse { ur.text }
+    val quiet = ur.text2
     when (block.kind) {
+        // A table stands in a frame of its own, its headings small and quiet over lines between its rows, as on the computer.
         "table" -> {
             var page by remember(block) { mutableIntStateOf(0) }
             val body = block.rows.subList(minOf(1, block.rows.size), block.rows.size)
+            val width = (block.widths.sum() * LocalDensity.current.fontScale).dp
             Column {
-                Column(Modifier.horizontalScroll(rememberScrollState())) {
-                    block.rows.firstOrNull()?.let { MarkdownTableRow(it, true, block) }
-                    body.subList(page * 30, minOf(body.size, (page + 1) * 30)).forEach { MarkdownTableRow(it, false, block) }
+                Surface(shape = RoundedCornerShape(10.dp), color = ur.surface2.copy(alpha = .5f), border = BorderStroke(1.dp, ur.border)) {
+                    Column(Modifier.horizontalScroll(rememberScrollState())) {
+                        block.rows.firstOrNull()?.let { MarkdownTableRow(it, true, block) }
+                        body.subList(page * 30, minOf(body.size, (page + 1) * 30)).forEach {
+                            Box(Modifier.width(width).height(1.dp).background(ur.border))
+                            MarkdownTableRow(it, false, block)
+                        }
+                    }
                 }
                 if (body.size > 30) MarkdownPages(page, (body.size + 29) / 30) { page = it }
             }
         }
-        "tableHeader", "tableRow" -> Row(Modifier.horizontalScroll(tableScroll ?: rememberScrollState())) { MarkdownTableRow(block.rows.first(), block.kind == "tableHeader", block) }
-        "code" -> Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.small) {
-            Text(block.text, Modifier.horizontalScroll(rememberScrollState()).padding(10.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall.own)
+        // A list's item hangs from its mark, which is quieter than its words, so the lines under its first keep to the words.
+        "item" -> Row(Modifier.fillMaxWidth().padding(start = (block.depth * 16).dp)) {
+            Text(block.marker, Modifier.widthIn(min = 18.dp).padding(end = 6.dp), style = MaterialTheme.typography.bodyMedium.own, color = ur.muted,
+                fontWeight = if (block.marker == "\u2022") FontWeight.Bold else FontWeight.Normal)
+            Text(remember(block.text, writing, ink) { inlineWithDot(block.text, writing, ink) }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.own,
+                inlineContent = writingDotContent)
         }
-        "heading" -> Text(remember(block.text) { markdownInline(block.text) }, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium.own, fontWeight = FontWeight.Bold)
-        "rule" -> HorizontalDivider()
-        else -> Text(remember(block.text) { markdownInline(block.text) }, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium.own)
+        // A quotation sets in from a line at its side, in quieter words.
+        "quote" -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(ur.border))
+            Text(remember(block.text, writing, quiet) { inlineWithDot(block.text, writing, quiet) }, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium.own,
+                color = quiet, inlineContent = writingDotContent)
+        }
+        "tableHeader", "tableRow" -> Row(Modifier.horizontalScroll(tableScroll ?: rememberScrollState())) { MarkdownTableRow(block.rows.first(), block.kind == "tableHeader", block) }
+        "code" -> Surface(color = ur.surface2, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, ur.border)) {
+            Text(block.text, Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall.own)
+        }
+        // A heading has more room over it than under it, so it reads as the start of what follows.
+        "heading" -> Text(remember(block.text, writing, ink) { inlineWithDot(block.text, writing, ink) }, Modifier.fillMaxWidth().padding(top = 6.dp),
+            style = MaterialTheme.typography.titleMedium.own, fontWeight = FontWeight.Bold, inlineContent = writingDotContent)
+        "rule" -> HorizontalDivider(Modifier.padding(vertical = 4.dp), color = ur.border)
+        else -> Text(remember(block.text, writing, ink) { inlineWithDot(block.text, writing, ink) }, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium.own,
+            inlineContent = writingDotContent)
     }
 }
 
@@ -165,8 +280,11 @@ private fun MarkdownTableRow(cells: List<String>, heading: Boolean, table: Assis
     Row {
         repeat(maxOf(table.widths.size, cells.size)) { index ->
             val cell = cells.getOrElse(index) { "" }
-            Text(remember(cell) { markdownInline(cell) }, Modifier.width((table.widths.getOrElse(index) { MarkdownColumnWidest }).dp * scale).padding(6.dp),
-                fontWeight = if (heading) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.bodySmall.own,
+            // Headings are small capitals in a quiet colour, so the figures under them stand out.
+            Text(remember(cell, heading) { if (heading) markdownInline(cell.uppercase()) else markdownInline(cell) },
+                Modifier.width((table.widths.getOrElse(index) { MarkdownColumnWidest }).dp * scale).padding(horizontal = 7.dp, vertical = if (heading) 7.dp else 8.dp),
+                fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal, color = if (heading) ur.muted else ur.text,
+                style = if (heading) MaterialTheme.typography.labelSmall.copy(letterSpacing = .4.sp).own else MaterialTheme.typography.bodySmall.own,
                 textAlign = when (table.aligns.getOrNull(index)) {
                     MarkdownAlign.End -> if (rtl) TextAlign.Left else TextAlign.Right
                     MarkdownAlign.Center -> TextAlign.Center
@@ -191,9 +309,11 @@ internal enum class MarkdownAlign { Start, Center, End }
 /**
  * [table] and [columns] are for a table's row that stands as a block of its own: which table of the document it's in, and that table's widest row.
  * [widths] are a table's columns in dp, one for each, and [aligns] how each lines its cells up; a row that stands on its own carries its table's.
+ * A list's item ("item") has its [marker] (a bullet, or its number) and how far in it's nested ([depth]).
  */
 internal data class AssistantMarkdownBlock(val kind: String, val text: String = "", val rows: List<List<String>> = emptyList(), val table: Int = -1, val columns: Int = 0,
-                                           val widths: List<Int> = emptyList(), val aligns: List<MarkdownAlign> = emptyList())
+                                           val widths: List<Int> = emptyList(), val aligns: List<MarkdownAlign> = emptyList(),
+                                           val marker: String = "", val depth: Int = 0)
 
 internal fun markdownDocumentBlocks(source: String): List<AssistantMarkdownBlock> {
     var tables = 0
@@ -226,7 +346,7 @@ internal fun markdownColumnWidths(rows: List<List<String>>): List<Int> {
 
 /** A cell's length as it's drawn: without its marks, and with a wide character (Chinese, Japanese, Korean) counted as nearly two. */
 private fun markdownCellLength(cell: String): Float =
-    cell.replace(inlineMarkup) { it.groupValues[1].ifEmpty { it.groupValues[2].ifEmpty { it.groupValues[3] } } }.sumOf { if (it.code >= 0x2E80) 1.8 else 1.0 }.toFloat()
+    cell.replace(inlineMarkup) { m -> listOf(1, 2, 3, 5, 6).firstNotNullOfOrNull { m.groups[it]?.value }.orEmpty() }.sumOf { if (it.code >= 0x2E80) 1.8 else 1.0 }.toFloat()
 
 /**
  * A reply that's still being written, as it's laid out meanwhile: the same text, less the marks
@@ -247,6 +367,8 @@ internal fun markdownLive(source: String): String {
     // Half of a closing or opening pair of stars is not a star to show.
     if (line.endsWith("*") && !line.endsWith("**") && line.trim() != "*") line = line.dropLast(1)
     if (boldMark.findAll(line).count() % 2 == 1) line = if (line.endsWith("**")) line.dropLast(2) else "$line**"
+    // So does a lone star that opens words in italics, after a list's mark.
+    if (line.replace(listPrefix, "").replace("**", "").count { it == '*' } % 2 == 1 && italicOpen.containsMatchIn(line)) line = "$line*"
     if (line.count { it == '`' } % 2 == 1) line = if (line.endsWith("`")) line.dropLast(1) else "$line`"
     // A mark with nothing after it yet: a list's, a quote's, a heading's, the start of a block of code.
     if (line.trim().matches(loneMark)) line = ""
@@ -295,24 +417,37 @@ internal fun markdownBlocks(source: String): List<AssistantMarkdownBlock> {
             line.trim().matches(horizontalRule) -> { blocks += AssistantMarkdownBlock("rule"); index++ }
             line.startsWith('#') -> { blocks += AssistantMarkdownBlock("heading", line.replace(headingPrefix, "")); index++ }
             else -> {
-                blocks += AssistantMarkdownBlock("text", line.replace(listPrefix, "• ").removePrefix("> ")); index++
+                val bullet = listPrefix.find(line)
+                val number = numberPrefix.find(line)
+                val depth = { mark: MatchResult -> (mark.groupValues[1].length / 2).coerceAtMost(3) }
+                blocks += when {
+                    bullet != null -> AssistantMarkdownBlock("item", line.substring(bullet.range.last + 1), marker = "\u2022", depth = depth(bullet))
+                    number != null -> AssistantMarkdownBlock("item", line.substring(number.range.last + 1), marker = "${number.groupValues[2]}.", depth = depth(number))
+                    line.startsWith(">") -> AssistantMarkdownBlock("quote", line.removePrefix(">").trimStart())
+                    else -> AssistantMarkdownBlock("text", line)
+                }
+                index++
             }
         }
     }
     return blocks
 }
 
-private val inlineMarkup = Regex("\\*\\*([^*]+)\\*\\*|`([^`]+)`|\\[([^]]+)]\\((https?://[^)\\s]+)\\)")
+// Bold, code, a link, then a word or words in italics (between single stars or underscores, touching the words they hold).
+private val inlineMarkup = Regex("\\*\\*([^*]+)\\*\\*|`([^`]+)`|\\[([^]]+)]\\((https?://[^)\\s]+)\\)|(?<![*\\w])\\*(?![\\s*])([^*]+?)(?<!\\s)\\*(?![*\\w])|(?<![_\\w])_(?![\\s_])([^_]+?)(?<!\\s)_(?![_\\w])")
 private val tableDivider = Regex(":?-{3,}:?")
 /** The line under a table's headings, as far as it has been written. */
 private val tableDividerPart = Regex("[\\s|:-]*")
 /** A link at the end of a line that's still being written: its words, with or without the start of its address. */
 private val linkPart = Regex("\\[([^\\]]*)(?:](?:\\([^)\\s]*)?)?$")
 private val boldMark = Regex("\\*\\*")
+/** A single star with words after it and no star closing them. */
+private val italicOpen = Regex("(?<![*\\w])\\*[^\\s*][^*]*$")
 private val loneMark = Regex("[-*+>]|#{1,6}|`{1,2}")
 private val horizontalRule = Regex("[-*_]{3,}")
 private val headingPrefix = Regex("^#{1,6}\\s*")
-private val listPrefix = Regex("^\\s*[-*]\\s+")
+private val listPrefix = Regex("^(\\s*)[-*+]\\s+")
+private val numberPrefix = Regex("^(\\s*)(\\d{1,3})[.)]\\s+")
 private fun markdownInline(text: String): AnnotatedString = buildAnnotatedString {
     var cursor = 0
     inlineMarkup.findAll(text).forEach { match ->
@@ -320,6 +455,8 @@ private fun markdownInline(text: String): AnnotatedString = buildAnnotatedString
         when {
             match.groups[1] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.groupValues[1]) }
             match.groups[2] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(match.groupValues[2]) }
+            match.groups[5] != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(match.groupValues[5]) }
+            match.groups[6] != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(match.groupValues[6]) }
             else -> withLink(LinkAnnotation.Url(match.groupValues[4])) { append(match.groupValues[3]) }
         }
         cursor = match.range.last + 1

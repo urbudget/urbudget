@@ -68,6 +68,11 @@ pub struct Transaction {
     /// (a transfer from the deposit's account) with its profit (income).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub splits: Vec<SplitLine>,
+    /// Unassigned chosen in the review for the whole of it, with no category: money out is then
+    /// taken from Unassigned on purpose (`ledger::classify`), not filed under Uncategorized to
+    /// wait for one. Money in with no category is Unassigned's either way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unassigned: bool,
 }
 /// One line of a transaction in parts.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -565,6 +570,7 @@ pub fn apply_batch(
         } else {
             vec![]
         };
+        let categories_before = b.categories.len();
         b = apply(
             b,
             &row.account_id,
@@ -620,6 +626,18 @@ pub fn apply_batch(
                 if let Some(split) = transaction.splits.first_mut() {
                     split.category_id = Some(category.clone());
                     split.extra.remove("unassigned");
+                }
+            } else if proposed.unassigned && proposed.transfer_account_id.is_none() {
+                let transaction = b.transactions.iter_mut().find(|t| t.id == new_id).expect("new reviewed transaction");
+                if let [split] = transaction.splits.as_mut_slice() {
+                    crate::ledger::set_category(split, None);
+                }
+                // The Uncategorized filed under on the way in, if it was made for this and nothing else is in it.
+                if b.categories.len() > categories_before {
+                    let made = b.categories.last().map(|c| c.id.clone()).unwrap_or_default();
+                    if !b.transactions.iter().any(|t| t.splits.iter().any(|s| s.category_id.as_deref() == Some(made.as_str()))) {
+                        b.categories.pop();
+                    }
                 }
             }
         }

@@ -111,6 +111,19 @@ object Money {
 
     fun format(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = false))
 
+    /** [amount] in [format] rather than the open budget's: see [starting]. */
+    fun format(amount: Long, currency: String, format: Format): String = ltr(plain(amount, currency, plus = false, format))
+
+    /**
+     * How a new budget in [currency] will write amounts on this device, before there is one: the
+     * device's separators (DeviceFormats.applyTo) and the symbol where [configure] puts it. The
+     * first screen's lesson, so "$800.00" there is "$800.00" in the budget it makes.
+     */
+    fun starting(currency: String, locale: Locale = DeviceFormats.deviceLocale()): Format {
+        val (decimal, group) = DeviceFormats.separators(locale)
+        return Format(decimal, group, if (currencySymbol(currency) == currency) "after" else "before")
+    }
+
     /** An amount with its sign either way: "+12.00" for money in, "-12.00" for money out. */
     fun signed(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = true))
 
@@ -124,8 +137,7 @@ object Money {
         }
     }
 
-    private fun plain(amount: Long, currency: String, plus: Boolean): String {
-        val format = settings
+    private fun plain(amount: Long, currency: String, plus: Boolean, format: Format = settings): String {
         // Slice the integer's decimal text: no floating point and no abs(Long.MIN_VALUE).
         val digits = amount.toString().removePrefix("-").padStart(3, '0')
         val number = "${group(digits.dropLast(2), format.group)}${format.decimal}${digits.takeLast(2)}"

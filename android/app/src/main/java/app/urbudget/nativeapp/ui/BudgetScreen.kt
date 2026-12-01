@@ -51,13 +51,20 @@ import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.NativeServices
+import app.urbudget.nativeapp.GuideTip
+import app.urbudget.nativeapp.TipAction
+import app.urbudget.nativeapp.TourStops
 import app.urbudget.nativeapp.isSampleBudget
+import app.urbudget.nativeapp.parseTip
 import app.urbudget.nativeapp.sampleExit
+import app.urbudget.nativeapp.tipsShown
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 import java.time.YearMonth
 
 /** The hidden categories' place in the list, kept as a group named in English; [groupTitle] says it in the interface's language. */
@@ -118,6 +125,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     var deletingGroup by remember { mutableStateOf<String?>(null) }
     var arranging by remember { mutableStateOf<ArrangeStart?>(null) }
     val toast = LocalToast.current
+    // Learning the method (GuideViews.kt): the tip this budget is at, How budgeting works opened from it, and the tour.
+    val prefs = LocalPreferences.current
+    val tour = LocalTour.current
+    var tip by remember { mutableStateOf<GuideTip?>(null) }
+    var lesson by remember { mutableStateOf(false) }
     BackHandler(filter != "all") { filter = "all" }
     // The marks are for finding the rows: once a category is opened they've done that.
     LaunchedEffect(openCategory) { if (openCategory != null) marked = emptySet() }
@@ -159,6 +171,49 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val availableWidth by animateDpAsState(widths.second, tween(300), label = "available column")
     val current = YearMonth.now().toString()
     val sample = remember(budget) { isSampleBudget(budget) }
+    // The engine is asked again whenever the budget, the month, the language or the tips seen change,
+    // only for today's month and with the switch on: a tip closed makes way for the next, as on desktop
+    // and iPhone.
+    val tipLanguage = languageKey()
+    val askTip = tipsShown(month, current, prefs.guideTips)
+    var tipsSeen by remember { mutableIntStateOf(0) }
+    LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen) {
+        if (!askTip) { tip = null; return@LaunchedEffect }
+        val seen = prefs.guideSeen
+        vm.await("guideTip", JSONObject().put("month", month).put("today", LocalDate.now().toString()).put("seen", JSONArray(seen.toList())))
+            .onSuccess { reply -> tip = parseTip(reply)?.takeIf { it.id !in prefs.guideSeen } }
+    }
+    // A tip's button, or its close: either way it's been seen, on this device, and goes.
+    fun tipDone(shown: GuideTip, action: TipAction?) {
+        prefs.markGuideSeen(shown.id)
+        tip = null
+        tipsSeen++
+        when (action?.kind) {
+            "lesson" -> lesson = true
+            "tour" -> tour?.request()
+            "cover" -> shown.categoryId?.let { moving = MoveRequest(it, "from") }
+            "assign" -> if (summary != null) assigning = true
+            "guide" -> shown.path?.let { vm.service("account_open", JSONObject().put("next", it)) }
+        }
+    }
+    // Asked for the tour (Help, the welcome tip, the lesson's last card): once the page is drawn it goes to
+    // its top showing every category, and the tour starts on the stops on screen then.
+    // Spending categories first, as on desktop and iPhone: a card's payment category fills itself as the
+    // card is used, so it's the stop only when no other category is on screen.
+    val tourRows by rememberUpdatedState(visibleGroups.filter { it.first.name !in collapsed }.flatMap { (_, rows) -> rows }
+        .sortedBy { it.payment }.map { it.id })
+    LaunchedEffect(tour, tour?.requested) {
+        val asked = tour ?: return@LaunchedEffect
+        if (asked.requested <= asked.handled) return@LaunchedEffect
+        asked.handled = asked.requested
+        filter = "all"
+        snapshotFlow { page.value != null }.first { it }
+        budgetList.scrollToItem(0)
+        // Laid out at its top, with a card leaving it (the tip that asked) gone.
+        asked.settle()
+        val info = budgetList.layoutInfo
+        asked.begin(tourRows, info.beforeContentPadding.toFloat(), info.afterContentPadding.toFloat())
+    }
     // What the list draws for the month. Stepping to a month whose list has all of these, the list stays
     // and its figures move to the new month's (the banner's figure rolls, the pills' colours fade) in the
     // frame its name changes; a month without some of them is drawn afresh, so none fades out under the
@@ -246,6 +301,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // out of the way (a view, a folded group, Hidden), and the first of them comes into view. Each
         // request is taken once, so coming back to the tab doesn't mark them again.
         val tableRows by rememberUpdatedState(tableKeys)
+        // Today's month only, and not under a view of some of the categories.
+        val shownTip = tip?.takeIf { shownMonth == current && month == current && filter == "all" && prefs.guideTips }
         LaunchedEffect(showing?.key) {
             val target = showing?.takeIf { it.key != shownKey && it.what.transactions.isEmpty() } ?: return@LaunchedEffect
             shownKey = target.key
@@ -265,14 +322,19 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // A notice, or the way back to this month, coming or going while the list is at its top shows
         // there, rather than landing above the screen's edge as the list holds its first row in place.
         val leading = listOf(shownMonth != current, !noAccounts || shown.rta != 0L, shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty(),
-            shown.needsCategory.total > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown)
+            shown.needsCategory.total > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null)
         KeepAtTop(budgetList, leading)
-        LazyColumn(Modifier.fillMaxSize().then(if (wide) Modifier.padding(horizontal = 10.dp) else Modifier).testTag("budget-list"), state = budgetList, contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
+        LazyColumn(Modifier.fillMaxSize().then(if (wide) Modifier.padding(horizontal = 10.dp) else Modifier).testTag("budget-list").tourTarget(TourStops.LIST), state = budgetList, contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
             // The month's last good figures, with why they couldn't be updated.
             page.error?.let { message -> item(key = "error", contentType = "notice") { PageError(message, retry, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp)) } }
             if (sample) item(key = "sample", contentType = "notice") {
                 SampleBanner(budget, vm, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 8.dp))
             }
+            // One tip at a time, under the sample's banner and over everything else.
+            shownTip?.let { shownOne -> item(key = "guide-tip", contentType = "notice") {
+                TipCard(shownOne, currency, month, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp),
+                    act = { tipDone(shownOne, it) }, hide = { tipDone(shownOne, null) })
+            } }
             if (shownMonth != current) item(key = "today", contentType = "today") {
                 Row(pageItem().fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center) {
                     FilterPill(stringResource(R.string.month_back_to, shortMonthLabel(current)), false, { onMonth(current) }, Icons.Outlined.Today)
@@ -282,7 +344,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             // be the wrong thing to say, and the prompts below ask for the account.
             if (!noAccounts || shown.rta != 0L) item(key = "unassigned", contentType = "banner") {
                 // Its sheet is for the month asked for: not to be opened from the figure of the month being left.
-                UnassignedBanner(shown.rta, shownMonth, currency, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp).heldBack(leaving, page.slow)) { assigning = true }
+                UnassignedBanner(shown.rta, shownMonth, currency, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp).heldBack(leaving, page.slow)
+                    .tourTarget(TourStops.UNASSIGNED)) { assigning = true }
             }
             if (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) item(key = "future", contentType = "notice") {
                 val text = buildList {
@@ -392,6 +455,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     renaming?.let { group -> RenameGroupDialog(group, budget, vm) { renaming = null } }
     deletingGroup?.let { group -> DeleteGroupDialog(group, budget, vm) { deletingGroup = null } }
     arranging?.let { start -> ArrangeCategoriesScreen(budget, vm, start) { arranging = null } }
+    // From the welcome tip, How budgeting works ends with a look around this page.
+    if (lesson) LessonScreen(LessonEnd.Tour, currency, close = { lesson = false }, finish = { lesson = false; tour?.request() })
 }
 
 /**
@@ -453,7 +518,7 @@ internal data class MoveRequest(val category: String, val direction: String)
 @Composable
 private fun MonthSwitcher(shown: String, month: String, onMonth: (String) -> Unit) {
     val ym = remember(month) { runCatching { YearMonth.parse(month) }.getOrDefault(YearMonth.now()) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.tourTarget(TourStops.MONTH), verticalAlignment = Alignment.CenterVertically) {
         IconButton({ onMonth(ym.minusMonths(1).toString()) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.month_previous), tint = ur.muted) }
         MonthSelector(month, onMonth, shown)
         IconButton({ onMonth(ym.plusMonths(1).toString()) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.month_next), tint = ur.muted) }
@@ -666,13 +731,13 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
                 }
                 if (row.progress != null && !row.snoozed) TargetBar(row.progress, row.status, Modifier.fillMaxWidth().padding(top = 3.dp))
             }
-            Row(Modifier.width(assignedWidth).clip(RoundedCornerShape(8.dp)).testTag("assign:${row.id}").clickable(role = Role.Button, onClickLabel = stringResource(R.string.category_assign_to, row.name), onClick = assign).padding(vertical = 8.dp),
+            Row(Modifier.width(assignedWidth).tourTarget(TourStops.assigned(row.id)).clip(RoundedCornerShape(8.dp)).testTag("assign:${row.id}").clickable(role = Role.Button, onClickLabel = stringResource(R.string.category_assign_to, row.name), onClick = assign).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 if (row.moved) Box(Modifier.padding(end = 4.dp).size(6.dp).clip(CircleShape).background(ur.accent))
                 Text(row.assignedText, fontSize = 15.sp, color = if (row.assigned == 0L) ur.muted else ur.text2, style = Tabular, maxLines = 1)
             }
             Box(Modifier.width(availableWidth), contentAlignment = Alignment.CenterEnd) {
-                PillText(row.availableText, row.status, move, stringResource(R.string.category_move_money_for, row.name))
+                PillText(row.availableText, row.status, move, stringResource(R.string.category_move_money_for, row.name), Modifier.tourTarget(TourStops.available(row.id)))
             }
         }
         if (!last) Hairline(start = Gutter)
@@ -681,12 +746,12 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
 
 /** The Available pill from text already formatted in the model. */
 @Composable
-private fun PillText(text: String, status: String, onClick: () -> Unit, label: String) {
+private fun PillText(text: String, status: String, onClick: () -> Unit, label: String, modifier: Modifier = Modifier) {
     val colors = statusColors(status)
     // A pill that turns red or green with the month fades to its colour.
     val fill by animateColorAsState(colors.fill, tween(220), label = "pill")
     val content by animateColorAsState(colors.content, tween(220), label = "pill text")
-    Row(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(fill)
+    Row(modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(fill)
         .clickable(role = Role.Button, onClickLabel = label, onClick = onClick).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         if (status == "credit") { Icon(Icons.Outlined.CreditCard, null, Modifier.size(13.dp), tint = content); Spacer(Modifier.width(4.dp)) }
         Text(text, color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)

@@ -40,6 +40,7 @@ import {
   type KeepRoute,
   type SetupCategory,
   type SetupDraft,
+  type SetupMark,
   type SetupPreview,
 } from "./setup";
 import { useBudgetTemplates } from "./TemplatePicker";
@@ -1301,6 +1302,28 @@ export function SetupWalkthrough({
  * Just finished: one line that says so, with the first thing to do for the way chosen on the
  * last step; closed or used, it never comes back.
  */
+/** A budget's setup mark on this device, kept current as the walkthrough and the card change it. */
+export function useSetupMark(budgetId: string) {
+  const [mark, setMark] = useState(() => readMark(budgetId));
+  useEffect(() => {
+    setMark(readMark(budgetId));
+    const changed = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === budgetId) setMark(readMark(budgetId));
+    };
+    window.addEventListener(MARK_EVENT, changed);
+    return () => window.removeEventListener(MARK_EVENT, changed);
+  }, [budgetId]);
+  return mark;
+}
+
+/** What the setup card shows for a mark: the finished walkthrough's line, the steps left, or nothing. */
+export function setupCardKind(budget: Budget, unassigned: number, mark: SetupMark | null, keepUp: boolean): "ready" | "steps" | null {
+  if (!mark || budget.sample || budget.importedFrom || budget.ynabPlanId) return null;
+  if (mark.ready && mark.keep && keepUp) return "ready";
+  if (!mark.card) return null;
+  return stepsLeft(budget, unassigned, mark).length ? "steps" : null;
+}
+
 export function SetupCard({
   budget,
   budgetId,
@@ -1315,23 +1338,16 @@ export function SetupCard({
   /** Starts what the last step's choice needs: a transaction, a bank file's import, or bank sync. */
   onKeepUp?: (route: KeepRoute) => void;
 }) {
-  const [mark, setMark] = useState(() => readMark(budgetId));
-  useEffect(() => {
-    setMark(readMark(budgetId));
-    const changed = (e: Event) => {
-      if ((e as CustomEvent<string>).detail === budgetId) setMark(readMark(budgetId));
-    };
-    window.addEventListener(MARK_EVENT, changed);
-    return () => window.removeEventListener(MARK_EVENT, changed);
-  }, [budgetId]);
+  const mark = useSetupMark(budgetId);
   // A budget this device has no mark for is taken in while it isn't in use yet: one made from a
   // template or empty, one that came from another device, or an old start that was left.
   const takeIn = !mark && needsSetup(budget, unassigned);
   useEffect(() => {
     if (takeIn && !readMark(budgetId)) writeMark(budgetId, { card: true });
   }, [takeIn, budgetId]);
-  if (!mark || budget.sample || budget.importedFrom || budget.ynabPlanId) return null;
-  if (mark.ready && mark.keep && onKeepUp) {
+  const kind = setupCardKind(budget, unassigned, mark, !!onKeepUp);
+  if (!kind || !mark) return null;
+  if (kind === "ready" && mark.keep && onKeepUp) {
     const route = mark.keep;
     const seen = () => writeMark(budgetId, { ...mark, ready: false });
     const [text, label] = {
@@ -1359,9 +1375,7 @@ export function SetupCard({
       </section>
     );
   }
-  if (!mark.card) return null;
   const left = stepsLeft(budget, unassigned, mark);
-  if (!left.length) return null;
   return (
     <section className="setup-card" aria-label={t("Finish setting up")}>
       <span>

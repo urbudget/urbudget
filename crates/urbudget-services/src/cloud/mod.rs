@@ -448,7 +448,7 @@ pub async fn account_sign_out(cloud: &Cloud) -> Result<Status, String> {
 pub async fn account_open(cloud: &Cloud, next: String) -> Result<(), String> {
     // On Android only the pages made without checkout or account links: the policy and the guide.
     #[cfg(target_os = "android")]
-    if !matches!(next.as_str(), "/privacy/app/" | "/privacy/app/#your-choices" | "/getting-started/app/") {
+    if !matches!(next.as_str(), "/privacy/app/" | "/privacy/app/#your-choices" | "/getting-started/app/" | "/getting-started/app/#credit-cards") {
         return Err(t!("Use Google Play for your Sync subscription, or Account settings to delete your account."));
     }
     let next = if next.starts_with('/') && !next.starts_with("//") { next } else { "/".into() };

@@ -179,6 +179,33 @@ enum AssistantMarkdown {
         return lines == written ? source : lines.joined(separator: "\n")
     }
 
+    /// Where the part of a reply still being written that can change begins, as an index into
+    /// `text`: just after its last blank line outside a block of code, from `start`, which must
+    /// itself be such a place (or the text's start). What comes before it reads into the same
+    /// blocks however the reply goes on (`blocks` ends every block at a blank line, and a block of
+    /// code only at its fence), so it's read once and only what follows is read again.
+    static func settledEnd(_ text: [Character], from start: Int, to end: Int) -> Int {
+        var cut = start
+        var fence: String?
+        var lineStart = start
+        var index = start
+        while index < end {
+            if text[index] == "\n" {
+                let line = String(text[lineStart..<index]).trimmingCharacters(in: .whitespaces)
+                if let open = fence {
+                    if line.hasPrefix(open) { fence = nil }
+                } else if let open = ["```", "~~~"].first(where: { line.hasPrefix($0) }) {
+                    fence = open
+                } else if line.isEmpty || line == "\r" {
+                    cut = index + 1
+                }
+                lineStart = index + 1
+            }
+            index += 1
+        }
+        return cut
+    }
+
     /// A report's blocks: a long table becomes pieces, so only the rows on screen are drawn.
     static func documentBlocks(_ source: String) -> [AssistantMarkdownBlock] {
         blocks(source).flatMap { block -> [AssistantMarkdownBlock] in
@@ -483,12 +510,45 @@ struct AssistantMarkdownDocument<Header: View>: View {
 struct AssistantMarkdownBlockView: View {
     var block: AssistantMarkdownBlock
     var document = false
+    /// The last block of a reply still being written (`AssistantLiveReply`): a soft dot pulses
+    /// after its last words.
+    var writing = false
+    /// How many of its last characters are still fading in, as they're shown (`AssistantReveal`).
+    var fading: Double = 0
     @ScaledMetric(relativeTo: .body) private var indent: CGFloat = 18
 
     var body: some View {
+        content
+            .overlay(alignment: .bottomLeading) {
+                // A table, code or a rule has no last words to follow: the dot is just under
+                // the block's start, in the room below it, so it never moves the reply.
+                if writing && !dotAfterWords {
+                    AssistantWritingDot().alignmentGuide(.bottom) { $0[.top] - 6 }
+                }
+            }
+    }
+
+    /// The dot is drawn after the block's last words (a text renderer, from iOS 18).
+    private var dotAfterWords: Bool {
+        guard #available(iOS 18.0, *) else { return false }
+        return !["code", "rule", "table"].contains(block.kind)
+    }
+
+    /// The block's words, with the dot after the last of them while the reply is written.
+    @ViewBuilder
+    private func words(_ text: Text) -> some View {
+        if #available(iOS 18.0, *), writing {
+            AssistantWritingWords(text: text, fading: fading)
+        } else {
+            text
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch block.kind {
         case "heading":
-            Text(AssistantMarkdown.inline(block.text))
+            words(Text(AssistantMarkdown.inline(block.text)))
                 .font(block.level <= 1 ? .title3.bold() : block.level == 2 ? .headline : .subheadline.bold())
                 .padding(.top, 4)
                 .accessibilityAddTraits(.isHeader)
@@ -506,17 +566,110 @@ struct AssistantMarkdownBlockView: View {
         case "item":
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(block.marker).monospacedDigit().foregroundStyle(Color.secondary).accessibilityHidden(block.marker == "•")
-                Text(AssistantMarkdown.inline(block.text)).fixedSize(horizontal: false, vertical: true)
+                words(Text(AssistantMarkdown.inline(block.text))).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, CGFloat(block.level) * indent)
         case "quote":
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.4)).frame(width: 3)
-                Text(AssistantMarkdown.inline(block.text)).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                words(Text(AssistantMarkdown.inline(block.text))).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .fixedSize(horizontal: false, vertical: true)
         default:
-            Text(AssistantMarkdown.inline(block.text)).fixedSize(horizontal: false, vertical: true)
+            words(Text(AssistantMarkdown.inline(block.text))).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The soft dot a reply being written ends with, as the desktop's: 6 points of the secondary
+/// colour, pulsing between faint and clear once a second. Its brightness is read off the clock,
+/// so it pulses on steadily whatever the words around it do, and nothing it does is animated
+/// in a way that could carry the words with it. With Reduce Motion it's still.
+struct AssistantWritingDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
+            Circle().fill(Color.secondary).frame(width: 6, height: 6).opacity(Self.level(context.date, still: reduceMotion))
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// How clear the dot is at `date`: 0.25 to 0.9 and back over a second, easing at each end.
+    static func level(_ date: Date, still: Bool) -> Double {
+        guard !still else { return 0.6 }
+        let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+        return 0.575 - 0.325 * cos(2 * .pi * phase)
+    }
+}
+
+/// A block's words with the writing dot after the last of them. Only the dot's brightness
+/// changes with each frame: the words are the ones the block made.
+@available(iOS 18.0, *)
+private struct AssistantWritingWords: View {
+    var text: Text
+    var fading: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
+            text.textRenderer(AssistantWritingEnd(level: AssistantWritingDot.level(context.date, still: reduceMotion),
+                                                  rightToLeft: layoutDirection == .rightToLeft, fading: fading))
+        }
+    }
+}
+
+/// Draws a block's words, the newest of them (`fading`) fainter the newer they are, and the
+/// writing dot just after the last of them: on the last line, a few points past its end, about
+/// halfway up its small letters. It's drawn, not laid out, so the words wrap exactly as they will
+/// once the reply is finished and the dot is gone.
+@available(iOS 18.0, *)
+struct AssistantWritingEnd: TextRenderer {
+    var level: Double
+    var rightToLeft: Bool
+    var fading: Double = 0
+
+    // No `displayPadding`: the words are laid out that much wider with it, and would wrap
+    // differently once the reply is finished.
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        if fading > 0.05 {
+            drawFading(layout, in: context)
+        } else {
+            for line in layout { context.draw(line) }
+        }
+        guard let line = layout.last else { return }
+        let bounds = line.typographicBounds
+        let size: CGFloat = 6, gap: CGFloat = 5
+        let x = rightToLeft ? bounds.rect.minX - gap - size : bounds.rect.maxX + gap
+        let baseline = bounds.rect.maxY - bounds.descent
+        let y = baseline - bounds.ascent * 0.28 - size / 2
+        var dot = context
+        dot.opacity = level
+        dot.fill(Path(ellipseIn: CGRect(x: x, y: y, width: size, height: size)), with: .color(.secondary))
+    }
+
+    /// The words with the last `fading` glyphs ramping from clear to faint toward the newest. Runs
+    /// before them are drawn whole; only those glyphs are drawn one by one.
+    private func drawFading(_ layout: Text.Layout, in context: GraphicsContext) {
+        let total = layout.reduce(0) { sum, line in line.reduce(sum) { $0 + $1.count } }
+        let from = total - Int(fading.rounded(.up))
+        var index = 0
+        for line in layout {
+            for run in line {
+                if index + run.count <= from {
+                    context.draw(run)
+                } else {
+                    for glyph in run.indices {
+                        let back = Double(total - 1 - (index + glyph - run.startIndex))
+                        var faint = context
+                        faint.opacity = min(1, (back + 1) / (fading + 1))
+                        faint.draw(run[glyph])
+                    }
+                }
+                index += run.count
+            }
         }
     }
 }
@@ -562,7 +715,7 @@ private struct AssistantTableView: View {
                     .monospacedDigit()
                     .multilineTextAlignment(textAlignment(column))
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: max(44, CGFloat(column < block.widths.count ? block.widths[column] : 12) * unit), alignment: alignment(column))
+                    .frame(width: width(column), alignment: alignment(column))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
             }
@@ -570,6 +723,16 @@ private struct AssistantTableView: View {
         .background(heading ? Color.insetBackground : Color.clear)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(heading ? .isHeader : [])
+    }
+
+    /// A column's width, from its widest cell in characters. A heading is drawn heavier than the
+    /// cells under it: where it's the widest, it gets the room its weight takes rather than
+    /// breaking a word ("As-signed").
+    private func width(_ column: Int) -> CGFloat {
+        let characters = column < block.widths.count ? block.widths[column] : 12
+        let heading = block.rows.first.map { column < $0.count ? AssistantMarkdown.displayLength($0[column]) : 0 } ?? 0
+        let heavier = !block.continued && heading >= Double(characters) - 0.5 ? 1.12 : 1
+        return max(44, CGFloat(characters) * unit * heavier)
     }
 
     private func alignment(_ column: Int) -> Alignment {

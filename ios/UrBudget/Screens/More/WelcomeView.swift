@@ -18,6 +18,8 @@ struct WelcomeView: View {
     @State private var template = BudgetTemplate.defaultID
     @State private var decimal = StarterBudget.localFormats(currency: "SAR").number.decimal
     @State private var dateFormat = StarterBudget.localFormats(currency: "SAR").date
+    /// How budgeting works, for anyone new to the method; its last button creates the budget.
+    @State private var learning = false
 
     init(leaving: SampleExit? = nil, openLibrary: (() -> Void)? = nil) {
         self.leaving = leaving
@@ -37,13 +39,6 @@ struct WelcomeView: View {
                         Text("Make room for\nwhat matters.").font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
                         Text("A plan for every part of your money. Your budget lives on this device, and your desktop backups work here too.")
                             .foregroundStyle(Color.secondary)
-                        // A quiet link: the guide on urbudget.app, for anyone who wants the method before starting.
-                        Button("How this works") {
-                            Task {
-                                do { _ = try await store.service("account_open", ["next": .string(AppGuide.path)]) } catch { fileError = BudgetStore.readable(error) }
-                            }
-                        }
-                        .buttonStyle(.borderless)
                     }
                     .padding(.vertical, 8)
                     .listRowBackground(Color.clear)
@@ -69,7 +64,20 @@ struct WelcomeView: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .listRowSeparator(.hidden)
-                    .disabled(store.busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!canCreate)
+                    // A quiet link under it: the method in a minute, for anyone new to it, before
+                    // starting. (The website's guide is in Settings' Help.)
+                    Button { learning = true } label: {
+                        HStack(spacing: 5) {
+                            Text("New to budgeting? See how it works").fontWeight(.medium)
+                            Text(verbatim: "·").foregroundStyle(Color.secondary)
+                            Text("1 min").foregroundStyle(Color.secondary)
+                        }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderless)
+                    .listRowSeparator(.hidden)
                 } footer: {
                     Text("Next, add the accounts your money is in. You can change the formats in Settings."
                          + (leaving?.delete == true ? " The sample budget is deleted once yours opens." : ""))
@@ -89,6 +97,11 @@ struct WelcomeView: View {
                 }
                 .disabled(store.busy)
                 FormErrorView(message: fileError)
+            }
+            .sheet(isPresented: $learning) {
+                let currency = currency
+                let format = StarterBudget.localFormats(currency: currency).number.with(decimal: decimal)
+                GuideLesson(ending: .create, amount: { format.format($0, currency: currency) }) { if canCreate { create() } }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .plainText, .data]) { result in
                 // Leaving the sample, a backup is a budget of its own rather than the sample's replacement.
@@ -111,6 +124,8 @@ struct WelcomeView: View {
             }
         }
     }
+
+    private var canCreate: Bool { !store.busy && !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// A new budget in this device's formats, with the chosen template's categories, and the getting-started steps.
     private func create() {
@@ -153,7 +168,8 @@ struct WelcomeView: View {
 }
 
 /// The getting-started guide as the phone apps open it: urbudget.app's copy without site navigation,
-/// checkout or account links. Welcome and Settings both lead to it, as Android's do.
+/// checkout or account links. Settings' Help leads to it, and so does a tip about a page the
+/// phones don't open (`Guide.sitePath`).
 enum AppGuide {
     static let path = "/getting-started/app/"
 }

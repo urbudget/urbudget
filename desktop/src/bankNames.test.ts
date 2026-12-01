@@ -71,6 +71,15 @@ describe("matching, as workflows.rs does it", () => {
     expect(id("")).toBe(null);
   });
 
+  it("leaves money out taken from Unassigned on purpose for a rule, as reapplyPayeeRules does", () => {
+    const b = budget({ payeeRules: rules([["sq blue bottle", "Blue Bottle", "food"]]) });
+    const named = (unassigned?: boolean) =>
+      imported("1", "SQ *BLUE BOTTLE 1", -650, null, { payee: "Blue Bottle", splits: [{ categoryId: null, amount: -650, ...(unassigned ? { unassigned } : {}) }] });
+    expect(reapplied(b, named())).toEqual({ payee: "Blue Bottle", categoryId: "food" });
+    expect(reapplied(b, named(true))).toBe(null);
+    expect(ruleChanges({ ...b, transactions: [named(true)] })).toBe(0);
+  });
+
   it("says what running the rules again would change, like reapplyPayeeRules", () => {
     const b = budget({
       payeeRules: rules([

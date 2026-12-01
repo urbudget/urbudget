@@ -235,6 +235,7 @@ it("forecasts from today's balance, known money and everyday spending", async ()
               peerId: null,
               categoryId: "rent",
               scheduleId: "s1",
+              spending: 50_000,
             },
             {
               date: shiftDate(today(), 2),
@@ -244,6 +245,7 @@ it("forecasts from today's balance, known money and everyday spending", async ()
               peerId: "credit",
               categoryId: null,
               scheduleId: "s2",
+              spending: 0,
             },
             {
               date: shiftDate(today(), 2),
@@ -253,6 +255,7 @@ it("forecasts from today's balance, known money and everyday spending", async ()
               peerId: "checking",
               categoryId: null,
               scheduleId: "s2",
+              spending: 0,
             },
           ],
           recentSpending: 60_000,

@@ -919,6 +919,25 @@ it("closes an unfinished bold run while streaming", () => {
   expect(early.textContent).toBe("Total: ");
 });
 
+it("never flashes a marker while streaming: half a closing **, an open *, a heading's #, a list's number, a table's pipes", () => {
+  const shown = (text: string) => render(<Markdown text={text} streaming />).container;
+  expect(shown("- **Rent*").querySelector("strong")?.textContent).toBe("Rent");
+  expect(shown("- **Rent*").textContent).not.toContain("*");
+  expect(shown("Move it from *Fun mo").querySelector("em")?.textContent).toBe("Fun mo");
+  expect(shown("Covered.\n\n##").textContent).toBe("Covered.");
+  expect(shown("1. First\n2").querySelectorAll("li")).toHaveLength(1);
+  expect(shown("1. First\n2").textContent).not.toContain("2");
+  // A table's head waits for its divider to be whole, rather than showing as pipes, then a table, then pipes.
+  for (const text of ["Totals:\n| Category | Left |", "Totals:\n| Category | Left |\n| --- | -", "Totals:\n| Category | Left |\n| --- | ---: |"]) {
+    expect(shown(text).textContent).toBe("Totals:");
+  }
+  const table = shown("Totals:\n| Category | Left |\n| --- | ---: |\n| Gro");
+  expect(table.querySelectorAll("th")).toHaveLength(2);
+  expect(table.querySelector("td")?.textContent).toBe("Gro");
+  // Whole, nothing is held back.
+  expect(render(<Markdown text={"Totals:\n| Category | Left |"} />).container.textContent).toContain("| Category | Left |");
+});
+
 it("renders a little Markdown and never HTML", () => {
   const { container } = render(<Markdown text={"<b>raw</b> and **bold**\n\n- one\n- two\n\n1. first"} />);
   expect(container.querySelector("b")).toBeNull();
@@ -994,6 +1013,32 @@ it("says what the assistant is doing while no text arrives, and stops saying it 
   // Another conversation's doings aren't this one's.
   act(() => emit({ threadId: "t_other", type: "activity", text: "Reading the file" }));
   expect(screen.queryByText("Reading the file…")).toBeNull();
+});
+
+it("puts a reply's first words in the activity line's place at once, and doesn't bring the line back once it's said", async () => {
+  vi.mocked(assistant.status).mockResolvedValue(ready);
+  vi.mocked(assistant.send).mockResolvedValue("t_1");
+  vi.mocked(assistant.thread).mockResolvedValue({ id: "t_1", title: "Dining", entries: [hello], running: true });
+  panel();
+  await say("Hi there");
+  await waitFor(() => expect(assistant.thread).toHaveBeenCalledWith(expect.anything(), "t_1"));
+  act(() => emit({ threadId: "t_1", type: "started" }));
+  expect(await screen.findByText("Thinking")).toBeTruthy();
+  // The same frame: no empty reply in between, and nothing fading in after it.
+  act(() => emit({ threadId: "t_1", type: "delta", text: "Dining out" }));
+  const reply = document.querySelector(".assistant-reply");
+  expect(reply?.textContent).toBe("Dining out");
+  expect(screen.queryByText("Thinking")).toBeNull();
+  const item = reply?.closest(".assistant-item");
+  expect(item?.classList.contains("enter")).toBe(false);
+  // Said whole while the core finishes up: the same element, and no "Thinking" under it again.
+  act(() => emit({ threadId: "t_1", type: "message", text: "Dining out is covered.", index: 1 }));
+  expect(document.querySelector(".assistant-reply")?.closest(".assistant-item")).toBe(item);
+  expect(item?.className).toBe("assistant-item");
+  expect(screen.queryByText("Thinking")).toBeNull();
+  // More work after it is said again.
+  act(() => emit({ threadId: "t_1", type: "activity", text: "Looking at the month" }));
+  expect(screen.getByText("Looking at the month…")).toBeTruthy();
 });
 
 it("says what goes with a message and shows it on the message once sent", async () => {
@@ -1405,11 +1450,12 @@ it("can start a new conversation while a reply is arriving in another, as it can
   remembered({ running: true });
   panel();
   await screen.findByText("Hi there");
-  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  const stop = screen.getByRole("button", { name: "Stop" });
   fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
   expect(screen.queryByText("Hi there")).toBeNull();
   expect(screen.getByText("What would you like to do?")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+  // The same button, turned from Stop to Send, so its icons cross over rather than one replacing the other.
+  expect(screen.getByRole("button", { name: "Send" })).toBe(stop);
   // What the reply left behind goes on saying isn't shown here.
   act(() => emit({ threadId: "t_9", type: "delta", text: "elsewhere" }));
   expect(screen.queryByText("elsewhere")).toBeNull();
@@ -1544,7 +1590,10 @@ it("shows a reply's thumbs as soon as it has finished, and copies its text", asy
   // Copy takes the reply as it was written, beside the thumbs and the report.
   fireEvent.click(screen.getByRole("button", { name: "Copy" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("Dining out is **240.00** over."));
+  // Its icon turns into a check for a moment, and that is read aloud: no toast besides.
   expect(await screen.findByText("Copied.")).toBeTruthy();
+  expect(document.querySelector(".assistant-swap.on")).toBeTruthy();
+  expect(document.querySelector(".toast")).toBeNull();
   expect(screen.getByRole("button", { name: "Report a problem" })).toBeTruthy();
 });
 

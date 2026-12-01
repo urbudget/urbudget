@@ -29,6 +29,8 @@ export type Prefs = {
   /** Downloaded updates install by themselves (updates.ts useAutomaticUpdate); off, they wait to
    * be installed by hand. */
   autoUpdate: boolean;
+  /** Tips on Budget at the moments they help, for a budget in its first months (Guide.tsx). */
+  tips: boolean;
 };
 export const DEFAULT_PREFS: Prefs = {
   weekStart: "auto",
@@ -44,6 +46,7 @@ export const DEFAULT_PREFS: Prefs = {
   language: "system",
   usageCounts: true,
   autoUpdate: true,
+  tips: true,
 };
 const KEY = "lb:prefs";
 /** The window event `setPref` sends, with the changed key and value as its detail. */

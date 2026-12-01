@@ -62,11 +62,34 @@ it("keeps keyboard commits editable and cancels a later draft without changing t
 
 it("leaves a scheduled move into investments out of scheduled spending, but not out of the balance", () => {
   const event = (payee: string, amount: number, extra: object = {}) => ({
-    date: "2026-10-25", amount, payee, accountId: "b1", peerId: null, categoryId: "c1", scheduleId: "s1", ...extra,
+    date: "2026-10-25", amount, payee, accountId: "b1", peerId: null, categoryId: "c1", scheduleId: "s1", spending: -amount, ...extra,
   });
-  const data = { balances: { b1: 100000 }, recentSpending: 30000, events: [event("Rent", -3000), event("Broker", -60000, { invested: true })] };
+  const data = { balances: { b1: 100000 }, recentSpending: 30000, events: [event("Rent", -3000), event("Broker", -60000, { invested: true, spending: 0 })] };
   const view = projection(data, new Set(), "2026-10-21", "2027-01-21", 3);
   expect(view.scheduledSpending).toBe(1000);
   expect(view.suggested).toBe(29000);
   expect(view.balances).toEqual([97000, 37000]);
+});
+
+it("takes scheduled spending with no category out of everyday spending, as Reports count it, and labels it", async () => {
+  // The gym has no category: Reports count it in the recent average, so it comes out here too.
+  // The salary and a payment taken from Unassigned are no one's spending.
+  const event = (payee: string, amount: number, extra: object) => ({
+    date: "2026-10-25", amount, payee, accountId: "checking", peerId: null, categoryId: null, scheduleId: "s1", spending: 0, ...extra,
+  });
+  const data = {
+    balances: { checking: 100000 }, recentSpending: 30000,
+    events: [event("Gym", -6000, { spending: 6000, needsCategory: true }), event("Employer", 90000, {}), event("Fix", -2000, {})],
+  };
+  const view = projection(data, new Set(), "2026-10-21", "2027-01-21", 3);
+  expect(view.scheduledSpending).toBe(2000);
+  expect(view.suggested).toBe(28000);
+  const budget = { ...demoBudget(), currency: "USD" };
+  configureFormat(budget);
+  read.mockResolvedValue(data);
+  render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} />);
+  const row = async (payee: string) => (await screen.findByText(payee)).closest("tr")!.textContent;
+  expect(await row("Gym")).toContain("Needs a category");
+  expect(await row("Employer")).toContain("Unassigned");
+  expect(await row("Fix")).toContain("Unassigned");
 });

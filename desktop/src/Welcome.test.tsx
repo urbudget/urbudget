@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./bridge", async () => {
@@ -9,6 +9,10 @@ vi.mock("./bridge", async () => {
       createBudget: vi.fn(async () => "sample-id"),
       deleteBudget: vi.fn(async () => []),
       budgetTemplates: vi.fn(async () => templatesFixture()),
+      guideLesson: vi.fn(async () => [
+        { id: "have", title: "Budget the money you have", text: "Start with what's in your accounts today.", rows: [{ label: "Checking", amount: 80000 }], total: { label: "You have", amount: 80000, tone: "positive" } },
+        { id: "jobs", title: "Give all of it a job", text: "Put it into categories.", rows: [{ label: "Groceries", amount: -4000, before: 0, tone: "negative" }] },
+      ]),
       importYnab: vi.fn(),
     },
   };
@@ -83,8 +87,7 @@ it("gives an empty budget one button into the walkthrough, with the sample, YNAB
   expect(onSetup).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: "Look around a sample" }).className).toBe("link-button");
   expect(screen.getByRole("button", { name: "I'm coming from YNAB" }).className).toBe("link-button");
-  fireEvent.click(screen.getByRole("button", { name: "How this works" }));
-  expect(cloud.open).toHaveBeenCalledWith("/getting-started/");
+  expect(screen.getByRole("button", { name: /See how it works/ }).className).toContain("link-button");
   // A budget the walkthrough made by skipping is offered the rest of it.
   writeMark("b1", { card: true });
   view.unmount();
@@ -195,9 +198,8 @@ it("opens a first launch on one button, the device's currency and date format, a
   expect(screen.queryByText("Account and Sync panels")).toBeNull();
   expect(screen.getByRole("button", { name: "Look around a sample" }).className).toBe("link-button");
   expect(screen.getByRole("button", { name: "I already have a budget" }).className).toBe("link-button");
-  // The method is a link away, on urbudget.app, for anyone who wants it before starting.
-  fireEvent.click(screen.getByRole("button", { name: "How this works" }));
-  expect(cloud.open).toHaveBeenCalledWith("/getting-started/");
+  // The method is a link away, in the app, for anyone who wants it before starting.
+  expect(screen.getByRole("button", { name: /See how it works/ }).className).toContain("link-button");
 
   fireEvent.click(screen.getByRole("button", { name: "Create my budget" }));
   // The walkthrough opens on a draft; nothing is in the library.
@@ -266,4 +268,37 @@ it("creates an explicit YNAB destination before showing its token form so import
   render(welcome({ budgetId: "sample-id", openBudget }));
   expect(screen.getByLabelText("YNAB personal access token")).toBeTruthy();
   expect(sessionStorage.getItem("lb:welcome-ynab:sample-id")).toBeNull();
+});
+
+it("explains the method in the app from the first screen, ending on the page's own button", async () => {
+  const onSetup = vi.fn();
+  vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
+  render(firstRun({ onSetup }));
+  fireEvent.click(screen.getByRole("button", { name: /See how it works/ }));
+  // One card at a time, with the example in the device's currency.
+  expect(await screen.findByRole("heading", { name: "Budget the money you have" })).toBeTruthy();
+  expect(screen.getByText("1 of 2")).toBeTruthy();
+  expect(screen.getAllByText("$800.00")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByRole("heading", { name: "Give all of it a job" })).toBeTruthy();
+  // A change is drawn as before and after.
+  expect(screen.getByText("$0.00")).toBeTruthy();
+  expect(onSetup).not.toHaveBeenCalled();
+  // The last card's button is the first screen's own: reading it is a step towards the budget.
+  const dialog = screen.getByRole("dialog", { name: "How budgeting works" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create my budget" }));
+  expect(onSetup).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(cloud.open).not.toHaveBeenCalled();
+});
+
+it("closes How it works at any card without starting anything", async () => {
+  const onSetup = vi.fn();
+  render(welcome({ onSetup }));
+  fireEvent.click(screen.getByRole("button", { name: /See how it works/ }));
+  await screen.findByRole("heading", { name: "Budget the money you have" });
+  fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onSetup).not.toHaveBeenCalled();
 });

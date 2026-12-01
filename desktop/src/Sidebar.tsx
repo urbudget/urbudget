@@ -430,7 +430,7 @@ export function Sidebar({
           </NavItem>
         </nav>
         {!collapsed && (
-          <div className="accounts">
+          <div className="accounts" data-tour="accounts">
             <div className="accounts-heading">
               <span>{t("Accounts")}</span>
               <button className="icon-button" title={t("Add account")} aria-label={t("Add account")} onClick={onAddAccount}>

@@ -480,6 +480,12 @@ struct MainTabs: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: actions.panel?.id)
+        // The tour of Budget, over the tabs and their bar; asked for from anywhere, it goes there.
+        .overlay { GuideTourLayer() }
+        .onChange(of: GuideTour.shared.request) { _, request in if request != nil { tab = .budget } }
+        // Another tab (a keyboard shortcut) ends it: its stops are Budget's.
+        .onChange(of: tab) { _, tab in if tab != .budget { GuideTour.shared.end() } }
+        .onDisappear { GuideTour.shared.end() }
         .measuringSpan($window)
         .onChange(of: side != nil, initial: true) { _, fits in
             actions.besideFits = fits
@@ -591,6 +597,8 @@ struct TransactionEditorRequest: Identifiable {
 struct AddTransactionButton: View {
     var account = ""
     var compact = false
+    /// Budget's, which the tour points at.
+    var guide = false
     @State private var editing: TransactionEditorRequest?
     /// On a wide window's Transactions tab the new transaction opens beside the register.
     @Environment(\.editorPane) private var pane
@@ -629,6 +637,7 @@ struct AddTransactionButton: View {
         }
         .buttonStyle(.plain)
         .glassCapsule()
+        .guideTarget(.add, guide)
         .animation(.snappy(duration: 0.28), value: compact)
         .padding(.trailing, 16)
         .padding(.bottom, 12 + dockRoom + rise)
