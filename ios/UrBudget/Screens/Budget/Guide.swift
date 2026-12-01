@@ -111,6 +111,13 @@ enum Guide {
         return path
     }
 
+    /// The seen tips to tell the engine, with "minuteDone" once How budgeting works has been
+    /// finished on this device (its last step reached, from the first screen or anywhere): the
+    /// welcome then offers the tour first and the method again second.
+    static func tipSeen(_ seen: [String], lessons: [String]) -> [String] {
+        lessons.contains("minute") && !seen.contains("minuteDone") ? seen + ["minuteDone"] : seen
+    }
+
     /// The engine's request for the tip a budget is at on `month`.
     static func tipParams(month: String, today: String, seen: [String]) -> JSON {
         ["month": .string(month), "today": .string(today), "seen": JSON(seen)]
@@ -228,6 +235,32 @@ enum Guide {
     /// The milestone the card offers next: the first not done.
     static func nextMilestone(_ journey: GuideJourney) -> GuideMilestone? {
         journey.milestones.first { !$0.done }
+    }
+
+    /// The engine's request for the first month: the ticks the app recorded ("accounts", "moved")
+    /// and every milestone kept as done, which the engine counts as done too, so the summary
+    /// comes once the five the card shows are done and a milestone doesn't come undone.
+    static func journeyParams(today: String, ticks: [String], kept: String?) -> JSON {
+        var all = ticks
+        for id in seen(kept) where !all.contains(id) { all.append(id) }
+        return ["today": .string(today), "ticks": JSON(all)]
+    }
+
+    /// Whether money went from one category to another (the first month's "The plan bent"), read
+    /// from the budget's own log of moves: one that took from a category and gave to another,
+    /// however it was made (Move money from a pill, a category, a tip's or the check-in's Cover,
+    /// or the assistant), and on whichever device.
+    static func movedBetweenCategories(_ budget: JSON) -> Bool {
+        budget.rows("moneyMoves").contains { row in
+            let changes = row.rows("changes").map { $0.long("amount") }
+            return row.text("kind") == "move" && changes.contains { $0 < 0 } && changes.contains { $0 > 0 }
+        }
+    }
+
+    /// Whether a check-in step has just become done: open before, done now.
+    static func stepDone(_ id: String, was: GuideCheckin?, now: GuideCheckin?) -> Bool {
+        guard let before = was?.steps.first(where: { $0.id == id }), let after = now?.steps.first(where: { $0.id == id }) else { return false }
+        return !before.done && after.done
     }
 
     /// The first-month card offers the weekly check-in once money is in and has its jobs (from the

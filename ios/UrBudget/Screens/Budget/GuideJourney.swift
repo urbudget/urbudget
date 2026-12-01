@@ -97,7 +97,7 @@ struct GuideJourneySummary: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.urPositive).accessibilityHidden(true)
-                Text("Your first month is done").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                Text("All five milestones done").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
                 Button(action: hide) {
                     Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Color.secondary).frame(width: 28, height: 28)
@@ -179,7 +179,15 @@ struct GuideCheckinSheet: View {
             guard store.budget != nil, let reply = try? await store.query("guideCheckin", ["today": .string(Dates.today)]),
                   !Task.isCancelled else { return }
             let next = GuideCheckin(reply)
+            // Everything has a category now: from the register it was done in, back to the
+            // check-in for the next step, as the other steps' sheets come back to it by closing.
+            let categorized = Guide.stepDone("categorize", was: checkin, now: next)
             if next != checkin { withAnimation(.snappy) { checkin = next } }
+            if categorized && !path.isEmpty {
+                // Once the transaction form over the register has gone.
+                try? await Task.sleep(for: .milliseconds(500))
+                if !Task.isCancelled { withAnimation { path = [] } }
+            }
         }
         .sheet(item: $flow) { flow in
             switch flow {
@@ -224,6 +232,8 @@ struct GuideCheckinSheet: View {
                     .padding(.top, 4)
                 }
             }
+            // The line under every step starts at its words, a step with buttons too.
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)

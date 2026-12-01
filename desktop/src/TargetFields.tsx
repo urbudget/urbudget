@@ -135,7 +135,8 @@ export function TargetFields({
             (cadence !== 1 ||
               Number(goal.goal_cadence_frequency ?? 1) > 1))) && (
           <label data-form-stop="due">
-            {t("First due date")}
+            {/* A target that repeats is due again after this; one reached by a date is due once. */}
+            {type === "TBD" || cadence === 0 ? t("Due date") : t("First due date")}
             <DateInput
               label={t("Target due date")}
               required

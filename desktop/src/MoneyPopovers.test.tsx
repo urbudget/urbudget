@@ -62,3 +62,18 @@ it("offers save-only retries after a move was already applied, keeping its field
   expect(move).toHaveBeenCalledTimes(1);
   expect(retry).toHaveBeenCalledTimes(2);
 });
+
+it("covers from Unassigned to start with only while Unassigned has money; with none, the place is left to choose", () => {
+  const onMove = vi.fn();
+  const props = { budget: demoBudget(), anchor: { current: document.body }, source: "groceries", sourceName: "Groceries", available: -1000,
+    balances: new Map<string, number>([["rent", 50000]]), onMove, onClose: vi.fn() };
+  render(<MoveMoneyPopover {...props} readyToAssign={0} />);
+  // Nothing chosen: the whole overspending, and a word on choosing where it comes from.
+  expect((screen.getByLabelText("Amount") as HTMLInputElement).value).toBe(editableAmount(1000));
+  expect((screen.getByRole("combobox", { name: "Take from" }) as HTMLInputElement).value).toBe("");
+  // The amount is what the popover offers first, not the direction above it.
+  expect(screen.getByLabelText("Amount").hasAttribute("data-autofocus")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Move" }));
+  expect(screen.getByRole("alert").textContent).toBe("Choose where the money comes from.");
+  expect(onMove).not.toHaveBeenCalled();
+});

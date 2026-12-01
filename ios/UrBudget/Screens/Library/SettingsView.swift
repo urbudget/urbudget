@@ -33,6 +33,8 @@ struct SettingsView: View {
     /// Which export is being prepared, for its progress indicator.
     @State private var preparing: String?
     @State private var error: String?
+    /// Notifications aren't allowed, so the reminder stayed off: said under its switch.
+    @State private var reminderBlocked = false
 
     init() {}
 
@@ -327,6 +329,11 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Weekly check-in reminder")
                     Text("Sundays at 6 pm, on this phone.").font(.footnote).foregroundStyle(Color.secondary)
+                    if reminderBlocked {
+                        Text("Notifications are off for UrBudget. Allow them in the Settings app to get the reminder.")
+                            .font(.footnote).foregroundStyle(Color.urWarning).fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 2)
+                    }
                 }
             }
         } header: {
@@ -337,6 +344,7 @@ struct SettingsView: View {
     /// Switched on, asks for permission to notify (the first time) and schedules the reminder; if
     /// notifications aren't allowed it stays off and says where to allow them.
     private func setReminder(_ on: Bool) {
+        reminderBlocked = false
         guard on else {
             guideReminder = "off"
             GuideReminder.turnOff()
@@ -346,7 +354,8 @@ struct SettingsView: View {
         Task {
             if await !GuideReminder.turnOn() {
                 guideReminder = "off"
-                error = String(localized: "Notifications are off for UrBudget. Allow them in the Settings app to get the reminder.")
+                // Where the switch is: the page's error section is far below it.
+                withAnimation(.snappy) { reminderBlocked = true }
             }
         }
     }

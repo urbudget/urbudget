@@ -20,6 +20,42 @@ function place(rect: DOMRect, bubble: { width: number; height: number }) {
   return { top, left, below };
 }
 
+/** The element scrolling `el`, if any. */
+function scroller(el: HTMLElement): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight) return node;
+  }
+  return null;
+}
+/** What's pinned over a point of the page (a sticky header), not counting the tour or `el` itself. */
+function pinnedOver(el: HTMLElement, x: number, y: number): DOMRect | null {
+  const top = document.elementsFromPoint?.(x, y).find((n) => !n.closest(".guide-tour"));
+  if (!top || el.contains(top) || top.contains(el)) return null;
+  for (let node: Element | null = top; node && node !== document.body; node = node.parentElement) {
+    if (/(sticky|fixed)/.test(getComputedStyle(node).position)) return node.getBoundingClientRect();
+  }
+  return null;
+}
+/**
+ * Brings a stop into sight: into its scroller, then out from under anything pinned over it.
+ * Budget's summary and its table's header stay put while the rows scroll beneath them, so a row
+ * the browser counts as in view can be hidden.
+ */
+function reveal(el: HTMLElement) {
+  el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  const box = scroller(el);
+  if (!box) return;
+  for (let tries = 0; tries < 3; tries++) {
+    const r = el.getBoundingClientRect();
+    const x = r.left + Math.min(r.width / 2, 24);
+    const above = pinnedOver(el, x, r.top + 2);
+    const below = above ? null : pinnedOver(el, x, r.bottom - 2);
+    if (above) box.scrollTop -= above.bottom - r.top + 12;
+    else if (below) box.scrollTop += r.bottom - below.top + 12;
+    else return;
+  }
+}
+
 /** Keeps the tour's clicks and keys to itself, not the form or page it's drawn over. */
 const own = (e: SyntheticEvent) => e.stopPropagation();
 
@@ -41,13 +77,19 @@ export function Tour({ stops: wanted, title, close, within }: { stops: TourStop[
   // The page may still be drawing when the tour starts (from Settings or Learn): look for a moment.
   // A form is drawn by then, and some of its stops are for other states of it (a tracking
   // account's net worth, say): one found is enough.
+  // Some stops aren't on every view of a page (Reports' months, not on its overview): once what's
+  // found stops changing for a moment, the tour starts with those, rather than waiting it out.
   useEffect(() => {
     let tries = 0;
     let timer = 0;
+    let last = -1;
+    let steady = 0;
     const enough = within ? 1 : Math.min(wanted.length, 3);
     const look = () => {
       const found = presentStops(within ?? document, wanted);
-      if (found.length >= enough || tries++ > 20) {
+      steady = found.length === last ? steady + 1 : 0;
+      last = found.length;
+      if (found.length >= enough || (found.length > 0 && steady >= 3) || tries++ > 20) {
         if (!found.length) closeRef.current();
         else setStops(within ? inPageOrder(found) : found);
       } else timer = window.setTimeout(look, 100);
@@ -65,7 +107,7 @@ export function Tour({ stops: wanted, title, close, within }: { stops: TourStop[
   }, []);
   const current = stops?.[index];
   useLayoutEffect(() => {
-    current?.element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (current) reveal(current.element);
   }, [current]);
   // Next has focus at each stop, from the first, once the bubble is drawn.
   const drawn = !!rect;

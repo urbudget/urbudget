@@ -355,7 +355,9 @@ struct AccountForm: View {
         FormSheet(title: original == nil ? String(localized: "Add account") : String(localized: "Edit account"),
                   confirm: original == nil ? String(localized: "Add") : String(localized: "Save"),
                   enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
-            let opening = balance.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : try Money.parse(balance)
+            let typed = balance.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : try Money.parse(balance)
+            // A new card or loan starts with what's owed, typed with a minus sign or without.
+            let opening = AccountTypes.openingBalance(typed, type: type, new: original == nil)
             // Only tracking accounts can stay out of net worth.
             let counted = kind != "tracking" || netWorth
             // Only credit accounts have a limit; blank means none.
@@ -452,7 +454,8 @@ struct AccountForm: View {
 
     /// How to enter a debt, and for an existing account what changing its balance or kind means.
     private func balanceFooter(new: Bool) -> String {
-        let debt: String? = AccountTypes.isLiability(type) ? String(localized: "Enter what you owe as a negative amount.")
+        let debt: String? = AccountTypes.isLiability(type)
+            ? new ? String(localized: "Enter what you owe, with or without a minus sign.") : String(localized: "Enter what you owe as a negative amount.")
             : new ? String(localized: "For debt, enter a negative balance.") : nil
         let history: String? = new ? nil : String(localized: "Changing an opening balance changes the account’s entire history.")
         let kinds: String? = new ? nil

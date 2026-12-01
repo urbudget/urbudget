@@ -32795,12 +32795,12 @@
         }
       }
     },
-    "Your first month is done" : {
+    "All five milestones done" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اكتمل شهرك الأول"
+            "value" : "اكتملت المراحل الخمس"
           }
         }
       }
@@ -32951,6 +32951,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "مساعدة في هذا النموذج"
+          }
+        }
+      }
+    },
+    "No money in yet" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يدخل أي مال بعد"
+          }
+        }
+      }
+    },
+    "Enter what you owe, with or without a minus sign." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أدخل المبلغ المستحق عليك، بإشارة السالب أو بدونها."
           }
         }
       }

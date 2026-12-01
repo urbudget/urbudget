@@ -170,7 +170,10 @@ struct MoveMoneySheet: View {
             guard amount > 0 else { throw AppError(String(localized: "Enter an amount to move.")) }
             // Money moved from one category to another: the first month's "The plan bent". Kept
             // before the move lands, so Budget reads it with the move.
-            if from != Unassigned, to != Unassigned, let key = store.budgetKey { Guide.mark("moved", in: Guide.ticksKey(key)) }
+            // Practice has no first month to tick.
+            if from != Unassigned, to != Unassigned, !GuidePractice.isPractice(store.budget), let key = store.budgetKey {
+                Guide.mark("moved", in: Guide.ticksKey(key))
+            }
             try await store.committingWorkflow(["type": "moveMoney", "month": .string(store.month), "from": .string(from), "to": .string(to), "amount": .int(amount)])
             store.showToast(String(localized: "Moved \(money(amount, store.currency)) from \(name(from)) to \(name(to))."), undo: true)
             dismiss()

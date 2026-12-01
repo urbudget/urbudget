@@ -123,12 +123,19 @@ final class GuideTests: XCTestCase {
     func testTheLessonIsTheEnginesFiveCards() throws {
         let cards = Guide.lesson()
         XCTAssertEqual(cards.map(\.id), ["have", "jobs", "bend", "ahead", "again"])
-        XCTAssertTrue(cards.allSatisfy { !$0.title.isEmpty && !$0.text.isEmpty && !$0.rows.isEmpty && $0.total != nil })
+        XCTAssertTrue(cards.allSatisfy { !$0.title.isEmpty && !$0.text.isEmpty && !$0.rows.isEmpty })
         XCTAssertEqual(cards[0].total?.amount, 100_000)
         XCTAssertEqual(cards[0].total?.tone, "positive")
-        // Money moved from one category to cover another: drawn as before → after.
-        XCTAssertEqual(cards[2].rows.map(\.before), [-4_000, 15_000])
-        XCTAssertEqual(cards[2].rows.map(\.amount), [0, 11_000])
+        // A total is the sum of the rows above it; a card whose point isn't a sum has none.
+        for card in cards {
+            if let total = card.total { XCTAssertEqual(card.rows.reduce(0) { $0 + $1.amount }, total.amount, card.id) }
+        }
+        XCTAssertNil(cards[2].total)
+        XCTAssertNil(cards[3].total)
+        // Money moved from one category to cover another: drawn as before → after, and Unassigned
+        // as it was.
+        XCTAssertEqual(cards[2].rows.map(\.before), [-4_000, 15_000, nil])
+        XCTAssertEqual(cards[2].rows.map(\.amount), [0, 11_000, 0])
         XCTAssertNil(cards[0].rows[0].before)
         XCTAssertEqual(cards[4].total?.tone, "attention")
     }
@@ -143,6 +150,15 @@ final class GuideTests: XCTestCase {
         XCTAssertEqual(welcome.id, "welcome")
         XCTAssertEqual(welcome.action.kind, "lesson")
         XCTAssertEqual(welcome.other?.kind, "tour")
+        // How budgeting works finished on this device: the tour comes first, the method second.
+        let seen = Guide.tipSeen([], lessons: ["minute"])
+        XCTAssertEqual(seen, ["minuteDone"])
+        XCTAssertEqual(Guide.tipSeen(["welcome"], lessons: ["ahead"]), ["welcome"])
+        XCTAssertEqual(Guide.tipSeen(["minuteDone"], lessons: ["minute"]), ["minuteDone"])
+        let after = try XCTUnwrap(Guide.tip(try NativeCore.engine("guideTip", budget: budget, params: Guide.tipParams(month: month, today: today, seen: seen))))
+        XCTAssertEqual(after.id, "welcome")
+        XCTAssertEqual(after.action.kind, "tour")
+        XCTAssertEqual(after.other?.kind, "lesson")
         let next = try NativeCore.engine("guideTip", budget: budget, params: Guide.tipParams(month: month, today: today, seen: ["welcome"]))
         if let tip = Guide.tip(next), tip.id == "overspent" {
             XCTAssertEqual(tip.action.kind, "cover")
@@ -178,6 +194,15 @@ final class GuideTests: XCTestCase {
 
     /// A milestone done once stays done, even when the budget no longer shows it (money spent after
     /// Unassigned reached 0).
+    /// The first month is asked for with the app's ticks and every milestone kept as done, each
+    /// once, so the engine counts them done.
+    func testTheFirstMonthIsAskedForWithTicksAndKeptMilestones() {
+        let params = Guide.journeyParams(today: "2026-12-02", ticks: ["accounts", "moved"], kept: "accounts,assigned,spending")
+        XCTAssertEqual(params.text("today"), "2026-12-02")
+        XCTAssertEqual(params["ticks"].array.map(\.string), ["accounts", "moved", "assigned", "spending"])
+        XCTAssertEqual(Guide.journeyParams(today: "2026-12-02", ticks: [], kept: nil)["ticks"].array.count, 0)
+    }
+
     func testMilestonesStayDoneOnceDone() {
         let first = Guide.sticky(milestones([true, true, false, false, false]), done: nil)
         XCTAssertEqual(first.stored, "accounts,assigned")
@@ -285,11 +310,37 @@ final class GuideTests: XCTestCase {
         XCTAssertTrue(ticked.milestones[0].done)
         let checkin = try XCTUnwrap(GuideCheckin(try NativeCore.engine("guideCheckin", budget: budget, params: ["today": .string(today)])))
         XCTAssertEqual(checkin.steps.map(\.id), ["spending", "categorize", "reconcile", "cover", "assign"])
-        XCTAssertFalse(checkin.steps[0].done)
         XCTAssertEqual(checkin.steps[0].other?.kind, "import")
+        // Bring in what you spent is done for a day after something is entered, and asks again
+        // with nothing entered.
+        var empty = budget
+        empty["transactions"] = []
+        let none = try XCTUnwrap(GuideCheckin(try NativeCore.engine("guideCheckin", budget: empty, params: ["today": .string(today)])))
+        XCTAssertFalse(none.steps[0].done)
+        var entered = empty
+        var purchase = try XCTUnwrap(budget.rows("transactions").last { $0.long("amount") < 0 && $0["transferAccountId"].isNull })
+        purchase["id"] = "guide-test-entry"
+        purchase["date"] = .string(today)
+        purchase.remove("createdAt")
+        entered["transactions"] = [purchase]
+        let fresh = try XCTUnwrap(GuideCheckin(try NativeCore.engine("guideCheckin", budget: entered, params: ["today": .string(today)])))
+        XCTAssertTrue(fresh.steps[0].done)
         XCTAssertFalse(checkin.closing.text.isEmpty)
         XCTAssertNil(GuideJourney(.null))
         XCTAssertNil(GuideExplanation(.null))
+    }
+
+    /// A check-in step that has just become done (to go back to the check-in from where it was done).
+    func testACheckinStepJustDoneIsKnown() throws {
+        let step = { (done: Bool) -> JSON in
+            ["steps": [["id": "categorize", "title": "Give everything a category", "detail": ["text": "x"], "done": .bool(done)]], "closing": ["text": "y"]]
+        }
+        let open = try XCTUnwrap(GuideCheckin(step(false)))
+        let done = try XCTUnwrap(GuideCheckin(step(true)))
+        XCTAssertTrue(Guide.stepDone("categorize", was: open, now: done))
+        XCTAssertFalse(Guide.stepDone("categorize", was: done, now: done))
+        XCTAssertFalse(Guide.stepDone("categorize", was: nil, now: done), "not as the check-in first opens")
+        XCTAssertFalse(Guide.stepDone("reconcile", was: open, now: done))
     }
 
     func testTheReminderIsSundaysAtSixInTheEvening() {
@@ -448,6 +499,34 @@ final class GuideTests: XCTestCase {
         XCTAssertNil(tour.current)
         XCTAssertNil(tour.target)
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    /// Every lesson reads whole: each card has its words, a total under the rule is the sum of the
+    /// rows above it, and a question has its answers and its why.
+    /// Every term that names a lesson names one Learn has.
+    func testEveryLessonAddsUpAndAnswersItsQuestion() throws {
+        let learn = try XCTUnwrap(Guide.learn())
+        let lessons = learn.tracks.flatMap(\.lessons)
+        XCTAssertFalse(lessons.isEmpty)
+        for lesson in lessons {
+            XCTAssertFalse(lesson.title.isEmpty, lesson.id)
+            XCTAssertFalse(lesson.cards.isEmpty, lesson.id)
+            for card in lesson.cards {
+                XCTAssertFalse(card.title.isEmpty, "\(lesson.id)/\(card.id)")
+                XCTAssertFalse(card.text.isEmpty, "\(lesson.id)/\(card.id)")
+                XCTAssertTrue(card.rows.allSatisfy { !$0.label.isEmpty }, "\(lesson.id)/\(card.id)")
+                if let total = card.total {
+                    XCTAssertEqual(card.rows.reduce(0) { $0 + $1.amount }, total.amount, "\(lesson.id)/\(card.id) doesn't add up")
+                }
+            }
+            if let question = lesson.question {
+                XCTAssertFalse(question.text.isEmpty, lesson.id)
+                XCTAssertTrue(question.answers.allSatisfy { !$0.isEmpty }, lesson.id)
+                XCTAssertFalse(question.why.isEmpty, lesson.id)
+            }
+            if let task = lesson.task { XCTAssertTrue(learn.tasks.contains { $0.id == task }, "\(lesson.id): \(task)") }
+        }
+        XCTAssertEqual(Set(lessons.map(\.id)).count, lessons.count, "a lesson id twice")
     }
 
     /// The forms' tours are the engine's, in the iPhone form's order: every stop the engine has is

@@ -143,6 +143,8 @@ class BudgetViewModel internal constructor(application: Application, private val
                 .getOrElse { notifyError(it.message ?: Words[R.string.model_service_failed]); return@launch }
             library.firstOrNull { it.optBoolean("current") }?.optString("id")?.takeIf { it.isNotEmpty() && it != prefs.guidePractice }?.let { prefs.guidePracticeFrom = it }
             val kept = library.firstOrNull { it.optString("id") == prefs.guidePractice && opensFromLibrary(it) }
+            // Practice's tasks are about this month, whichever month the budget left was showing.
+            thisMonth()
             if (kept != null) service("open_budget", JSONObject().put("id", kept.optString("id")))
             else practiceBudget(currency) {
                 viewModelScope.launch {
@@ -160,8 +162,15 @@ class BudgetViewModel internal constructor(application: Application, private val
             val library = runCatching { withContext(Dispatchers.IO) { libraryEntries() } }
                 .getOrElse { notifyError(it.message ?: Words[R.string.model_service_failed]); return@launch }
             val target = practiceReturn(prefs.guidePracticeFrom, prefs.guidePractice, library) ?: return@launch
+            // Back on this month, where the first month's card is, whichever month practice was showing.
+            thisMonth()
             service("open_budget", JSONObject().put("id", target.optString("id")))
         }
+    }
+
+    /** Turns the month back to this one before another budget opens, which opens on the month last shown. */
+    private suspend fun thisMonth() {
+        runCatching { withContext(Dispatchers.IO) { repository.selectMonth(YearMonth.now().toString()) } }
     }
 
     private fun libraryEntries(): List<JSONObject> {

@@ -474,4 +474,33 @@ class GuideTest {
         val learn = parseLearn(formsJson)!!
         assertEquals(listOf("transfer", "payee", "memo", "split"), PageHelp.words(PageHelp.TRANSACTIONS, learn).map { it.id })
     }
+
+    @Test fun moneyMovedBetweenTwoCategoriesBendsThePlanHoweverItWasMoved() {
+        fun moves(json: String) = org.json.JSONArray(json)
+        // A move from Fun to Groceries: one category gave, another took (the move sheet, a Cover it, the assistant).
+        assertTrue(movedBetweenCategories(moves("""[{"kind":"move","month":"2026-12","changes":[{"categoryId":"fun","amount":-4000},{"categoryId":"food","amount":4000}]}]""")))
+        // Assigning from Unassigned, or taking back to it, moves one category only.
+        assertFalse(movedBetweenCategories(moves("""[{"kind":"move","changes":[{"categoryId":"food","amount":4000}]},{"kind":"assign","changes":[{"categoryId":"fun","amount":-500}]}]""")))
+        // Quick assign can raise one and lower another in one go; that's filling targets, not bending the plan.
+        assertFalse(movedBetweenCategories(moves("""[{"kind":"quickAssign","changes":[{"categoryId":"a","amount":-100},{"categoryId":"b","amount":100}]}]""")))
+        assertFalse(movedBetweenCategories(moves("[]")))
+        assertFalse(movedBetweenCategories(null))
+    }
+
+    @Test fun theFirstMonthTellsTheEngineItsTicksAndTheMilestonesKeptDone() {
+        // The app's own ticks first, then what this device keeps done, once each.
+        assertEquals(listOf("accounts", "moved", "assigned", "spending"), journeyTicks(linkedSetOf("accounts", "moved"), linkedSetOf("accounts", "assigned", "spending")))
+        assertEquals(listOf("second"), journeyTicks(emptySet(), linkedSetOf("second", " ")))
+        assertTrue(journeyTicks(emptySet(), emptySet()).isEmpty())
+    }
+
+    @Test fun finishingHowBudgetingWorksIsToldToTheTipsAsMinuteDone() {
+        // Not finished yet: just the tips seen.
+        assertEquals(listOf("welcome"), tipSeen(linkedSetOf("welcome"), linkedSetOf("numbers")))
+        // Finished here (the first screen or Learn): the welcome then leads with the tour.
+        assertEquals(listOf("overspent", "minuteDone"), tipSeen(linkedSetOf("overspent"), linkedSetOf("minute")))
+        assertEquals(listOf("minuteDone"), tipSeen(emptySet(), linkedSetOf("numbers", "minute")))
+        // Said once, however it's kept.
+        assertEquals(listOf("minuteDone"), tipSeen(linkedSetOf("minuteDone"), linkedSetOf("minute")))
+    }
 }

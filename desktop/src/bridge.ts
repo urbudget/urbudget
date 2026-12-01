@@ -246,6 +246,8 @@ export const api = {
   /** Switches the window to another budget (save the open one first). */
   openBudget: (id: string) => reset<OpenSnapshot>("library_open", { id }, (s) => s.budget, true),
   deleteBudget: async (id: string) => (await invoke<LibraryMutation>("library_trash", { id })).library.entries,
+  /** Deletes a trashed budget for good. Only for a practice budget Start over replaced. */
+  purgeBudget: async (id: string) => (await invoke<LibraryMutation>("library_purge", { id })).library.entries,
   /** Shows a file from the app's data folder, or an export it just saved, in the system file manager. */
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
   importYnab: (exportData: unknown) =>

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardReturn
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import android.content.Intent
@@ -213,15 +214,16 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
     var dialog by remember { mutableStateOf("") }
     val tour = LocalTour.current
     val guide = LocalGuide.current
-    val toast = LocalToast.current
-    val blocked = stringResource(R.string.guide_reminder_blocked)
     // The weekly reminder needs leave to notify (Android 13 on): asked as it's turned on, and on only with it.
+    // Refused, the switch stays off and says why under it, where it was turned on, rather than in a passing message.
+    var reminderBlocked by rememberSaveable { mutableStateOf(false) }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) { prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) } else toast(blocked, false)
+        reminderBlocked = !granted
+        if (granted) { prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
     }
     fun setReminder(on: Boolean) {
-        if (!on) { prefs.setGuideReminder(false); WeeklyReminder.cancel(context); return }
-        if (WeeklyReminder.allowed(context)) { prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
+        if (!on) { prefs.setGuideReminder(false); WeeklyReminder.cancel(context); reminderBlocked = false; return }
+        if (WeeklyReminder.allowed(context)) { reminderBlocked = false; prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
         else notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     val flagNames = remember(budget) { budget.optJSONObject("flagNames")?.let { names -> flagColors.mapNotNull { names.text(it).ifBlank { null } } }.orEmpty() }
@@ -283,7 +285,8 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
                     icon = Icons.Outlined.EventAvailable, onClick = { guide.checkin = true }, divider = true)
                 HowThisWorksRow(divider = true) { vm.service("account_open", JSONObject().put("next", GUIDE_PATH)) }
                 SwitchRow(stringResource(R.string.guide_tips), prefs.guideTips, prefs::setGuideTips, subtitle = stringResource(R.string.guide_tips_detail), divider = true)
-                SwitchRow(stringResource(R.string.guide_reminder), prefs.guideReminder, ::setReminder, subtitle = stringResource(R.string.guide_reminder_detail))
+                SwitchRow(stringResource(R.string.guide_reminder), prefs.guideReminder, ::setReminder,
+                    subtitle = stringResource(if (reminderBlocked && !prefs.guideReminder) R.string.guide_reminder_blocked else R.string.guide_reminder_detail), subtitleLines = 4)
             }
         }
         item { SectionTitle(stringResource(R.string.tab_more)) }

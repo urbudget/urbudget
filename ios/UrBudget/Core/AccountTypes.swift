@@ -28,6 +28,13 @@ enum AccountTypes {
 
     static func isLiability(_ type: String) -> Bool { liabilities.contains(type) }
 
+    /// What a new account starts with: for a card or loan, what's owed is debt whichever sign it
+    /// was typed with (300 or -300 owed is -300), so a minus sign left off doesn't make it a
+    /// credit. An account being edited keeps the sign typed.
+    static func openingBalance(_ typed: Int64, type: String, new: Bool) -> Int64 {
+        new && isLiability(type) ? -Int64(typed.magnitude) : typed
+    }
+
     static func label(_ type: String) -> String { all.first { $0.id == type }?.label ?? type }
 
     /// The account's type, as accounts.ts's accountType reads it.

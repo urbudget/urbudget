@@ -51,6 +51,7 @@ vi.mock("./bridge", () => ({
     createBudget: vi.fn(),
     listBudgets: vi.fn(async () => []),
     deleteBudget: vi.fn(),
+    purgeBudget: vi.fn(),
     guideLearn: vi.fn(async () => learnContent),
     guideLesson: vi.fn(async () => [
       { id: "have", title: "Budget the money you have", text: "Start with today.", rows: [{ label: "Checking", amount: 80000 }] },
@@ -65,7 +66,8 @@ vi.mock("./cloud", async (original) => {
 import { api } from "./bridge";
 import { cloud } from "./cloud";
 import { GuideHost, GuideRows, GuideTipCard } from "./Guide";
-import { addToList, fillPhrase, fillTip, GuideActionsContext, guideList, markSeen, openCheckin, openExplain, openLearn, openPageHelp, practice, seenTips, startTour, TOUR_STOPS, type GuideActions, type Learn, type Tip } from "./guideState";
+import { addToList, checkinReturn, fillPhrase, fillTip, GuideActionsContext, guideList, markSeen, movedBetweenCategories, tipsSeen, openCheckin, openExplain, openLearn, openPageHelp, practice, seenTips, startTour, TOUR_STOPS, type GuideActions, type Journey, type Learn, type Tip } from "./guideState";
+import { JourneyCard, PracticeBar } from "./GuideHabit";
 import { money } from "./format";
 import { getPref, setPref } from "./prefs";
 import { ToastProvider } from "./ui";
@@ -457,4 +459,103 @@ it("the Transactions page's help has its words, payee and memo first", async () 
   const help = await screen.findByRole("dialog", { name: "Help with this page" });
   await within(help).findByText("Words on this page");
   expect([...help.querySelectorAll(".guide-terms dt")].map((dt) => dt.textContent)).toEqual(["Payee", "Memo", "Split"]);
+});
+
+const milestone = (id: string, done: boolean, action: Journey["milestones"][number]["action"], lesson?: string) => ({ id, title: id, text: `Do ${id}.`, done, action, lesson });
+const firstMonth = (bent: boolean): Journey => ({
+  milestones: [
+    milestone("accounts", true, { kind: "addAccount", label: "Add an account" }),
+    milestone("assigned", true, { kind: "assign", label: "Assign" }),
+    milestone("spending", true, { kind: "add", label: "Add a transaction" }),
+    milestone("bent", bent, { kind: "learn", label: "How cards work" }, "cardPay"),
+    milestone("second", false, { kind: "learn", label: "Getting a month ahead" }, "numbers"),
+  ],
+});
+
+it("reads a move between categories from the budget's log of moves, however it was made", () => {
+  const move = (amounts: number[], kind: "move" | "assign" | "quickAssign" = "move") => ({
+    moneyMoves: [{ at: "2026-12-01T10:00:00.000Z", month, description: "", kind, changes: amounts.map((amount, i) => ({ categoryId: `c${i}`, amount })) }],
+  });
+  expect(movedBetweenCategories(move([-500, 500]))).toBe(true);
+  // Assigning from Unassigned, or taking back to it, moves nothing between categories.
+  expect(movedBetweenCategories(move([500]))).toBe(false);
+  expect(movedBetweenCategories(move([-500, 500], "assign"))).toBe(false);
+  expect(movedBetweenCategories({})).toBe(false);
+});
+
+it("Your first month ticks The plan bent from a move made anywhere, and asks the engine with it", async () => {
+  vi.mocked(api.guideJourney).mockResolvedValue(firstMonth(false));
+  const moved: Budget = {
+    ...budget,
+    moneyMoves: [{ at: "2026-12-01T10:00:00.000Z", month, description: "Moved", kind: "move", changes: [{ categoryId: "fun", amount: -4000 }, { categoryId: "groceries", amount: 4000 }] }],
+  };
+  render(withActions(actions(), <JourneyCard budget={moved} budgetId="mine" month={month} />));
+  await vi.waitFor(() => expect(guideList("ticks", "mine")).toEqual(["moved"]));
+  await vi.waitFor(() => expect(api.guideJourney).toHaveBeenLastCalledWith(moved, today(), ["moved"], expect.anything()));
+});
+
+it("a lesson opened from Your first month offers no Try it: the milestone is done in this budget", async () => {
+  vi.mocked(api.guideJourney).mockResolvedValue(firstMonth(false));
+  render(withActions(actions(), <><JourneyCard budget={budget} budgetId="mine" month={month} /><GuideHost toPage={vi.fn()} budget={budget} month={month} /></>));
+  fireEvent.click(await screen.findByRole("button", { name: "How cards work" }));
+  const dialog = await screen.findByRole("dialog", { name: "Paying by card" });
+  // Its one card, then the end: Done, and no way off to practice.
+  expect(within(dialog).queryByRole("button", { name: "Try it" })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Done" })).toBeTruthy();
+  // The same lesson from Learn's list still offers it.
+  fireEvent.click(within(dialog).getByRole("button", { name: "Learn" }));
+  fireEvent.click(await within(dialog).findByRole("button", { name: /Paying by card/ }));
+  expect(await within(dialog).findByRole("button", { name: "Try it" })).toBeTruthy();
+});
+
+it("Start over makes a new practice budget and deletes the old one for good, not to Trash", async () => {
+  const practiceBudget: Budget = { ...budget, name: "Practice" };
+  vi.mocked(api.practiceBudget).mockResolvedValue(practiceBudget);
+  vi.mocked(api.createBudget).mockResolvedValue("practice-2");
+  practice.remember("practice-1", "mine");
+  const a = actions({ budgetId: "practice-1" });
+  render(withActions(a, <PracticeBar budget={practiceBudget} />));
+  fireEvent.click(await screen.findByRole("button", { name: "Start over" }));
+  await vi.waitFor(() => expect(api.purgeBudget).toHaveBeenCalledWith("practice-1"));
+  expect(api.deleteBudget).toHaveBeenCalledWith("practice-1");
+  expect(a.openBudget).toHaveBeenCalledWith("practice-2");
+  expect(practice.id()).toBe("practice-2");
+  // The budget to go back to is still the person's own.
+  expect(practice.from()).toBe("mine");
+  // Only ever the practice budget.
+  expect(api.purgeBudget).toHaveBeenCalledTimes(1);
+});
+
+it("asks the tips with minuteDone once How budgeting works was finished here", async () => {
+  markSeen("welcome");
+  expect(tipsSeen()).toEqual(["welcome"]);
+  addToList("lessons", "minute");
+  expect(tipsSeen()).toEqual(["welcome", "minuteDone"]);
+  // The tip card asks again with it as soon as it's done, wherever it was finished.
+  vi.mocked(api.guideTip).mockResolvedValue(null);
+  localStorage.clear();
+  render(tipCard());
+  await vi.waitFor(() => expect(api.guideTip).toHaveBeenLastCalledWith(budget, month, today(), [], expect.anything()));
+  act(() => addToList("lessons", "minute"));
+  await vi.waitFor(() => expect(api.guideTip).toHaveBeenLastCalledWith(budget, month, today(), ["minuteDone"], expect.anything()));
+});
+
+it("a check-in step brings you back to the check-in once what it opened is put away, once", async () => {
+  vi.mocked(api.guideCheckin).mockResolvedValue({
+    steps: [{ id: "reconcile", title: "Check an account against your bank", detail: { text: "Checking hasn't been checked yet.", amounts: [], months: [] }, done: false, action: { kind: "reconcile", label: "Reconcile" }, accountId: "checking" }],
+    closing: { text: "That's it for this week.", amounts: [], months: [] },
+  });
+  const a = actions();
+  render(withActions(a, <GuideHost toPage={vi.fn()} budget={budget} month={month} />));
+  act(() => openCheckin());
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Weekly check-in" })).getByRole("button", { name: "Reconcile" }));
+  expect(a.reconcile).toHaveBeenCalledWith("checking");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // The reconcile dialog closes (App calls done): the check-in is back for the next step.
+  act(() => checkinReturn.done());
+  const again = await screen.findByRole("dialog", { name: "Weekly check-in" });
+  fireEvent.click(within(again).getByRole("button", { name: "Done" }));
+  // Only once: something else closing later doesn't bring it back.
+  act(() => checkinReturn.done());
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

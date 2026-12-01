@@ -24,7 +24,7 @@ import { BudgetInspector } from "./BudgetInspector";
 import { SetupCard, setupCardKind, useSetupMark } from "./SetupWalkthrough";
 import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction } from "./Guide";
 import { JourneyCard } from "./GuideHabit";
-import { addToList, openExplain, usePracticeId } from "./guideState";
+import { addToList, checkinReturn, openExplain, usePracticeId } from "./guideState";
 import type { KeepRoute } from "./setup";
 import { autoAssignAction } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
@@ -350,9 +350,12 @@ export function BudgetPage({
   const assign = useCallback(
     (categoryId: string, amount: number) => {
       const month = monthRef.current;
+      // More for an overspent category covers it, as the cover popover does (moveMoney).
+      const before = summariesRef.current.get(categoryId);
       edit((d) => assignAmount(d, month, categoryId, amount));
+      if (before && before.available < 0 && amount > before.assigned) addToList("ticks", "moved", budgetId);
     },
-    [edit],
+    [edit, budgetId],
   );
   const rename = useCallback(
     (id: string, name: string | null) => {
@@ -446,6 +449,13 @@ export function BudgetPage({
     }
   };
   useBudgetActions(guideAction);
+  // A check-in step's Cover it or Assign: back to the check-in once the popover closes, moved or not.
+  const moving = !!mover;
+  const wasMoving = useRef(moving);
+  useEffect(() => {
+    if (wasMoving.current && !moving) checkinReturn.done();
+    wasMoving.current = moving;
+  }, [moving]);
 
   // Drag and drop: categories within and across groups, groups among groups.
   const dragRef = useRef<{ kind: "category" | "group"; id: string } | null>(null);
@@ -526,6 +536,7 @@ export function BudgetPage({
     await transform((b) => api.action(b, { type: "moveMoney", month, from, to, amount }));
     // The plan bent: money moved between categories, or an overspent one was covered (the
     // first month's milestone, GuideHabit.tsx).
+    // The same for covering by its Assigned (assign) or with Quick assign (autoAssign).
     if (from !== READY_TO_ASSIGN || covering) addToList("ticks", "moved", budgetId);
     const name = (id: string) =>
       id === READY_TO_ASSIGN ? t("Unassigned") : (budget.categories.find((c) => c.id === id)?.name ?? id);
@@ -533,7 +544,12 @@ export function BudgetPage({
   };
   const autoAssign = async (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string) => {
     try {
-      await transform((b) => api.action(b, autoAssignAction(mode, month, ids, all, asOfMonth)));
+      const before = summariesRef.current;
+      let after: Budget | null = null;
+      await transform(async (b) => (after = await api.action(b, autoAssignAction(mode, month, ids, all, asOfMonth))));
+      // Underfunded and the resets give overspent categories money: that's covering them too.
+      const given = (next: Budget) => (id: string) => next.assignments.find((a) => a.categoryId === id && a.month === month)?.amount ?? 0;
+      if (after && [...before].some(([id, s]) => s.available < 0 && given(after!)(id) > s.assigned)) addToList("ticks", "moved", budgetId);
       const amount = money(Math.abs(change), { symbol: true });
       undoToast(change >= 0 ? t("{label}: assigned {amount}.", { label, amount }) : t("{label}: removed {amount}.", { label, amount }));
     } catch (e) {
@@ -543,6 +559,8 @@ export function BudgetPage({
 
   const rta = summary.readyToAssign;
   const practiceId = usePracticeId();
+  // The guide's tip showing above the summary (GuideTipCard).
+  const [tipShown, setTipShown] = useState<string | null>(null);
   const rtaRef = useRef(rta);
   rtaRef.current = rta;
   // The month's figures fade in when they change; the first ones the page opens on simply show.
@@ -645,6 +663,7 @@ export function BudgetPage({
             budget={budget}
             month={month}
             hidden={setupShown}
+            onShown={setTipShown}
             onCover={(id) => {
               const c = budget.categories.find((x) => x.id === id);
               const row = document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(id)}"] .available`);
@@ -673,7 +692,9 @@ export function BudgetPage({
                 {rta < 0
                   ? t("More is assigned than you have")
                   : rta === 0
-                    ? t("All of it is assigned")
+                    ? budget.accounts.length
+                      ? t("All of it is assigned")
+                      : t("No money in yet")
                     : t("Select to assign")}
               </small>
             </button>
@@ -714,7 +735,8 @@ export function BudgetPage({
           </div>
           {/* The engine lists each short future month, from the calculation month on. Before it,
               money that came in later funds the later months, so a past month lists none. */}
-          <Reveal open={!!summary.futureAssigned || !!summary.futureShortfalls?.length}>
+          {/* The Assigned ahead tip says the same while it shows; a month that's short still says so. */}
+          <Reveal open={(!!summary.futureAssigned && tipShown !== "ahead") || !!summary.futureShortfalls?.length}>
             <div className={`notice${summary.futureShortfalls?.length ? " error" : ""}`}>
               {!!summary.futureAssigned && <>{t("Assigned in future months: {amount}.", { amount: money(summary.futureAssigned, { symbol: true }) })} </>}
               {summary.futureShortfalls?.length

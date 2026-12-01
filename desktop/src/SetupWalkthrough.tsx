@@ -22,6 +22,7 @@ import {
   draftCategories,
   leftoverCategory,
   looseCents,
+  sizeCents,
   monthly,
   needsSetup,
   newDraft,
@@ -209,7 +210,7 @@ const typedCash = (rows: AccountRow[], decimal: NumberFormat["decimal"]) =>
 const typedCards = (rows: AccountRow[], decimal: NumberFormat["decimal"]): Card[] =>
   rows
     .filter((row) => isCard(row.type) && row.name.trim())
-    .map((row) => ({ name: row.name.trim(), owed: looseCents(row.balance, decimal) }))
+    .map((row) => ({ name: row.name.trim(), owed: sizeCents(row.balance, decimal) }))
     .filter((card) => card.owed > 0);
 const fixedCash = (fixed: FixedAccount[]) => fixed.filter((a) => !isCard(a.type)).reduce((sum, a) => sum + a.balance, 0);
 const fixedCards = (fixed: FixedAccount[]): Card[] => fixed.filter((a) => isCard(a.type) && a.balance < 0).map((a) => ({ name: a.name, owed: -a.balance }));
@@ -498,7 +499,7 @@ function CategoryChoice({
 
 /** What the typed amounts come to a month. */
 const monthCost = (categories: SetupCategory[], amounts: Record<string, AmountEntry>, decimal: NumberFormat["decimal"]) =>
-  categories.reduce((sum, c) => sum + monthly(Math.max(0, looseCents(amounts[c.key]?.amount ?? "", decimal)), amounts[c.key]?.yearly), 0);
+  categories.reduce((sum, c) => sum + monthly(sizeCents(amounts[c.key]?.amount ?? "", decimal), amounts[c.key]?.yearly), 0);
 
 /** The month's cost beside what there is, with what cards are owed said from the start: it's paid from the same money. */
 function CostNote({ cost, cards, have, format }: { cost: number; cards: Card[]; have: number; format: Money }) {
@@ -557,7 +558,7 @@ function AmountRows({
               .filter((c) => c.group === group)
               .map((c) => {
                 const value = entry(c.key);
-                const cents = Math.max(0, looseCents(value.amount, decimal));
+                const cents = sizeCents(value.amount, decimal);
                 return (
                   <div className="setup-amount" key={c.key}>
                     <label>
@@ -1204,8 +1205,8 @@ function BudgetSetup({
         action={() => {
           const problem = amountsProblem([...listed.map((c) => amounts[c.key]?.amount ?? ""), incomeText], decimal);
           if (problem) return setError(problem);
-          const target = (id: string) => monthly(Math.max(0, looseCents(amounts[id]?.amount ?? "", decimal)), amounts[id]?.yearly);
-          const expected = Math.max(0, looseCents(incomeText, decimal));
+          const target = (id: string) => monthly(sizeCents(amounts[id]?.amount ?? "", decimal), amounts[id]?.yearly);
+          const expected = sizeCents(incomeText, decimal);
           if (plain.some((c) => c.target !== target(c.id)) || (budget.expectedIncome ?? 0) !== expected)
             edit((d) => {
               for (const c of d.categories) if (plain.some((x) => x.id === c.id)) c.target = target(c.id);

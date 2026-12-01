@@ -5,6 +5,7 @@
 // any of them.
 import { createContext, useContext, useEffect, useState } from "react";
 import { msg } from "./i18n";
+import type { Budget } from "./types";
 
 /** A line of a lesson card's example, in cents. */
 export type ExampleRow = { label: string; amount: number; before?: number; tone?: "positive" | "negative" | "attention" };
@@ -140,9 +141,31 @@ export function useGuideList(list: GuideList, budgetId?: string | null): string[
   return ids;
 }
 
+/**
+ * Whether money went from one category to another (the first month's "The plan bent"), read from
+ * the budget's own log of moves: one that took from a category and gave to another, however it
+ * was made (the cover popover, a tip's or the check-in's Cover, the assistant) and on whichever
+ * device. The iPhone and Android apps read it the same way.
+ */
+export function movedBetweenCategories(budget: Pick<Budget, "moneyMoves">): boolean {
+  return (budget.moneyMoves ?? []).some((m) => {
+    const amounts = (m.changes ?? []).map((c) => c.amount);
+    return m.kind === "move" && amounts.some((a) => a < 0) && amounts.some((a) => a > 0);
+  });
+}
+
 /** The tips this device has shown, by id: about what the person has learned, so not per budget. */
 export const seenTips = () => guideList("seen");
 export const markSeen = (id: string) => addToList("seen", id);
+/**
+ * What the tips are asked with: those shown here, and "minuteDone" once How budgeting works was
+ * finished here (its last card reached, or its question in Learn), so the welcome tip stops
+ * offering the lesson first. Kept on the device, as the tips are.
+ */
+export function tipsSeen(): string[] {
+  const seen = seenTips();
+  return guideList("lessons").includes("minute") && !seen.includes("minuteDone") ? [...seen, "minuteDone"] : seen;
+}
 export const SEEN_CHANGED = CHANGED;
 
 const PRACTICE = "lb:guide:practice";
@@ -226,7 +249,7 @@ const OPEN_EVENT = "lb:guide:open";
 export type GuideOpen =
   | { open: "lesson"; end: LessonEnd }
   | { open: "tour"; page: PageTour }
-  | { open: "learn"; lesson?: string; glossary?: boolean }
+  | { open: "learn"; lesson?: string; glossary?: boolean; practice?: boolean }
   | { open: "checkin" }
   | { open: "explain"; subject: ExplainSubject }
   | { open: "help"; page: PageTour };
@@ -235,9 +258,33 @@ const open = (detail: GuideOpen) => window.dispatchEvent(new CustomEvent<GuideOp
 export const openLesson = (end: LessonEnd = "done") => open({ open: "lesson", end });
 /** Starts a page's tour (GuideHost goes to the page first): Budget's unless another is named. */
 export const startTour = (page: PageTour = "budget") => open({ open: "tour", page });
-/** Opens Learn, at a lesson or the glossary when one is named. */
-export const openLearn = (lesson?: string, glossary = false) => open({ open: "learn", lesson, glossary });
+/**
+ * Opens Learn, at a lesson or the glossary when one is named. `practice` false leaves Try it off
+ * that lesson: Your first month's milestones are done in the person's own budget, not practice's.
+ */
+export const openLearn = (lesson?: string, glossary = false, practice = true) => open({ open: "learn", lesson, glossary, ...(practice ? {} : { practice: false }) });
 export const openCheckin = () => open({ open: "checkin" });
+
+/**
+ * Back to the check-in after one of its steps: its button arms this, and whatever the button
+ * opened (Reconcile, Add a transaction, an import, the cover or assign popover, the register of
+ * what needs a category) calls `done` when it finishes or is put away, which opens the check-in
+ * again, once, for the next step. Opening the check-in any other way disarms it.
+ */
+let backToCheckin = false;
+export const checkinReturn = {
+  arm: () => {
+    backToCheckin = true;
+  },
+  done: () => {
+    if (!backToCheckin) return;
+    backToCheckin = false;
+    openCheckin();
+  },
+  cancel: () => {
+    backToCheckin = false;
+  },
+};
 export const openExplain = (subject: ExplainSubject) => open({ open: "explain", subject });
 export const openPageHelp = (page: PageTour) => open({ open: "help", page });
 export function onGuideOpen(listener: (detail: GuideOpen) => void) {

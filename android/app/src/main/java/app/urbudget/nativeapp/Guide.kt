@@ -35,6 +35,10 @@ internal object GuideMemory {
     const val REMINDER = "guide.reminder"
     /** The forms (FormTours) whose tour has started by itself on this device: each does once. */
     const val FORMS = "guide.forms"
+    /** How budgeting works, the minute lesson: done once its last card (its question) has shown, from anywhere. */
+    const val MINUTE_LESSON = "minute"
+    /** Said to guideTip with the tips seen once the minute lesson is done: its welcome then leads with the tour. */
+    const val MINUTE_DONE = "minuteDone"
 
     fun parseSeen(value: String?): Set<String> = parseIds(value)
     fun formatSeen(ids: Set<String>): String = formatIds(ids)
@@ -69,6 +73,13 @@ internal object GuideMemory {
     /** One of the first month's keys for a budget: "guide.milestones.<budget key>". */
     fun forBudget(key: String, budget: String): String = "$key.$budget"
 }
+
+/**
+ * What guideTip is told this device has seen: the tips closed or followed, and "minuteDone" once How
+ * budgeting works has been finished here (its last card shown, on the first screen or anywhere else).
+ */
+internal fun tipSeen(seen: Set<String>, lessonsDone: Set<String>): List<String> =
+    seen.toList() + listOfNotNull(GuideMemory.MINUTE_DONE.takeIf { GuideMemory.MINUTE_LESSON in lessonsDone && it !in seen })
 
 /** A tip shows on Budget only in today's month, and only while the switch is on. */
 internal fun tipsShown(month: String, thisMonth: String, on: Boolean): Boolean = on && month == thisMonth
@@ -263,6 +274,23 @@ internal data class Journey(val milestones: List<Milestone>, val summary: Phrase
     /** With [kept] done as well: a milestone stays done once it has been, whatever the budget says now. */
     fun keeping(kept: Set<String>): Journey = copy(milestones = milestones.map { if (!it.done && it.id in kept) it.copy(done = true) else it })
 }
+
+/**
+ * Whether the budget's record of money moves (its `moneyMoves`, as the engine keeps them) has money
+ * moved from one category straight to another: a "move" that took from one and gave to another. The
+ * first month's "The plan bent" counts it however it was done: the move sheet, a tip's or the check-in's
+ * Cover it, or the assistant's proposal.
+ */
+internal fun movedBetweenCategories(moves: JSONArray?): Boolean = moves.objects().any { move ->
+    val amounts = move.optJSONArray("changes").objects().map { it.optLong("amount") }
+    move.optString("kind") == "move" && amounts.any { it > 0 } && amounts.any { it < 0 }
+}
+
+/**
+ * What the first month's card tells the engine is done (guideJourney's `ticks`): what the app recorded
+ * ("accounts", "moved") and the milestones this device keeps done once they were, in that order, once each.
+ */
+internal fun journeyTicks(ticks: Set<String>, kept: Set<String>): List<String> = (ticks + kept).filter(String::isNotBlank).distinct()
 
 /** The first month's card, or none on a budget that isn't new (the engine's null, as a query wraps it). */
 internal fun parseJourney(value: JSONObject?): Journey? {

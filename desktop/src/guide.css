@@ -315,6 +315,20 @@
 }
 /* A lesson keeps one height from card to card, so its buttons stay put; the example is as tall
    as its rows. */
+/* How budgeting works keeps its size from card to card as Learn's lessons do: the example is as
+   tall as its rows, and the room left over goes below it, not inside it. */
+.guide-lesson .guide-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 356px;
+}
+.guide-lesson .guide-example {
+  min-height: 0;
+}
+.guide-lesson .guide-dots {
+  margin-top: auto;
+  padding-top: 14px;
+}
 .guide-learn .guide-card {
   display: flex;
   flex-direction: column;
@@ -441,23 +455,38 @@
   display: grid;
   gap: 12px;
 }
+/* A label, which is a column everywhere else: the icon and the field side by side, one box. */
 .guide-search {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--muted);
+  transition:
+    border-color 0.12s var(--ease),
+    box-shadow 0.12s var(--ease);
 }
-.guide-search input {
+.guide-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.guide-search > svg {
+  flex: none;
+}
+.guide-search input,
+.guide-search input:focus {
   flex: 1;
   min-width: 0;
+  height: 32px;
+  padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
-  padding: 8px 0;
+  box-shadow: none;
 }
 .guide-terms {
   display: grid;

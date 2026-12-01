@@ -45,7 +45,7 @@ vi.mock("./bridge", async (original) => {
 });
 import { AccountForm, ScheduleDialog, TransactionForm } from "./forms";
 import { TargetEditor } from "./TargetEditor";
-import { FORM_SETTLE_MS } from "./GuideTour";
+import { FORM_SETTLE_MS, Tour } from "./GuideTour";
 import { formStops, GuideActionsContext, guideList, inPageOrder, practice, type GuideActions, type Learn } from "./guideState";
 import { setPref } from "./prefs";
 import { demoBudget } from "./demo";
@@ -242,4 +242,38 @@ it("starts by itself in the practice budget, however the form was opened", async
   render(withActions(<AccountForm close={vi.fn()} save={vi.fn()} />, actions({ budgetId: "mine" })));
   await settled();
   expect(screen.queryByRole("dialog", { name: TITLES.account })).toBeNull();
+});
+
+it("brings a stop out from under a header pinned over it before lighting it", async () => {
+  // Budget's rows scroll under its pinned summary and table header: a row the browser counts as
+  // in view can be hidden behind them.
+  render(
+    <div id="box" style={{ overflowY: "auto" }}>
+      <div id="pinned" style={{ position: "sticky" }}>Header</div>
+      <div id="row">Rent</div>
+    </div>,
+  );
+  const box = document.getElementById("box")!;
+  Object.defineProperty(box, "scrollHeight", { value: 1000 });
+  Object.defineProperty(box, "clientHeight", { value: 300 });
+  box.scrollTop = 400;
+  const rowTop = () => 90 + (400 - box.scrollTop);
+  vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 100, right: 300, width: 200, height, x: 100, y: top, toJSON() {} });
+    return this.id === "row" ? rect(rowTop(), 30) : this.id === "pinned" ? rect(84, 116) : rect(0, 900);
+  });
+  const pinned = document.getElementById("pinned")!;
+  const row = document.getElementById("row")!;
+  const at = vi.fn((_x: number, y: number) => (y < 200 ? [pinned, box] : [row, box]));
+  Object.assign(document, { elementsFromPoint: at });
+  try {
+    render(<Tour stops={[{ id: "row", target: "#row", text: "Assigned is what you've put in." }]} title="Tour" close={vi.fn()} />);
+    expect(await screen.findByRole("dialog", { name: "Tour" })).toBeTruthy();
+    // Scrolled back by the header's overlap and a little more: the row is below the header now.
+    expect(box.scrollTop).toBe(278);
+    expect(rowTop()).toBeGreaterThan(200);
+  } finally {
+    delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+  }
 });

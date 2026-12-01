@@ -92,6 +92,10 @@ struct TransactionEditor: View {
     }
 
     private func accountName(_ id: String) -> String? { budget.row("accounts", id: id)?.text("name") }
+    private var accountSymbol: String {
+        guard let chosen = budget.row("accounts", id: account) else { return "building.columns" }
+        return AccountTypes.symbol(type: AccountTypes.infer(chosen, balance: chosen.long("openingBalance")), kind: chosen.text("kind"))
+    }
     private func categoryName(_ id: String) -> String? {
         switch id {
         case "": return nil
@@ -207,7 +211,8 @@ struct TransactionEditor: View {
                         .guideField("category")
                     }
                     NavigationLink(value: EditorRoute.account) {
-                        formRow("building.columns", String(localized: "Account"), accountName(account), placeholder: String(localized: "Choose account"))
+                        // The account's own symbol (a card for a card), as the account list and picker show it.
+                        formRow(accountSymbol, String(localized: "Account"), accountName(account), placeholder: String(localized: "Choose account"))
                     }
                     DatePicker(selection: Binding(get: { Dates.pickerDate(date) }, set: { date = Dates.fromPicker($0) }), displayedComponents: .date) {
                         Label { Text(scheduled ? "Date · Scheduled" : date == today ? "Date · Today" : "Date") } icon: { Image(systemName: "calendar") }

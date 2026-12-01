@@ -256,7 +256,7 @@
     <!-- The first month's card, folded: the milestone to do next. -->
     <string name="guide_next_step">Next: %1$s</string>
     <string name="guide_hide">Hide</string>
-    <string name="guide_first_month_done">Your first month is done</string>
+    <string name="guide_first_month_done">All five milestones done</string>
     <string name="guide_checkin">Weekly check-in</string>
     <string name="guide_checkin_detail">Five steps, about ten minutes.</string>
     <string name="guide_reminder">Weekly check-in reminder</string>

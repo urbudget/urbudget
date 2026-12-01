@@ -649,6 +649,7 @@ pub fn run() {
             library::library_snapshot,
             library::library_open,
             library::library_trash,
+            library::library_purge,
             library::library_restore,
             library::library_review_deletion,
             library::library_evict,

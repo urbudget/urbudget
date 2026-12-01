@@ -55,7 +55,8 @@ import { useCategoryCreator } from "./NewCategory";
 import { CardPaymentForm } from "./CardPayment";
 import { GuideHost } from "./Guide";
 import { PracticeBar } from "./GuideHabit";
-import { GuideActionsContext, usePracticeId, type GuideActions, type PageTour } from "./guideState";
+import { checkinReturn, GuideActionsContext, usePracticeId, type GuideActions, type PageTour } from "./guideState";
+import { uncategorizedCounts } from "./uncategorized";
 import { getPref, resetLayout, usePref } from "./prefs";
 import { TitleBar, customTitleBar } from "./WindowControls";
 import { keyLabel } from "./platform";
@@ -532,6 +533,7 @@ export default function App() {
       setAccountId("all");
       setRegisterFilter({ uncategorized: true });
       setPage("transactions");
+      categorizing.current = true;
     },
     reconcile: (id) => {
       const account = budget?.accounts.find((a) => a.id === id);
@@ -549,6 +551,22 @@ export default function App() {
     openBudget: switchBudget,
     budgetId,
   };
+  // A check-in step's Reconcile or Add a transaction: back to the check-in when its dialog closes,
+  // saved or not (checkinReturn).
+  const shownDialog = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const was = shownDialog.current;
+    shownDialog.current = dialog?.type;
+    if ((was === "reconcile" || was === "transaction") && dialog?.type !== was) checkinReturn.done();
+  }, [dialog?.type]);
+  // Its Categorize: back once nothing needs a category, or on leaving the list of what does.
+  const categorizing = useRef(false);
+  const waiting = useMemo(() => (budget ? uncategorizedCounts(budget).total : 0), [budget?.transactions, budget?.accounts, budget?.categories]);
+  useEffect(() => {
+    if (!categorizing.current || (page === "transactions" && accountId === "all" && waiting > 0)) return;
+    categorizing.current = false;
+    checkinReturn.done();
+  }, [page, accountId, waiting]);
   // Accounts live in the sidebar, on every page: their tour stays where it is.
   const toGuidePage = useCallback((guide: PageTour) => {
     if (guide !== "accounts") setPage(guide);
@@ -1108,6 +1126,8 @@ export default function App() {
                 setAccountId(importing.account);
                 setRegisterFilter(undefined);
                 setPage("transactions");
+                // The check-in's Import a file, done: back to it for the next step.
+                checkinReturn.done();
                 toast({
                   message: tn(count, "Imported {count} transaction for review.", "Imported {count} transactions for review."),
                   action: { label: t("Undo"), onClick: model.undo },
@@ -1117,6 +1137,7 @@ export default function App() {
               onCancel={() => {
                 setImporting(null);
                 setPage("transactions");
+                checkinReturn.done();
               }}
               onAskAssistant={
                 // A file the assistant already converted goes back to it from its own card instead.

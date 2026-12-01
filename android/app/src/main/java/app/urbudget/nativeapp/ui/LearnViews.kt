@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -95,22 +96,39 @@ internal fun rememberLearn(): List<Learn>? {
     return rememberPrepared(language) { listOfNotNull(guideLearn()) }
 }
 
-/** One of the guide's buttons, with what it's about: the engine's action kind (TipAction) and its category, account or lesson. */
-internal data class GuideAct(val kind: String, val categoryId: String? = null, val accountId: String? = null, val lesson: String? = null, val path: String? = null)
+/**
+ * One of the guide's buttons, with what it's about: the engine's action kind (TipAction) and its category,
+ * account or lesson. [own] says it's for doing in your own budget (the first month's card): a lesson it
+ * opens doesn't offer Try it, which leaves for the practice budget.
+ */
+internal data class GuideAct(val kind: String, val categoryId: String? = null, val accountId: String? = null, val lesson: String? = null, val path: String? = null,
+                             val own: Boolean = false)
 
 /**
- * What the guide has open over the app: Learn (at a lesson, or "" for its list), the weekly check-in,
- * a page's help, and a flow asked of Budget from somewhere else (the check-in's "Cover it", a lesson's
- * Try it) that Budget takes once it's showing. Made afresh with each budget opened.
+ * What the guide has open over the app: Learn (at a lesson, or "" for its list), the weekly check-in
+ * (and the step it left for, to come back to it), a page's help, and a flow asked of Budget from
+ * somewhere else (the check-in's "Cover it", a lesson's Try it) that Budget takes once it's showing.
+ * Made afresh with each budget opened.
  */
 @Stable
 internal class GuideHost {
     var learn by mutableStateOf<String?>(null)
+    /** Whether the lesson Learn was opened at offers Try it: not when it was opened for doing in your own budget. */
+    var learnTryIt by mutableStateOf(true)
     var checkin by mutableStateOf(false)
+    /** The check-in step's button whose flow is open (its action's kind), to come back to the check-in once it ends. */
+    var checkinFlow by mutableStateOf<String?>(null)
     var help by mutableStateOf<String?>(null)
     var budgetAsk by mutableStateOf<GuideAct?>(null)
 
-    fun openLearn(lesson: String? = null) { learn = lesson.orEmpty() }
+    /** A flow of one of [kinds] has ended (its sheet or screen closed, done or not): back to the check-in, for its next step. */
+    fun backToCheckin(vararg kinds: String) {
+        if (checkinFlow !in kinds) return
+        checkinFlow = null
+        checkin = true
+    }
+
+    fun openLearn(lesson: String? = null, tryIt: Boolean = true) { learn = lesson.orEmpty(); learnTryIt = tryIt }
 }
 
 internal val LocalGuide = staticCompositionLocalOf<GuideHost?> { null }
@@ -149,36 +167,48 @@ private fun DoneTick(done: Boolean, number: Int? = null, label: String? = null) 
 /**
  * Learn: the practice budget's card, the four tracks with each lesson's title, summary and a tick once
  * done on this device, and the glossary to search. A lesson opens in the player in the same window;
- * [start] opens it at one. [practicing] says the practice budget is the one open.
+ * [start] opens it at one, offering Try it only when [startTryIt]. [practicing] says the practice budget is the one open.
  */
 @Composable
 internal fun LearnScreen(start: String, currency: String, practicing: Boolean, practice: (String?) -> Unit, leavePractice: () -> Unit,
-                         showAround: (String) -> Unit, close: () -> Unit) {
+                         showAround: (String) -> Unit, startTryIt: Boolean = true, close: () -> Unit) {
     val loaded = rememberLearn()
     val prefs = LocalPreferences.current
     var open by rememberSaveable { mutableStateOf(start.ifEmpty { null }) }
+    // Opened at a lesson (from a tip, the first month's card, Learn more): leaving that lesson goes back
+    // to where it was opened from, not to Learn's list, which was never seen. A lesson opened from the list goes back to it.
+    var fromOutside by rememberSaveable { mutableStateOf(start.isNotEmpty()) }
+    // Kept while a lesson is open over the list, so coming back from one (a word's lesson, say) finds the
+    // list where it was and the glossary still searched.
+    val list = rememberLazyListState()
+    val search = rememberSaveable { mutableStateOf("") }
+    val leave = { if (fromOutside) close() else open = null }
     ScreenWindow(close) {
         val learn = (loaded ?: return@ScreenWindow).firstOrNull()
         if (learn == null) { LaunchedEffect(Unit) { close() }; return@ScreenWindow }
         val lesson = learn.lesson(open)
         if (lesson != null) {
-            BackHandler { open = null }
+            BackHandler(onBack = leave)
             val tour = lesson.tour
-            LessonPlayer(lesson, lesson.title, { money(it, currency) }, stringResource(R.string.common_done), close = { open = null }, finish = { open = null },
+            LessonPlayer(lesson, lesson.title, { money(it, currency) }, stringResource(R.string.common_done), close = leave, finish = leave,
                 extra = when {
-                    lesson.task != null -> stringResource(R.string.guide_try_it) to { practice(lesson.task) }
+                    // Opened from the first month's card, the lesson is done in your own budget, not practice's.
+                    lesson.task != null && (startTryIt || !fromOutside) -> stringResource(R.string.guide_try_it) to { practice(lesson.task) }
                     tour != null -> stringResource(R.string.guide_show_around) to { showAround(tour) }
                     else -> null
                 }, reached = { prefs.markLessonDone(lesson.id) })
-        } else LearnList(learn, practicing, prefs.guideLessons, prefs.guideTasks, { open = it }, { practice(null) }, leavePractice, close)
+        } else {
+            SideEffect { fromOutside = false }
+            LearnList(learn, practicing, prefs.guideLessons, prefs.guideTasks, { open = it }, { practice(null) }, leavePractice, list, search, close)
+        }
     }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun LearnList(learn: Learn, practicing: Boolean, lessonsDone: Set<String>, tasksDone: Set<String>, open: (String) -> Unit, practice: () -> Unit,
-                      leavePractice: () -> Unit, close: () -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+                      leavePractice: () -> Unit, list: LazyListState, search: MutableState<String>, close: () -> Unit) {
+    var query by search
     val terms = remember(learn, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) learn.glossary else learn.glossary.filter { q in it.term.lowercase() || q in it.text.lowercase() }
@@ -189,7 +219,6 @@ private fun LearnList(learn: Learn, practicing: Boolean, lessonsDone: Set<String
             RoundIconButton(Icons.Outlined.Close, stringResource(R.string.common_close), close)
         }
         // Typing a search brings the glossary up under the bar, its words in view above the keyboard.
-        val list = rememberLazyListState()
         val searchAt = 2 + learn.tracks.size * 2
         LaunchedEffect(query.isNotEmpty(), query.length) { if (query.isNotEmpty()) list.scrollToItem(searchAt) }
         LazyColumn(Modifier.fillMaxSize().imePadding(), state = list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 6.dp, bottom = 32.dp),

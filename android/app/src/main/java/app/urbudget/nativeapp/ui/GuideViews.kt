@@ -611,7 +611,8 @@ internal fun FormTourFrame(formTour: FormTour, modifier: Modifier = Modifier, sc
             tour.beginForm(stops)
         } finally { formTour.starting = false }
     }
-    val room = if (formTour.starting || tour.active) windowHeight() * .75f else 0.dp
+    // Grown and shrunk back smoothly, rather than the sheet jumping as the tour starts and ends.
+    val room by animateDpAsState(if (formTour.starting || tour.active) windowHeight() * .75f else 0.dp, tween(260), label = "form tour room")
     Box(modifier.heightIn(min = room)) {
         CompositionLocalProvider(LocalTour provides tour) { content() }
         if (tour.active) TourOverlay(tour, Modifier.matchParentSize())

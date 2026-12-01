@@ -126,6 +126,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     var namingGroup by remember { mutableStateOf(false) }
     val assigned = total?.optLong("assigned") ?: 0
     val available = total?.optLong("available") ?: 0
+    val prefs = LocalPreferences.current
     // Keyed on the category, so a sync arriving while typing doesn't wipe the keypad.
     val pad = rememberPad(assigned, id)
     var error by remember { mutableStateOf<String?>(null) }
@@ -257,6 +258,9 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             // The sheet stays open on the new figures, as the desktop's inspector does.
             withCurrentBudget(budget, vm) {
                 vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "assignAmount").put("month", month).put("categoryId", id).put("amount", cents)))
+                // Covering an overspending here (its Cover suggestion, or any raise of a red category) is the
+                // first month's "The plan bent" too, as covering it from the move sheet is. Not in practice.
+                if (available < 0 && cents > assigned && !isPracticeBudget(budget)) prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
                 editingAssigned = false
                 error = null
             }
@@ -649,8 +653,10 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
                     require(amount > 0) { Words[R.string.move_amount_required] }
                     vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "moveMoney").put("month", month).put("from", from).put("to", to).put("amount", amount)))
                     toast(Words[R.string.move_toast, money(amount, currency), name(from), name(to)], true)
-                    // The first month's "The plan bent": a cover, or money moved between two categories. Not in practice.
-                    if ((overspent > 0 || from != Unassigned && to != Unassigned) && !isPracticeBudget(openedBudget))
+                    // The first month's "The plan bent": an overspent category covered (from Unassigned too, whichever
+                    // sheet it was opened from), or money moved between two categories. Not in practice.
+                    val covers = to != Unassigned && available(to) < 0
+                    if ((covers || from != Unassigned && to != Unassigned) && !isPracticeBudget(openedBudget))
                         prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
                 }.onSuccess { close() }.onFailure { error = it.message }
             }, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
@@ -658,8 +664,9 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
         if (keypad) AmountKeypad(pad, { keypad = false })
     }
     picking?.let { end ->
+        // Unassigned is offered at one end only: from Unassigned, the money goes to a category.
         CategoryPickerSheet(budget, summary, month, if (end == "from") from else to, if (end == "from") stringResource(R.string.move_from_title) else stringResource(R.string.move_to_title),
-            includeUnassigned = true, includePayment = false, onPick = { if (end == "from") from = it else to = it; picking = null }) { picking = null }
+            includeUnassigned = (if (end == "from") to else from) != Unassigned, includePayment = false, onPick = { if (end == "from") from = it else to = it; picking = null }) { picking = null }
     }
 }
 
@@ -831,7 +838,8 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
                 Text(when { rta > 0 -> stringResource(R.string.unassigned_ready); rta < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) }, color = ur.muted)
             }
             if (needed > 0) Notice(stringResource(R.string.unassigned_still_needed, money(needed, currency)), tone = "attention", icon = Icons.Outlined.TrackChanges)
-            else Notice(stringResource(R.string.unassigned_funding_complete), tone = "positive", icon = Icons.Outlined.CheckCircle)
+            // Only when there are targets to have funded: a new budget with none isn't "complete" with all of it unassigned.
+            else if (targets > 0) Notice(stringResource(R.string.unassigned_funding_complete), tone = "positive", icon = Icons.Outlined.CheckCircle)
             PrimaryButton(if (rta < 0) stringResource(R.string.unassigned_take_back) else stringResource(R.string.unassigned_assign_to_category), assignTo, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
             // Its action is the button just above, so the sum doesn't offer it twice.
             AddsUpCard(explanation?.copy(action = null), currency, month, act = {}, learnMore = { guide?.openLearn(it) })

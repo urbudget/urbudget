@@ -20,6 +20,8 @@ export function coverAmount(overspent: number, has: number | null | undefined): 
  * money opens with the amount empty, not with all of it for one category. Covering an overspent
  * category opens with as much of the overspending as the place it's taken from can give
  * (coverAmount), and choosing another place sets the amount again, until one has been typed.
+ * It takes from Unassigned to start with only while Unassigned has money: with none, covering
+ * from it would only leave more assigned than there is, so the place is left to choose.
  */
 export function MoveMoneyPopover({
   budget,
@@ -54,7 +56,7 @@ export function MoveMoneyPopover({
   const overspent = available < 0 && !fromReady ? -available : 0;
   const covered = (from: string | null) => coverAmount(overspent, from == null ? null : withReady.get(from) ?? 0);
   const [direction, setDirection] = useState<"out" | "in">(available < 0 || into ? "in" : "out");
-  const [other, setOther] = useState<string | null>(available < 0 || into ? READY_TO_ASSIGN : null);
+  const [other, setOther] = useState<string | null>((available < 0 || into) && readyToAssign > 0 ? READY_TO_ASSIGN : null);
   // Assigning from Unassigned starts empty: all of it rarely belongs in one category.
   const [amount, setAmount] = useState(() =>
     (fromReady && available >= 0) || (into && overspent === 0) ? "" : editableAmount(overspent > 0 ? covered(available < 0 ? READY_TO_ASSIGN : null) : Math.abs(available)));
@@ -118,8 +120,10 @@ export function MoveMoneyPopover({
         )}
         <label>
           {t("Amount")}
+          {/* The popover focuses its first field, which would be Move to… above. */}
           <input
             autoFocus
+            data-autofocus
             inputMode="decimal"
             placeholder="0.00"
             value={amount}

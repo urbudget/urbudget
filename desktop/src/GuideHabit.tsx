@@ -11,8 +11,11 @@ import { startPractice } from "./GuideLearn";
 import {
   addToList,
   clearList,
+  checkinReturn,
   journeyHidden,
+  movedBetweenCategories,
   openCheckin,
+  openLearn,
   practice,
   useGuideActions,
   useGuideList,
@@ -90,7 +93,11 @@ export function PracticeBar({ budget }: { budget: Budget }) {
       practice.forget();
       await startPractice({ ...actions, budgetId: from }, budget.currency);
       choose(null);
-      if (old) await api.deleteBudget(old);
+      // The old practice budget goes for good, not to Trash: nothing in it was anyone's.
+      if (old && old !== practice.id()) {
+        await api.deleteBudget(old);
+        await api.purgeBudget(old);
+      }
     } catch (e) {
       toast({ message: errorText(e), tone: "error" });
     }
@@ -162,12 +169,16 @@ export function PracticeBar({ budget }: { budget: Budget }) {
   );
 }
 
-/** A milestone's or a step's buttons, which run the engine's actions in the app. */
+/**
+ * A milestone's buttons, which run the engine's actions in the app. A lesson opened from here
+ * offers no Try it: the milestone is done in this budget, not the practice one.
+ */
 function ActionButtons({ action, other, about, primary = true }: { action?: TipAction; other?: TipAction; about: { categoryId?: string; accountId?: string; lesson?: string }; primary?: boolean }) {
   const actions = useGuideActions();
   const toast = useToast();
   const toBudget = () => {};
-  const run = (a: TipAction) => runAction(a, about, actions, toBudget, (message) => toast({ message, tone: "error" }));
+  const run = (a: TipAction) =>
+    a.kind === "learn" ? openLearn(about.lesson, false, false) : runAction(a, about, actions, toBudget, (message) => toast({ message, tone: "error" }));
   return (
     <>
       {action && (
@@ -195,10 +206,17 @@ export function JourneyCard({ budget, budgetId, month }: { budget: Budget; budge
   const language = useLanguage();
   const [open, setOpen] = useState(false);
   const thisMonth = month === today().slice(0, 7);
-  const journey = useAsk<Journey | null>((signal) => (hidden || !thisMonth ? Promise.resolve(null) : api.guideJourney(budget, today(), ticks, signal)), [budget, ticks.join(","), hidden, thisMonth, language]);
+  // The milestones this device keeps done go with the ticks: the engine counts them done, so the
+  // summary comes once the card shows all five, and stays.
+  const asked = [...ticks, ...kept.filter((id) => !ticks.includes(id))];
+  const journey = useAsk<Journey | null>((signal) => (hidden || !thisMonth ? Promise.resolve(null) : api.guideJourney(budget, today(), asked, signal)), [budget, asked.join(","), hidden, thisMonth, language]);
   useEffect(() => {
     for (const m of journey?.milestones ?? []) if (m.done) addToList("milestones", m.id, budgetId);
   }, [journey]);
+  // The plan bent however money moved between categories, here or on another device.
+  useEffect(() => {
+    if (!hidden && thisMonth && !ticks.includes("moved") && movedBetweenCategories(budget)) addToList("ticks", "moved", budgetId);
+  }, [budget, ticks.join(","), budgetId, hidden, thisMonth]);
   if (hidden || !thisMonth || !journey) return null;
   const done = (m: Milestone) => m.done || kept.includes(m.id);
   const milestones = journey.milestones;
@@ -206,10 +224,10 @@ export function JourneyCard({ budget, budgetId, month }: { budget: Budget; budge
   const next = milestones.find((m) => !done(m));
   if (!next) {
     return journey.summary ? (
-      <section className="journey-card finished" aria-label={t("Your first month is done")}>
+      <section className="journey-card finished" aria-label={t("All five milestones done")}>
         <CalendarCheck className="journey-icon" size={18} aria-hidden />
         <div className="journey-body">
-          <strong>{t("Your first month is done")}</strong>
+          <strong>{t("All five milestones done")}</strong>
           <p>
             <PhraseText phrase={journey.summary} />
           </p>
@@ -280,7 +298,12 @@ export function CheckinDialog({ budget, close, toBudget }: { budget: Budget; clo
   const checkin = useAsk<Checkin>((signal) => api.guideCheckin(budget, today(), signal), [budget, language]);
   const run = (a: TipAction, about: { categoryId?: string; accountId?: string }) => {
     close();
-    runAction(a, about, actions, toBudget, (message) => toast({ message, tone: "error" }));
+    // When what the step opens is done with, the check-in comes back for the next step.
+    checkinReturn.arm();
+    runAction(a, about, actions, toBudget, (message) => {
+      checkinReturn.cancel();
+      toast({ message, tone: "error" });
+    });
   };
   return (
     <Modal title={t("Weekly check-in")} close={close} className="guide-checkin">

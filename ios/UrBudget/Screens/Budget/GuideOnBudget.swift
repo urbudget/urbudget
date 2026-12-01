@@ -105,7 +105,7 @@ private struct GuideTourOverlay: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 GuidePointer(up: below)
-                    .fill(Color.cardBackground)
+                    .fill(Color.guideBubble)
                     .frame(width: 22, height: gap - 3)
                     .offset(x: min(max(hole.midX, left + 24), left + width - 24) - 11,
                             y: below ? hole.maxY + 3 : hole.minY - gap)
@@ -171,7 +171,10 @@ private struct GuideTourOverlay: View {
             }
         }
         .padding(14)
-        .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // A step up from the cards under the dimming, with a hairline edge: in dark mode the
+        // dimmed page and a card's colour are nearly the same, and a shadow doesn't show.
+        .background(Color.guideBubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.guideBubbleEdge, lineWidth: 1) }
         .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
         .environment(\.layoutDirection, direction)
         .accessibilityElement(children: .contain)
@@ -448,4 +451,12 @@ private struct GuideFieldScroller: ViewModifier {
             }
         }
     }
+}
+
+extension Color {
+    /// A tour's bubble: the cards' white in light; in dark, a step lighter than any card, so it
+    /// stands out from the dimmed page.
+    static let guideBubble = Color(light: 0xFFFFFF, dark: 0x2B3045)
+    /// Its edge: none to speak of in light, a faint line in dark.
+    static let guideBubbleEdge = Color(light: 0xFFFFFF, dark: 0x3A4058)
 }

@@ -25,7 +25,10 @@ enum GuideLessonEnding: Hashable, Identifiable {
 struct GuideLessonRequest: Identifiable, Hashable {
     var lesson: String
     var ending: GuideLessonEnding = .done
-    var id: String { "\(lesson):\(ending)" }
+    /// Whether its last step offers the practice task: not from Your first month, whose
+    /// milestones are done in this budget, not in practice.
+    var practice = true
+    var id: String { "\(lesson):\(ending):\(practice)" }
 }
 
 /// A lesson of Learn, one step at a time: its cards, each with a small budget drawn in the
@@ -38,6 +41,8 @@ struct GuideLessonRequest: Identifiable, Hashable {
 struct GuideLesson: View {
     var lesson = "minute"
     var ending: GuideLessonEnding
+    /// Try it is offered where the lesson has a practice task.
+    var practice = true
     /// Cents as money, in the budget's format.
     var amount: (Int64) -> String
     var finish: () -> Void = {}
@@ -116,7 +121,7 @@ struct GuideLesson: View {
     /// From Learn, the last step offers the lesson's practice task or its page's tour.
     private var extra: (label: String, then: After)? {
         guard ending == .done, last, let info else { return nil }
-        if let task = info.task { return (String(localized: "Try it"), .task(task)) }
+        if practice, let task = info.task { return (String(localized: "Try it"), .task(task)) }
         if let page = info.tour { return (String(localized: "Show me around"), .tour(page)) }
         return nil
     }
@@ -144,13 +149,15 @@ struct GuideLesson: View {
             }
             HStack(spacing: 12) {
                 if step > 0 {
-                    Button { go(step - 1) } label: { Text("Back").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 30) }
+                    Button { go(step - 1) } label: { Text("Back").fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, minHeight: 30) }
                         .buttonStyle(.bordered)
                 }
                 Button {
                     if last { close() } else { go(step + 1) }
                 } label: {
-                    Text(last ? ending.label : String(localized: "Next")).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 30)
+                    // One line, as Back beside it: "Create my budget" shrinks a little rather than wrap.
+                    Text(last ? ending.label : String(localized: "Next")).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, minHeight: 30)
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)

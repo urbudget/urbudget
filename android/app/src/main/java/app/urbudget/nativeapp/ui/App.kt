@@ -422,7 +422,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
      */
     fun guideAct(act: GuideAct) {
         when (act.kind) {
-            "learn" -> guide.openLearn(act.lesson)
+            "learn" -> guide.openLearn(act.lesson, tryIt = !act.own)
             "lesson" -> guide.openLearn("minute")
             "tour" -> tour.request()
             "cover", "assign", "fund", "target" -> leaveForm { guide.budgetAsk = act; if (tab != 0 || morePage.isNotEmpty() || accountFilter.isNotEmpty() || categoryFilter.isNotEmpty()) openTab(0) }
@@ -574,6 +574,19 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     DailyIbkrSync(budget, vm, toast)
     if (budget != null && !state.loading) WarmPages(vm, budget, state.summary, state.month,
         tab, registerOpen = tab == 1 && accountFilter.isEmpty() && categoryFilter.isEmpty())
+    // The check-in's step left for a form (add, import, reconcile) or the transactions waiting for a category:
+    // when that form closes, or the register is left, the check-in comes back for the next step.
+    var editorBefore by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(editor) {
+        if (editor == null && editorBefore != null) guide.backToCheckin("add", "import", "reconcile")
+        editorBefore = editor
+    }
+    val categorizing = tab == 1 && categoryFilter == "__none"
+    var wasCategorizing by remember { mutableStateOf(false) }
+    LaunchedEffect(categorizing) {
+        if (!categorizing && wasCategorizing) guide.backToCheckin("categorize")
+        wasCategorizing = categorizing
+    }
     CompositionLocalProvider(LocalToast provides toast, LocalToasts provides toasts, LocalLoanActions provides loanActions, LocalInvestmentActions provides investmentActions,
         LocalSplitList provides splitList, LocalAssistantAsk provides askAssistant,
         LocalImportSaid provides importSaid, LocalTour provides tour, LocalGuide provides guide, LocalGuideAct provides guideActs) {
@@ -819,10 +832,12 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             PageHelpSheet(page, if (tourHere) ({ guide.help = null; tour.request(page, stops) }) else null,
                 openLesson = { lesson -> guide.help = null; guide.openLearn(lesson) }) { guide.help = null }
         }
+        // A step's button goes where it says, and the check-in comes back once that's done (backToCheckin).
         if (guide.checkin) CheckinSheet(budget, vm, act = { step, action ->
             guide.checkin = false
+            guide.checkinFlow = action.kind
             guideAct(GuideAct(action.kind, step.categoryId, step.accountId))
-        }) { guide.checkin = false }
+        }) { guide.checkin = false; guide.checkinFlow = null }
         guide.learn?.let { start ->
             val practicing = remember(budget) { isPracticeBudget(budget) }
             val rememberedLearn = rememberLearn()?.firstOrNull()
@@ -840,7 +855,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                         openTab(when (page) { PageHelp.TRANSACTIONS -> 1; PageHelp.ACCOUNTS -> 2; PageHelp.REPORTS -> 3; else -> 0 })
                         tour.request(page, rememberedLearn?.tour(page)?.stops.orEmpty())
                     }
-                }) { guide.learn = null }
+                }, startTryIt = guide.learnTryIt) { guide.learn = null }
         }
     }
     }

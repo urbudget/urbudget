@@ -95,6 +95,8 @@ struct BudgetView: View {
     @State private var tip: GuideTip?
     @AppStorage(Guide.seenKey) private var guideSeen = ""
     @AppStorage(Guide.tipsKey) private var guideTips = "on"
+    /// The lessons finished on this device: How budgeting works done changes the welcome tip.
+    @AppStorage(Guide.lessonsKey) private var lessonsDone = ""
     /// A lesson opened from a tip, the first month or How it adds up. The minute lesson from the
     /// welcome tip ends with the tour.
     @State private var lesson: GuideLessonRequest?
@@ -116,6 +118,7 @@ struct BudgetView: View {
         var version: Int
         var month: String
         var asks: Bool
+        var minuteDone: Bool
     }
 
     /// When Budget asks for the first month again: the budget or its month changed, or a tick.
@@ -203,10 +206,13 @@ struct BudgetView: View {
         }
         .sheet(item: $sheet) { sheetContent($0) }
         .sheet(item: $lesson) { request in
-            GuideLesson(lesson: request.lesson, ending: request.ending, amount: { money($0, store.currency) }) { GuideTour.shared.ask() }
+            GuideLesson(lesson: request.lesson, ending: request.ending, practice: request.practice, amount: { money($0, store.currency) }) {
+                GuideTour.shared.ask()
+            }
         }
         .task(id: TipQuery(identity: store.identity, version: store.version, month: store.month,
-                           asks: Guide.asksForTip(month: store.month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)))) {
+                           asks: Guide.asksForTip(month: store.month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)),
+                           minuteDone: Guide.seen(lessonsDone).contains("minute"))) {
             await loadTip()
         }
         .task(id: JourneyQuery(identity: store.identity, version: store.version, month: store.month, ticked: ticked)) {
@@ -306,7 +312,7 @@ struct BudgetView: View {
             tip = nil
             return
         }
-        let params = Guide.tipParams(month: month, today: Dates.today, seen: Guide.seen(guideSeen))
+        let params = Guide.tipParams(month: month, today: Dates.today, seen: Guide.tipSeen(Guide.seen(guideSeen), lessons: Guide.seen(lessonsDone)))
         let reply = try? await store.query("guideTip", params)
         guard !Task.isCancelled, month == store.month else { return }
         let next = reply.flatMap(Guide.tip)
@@ -330,10 +336,10 @@ struct BudgetView: View {
 
     /// What a guide's button does (a tip's, the first month's, How it adds up's), as this app's own
     /// flow for it (guide.rs `TipAction`).
-    private func perform(_ kind: String, category: String? = nil, account: String? = nil, lesson about: String? = nil) {
+    private func perform(_ kind: String, category: String? = nil, account: String? = nil, lesson about: String? = nil, milestone: Bool = false) {
         switch kind {
         case "lesson": lesson = GuideLessonRequest(lesson: "minute", ending: .tour)
-        case "learn": lesson = GuideLessonRequest(lesson: about ?? "minute")
+        case "learn": lesson = GuideLessonRequest(lesson: about ?? "minute", practice: !milestone)
         case "tour": GuideTour.shared.ask()
         case "cover":
             if let category { sheet = .move(MoveRequest(category: category, direction: "from")) }
@@ -367,8 +373,14 @@ struct BudgetView: View {
             journey = nil
             return
         }
-        let ticks = Guide.seen(defaults.string(forKey: Guide.ticksKey(key)))
-        let reply = try? await store.query("guideJourney", ["today": .string(Dates.today), "ticks": JSON(ticks)])
+        var ticks = Guide.seen(defaults.string(forKey: Guide.ticksKey(key)))
+        // A move between categories made anywhere counts, not only from the Move money sheet.
+        if !ticks.contains("moved"), Guide.movedBetweenCategories(budget) {
+            Guide.mark("moved", in: Guide.ticksKey(key))
+            ticks.append("moved")
+        }
+        let params = Guide.journeyParams(today: Dates.today, ticks: ticks, kept: defaults.string(forKey: Guide.milestonesKey(key)))
+        let reply = try? await store.query("guideJourney", params)
         guard !Task.isCancelled, key == store.budgetKey else { return }
         guard let reply, let found = GuideJourney(reply) else {
             if journey != nil { withAnimation(.snappy) { journey = nil } }
@@ -395,7 +407,7 @@ struct BudgetView: View {
             if let key = store.budgetKey { Guide.mark(milestone.id, in: Guide.ticksKey(key)) }
             ticked += 1
         } else {
-            perform(action.kind, lesson: milestone.lesson)
+            perform(action.kind, lesson: milestone.lesson, milestone: true)
         }
     }
 
@@ -499,7 +511,7 @@ struct BudgetView: View {
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                 }
-                UnassignedBanner(amount: model.readyToAssign, currency: currency) { sheet = .unassigned }
+                UnassignedBanner(amount: model.readyToAssign, currency: currency, empty: store.budget?.rows("accounts").isEmpty == true) { sheet = .unassigned }
                     .guideTarget(.unassigned)
                     .id(sample || practice ? "unassigned" : Self.top)
                 // Only on today's month.
@@ -522,7 +534,8 @@ struct BudgetView: View {
                     Notice(text: String(localized: "Add the account your money is in. Its balance becomes money to assign."), tone: "info",
                            icon: "building.columns.fill", action: String(localized: "Add account")) { sheet = .addAccount(guided: false) }
                 }
-                if model.futureAssigned != 0 || !model.shortfalls.isEmpty {
+                // The Assigned ahead tip says the same while it shows; a month short still says so.
+                if model.futureAssigned != 0 && tip?.id != "ahead" || !model.shortfalls.isEmpty {
                     Notice(text: futureText(model, currency), tone: model.shortfalls.isEmpty ? "info" : "negative",
                            icon: model.shortfalls.isEmpty ? "info.circle.fill" : "exclamationmark.triangle.fill")
                 }
@@ -851,6 +864,8 @@ private struct BudgetMonthLabel: View {
 struct UnassignedBanner: View {
     var amount: Int64
     var currency: String
+    /// No accounts yet: there's no money in the budget to have assigned.
+    var empty = false
     var action: () -> Void
 
     var body: some View {
@@ -863,7 +878,7 @@ struct UnassignedBanner: View {
                         .lineLimit(1).minimumScaleFactor(0.6)
                         // Another month's figure, or an edit's, rolls in.
                         .contentTransition(.numericText(value: Double(amount)))
-                    Text(amount > 0 ? "Tap to assign" : amount < 0 ? "More is assigned than you have" : "All of it is assigned")
+                    Text(amount > 0 ? "Tap to assign" : amount < 0 ? "More is assigned than you have" : empty ? "No money in yet" : "All of it is assigned")
                         .font(.footnote).opacity(0.85)
                 }
                 Spacer()

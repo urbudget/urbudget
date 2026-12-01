@@ -29,6 +29,17 @@ pub async fn library_trash(
 ) -> Result<Value, String> {
     library_api::lifecycle(&cloud, &db, &library, "trash", &id).await
 }
+/// Deletes a trashed budget for good, folder and all. The app uses it only for a practice budget
+/// replaced by Start over, which never leaves this device (GuideHabit.tsx).
+#[tauri::command(async)]
+pub async fn library_purge(
+    cloud: State<'_, Cloud>,
+    db: State<'_, Database>,
+    library: State<'_, Library>,
+    id: String,
+) -> Result<Value, String> {
+    library_api::lifecycle(&cloud, &db, &library, "purge", &id).await
+}
 #[tauri::command(async)]
 pub async fn library_restore(
     cloud: State<'_, Cloud>,

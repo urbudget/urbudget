@@ -80,13 +80,17 @@ function Glossary({ learn, openLesson }: { learn: Learn; openLesson: (id: string
   );
 }
 
-/** Learn: open at the list, at a lesson, or at the glossary. */
-export function LearnDialog({ start, close, budget }: { start: { lesson?: string; glossary?: boolean }; close: () => void; budget?: Budget }) {
+/**
+ * Learn: open at the list, at a lesson, or at the glossary. A lesson opened with `practice` false
+ * (from Your first month) offers no Try it.
+ */
+export function LearnDialog({ start, close, budget }: { start: { lesson?: string; glossary?: boolean; practice?: boolean }; close: () => void; budget?: Budget }) {
   const learn = useLearn();
   const done = useGuideList("lessons");
   const actions = useGuideActions();
   const toast = useToast();
-  const [view, setView] = useState<{ lesson?: string; glossary?: boolean }>(start);
+  // `practice` stays with the view it was opened at: a lesson chosen from the list offers Try it.
+  const [view, setView] = useState<{ lesson?: string; glossary?: boolean; practice?: boolean }>(start);
   const [busy, setBusy] = useState(false);
   const lessons = learn?.tracks.flatMap((track) => track.lessons) ?? [];
   const lesson = view.lesson ? lessons.find((l) => l.id === view.lesson) : undefined;
@@ -120,7 +124,7 @@ export function LearnDialog({ start, close, budget }: { start: { lesson?: string
             close={() => setView({})}
             onFinished={() => addToList("lessons", lesson.id)}
             extra={
-              lesson.task
+              lesson.task && view.practice !== false
                 ? { label: t("Try it"), run: () => void practise(lesson.task) }
                 : lesson.tour
                   ? {

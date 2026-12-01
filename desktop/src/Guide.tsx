@@ -20,7 +20,8 @@ import {
   openPageHelp,
   PAGE_HELP,
   SEEN_CHANGED,
-  seenTips,
+  tipsSeen,
+  checkinReturn,
   startTour,
   tourStops,
   useGuideActions,
@@ -348,9 +349,9 @@ export function runAction(
 /** The tip a budget is at, or null; asked again when the budget, the month or what's been seen changes. */
 function useTip(budget: Budget, month: string, enabled: boolean) {
   const [tip, setTip] = useState<Tip | null>(null);
-  const [seen, setSeen] = useState(seenTips);
+  const [seen, setSeen] = useState(tipsSeen);
   useEffect(() => {
-    const changed = () => setSeen(seenTips());
+    const changed = () => setSeen(tipsSeen());
     window.addEventListener(SEEN_CHANGED, changed);
     return () => window.removeEventListener(SEEN_CHANGED, changed);
   }, []);
@@ -383,11 +384,14 @@ export function GuideTipCard({
   onCover,
   onAssign,
   onFund,
+  onShown,
 }: {
   budget: Budget;
   month: string;
   /** Another card has the place (the setup card). */
   hidden?: boolean;
+  /** Which tip shows now, or null: the page can leave out what the tip already says. */
+  onShown?: (id: string | null) => void;
   /** Opens moving money into an overspent category. */
   onCover: (categoryId: string) => void;
   /** Opens giving Unassigned its jobs. */
@@ -399,6 +403,8 @@ export function GuideTipCard({
   const toast = useToast();
   const actions = useGuideActions();
   const tip = useTip(budget, month, !!tips && !hidden && month === today().slice(0, 7));
+  const shown = tip?.id ?? null;
+  useEffect(() => onShown?.(shown), [shown]);
   if (!tip) return null;
   const run = (action: TipAction) => {
     markSeen(tip.id);
@@ -623,7 +629,7 @@ export function PageHelpButton({ page }: { page: PageTour }) {
 export function GuideHost({ toPage, budget, month }: { toPage: (page: PageTour) => void; budget?: Budget; month?: string }) {
   const [lesson, setLesson] = useState<LessonFinish | null | false>(false);
   const [tour, setTour] = useState<{ page: PageTour; n: number } | null>(null);
-  const [learn, setLearn] = useState<{ lesson?: string; glossary?: boolean } | null>(null);
+  const [learn, setLearn] = useState<{ lesson?: string; glossary?: boolean; practice?: boolean } | null>(null);
   const [checkin, setCheckin] = useState(false);
   const [explain, setExplain] = useState<ExplainSubject | null>(null);
   const [help, setHelp] = useState<PageTour | null>(null);
@@ -637,8 +643,11 @@ export function GuideHost({ toPage, budget, month }: { toPage: (page: PageTour) 
           toPageRef.current(detail.page);
           setTour((now) => ({ page: detail.page, n: (now?.n ?? 0) + 1 }));
         } else if (detail.open === "lesson") setLesson(detail.end === "tour" ? { label: t("Show me around"), run: () => startTour() } : null);
-        else if (detail.open === "learn") setLearn({ lesson: detail.lesson, glossary: detail.glossary });
-        else if (detail.open === "checkin") setCheckin(true);
+        else if (detail.open === "learn") setLearn({ lesson: detail.lesson, glossary: detail.glossary, practice: detail.practice });
+        else if (detail.open === "checkin") {
+          checkinReturn.cancel();
+          setCheckin(true);
+        }
         else if (detail.open === "explain") setExplain(detail.subject);
         else if (detail.open === "help") setHelp(detail.page);
       }),

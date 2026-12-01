@@ -84,7 +84,8 @@ struct UnassignedSheet: View {
                     VStack(spacing: 4) {
                         Text(money(rta, currency)).font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                             .foregroundStyle(rta > 0 ? Color.urPositive : rta < 0 ? Color.urNegative : .primary)
-                        Text(rta > 0 ? "Unassigned: ready for a job" : rta < 0 ? "More is assigned than you have" : "All of it is assigned")
+                        Text(rta > 0 ? "Unassigned: ready for a job" : rta < 0 ? "More is assigned than you have"
+                             : budget.rows("accounts").isEmpty ? "No money in yet" : "All of it is assigned")
                             .foregroundStyle(Color.secondary)
                     }
                     .frame(maxWidth: .infinity)
