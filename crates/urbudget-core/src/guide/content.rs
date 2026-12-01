@@ -245,8 +245,8 @@ fn method() -> Vec<Lesson> {
                     "later",
                     tr("Money for later months is held back"),
                     tr("Assign next month's rent now and it's held back from this month's Unassigned, so it can't be given a job twice."),
-                    vec![row(tr("Unassigned"), 150_000), row(tr("Rent, next month"), -150_000)],
-                    Some(toned(tr("Unassigned"), 0, "positive")),
+                    vec![row(tr("Unassigned, before"), 150_000), row(tr("Rent, next month"), -150_000)],
+                    Some(toned(tr("Unassigned, after"), 0, "positive")),
                 ),
             ],
             ask(
@@ -553,7 +553,8 @@ fn cards() -> Vec<Lesson> {
                     "next",
                     tr("Next month's Unassigned pays"),
                     tr("Like overspending from your checking account, the difference comes out of next month's Unassigned. Assign it to the payment category before you pay, and nothing is left to catch up."),
-                    vec![moved(tr("Credit card payment"), 10_000, 30_000, None), moved(tr("Unassigned"), 50_000, 30_000, None)],
+                    // Next month: the payment category starts again at 0, and Unassigned covers what it was short.
+                    vec![moved(tr("Credit card payment"), -20_000, 0, None), moved(tr("Unassigned"), 50_000, 30_000, Some("attention"))],
                 None,
                 ),
             ],
@@ -1008,7 +1009,7 @@ fn task_words() -> Vec<TaskWords> {
         task("savings", tr("Move money to savings"), tr("Add a transfer from the Everyday account to Savings."), tr("Unassigned and every category stayed the same: both accounts are in your budget. To save, assign money to Peace of mind.")),
         task("target", tr("Plan for a yearly bill"), tr("Give a category a target that repeats every year, or one with a date."), tr("It works out this month's share and shows it as needed.")),
         task("refund", tr("Get a refund"), tr("Add money coming in to the Everyday account, with a category."), tr("It went back into that category, not to Unassigned.")),
-        task("ahead", tr("Fund next month"), tr("Go to next month and assign some of what's in Unassigned there. If it shows 0, take a little back from a category first."), tr("This month's Unassigned went down by the same amount: it's held for next month.")),
+        task("ahead", tr("Fund next month"), tr("Go to next month and assign some of what's in Unassigned there. If it shows 0 or less, take a little back from a category first."), tr("This month's Unassigned went down by the same amount: it's held for next month.")),
     ]
 }
 

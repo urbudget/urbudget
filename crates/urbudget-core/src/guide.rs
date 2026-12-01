@@ -272,6 +272,14 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
     }
     let new = is_new(budget, today);
     if new && open("welcome") {
+        // Someone who has just been through How budgeting works (the apps pass "minuteDone" with
+        // the seen tips) is offered the page first, the method again second.
+        if seen.iter().any(|s| s == "minuteDone") {
+            return Ok(Some(Tip {
+                other: Some(action("lesson", tr("How it works"))),
+                ..Tip::new("welcome", tr("Welcome to your budget"), t!("Take a short tour of this page, or go over the method again."), action("tour", tr("Show me around")))
+            }));
+        }
         return Ok(Some(Tip {
             other: Some(action("tour", tr("Show me around"))),
             ..Tip::new("welcome", tr("New to envelope budgeting?"), t!("Learn the method in a minute, or take a look around this page."), action("lesson", tr("How it works")))
@@ -742,6 +750,9 @@ mod tests {
         assert_eq!(t.id, "welcome");
         assert_eq!(t.action.kind, "lesson");
         assert_eq!(t.other.map(|o| o.kind), Some("tour"));
+        // Just through How budgeting works: the page first, the method again second.
+        let t = tip(&b, MONTH, TODAY, &["minuteDone".to_owned()]).unwrap().unwrap();
+        assert_eq!((t.id, t.action.kind, t.other.map(|o| o.kind)), ("welcome", "tour", Some("lesson")));
     }
 
     #[test]
