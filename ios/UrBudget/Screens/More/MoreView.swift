@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The pages More leads to.
 enum MoreRoute: Hashable {
-    case library, sync, schedules, loans, payees, banks, brokers, settings, assistantSettings
+    case library, sync, schedules, loans, payees, banks, brokers, settings, assistantSettings, widgets
 
     /// The page as the assistant knows it (Android's names for them); nil for the assistant's own settings.
     var place: String? {
@@ -14,7 +14,7 @@ enum MoreRoute: Hashable {
         case .payees: return "payees"
         case .banks: return "bankConnections"
         case .brokers: return "Investments"
-        case .settings: return "settings"
+        case .settings, .widgets: return "settings"
         case .assistantSettings: return nil
         }
     }
@@ -79,6 +79,7 @@ struct MoreView: View {
                     case .brokers: InvestmentsHomeView()
                     case .settings: SettingsView()
                     case .assistantSettings: AssistantSettingsView()
+                    case .widgets: WidgetSettingsView()
                     }
                 }
                 .morePageBar(route.place)
@@ -113,6 +114,7 @@ struct MoreView: View {
         case "banks": path = [.banks]
         case "brokers": path = [.brokers]
         case "settings": path = [.settings]
+        case "widgets": path = [.settings, .widgets]
         default: break
         }
     }

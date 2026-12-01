@@ -1,0 +1,684 @@
+import Foundation
+import SwiftUI
+
+// Shared by the app and its widget extension (UrBudgetWidgets): what the app writes for the
+// widgets, how they read it, and the words and links they show. The engine works out the figures
+// (crates/urbudget-core/src/widgets.rs); docs/plans/2026-12-02-widgets.md is the contract.
+
+/// The App Group both the app and the widgets open: `group.app.urbudget`, or the debug copy's own,
+/// as each target's Info.plist names it (`UrBudgetAppGroup`, from the APP_GROUP build setting).
+enum WidgetGroup {
+    static var id: String {
+        (Bundle.main.object(forInfoDictionaryKey: "UrBudgetAppGroup") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "group.app.urbudget"
+    }
+
+    static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) }
+
+    /// The widgets' settings, which both sides read and only the app writes.
+    static var defaults: UserDefaults { UserDefaults(suiteName: id) ?? .standard }
+
+    static var fileURL: URL? { container?.appendingPathComponent("widgets.json") }
+
+    static func read() -> WidgetFile? {
+        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(WidgetFile.self, from: data)
+    }
+}
+
+// MARK: - What the app writes
+
+/// Everything a widget draws: the engine's snapshot of the open budget, how its amounts are
+/// written, and what the assistant adds when it's switched on.
+struct WidgetFile: Codable, Equatable {
+    var version = 1
+    /// Seconds since 1970, when it was written.
+    var writtenAt: Double = 0
+    /// "en" or "ar": the app's language, which the widgets use whatever the system's.
+    var language = "en"
+    var format = WidgetFormat()
+    /// Nil until a budget is open.
+    var snapshot: WidgetSnapshot?
+    var assistant = WidgetAssistant()
+}
+
+struct WidgetFormat: Codable, Equatable {
+    var decimal = "."
+    var group = ","
+    /// before, after or none.
+    var symbolPlacement = "before"
+    var symbol = "$"
+    var currency = "USD"
+    /// iso, dmy, mdy or dmmmy, the budget's.
+    var dateFormat = "iso"
+}
+
+struct WidgetAssistant: Codable, Equatable {
+    var connected = false
+    var waiting: Waiting?
+    var note: Note?
+
+    struct Waiting: Codable, Equatable {
+        var count = 0
+        var threadId: String?
+        var titles: [String] = []
+    }
+
+    struct Note: Codable, Equatable {
+        var text: String
+        var threadId: String
+        /// Seconds since 1970.
+        var writtenAt: Double
+    }
+}
+
+/// The engine's `widgetSnapshot`, as widgets.rs writes it. Amounts are cents.
+struct WidgetSnapshot: Codable, Equatable {
+    var today: String
+    var month: String
+    var daysInMonth: Int
+    var daysLeft: Int
+    var name: String
+    var currency: String
+    var readyToAssign: Int64
+    var needsCategory: Int
+    var assigned: Int64
+    var activity: Int64
+    var available: Int64
+    var spending: Spending
+    var categories: [Category]
+    var upcoming: [Bill]
+    var payees: [Payee]
+    var nudges: [Nudge]
+    /// The budget's saved number format, nil when it has none, and its date format.
+    var numberFormat: NumberFormat?
+    var dateFormat: String?
+
+    struct NumberFormat: Codable, Equatable {
+        var decimal: String?
+        var group: String?
+        var symbol: String?
+    }
+
+    struct Spending: Codable, Equatable {
+        var assigned: Int64
+        var spent: Int64
+        var days: [Int64]
+    }
+
+    struct Category: Codable, Equatable, Identifiable {
+        var id: String
+        var name: String
+        var group: String
+        var hidden: Bool
+        var payment: Bool
+        var assigned: Int64
+        var activity: Int64
+        var available: Int64
+        var status: String
+        var needed: Int64
+        var progress: Int?
+        var daily: Int64?
+        var spent: Int64
+        var spentWeek: Int64
+        var purchases: Int
+        var runsOut: String?
+    }
+
+    struct Bill: Codable, Equatable {
+        var scheduleId: String
+        var date: String
+        var payee: String
+        var amount: Int64
+        var categoryId: String?
+        var categoryName: String?
+        var status: String
+        var short: Int64
+    }
+
+    struct Payee: Codable, Equatable {
+        var payee: String
+        var accountId: String
+        var categoryId: String?
+        var categoryName: String?
+        var amount: Int64
+        var count: Int
+    }
+
+    struct Nudge: Codable, Equatable {
+        var kind: String
+        var categoryId: String?
+        var name: String?
+        var amount: Int64?
+        var date: String?
+        var count: Int?
+        var payee: String?
+        var scheduleId: String?
+        var payees: [String]?
+        var pace: Int64?
+        var daily: Int64?
+        var coverable: Bool?
+    }
+
+    /// Categories a person would pick or watch: not hidden, not a card's payment.
+    var ordinary: [Category] { categories.filter { !$0.hidden && !$0.payment } }
+
+    func category(_ id: String?) -> Category? { id.flatMap { id in categories.first { $0.id == id } } }
+}
+
+// MARK: - Settings
+
+/// Settings › Widgets, kept in the App Group's defaults.
+struct WidgetPrefs: Equatable {
+    var overspent = true
+    var bills = true
+    var needsCategory = true
+    var runningOut = true
+    var newMonth = true
+    var askAboutNudge = false
+    var weeklyNote = false
+    var waiting = false
+    var hideWhileLocked = true
+    var noAmounts = false
+
+    enum Key {
+        static let overspent = "widgets.nudge.overspent", bills = "widgets.nudge.bills", needsCategory = "widgets.nudge.needsCategory"
+        static let runningOut = "widgets.nudge.runningOut", newMonth = "widgets.nudge.newMonth"
+        static let askAboutNudge = "widgets.assistant.ask", weeklyNote = "widgets.assistant.note", waiting = "widgets.assistant.waiting"
+        static let hideWhileLocked = "widgets.privacy.hideLocked", noAmounts = "widgets.privacy.noAmounts"
+        /// The weekly note, and when one was last asked for.
+        static let note = "widgets.note", noteAsked = "widgets.note.asked"
+    }
+
+    static func load(_ defaults: UserDefaults = WidgetGroup.defaults) -> WidgetPrefs {
+        func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
+        return WidgetPrefs(overspent: flag(Key.overspent, true), bills: flag(Key.bills, true), needsCategory: flag(Key.needsCategory, true),
+                           runningOut: flag(Key.runningOut, true), newMonth: flag(Key.newMonth, true),
+                           askAboutNudge: flag(Key.askAboutNudge, false), weeklyNote: flag(Key.weeklyNote, false), waiting: flag(Key.waiting, false),
+                           hideWhileLocked: flag(Key.hideWhileLocked, true), noAmounts: flag(Key.noAmounts, false))
+    }
+}
+
+// MARK: - Words
+
+/// The widgets' words, from the app's string catalog (which the extension compiles too) in the language the app is in. The
+/// extension's own preferred language may not be the app's (a language chosen for the app alone).
+enum WidgetL10n {
+    nonisolated(unsafe) private static var cache: (String, Bundle)?
+    private static let lock = NSLock()
+
+    static func bundle(_ language: String) -> Bundle {
+        lock.withLock {
+            if let cache, cache.0 == language { return cache.1 }
+            let found = Bundle.main.path(forResource: language, ofType: "lproj").flatMap(Bundle.init(path:)) ?? .main
+            cache = (language, found)
+            return found
+        }
+    }
+
+    static func locale(_ language: String) -> Locale {
+        var components = Locale.Components(locale: Locale(identifier: language == "ar" ? "ar" : "en"))
+        components.numberingSystem = Locale.NumberingSystem("latn")
+        components.region = Locale.current.region
+        return Locale(components: components)
+    }
+}
+
+/// What a widget draws with: the file, the day it's drawn for, and its settings.
+struct WidgetContext {
+    var file: WidgetFile
+    var prefs: WidgetPrefs
+    var date: Date
+
+    var language: String { file.language }
+    var rightToLeft: Bool { language == "ar" }
+    var bundle: Bundle { WidgetL10n.bundle(language) }
+    var locale: Locale { WidgetL10n.locale(language) }
+
+    func t(_ key: String.LocalizationValue) -> String {
+        String(localized: key, bundle: bundle, locale: locale)
+    }
+
+    /// Cents in the budget's format, kept left to right inside Arabic; dots when amounts are hidden.
+    func money(_ cents: Int64) -> String {
+        if prefs.noAmounts { return "•••" }
+        let text = WidgetMoney.format(cents, file.format)
+        return rightToLeft ? "\u{2066}" + text + "\u{2069}" : text
+    }
+
+    /// The snapshot, if it's of the month this day is in.
+    var snapshot: WidgetSnapshot? {
+        guard let snapshot = file.snapshot, snapshot.month == WidgetDates.month(date) else { return nil }
+        return snapshot
+    }
+
+    /// The budget is open, but its figures are of an earlier month: the app needs to run.
+    var stale: Bool { file.snapshot != nil && snapshot == nil }
+
+    /// Days left in the month on this day, today included.
+    var daysLeft: Int { WidgetDates.daysLeft(date) }
+
+    /// A category's Available shared over the days left, for this day.
+    func daily(_ category: WidgetSnapshot.Category) -> Int64? {
+        category.available > 0 && !category.payment ? category.available / Int64(max(1, daysLeft)) : nil
+    }
+
+    /// The category Left to spend shows: the chosen one, or else the one bought from most this
+    /// month that still has money (a bill paid once isn't one to watch), then the week's spending.
+    func spendCategory(_ id: String?) -> WidgetSnapshot.Category? {
+        guard let snapshot else { return nil }
+        if let id, let chosen = snapshot.category(id) { return chosen }
+        let ordinary = snapshot.ordinary
+        let left = ordinary.filter { $0.available > 0 }
+        return (left.isEmpty ? ordinary : left).max {
+            ($0.purchases, $0.spentWeek, $1.name) < ($1.purchases, $1.spentWeek, $0.name)
+        } ?? ordinary.first
+    }
+
+    /// The nudges that are switched on, most pressing first, with the assistant's last.
+    var nudges: [WidgetNudge] {
+        guard let snapshot else { return [] }
+        var out: [WidgetNudge] = snapshot.nudges.compactMap { nudge in
+            switch nudge.kind {
+            case "overAssigned", "overspent": return prefs.overspent ? WidgetNudge(nudge, self) : nil
+            case "billShort": return prefs.bills ? WidgetNudge(nudge, self) : nil
+            case "needsCategory": return prefs.needsCategory ? WidgetNudge(nudge, self) : nil
+            case "runningOut": return prefs.runningOut ? WidgetNudge(nudge, self) : nil
+            case "newMonth": return prefs.newMonth ? WidgetNudge(nudge, self) : nil
+            default: return nil
+            }
+        }
+        if prefs.waiting, file.assistant.connected, let waiting = file.assistant.waiting, waiting.count > 0 {
+            out.append(WidgetNudge(waiting: waiting, self))
+        }
+        if prefs.weeklyNote, file.assistant.connected, let note = file.assistant.note,
+           date.timeIntervalSince1970 - note.writtenAt < 7 * 86_400 {
+            out.append(WidgetNudge(note: note, self))
+        }
+        return out
+    }
+}
+
+/// A nudge as widgets show it: its look, its words, the fix, and the question for the assistant.
+struct WidgetNudge: Identifiable {
+    enum Tone { case negative, warning, attention, accent, brand, positive }
+    var id: String
+    var tone: Tone
+    var symbol: String
+    var title: String
+    /// Shorter, for a small widget.
+    var short: String
+    var detail: String
+    var fix: String
+    var link: URL
+    /// What to ask the assistant about it, when that's switched on.
+    var ask: URL?
+    var assistant = false
+
+    init(_ n: WidgetSnapshot.Nudge, _ c: WidgetContext) {
+        let name = n.name ?? ""
+        let amount = c.money(n.amount ?? 0)
+        id = "\(n.kind):\(n.categoryId ?? n.scheduleId ?? "")"
+        let askOn = c.prefs.askAboutNudge && c.file.assistant.connected
+        switch n.kind {
+        case "overAssigned":
+            (tone, symbol) = (.negative, "exclamationmark")
+            title = c.t("\(amount) more assigned than you have")
+            short = c.t("Over-assigned by \(amount)")
+            detail = c.t("Take it back from a category.")
+            fix = c.t("Fix it")
+            link = WidgetLink.unassigned
+        case "overspent":
+            (tone, symbol) = (.negative, "exclamationmark")
+            title = c.t("\(name) is \(amount) over")
+            short = title
+            detail = n.coverable == true ? c.t("Unassigned can cover it.") : c.t("Cover it from another category.")
+            fix = c.t("Cover it")
+            link = WidgetLink.cover(n.categoryId ?? "", amount: n.amount ?? 0)
+            if askOn { ask = WidgetLink.assistant(ask: c.t("Help me cover the overspending in \(name)")) }
+        case "billShort":
+            let payee = n.payee ?? name
+            let day = WidgetDates.dayMonth(n.date ?? "", c.locale)
+            (tone, symbol) = (.warning, "calendar")
+            title = c.t("\(payee) is due \(day)")
+            short = c.t("\(payee) is \(amount) short")
+            detail = c.t("\(amount) short of what's due.")
+            fix = c.t("Assign \(amount)")
+            link = WidgetLink.assign(n.categoryId ?? "", amount: n.amount ?? 0)
+            if askOn { ask = WidgetLink.assistant(ask: c.t("Help me fund \(payee) before \(day)")) }
+        case "needsCategory":
+            let count = n.count ?? 0
+            (tone, symbol) = (.attention, "tag")
+            title = c.t("\(count) transactions need a category")
+            short = c.t("\(count) need a category")
+            let payees = n.payees ?? []
+            switch payees.count {
+            case 0: detail = ""
+            case 1: detail = count > 1 ? c.t("From \(payees[0]) and more.") : c.t("From \(payees[0]).")
+            default: detail = count > 2 ? c.t("From \(payees[0]), \(payees[1]) and more.") : c.t("From \(payees[0]) and \(payees[1]).")
+            }
+            fix = c.t("Categorize")
+            link = WidgetLink.uncategorized
+        case "runningOut":
+            let day = WidgetDates.dayMonth(n.date ?? "", c.locale)
+            (tone, symbol) = (.accent, "gauge.with.dots.needle.33percent")
+            title = c.t("\(name) may run out around \(day)")
+            short = c.t("\(name) may run out \(day)")
+            detail = c.t("Spending \(c.money(n.pace ?? 0)) a day; \(c.money(n.daily ?? 0)) a day lasts the month.")
+            fix = c.t("See \(name)")
+            link = WidgetLink.category(n.categoryId ?? "")
+            if askOn { ask = WidgetLink.assistant(ask: c.t("How can I make \(name) last the month?")) }
+        default: // newMonth
+            (tone, symbol) = (.positive, "sparkle")
+            let month = WidgetDates.monthName(n.date ?? "", c.locale)
+            title = c.t("\(amount) to assign for \(month)")
+            short = c.t("\(amount) to assign")
+            detail = c.t("Give the new month's money its jobs.")
+            fix = c.t("Assign")
+            link = WidgetLink.unassigned
+        }
+    }
+
+    init(waiting: WidgetAssistant.Waiting, _ c: WidgetContext) {
+        id = "assistantWaiting"
+        (tone, symbol, assistant) = (.brand, "sparkles", true)
+        title = c.t("\(waiting.count) changes waiting")
+        short = title
+        detail = waiting.titles.prefix(2).joined(separator: c.rightToLeft ? "، " : ", ")
+        fix = c.t("Review")
+        link = WidgetLink.assistant(thread: waiting.threadId)
+    }
+
+    init(note: WidgetAssistant.Note, _ c: WidgetContext) {
+        id = "weeklyNote"
+        (tone, symbol, assistant) = (.brand, "sparkles", true)
+        title = c.t("This week")
+        short = title
+        detail = note.text
+        fix = c.t("Ask more")
+        link = WidgetLink.assistant(thread: note.threadId)
+    }
+}
+
+// MARK: - Money and dates
+
+enum WidgetMoney {
+    /// Cents as text, exactly as Money.plain writes them: no floating point, the budget's marks.
+    static func format(_ amount: Int64, _ style: WidgetFormat) -> String {
+        var digits = String(amount.magnitude)
+        while digits.count < 3 { digits = "0" + digits }
+        let whole = Array(digits.dropLast(2))
+        var grouped = ""
+        for (index, digit) in whole.enumerated() {
+            if index > 0 && (whole.count - index) % 3 == 0 { grouped += style.group }
+            grouped.append(digit)
+        }
+        let number = grouped + style.decimal + digits.suffix(2)
+        let sign = amount < 0 ? "-" : ""
+        switch style.symbolPlacement {
+        case "before": return sign + style.symbol + (style.symbol == style.currency ? " " : "") + number
+        case "none": return sign + number
+        default: return sign + number + " " + style.symbol
+        }
+    }
+
+    /// Whole units only, for a ring's centre ("$96", "1.2K").
+    static func compact(_ amount: Int64, _ style: WidgetFormat) -> String {
+        let units = amount / 100
+        let magnitude = units.magnitude
+        let body: String
+        if magnitude >= 1_000_000 { body = String(format: "%.1fM", Double(magnitude) / 1_000_000) }
+        else if magnitude >= 10_000 { body = "\(magnitude / 1000)K" }
+        else if magnitude >= 1000 { body = String(format: "%.1fK", Double(magnitude) / 1000) }
+        else { body = "\(magnitude)" }
+        let sign = amount < 0 ? "-" : ""
+        if style.symbolPlacement == "before" && style.symbol.count <= 2 { return sign + style.symbol + body }
+        return sign + body
+    }
+}
+
+enum WidgetDates {
+    static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }
+
+    static func iso(_ date: Date) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 2000, parts.month ?? 1, parts.day ?? 1)
+    }
+
+    static func month(_ date: Date) -> String { String(iso(date).prefix(7)) }
+
+    static func daysLeft(_ date: Date) -> Int {
+        let range = calendar.range(of: .day, in: .month, for: date)?.count ?? 30
+        return range - calendar.component(.day, from: date) + 1
+    }
+
+    static func day(_ iso: String) -> Date? {
+        let parts = iso.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+
+    private static func formatted(_ iso: String, _ template: String, _ locale: Locale) -> String {
+        guard let date = day(iso.count == 7 ? iso + "-01" : iso) else { return iso }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        return formatter.string(from: date)
+    }
+
+    /// "Sun 20 Dec".
+    static func dayMonth(_ iso: String, _ locale: Locale) -> String { formatted(iso, "EEEdMMM", locale) }
+    /// "SUN" over "20", for Coming up's date tiles.
+    static func weekday(_ iso: String, _ locale: Locale) -> String { formatted(iso, "EEE", locale).uppercased(with: locale) }
+    static func dayNumber(_ iso: String) -> String { iso.count >= 10 ? String(Int(iso.suffix(2)) ?? 0) : "" }
+    /// "December".
+    static func monthName(_ iso: String, _ locale: Locale) -> String { formatted(iso, "LLLL", locale) }
+
+    /// The next midnights after `date`, for timeline entries.
+    static func midnights(after date: Date, count: Int) -> [Date] {
+        var out: [Date] = []
+        var next = calendar.startOfDay(for: date)
+        for _ in 0..<count {
+            next = calendar.date(byAdding: .day, value: 1, to: next) ?? next.addingTimeInterval(86_400)
+            out.append(next)
+        }
+        return out
+    }
+}
+
+// MARK: - Links
+
+/// `urbudget://open/<place>`: where every tap on a widget goes (the app's AppActions routes them).
+enum WidgetLink {
+    static func make(_ place: String, _ query: [String: String] = [:]) -> URL {
+        var parts = URLComponents()
+        parts.scheme = "urbudget"
+        parts.host = "open"
+        parts.path = "/" + place
+        let items = query.filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        if !items.isEmpty { parts.queryItems = items }
+        return parts.url ?? URL(string: "urbudget://open/budget")!
+    }
+
+    static let budget = make("budget")
+    static let unassigned = make("unassigned")
+    static let scheduled = make("scheduled")
+    static let uncategorized = make("uncategorized")
+    static let reports = make("reports")
+    static let settings = make("widgets")
+    static func category(_ id: String) -> URL { make("category", ["id": id]) }
+    static func cover(_ id: String, amount: Int64) -> URL { make("cover", ["id": id, "amount": String(amount)]) }
+    static func assign(_ id: String, amount: Int64) -> URL { make("assign", ["id": id, "amount": String(amount)]) }
+    static func new(payee: String = "", category: String = "", account: String = "") -> URL {
+        make("new", ["payee": payee, "category": category, "account": account])
+    }
+    static func assistant(ask: String = "", thread: String? = nil, receipt: Bool = false) -> URL {
+        make("assistant", ["ask": ask, "thread": thread ?? "", "receipt": receipt ? "1" : ""])
+    }
+}
+
+/// A `urbudget://open/…` link, read.
+enum WidgetRoute: Equatable {
+    case budget, unassigned, scheduled, uncategorized, reports, widgets
+    case category(String)
+    case cover(String, amount: Int64)
+    case assign(String, amount: Int64)
+    case new(payee: String, category: String, account: String)
+    case assistant(ask: String, thread: String, receipt: Bool)
+
+    init?(_ url: URL) {
+        guard url.scheme?.lowercased() == "urbudget", url.host?.lowercased() == "open" else { return nil }
+        let query = Dictionary(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map { ($0.name, $0.value ?? "") } ?? [],
+                               uniquingKeysWith: { first, _ in first })
+        let value = { (key: String) in query[key] ?? "" }
+        let amount = Int64(value("amount")) ?? 0
+        switch url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) {
+        case "budget": self = .budget
+        case "unassigned": self = .unassigned
+        case "scheduled": self = .scheduled
+        case "uncategorized": self = .uncategorized
+        case "reports": self = .reports
+        case "widgets": self = .widgets
+        case "category": guard !value("id").isEmpty else { return nil }; self = .category(value("id"))
+        case "cover": guard !value("id").isEmpty else { return nil }; self = .cover(value("id"), amount: amount)
+        case "assign": guard !value("id").isEmpty else { return nil }; self = .assign(value("id"), amount: amount)
+        case "new": self = .new(payee: value("payee"), category: value("category"), account: value("account"))
+        case "assistant": self = .assistant(ask: value("ask"), thread: value("thread"), receipt: value("receipt") == "1")
+        default: return nil
+        }
+    }
+}
+
+// MARK: - Colours
+
+/// UrBudget's colours (UI/Theme.swift), for the widgets, which don't have the app's theme.
+extension Color {
+    static func widget(light: UInt32, dark: UInt32) -> Color {
+        Color(UIColor { traits in
+            let value = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                           blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+        })
+    }
+
+    static let wgAccent = widget(light: 0x0068DA, dark: 0x5B93FF)
+    static let wgPositive = widget(light: 0x197A35, dark: 0x56C67F)
+    static let wgNegative = widget(light: 0xCC2229, dark: 0xFF8077)
+    static let wgWarning = widget(light: 0xAD4F00, dark: 0xE2B44A)
+    static let wgAttention = widget(light: 0xFFCC00, dark: 0xE2B44A)
+    static let wgOnAttention = widget(light: 0x1D1D1F, dark: 0x14161A)
+    static let wgZero = widget(light: 0xE9E9EE, dark: 0x252A3C)
+    static let wgOnSolid = widget(light: 0xFFFFFF, dark: 0x0C0E18)
+    static let wgSurface = widget(light: 0xFFFFFF, dark: 0x171A28)
+    static let wgBand = widget(light: 0xF2F2F7, dark: 0x1D2133)
+    static let wgBrand = widget(light: 0x6D4AE8, dark: 0xA88FFF)
+    static let wgBrandSoft = widget(light: 0xEFEBFD, dark: 0x2A2150)
+    static let wgAccentSoft = widget(light: 0xE8F1FE, dark: 0x1B2944)
+    static let wgText = widget(light: 0x1D1D1F, dark: 0xE5E8EC)
+    static let wgMuted = widget(light: 0x65656C, dark: 0x8C91A7)
+
+    /// The Available pill's fill for a status (CategoryStatus).
+    static func wgStatus(_ status: String) -> Color {
+        switch status {
+        case "positive": return .wgPositive
+        case "underfunded", "credit": return .wgWarning
+        case "negative": return .wgNegative
+        default: return .wgZero
+        }
+    }
+}
+
+extension WidgetNudge.Tone {
+    var ink: Color {
+        switch self {
+        case .negative: return .wgNegative
+        case .warning: return .wgWarning
+        case .attention: return .wgOnAttention
+        case .accent: return .wgAccent
+        case .brand: return .wgBrand
+        case .positive: return .wgPositive
+        }
+    }
+
+    var soft: Color {
+        switch self {
+        case .negative: return .wgNegative.opacity(0.14)
+        case .warning: return .wgWarning.opacity(0.16)
+        case .attention: return .wgAttention
+        case .accent: return .wgAccentSoft
+        case .brand: return .wgBrandSoft
+        case .positive: return .wgPositive.opacity(0.14)
+        }
+    }
+}
+
+// MARK: - Sample
+
+/// The example budget of the proposal's mockups: the widget gallery's preview, and tests.
+enum WidgetSample {
+    static func file(language: String = "en", today: String = "2026-12-17") -> WidgetFile {
+        func category(_ id: String, _ name: String, _ group: String, assigned: Int64, available: Int64, status: String,
+                      needed: Int64 = 0, spentWeek: Int64 = 0, purchases: Int = 4, runsOut: String? = nil) -> WidgetSnapshot.Category {
+            let spent = max(0, assigned - available)
+            return WidgetSnapshot.Category(id: id, name: name, group: group, hidden: false, payment: false, assigned: assigned,
+                                           activity: -spent, available: available, status: status, needed: needed, progress: nil,
+                                           daily: available > 0 ? available / 15 : nil, spent: spent, spentWeek: spentWeek,
+                                           purchases: purchases, runsOut: runsOut)
+        }
+        let arabic = language == "ar"
+        let n = { (en: String, ar: String) in arabic ? ar : en }
+        let categories = [
+            category("groceries", n("Groceries", "البقالة"), n("Everyday", "يومي"), assigned: 60000, available: 18765, status: "positive",
+                     spentWeek: 10235, runsOut: "2026-12-24"),
+            category("dining", n("Dining out", "المطاعم"), n("Everyday", "يومي"), assigned: 25000, available: 9600, status: "positive", spentWeek: 15400),
+            category("coffee", n("Coffee", "القهوة"), n("Everyday", "يومي"), assigned: 6000, available: -1240, status: "negative", spentWeek: 2840),
+            category("phone", n("Mobile plan", "باقة الجوال"), n("Bills", "الفواتير"), assigned: 5000, available: 5000, status: "underfunded", needed: 1500, purchases: 0),
+            category("fuel", n("Fuel", "الوقود"), n("Everyday", "يومي"), assigned: 16000, available: 3820, status: "positive", spentWeek: 4500),
+            category("gifts", n("Gifts", "الهدايا"), n("Saving", "ادخار"), assigned: 20000, available: 14000, status: "positive", purchases: 1),
+        ]
+        var days: [Int64] = []
+        var total: Int64 = 0
+        for amount in [4200, 6500, 1800, 9000, 2500, 6000, 11000, 3000, 5500, 4800, 7200, 2000, 9500, 5800, 6600, 8000, 7600] as [Int64] {
+            total += amount
+            days.append(total)
+        }
+        let snapshot = WidgetSnapshot(
+            today: today, month: String(today.prefix(7)), daysInMonth: 31, daysLeft: 15, name: n("Home", "المنزل"), currency: "USD",
+            readyToAssign: 24000, needsCategory: 3, assigned: 482000, activity: -310400, available: 171600,
+            spending: .init(assigned: 160000, spent: total, days: days), categories: categories,
+            upcoming: [
+                .init(scheduleId: "s1", date: "2026-12-20", payee: n("Mobile plan", "باقة الجوال"), amount: 6500, categoryId: "phone",
+                      categoryName: n("Mobile plan", "باقة الجوال"), status: "short", short: 1500),
+                .init(scheduleId: "s2", date: "2026-12-21", payee: n("Streaming", "البث"), amount: 1199, categoryId: "dining",
+                      categoryName: n("Dining out", "المطاعم"), status: "funded", short: 0),
+                .init(scheduleId: "s3", date: "2026-12-28", payee: n("Car insurance", "تأمين السيارة"), amount: 14200, categoryId: "gifts",
+                      categoryName: nil, status: "funded", short: 0),
+                .init(scheduleId: "s4", date: "2027-01-01", payee: n("Rent", "الإيجار"), amount: 145000, categoryId: "rent",
+                      categoryName: nil, status: "later", short: 0),
+            ],
+            payees: [
+                .init(payee: n("Corner Café", "مقهى الزاوية"), accountId: "checking", categoryId: "coffee", categoryName: n("Coffee", "القهوة"), amount: 475, count: 9),
+                .init(payee: n("Fresh Market", "السوق الطازج"), accountId: "checking", categoryId: "groceries", categoryName: n("Groceries", "البقالة"), amount: 8420, count: 6),
+                .init(payee: n("Fuel stop", "محطة الوقود"), accountId: "card", categoryId: "fuel", categoryName: n("Fuel", "الوقود"), amount: 4500, count: 4),
+            ],
+            nudges: [
+                .init(kind: "overspent", categoryId: "coffee", name: n("Coffee", "القهوة"), amount: 1240, coverable: true),
+                .init(kind: "billShort", categoryId: "phone", name: n("Mobile plan", "باقة الجوال"), amount: 1500, date: "2026-12-20",
+                      payee: n("Mobile plan", "باقة الجوال"), scheduleId: "s1"),
+                .init(kind: "needsCategory", count: 3, payees: [n("Fresh Market", "السوق الطازج"), n("Fuel stop", "محطة الوقود")]),
+                .init(kind: "runningOut", categoryId: "groceries", name: n("Groceries", "البقالة"), date: "2026-12-24", pace: 2426, daily: 1251),
+            ])
+        return WidgetFile(writtenAt: Date().timeIntervalSince1970, language: language, format: WidgetFormat(), snapshot: snapshot,
+                          assistant: WidgetAssistant(connected: true, waiting: .init(count: 2, threadId: "t1", titles: [n("Cover Coffee", "تغطية القهوة"), n("Categorize 3 transactions", "تصنيف 3 معاملات")]),
+                                                     note: .init(text: n("You spent $318, $42 less than a usual week. Coffee went over; Dining out still has $96 for 15 days.",
+                                                                         "أنفقت 318$، أقل بـ42$ من أسبوع معتاد. تجاوزت القهوة ميزانيتها، وما زال في المطاعم 96$ لـ15 يومًا."),
+                                                                 threadId: "t2", writtenAt: (WidgetDates.day("2026-12-13") ?? Date()).timeIntervalSince1970)))
+    }
+
+    /// 17 December 2026 at noon, the sample's day.
+    static var date: Date { WidgetDates.day("2026-12-17") ?? Date() }
+}

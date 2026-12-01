@@ -5,6 +5,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>app.urbudget.account-sync</string>
+		<string>app.urbudget.widgets</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
@@ -76,6 +77,8 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>UrBudget uses the camera to scan the code that adds a device to sync.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -190,5 +193,7 @@
 			</dict>
 		</dict>
 	</array>
+	<key>UrBudgetAppGroup</key>
+	<string>$(APP_GROUP)</string>
 </dict>
 </plist>

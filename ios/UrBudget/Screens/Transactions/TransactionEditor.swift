@@ -323,6 +323,9 @@ struct TransactionEditor: View {
         guard let original else {
             account = defaultAccount
             status = newStatus
+            // Quick add on a widget: a payee used often, with its category.
+            payee = request.payee
+            category = request.category
             keypad = true
             return
         }

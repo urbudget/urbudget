@@ -32,6 +32,7 @@ pub mod store;
 pub mod sync_merge;
 pub mod sync_storage;
 pub mod targets;
+pub mod widgets;
 pub mod workflows;
 pub mod ynab;
 pub mod ynab_files;

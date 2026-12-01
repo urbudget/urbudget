@@ -853,7 +853,9 @@ private fun balanced(rows: List<SplitDraft>, total: Long): List<SplitDraft> {
  */
 @Composable
 internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initialAccount: String, vm: BudgetViewModel, close: () -> Unit, saveOverride: ((JSONObject) -> Unit)? = null, dialogTitle: String? = null, extraFields: (@Composable () -> Unit)? = null,
-                               summary: JSONObject? = null, host: FormHost? = null, categorizeTransfers: Boolean = true) {
+                               summary: JSONObject? = null, host: FormHost? = null, categorizeTransfers: Boolean = true,
+                               /** A new transaction's payee, category and account, filled in by a widget's Quick add or a shopping run. */
+                               prefill: JSONObject? = null) {
     val placed = host ?: if (wideWindow()) FormHost.SideWindow else FormHost.Screen
     val pane = (placed as? FormHost.Beside)?.pane
     val editorState by vm.state.collectAsStateWithLifecycle()
@@ -870,8 +872,11 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     // Payees most used first, each with its usual category, worked out once off the main thread.
     val payees by produceState(emptyList<PayeeInfo>(), budget) { value = withContext(Dispatchers.Default) { payeeIndex(budget) } }
     val toast = LocalToast.current
-    var account by remember { mutableStateOf(original?.text("accountId") ?: initialAccount.ifBlank { accounts.firstOrNull { it.text("kind") != "tracking" }?.text("id") ?: accounts.firstOrNull()?.text("id") ?: "" }) }
-    var payee by remember { mutableStateOf(original?.text("payee") ?: "") }
+    // A widget's payee, category and account apply to a new transaction, each only while it's still in the budget.
+    val filled = prefill?.takeIf { original == null }
+    val filledAccount = filled?.text("accountId")?.takeIf { id -> accounts.any { it.text("id") == id } }
+    var account by remember { mutableStateOf(original?.text("accountId") ?: filledAccount ?: initialAccount.ifBlank { accounts.firstOrNull { it.text("kind") != "tracking" }?.text("id") ?: accounts.firstOrNull()?.text("id") ?: "" }) }
+    var payee by remember { mutableStateOf(original?.text("payee") ?: filled?.text("payee") ?: "") }
     var date by remember { mutableStateOf(original?.text("date") ?: LocalDate.now().toString()) }
     var memo by remember { mutableStateOf(original?.text("memo") ?: "") }
     val pad = rememberPad(original?.optLong("amount")?.let { abs(it) })
@@ -889,7 +894,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     // Income with no category opens on Unassigned, marked or not, as the money counts it.
     // A category wins over a mark left from before it was given one: saving keeps the category.
     val unassignedLine = remember(budget) { Uncategorized(budget) }.let { u -> { part: JSONObject -> original != null && u.unassigned(original, part) } }
-    var category by remember { mutableStateOf(original?.rows("splits")?.firstOrNull()?.let { if (unassignedLine(it)) Unassigned else it.text("categoryId") } ?: "") }
+    var category by remember { mutableStateOf(original?.rows("splits")?.firstOrNull()?.let { if (unassignedLine(it)) Unassigned else it.text("categoryId") }
+        ?: filled?.text("categoryId")?.takeIf { budget.row("categories", it) != null } ?: "") }
     // Split lines are each one's share of the total, entered without a sign, as on the desktop.
     val splitSign = if ((original?.optLong("amount") ?: 0) < 0) -1 else 1
     var splitRows by remember { mutableStateOf(original?.rows("splits")?.map { SplitDraft(it, if (unassignedLine(it)) Unassigned else it.text("categoryId"), amountText(it.optLong("amount") * splitSign), it.text("memo"), it.text("transferAccountId"), it.text("payee"), it.text("transferStatus", "uncleared")) }.orEmpty()) }

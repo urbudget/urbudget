@@ -274,6 +274,7 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
             ListCard {
                 ListRow(stringResource(R.string.page_library), subtitle = stringResource(R.string.page_library_detail), icon = Icons.Outlined.FolderOpen, onClick = { navigate("Budget library") }, divider = true)
                 ListRow(stringResource(R.string.page_account_sync), subtitle = stringResource(R.string.page_account_sync_detail), icon = Icons.Outlined.CloudSync, onClick = { navigate("Account & sync") }, divider = true)
+                ListRow(stringResource(R.string.widget_settings_title), subtitle = stringResource(R.string.widget_settings_detail), icon = Icons.Outlined.Widgets, onClick = { navigate("Widgets") }, divider = true)
                 FeedbackRow(divider = true)
                 RateRow()
             }

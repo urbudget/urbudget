@@ -113,6 +113,8 @@ class BudgetViewModel internal constructor(application: Application, private val
                 pages.forget(); warmer.forget()
             }
             retryOperation = null
+            // The home-screen widgets are written again once changes settle (widgets/WidgetRefresher.kt).
+            app.urbudget.nativeapp.widgets.WidgetRefresher.budgetShown(getApplication(), snapshot.budget)
             mutableState.update { it.copy(budget = snapshot.budget, summary = snapshot.summary, reports = snapshot.reports,
                 month = snapshot.month, undoAvailable = snapshot.undoAvailable, recoveryAvailable = snapshot.recoveryAvailable, redoAvailable = snapshot.redoAvailable, budgetIdentity = snapshot.identity, budgetRevision = snapshot.revision, error = null, loading = false) }
         }

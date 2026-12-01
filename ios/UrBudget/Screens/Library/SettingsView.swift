@@ -52,6 +52,14 @@ struct SettingsView: View {
                 formatSection(budget)
             }
             preferencesSection
+            Section {
+                NavigationLink { WidgetSettingsView() } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Widgets")
+                        Text("Nudges, the assistant and privacy on your Home Screen and Lock Screen").font(.footnote).foregroundStyle(Color.secondary)
+                    }
+                }
+            }
             helpSection
             if store.budget != nil {
                 Section("History") {

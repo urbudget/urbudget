@@ -35,6 +35,7 @@ Android Studio shows them as one.
 | `app/build.gradle.kts` | The app's version, dependencies, signing and the Rust build task |
 | `app/src/main/java/app/urbudget/nativeapp` | `MainActivity.kt`, the engine bridge (`NativeBridge.kt`), `BudgetRepository`, `BudgetPatch` and `BudgetViewModel`, money, register and report helpers |
 | `app/src/main/java/app/urbudget/nativeapp/ui` | Every screen and shared control; `App.kt` is the root, `Theme.kt` and `Design.kt` the look |
+| `app/src/main/java/app/urbudget/nativeapp/widgets` | Home-screen widgets (Jetpack Glance), the file they draw, their links into the app, the Quick Settings tile, shortcuts, shopping runs and the weekly note |
 | `app/src/main/res`, `AndroidManifest.xml` | Icon, styles, file sharing and backup rules |
 | `app/src/test` | Unit tests that run on the computer |
 | `app/src/androidTest` | Tests that run on an emulator ([how](#instrumented-checks)); `cases/` holds their scripts |
@@ -97,6 +98,29 @@ import matches or sync merges.
 | YNAB | Multiple saved tokens, plans, delta sync with full-download fallback, conflict/discrepancy review, ZIP and Register/Plan CSV imports |
 | Languages | English and Arabic from string resources, chosen in Settings & data or Android's own app-language settings (System by default); Arabic lays the app out right to left, keeping amounts and charts left to right ([languages guide](../docs/LOCALIZATION.md)) |
 | Assistant | ChatGPT browser sign-in, OpenAI/Anthropic keys, model/settings, the notice of what's sent, streamed conversations with what the assistant is doing, cancel/history (rename, search, continue in a new one)/export, files/photos, what goes with a message, shared tools, cards drawn from the core's actions (review/apply/undo/restore/refine/discard, questions, figures, deletes, changes to accounts, Show in the budget and Show in the app for a page the assistant points to; on a bank-text card, rows of the open review changed, a text in parts), notes for the assistant, bank-file conversion review, workbook generation, report replies/printing/sharing |
+
+## Home-screen widgets
+
+Ten Glance widgets ([the plan](../docs/plans/2026-12-02-widgets.md)): Left to spend, Envelopes,
+Unassigned, Quick add, Coming up, Month, Needs you, Ask the assistant, Assistant and Bank
+messages. They draw one file and nothing else: `widgets/WidgetRefresher.kt` asks the engine for
+`widgetSnapshot` (`crates/urbudget-core/src/widgets.rs`) about a second after the budget changes,
+when the app comes forward, after a background sync, after Bank messages reads texts, and from a
+WorkManager job just after midnight (`WidgetWorker`), adds the budget's number format, the
+Widgets settings, the assistant's waiting cards (`assistant_waiting`) and weekly note, and Bank
+messages' review, writes `files/widgets/widget.json` and redraws every placed widget. A widget
+recomputes a day's share and days left for the day it draws; a file from an earlier month draws
+"Open UrBudget to update". Every tap is a `urbudget://open/…` link (`widgets/WidgetLinks.kt`)
+that `MainActivity` hands to `App.kt`: money-changing places open their sheet filled in (Cover,
+Assign, the editor), so a widget never changes the budget. **Settings & data → Widgets** places
+widgets (`requestPinAppWidget`), switches the nudges, the assistant's parts (only once it's
+connected, all off at first), colours without amounts and Match wallpaper (Android 12 and later;
+green, amber and red stay UrBudget's). Left to spend and Envelopes are configured as they're
+placed (`WidgetConfigActivity`). Also here: a Quick Settings tile and app icon shortcuts for New
+transaction (Bank messages, and Read a receipt while the assistant is connected), and a
+category's **Start a shopping run**: an ongoing notification of what's left (a live update on
+Android 16) with **+ Add** and **End**, ending after two hours. Widget pickers on Android 15 and
+later preview each widget drawn from an example budget (`WidgetSamples`), never the person's.
 
 Desktop window controls, updater delivery and OS-specific shell integration stay
 with their platform hosts. Android uses Google Play delivery, native pickers,

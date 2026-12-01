@@ -87,9 +87,44 @@ final class AppActions {
         return true
     }
 
+    /// What a new transaction opens with when a widget asked for it: a payee used often, with its
+    /// category and account. Taken with `pending`.
+    struct NewTransaction: Equatable {
+        var payee = ""
+        var category = ""
+        var account = ""
+    }
+    var newTransaction = NewTransaction()
+
+    /// A widget's link (`urbudget://open/…`), for the tabs to go to. Each is its own, so the same
+    /// link tapped again goes there again.
+    struct Link: Equatable {
+        var id = UUID()
+        var route: WidgetRoute
+    }
+    var link: Link?
+
+    /// What Budget opens for a widget's link: a category, Cover overspending or Assign for one,
+    /// or the Unassigned sheet. Budget clears it once it has.
+    var budgetRequest: Link?
+
+    /// Takes a widget's link; false for any other (a sync code's).
+    @discardableResult
+    func open(_ url: URL) -> Bool {
+        guard let route = WidgetRoute(url) else { return false }
+        if case .new(let payee, let category, let account) = route {
+            newTransaction = NewTransaction(payee: payee, category: category, account: account)
+            pending = .newTransaction
+        } else {
+            link = Link(route: route)
+        }
+        return true
+    }
+
     @discardableResult
     func handle(_ item: UIApplicationShortcutItem) -> Bool {
         guard item.type == Self.newTransactionType else { return false }
+        newTransaction = NewTransaction()
         pending = .newTransaction
         return true
     }
@@ -103,6 +138,7 @@ struct AddTransactionIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        AppActions.shared.newTransaction = .init()
         AppActions.shared.pending = .newTransaction
         return .result()
     }
@@ -119,7 +155,10 @@ struct UrBudgetShortcuts: AppShortcutsProvider {
 /// Hands the Home Screen quick action to `AppActions`, at launch and while the app runs.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        MainActor.assumeIsolated { SyncBackground.register() }
+        MainActor.assumeIsolated {
+            SyncBackground.register()
+            WidgetBackground.register()
+        }
         return true
     }
 

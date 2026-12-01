@@ -27,6 +27,7 @@ final class PageLoadingGuardTests: XCTestCase {
         "Screens/Assistant/AssistantView.swift:AssistantView.body": "How often a running reply catches up on events it missed.",
         "Screens/Assistant/AssistantView.swift:AssistantView.toEnd": "Keeps a reply's end in view while its last lines are laid out.",
         "Screens/Assistant/AssistantView.swift:AssistantReplyActions.body": "How long a reply's Copy shows its checkmark once it has copied.",
+        "Screens/Assistant/AssistantView.swift:AssistantView.fromWidget": "A widget's question waits for the assistant's status to arrive before it's sent.",
         "Screens/Planning/LoanPlannerView.swift:LoanEditor.project": "Typing settles before the payoff plan is worked out.",
         "Screens/Planning/LoanPlannerView.swift:LoanEditor.solve": "Typing settles before the payment needed is worked out.",
         "Screens/Planning/PayeesView.swift:PayeeRuleEditor.preview": "Typing settles before the rule is tried on every transaction.",

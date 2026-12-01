@@ -16,6 +16,10 @@ struct RegisterTarget: Hashable {
 struct MoveRequest: Hashable {
     var category: String
     var direction: String
+    /// Where the money comes from and how much, when a widget's link says (Assign from Unassigned
+    /// what a bill is short).
+    var from: String?
+    var amount: Int64?
 }
 
 enum BudgetSheet: Identifiable {
@@ -186,6 +190,8 @@ struct BudgetView: View {
         .assistant($asking)
         .cover(item: $launchEditor) { TransactionEditor(request: $0) }
         .onAppear(perform: loadFolds)
+        // A widget's link: a category, Cover overspending or Assign for one, or Unassigned.
+        .onChange(of: AppActions.shared.budgetRequest, initial: true) { _, request in takeWidgetRequest(request) }
         .onChange(of: collapsed) { _, folds in
             guard foldsLoaded, let key = store.budgetKey else { return }
             UserDefaults.standard.set(Array(folds), forKey: "folds.\(key)")
@@ -252,6 +258,24 @@ struct BudgetView: View {
                 .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
                 .overlay(alignment: .bottomTrailing) { AddTransactionButton(compact: addCompact, guide: true) }
                 .startPaneContent()
+        }
+    }
+
+    private func takeWidgetRequest(_ request: AppActions.Link?) {
+        guard let request else { return }
+        AppActions.shared.budgetRequest = nil
+        let known = { (id: String) in store.budget?.row("categories", id: id) != nil }
+        switch request.route {
+        case .category(let id) where known(id):
+            show(.category(id, assign: false))
+        case .cover(let id, _) where known(id):
+            sheet = .move(MoveRequest(category: id, direction: "from"))
+        case .assign(let id, let amount) where known(id):
+            sheet = .move(MoveRequest(category: id, direction: "from", from: Unassigned, amount: amount > 0 ? amount : nil))
+        case .unassigned:
+            sheet = .unassigned
+        default:
+            break
         }
     }
 

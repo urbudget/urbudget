@@ -155,6 +155,9 @@ dependencies {
     // Custom Tabs: pages the services open show over the app, and their close button comes back to it.
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.work:work-runtime-ktx:2.11.2")
+    // Home-screen widgets (widgets/), drawn from the file the app writes for them.
+    implementation("androidx.glance:glance-appwidget:1.2.0")
+    implementation("androidx.glance:glance-material3:1.2.0")
     // Scanning the one-time code that adds a device to sync (ui/CodeScanner.kt): the camera through
     // CameraX, and ZXing to read the code from its frames on the phone. No scanner of Google's or
     // anyone's is called, so nothing the camera sees leaves the device.

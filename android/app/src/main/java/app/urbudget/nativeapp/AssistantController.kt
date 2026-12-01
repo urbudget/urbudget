@@ -405,6 +405,11 @@ class AssistantController(
     /** Puts `text` in the composer, unsent: after what's already typed there, never over it. */
     fun prefill(text: String) { composer.text = assistantDraftWith(composer.text, text) }
 
+    /** Asks the panel to open its file picker, as a widget's Read a receipt does: counted, so each ask is taken once. */
+    val pickRequests = MutableStateFlow(0)
+    var picksTaken = 0
+    fun pickFile() { pickRequests.update { it + 1 } }
+
     /**
      * Something handed over from a page with "Ask the assistant": transactions to go with the next
      * message (the first 200 of them), a category to ask about, words to start from. It's for a new

@@ -99,7 +99,7 @@ internal data class RegisterTarget(val category: String = "", val account: Strin
 @Composable
 internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: String, onMonth: (String) -> Unit, vm: BudgetViewModel,
                           bar: @Composable RowScope.() -> Unit, onTransactions: (RegisterTarget) -> Unit, onPayCard: (String) -> Unit,
-                          addAccount: () -> Unit, showing: Showing? = null) {
+                          addAccount: () -> Unit, showing: Showing? = null, request: BudgetRequest? = null) {
     val currency = budget.text("currency")
     // With no accounts there's no money to plan yet, so the list leads with adding one.
     val noAccounts = remember(budget) { budget.rows("accounts").isEmpty() }
@@ -131,6 +131,22 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     var tip by remember { mutableStateOf<GuideTip?>(null) }
     var lesson by remember { mutableStateOf(false) }
     BackHandler(filter != "all") { filter = "all" }
+    // A widget's tap (App.kt): this month's category, Cover or Assign filled in, or the Unassigned sheet.
+    var requestDone by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(request?.key, month, summary != null) {
+        val asked = request?.takeIf { it.key != requestDone } ?: return@LaunchedEffect
+        val thisMonth = YearMonth.now().toString()
+        if (month != thisMonth) { onMonth(thisMonth); return@LaunchedEffect }
+        if (summary == null) return@LaunchedEffect
+        requestDone = asked.key
+        val known = asked.id?.takeIf { budget.row("categories", it) != null }
+        when (asked.kind) {
+            "category" -> openCategory = known
+            "cover" -> known?.let { moving = MoveRequest(it, "from") }
+            "assign" -> known?.let { moving = MoveRequest(it, "from", from = Unassigned, amount = asked.amount) }
+            "unassigned" -> assigning = true
+        }
+    }
     // The marks are for finding the rows: once a category is opened they've done that.
     LaunchedEffect(openCategory) { if (openCategory != null) marked = emptySet() }
     // The model for this month: built on a worker once per snapshot, and kept, so the tab opens on its
@@ -508,7 +524,10 @@ internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: 
 }
 
 /** A request to move money: the category it starts from, and whether money goes to or comes from another. */
-internal data class MoveRequest(val category: String, val direction: String)
+internal data class MoveRequest(val category: String, val direction: String, val from: String? = null, val amount: Long? = null)
+
+/** Something a widget asked Budget to open (App.kt takes the link): a category, Cover or Assign filled in, or the Unassigned sheet. Each is taken once. */
+internal data class BudgetRequest(val key: Int, val kind: String, val id: String? = null, val amount: Long? = null)
 
 /**
  * The month in the middle of the top bar, with the months either side a tap away. It names [shown], the

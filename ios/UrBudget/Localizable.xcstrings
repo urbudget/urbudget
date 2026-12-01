@@ -32537,6 +32537,1516 @@
           }
         }
       }
+    },
+    "%@ a day" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⁨%@⁩ في اليوم"
+          }
+        }
+      }
+    },
+    "%@ is %@ over" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تجاوزت ⁨%1$@⁩ بمقدار ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "%@ is %@ short" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينقص ⁨%1$@⁩ مبلغ ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "%@ is due %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستحق ⁨%1$@⁩ في ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "%@ left" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بقي ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "%@ may run out %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد تنفد ⁨%1$@⁩ في ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "%@ may run out around %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد تنفد ⁨%1$@⁩ نحو ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "%@ more assigned than you have" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خصّصت ⁨%@⁩ أكثر مما لديك"
+          }
+        }
+      }
+    },
+    "%@ more needed" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مطلوب ⁨%@⁩ إضافيًا"
+          }
+        }
+      }
+    },
+    "%@ over" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تجاوز بمقدار ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "%@ short" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينقص ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "%@ short of what's due." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينقص ⁨%@⁩ عن المستحق."
+          }
+        }
+      }
+    },
+    "%@ to assign" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⁨%@⁩ للتخصيص"
+          }
+        }
+      }
+    },
+    "%@ to assign for %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⁨%1$@⁩ للتخصيص في ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "%lld changes" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا تغييرات"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "تغيير واحد"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "تغييران"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld تغييرات"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld تغييرًا"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld تغيير"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld change"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld changes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld changes waiting" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا تغييرات بانتظارك"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "تغيير واحد بانتظارك"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "تغييران بانتظارك"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld تغييرات بانتظارك"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld تغييرًا بانتظارك"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld تغيير بانتظارك"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld change waiting"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld changes waiting"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld days left" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لم تبقَ أيام"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بقي يوم واحد"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بقي يومان"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بقيت %lld أيام"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بقي %lld يومًا"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بقي %lld يوم"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld day left"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld days left"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld need a category" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا شيء يحتاج إلى فئة"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "معاملة واحدة تحتاج إلى فئة"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "معاملتان تحتاجان إلى فئة"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld معاملات تحتاج إلى فئة"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld معاملة تحتاج إلى فئة"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld معاملة تحتاج إلى فئة"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld needs a category"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld need a category"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld transactions need a category" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا معاملات تحتاج إلى فئة"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "معاملة واحدة تحتاج إلى فئة"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "معاملتان تحتاجان إلى فئة"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld معاملات تحتاج إلى فئة"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld معاملة تحتاج إلى فئة"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld معاملة تحتاج إلى فئة"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld transaction needs a category"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld transactions need a category"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "+ New" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+ جديدة"
+          }
+        }
+      }
+    },
+    "A category running out early" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فئة تنفد مبكرًا"
+          }
+        }
+      }
+    },
+    "A category that went below zero, and more assigned than you have" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فئة نزلت تحت الصفر، أو تخصيص أكثر مما لديك"
+          }
+        }
+      }
+    },
+    "A new month's money" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مال الشهر الجديد"
+          }
+        }
+      }
+    },
+    "A scheduled bill due this week whose category is short" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فاتورة مجدولة تستحق هذا الأسبوع وينقص فئتَها المال"
+          }
+        }
+      }
+    },
+    "Add a category to your budget." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أضف فئة إلى ميزانيتك."
+          }
+        }
+      }
+    },
+    "Adding a widget" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة أداة"
+          }
+        }
+      }
+    },
+    "Adds Ask beside a nudge's fix, which opens the assistant on it" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يضيف «اسأل» بجانب حلّ التنبيه، فيفتح المساعد عليه"
+          }
+        }
+      }
+    },
+    "All clear" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كل شيء على ما يرام"
+          }
+        }
+      }
+    },
+    "All clear this month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كل شيء على ما يرام هذا الشهر"
+          }
+        }
+      }
+    },
+    "All of your money has a job" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لكل مالك مهمة"
+          }
+        }
+      }
+    },
+    "Any payee" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أي مستفيد"
+          }
+        }
+      }
+    },
+    "Ask" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسأل"
+          }
+        }
+      }
+    },
+    "Ask about a nudge" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السؤال عن تنبيه"
+          }
+        }
+      }
+    },
+    "Ask about your budget, or have it read a receipt." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسأل عن ميزانيتك، أو دعه يقرأ إيصالًا."
+          }
+        }
+      }
+    },
+    "Ask more" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسأل المزيد"
+          }
+        }
+      }
+    },
+    "Ask more ›" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسأل المزيد ›"
+          }
+        }
+      }
+    },
+    "Assign %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خصّص ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Bills due in the next two weeks, and whether their money is there." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الفواتير المستحقة خلال الأسبوعين القادمين، وهل مالها جاهز."
+          }
+        }
+      }
+    },
+    "Bills that aren't funded" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فواتير غير مموَّلة"
+          }
+        }
+      }
+    },
+    "Card spending to cover" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنفاق بالبطاقة يحتاج إلى تغطية"
+          }
+        }
+      }
+    },
+    "Cards the assistant proposed that you haven't applied or discarded" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بطاقات اقترحها المساعد ولم تطبّقها أو تتجاهلها بعد"
+          }
+        }
+      }
+    },
+    "Categories I choose" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فئات أختارها"
+          }
+        }
+      }
+    },
+    "Changes waiting for you" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تغييرات بانتظارك"
+          }
+        }
+      }
+    },
+    "Changes waiting for you, or this week's note." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تغييرات بانتظارك، أو ملاحظة هذا الأسبوع."
+          }
+        }
+      }
+    },
+    "Choose the category to watch." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر الفئة التي تتابعها."
+          }
+        }
+      }
+    },
+    "Choose which categories to show." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر الفئات التي تظهر."
+          }
+        }
+      }
+    },
+    "Connect an AI service to ask about your budget and read receipts." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اربط خدمة ذكاء اصطناعي لتسأل عن ميزانيتك وتقرأ الإيصالات."
+          }
+        }
+      }
+    },
+    "Connect an AI service, then turn on the weekly note in Settings › Widgets." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اربط خدمة ذكاء اصطناعي، ثم شغّل الملاحظة الأسبوعية من الإعدادات › الأدوات."
+          }
+        }
+      }
+    },
+    "Cover it" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غطِّها"
+          }
+        }
+      }
+    },
+    "Cover it from another category." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غطِّها من فئة أخرى."
+          }
+        }
+      }
+    },
+    "Each Sunday evening the assistant writes two sentences about your week. One request a week." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كل مساء أحد يكتب المساعد جملتين عن أسبوعك. طلب واحد في الأسبوع."
+          }
+        }
+      }
+    },
+    "End run" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنهاء"
+          }
+        }
+      }
+    },
+    "End the shopping run" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنهاء جولة التسوّق"
+          }
+        }
+      }
+    },
+    "Ended" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهت"
+          }
+        }
+      }
+    },
+    "Envelopes" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المظاريف"
+          }
+        }
+      }
+    },
+    "Even pace" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وتيرة ثابتة"
+          }
+        }
+      }
+    },
+    "Fix it" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أصلحه"
+          }
+        }
+      }
+    },
+    "From %@ and %@." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من ⁨%1$@⁩ و⁨%2$@⁩."
+          }
+        }
+      }
+    },
+    "From %@ and more." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من ⁨%@⁩ وغيره."
+          }
+        }
+      }
+    },
+    "From %@, %@ and more." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من ⁨%1$@⁩ و⁨%2$@⁩ وغيرهما."
+          }
+        }
+      }
+    },
+    "From %@." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من ⁨%@⁩."
+          }
+        }
+      }
+    },
+    "From how fast it's being spent this month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من سرعة الإنفاق منها هذا الشهر"
+          }
+        }
+      }
+    },
+    "From your assistant" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من مساعدك"
+          }
+        }
+      }
+    },
+    "Give the new month's money its jobs." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حدّد مهام مال الشهر الجديد."
+          }
+        }
+      }
+    },
+    "Help me cover the overspending in %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ساعدني في تغطية الإنفاق الزائد في ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Help me fund %@ before %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ساعدني في تمويل ⁨%1$@⁩ قبل ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "Hide amounts while locked" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إخفاء المبالغ أثناء القفل"
+          }
+        }
+      }
+    },
+    "How can I make %@ last the month?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيف أجعل ⁨%@⁩ تكفي حتى نهاية الشهر؟"
+          }
+        }
+      }
+    },
+    "In a month's first days, what's waiting to be assigned" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في أول أيام الشهر، ما ينتظر التخصيص"
+          }
+        }
+      }
+    },
+    "Left to spend" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المتبقي للإنفاق"
+          }
+        }
+      }
+    },
+    "Live Activities are turned off for UrBudget in Settings." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأنشطة المباشرة متوقفة لـUrBudget في الإعدادات."
+          }
+        }
+      }
+    },
+    "Money waiting for a job, and transactions that need a category." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مال ينتظر مهمة، ومعاملات تحتاج إلى فئة."
+          }
+        }
+      }
+    },
+    "Needs attention first" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما يحتاج انتباهًا أولًا"
+          }
+        }
+      }
+    },
+    "Needs you" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاجك"
+          }
+        }
+      }
+    },
+    "Next 14 days" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأيام الـ14 القادمة"
+          }
+        }
+      }
+    },
+    "No categories to show." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا فئات لعرضها."
+          }
+        }
+      }
+    },
+    "Nothing assigned" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُخصَّص شيء"
+          }
+        }
+      }
+    },
+    "Nothing overspent, and this week's bills are funded." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا إنفاق زائد، وفواتير هذا الأسبوع مموَّلة."
+          }
+        }
+      }
+    },
+    "Nothing scheduled in the next 14 days." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا شيء مجدول في الأيام الـ14 القادمة."
+          }
+        }
+      }
+    },
+    "Nudges" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التنبيهات"
+          }
+        }
+      }
+    },
+    "Nudges, the assistant and privacy on your Home Screen and Lock Screen" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التنبيهات والمساعد والخصوصية في الشاشة الرئيسية وشاشة القفل"
+          }
+        }
+      }
+    },
+    "Often: %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غالبًا: ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "On the Lock Screen and in StandBy, until you unlock your device" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في شاشة القفل ووضع الاستعداد، حتى تفتح قفل جهازك"
+          }
+        }
+      }
+    },
+    "One group" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مجموعة واحدة"
+          }
+        }
+      }
+    },
+    "Open UrBudget to set up your budget." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح UrBudget لإعداد ميزانيتك."
+          }
+        }
+      }
+    },
+    "Open UrBudget to update this month's figures." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح UrBudget لتحديث أرقام هذا الشهر."
+          }
+        }
+      }
+    },
+    "Open settings" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح الإعدادات"
+          }
+        }
+      }
+    },
+    "Over-assigned by %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تخصيص زائد بمقدار ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Overspending" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإنفاق الزائد"
+          }
+        }
+      }
+    },
+    "Quick add" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة سريعة"
+          }
+        }
+      }
+    },
+    "Quiet until something needs you, with the one button that fixes it." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هادئة حتى يحتاجك شيء، ومعها الزر الذي يحلّه."
+          }
+        }
+      }
+    },
+    "Read a receipt" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قراءة إيصال"
+          }
+        }
+      }
+    },
+    "Record a purchase, with the payees you use most filled in." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سجّل مشترياتك، مع المستفيدين الأكثر استخدامًا جاهزين."
+          }
+        }
+      }
+    },
+    "See %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Set up the assistant" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعداد المساعد"
+          }
+        }
+      }
+    },
+    "Shopping run · %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جولة تسوّق · ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Show colours without amounts" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إظهار الألوان دون المبالغ"
+          }
+        }
+      }
+    },
+    "Spending %@ a day; %@ a day lasts the month." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنفق ⁨%1$@⁩ في اليوم؛ و⁨%2$@⁩ في اليوم تكفي حتى نهاية الشهر."
+          }
+        }
+      }
+    },
+    "Spent %@ of %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أُنفق ⁨%1$@⁩ من ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "Start a shopping run" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدء جولة تسوّق"
+          }
+        }
+      }
+    },
+    "Take it back from a category." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استرجعه من فئة."
+          }
+        }
+      }
+    },
+    "Tap to cover it" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اضغط لتغطيتها"
+          }
+        }
+      }
+    },
+    "The assistant on widgets" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المساعد في الأدوات"
+          }
+        }
+      }
+    },
+    "The assistant's questions and a receipt reader, a tap away." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أسئلة المساعد وقارئ الإيصالات، بلمسة واحدة."
+          }
+        }
+      }
+    },
+    "The month's totals, spending against an even pace, and what needs you." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مجاميع الشهر، والإنفاق مقابل وتيرة ثابتة، وما يحتاجك."
+          }
+        }
+      }
+    },
+    "These use the AI service you connected, as the assistant does. Widgets never change your budget: they open the assistant, where you apply or discard what it proposes." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تستخدم هذه خدمة الذكاء الاصطناعي التي ربطتها، كما يفعل المساعد. لا تغيّر الأدوات ميزانيتك أبدًا: بل تفتح المساعد، حيث تطبّق ما يقترحه أو تتجاهله."
+          }
+        }
+      }
+    },
+    "This week" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الأسبوع"
+          }
+        }
+      }
+    },
+    "Touch and hold the Home Screen or the Lock Screen, tap Edit, then Add Widget, and choose UrBudget. Touch and hold a widget to choose its category." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المس الشاشة الرئيسية أو شاشة القفل مطولًا، واضغط «تعديل» ثم «إضافة أداة»، واختر UrBudget. المس أداة مطولًا لتختار فئتها."
+          }
+        }
+      }
+    },
+    "Turn on the weekly note in Settings › Widgets, and the assistant writes two sentences about your week each Sunday evening." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شغّل الملاحظة الأسبوعية من الإعدادات › الأدوات، فيكتب المساعد جملتين عن أسبوعك كل مساء أحد."
+          }
+        }
+      }
+    },
+    "Two sentences from the assistant about your week." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جملتان من المساعد عن أسبوعك."
+          }
+        }
+      }
+    },
+    "Unassigned %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غير المخصَّص ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Unassigned can cover it." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن لغير المخصَّص تغطيتها."
+          }
+        }
+      }
+    },
+    "Weekly note" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الملاحظة الأسبوعية"
+          }
+        }
+      }
+    },
+    "What's left in a category, and what that is a day." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المتبقي في فئة، وكم يعني ذلك في اليوم."
+          }
+        }
+      }
+    },
+    "Widgets" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأدوات"
+          }
+        }
+      }
+    },
+    "Widgets show how each category is doing, with no figures" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُظهر الأدوات حال كل فئة دون أرقام"
+          }
+        }
+      }
+    },
+    "Worked out on this device. A nudge appears on Envelopes and Needs you when something needs you, and leaves once it's dealt with." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُحسب على هذا الجهاز. يظهر التنبيه في «المظاريف» و«يحتاجك» عندما يحتاجك شيء، ويختفي بعد معالجته."
+          }
+        }
+      }
+    },
+    "Write a note for my home-screen widget about how this week went, using this month's figures: at most two short sentences and 160 characters, plain text with no Markdown. Name the category to watch, if there is one." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اكتب ملاحظة لأداة الشاشة الرئيسية عن سير هذا الأسبوع، مستخدمًا أرقام هذا الشهر: جملتان قصيرتان على الأكثر و160 حرفًا، نصًا عاديًا دون Markdown. اذكر الفئة التي تستحق المتابعة إن وُجدت."
+          }
+        }
+      }
+    },
+    "Your categories with what's available, and anything that needs you." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فئاتك مع المتاح فيها، وأي شيء يحتاجك."
+          }
+        }
+      }
+    },
+    "left of %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متبقٍ من ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "waiting for you" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بانتظارك"
+          }
+        }
+      }
+    },
+    "Needs more" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحتاج المزيد"
+          }
+        }
+      }
+    },
+    "On track" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على المسار"
+          }
+        }
+      }
+    },
+    "Leave empty for the category you buy from most this month." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اتركها فارغة لتظهر الفئة التي تشتري منها أكثر هذا الشهر."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

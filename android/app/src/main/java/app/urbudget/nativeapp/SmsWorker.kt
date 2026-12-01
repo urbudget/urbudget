@@ -59,6 +59,8 @@ class SmsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(co
                     inbox.saveState(identity, "last", JSONObject().put("at", System.currentTimeMillis()).put("skipped", skipped).toString())
                 }
             } else if (money > 0) notify(context, money)
+            // Bank messages' widget and nudge count what's waiting now.
+            app.urbudget.nativeapp.widgets.WidgetRefresher.request(context, 0)
             Result.success()
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
         } catch (_: Exception) {
@@ -103,4 +105,6 @@ internal object PageRequests {
     val page = MutableStateFlow<String?>(null)
     /** A sync code the phone's own camera opened the app with (`urbudget://…`), until Account & sync has acted on it. */
     val syncLink = MutableStateFlow<String?>(null)
+    /** A place a widget, the Quick Settings tile or a shortcut opened the app at (`urbudget://open/…`), until the app has gone there. */
+    val link = MutableStateFlow<app.urbudget.nativeapp.widgets.AppLink?>(null)
 }
