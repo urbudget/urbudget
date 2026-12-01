@@ -4,7 +4,7 @@
 # (`node scripts/versions.mjs ios 1.0.8` sets it; RELEASING.md), or run it from the Actions tab on
 # main. The build number is this workflow's run number, so every upload has a new one.
 # Needs the app's record in App Store Connect (bundle ID app.urbudget) and an App Store Connect API
-# key with Admin access, so Xcode can make the signing certificate and profile: the app-store
+# key with Admin access, so Xcode can sign with the cloud-managed certificate and make the profile: the app-store
 # environment's APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID and APP_STORE_CONNECT_KEY (the
 # .p8 file's text) secrets.
 name: iOS release
@@ -84,9 +84,12 @@ jobs:
           trap 'rm -f -- "$key"' EXIT
           printf '%s' "$KEY" > "$key"
           auth=(-allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
+          # The archive is left unsigned, and exporting signs it with the team's cloud-managed
+          # distribution certificate. Signing the archive made a new development certificate on
+          # every runner, until the account held as many as Apple allows (1 December 2026).
           xcodebuild -project ios/UrBudget.xcodeproj -scheme UrBudget -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build -archivePath "$RUNNER_TEMP/UrBudget.xcarchive" \
-            "${auth[@]}" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
           # ExportOptions.plist's destination "upload" sends the signed app to App Store Connect.
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/UrBudget.xcarchive" \
             -exportOptionsPlist ios/ExportOptions.plist -exportPath "$RUNNER_TEMP/export" "${auth[@]}"
