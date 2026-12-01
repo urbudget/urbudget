@@ -1578,6 +1578,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Target, by June", "الهدف، بحلول يونيو"),
     ("Set aside so far", "المُجنَّب حتى الآن"),
     ("Needed this month", "مطلوب هذا الشهر"),
+    ("Needed this month, with 4 months to go", "مطلوب هذا الشهر، وقد بقيت 4 أشهر"),
     ("A bill comes once a year. What's the easiest way to be ready for it?",
      "تأتي فاتورة مرة في السنة. ما أسهل طريقة للاستعداد لها؟"),
     ("Pay it from Unassigned when it comes", "ادفعها من «غير المخصَّص» عندما تأتي"),
