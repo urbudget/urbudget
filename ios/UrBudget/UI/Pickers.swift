@@ -189,6 +189,8 @@ struct PayeePicker: View {
     var transfer: String
     var onPayee: (String) -> Void
     var onTransfer: (String) -> Void
+    /// Whether an account can be chosen, making it a transfer. Who paid something back can't be.
+    var offersTransfers = true
     @State private var search = ""
     @State private var searching = false
     @State private var picked: String?
@@ -197,7 +199,7 @@ struct PayeePicker: View {
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespaces)
         let names = payees.map(\.name).filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
-        let transfers = (store.budget?.rows("accounts") ?? []).filter {
+        let transfers = !offersTransfers ? [] : (store.budget?.rows("accounts") ?? []).filter {
             !$0.flag("archived") && $0.text("id") != account && (query.isEmpty || $0.text("name").localizedCaseInsensitiveContains(query))
         }
         AppList {

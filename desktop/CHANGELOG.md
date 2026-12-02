@@ -4,13 +4,17 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [1.0.19] - 2026-12-02
+
+This update teaches the method as you go: a Learn page of short lessons with your own numbers, a practice budget, tours and a weekly check-in, and tips at the moments that matter. It also adds Reimburse, for money paid back, and widgets on iPhone and Android.
+
 ### Added
 
 - Widgets on iPhone and Android: Left to spend (what's left in a category and what that is a day, also on the iPhone Lock Screen), Envelopes, Unassigned, Quick add (the payees you use most, filled in), Coming up (bills due in two weeks and whether each is funded), Month (spending against an even pace), and Needs you. A nudge pops up on Envelopes and Needs you when a category is overspent, a bill due this week is short, transactions need a category, a category is running out early or a new month's money waits, and leaves once it's dealt with; each tap opens the sheet that fixes it, filled in. Widgets never change the budget. Settings › Widgets chooses the nudges, hides amounts on the iPhone Lock Screen (on unless turned off) or everywhere, and on Android picks UrBudget's colours or the wallpaper's.
 - The assistant on widgets, each part off until turned on in Settings › Widgets: Ask about a nudge, a widget of the assistant's questions with Read a receipt, changes the assistant proposed that are still waiting, and a weekly note it writes on Sunday evenings (one request a week).
 - New transaction from iPhone's Control Center, and from Android's Quick Settings and the app icon's long-press menu. A shopping run, started from a category's menu, keeps what's left in that category on the iPhone Lock Screen and Dynamic Island, or in Android's notifications, with + Add.
 - On Android, a Bank messages widget counts the texts waiting for review.
-- Reimburse: record money paid back for something you bought, all of it or part, on every app. Friends' shares of a dinner, a work trip your employer pays back: choose Reimburse on the purchase, then Full or Partial, and either add the deposit or pick one already in the register, such as a bank file's (one that matches is pointed out, and a bigger deposit is split so the rest stays as it was). The money goes back into the purchase's category, or its categories in proportion, so the spending there nets out. The purchase shows "Reimbursed" or how much has come back, the deposit shows "Reimbursement", and each can be unlinked again. On a computer, right-click a transaction or use the selection bar's More actions; on a phone, long-press it (iPhone), open it, or select it (Android).
+- Reimburse: record money paid back for something you bought, all of it or part, on every app. Friends' shares of a dinner, a work trip your employer pays back: choose Reimburse on the purchase, then Full or Partial, and either add the deposit (who paid it back is picked from your payees or added as a new one, as on a transaction) or pick one already in the register, such as a bank file's (one that matches is pointed out, and a bigger deposit is split so the rest stays as it was). The money goes back into the purchase's category, or its categories in proportion, so the spending there nets out. The purchase shows "Reimbursed" or how much has come back, the deposit shows "Reimbursement", and each can be unlinked again. On a computer, right-click a transaction or use the selection bar's More actions; on a phone, long-press it (iPhone), open it, or select it (Android).
 - How budgeting works: the method in five short cards, with one small budget worked through them: budget the money you have, give all of it a job, spend and move money when you need to, get ready for big bills, and do it again when money comes in. It's a link on the first screen (ending on Create my budget) and on a budget with no accounts, and the first thing on the Learn page.
 - A tour of the Budget page: five stops that light up Unassigned, a category's Assigned and Available, your accounts and the month, each with a sentence on what it's for. Start it from the welcome tip or the Learn page; Escape or Close ends it at any stop.
 - Tips for new budgets: one card at the top of Budget at the moments that matter in a budget's first months, each shown once: a welcome offering the two above, a first overspending (with Move money), a new month with nothing assigned, money that came in and waits for a job, a first card purchase, and the first time all of your money has a job. A budget brought over with history doesn't show them, and Settings › General › Tips for new budgets turns them off.
@@ -458,7 +462,8 @@ Also
 - Quick Assign's Underfunded now funds "maintain a balance" targets.
 - Notifications are easier to read in dark mode.
 
-[Unreleased]: https://github.com/urbudget/urbudget/compare/desktop-v1.0.18...HEAD
+[Unreleased]: https://github.com/urbudget/urbudget/compare/desktop-v1.0.19...HEAD
+[1.0.19]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.19
 [1.0.18]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.18
 [1.0.17]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.17
 [1.0.16]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.16

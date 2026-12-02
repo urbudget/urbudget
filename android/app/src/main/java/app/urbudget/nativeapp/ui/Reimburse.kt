@@ -42,10 +42,12 @@ import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Reimbursements
 import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.Words
+import app.urbudget.nativeapp.payeeIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -101,6 +103,9 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     var candidate by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     var dating by remember { mutableStateOf(false) }
+    var pickingPayee by remember { mutableStateOf(false) }
+    // The budget's payees, most used first, for From.
+    val payees by produceState(emptyList<PayeeInfo>(), budget) { value = withContext(Dispatchers.Default) { payeeIndex(budget) } }
     var saving by remember { mutableStateOf(false) }
     // Read when it opens, and again whenever the budget changes (one unlinked here, a sync), the last
     // reading staying in view meanwhile. A reading a newer budget overtook is read again, not said.
@@ -231,8 +236,9 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                                 stringResource(R.string.account_choose), divider = true, attention = account.isBlank()) { keypad = false; picking = true }
                             FormRow(Icons.Outlined.CalendarToday, stringResource(R.string.common_date),
                                 if (date == today) stringResource(R.string.date_today_suffix, Money.date(date)) else Money.date(date), "", divider = true) { keypad = false; dating = true }
-                            TextRow(Icons.Outlined.Storefront, stringResource(R.string.reimburse_from), stringResource(R.string.reimburse_from_hint), from, { from = it },
-                                divider = true, tag = "reimburse-from") { keypad = false }
+                            // Who paid it back is a payee, picked or added as on the transaction form.
+                            FormRow(Icons.Outlined.Storefront, stringResource(R.string.reimburse_from), from.ifBlank { null }, stringResource(R.string.reimburse_from_hint),
+                                Modifier.testTag("reimburse-from"), divider = true) { keypad = false; pickingPayee = true }
                             TextRow(Icons.AutoMirrored.Outlined.Notes, stringResource(R.string.memo_label), stringResource(R.string.reimburse_optional), memo, { memo = it },
                                 tag = "reimburse-memo") { keypad = false }
                         }
@@ -257,6 +263,7 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
         }
     }
     if (dating) DatePickerSheet(date, { date = it; dating = false }, latest = today) { dating = false }
+    if (pickingPayee) PayeePickerSheet(budget, payees, account, from, "", onPayee = { from = it; pickingPayee = false }, onTransfer = {}, offersTransfers = false) { pickingPayee = false }
     if (picking) AccountPickerSheet(budget, summary, account, { account = it; picking = false }, offered = openBudgetAccount) { picking = false }
 }
 

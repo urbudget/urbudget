@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleCheck, HandCoins } from "lucide-react";
 import { Modal } from "./forms";
-import { DateInput } from "./ui";
+import { DateInput, PayeeInput } from "./ui";
 import { Placeholder } from "./ui/page";
 import { errorText, evaluateAmount, formatDate, money } from "./format";
 import { getPref } from "./prefs";
@@ -327,10 +327,11 @@ export function ReimburseForm({
                     </label>
                   </div>
                   <div className="form-grid">
-                    <label>
-                      {t("From")}
-                      <input placeholder={t("Who paid you back")} value={from} onChange={(e) => setFrom(e.target.value)} />
-                    </label>
+                    {/* Who paid it back is a payee, picked or added as on the transaction form. */}
+                    <div className="field">
+                      <span>{t("From")}</span>
+                      <PayeeInput budget={budget} value={from} onChange={setFrom} label={t("From")} placeholder={t("Who paid you back")} />
+                    </div>
                     <label>
                       {t("Memo")}
                       <input placeholder={t("Optional")} value={memo} onChange={(e) => setMemo(e.target.value)} />

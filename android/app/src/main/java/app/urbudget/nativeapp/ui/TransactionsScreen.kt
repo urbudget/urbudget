@@ -1357,14 +1357,16 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
     }
 }
 
-/** Payees: type to search or name a new one; transfers to the other accounts come first, as YNAB lists them. */
+/** Payees: type to search or name a new one; transfers to the other accounts come first, as YNAB lists them. Without
+ * [offersTransfers] there are none, for who paid something back, which an account of your own can't be. */
 @Composable
-private fun PayeePickerSheet(budget: JSONObject, payees: List<PayeeInfo>, account: String, payee: String, transfer: String, onPayee: (String) -> Unit, onTransfer: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun PayeePickerSheet(budget: JSONObject, payees: List<PayeeInfo>, account: String, payee: String, transfer: String, onPayee: (String) -> Unit, onTransfer: (String) -> Unit,
+                              offersTransfers: Boolean = true, onDismiss: () -> Unit) {
     var search by remember { mutableStateOf(payee) }
     // Most used first, as the desktop suggests them.
     val names = remember(payees) { payees.map { it.name } }
     val matches = remember(names, search) { if (search.isBlank()) names else names.filter { it.contains(search.trim(), true) } }
-    val transfers = remember(budget, account, search) { budget.rows("accounts").filter { !it.optBoolean("archived") && it.text("id") != account && (search.isBlank() || it.text("name").contains(search, true)) } }
+    val transfers = remember(budget, account, search) { if (!offersTransfers) emptyList() else budget.rows("accounts").filter { !it.optBoolean("archived") && it.text("id") != account && (search.isBlank() || it.text("name").contains(search, true)) } }
     val height = screenHeight()
     UrSheet(onDismiss) {
         SheetHeader(stringResource(R.string.payee_label), onDismiss, null, null)
