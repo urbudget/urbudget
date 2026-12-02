@@ -103,6 +103,8 @@ struct WidgetSnapshot: Codable, Equatable {
         var assigned: Int64
         var spent: Int64
         var days: [Int64]
+        /// Spent on `today` alone, less its refunds. Nil in a file an earlier app wrote.
+        var today: Int64? = nil
     }
 
     struct Category: Codable, Equatable, Identifiable {
@@ -261,6 +263,17 @@ struct WidgetContext {
     func daily(_ category: WidgetSnapshot.Category) -> Int64? {
         category.available > 0 && !category.payment ? category.available / Int64(max(1, daysLeft)) : nil
     }
+
+    /// Spent on this day and so far this month, by the engine's rule (`spending`): what went out of
+    /// categories, less refunds; card payments, transfers, income and money assigned left out.
+    /// After midnight, before the app has run, nothing has been spent on the new day yet.
+    var spentToday: Int64 {
+        guard let snapshot, snapshot.today == WidgetDates.iso(date) else { return 0 }
+        let days = snapshot.spending.days
+        return snapshot.spending.today ?? max(0, (days.last ?? 0) - (days.dropLast().last ?? 0))
+    }
+
+    var spentThisMonth: Int64 { snapshot?.spending.spent ?? 0 }
 
     /// The category Left to spend shows: the chosen one, or else the one bought from most this
     /// month that still has money (a bill paid once isn't one to watch), then the week's spending.
@@ -649,7 +662,7 @@ enum WidgetSample {
         let snapshot = WidgetSnapshot(
             today: today, month: String(today.prefix(7)), daysInMonth: 31, daysLeft: 15, name: n("Home", "المنزل"), currency: "USD",
             readyToAssign: 24000, needsCategory: 3, assigned: 482000, activity: -310400, available: 171600,
-            spending: .init(assigned: 160000, spent: total, days: days), categories: categories,
+            spending: .init(assigned: 160000, spent: total, days: days, today: 7600), categories: categories,
             upcoming: [
                 .init(scheduleId: "s1", date: "2026-12-20", payee: n("Mobile plan", "باقة الجوال"), amount: 6500, categoryId: "phone",
                       categoryName: n("Mobile plan", "باقة الجوال"), status: "short", short: 1500),

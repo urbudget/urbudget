@@ -70,7 +70,7 @@ struct NewCategoryForm: View {
     @State private var started = false
 
     var body: some View {
-        let existing = store.budget.map(groupNames) ?? []
+        let existing = store.budget.map { spendingGroupNames($0, keeping: presetGroup) } ?? []
         FormSheet(title: String(localized: "New category"), confirm: String(localized: "Add"),
                   enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty && !group.trimmingCharacters(in: .whitespaces).isEmpty) {
             let id = try await store.saveCategory(name: name, group: group)

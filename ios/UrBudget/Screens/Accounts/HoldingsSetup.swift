@@ -415,7 +415,7 @@ struct PositionsFileSheet: View {
     /// The day the figures are from, the currency they're in, and the rate that currency needs.
     private var figuresSection: some View {
         Section {
-            DatePicker(selection: Binding(get: { Dates.pickerDate(date) }, set: { date = Dates.fromPicker($0) }), displayedComponents: .date) {
+            DayField(iso: $date) {
                 Text("Prices from")
             }
             LabeledContent {
@@ -515,7 +515,7 @@ struct TypedValueSheet: View {
                 if let problem { FormErrorView(message: problem) }
                 Section {
                     AmountField(title: String(localized: "Value"), text: $value)
-                    DatePicker(selection: Binding(get: { Dates.pickerDate(date) }, set: { date = Dates.fromPicker($0) }), displayedComponents: .date) {
+                    DayField(iso: $date) {
                         Text("On")
                     }
                 } footer: {

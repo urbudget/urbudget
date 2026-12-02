@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ByCategory, ByPayee, SpendingCalendar, categoryTint, flatCategories } from "./Spending";
+import { ByCategory, ByPayee, OverTime, SpendingCalendar, categoryTint, flatCategories } from "./Spending";
 import type { Scope } from "./shared";
 
 afterEach(cleanup);
@@ -139,4 +139,23 @@ it("leaves the open group to the page when the page holds it", () => {
   expect(onGroup).toHaveBeenCalledWith("Bills");
   // Still on the groups until the page opens one.
   expect(screen.getByRole("heading", { level: 2, name: "Spending by group" })).toBeTruthy();
+});
+
+it("names a finished month as the lowest, never the month in progress or one to come", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 10, 2, 12));
+  try {
+    const months = [
+      { month: "2026-09", spending: 900, categories: {} },
+      { month: "2026-10", spending: 400, categories: {} },
+      { month: "2026-11", spending: 0, categories: {} },
+      { month: "2026-12", spending: 0, categories: {} },
+    ];
+    render(<OverTime scope={{ ...categoryScope(), data: { months, categories: {}, spending: 1300 }, from: "2026-09", to: "2026-12" } as unknown as Scope} />);
+    const lowest = screen.getByText("Lowest month").parentElement!.textContent;
+    expect(lowest).toMatch(/[^\d,.]4\.00/);
+    expect(lowest).toContain("October 2026");
+  } finally {
+    vi.useRealTimers();
+  }
 });

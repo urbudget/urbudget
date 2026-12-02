@@ -301,6 +301,43 @@ import XCTest
         XCTAssertEqual(RegisterIndex.awaitingApproval(in: budget), ["a", "c", "d"])
     }
 
+    // MARK: Off screen
+
+    func testAPageOffScreenWaitsWithTheSnapshotItAskedFor() {
+        let away = ask("", 1)
+        XCTAssertEqual(PageLoad.asked(ask("", 2), away: nil), ask("", 2), "On screen it asks for the budget as it stands")
+        XCTAssertEqual(PageLoad.asked(ask("", 2), away: away), away, "An edit made elsewhere waits until the page is back")
+        XCTAssertEqual(PageLoad.asked(ask("2026-12", 2), away: ask("2026-11", 1)), ask("2026-12", 2), "Another scope is followed at once")
+        XCTAssertEqual(PageLoad.asked(ask("", 1, owner: "b"), away: away), ask("", 1, owner: "b"), "So is another budget")
+    }
+
+    func testAPageBackOnScreenShowsWhatWasWorkedOutMeanwhile() {
+        let keep = keep()
+        var shown = Loaded<String>()
+        PageLoad.take(&shown, ask("", 1), name: "accounts", keep: keep)
+        shown.finished("before", for: ask("", 1))
+        // Worked out ahead, for the edit made while another tab was in front.
+        keep.keep("accounts", scope: "", version: 2, owner: "a", "after")
+        PageLoad.comeBack(&shown, ask("", 2), name: "accounts", keep: keep)
+        XCTAssertEqual(shown.value, "after")
+        XCTAssertTrue(shown.current)
+        if case .done = PageLoad.start(shown, ask("", 2), name: "accounts", keep: keep) {} else { XCTFail("Nothing is left to load") }
+    }
+
+    func testAPageBackOnScreenWithNothingWorkedOutHoldsWhatItShowed() {
+        let keep = keep()
+        var instantRan = 0
+        var shown = Loaded<String>()
+        PageLoad.take(&shown, ask("", 1), name: "budget", keep: keep)
+        shown.finished("before", for: ask("", 1))
+        PageLoad.keepShown(shown, ask("", 1), name: "budget", keep: keep)
+        PageLoad.comeBack(&shown, ask("", 2), name: "budget", keep: keep) { instantRan += 1; return "on the spot" }
+        XCTAssertEqual(shown.value, "before")
+        XCTAssertFalse(shown.current)
+        XCTAssertEqual(instantRan, 0, "Held, and worked out off the main thread")
+        if case .load = PageLoad.start(shown, ask("", 2), name: "budget", keep: keep) {} else { XCTFail("Its load works out the rest") }
+    }
+
     // MARK: Working ahead
 
     private func page(_ name: String, scope: String, version: Int = 1, value: String, count: Counter,
@@ -361,5 +398,40 @@ import XCTest
         XCTAssertEqual(count.calls, 1, "It was worked out…")
         XCTAssertFalse(keep.holds("accounts", scope: "", owner: "b"), "…and never kept under the budget that opened")
         XCTAssertFalse(keep.holds("accounts", scope: "", owner: "a"))
+    }
+
+    func testAPageThatHasBeenOnScreenIsWorkedOutAgainAfterAnEdit() async {
+        let keep = keep()
+        let count = Counter()
+        keep.opened("accounts")
+        keep.keep("accounts", scope: "", version: 1, owner: "a", "shown")
+        // On screen, it works out its own.
+        await PageWarm.run([page("accounts", scope: "", version: 2, value: "ahead", count: count)], owner: "a", keep: keep, after: .zero)
+        XCTAssertEqual(count.calls, 0)
+        keep.closed("accounts")
+        await PageWarm.run([page("accounts", scope: "", version: 2, value: "ahead", count: count)], owner: "a", keep: keep, after: .zero)
+        XCTAssertEqual(count.calls, 1)
+        XCTAssertEqual(keep.kept("accounts", scope: "", owner: "a", as: String.self)?.value, "ahead")
+        XCTAssertEqual(keep.kept("accounts", scope: "", owner: "a", as: String.self)?.version, 2)
+        // Caught up: not again for the same snapshot.
+        await PageWarm.run([page("accounts", scope: "", version: 2, value: "ahead", count: count)], owner: "a", keep: keep, after: .zero)
+        XCTAssertEqual(count.calls, 1)
+        // Nor a scope that's only a step away from what the page shows.
+        var step = page("accounts", scope: "", version: 3, value: "a step away", count: count)
+        step.catchesUp = false
+        await PageWarm.run([step], owner: "a", keep: keep, after: .zero)
+        XCTAssertEqual(count.calls, 1)
+    }
+
+    func testAPageThatCameBackWhileItWasWorkedOutAgainKeepsItsOwn() async {
+        let keep = keep()
+        let count = Counter()
+        keep.opened("accounts")
+        keep.closed("accounts")
+        keep.keep("accounts", scope: "", version: 1, owner: "a", "shown")
+        let returning = page("accounts", scope: "", version: 2, value: "ahead", count: count) { keep.opened("accounts") }
+        await PageWarm.run([returning], owner: "a", keep: keep, after: .zero)
+        XCTAssertEqual(count.calls, 1)
+        XCTAssertEqual(keep.kept("accounts", scope: "", owner: "a", as: String.self)?.value, "shown", "The page is working out its own")
     }
 }

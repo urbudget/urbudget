@@ -34,7 +34,7 @@ struct AssistantSettingsView: View {
                 }
             }
             Section("Provider") {
-                Picker("Provider", selection: Binding(get: { provider }, set: { value in
+                Picker("Provider", selection: Binding(get: { controller.saving["provider"]?.string ?? provider }, set: { value in
                     guard !signingIn, value != provider else { return }
                     key = ""
                     controller.settings(["provider": .string(value)])
@@ -52,7 +52,7 @@ struct AssistantSettingsView: View {
             }
             if ready {
                 Section {
-                    Picker("Model", selection: Binding(get: { status?.text("model") ?? "" }, set: { value in
+                    Picker("Model", selection: Binding(get: { controller.saving["model"]?.string ?? status?.text("model") ?? "" }, set: { value in
                         controller.settings(["model": .string(value)])
                     })) {
                         ForEach(modelChoices(status), id: \.0) { Text($0.1).tag($0.0) }
@@ -73,7 +73,8 @@ struct AssistantSettingsView: View {
             }
             Section {
                 AssistantMemosToggle()
-                Toggle(isOn: Binding(get: { status?.flag("keepHistory", true) ?? true }, set: { controller.settings(["keepHistory": .bool($0)]) })) {
+                Toggle(isOn: Binding(get: { controller.saving["keepHistory"]?.bool ?? status?.flag("keepHistory", true) ?? true },
+                                     set: { controller.settings(["keepHistory": .bool($0)]) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Keep conversation history")
                         Text("Saved only in this budget's folder. Existing history stays until deleted.").font(.footnote).foregroundStyle(Color.secondary)
@@ -304,7 +305,8 @@ struct AssistantMemosToggle: View {
 
     var body: some View {
         let status = controller.status
-        Toggle(isOn: Binding(get: { status?.flag("shareMemos", true) ?? true }, set: { controller.settings(["shareMemos": .bool($0)]) })) {
+        Toggle(isOn: Binding(get: { controller.saving["shareMemos"]?.bool ?? status?.flag("shareMemos", true) ?? true },
+                             set: { controller.settings(["shareMemos": .bool($0)]) })) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Share transaction memos")
                 Text("Include memo text in budget lookups sent to the provider.").font(.footnote).foregroundStyle(Color.secondary)

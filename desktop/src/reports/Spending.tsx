@@ -517,6 +517,10 @@ export function OverTime({ scope }: { scope: Scope }) {
   const totals = data.months.map((m) => m.spending);
   const average = totals.length ? Math.round(sum(totals) / totals.length) : 0;
   const byAmount = [...data.months].sort((a, b) => b.spending - a.spending);
+  // The lowest month is a finished one: the month in progress, or one still to come, would win
+  // with whatever little it has so far.
+  const thisMonth = today().slice(0, 7);
+  const lowest = [...byAmount].reverse().find((m) => m.month < thisMonth) ?? byAmount[byAmount.length - 1];
   const half = Math.floor(totals.length / 2);
   const recent = half ? sum(totals.slice(-half)) / half : 0,
     before = half ? sum(totals.slice(0, half)) / half : 0;
@@ -533,8 +537,8 @@ export function OverTime({ scope }: { scope: Scope }) {
           },
           {
             label: t("Lowest month"),
-            value: byAmount.length ? fmt(byAmount[byAmount.length - 1].spending) : "—",
-            note: byAmount.length ? monthName(byAmount[byAmount.length - 1].month) : undefined,
+            value: lowest ? fmt(lowest.spending) : "—",
+            note: lowest ? monthName(lowest.month) : undefined,
           },
           {
             label: t("Trend"),

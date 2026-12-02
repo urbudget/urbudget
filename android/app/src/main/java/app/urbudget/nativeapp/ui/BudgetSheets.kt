@@ -996,7 +996,7 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
 
 @Composable
 internal fun NewCategoryDialog(budget: JSONObject, vm: BudgetViewModel, presetGroup: String? = null, close: () -> Unit) {
-    val existing = remember(budget) { groupNames(budget) }
+    val existing = remember(budget, presetGroup) { spendingGroupNames(budget, keeping = presetGroup) }
     var name by remember { mutableStateOf("") }
     // A budget's first group is named in the language in use; after that it's the person's own name.
     val starterGroup = stringResource(R.string.starter_group_everyday)

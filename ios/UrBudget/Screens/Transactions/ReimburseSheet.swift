@@ -346,8 +346,7 @@ struct ReimburseSheet: View {
                     PlanningPickerRow(icon: "building.columns", label: String(localized: "Account"), value: account.isEmpty ? nil : accountName(account),
                                       placeholder: String(localized: "Choose account"))
                 }
-                DatePicker(selection: Binding(get: { Dates.pickerDate(date) }, set: { date = Dates.fromPicker($0) }),
-                           in: ...Dates.pickerDate(Dates.today), displayedComponents: .date) {
+                DayField(iso: $date, latest: Dates.today) {
                     Label("Date", systemImage: "calendar")
                 }
                 NavigationLink(value: ReimburseRoute.payee) {

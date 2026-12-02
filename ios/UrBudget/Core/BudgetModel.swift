@@ -93,6 +93,17 @@ func groupNames(_ budget: JSON) -> [String] {
     return names
 }
 
+/// Groups a new spending category can go in: every group but the credit card payments one
+/// (desktop's spendingGroups). A group asked for by name is kept even so.
+func spendingGroupNames(_ budget: JSON, keeping asked: String? = nil) -> [String] {
+    var ordinary: Set<String> = [], payment: Set<String> = []
+    for category in budget.rows("categories") {
+        let group = category.text("group", "Everyday")
+        if category.text("paymentAccountId").isEmpty { ordinary.insert(group) } else { payment.insert(group) }
+    }
+    return groupNames(budget).filter { ordinary.contains($0) || !payment.contains($0) || $0 == asked }
+}
+
 /// The budget's groups in their saved order, each with its categories in order. Hidden ones come last.
 func orderedGroups(_ budget: JSON, include: (JSON) -> Bool = { _ in true }) -> [(name: String, categories: [JSON])] {
     var ranks: [String: Int] = [:]

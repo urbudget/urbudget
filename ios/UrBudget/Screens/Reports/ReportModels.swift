@@ -814,6 +814,9 @@ extension ReportMath {
         let totals = data.months.map(\.spending)
         let average = totals.isEmpty ? 0 : roundDiv(totals.reportSum, totals.count)
         let byAmount = data.months.reportSorted(descending: { $0.spending })
+        // The lowest month is a finished one: the month in progress, or one still to come, would
+        // win with whatever little it has so far.
+        let lowest = byAmount.last { $0.month < Dates.currentMonth } ?? byAmount.last
         let chart = columnModel(label: byGroup ? String(localized: "Spending by month, stacked by category group") : String(localized: "Spending by month"),
                                 keys: keys,
                                 series: byGroup ? shown
@@ -832,8 +835,8 @@ extension ReportMath {
             ReportTile(label: String(localized: "Monthly average"), value: ctx.money(average)),
             ReportTile(label: String(localized: "Highest month"), value: byAmount.first.map { ctx.money($0.spending) } ?? "—",
                        note: byAmount.first.map { monthName($0.month) }),
-            ReportTile(label: String(localized: "Lowest month"), value: byAmount.last.map { ctx.money($0.spending) } ?? "—",
-                       note: byAmount.last.map { monthName($0.month) }),
+            ReportTile(label: String(localized: "Lowest month"), value: lowest.map { ctx.money($0.spending) } ?? "—",
+                       note: lowest.map { monthName($0.month) }),
             trendTile(totals),
         ], chart: chart, legend: byGroup ? shown.map { ReportLegendItem(label: $0.label, color: $0.color) } : [], rows: rows)
     }

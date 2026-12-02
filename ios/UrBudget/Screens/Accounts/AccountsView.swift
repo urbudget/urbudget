@@ -84,6 +84,8 @@ private enum AccountsPage: Hashable { case netWorth }
 struct AccountFormRequest: Identifiable {
     let id = UUID()
     var account: JSON?
+    /// The kind a new account starts as: a loan, from the Loan planner.
+    var type: String?
     /// Opened by the guide (the first month's Add an account): the form's tour starts by itself
     /// the first time.
     var guided = false
@@ -105,7 +107,7 @@ struct AccountsView: View {
     @State private var reconciling: JSON?
     @State private var paying: String?
     @State private var loanFor: String?
-    @State private var addCompact = false
+    @State private var addShrink = AddButtonShrink()
     @State private var launchPage: AccountsLaunch?
 
     /// The page as last worked out: kept between visits and made ahead, so the tab opens on it.
@@ -174,7 +176,7 @@ struct AccountsView: View {
             // read every transaction, a few milliseconds' work, so the tab never opens empty.
             .loadPage(Self.page, version: store.pageVersion, into: $model,
                       instant: { AccountsModel.make(budget: store.budget, summary: store.summary) }) { await AccountsModel.load(store) }
-            .shrinksAddButton($addCompact)
+            .shrinksAddButton(addShrink)
             .refreshable {
                 store.foreground(force: true)
                 await sync.syncAutomatically()
@@ -215,7 +217,7 @@ struct AccountsView: View {
                 }
                 LaunchRoute.open = nil
             }
-            .overlay(alignment: .bottomTrailing) { AddTransactionButton(compact: addCompact) }
+            .overlay(alignment: .bottomTrailing) { AddTransactionButton(shrink: addShrink) }
             .startPaneContent()
             .sheet(item: $form) { AccountForm(request: $0) }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
@@ -434,7 +436,10 @@ struct AccountForm: View {
             if Guide.formTourStartsItself("account", guided: request.guided, practice: GuidePractice.isPractice(store.budget)) {
                 startTour(auto: true)
             }
-            guard let original else { return }
+            guard let original else {
+                if let preset = request.type { type = preset }
+                return
+            }
             // An untyped account is read as the accounts list reads it: an imported debt stays a debt.
             let current = store.summary?.rows("accounts").first { $0.text("id") == original.text("id") }?.long("balance") ?? original.long("openingBalance")
             name = original.text("name")

@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// One transaction as the register draws it: everything formatted once, off the main thread.
-private struct TransactionLine: Identifiable, Sendable {
+private struct TransactionLine: Identifiable, Equatable, Sendable {
     struct Chip: Sendable, Hashable { var text: String; var attention: Bool; var positive = false }
     var id: String
     var date: String
@@ -23,7 +23,7 @@ private struct TransactionLine: Identifiable, Sendable {
     var reimbursable = false
 }
 
-private struct DaySection: Identifiable, Sendable {
+private struct DaySection: Identifiable, Equatable, Sendable {
     var id: String
     var label: String
     var lines: [TransactionLine]
@@ -269,9 +269,9 @@ struct TransactionsList: View {
     @State private var shown = Loaded<RegisterShown>()
     /// For a moment once the last transaction waiting is approved, the notice says so before it goes.
     @State private var allApproved = false
-    /// Only the first screenfuls of rows are laid out as the register first shows, the rest just
-    /// after: every row of a long register at once held the page back by half a second.
-    @State private var allRows = false
+    /// How many of the rows the list holds: the first screenfuls as the register first shows, then
+    /// more as they're scrolled to (`RegisterWindow`).
+    @State private var window = RegisterWindow()
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @State private var editing: TransactionEditorRequest?
@@ -281,7 +281,7 @@ struct TransactionsList: View {
     @State private var categorizing: String?
     @State private var bulkText: BulkTextRequest?
     @State private var moreFilters = false
-    @State private var addCompact = false
+    @State private var addShrink = AddButtonShrink()
     @State private var pickingCategory = false
     @State private var minimum = ""
     @State private var maximum = ""
@@ -289,6 +289,8 @@ struct TransactionsList: View {
     @State private var exportFile: TextFile?
     @State private var exporting = false
     @Environment(\.horizontalSizeClass) private var widthClass
+    /// The search field, open, where it's opened from the filter menu.
+    @State private var searching = false
     @State private var showAllScheduled = false
     /// Whether the schedules atop the register start unfolded: a preference, on unless turned off.
     @State private var scheduledOpen = UserDefaults.standard.object(forKey: "showUpcoming") as? Bool ?? true
@@ -309,7 +311,7 @@ struct TransactionsList: View {
     /// A positions file or a typed value being brought into an investment account (HoldingsSetup.swift).
     @State private var holdingsSetup = HoldingsSetupState()
     /// "Not now" was answered to the offer to set an investment account up.
-    @AppStorage(Investments.promptHiddenKey) private var brokerPromptHidden = false
+    @State private var brokerPromptHidden = UserDefaults.standard.bool(forKey: Investments.promptHiddenKey)
     @State private var asking: AssistantRequest?
     /// On a wide window, where a transaction opens beside this list (the Transactions tab's pane).
     @Environment(\.editorPane) private var pane
@@ -367,13 +369,18 @@ struct TransactionsList: View {
     }
 
     /// The title, or how many are selected while selecting.
+    /// On a phone an account's or a category's register keeps its bar's room for its name: its
+    /// search is in the filter menu.
+    private var searchInMenu: Bool { widthClass == .compact && !tabRoot }
+
     private var screenTitle: String {
         selecting ? String(localized: "\(selected.count) selected", locale: .app) : title
     }
 
-    /// What the selected transactions add up to, under their count, as on Android.
+    /// What the selected transactions add up to, under their count, as on Android: 0.00 while none
+    /// are, so the count stays where it is rather than moving as the line under it comes and goes.
     private var selectionTotal: String {
-        guard selecting, !selected.isEmpty else { return "" }
+        guard selecting else { return "" }
         let total = sections?.flatMap(\.lines).filter { selected.contains($0.id) }.reduce(Int64(0)) { $0 + $1.amount } ?? 0
         return AppLanguage.leftToRight(money(total, store.currency))
     }
@@ -386,36 +393,23 @@ struct TransactionsList: View {
             .toastFloor()
             .barTitle(Text(screenTitle), large: target.account.isEmpty && target.category.isEmpty && !selecting)
             .barSubtitle(selectionTotal)
-            .searchable(text: $search, prompt: "Payee, category, memo, amount")
-            .searchMinimized()
+            .modifier(MenuSearch(text: $search, searching: $searching, inMenu: searchInMenu, prompt: "Payee, category, memo, amount"))
             .toolbar { toolbar }
             // The page's tour, from its help: the tab's own register only.
             .startsGuideTour(tabRoot ? "transactions" : "", prepare: endSelection)
             // The selection's dock stands where a phone's tabs are; tabs along the top or the side stay.
             .tabBarHidden(selecting && widthClass == .compact)
-            .overlay(alignment: .bottomTrailing) { if !selecting { AddTransactionButton(account: target.account, compact: addCompact, guide: stop("add")) } }
+            .overlay(alignment: .bottomTrailing) { if !selecting { AddTransactionButton(account: target.account, shrink: addShrink, guide: stop("add")) } }
             // What can be done to a selection, each action under its name, where the tabs were:
             // a toolbar would show the symbols alone.
-            .safeAreaInset(edge: .bottom) {
+            .bottomBar {
                 if selecting {
-                    VStack(spacing: 6) {
-                        // Beside a form the bar is too narrow for its title, so the count stands here.
-                        if widthClass != .compact {
-                            Text([screenTitle, selectionTotal].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1)
-                        }
-                        HStack(spacing: 0) { selectionActions }
+                    // Beside a form the bar is too narrow for its title, so the count stands here.
+                    SelectionDock(caption: widthClass == .compact ? nil
+                                  : [screenTitle, selectionTotal].filter { !$0.isEmpty }.joined(separator: " · ")) {
+                        selectionActions
                     }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Color.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                        .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.urHairline.opacity(0.6)) }
-                        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 4)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.25), value: selecting)
@@ -435,11 +429,12 @@ struct TransactionsList: View {
             }
             .onChange(of: shown.stamp) { _, _ in openLaunchRoute() }
             .task {
-                // The rest of the rows once the first have been drawn.
-                guard !allRows else { return }
+                // More rows once the first have been drawn.
                 await Task.yield()
-                allRows = true
+                window.fill()
             }
+            // Another filter's rows start from the top of theirs.
+            .onChange(of: filter) { _, _ in window.startOver() }
             .task(id: allApproved) {
                 guard allApproved, (try? await Task.sleep(for: .seconds(1.6))) != nil else { return }
                 withAnimation(.snappy) { allApproved = false }
@@ -521,7 +516,13 @@ struct TransactionsList: View {
 
     /// A bulk workflow on `ids`; once it's saved, `done` (if any) says what changed, with Undo.
     private func bulk(_ ids: Set<String>, _ operation: String, _ value: String = "", done: String? = nil) {
-        store.workflow(bulkAction(ids, operation, value, target.account)) {
+        Self.bulk(ids, operation, value, account: target.account, in: store, done: done)
+    }
+
+    /// As a row does it, which knows its register's account and nothing else of the page.
+    fileprivate static func bulk(_ ids: Set<String>, _ operation: String, _ value: String = "", account: String, in store: BudgetStore,
+                                 done: String? = nil) {
+        store.workflow(bulkAction(ids, operation, value, account)) {
             if let done { store.showToast(done, undo: true) }
         }
     }
@@ -564,19 +565,6 @@ struct TransactionsList: View {
 
     private var schedules: [JSON] { Self.schedules(store, category: category, account: target.account) }
 
-    /// The sections holding the first rows, enough to fill a tall window twice over.
-    private static func firstRows(_ sections: [DaySection], count: Int = 40) -> [DaySection] {
-        var left = count
-        var shown: [DaySection] = []
-        for section in sections where left > 0 {
-            var part = section
-            part.lines = Array(section.lines.prefix(left))
-            left -= part.lines.count
-            shown.append(part)
-        }
-        return shown
-    }
-
     /// The Scheduled band: how many there are, what the next 30 days bring in and take out, and
     /// a tap folds them away.
     private func scheduledBand(_ schedules: [JSON], currency: String) -> some View {
@@ -615,7 +603,9 @@ struct TransactionsList: View {
         let currency = store.currency
         let toApprove = shown.value?.awaiting ?? 0
         let schedules = shown.value?.schedules ?? []
-        return AppList {
+        // Nothing is ever selected the list's way (selecting has its own marks): the binding only
+        // lets the list tell which transaction a tap or a hold is on.
+        return AppList(selection: .constant([])) {
             if let account, !selecting {
                 Section {
                     AccountSummary(account: account, reconcile: { reconciling = account }, edit: { accountForm = AccountFormRequest(account: account) },
@@ -639,7 +629,10 @@ struct TransactionsList: View {
             // An investment account nothing fills is asked about once; "Not now" puts the question away.
             if let account, !selecting, !brokerPromptHidden, Investments.promptable(account, budget: store.budget) {
                 Section {
-                    BrokerPrompt(setUp: { holdingsSetup.choosing = account }, dismiss: { brokerPromptHidden = true })
+                    BrokerPrompt(setUp: { holdingsSetup.choosing = account }, dismiss: {
+                        brokerPromptHidden = true
+                        UserDefaults.standard.set(true, forKey: Investments.promptHiddenKey)
+                    })
                 }
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 10, trailing: 16))
@@ -681,6 +674,7 @@ struct TransactionsList: View {
                     if scheduledOpen {
                         ForEach(showAllScheduled ? schedules : Array(schedules.prefix(3)), id: \.idText) { schedule in
                             ScheduleLine(schedule: schedule, account: target.account, currency: currency) { editingSchedule = IdentifiedJSON(value: schedule) }
+                                .selectionDisabled()
                         }
                         if schedules.count > 3 {
                             Button(showAllScheduled ? "Show fewer" : "Show \(schedules.count - 3) more") { withAnimation { showAllScheduled.toggle() } }
@@ -716,23 +710,19 @@ struct TransactionsList: View {
                     }
                     .plainRow()
                 }
-                let first = sections.first { !$0.lines.isEmpty }?.lines.first?.id
-                ForEach(allRows ? sections : Self.firstRows(sections)) { section in
-                    Section {
-                        ForEach(section.lines) { line in row(line).guideTarget(line.id == first ? stop("row") : nil) }
-                    } header: {
-                        if !section.label.isEmpty { Text(section.label).font(.body.weight(.bold)).foregroundStyle(Color.primary).listBand(minHeight: 44) }
-                    }
-                    // Rows stay in use while an edit's rows are worked out: what a row does reads
-                    // its transaction by id when it runs, not the row's moment-old copy.
-                }
+                // Rows stay in use while an edit's rows are worked out: what a row does reads
+                // its transaction by id when it runs, not the row's moment-old copy.
+                RegisterRows(sections: sections, window: window, account: target.account, selecting: selecting, selected: selected,
+                             openId: pane?.openId, guide: stop("row"), categorizing: $categorizing)
             }
             Color.clear.frame(height: 64).listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
         .listStyle(.plain)
+        .contextMenu(forSelectionType: String.self, menu: rowMenu, primaryAction: open)
         .pageGround()
         .pageProgress(shown)
-        .shrinksAddButton($addCompact)
+        .shrinksAddButton(addShrink)
+        .whenScrollingRests { window.rested() }
         .refreshable {
             store.foreground(force: true)
             await sync.syncAutomatically()
@@ -795,89 +785,67 @@ struct TransactionsList: View {
         if let pane { pane.open(request) } else { editing = request }
     }
 
-    private func row(_ line: TransactionLine) -> some View {
-        let isSelected = selected.contains(line.id)
-        return TransactionRow(line: line, selecting: selecting, isSelected: isSelected,
-                              toggleCleared: { toggleCleared(line) }, approve: { bulk([line.id], "approve") })
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if selecting {
-                    if isSelected { selected.remove(line.id) } else { selected.insert(line.id) }
-                } else if let transaction = store.budget?.row("transactions", id: line.id) {
-                    edit(TransactionEditorRequest(transaction: transaction, account: target.account))
-                }
-            }
-            .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 8, trailing: 10))
-            // Selected rows are marked, and so is the one open beside the list.
-            .listRowBackground(isSelected || (!selecting && pane?.openId == line.id) ? Color.urAccent.opacity(0.12) : Color.cardBackground)
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                if line.cleared != "reconciled" && !selecting {
-                    Button { toggleCleared(line) } label: {
-                        Label(line.cleared == "cleared" ? "Uncleared" : "Cleared", systemImage: line.cleared == "cleared" ? "circle.dashed" : "checkmark.circle")
-                    }
-                    .tint(.urPositive)
-                }
-                if !line.approved && !selecting {
-                    Button { bulk([line.id], "approve") } label: { Label("Approve", systemImage: "hand.thumbsup") }
-                        .tint(.urAccent)
-                }
-                if line.chips.contains(where: \.attention) && !selecting {
-                    Button { categorizing = line.id } label: { Label("Categorize", systemImage: "tag") }.tint(.urWarning)
-                }
-            }
-            .swipeActions(edge: .trailing) {
-                if !selecting {
-                    Button(role: .destructive) { bulk([line.id], "delete", done: String(localized: "Deleted \(line.payee).")) } label: { Label("Delete", systemImage: "trash") }
-                }
-            }
-            .contextMenu {
-                if !selecting {
-                    Button {
-                        if let transaction = store.budget?.row("transactions", id: line.id) {
-                            edit(TransactionEditorRequest(transaction: transaction, account: target.account))
-                        }
-                    } label: { Label("Edit", systemImage: "pencil") }
-                    if line.cleared != "reconciled" {
-                        Button { toggleCleared(line) } label: { Label(line.cleared == "cleared" ? "Mark uncleared" : "Mark cleared", systemImage: "checkmark.circle") }
-                    }
-                    Menu {
-                        Button("No flag") { bulk([line.id], "flag") }
-                        ForEach(flagChoices(store.budget ?? [:]), id: \.id) { choice in
-                            Button(choice.name) { bulk([line.id], "flag", choice.id) }
-                        }
-                    } label: { Label("Flag", systemImage: "flag") }
-                    if !line.transfer {
-                        Button { categorizing = line.id } label: { Label("Categorize…", systemImage: "tag") }
-                    }
-                    if line.reimbursable {
-                        Button { reimbursing = line.id } label: { Label("Reimburse", systemImage: "arrow.uturn.backward.circle") }
-                    }
-                    if line.transfer, line.otherAccount != target.account, let other = store.budget?.row("accounts", id: line.otherAccount) {
-                        Button { jump = RegisterTarget(account: line.otherAccount) } label: {
-                            Label("Go to \(other.text("name"))", systemImage: "arrow.forward.circle")
-                        }
-                    }
-                    Button { bulk([line.id], "duplicate", done: String(localized: "Duplicated \(line.payee).")) } label: {
-                        Label("Duplicate", systemImage: "plus.square.on.square")
-                    }
-                    Button { ask([line.id]) } label: { Label("Ask the assistant", systemImage: "sparkles") }
-                    Button {
-                        selecting = true
-                        selected = [line.id]
-                    } label: { Label("Select", systemImage: "checkmark.circle") }
-                    Divider()
-                    Button(role: .destructive) { bulk([line.id], "delete", done: String(localized: "Deleted \(line.payee).")) } label: { Label("Delete", systemImage: "trash") }
-                }
-            }
+    /// The row listed for a transaction, by its id.
+    private func line(_ id: String) -> TransactionLine? {
+        sections?.lazy.flatMap(\.lines).first { $0.id == id }
     }
 
+    /// A tap on a transaction: it opens, or while selecting, it's picked or let go.
+    private func open(_ ids: Set<String>) {
+        guard ids.count == 1, let id = ids.first, line(id) != nil else { return }
+        if selecting {
+            if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+        } else if let transaction = store.budget?.row("transactions", id: id) {
+            edit(TransactionEditorRequest(transaction: transaction, account: target.account))
+        }
+    }
+
+    /// What can be done to a transaction held down, made only once it's held.
+    @ViewBuilder private func rowMenu(_ ids: Set<String>) -> some View {
+        if !selecting, ids.count == 1, let id = ids.first, let line = line(id) {
+            Button { open([id]) } label: { Label("Edit", systemImage: "pencil") }
+            if line.cleared != "reconciled" {
+                Button { toggleCleared(line) } label: { Label(line.cleared == "cleared" ? "Mark uncleared" : "Mark cleared", systemImage: "checkmark.circle") }
+            }
+            Menu {
+                Button("No flag") { bulk([line.id], "flag") }
+                ForEach(flagChoices(store.budget ?? [:]), id: \.id) { choice in
+                    Button(choice.name) { bulk([line.id], "flag", choice.id) }
+                }
+            } label: { Label("Flag", systemImage: "flag") }
+            if !line.transfer {
+                Button { categorizing = line.id } label: { Label("Categorize…", systemImage: "tag") }
+            }
+            if line.reimbursable {
+                Button { reimbursing = line.id } label: { Label("Reimburse", systemImage: "arrow.uturn.backward.circle") }
+            }
+            if line.transfer, line.otherAccount != target.account, let other = store.budget?.row("accounts", id: line.otherAccount) {
+                Button { jump = RegisterTarget(account: line.otherAccount) } label: {
+                    Label("Go to \(other.text("name"))", systemImage: "arrow.forward.circle")
+                }
+            }
+            Button { bulk([line.id], "duplicate", done: String(localized: "Duplicated \(line.payee).")) } label: {
+                Label("Duplicate", systemImage: "plus.square.on.square")
+            }
+            Button { ask([line.id]) } label: { Label("Ask the assistant", systemImage: "sparkles") }
+            Button {
+                selecting = true
+                selected = [line.id]
+            } label: { Label("Select", systemImage: "checkmark.circle") }
+            Divider()
+            Button(role: .destructive) { bulk([line.id], "delete", done: String(localized: "Deleted \(line.payee).")) } label: { Label("Delete", systemImage: "trash") }
+        }
+    }
+
+    private func toggleCleared(_ line: TransactionLine) { Self.toggleCleared(line, account: target.account, in: store) }
+
     /// From the transaction as it is now, not as its row last showed it.
-    private func toggleCleared(_ line: TransactionLine) {
+    fileprivate static func toggleCleared(_ line: TransactionLine, account: String, in store: BudgetStore) {
         let now = store.budget?.row("transactions", id: line.id).map { t -> String in
-            let statuses = target.account.isEmpty ? [t.text("status")] : registerStatuses(t, account: target.account)
+            let statuses = account.isEmpty ? [t.text("status")] : registerStatuses(t, account: account)
             return statuses.first ?? t.text("status")
         } ?? line.cleared
-        bulk([line.id], "status", now == "cleared" ? "uncleared" : "cleared")
+        bulk([line.id], "status", now == "cleared" ? "uncleared" : "cleared", account: account, in: store)
     }
 
     /// Recording a payment to a loan with saved details, from its register's loan card.
@@ -962,6 +930,9 @@ struct TransactionsList: View {
 
     private var filterMenu: some View {
         Menu {
+            if searchInMenu {
+                Button { searching = true } label: { Label("Search these transactions", systemImage: "magnifyingglass") }
+            }
             Button { selecting = true } label: { Label("Select", systemImage: "checkmark.circle") }
                 .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true)
             Divider()
@@ -1039,15 +1010,171 @@ struct IdentifiedJSON: Identifiable {
     var id: String { value.text("id") }
 }
 
-private struct TransactionRow: View {
+/// How many of a register's rows its list holds. A list reads through every row it's given
+/// whenever any of them changes, so a long register is given its first screenfuls, then a few
+/// hundred, then more as the end of those comes near: an edit costs a register of three thousand
+/// what it costs one of three hundred. Searching, selecting all and a selection's total read the
+/// register's rows themselves (`sections`), never the list's.
+///
+/// Adding rows is itself a pass over the whole list, a few frames long, so it waits for the list
+/// to come to rest where it can: a row well short of the end says more is wanted (`early`), and
+/// they're added when the scrolling next stops. A flick that never stops reaches the row nearer
+/// the end (`lead`), which adds them there and then.
+@MainActor @Observable private final class RegisterWindow {
+    /// Enough to fill a tall window twice over, as the register first shows.
+    static let first = 40
+    /// What's listed once those are drawn, and what's added each time the end comes near.
+    static let step = 300
+    /// How many rows before the end of what's listed more is wanted, for when the list next rests.
+    static let early = 200
+    /// How many rows before the end more is added at once: well ahead of a flick.
+    static let lead = 80
+
+    /// What a row asks for as it comes into view, with how many rows were listed when it was made.
+    enum Ask: Equatable { case soon(Int), now(Int) }
+
+    private(set) var limit = RegisterWindow.first
+    /// More rows are wanted the next time the list rests.
+    @ObservationIgnored private var wanted = false
+
+    /// The rest of the first step, once the first rows have been drawn.
+    func fill() { if limit < Self.step { limit = Self.step } }
+    /// A row's word as it comes into view. One made for an earlier count of rows has been answered.
+    func asked(_ ask: Ask) {
+        switch ask {
+        case .soon(let listed): if limit == listed { wanted = true }
+        case .now(let listed): if limit == listed { add() }
+        }
+    }
+    /// The list came to rest.
+    func rested() { if wanted { add() } }
+    private func add() {
+        wanted = false
+        limit = limit < Self.step ? Self.step : limit + Self.step
+    }
+    /// Another filter's rows start from the top of theirs.
+    func startOver() {
+        wanted = false
+        if limit > Self.step { limit = Self.step }
+    }
+}
+
+private extension View {
+    /// Runs `action` each time the scrolling under it stops. iOS 17 has no word of that.
+    @ViewBuilder func whenScrollingRests(_ action: @escaping @MainActor () -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            onScrollPhaseChange { _, phase in if phase == .idle { action() } }
+        } else {
+            self
+        }
+    }
+}
+
+/// The register's days and their rows, a view of its own in the page's list. The page is worked
+/// through again by much that leaves the rows as they were (a sheet opening, a message, another
+/// of the budget's figures), and only what's said here is compared to tell: its rows, never a
+/// closure of the page's. What a row does, it does by its transaction's id (`TransactionRow`).
+private struct RegisterRows: View, Equatable {
+    var sections: [DaySection]
+    var window: RegisterWindow
+    /// The register's account, or none for all of them.
+    var account: String
+    var selecting: Bool
+    var selected: Set<String>
+    /// The transaction open beside the list (a wide window), marked as the selected ones are.
+    var openId: String?
+    /// The tour's stop on the first row, on the tab's own register.
+    var guide: GuideStop?
+    @Binding var categorizing: String?
+
+    nonisolated static func == (a: RegisterRows, b: RegisterRows) -> Bool {
+        a.sections == b.sections && a.window === b.window && a.account == b.account && a.selecting == b.selecting
+            && a.selected == b.selected && a.openId == b.openId && a.guide == b.guide
+    }
+
+    var body: some View {
+        let limit = window.limit
+        let listed = Self.listed(sections, limit: limit)
+        let first = sections.first { !$0.lines.isEmpty }?.lines.first?.id
+        ForEach(listed.sections) { section in
+            Section {
+                ForEach(section.lines) { line in
+                    TransactionRow(line: line, account: account, selecting: selecting, isSelected: selected.contains(line.id),
+                                   isOpen: !selecting && openId == line.id, guide: line.id == first ? guide : nil,
+                                   asks: line.id == listed.now ? .now(limit) : line.id == listed.soon ? .soon(limit) : nil,
+                                   window: window, categorizing: $categorizing)
+                }
+            } header: {
+                if !section.label.isEmpty { Text(section.label).font(.body.weight(.bold)).foregroundStyle(Color.primary).listBand(minHeight: 44) }
+            }
+        }
+    }
+
+    /// The sections holding the first `limit` rows and, while there are more, the two rows that
+    /// ask for them as they come into view (`RegisterWindow.early` and `.lead` from the end).
+    static func listed(_ sections: [DaySection], limit: Int) -> (sections: [DaySection], soon: String?, now: String?) {
+        var left = limit
+        var shown: [DaySection] = []
+        var more = false
+        for section in sections {
+            if left == 0 {
+                guard section.lines.isEmpty else { more = true; break }
+            } else if section.lines.count > left {
+                var part = section
+                part.lines = Array(section.lines.prefix(left))
+                shown.append(part)
+                more = true
+                break
+            } else {
+                shown.append(section)
+                left -= section.lines.count
+            }
+        }
+        guard more else { return (shown, nil, nil) }
+        return (shown, row(RegisterWindow.early, fromTheEndOf: shown), row(RegisterWindow.lead, fromTheEndOf: shown))
+    }
+
+    /// The row that many from the last, or the first where there aren't that many.
+    private static func row(_ back: Int, fromTheEndOf shown: [DaySection]) -> String? {
+        var back = back
+        for section in shown.reversed() {
+            if section.lines.count > back { return section.lines[section.lines.count - 1 - back].id }
+            back -= section.lines.count
+        }
+        return shown.first { !$0.lines.isEmpty }?.lines.first?.id
+    }
+}
+
+/// A transaction's row, with what a swipe does to it. A tap and a hold are the list's (`open`,
+/// `rowMenu`): a gesture and a menu on every row were laid out with each row as it scrolled in,
+/// and a long register stuttered under a flick. It's told apart by what it shows alone, so a row
+/// an edit left as it was isn't drawn again; what it does, it does by its transaction's id.
+private struct TransactionRow: View, Equatable {
+    @Environment(BudgetStore.self) private var store
     var line: TransactionLine
+    /// The register's account, or none for all of them: where a swipe and the cleared mark act.
+    var account: String
     var selecting: Bool
     var isSelected: Bool
-    var toggleCleared: () -> Void
-    var approve: () -> Void
+    /// Open beside the list (a wide window).
+    var isOpen: Bool
+    /// The tour's stop, on the register's first row.
+    var guide: GuideStop?
+    /// On the two rows that ask for more as they come into view (`RegisterWindow`).
+    var asks: RegisterWindow.Ask?
+    var window: RegisterWindow
+    @Binding var categorizing: String?
 
     /// The cleared mark's column at the row's end; the lines under the amount stop short of it.
     private static let clearedColumn: CGFloat = 34
+
+    nonisolated static func == (a: TransactionRow, b: TransactionRow) -> Bool {
+        a.line == b.line && a.account == b.account && a.selecting == b.selecting && a.isSelected == b.isSelected
+            && a.isOpen == b.isOpen && a.guide == b.guide && a.asks == b.asks && a.window === b.window
+    }
+
+    private func toggleCleared() { TransactionsList.toggleCleared(line, account: account, in: store) }
+    private func approve() { TransactionsList.bulk([line.id], "approve", account: account, in: store) }
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -1108,6 +1235,33 @@ private struct TransactionRow: View {
         .padding(.vertical, 3)
         .opacity(line.future ? 0.6 : 1)
         .accessibilityElement(children: .combine)
+        .guideTarget(guide)
+        .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 8, trailing: 10))
+        // Selected rows are marked, and so is the one open beside the list.
+        .listRowBackground(isSelected || isOpen ? Color.urAccent.opacity(0.12) : Color.cardBackground)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if line.cleared != "reconciled" && !selecting {
+                Button(action: toggleCleared) {
+                    Label(line.cleared == "cleared" ? "Uncleared" : "Cleared", systemImage: line.cleared == "cleared" ? "circle.dashed" : "checkmark.circle")
+                }
+                .tint(.urPositive)
+            }
+            if !line.approved && !selecting {
+                Button(action: approve) { Label("Approve", systemImage: "hand.thumbsup") }
+                    .tint(.urAccent)
+            }
+            if line.chips.contains(where: \.attention) && !selecting {
+                Button { categorizing = line.id } label: { Label("Categorize", systemImage: "tag") }.tint(.urWarning)
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            if !selecting {
+                Button(role: .destructive) {
+                    TransactionsList.bulk([line.id], "delete", account: account, in: store, done: String(localized: "Deleted \(line.payee)."))
+                } label: { Label("Delete", systemImage: "trash") }
+            }
+        }
+        .onAppear { if let asks { window.asked(asks) } }
     }
 }
 
@@ -1471,12 +1625,59 @@ private struct RegisterFiltersSheet: View {
 struct StackedLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(spacing: 3) {
-            configuration.icon.font(.body).frame(height: 22)
-            configuration.title.font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            configuration.icon.font(.system(size: 19)).frame(height: 24)
+            configuration.title.font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Capsule())
+    }
+}
+
+/// A selection's actions where a phone's tabs were, on the same glass and in the same place, each
+/// an equal share of the bar with its symbol over its name, as Android's dock has them.
+private struct SelectionDock<Actions: View>: View {
+    /// The count and total, where the bar above has no room for them.
+    var caption: String?
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        // The tab bar stands 22 points above the screen's foot, inside the home indicator's room.
+        let inset = FoldWindow.bottomInset
+        VStack(spacing: 0) {
+            if let caption {
+                Text(caption).font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1)
+                    .padding(.top, 8).padding(.horizontal, 16)
+            }
+            HStack(spacing: 0) { actions }
+                .frame(height: 54)
+        }
+        .buttonStyle(DockButtonStyle())
+        .menuStyle(.button)
+        .foregroundStyle(Color.primary)
+        .padding(4)
+        .glassCapsule()
+        .frame(maxWidth: 560)
+        .padding(.horizontal, 21)
+        .padding(.bottom, inset > 0 ? 22 - inset : 10)
+    }
+}
+
+/// An action on the selection's dock: lit as a tab is while it's held, faint while there's
+/// nothing selected for it to act on.
+private struct DockButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { DockButton(configuration: configuration) }
+
+    private struct DockButton: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label
+                .opacity(enabled ? 1 : 0.35)
+                .background { Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0)) }
+                .animation(.snappy(duration: 0.16), value: configuration.isPressed)
+        }
     }
 }
 

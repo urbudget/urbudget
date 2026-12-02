@@ -88,7 +88,7 @@ struct AssistantProposalCard: View {
 
     var body: some View {
         let done = AssistantCard.finished(proposal)
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         // A card that's done with turns into its folded line where it is: the card eases to its
         // new height while what it was fades out over what it has become, as on the desktop.
         ZStack(alignment: .top) {
@@ -100,8 +100,9 @@ struct AssistantProposalCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(AssistantEasedHeight(animation: reduceMotion ? nil : .easeInOut(duration: 0.24)))
-        .background(Color.cardBackground, in: shape)
-        .overlay(shape.strokeBorder(accent.opacity(done ? 0 : 0.22)))
+        // As on Android: the panel's grey, with no edge but the red one a card that deletes has while it waits.
+        .background(Color.insetBackground, in: shape)
+        .overlay(shape.strokeBorder(proposal.text("kind") == "delete" && !done ? Color.urNegative : .clear))
         .clipShape(shape)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.24), value: done)
     }

@@ -321,7 +321,7 @@ extension PageWarm {
     /// on its cards; `back` months before it for its arrow back.
     static func reportsOverview(_ store: BudgetStore, back: Int = 0) -> Page? {
         let month = Dates.addMonths(store.month, -back)
-        return Page(name: ReportsOverview.page, scope: month, version: DayVersion(store.version)) {
+        return Page(name: ReportsOverview.page, scope: month, version: DayVersion(store.version), catchesUp: back == 0) {
             try await ReportsOverview.compute(store: store, month: month, cache: ReportBudgetCache())
         }
     }

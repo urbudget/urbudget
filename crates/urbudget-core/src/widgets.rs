@@ -66,6 +66,8 @@ pub struct Spending {
     /// Spent so far (positive), and the running total after each day from the 1st to today.
     pub spent: i64,
     pub days: Vec<i64>,
+    /// Spent today alone (positive), less today's refunds; 0 when they're more.
+    pub today: i64,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -248,6 +250,7 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
         assigned: categories.iter().filter(|c| !c.payment).map(|c| c.assigned).sum(),
         spent: days.last().copied().unwrap_or(0),
         days,
+        today: by_day.last().copied().unwrap_or(0).max(0),
     };
     let nudges = nudges(summary.ready_to_assign, &month, day, &categories, &upcoming, &needs);
     Ok(Snapshot {
@@ -673,6 +676,21 @@ mod tests {
         assert_eq!(s.spending.days[1], 10000);
         assert_eq!(s.spending.spent, 10000 + 12000 + 9000 + 10235 + 15400 + 2400 + 3000 + 1840 + 1000);
         assert_eq!(s.spending.assigned, 96000);
+    }
+
+    #[test]
+    fn spending_today_is_the_days_own_less_its_refunds() {
+        let mut value = base();
+        let transactions = value["transactions"].as_array_mut().unwrap();
+        transactions.push(tx("r1", "2026-12-16", "checking", "Corner Café", 400, Some("coffee")));
+        transactions.push(tx("r2", "2026-12-17", "checking", "Fresh Market", 500, Some("groceries")));
+        // The coffee less its refund, and not the fuel with no category.
+        let s = snapshot(&budget(value.clone()), "2026-12-16").unwrap();
+        assert_eq!(s.spending.today, 1000 - 400);
+        assert_eq!(s.spending.days[15] - s.spending.days[14], s.spending.today);
+        // A day of refunds alone spent nothing; the next day has nothing yet.
+        assert_eq!(snapshot(&budget(value.clone()), "2026-12-17").unwrap().spending.today, 0);
+        assert_eq!(snapshot(&budget(value), "2026-12-18").unwrap().spending.today, 0);
     }
 
     #[test]

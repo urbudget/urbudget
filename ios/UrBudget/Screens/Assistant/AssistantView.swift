@@ -343,6 +343,8 @@ struct AssistantView: View {
     @State private var importOff = false
     @State private var renaming = false
     @State private var newTitle = ""
+    /// Export was asked for in the conversations' sheet: done once that sheet has closed.
+    @State private var exportAfterHistory = false
     @State private var scroll = AssistantScroll()
     @State private var arrivals = AssistantArrivals()
     /// Going to the conversation's end, again until it's there (`toEnd`).
@@ -352,7 +354,8 @@ struct AssistantView: View {
     @State private var slowStatus = false
     @State private var slowAttach = false
     @FocusState private var composing: Bool
-    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 36
+    /// Send's round button.
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 40
 
     private let request: AssistantRequest?
     /// Open beside the app on a wide window, not as a sheet over it: Done closes the panel, and
@@ -394,10 +397,11 @@ struct AssistantView: View {
     var body: some View {
         NavigationStack {
             conversation
-                .background(Color.groupedBackground)
+                // A panel of its own, as on Android: the card's white, with its fields and cards one step in.
+                .background(Color.cardBackground)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
-                        titleRow
+                        header
                         noticeBar
                         quietBar
                     }
@@ -411,9 +415,10 @@ struct AssistantView: View {
                 .scrollIndicators(.hidden)
                 // Beside the app on a fold's far side, it has that side to its edge.
                 .awayFromSideBar()
+                // Its name and buttons are the panel's own header, not a bar's; the name still
+                // titles Settings' way back.
                 .navigationTitle("Assistant")
-                .inlineTitle()
-                .toolbar { toolbar }
+                .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(isPresented: $settingsShown) { AssistantSettingsView() }
                 .alert("Rename conversation", isPresented: $renaming) {
                     TextField("Conversation name", text: $newTitle)
@@ -424,6 +429,8 @@ struct AssistantView: View {
                     Button("Cancel", role: .cancel) {}
                 }
         }
+        // The panel's handle, as Android's has: it's swiped down to close.
+        .presentationDragIndicator(.visible)
         .task {
             controller.connect(store)
             controller.refresh()
@@ -431,7 +438,9 @@ struct AssistantView: View {
                 await fromWidget(request)
             } else if let request {
                 controller.take(request)
-                composing = true
+                // Words handed over are there to finish; opened from a page's button, the
+                // keyboard waits for the field to be tapped, as on Android.
+                if !request.text.isEmpty { composing = true }
             }
             #if DEBUG
             if let id = AssistantLaunch.conversation {
@@ -479,7 +488,18 @@ struct AssistantView: View {
             controller.attach(photos: items)
             photoItems = []
         }
-        .sheet(isPresented: $historyShown) { AssistantHistorySheet() }
+        // Export is offered with the conversations, as on Android; it's shared once their sheet has gone.
+        .sheet(isPresented: $historyShown, onDismiss: {
+            if exportAfterHistory {
+                exportAfterHistory = false
+                exportConversation()
+            }
+        }) {
+            AssistantHistorySheet(export: controller.thread == nil || controller.entries.isEmpty ? nil : {
+                exportAfterHistory = true
+                historyShown = false
+            })
+        }
         .sheet(isPresented: $contextShown) {
             AssistantContextPicker(selected: Binding(get: { controller.selected }, set: { controller.select($0) }))
         }
@@ -609,6 +629,9 @@ struct AssistantView: View {
             // for starts at the top of the page, as on Android, where it's all in view.
             .assistantScrollAnchor(startScreen ? .top : .bottom)
             .scrollDismissesKeyboard(.interactively)
+            // A tap anywhere on the conversation puts the keyboard away. Alongside its buttons,
+            // not instead of them: a card's button still does what it says.
+            .simultaneousGesture(TapGesture().onEnded { composing = false })
             .onGeometryChange(for: CGFloat.self) { geometry in
                 geometry.size.height
             } action: { height in
@@ -672,10 +695,17 @@ struct AssistantView: View {
         // Small ones in a row that wraps: stacked, each stretched down the screen under the reply.
         AssistantFlow(spacing: 8, lineSpacing: 8) {
             ForEach(Array(controller.next.enumerated()), id: \.offset) { index, step in
-                Button(step.text("text")) { say(step.text("prompt")) }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
+                // Outlined chips, as Android's assist chips are.
+                Button { say(step.text("prompt")) } label: {
+                    Text(step.text("text"))
+                        .font(.subheadline)
+                        .foregroundStyle(canSay ? Color(uiColor: .label) : Color.urTertiary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.rowSeparator))
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                    .buttonStyle(.plain)
                     .disabled(!canSay)
                     // Under a reply just finished they come in one after another.
                     .assistantArrival(order: index)
@@ -685,48 +715,58 @@ struct AssistantView: View {
         .padding(.vertical, 7)
     }
 
+    /// What the assistant is for, as on Android: a heading and a line under it, then what to do
+    /// next: wait a moment, try again, set it up, or a question to ask, which a tap sends.
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(Color.urBrand).accessibilityHidden(true)
-            Text("Ask about your budget. Review every change.").font(.title2.bold())
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Ask about your budget. Review every change.").font(.title2.weight(.semibold))
             Text("Look up spending, cover overspending, categorize selected transactions, read statements, or create a report. Proposed changes are checked again before you apply them.")
                 .font(.subheadline).foregroundStyle(Color.secondary)
             if controller.status == nil {
                 if controller.statusFailed {
-                    Text("The assistant couldn't be loaded.").font(.subheadline)
+                    Text("The assistant couldn't be loaded.").font(.subheadline).padding(.top, 8)
                     Button("Try again") { controller.refresh() }
-                        .buttonStyle(.bordered)
+                        .font(.subheadline.weight(.semibold))
+                        .disabled(controller.busy.contains("refresh"))
                 } else if slowStatus {
-                    ProgressRow("Checking the assistant…", small: true).padding(.top, 4)
+                    ProgressRow("Checking the assistant…", small: true).padding(.top, 12)
                 }
             } else if !controller.ready {
-                Button("Set up assistant") { settingsShown = true }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .padding(.top, 4)
+                // A quiet button, as Android's tonal one: the panel's grey with the text's colour.
+                Button { settingsShown = true } label: {
+                    Text("Set up assistant")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(uiColor: .label))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Color.insetBackground, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     ForEach(Array(Self.suggestions.enumerated()), id: \.element) { index, prompt in
-                        Button {
-                            controller.addToDraft(prompt)
-                            composing = true
-                        } label: {
-                            HStack {
-                                Text(prompt).multilineTextAlignment(.leading)
+                        // A whole question: tapping it asks.
+                        Button { say(prompt) } label: {
+                            HStack(spacing: 12) {
+                                Text(prompt).multilineTextAlignment(.leading).foregroundStyle(Color(uiColor: .label))
                                 Spacer(minLength: 8)
-                                Image(systemName: "arrow.up.backward").font(.footnote).foregroundStyle(Color.secondary)
+                                Image(systemName: "paperplane").font(.subheadline).foregroundStyle(Color.urAccent)
+                                    .flipsForRightToLeftLayoutDirection(true)
+                                    .accessibilityHidden(true)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
                             .frame(maxWidth: .infinity)
-                            .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(Color.insetBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Puts this question in the message field")
+                        .disabled(!canSay)
                         .assistantArrival(order: index)
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, 12)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -806,8 +846,8 @@ struct AssistantView: View {
             .assistantArrival(rise: 4, row: entry.id, arrivals)
         case "error":
             VStack(alignment: .leading, spacing: 8) {
-                Label("Couldn’t finish", systemImage: "exclamationmark.triangle.fill").font(.subheadline.weight(.semibold)).foregroundStyle(Color.urNegative)
-                Text(entry.json.text("text")).font(.subheadline)
+                Text("Couldn’t finish").font(.subheadline.weight(.semibold)).foregroundStyle(Color.urWarning)
+                Text(entry.json.text("text")).font(.subheadline).textSelection(.enabled)
                 // Only the conversation's last error says what helps; an earlier one has no button.
                 if let action = AssistantErrorAction.of(entry.json) {
                     errorButton(action)
@@ -817,7 +857,7 @@ struct AssistantView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.urNegative.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color.urWarning.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .assistantArrival(rise: 4, row: entry.id, arrivals)
         case "assistant":
             let text = entry.json.text("text")
@@ -976,68 +1016,64 @@ struct AssistantView: View {
 
     // MARK: Bars
 
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) {
-            Button("Done") { close() }
-        }
-        ToolbarItem(placement: .principal) {
-            // The spinner stands just after the name, outside it, so the name stays centred; and
-            // only for loading that lasts, not for each quick read of the conversation.
-            let loading = !controller.busy.subtracting(["send", "models", "status"]).isEmpty
-            Text("Assistant").font(.headline)
-                .overlay(alignment: .trailing) {
-                    ProgressMark(busy: loading).alignmentGuide(.trailing) { $0[.leading] - 6 }
-                }
-                .accessibilityElement(children: .combine)
-        }
-        ToolbarItemGroup(placement: .trailingBar) {
-            Button { historyShown = true } label: { Image(systemName: "clock.arrow.circlepath") }
-                .accessibilityLabel("Conversation history")
-            // What's typed comes along; a reply still running in the conversation left carries on there.
-            Button { controller.startNew() } label: { Image(systemName: "square.and.pencil") }
-                .accessibilityLabel("New conversation")
-            Menu {
-                Button("Rename conversation", systemImage: "pencil") {
-                    newTitle = controller.thread?.text("title") ?? ""
-                    renaming = true
-                }
-                .disabled(controller.threadId.isEmpty)
-                Button("Export conversation", systemImage: "square.and.arrow.up") { exportConversation() }
-                    .disabled(controller.thread == nil || controller.entries.isEmpty)
-                Button("Assistant settings", systemImage: "gearshape") { settingsShown = true }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .accessibilityLabel("More assistant actions")
-        }
-    }
-
-    /// Under the bar's name and its buttons, the open conversation's title with the screen's
-    /// width to itself: between the bar's buttons a phone had room for half of it. A tap
-    /// renames it. With no conversation yet, what the assistant is for.
-    private var titleRow: some View {
+    /// The panel's header, as Android's: "Assistant" at the leading edge with the open
+    /// conversation's title under it, which a tap renames (what the assistant is for, before
+    /// there's one), and the panel's four buttons: the conversations, a new one, settings, close.
+    private var header: some View {
         let title = controller.thread?.text("title") ?? ""
-        return Button {
-            newTitle = title
-            renaming = true
-        } label: {
+        let renamable = !title.isEmpty && !controller.threadId.isEmpty
+        // Only for loading that lasts, not for each quick read of the conversation.
+        let loading = !controller.busy.subtracting(["send", "models", "status"]).isEmpty
+        let name = VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text("Assistant").font(.title3.bold()).foregroundStyle(Color(uiColor: .label))
+                ProgressMark(busy: loading)
+            }
             HStack(spacing: 4) {
                 Text(title.isEmpty ? String(localized: "Your budget, with a second pair of eyes") : title).lineLimit(1)
-                if !title.isEmpty { Image(systemName: "pencil").font(.caption2).accessibilityHidden(true) }
+                if renamable { Image(systemName: "pencil").font(.caption2).accessibilityHidden(true) }
             }
             .font(.footnote)
             .foregroundStyle(Color.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            .padding(.top, 2)
-            .padding(.bottom, 6)
-            .contentShape(Rectangle())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        return HStack(alignment: .top, spacing: 0) {
+            if renamable {
+                Button {
+                    newTitle = title
+                    renaming = true
+                } label: { name }
+                .buttonStyle(.plain)
+                .accessibilityHint("Rename conversation")
+            } else {
+                name.accessibilityElement(children: .combine)
+            }
+            headerButton("clock.arrow.circlepath", label: "Conversation history") { historyShown = true }
+            // What's typed comes along; a reply still running in the conversation left carries on there.
+            headerButton("plus.bubble", label: "New conversation") { controller.startNew() }
+            headerButton("gearshape", label: "Assistant settings") { settingsShown = true }
+            headerButton("xmark", label: "Close assistant") { close() }
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .padding(.top, beside ? 8 : 18)
+        .padding(.bottom, 6)
+        .background(Color.cardBackground)
+    }
+
+    /// One of the header's buttons: an icon in the text's colour, as Android's are, with room to tap.
+    private func headerButton(_ symbol: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .imageScale(.large)
+                .foregroundStyle(Color(uiColor: .label))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(title.isEmpty || controller.threadId.isEmpty)
-        .accessibilityHint(title.isEmpty ? Text(verbatim: "") : Text("Rename conversation"))
-        .background(Color.groupedBackground)
+        .accessibilityLabel(Text(label))
     }
 
     /// Something done unasked failed (reading the conversation again, a refresh on coming
@@ -1056,7 +1092,7 @@ struct AssistantView: View {
             }
             .padding(.leading, 16)
             .padding(.trailing, 8)
-            .background(Color.groupedBackground)
+            .background(Color.cardBackground)
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
@@ -1084,7 +1120,7 @@ struct AssistantView: View {
             } }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
-            .background(Color.groupedBackground)
+            .background(Color.cardBackground)
             .transition(.move(edge: .top).combined(with: .opacity))
             .task(id: notice) {
                 // An offer to go on with the assistant stays longer to be read and taken.
@@ -1186,17 +1222,15 @@ struct AssistantView: View {
         // Where the person is, alone, is listed only where a message can go.
         let parts = AssistantWith.listed(with.parts(budget: store.budget), canSend: controller.ready || controller.status == nil)
         if !parts.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("With this message").font(.caption).foregroundStyle(Color.secondary).padding(.horizontal, 12)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(parts) { part in
-                            withChip(part)
-                        }
-                    }
-                    .padding(.horizontal, 12)
+            // As on Android: the words, then each part, wrapping onto another line if they need one.
+            AssistantFlow(spacing: 6, lineSpacing: 6) {
+                Text("With this message").font(.caption).foregroundStyle(Color.secondary).frame(minHeight: 30)
+                ForEach(parts) { part in
+                    withChip(part)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
         }
         if let total = controller.selectionTotal {
             Text("Only the first 200 of \(total) selected transactions are attached.")
@@ -1248,44 +1282,26 @@ struct AssistantView: View {
                 }
             }
             withLine
-            HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    if DocumentScanner.isSupported {
-                        Button("Scan with camera", systemImage: "camera") { scanning = true }
-                    }
-                    Button("Photo library", systemImage: "photo.on.rectangle") { choosingPhotos = true }
-                    Button("Choose file", systemImage: "doc") { choosingFiles = true }
-                } label: {
-                    composerIcon("paperclip")
-                }
-                // Nothing is uploaded for a message that can't be sent.
-                .disabled(!controller.ready || controller.running || controller.attachments.count >= AssistantAttachments.limit || controller.busy.contains("attach"))
-                .accessibilityLabel("Attach statement, document, or image")
-                Menu {
-                    Button("Select transactions…", systemImage: "checklist") { contextShown = true }
-                    if !controller.selected.isEmpty {
-                        Button("Clear selected transactions", systemImage: "xmark.circle", role: .destructive) { controller.select([]) }
-                    }
-                } label: {
-                    composerIcon(controller.selected.isEmpty ? "text.badge.plus" : "text.badge.checkmark")
-                }
-                .disabled(controller.running)
-                .accessibilityLabel("Add budget context")
-                TextField(controller.ready || controller.status == nil ? "Ask about your budget" : "Set up the assistant to send messages",
+            // As on Android: one button for what goes with the message, the field in the panel's
+            // grey, and Send. The buttons keep to the field's foot as it grows.
+            HStack(alignment: .bottom, spacing: 6) {
+                addMenu
+                TextField(controller.ready || controller.status == nil ? "Ask about your budget" : "Set up the assistant",
                           text: Binding(get: { controller.draft }, set: { controller.draft = $0.count > 20_000 ? String($0.prefix(20_000)) : $0 }),
                           axis: .vertical)
                     .lineLimit(1...6)
                     .focused($composing)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.secondary.opacity(0.25)))
-                sendButton
+                    .padding(.vertical, 12)
+                    .background(Color.insetBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                sendButton.padding(.bottom, 2)
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 4)
+            .padding(.trailing, 12)
         }
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+        .background(Color.cardBackground)
         // A banner, an attachment or what goes with the message makes room for itself, and the
         // conversation above moves up with it.
         .animation(.snappy, value: bannerKind)
@@ -1311,40 +1327,70 @@ struct AssistantView: View {
         }
     }
 
-    /// Send, which becomes Stop while a reply is written: one button, the arrow shrinking and
-    /// fading as the stop square grows in, and back. The arrow keeps its own colour (ready or
-    /// not, easing between them) and the square is always the accent, so the arrow never lights
-    /// up on its way out.
+    /// What goes with the message, from one button as on Android: a photo taken or chosen, a
+    /// file, or transactions to talk about.
+    private var addMenu: some View {
+        // Nothing is uploaded for a message that can't be sent, and a message takes five files.
+        let room = controller.ready && controller.attachments.count < AssistantAttachments.limit && !controller.busy.contains("attach")
+        return Menu {
+            if DocumentScanner.isSupported {
+                Button("Scan with camera", systemImage: "camera") { scanning = true }.disabled(!room)
+            }
+            Button("Photo library", systemImage: "photo.on.rectangle") { choosingPhotos = true }.disabled(!room)
+            Button("Choose file", systemImage: "doc") { choosingFiles = true }.disabled(!room)
+            Button("Select transactions…", systemImage: "checklist") { contextShown = true }
+            if !controller.selected.isEmpty {
+                Button("Clear selected transactions", systemImage: "xmark.circle", role: .destructive) { controller.select([]) }
+            }
+        } label: {
+            Image(systemName: "plus.circle")
+                .font(.title2.weight(.regular))
+                .foregroundStyle(controller.running ? Color.urTertiary : Color(uiColor: .label))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(controller.running)
+        .accessibilityLabel("Add a file or transactions")
+    }
+
+    /// Send, which becomes Stop while a reply is written: one round button, as Android's, filled
+    /// with the accent while it can do something and the panel's grey while it can't. Only the
+    /// sign in it changes as a reply starts and ends, one shrinking away as the other grows in.
     private var sendButton: some View {
         let stopping = controller.running
+        let live = stopping || canSend
         let shrunk: CGFloat = reduceMotion ? 1 : 0.5
         return Button {
             if stopping { controller.stop() } else { send() }
         } label: {
             ZStack {
-                Image(systemName: "arrow.up.circle.fill")
-                    .foregroundStyle(canSend ? Color.urAccent : Color.secondary.opacity(0.5))
+                Image(systemName: "paperplane.fill")
+                    .flipsForRightToLeftLayoutDirection(true)
                     .opacity(stopping ? 0 : 1)
                     .scaleEffect(stopping ? shrunk : 1)
-                Image(systemName: "stop.circle.fill")
-                    .foregroundStyle(Color.urAccent)
+                Image(systemName: "stop.fill")
                     .opacity(stopping ? 1 : 0)
                     .scaleEffect(stopping ? 1 : shrunk)
             }
-            .font(.title)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(live ? Color.urOnSolid : Color.urTertiary)
+            .frame(width: iconSize, height: iconSize)
+            .background(live ? Color.urAccent : Color.insetBackground, in: Circle())
         }
+        // Its grey says it can't send yet; the plain style's fading on top made it all but vanish.
+        .buttonStyle(AssistantPressStyle())
         .disabled(stopping ? controller.busy.contains("stop") : !canSend)
         .accessibilityLabel(stopping ? Text("Stop reply") : Text("Send message"))
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.3), value: stopping)
-        .animation(.easeOut(duration: 0.15), value: canSend)
+        .animation(.easeOut(duration: 0.18), value: live)
     }
+}
 
-    private func composerIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.body.weight(.semibold))
-            .foregroundStyle(Color.urAccent)
-            .frame(width: iconSize, height: iconSize)
-            .background(Color.cardBackground, in: Circle())
+/// A button that dims while pressed and otherwise draws itself as it is, disabled or not.
+private struct AssistantPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
@@ -1566,17 +1612,22 @@ private struct AssistantBanner: View {
     var onAction: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
+        // As on Android: a card in the panel's grey, the words, and the action at its end.
+        VStack(alignment: .trailing, spacing: 4) {
+            Text(text).font(.footnote).foregroundStyle(Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Button(action, action: onAction)
-                .font(.footnote.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .buttonStyle(.borderless)
+                .frame(minHeight: 36)
                 .disabled(busy)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.urAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+        .background(Color.insetBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 12)
     }
 }
@@ -1587,15 +1638,19 @@ private struct AssistantUserBubble: View {
 
     var body: some View {
         let sentWith = AssistantWith.sent(entry["with"])
+        // As on Android: the accent's soft tint with the text's own colour, its corner by the
+        // trailing edge tucked in, and no wider than a phone's message.
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous)
         HStack {
             Spacer(minLength: 48)
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: 4) {
                 if !entry.text("text").isEmpty {
                     Text(entry.text("text"))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color(uiColor: .label))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Color.urAccent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(Color.urAccent.opacity(0.13), in: shape)
+                        .frame(maxWidth: 320, alignment: .trailing)
                         .contextMenu {
                             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.text("text") }
                         }
@@ -1603,10 +1658,8 @@ private struct AssistantUserBubble: View {
                 ForEach(Array(entry.rows("attachments").enumerated()), id: \.offset) { _, file in
                     Label(file.text("name"), systemImage: AssistantAttachments.symbol(file.text("kind")))
                         .font(.footnote)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.cardBackground, in: Capsule())
                         .accessibilityLabel("Attachment \(file.text("name"))")
                 }
                 if let sentWith {
@@ -1827,15 +1880,17 @@ private struct AssistantChip: View {
             .buttonStyle(.plain)
             .disabled(onTap == nil)
             Button(action: remove) {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary)
+                Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(Color.secondary)
+                    .frame(minWidth: 20, minHeight: 20).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(removeLabel)
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .background(Color.cardBackground, in: Capsule())
+        .padding(.vertical, 5)
+        // An outlined chip, as Android's input chips are.
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.rowSeparator))
     }
 }
 

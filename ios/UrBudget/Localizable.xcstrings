@@ -11,6 +11,16 @@
         }
       }
     },
+    "Add a file or transactions" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة ملف أو معاملات"
+          }
+        }
+      }
+    },
     "Add loan details" : {
       "localizations" : {
         "ar" : {
@@ -91,6 +101,26 @@
         }
       }
     },
+    "Budgets, backups and fresh starts" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الميزانيات والنسخ الاحتياطية والبدايات الجديدة"
+          }
+        }
+      }
+    },
+    "Close assistant" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إغلاق المساعد"
+          }
+        }
+      }
+    },
     "Current group" : {
       "localizations" : {
         "ar" : {
@@ -147,6 +177,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "تبقى الفئات المخفية في أماكنها."
+          }
+        }
+      }
+    },
+    "Imports" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاستيراد"
           }
         }
       }
@@ -11173,7 +11213,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Every %lld months"
+                  "value" : "Every month"
                 }
               },
               "other" : {
@@ -11237,7 +11277,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Every %lld weeks"
+                  "value" : "Every week"
                 }
               },
               "other" : {
@@ -11301,7 +11341,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Every %lld years"
+                  "value" : "Every year"
                 }
               },
               "other" : {
@@ -15831,6 +15871,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "بعد ذلك، أضف الحسابات التي فيها مالك. يمكنك تغيير التنسيقات في الإعدادات."
+          }
+        }
+      }
+    },
+    "Next, add the accounts your money is in. You can change the formats in Settings. The sample budget is deleted once yours opens." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد ذلك، أضف الحسابات التي فيها مالك. يمكنك تغيير التنسيقات في الإعدادات. تُحذف الميزانية التجريبية بمجرد فتح ميزانيتك."
           }
         }
       }
@@ -20681,6 +20731,26 @@
         }
       }
     },
+    "Close search" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إغلاق البحث"
+          }
+        }
+      }
+    },
+    "Search" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بحث"
+          }
+        }
+      }
+    },
     "Search %@" : {
       "localizations" : {
         "ar" : {
@@ -22083,6 +22153,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "إنفاق أكثر من المتوسط"
+          }
+        }
+      }
+    },
+    "Spent this month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المُنفَق هذا الشهر"
+          }
+        }
+      }
+    },
+    "Spent today" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المُنفَق اليوم"
           }
         }
       }
@@ -25011,6 +25101,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ما تملكه مطروحًا منه ما عليك، شهرًا بشهر."
+          }
+        }
+      }
+    },
+    "What you've spent today and this month, and a button to add a transaction." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما أنفقته اليوم وهذا الشهر، وزرّ لإضافة معاملة."
           }
         }
       }

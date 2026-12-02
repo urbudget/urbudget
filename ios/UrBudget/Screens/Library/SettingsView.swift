@@ -21,6 +21,10 @@ struct SettingsView: View {
     @State private var namingIdentity: String?
     @FocusState private var naming: Bool
     @State private var nameError: String?
+    /// The budget's own settings being saved, by a name for each. A picker shows its new value
+    /// meanwhile: showing the saved one until the budget was published again, it sprang back and
+    /// then over.
+    @State private var saving: [String: String] = [:]
     @State private var editingFlags = false
     @State private var export: LibraryExport?
     @State private var exporting = false
@@ -31,6 +35,13 @@ struct SettingsView: View {
     /// Which export is being prepared, for its progress indicator.
     @State private var preparing: String?
     @State private var error: String?
+    /// A bank file or YNAB being brought in, from Imports.
+    @State private var importSheet: ImportSheet?
+
+    private enum ImportSheet: String, Identifiable {
+        case bankFile, ynab
+        var id: String { rawValue }
+    }
 
     init() {}
 
@@ -66,6 +77,7 @@ struct SettingsView: View {
                 }
             }
             backupsSection
+            if store.budget != nil { importsSection }
             if store.budget != nil { exportSections }
             if let error { Section { FormErrorView(message: error) } }
             privacySection
@@ -76,9 +88,17 @@ struct SettingsView: View {
         .onAppear { namingIdentity = store.identity; name = store.budget?.text("name") ?? "" }
         .retainingEditorDraft("budgetName", values: ["name": .string(name)], enabled: naming)
         .onChange(of: store.version) { if !naming { name = store.budget?.text("name") ?? "" } }
+        // A change that couldn't be saved: the pickers go back to what's saved.
+        .onChange(of: store.error) { _, error in if error != nil { saving = [:] } }
         .onChange(of: naming) { _, focused in if !focused { commitName() } }
         .onDisappear { commitName() }
         .sheet(isPresented: $editingFlags) { FlagNamesForm() }
+        .sheet(item: $importSheet) { sheet in
+            switch sheet {
+            case .bankFile: BankFileImportView()
+            case .ynab: YnabImportView()
+            }
+        }
         .fileExporter(isPresented: $exporting, document: export?.file, contentType: export?.type ?? .json, defaultFilename: export?.name) { result in
             switch result {
             case .success: store.showToast(export?.done ?? String(localized: "Exported"))
@@ -124,9 +144,9 @@ struct SettingsView: View {
                 .focused($naming)
                 .submitLabel(.done)
                 .onSubmit(commitName)
-            LibraryCurrencyPicker(selection: Binding(get: { budget.text("currency", "SAR") }, set: { code in
-                store.edit { LibrarySettings.change(currency: code, in: &$0) }
-            }))
+            LibraryCurrencyPicker(selection: setting("currency", budget.text("currency", "SAR")) { budget, code in
+                LibrarySettings.change(currency: code, in: &budget)
+            })
             if let nameError { FormErrorView(message: nameError) }
         } header: {
             Text("Budget")
@@ -145,18 +165,16 @@ struct SettingsView: View {
                     .monospacedDigit()
             }
             .accessibilityElement(children: .combine)
-            Picker("Decimal separator", selection: formatBinding(format.decimal) { $0 = $0.with(decimal: $1) }) {
+            Picker("Decimal separator", selection: formatBinding("decimal", format.decimal) { $0 = $0.with(decimal: $1) }) {
                 ForEach(LibraryNumberFormat.decimalChoices, id: \.id) { Text($0.label).tag($0.id) }
             }
-            Picker("Thousands separator", selection: formatBinding(format.group) { $0.group = $1 }) {
+            Picker("Thousands separator", selection: formatBinding("group", format.group) { $0.group = $1 }) {
                 ForEach(format.groups, id: \.id) { Text($0.label).tag($0.id) }
             }
-            Picker("Currency placement", selection: formatBinding(format.symbol) { $0.symbol = $1 }) {
+            Picker("Currency placement", selection: formatBinding("symbol", format.symbol) { $0.symbol = $1 }) {
                 ForEach(LibraryNumberFormat.placementChoices, id: \.id) { Text($0.label).tag($0.id) }
             }
-            Picker("Date format", selection: Binding(get: { dateFormat }, set: { value in
-                store.edit { $0["dateFormat"] = .string(value) }
-            })) {
+            Picker("Date format", selection: setting("dateFormat", dateFormat) { $0["dateFormat"] = .string($1) }) {
                 ForEach(LibrarySettings.dateFormats, id: \.self) { Text(LibrarySettings.dateExample($0, day: Dates.today)).tag($0) }
             }
         } header: {
@@ -242,6 +260,20 @@ struct SettingsView: View {
             Text("Backups")
         } footer: {
             Text("Backups are portable: the same JSON opens in UrBudget on your other devices, and fields this app doesn't know are kept. Automatic backups and restores are in the budget library.")
+        }
+    }
+
+    /// Transactions from a bank's file or from YNAB, each reviewed before it's added.
+    private var importsSection: some View {
+        Section {
+            Button { importSheet = .bankFile } label: {
+                rowLabel(String(localized: "Import bank file"), String(localized: "CSV, Excel, OFX, QIF and more, reviewed first"), "doc.badge.arrow.up")
+            }
+            Button { importSheet = .ynab } label: {
+                rowLabel(String(localized: "Import from YNAB"), String(localized: "From YNAB's API or its export files"), "square.and.arrow.down.on.square")
+            }
+        } header: {
+            Text("Imports")
         }
     }
 
@@ -376,13 +408,21 @@ struct SettingsView: View {
     }
 
     /// A number format change, made to the budget as it is when the edit runs, so quick changes don't undo each other.
-    private func formatBinding(_ value: String, _ change: @escaping @Sendable (inout LibraryNumberFormat, String) -> Void) -> Binding<String> {
-        Binding(get: { value }, set: { next in
-            store.edit { budget in
-                var format = LibraryNumberFormat(budget: budget)
-                change(&format, next)
-                format.write(into: &budget)
-            }
+    private func formatBinding(_ key: String, _ value: String, _ change: @escaping @Sendable (inout LibraryNumberFormat, String) -> Void) -> Binding<String> {
+        setting(key, value) { budget, next in
+            var format = LibraryNumberFormat(budget: budget)
+            change(&format, next)
+            format.write(into: &budget)
+        }
+    }
+
+    /// One of the budget's own settings (`saved` is its value in the budget): it shows what was
+    /// just chosen while that's being saved (`saving`), and `change` writes it into the budget.
+    private func setting(_ key: String, _ saved: String, _ change: @escaping @Sendable (inout JSON, String) -> Void) -> Binding<String> {
+        Binding(get: { saving[key] ?? saved }, set: { next in
+            guard next != (saving[key] ?? saved) else { return }
+            saving[key] = next
+            store.edit(then: { if saving[key] == next { saving[key] = nil } }) { change(&$0, next) }
         })
     }
 

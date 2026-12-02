@@ -9,6 +9,8 @@ import SwiftUI
 // - The first value just appears; later ones move into place.
 // - A refresh that fails keeps the last good value, with the error beside it.
 // - The main pages are worked out ahead (`PageWarm`), so the first visit opens on them too.
+// - A page that's off screen (another tab in front, a page pushed over it) waits: an edit made
+//   elsewhere isn't worked out, or laid out, behind the page in use. It catches up as it comes back.
 //
 // Pages don't hand-roll caching, delays or spinners: UrBudgetTests' PageLoadingGuardTests fails
 // on a spinner or a delay of their own anywhere else.
@@ -185,30 +187,59 @@ private struct PageLoader<Value>: ViewModifier {
         return transaction
     }
 
-    private var ask: PageAsk {
+    /// What it asked for as it went off screen (another tab came in front, a page was pushed over
+    /// it): it waits with that until it's back (`PageLoad.asked`). Nil on screen.
+    @State private var away: PageAsk?
+
+    /// What it asks for on screen, on its `visits`th visit.
+    private func live(visits: Int) -> PageAsk {
         PageAsk(owner: store.pageOwner, scope: scope, version: PageLoad.version(version, refresh: refresh, instance: instance, visits: visits))
     }
+
+    private var ask: PageAsk { PageLoad.asked(live(visits: visits), away: away) }
 
     func body(content: Content) -> some View {
         let ask = ask
         content
             // In the same update as the change that asks: a frame with the last scope's value
             // under the new scope's labels is never drawn.
-            .onChange(of: ask, initial: true) { _, ask in take(ask) }
+            .onChange(of: ask, initial: true) { _, ask in
+                take(ask)
+                // Off screen it followed another scope or budget: that's what it waits with now.
+                if away != nil { away = ask }
+            }
             .task(id: Run(ask: ask, attempt: attempt)) { await run(ask) }
             .onChange(of: loaded.stamp) { _, _ in PageLoad.keepShown(loaded, self.ask, name: name, keep: keep) }
             .whenSlow(loaded.running, Binding(get: { loaded.slow }, set: { loaded.slow = $0 }))
             .onAppear {
                 keep.opened(name)
-                if refresh == .everyVisit { visits += 1 }
+                var visits = visits
+                if refresh == .everyVisit {
+                    visits += 1
+                    self.visits = visits
+                }
+                guard let waited = away else { return }
+                away = nil
+                // Before its first frame back, so it's drawn caught up wherever that's to be had.
+                let now = live(visits: visits)
+                if now != waited { comeBack(now) }
             }
-            .onDisappear { keep.closed(name) }
+            .onDisappear {
+                keep.closed(name)
+                away = ask
+            }
     }
 
     private func take(_ ask: PageAsk) {
         // A value for another scope just shows, as a new page would; so does a page's first.
         withTransaction(Self.still) {
             PageLoad.take(&loaded, ask, name: name, keep: keep, instant: instant)
+        }
+    }
+
+    private func comeBack(_ ask: PageAsk) {
+        withTransaction(Self.still) {
+            PageLoad.comeBack(&loaded, ask, name: name, keep: keep, instant: instant)
         }
     }
 
@@ -260,9 +291,11 @@ extension BudgetStore {
 // MARK: Working ahead
 
 /// The main pages, worked out a moment after the budget or its month settles, so they open on
-/// their content the first time too. Once per scope (`PageKeep.wantsWarming`), never for a page
-/// that's on screen, and never in the way of the one that is: it starts after a pause, one page
-/// at a time, and stops when the budget or month changes (MainTabs starts it again).
+/// their content the first time too. Once per scope (`PageKeep.wantsWarming`), and again after an
+/// edit for a page that has been on screen and waits behind another (`PageKeep.isBehind`), so it
+/// comes back caught up. Never for a page that's on screen, and never in the way of the one that
+/// is: it starts after a pause, one page at a time, and stops when the budget or month changes
+/// (the tabs' `PageWarmer` starts it again).
 @MainActor enum PageWarm {
     #if DEBUG
     static let slowForTesting = ProcessInfo.processInfo.arguments.contains("-slowPages")
@@ -274,14 +307,18 @@ extension BudgetStore {
         /// kept for its very snapshot.
         var scope: AnyHashable
         var version: AnyHashable
+        /// Worked out again after an edit once its page has been on screen. Not for a scope
+        /// that's only a step away from the one the page shows.
+        var catchesUp = true
         var load: @MainActor () async throws -> Any
     }
 
     /// The pages worth working out ahead, as the budget stands: Reports' overview, Accounts, the
-    /// Transactions tab's register, then the overview's month before (its arrow back). Budget needs
-    /// none: another month's list is worked out on the spot as the month changes (BudgetView).
+    /// Transactions tab's register, Budget, then the overview's month before (its arrow back).
+    /// Budget is there for after an edit made on another tab: another month's list is worked out
+    /// on the spot as the month changes (BudgetView).
     static func pages(_ store: BudgetStore) -> [Page] {
-        [reportsOverview(store), accounts(store), register(store), reportsOverview(store, back: 1)].compactMap { $0 }
+        [reportsOverview(store), accounts(store), register(store), budget(store), reportsOverview(store, back: 1)].compactMap { $0 }
     }
 
     /// Waits `delay`, then works out each page in turn that wants it.
@@ -290,11 +327,12 @@ extension BudgetStore {
         guard (try? await Task.sleep(for: delay)) != nil else { return }
         for page in pages {
             guard !Task.isCancelled else { return }
-            guard keep.wantsWarming(page.name, scope: page.scope, owner: owner) else { continue }
-            keep.warmedUp(page.name, scope: page.scope, owner: owner)
+            let first = keep.wantsWarming(page.name, scope: page.scope, owner: owner)
+            guard first || page.catchesUp && keep.isBehind(page.name, scope: page.scope, version: page.version, owner: owner) else { continue }
+            if first { keep.warmedUp(page.name, scope: page.scope, owner: owner) }
             guard let value = try? await page.load(), !Task.isCancelled else { continue }
             // The page may have opened meanwhile and worked out its own.
-            guard !keep.holds(page.name, scope: page.scope, owner: owner) else { continue }
+            guard first ? !keep.holds(page.name, scope: page.scope, owner: owner) : !keep.isOpen(page.name) else { continue }
             keep.keep(page.name, scope: page.scope, version: page.version, owner: owner, value)
         }
     }

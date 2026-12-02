@@ -319,6 +319,20 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(trends.chart.series.map(\.label), ["G1", "Other"])
     }
 
+    func testLowestMonthIsAFinishedOne() {
+        // The month in progress and one still to come have spent little or nothing yet: neither is the lowest.
+        let ctx = ReportMath.parseBudget(budget(), today: today)
+        let current = Dates.currentMonth
+        let last = ReportMath.shiftMonth(current, -1)
+        let months = [month(ReportMath.shiftMonth(current, -2), spending: 900), month(last, spending: 400), month(current), month(ReportMath.shiftMonth(current, 1))]
+        let trends = ReportMath.overTimeView(data(months), ctx, byGroup: false)
+        XCTAssertEqual(trends.tiles[2].value, "4.00")
+        XCTAssertEqual(trends.tiles[2].note, ReportMath.monthName(last))
+        // With no finished month, the only one there is still says what it has.
+        let alone = ReportMath.overTimeView(data([month(current, spending: 250)]), ctx, byGroup: false)
+        XCTAssertEqual(alone.tiles[2].value, "2.50")
+    }
+
     func testCalendarCountsDaysUpToTodayAndAveragesWeekdays() {
         let days = ReportMath.calendarDays(from: "2026-10", to: "2026-10", today: "2026-10-05")
         XCTAssertEqual(days, ["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"])

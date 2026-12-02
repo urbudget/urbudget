@@ -28,9 +28,23 @@ enum AppLanguage {
 extension Locale {
     /// The app's language and the person's region, with Western digits (0–9) as budgets write them,
     /// for counts and other numbers inside the app's text.
+    /// Its calendar is the Gregorian one budgets keep, even where the region's is another.
     static var app: Locale {
         var components = Locale.Components(locale: .current)
         components.numberingSystem = Locale.NumberingSystem("latn")
+        components.calendar = .gregorian
         return Locale(components: components)
+    }
+}
+
+extension Calendar {
+    /// The calendar a budget's days are on, Gregorian, with the region's first weekday and the
+    /// app's language: date pickers show the same day the rest of the app writes, never a Hijri one.
+    static var app: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = .app
+        calendar.timeZone = .current
+        calendar.firstWeekday = Calendar.current.firstWeekday
+        return calendar
     }
 }

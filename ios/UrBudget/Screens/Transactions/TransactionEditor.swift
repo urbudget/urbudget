@@ -218,7 +218,7 @@ struct TransactionEditor: View {
                         // The account's own symbol (a card for a card), as the account list and picker show it.
                         formRow(accountSymbol, String(localized: "Account"), accountName(account), placeholder: String(localized: "Choose account"))
                     }
-                    DatePicker(selection: Binding(get: { Dates.pickerDate(date) }, set: { date = Dates.fromPicker($0) }), displayedComponents: .date) {
+                    DayField(iso: $date) {
                         Label { Text(scheduled ? "Date · Scheduled" : date == today ? "Date · Today" : "Date") } icon: { Image(systemName: "calendar") }
                     }
                     if repeatable {

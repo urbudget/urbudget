@@ -40,6 +40,8 @@ private struct LoanEditorRequest: Identifiable { var id: String }
 struct LoanPlannerView: View {
     @Environment(BudgetStore.self) private var store
     @State private var editing: LoanEditorRequest?
+    /// A new loan's account, from the empty planner's button.
+    @State private var adding: AccountFormRequest?
     /// When each loan is paid off, kept so the rows open with it rather than growing a line each.
     @State private var payoffs = Loaded<[String: String]>()
 
@@ -53,7 +55,7 @@ struct LoanPlannerView: View {
             if lines.isEmpty {
                 EmptyState(title: String(localized: "Make a payoff plan"),
                            detail: String(localized: "Add a tracking account of a loan type, such as Mortgage or Auto loan, with what you owe as a negative balance. Then add its rate and payment here."),
-                           symbol: "chart.line.downtrend.xyaxis")
+                           symbol: "chart.line.downtrend.xyaxis", action: String(localized: "Add account")) { adding = AccountFormRequest(type: "personalLoan") }
                     .listRowBackground(Color.clear)
             } else {
                 Section {
@@ -74,6 +76,7 @@ struct LoanPlannerView: View {
         .navigationTitle("Loan planner")
         .inlineTitle()
         .sheet(item: $editing) { LoanEditor(accountId: $0.id) }
+        .sheet(item: $adding) { AccountForm(request: $0) }
         .loadPage("loans", version: DayVersion(store.version), into: $payoffs) { await loadPayoffs(lines) }
     }
 
@@ -455,10 +458,10 @@ struct LoanEditor: View {
                 TextField("0", text: $draft.rate).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
             }
             LabeledContent("Monthly payment") {
-                TextField(money(0, currency), text: $draft.payment).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                TextField(Money.editable(0), text: $draft.payment).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
             }
             LabeledContent {
-                TextField(money(0, currency), text: $draft.fees).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                TextField(Money.editable(0), text: $draft.fees).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
             } label: {
                 mortgage ? Text("Monthly escrow") : Text("Monthly fees")
             }
@@ -510,10 +513,10 @@ struct LoanEditor: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             }
             LabeledContent("Extra each month") {
-                TextField(money(0, currency), text: $extraText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                TextField(Money.editable(0), text: $extraText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
             }
             LabeledContent("One-off payment now") {
-                TextField(money(0, currency), text: $oneOffText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                TextField(Money.editable(0), text: $oneOffText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
             }
             if by.isEmpty {
                 Button { by = Dates.addDays(today, 365 * 5) } label: { Label("Pay off by a date…", systemImage: "calendar.badge.clock") }
@@ -886,7 +889,7 @@ struct LoanPaymentSheet: View {
                                               placeholder: String(localized: "Choose account"))
                         }
                     }
-                    DatePicker(selection: Binding(get: { Dates.pickerDate(date) }, set: { date = Dates.fromPicker($0) }), displayedComponents: .date) {
+                    DayField(iso: $date) {
                         Label("Date", systemImage: "calendar")
                     }
                     NavigationLink(value: LoanPaymentRoute.category) {

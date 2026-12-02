@@ -9,8 +9,10 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PLATFORM="${PLATFORM_NAME:-iphonesimulator}"
 OUT="${BUILT_PRODUCTS_DIR:-$ROOT/crates/target/ios}/rust"
 
-case "${CONFIGURATION:-Debug}" in
-  Release) PROFILE=release; FLAG=--release ;;
+# RUST_PROFILE=release links the optimized engine into a Debug build too (profiling the debug
+# copy, `xcodebuild … RUST_PROFILE=release`), so its timings match the App Store build's.
+case "${RUST_PROFILE:-${CONFIGURATION:-Debug}}" in
+  Release|release) PROFILE=release; FLAG=--release ;;
   *) PROFILE=debug; FLAG= ;;
 esac
 

@@ -840,9 +840,21 @@ final class AssistantController {
 
     // MARK: Settings
 
+    /// The settings being saved, by their key. A switch or a picker shows its new value meanwhile:
+    /// showing the saved one until the status is read again, it sprang back and then over.
+    private(set) var saving: [String: JSON] = [:]
+
     /// `done` runs once the change is saved and the status read again.
     func settings(_ change: JSON, done: (@MainActor () -> Void)? = nil) {
+        // One change at a time (`operation`): one made while another is being saved isn't taken,
+        // and its control goes back to what's saved.
+        guard !busy.contains("settings") else { return }
+        var fields: [String: JSON] = [:]
+        if case .object(let object) = change { fields = object }
+        saving.merge(fields) { _, new in new }
         operation("settings") { [self] in
+            // Saved or not, the status is what's true again.
+            defer { for (key, value) in fields where saving[key] == value { saving[key] = nil } }
             _ = try await call("assistant_settings", ["change": change])
             try await loadStatus()
             done?()

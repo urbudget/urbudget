@@ -114,7 +114,7 @@ struct CardPaymentSheet: View {
                                           placeholder: String(localized: "Choose account"))
                     }
                 }
-                DatePicker(selection: Binding(get: { Dates.pickerDate(date) }, set: { date = Dates.fromPicker($0) }), displayedComponents: .date) {
+                DayField(iso: $date) {
                     Label("Date", systemImage: "calendar")
                 }
                 TextField("Memo (optional)", text: $memo)

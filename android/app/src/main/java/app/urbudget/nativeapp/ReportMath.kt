@@ -1168,7 +1168,7 @@ fun trendTile(totals: List<Long>): Tile {
         if (known) (if (recent > before) Tone.Negative else Tone.Positive) else Tone.None)
 }
 
-fun overTimeView(data: ReportData, ctx: ReportBudget, byGroup: Boolean): OverTimeView {
+fun overTimeView(data: ReportData, ctx: ReportBudget, byGroup: Boolean, today: LocalDate = LocalDate.now()): OverTimeView {
     val keys = data.months.map { it.month }
     val series = ArrayList<ColumnSeries>()
     for (g in ctx.spendingGroups) {
@@ -1183,6 +1183,10 @@ fun overTimeView(data: ReportData, ctx: ReportBudget, byGroup: Boolean): OverTim
     val totals = data.months.map { it.spending }
     val average = if (totals.isNotEmpty()) roundDiv(totals.sum(), totals.size) else 0L
     val byAmount = data.months.sortedByDescending { it.spending }
+    // The lowest month is a finished one: the month in progress, or one still to come, would win
+    // with whatever little it has so far.
+    val thisMonth = YearMonth.from(today).toString()
+    val lowest = byAmount.lastOrNull { it.month < thisMonth } ?: byAmount.lastOrNull()
     val fmt: (Double) -> String = { ctx.money(it) }
     val chart = columnModel(Words[if (byGroup) R.string.report_chart_spending_by_group else R.string.report_chart_spending_by_month], keys,
         if (byGroup) shown else listOf(ColumnSeries("total", Words[R.string.report_spending], 0, totals.map { it.toDouble() })), fmt, moneyAxis, ctx.axisUnit,
@@ -1196,7 +1200,7 @@ fun overTimeView(data: ReportData, ctx: ReportBudget, byGroup: Boolean): OverTim
     return OverTimeView(byGroup, listOf(
         Tile(Words[R.string.report_monthly_average], ctx.money(average)),
         Tile(Words[R.string.report_highest_month], byAmount.firstOrNull()?.let { ctx.money(it.spending) } ?: "—", byAmount.firstOrNull()?.let { reportMonthName(it.month) }),
-        Tile(Words[R.string.report_lowest_month], byAmount.lastOrNull()?.let { ctx.money(it.spending) } ?: "—", byAmount.lastOrNull()?.let { reportMonthName(it.month) }),
+        Tile(Words[R.string.report_lowest_month], lowest?.let { ctx.money(it.spending) } ?: "—", lowest?.let { reportMonthName(it.month) }),
         trendTile(totals),
     ), chart, if (byGroup) shown.map { LegendItem(it.label, it.color) } else emptyList(), rows)
 }

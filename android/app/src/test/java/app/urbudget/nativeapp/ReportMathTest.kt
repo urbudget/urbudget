@@ -290,6 +290,17 @@ class ReportMathTest {
         assertEquals(listOf("G1", "Other"), trends.chart.series.map { it.label })
     }
 
+    @Test fun lowestMonthIsAFinishedOne() {
+        // The month in progress and one still to come have spent little or nothing yet: neither is the lowest.
+        val ctx = parseReportBudget(budget(), today)
+        val months = listOf(month("2026-09", spending = 900), month("2026-10", spending = 400), month("2026-11"), month("2026-12"))
+        val trends = overTimeView(data(months), ctx, byGroup = false, today = LocalDate.of(2026, 11, 2))
+        assertEquals("4.00" to reportMonthName("2026-10"), trends.tiles[2].value to trends.tiles[2].note)
+        // With no finished month, the only one there is still says what it has.
+        val alone = overTimeView(data(listOf(month("2026-11", spending = 250))), ctx, byGroup = false, today = LocalDate.of(2026, 11, 2))
+        assertEquals("2.50", alone.tiles[2].value)
+    }
+
     @Test fun calendarCountsDaysUpToTodayAndAveragesWeekdays() {
         val days = calendarDays("2026-10", "2026-10", LocalDate.of(2026, 10, 5))
         assertEquals(listOf("2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"), days)

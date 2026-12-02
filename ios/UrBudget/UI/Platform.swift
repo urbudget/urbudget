@@ -105,6 +105,18 @@ func figureWidth(_ text: String, size: CGFloat, bold: Bool) -> CGFloat {
     return ceil((text as NSString).size(withAttributes: [.font: font]).width)
 }
 
+/// A gap between two buttons of a bar, so each stands on its own (iOS 26 otherwise puts the
+/// buttons side by side in one capsule).
+struct BarGap: ToolbarContent {
+    var placement: ToolbarItemPlacement
+
+    var body: some ToolbarContent {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: placement)
+        }
+    }
+}
+
 extension ToolbarItemPlacement {
     static var leadingBar: ToolbarItemPlacement {
         #if os(iOS)
@@ -156,15 +168,16 @@ extension View {
     /// A tab's first card starts just under its bar, where a grouped list leaves a line's room.
     func tightTop() -> some View { contentMargins(.top, 4, for: .scrollContent) }
 
-    /// Search as a button on the bar until it's wanted, where iOS offers that (26 and later), so
-    /// a list starts at the top of its page as on Android.
-    @ViewBuilder func searchMinimized() -> some View {
-        #if os(iOS)
-        if #available(iOS 26.0, *) { searchToolbarBehavior(.minimize) } else { self }
-        #else
-        self
-        #endif
+    /// A bar of the page's own along its foot, which the list scrolls under: on iOS 26 and later
+    /// the rows soften beneath it as they do beneath the tab bar.
+    @ViewBuilder func bottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            safeAreaBar(edge: .bottom, content: bar)
+        } else {
+            safeAreaInset(edge: .bottom, content: bar)
+        }
     }
+
 
     /// A plain list on the app's grey page, as Android has the budget and the register: what
     /// stands above the rows (a banner, a card, a notice) is on the page, and the rows are white.
@@ -577,6 +590,216 @@ struct TapAwayWatcher: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+#endif
+
+/// Search that opens under a page's bar, as Android's does: from a search button on the bar, or from
+/// the page's menu where the bar has no room for one (a phone's Budget, beside the month's arrows,
+/// or an account's register, beside its name). It's the app's own field rather than iOS's: the
+/// system's minimized search (`searchToolbarBehavior(.minimize)`) loses track of its ✕ and opens
+/// again with the keyboard up, and a `searchable` put on only while searching made the page anew at
+/// each tap (its list built again and back at the top). Here the page stays as it is; only the
+/// field comes and goes.
+struct MenuSearch: ViewModifier {
+    @Binding var text: String
+    @Binding var searching: Bool
+    var inMenu: Bool
+    var prompt: LocalizedStringKey
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(TopBarSlot {
+                if searching || !text.isEmpty {
+                    SearchField(text: $text, searching: $searching, prompt: prompt)
+                }
+            })
+            .toolbar {
+                if !inMenu {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { searching = true } label: { Label("Search", systemImage: "magnifyingglass") }
+                    }
+                }
+            }
+    }
+}
+
+/// A bar under the page's own: on iOS 26 the page fades under it as it does under the top bar.
+private struct TopBarSlot<Bar: View>: ViewModifier {
+    @ViewBuilder var bar: Bar
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content.safeAreaBar(edge: .top, spacing: 0) { bar }
+        } else {
+            content.safeAreaInset(edge: .top, spacing: 0) { bar.background(.bar) }
+        }
+    }
+}
+
+/// The search field: the keyboard comes up as it opens; its ✕ empties and closes it. Left empty,
+/// it closes once the keyboard goes.
+private struct SearchField: View {
+    @Binding var text: String
+    @Binding var searching: Bool
+    var prompt: LocalizedStringKey
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.secondary)
+            TextField(prompt, text: $text)
+                .focused($focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                #if canImport(UIKit)
+                .textInputAutocapitalization(.never)
+                #endif
+                .onSubmit { focused = false }
+            Button(action: close) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close search")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .frame(minHeight: 40)
+        .background(Color.secondary.opacity(0.14), in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .onAppear { if searching { focused = true } }
+        .onChange(of: searching) { _, open in focused = open }
+        .onChange(of: focused) { _, now in if !now, text.isEmpty { searching = false } }
+    }
+
+    private func close() {
+        text = ""
+        focused = false
+        searching = false
+    }
+}
+
+#if canImport(UIKit)
+/// Lets the app take a tap on the last tab before the tab bar does: on a phone More's tab opens its
+/// sheet over the page, as Android's drawer does, and is never chosen. iOS 26's bar slides its glass
+/// mark toward a tab as a finger lands on it, so a choice turned down afterwards still showed the mark
+/// going to More and back: the touch on More's button is caught here first, and the bar never sees
+/// it. Put in the tabs' pages; it finds their tab bar.
+final class TabTapGate: NSObject, UITabBarControllerDelegate, UIGestureRecognizerDelegate {
+    /// Whether a tap on the last tab is dealt with here (on a phone, More opens its sheet).
+    var takesLast: () -> Bool = { false }
+    /// Called for a tap taken here.
+    var tapped: () -> Void = {}
+    /// How many tabs the bar has: its buttons are known as a row of that many views side by side.
+    private var tabCount = 0
+    /// The tab bar's own delegate (SwiftUI's), which gets everything else.
+    private weak var original: UITabBarControllerDelegate?
+    private weak var bar: UITabBar?
+    private lazy var catcher: UILongPressGestureRecognizer = {
+        let catcher = UILongPressGestureRecognizer(target: self, action: #selector(caught(_:)))
+        catcher.minimumPressDuration = 0
+        catcher.cancelsTouchesInView = true
+        catcher.delaysTouchesBegan = true
+        catcher.delegate = self
+        return catcher
+    }()
+
+    func install(on controller: UITabBarController) {
+        if #available(iOS 18.0, *) { tabCount = controller.tabs.count } else { tabCount = controller.viewControllers?.count ?? 0 }
+        if controller.delegate !== self {
+            original = controller.delegate
+            controller.delegate = self
+        }
+        if bar !== controller.tabBar {
+            bar?.removeGestureRecognizer(catcher)
+            controller.tabBar.addGestureRecognizer(catcher)
+            bar = controller.tabBar
+        }
+    }
+
+    @objc private func caught(_ catcher: UILongPressGestureRecognizer) {
+        guard catcher.state == .ended, let bar else { return }
+        // A finger lifted off the button (dragged away) doesn't open it.
+        if onLast(catcher.location(in: bar), in: bar) { tapped() }
+    }
+
+    /// Whether a point of the bar is on the last tab's button: the view under the finger, or one it's
+    /// in, is the last of a row of as many views as there are tabs (the bar keeps them in the tabs'
+    /// order whichever way the language reads). A bar laid out otherwise is left to `shouldSelect`.
+    private func onLast(_ point: CGPoint, in bar: UITabBar) -> Bool {
+        guard tabCount > 1 else { return false }
+        var view = bar.hitTest(point, with: nil)
+        while let current = view, current !== bar, let row = current.superview {
+            if row.subviews.count == tabCount { return row.subviews.last === current }
+            view = row
+        }
+        return false
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard recognizer === catcher, takesLast(), let bar else { return false }
+        return onLast(touch.location(in: bar), in: bar)
+    }
+
+    // The bar's own touches wait on the catcher, which takes every touch it's given.
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        recognizer === catcher
+    }
+
+    func tabBarController(_ controller: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+        if controller.viewControllers?.last === viewController, takesLast() { tapped(); return false }
+        return original?.tabBarController?(controller, shouldSelect: viewController) ?? true
+    }
+
+    @available(iOS 18.0, *)
+    func tabBarController(_ controller: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+        if controller.tabs.last === tab, takesLast() { tapped(); return false }
+        return original?.tabBarController?(controller, shouldSelectTab: tab) ?? true
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || (original?.responds(to: selector) ?? false)
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+    }
+}
+
+/// Puts a `TabTapGate` on the tab bar of the page it's in.
+struct TabTapGateProbe: UIViewRepresentable {
+    var gate: TabTapGate
+
+    func makeUIView(context: Context) -> Probe { Probe(gate: gate) }
+    func updateUIView(_ view: Probe, context: Context) { view.install() }
+
+    final class Probe: UIView {
+        let gate: TabTapGate
+
+        init(gate: TabTapGate) {
+            self.gate = gate
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isHidden = true
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            install()
+        }
+
+        func install() {
+            var responder: UIResponder? = next
+            while let current = responder {
+                if let controller = current as? UITabBarController { gate.install(on: controller); return }
+                responder = current.next
+            }
+        }
     }
 }
 #endif
