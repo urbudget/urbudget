@@ -5,6 +5,11 @@ import app.urbudget.nativeapp.PageRequests
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
+import androidx.activity.result.PickVisualMediaRequest
+import android.content.pm.PackageManager
+import android.Manifest
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -283,11 +288,42 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
     val attach = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.attach(context, uri)
     }
-    // A widget's Read a receipt: the picker opens on photos and PDFs as the panel does.
-    val picks by controller.pickRequests.collectAsStateWithLifecycle()
-    LaunchedEffect(picks) {
-        if (picks > controller.picksTaken) { controller.picksTaken = picks; attach.launch(arrayOf("image/*", "application/pdf")) }
+    // Photos from the phone's own photo picker, as many as the message has room for.
+    val choosePhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
+        val room = (5 - controller.state.value.attachments.size).coerceAtLeast(0)
+        if (uris.isNotEmpty()) controller.attach(context, uris.take(room), photos = true)
+        if (uris.size > room) controller.showError(context.getString(R.string.assistant_attach_limit))
     }
+    // A receipt photographed with the phone's camera app, into the app's cache where only it can read the photo. Where it goes
+    // is kept across the camera's turn, as the app may be closed for memory while it's open.
+    var photoPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val file = photoPath?.let(::File)
+        photoPath = null
+        if (taken && file != null && file.length() > 0) controller.attach(context, FileProvider.getUriForFile(context, "${context.packageName}.files", file), photos = true)
+    }
+    fun openCamera() {
+        // One photo at a time is kept: the one before was read when it was attached.
+        val folder = File(context.cacheDir, "exports/camera").apply { deleteRecursively() }
+        val file = File(File(folder, System.currentTimeMillis().toString()).apply { mkdirs() }, "photo.jpg")
+        photoPath = file.path
+        runCatching { takePhoto.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", file)) }
+            .onFailure { photoPath = null; controller.showError(context.getString(R.string.assistant_camera_unavailable)) }
+    }
+    // The app holds the camera permission for scanning a sync code, so the phone's camera app is only lent the camera once
+    // it's been allowed.
+    val allowCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) openCamera() else controller.showError(context.getString(R.string.assistant_camera_unavailable))
+    }
+    val hasCamera = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    fun usePhoto(source: AttachSource) = when (source) {
+        AttachSource.Camera -> if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+            else allowCamera.launch(Manifest.permission.CAMERA)
+        AttachSource.Photos -> choosePhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        AttachSource.File -> attach.launch(arrayOf("*/*"))
+    }
+    // A widget's Read a receipt opens the attach menu, to take a photo, choose one or choose a file.
+    val picks by controller.pickRequests.collectAsStateWithLifecycle()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val data = pendingExport
         if (uri != null && data != null) scope.launch {
@@ -667,10 +703,18 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             // A file or transactions to go with the message, from one button.
             Box(Modifier.padding(bottom = 4.dp)) {
                 var adding by remember { mutableStateOf(false) }
+                LaunchedEffect(picks) {
+                    if (picks > controller.picksTaken) { controller.picksTaken = picks; adding = true }
+                }
                 IconButton({ adding = true }, enabled = !state.running) { Icon(Icons.Outlined.AddCircleOutline, stringResource(R.string.assistant_add_to_message), tint = ur.text) }
                 UrMenu(adding, { adding = false }) {
-                    UrMenuItem(text = { Text(stringResource(R.string.assistant_attach)) }, onClick = { adding = false; attach.launch(arrayOf("*/*")) },
-                        leadingIcon = { Icon(Icons.Outlined.AttachFile, null) }, enabled = state.attachments.size < 5 && "attach" !in state.busy)
+                    val room = state.attachments.size < 5 && "attach" !in state.busy
+                    if (hasCamera) UrMenuItem(text = { Text(stringResource(R.string.assistant_take_photo)) }, onClick = { adding = false; usePhoto(AttachSource.Camera) },
+                        leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) }, enabled = room, modifier = Modifier.testTag("assistant-take-photo"))
+                    UrMenuItem(text = { Text(stringResource(R.string.assistant_choose_photo)) }, onClick = { adding = false; usePhoto(AttachSource.Photos) },
+                        leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) }, enabled = room, modifier = Modifier.testTag("assistant-choose-photo"))
+                    UrMenuItem(text = { Text(stringResource(R.string.assistant_attach)) }, onClick = { adding = false; usePhoto(AttachSource.File) },
+                        leadingIcon = { Icon(Icons.Outlined.AttachFile, null) }, enabled = room)
                     UrMenuItem(text = { Text(stringResource(R.string.assistant_select_transactions)) }, onClick = { adding = false; contextPicker = true },
                         leadingIcon = { Icon(Icons.Outlined.Checklist, null) })
                 }
@@ -1520,3 +1564,6 @@ private fun AssistantSteps(steps: List<JSONObject>) {
         }
     }
 }
+
+/** Where a file for a message comes from: the camera, the phone's photos, or any file. */
+private enum class AttachSource { Camera, Photos, File }

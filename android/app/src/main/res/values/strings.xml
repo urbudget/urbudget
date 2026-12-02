@@ -1983,6 +1983,10 @@
         <item quantity="other">%1$s selected transactions</item>
     </plurals>
     <string name="assistant_attach">Attach statement, document, or image</string>
+    <string name="assistant_take_photo">Take a photo</string>
+    <string name="assistant_choose_photo">Choose a photo</string>
+    <string name="assistant_photo_name">Photo %1$s</string>
+    <string name="assistant_camera_unavailable">The camera can’t be used. Allow the camera for UrBudget in the phone’s settings, or choose a photo instead.</string>
     <string name="assistant_select_transactions">Select budget transactions</string>
     <string name="assistant_ask">Ask about your budget</string>
     <string name="assistant_stop">Stop reply</string>

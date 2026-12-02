@@ -974,6 +974,24 @@ final class AssistantController {
         }
     }
 
+    /// Pages scanned with the camera, each sent as a photo is: JPEG, at most 2,400 pixels.
+    func attach(scans: [UIImage]) {
+        // Made JPEG here, where the scan's images are, before anything else is done with them.
+        let pages = scans.compactMap { $0.jpegData(compressionQuality: 0.9) }
+        operation("attach") { [self] in
+            let drafting = drafting
+            for page in pages {
+                guard attachments.count < AssistantAttachments.limit else { throw AppError(String(localized: "Attach up to five files per message.")) }
+                let number = attachments.count + 1
+                let file = try await Task.detached(priority: .userInitiated) {
+                    try AssistantAttachments.photo(page, type: .jpeg, number: number)
+                }.value
+                guard file.data.count <= AssistantAttachments.maxBytes else { throw AppError(String(localized: "Choose a file smaller than 25 MiB.")) }
+                try await upload(file.name, file.data, drafting: drafting)
+            }
+        }
+    }
+
     private func upload(_ name: String, _ data: Data, drafting: Int) async throws {
         let encoded = await Task.detached(priority: .userInitiated) { data.base64EncodedString() }.value
         let meta = try await call("assistant_attach", ["name": .string(name), "data": .string(encoded)])

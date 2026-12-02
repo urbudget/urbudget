@@ -59,11 +59,11 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(arabic.localizedString(forKey: "CFBundleDisplayName", value: "MISSING", table: "InfoPlist"), "UrBudget")
         XCTAssertEqual(arabic.localizedString(forKey: "New transaction", value: "MISSING", table: "InfoPlist"), "معاملة جديدة")
         XCTAssertEqual(arabic.localizedString(forKey: "Bank statement", value: "MISSING", table: "InfoPlist"), "كشف حساب")
-        // Why iOS asks for the camera, in both languages: only Add a device and unlocking sync scan.
+        // Why iOS asks for the camera, in both languages: Add a device and unlocking sync scan a code, and the assistant receipts.
         XCTAssertEqual(arabic.localizedString(forKey: "NSCameraUsageDescription", value: "MISSING", table: "InfoPlist"),
-                       "يستخدم UrBudget الكاميرا لمسح الرمز الذي يضيف جهازًا إلى المزامنة.")
+                       "يستخدم UrBudget الكاميرا لمسح الرمز الذي يضيف جهازًا إلى المزامنة، والإيصالات والأوراق الأخرى التي ترسلها إلى المساعد.")
         XCTAssertEqual(try bundle("en").localizedString(forKey: "NSCameraUsageDescription", value: "MISSING", table: "InfoPlist"),
-                       "UrBudget uses the camera to scan the code that adds a device to sync.")
+                       "UrBudget uses the camera to scan the code that adds a device to sync, and receipts and other papers you send to the assistant.")
         XCTAssertEqual(try bundle("en").localizedString(forKey: "CFBundleDisplayName", value: "MISSING", table: "InfoPlist"), "UrBudget")
         XCTAssertNotEqual(arabic.localizedString(forKey: "Add a transaction in ${applicationName}", value: "MISSING", table: "AppShortcuts"), "MISSING")
     }

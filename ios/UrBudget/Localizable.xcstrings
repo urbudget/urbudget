@@ -34812,6 +34812,17 @@
           }
         }
       }
+    },
+    "Scan with camera" : {
+      "comment" : "In the assistant's attach menu and a widget's Read a receipt: scan a receipt or page with the camera.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المسح بالكاميرا"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

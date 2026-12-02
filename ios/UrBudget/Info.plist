@@ -76,7 +76,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>UrBudget uses the camera to scan the code that adds a device to sync.</string>
+	<string>UrBudget uses the camera to scan the code that adds a device to sync, and receipts and other papers you send to the assistant.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

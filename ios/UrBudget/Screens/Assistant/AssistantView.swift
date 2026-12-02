@@ -4,6 +4,7 @@ import QuickLook
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import VisionKit
 
 /// A report, import or reply the chat opens in a sheet of its own.
 struct AssistantSheetItem<Value>: Identifiable {
@@ -40,7 +41,7 @@ struct AssistantRequest: Identifiable {
     /// Applies fixes the assistant proposes for that import, from their card (its thread, the proposal).
     var applyFix: ((String, JSON) -> Void)?
     /// From a widget: send `text` at once rather than leave it to edit; open a conversation; or
-    /// open the photo picker for a receipt.
+    /// offer the camera, photos or files for a receipt.
     var send = false
     var thread = ""
     var receipt = false
@@ -325,6 +326,9 @@ struct AssistantView: View {
     @State private var afterNotice: AssistantSheetItem<() -> Void>?
     @State private var choosingFiles = false
     @State private var choosingPhotos = false
+    /// A widget's Read a receipt: the camera, a photo or a file, as the person picks.
+    @State private var choosingReceipt = false
+    @State private var scanning = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var report: AssistantSheetItem<JSON>?
     @State private var importReview: AssistantSheetItem<AssistantImportRequest>?
@@ -909,12 +913,12 @@ struct AssistantView: View {
     private var canSay: Bool { controller.ready && !controller.running && !controller.busy.contains("send") }
 
     /// What a widget asked for: a conversation opened, a question sent once the assistant is
-    /// ready (a moment after opening), or the photo picker for a receipt.
+    /// ready (a moment after opening), or the camera, photos or files for a receipt.
     private func fromWidget(_ request: AssistantRequest) async {
         if !request.thread.isEmpty { controller.openThread(request.thread) }
         if request.receipt {
             if !controller.entries.isEmpty || controller.running { controller.newChat() }
-            choosingPhotos = true
+            choosingReceipt = true
         }
         guard request.send, !request.text.isEmpty else { return }
         if !controller.entries.isEmpty || controller.running { controller.newChat() }
@@ -1246,8 +1250,11 @@ struct AssistantView: View {
             withLine
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
-                    Button("Choose file", systemImage: "doc") { choosingFiles = true }
+                    if DocumentScanner.isSupported {
+                        Button("Scan with camera", systemImage: "camera") { scanning = true }
+                    }
                     Button("Photo library", systemImage: "photo.on.rectangle") { choosingPhotos = true }
+                    Button("Choose file", systemImage: "doc") { choosingFiles = true }
                 } label: {
                     composerIcon("paperclip")
                 }
@@ -1285,6 +1292,23 @@ struct AssistantView: View {
         .animation(.snappy, value: controller.attachments.count)
         .animation(.snappy, value: slowAttach)
         .whenSlow(controller.busy.contains("attach"), $slowAttach)
+        // Here rather than on the body, whose long chain of modifiers is slow to type-check.
+        .confirmationDialog("Read a receipt", isPresented: $choosingReceipt, titleVisibility: .visible) {
+            if DocumentScanner.isSupported {
+                Button("Scan with camera") { scanning = true }
+            }
+            Button("Photo library") { choosingPhotos = true }
+            Button("Choose file") { choosingFiles = true }
+        }
+        .fullScreenCover(isPresented: $scanning) {
+            DocumentScanner { pages in
+                scanning = false
+                controller.attach(scans: pages)
+            } onCancel: {
+                scanning = false
+            }
+            .ignoresSafeArea()
+        }
     }
 
     /// Send, which becomes Stop while a reply is written: one button, the arrow shrinking and
@@ -1859,3 +1883,40 @@ private struct AssistantSendNotice: View {
     }
 }
 
+/// The camera's document scanner, which finds a receipt or page, straightens it and crops it;
+/// it works on the device, and a page is sent only with a message, as a photo is.
+struct DocumentScanner: UIViewControllerRepresentable {
+    /// Not in the Simulator, nor on an iPad without a camera.
+    static var isSupported: Bool { VNDocumentCameraViewController.isSupported }
+
+    var onScan: ([UIImage]) -> Void
+    var onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onScan: onScan, onCancel: onCancel) }
+
+    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+        let scanner = VNDocumentCameraViewController()
+        scanner.delegate = context.coordinator
+        return scanner
+    }
+
+    func updateUIViewController(_ scanner: VNDocumentCameraViewController, context: Context) {}
+
+    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+        let onScan: ([UIImage]) -> Void
+        let onCancel: () -> Void
+
+        init(onScan: @escaping ([UIImage]) -> Void, onCancel: @escaping () -> Void) {
+            self.onScan = onScan
+            self.onCancel = onCancel
+        }
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+            onScan((0..<scan.pageCount).map { scan.imageOfPage(at: $0) })
+        }
+
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { onCancel() }
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) { onCancel() }
+    }
+}

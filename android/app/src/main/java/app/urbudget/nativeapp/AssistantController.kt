@@ -3,6 +3,7 @@ package app.urbudget.nativeapp
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -10,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.urbudget.nativeapp.ui.assistantReplyWritten
@@ -30,6 +32,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.CoroutineContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 
@@ -405,7 +408,7 @@ class AssistantController(
     /** Puts `text` in the composer, unsent: after what's already typed there, never over it. */
     fun prefill(text: String) { composer.text = assistantDraftWith(composer.text, text) }
 
-    /** Asks the panel to open its file picker, as a widget's Read a receipt does: counted, so each ask is taken once. */
+    /** Asks the panel to open its attach menu (camera, photos or a file), as a widget's Read a receipt does: counted, so each ask is taken once. */
     val pickRequests = MutableStateFlow(0)
     var picksTaken = 0
     fun pickFile() { pickRequests.update { it + 1 } }
@@ -566,16 +569,24 @@ class AssistantController(
     fun forgetKey(provider: String) = operation("key") { call("assistant_forget_key", JSONObject().put("provider", provider)); loadStatus() }
     fun openLink(link: String) = operation("link") { call("assistant_open", JSONObject().put("link", link)) }
 
-    fun attach(context: Context, uri: Uri) = operation("attach") {
-        require(state.value.attachments.size < 5) { Words[R.string.assistant_attach_limit] }
-        val generation = conversationGeneration
-        val params = withContext(Dispatchers.IO) {
-            val file = readAttachment(context, uri)
-            JSONObject().put("name", file.first).put("data", Base64.encodeToString(file.second, Base64.NO_WRAP))
+    fun attach(context: Context, uri: Uri, photos: Boolean = false) = attach(context, listOf(uri), photos)
+    /**
+     * Several files at once, such as photos chosen together, one after another in one go: a second go would be turned away while
+     * one runs. [photos], from the camera or the photo picker, are named "Photo 1" and on, as the picker's own name is a number.
+     */
+    fun attach(context: Context, uris: List<Uri>, photos: Boolean = false) = operation("attach") {
+        for (uri in uris) {
+            require(state.value.attachments.size < 5) { Words[R.string.assistant_attach_limit] }
+            val generation = conversationGeneration
+            val photo = if (photos) Words[R.string.assistant_photo_name, (state.value.attachments.size + 1).toString()] else null
+            val params = withContext(Dispatchers.IO) {
+                val file = readAttachment(context, uri, photo)
+                JSONObject().put("name", file.first).put("data", Base64.encodeToString(file.second, Base64.NO_WRAP))
+            }
+            val attachment = call("assistant_attach", params) as JSONObject
+            // Attached to a conversation that was left meanwhile: it has no message to go with.
+            if (generation == conversationGeneration) mutable.update { it.copy(attachments = it.attachments + attachment) } else { detach(listOf(attachment)); break }
         }
-        val attachment = call("assistant_attach", params) as JSONObject
-        // Attached to a conversation that was left meanwhile: it has no message to go with.
-        if (generation == conversationGeneration) mutable.update { it.copy(attachments = it.attachments + attachment) } else detach(listOf(attachment))
     }
     fun removeAttachment(id: String) {
         detach(state.value.attachments.filter { it.optString("id") == id })
@@ -808,23 +819,33 @@ class AssistantController(
         private fun JSONObject.copy() = JSONObject(toString())
         private fun Any?.objects(): List<JSONObject> = (this as? JSONArray)?.let { list -> (0 until list.length()).mapNotNull(list::optJSONObject) }.orEmpty()
 
-        private fun readAttachment(context: Context, uri: Uri): Pair<String, ByteArray> {
+        private fun readAttachment(context: Context, uri: Uri, photo: String? = null): Pair<String, ByteArray> {
             var name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             } ?: "attachment.txt"
+            if (photo != null) name = photo + "." + name.substringAfterLast('.', "jpg")
             var bytes = context.contentResolver.openInputStream(uri)?.use { input ->
                 val output = ByteArrayOutputStream(); val buffer = ByteArray(8192)
                 while (true) { val n = input.read(buffer); if (n < 0) break
                     require(output.size() + n <= 25 * 1024 * 1024) { Words[R.string.assistant_file_too_large] }; output.write(buffer, 0, n) }
                 output.toByteArray()
             } ?: error(Words[R.string.assistant_attachment_unopened])
-            if (bytes.size > 3_500_000 && name.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp")) {
+            // HEIC, as some phones' cameras save photos, isn't read by the AI services: it always becomes JPEG, as on the iPhone.
+            val suffix = name.substringAfterLast('.').lowercase()
+            val heic = suffix in setOf("heic", "heif") || context.contentResolver.getType(uri) in setOf("image/heic", "image/heif")
+            // A camera photo is often stored sideways with a note to turn it, which an AI service may not follow: it's sent turned.
+            val turn = if (suffix !in setOf("jpg", "jpeg") && !heic) 0f else runCatching {
+                when (ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f }
+            }.getOrDefault(0f)
+            if (heic || turn != 0f || bytes.size > 3_500_000 && suffix in setOf("jpg", "jpeg", "png", "webp")) {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 val options = BitmapFactory.Options().apply { inSampleSize = (maxOf(bounds.outWidth, bounds.outHeight) / 2400).coerceAtLeast(1) }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { bitmap ->
                     val scale = (2400f / maxOf(bitmap.width, bitmap.height)).coerceAtMost(1f)
-                    val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+                    val matrix = Matrix().apply { postScale(scale, scale); postRotate(turn) }
+                    val scaled = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
                     val output = ByteArrayOutputStream(); scaled.compress(Bitmap.CompressFormat.JPEG, 85, output); bytes = output.toByteArray()
                     if (scaled !== bitmap) scaled.recycle(); bitmap.recycle(); name = name.substringBeforeLast('.') + ".jpg"
                 }
