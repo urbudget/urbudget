@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum ReimburseRoute: Hashable { case account }
+private enum ReimburseRoute: Hashable { case account, payee }
 
 /// Recording money that came back for something paid (friends' shares of a dinner, a work trip
 /// paid back): all of it or part, as a new deposit or out of money in already recorded (a bank
@@ -30,6 +30,8 @@ struct ReimburseSheet: View {
     @State private var account = ""
     @State private var date = Dates.today
     @State private var from = ""
+    /// The budget's payees, for From, most used first.
+    @State private var payees: [PayeeInfo] = []
     @State private var memo = ""
     @State private var candidate = ""
     @State private var error: String?
@@ -59,10 +61,20 @@ struct ReimburseSheet: View {
     var body: some View {
         NavigationStack(path: $route) {
             form
-                .navigationDestination(for: ReimburseRoute.self) { _ in
-                    AccountPicker(selected: account, include: Self.open) { id in
-                        account = id
-                        route = []
+                .navigationDestination(for: ReimburseRoute.self) { destination in
+                    switch destination {
+                    case .account:
+                        AccountPicker(selected: account, include: Self.open) { id in
+                            account = id
+                            route = []
+                        }
+                    case .payee:
+                        // Who paid it back, picked or added as on the transaction form; one of your
+                        // own accounts would make it a transfer, which pays nothing back.
+                        PayeePicker(payees: payees, account: account, payee: from, transfer: "", onPayee: { name in
+                            from = name
+                            route = []
+                        }, onTransfer: { _ in }, offersTransfers: false)
                     }
                 }
         }
@@ -72,6 +84,10 @@ struct ReimburseSheet: View {
                                                     "existing": .bool(existing), "account": .string(account), "date": .string(date),
                                                     "from": .string(from), "memo": .string(memo), "candidate": .string(candidate)])
         .task(id: store.version) { await load() }
+        .task(id: store.version) {
+            guard let budget = store.budget else { return }
+            payees = await Task.detached(priority: .userInitiated) { payeeIndex(budget) }.value
+        }
         .whenSlow(details == nil && loadError == nil, $slowLoad)
     }
 
@@ -334,10 +350,9 @@ struct ReimburseSheet: View {
                            in: ...Dates.pickerDate(Dates.today), displayedComponents: .date) {
                     Label("Date", systemImage: "calendar")
                 }
-                LabeledContent {
-                    TextField("From", text: $from, prompt: Text("Who paid you back")).multilineTextAlignment(.trailing)
-                } label: {
-                    Label("From", systemImage: "person")
+                NavigationLink(value: ReimburseRoute.payee) {
+                    PlanningPickerRow(icon: "person", label: String(localized: "From"), value: from.isEmpty ? nil : from,
+                                      placeholder: String(localized: "Who paid you back"))
                 }
                 LabeledContent {
                     TextField("Memo", text: $memo, prompt: Text("Optional")).multilineTextAlignment(.trailing)

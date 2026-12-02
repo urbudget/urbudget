@@ -83,6 +83,23 @@ it("records the whole amount as a new deposit by default", async () => {
   });
 });
 
+it("picks who paid it back from the payees, as the transaction form does", async () => {
+  const budget = demoBudget();
+  const expense = dinner(budget);
+  budget.transactions = [...budget.transactions, { ...back("old", "", 2000), id: "sam", payee: "Samira Haddad", splits: [{ categoryId: null, amount: 2000 }] }];
+  const record = vi.fn(async () => {});
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} unlink={vi.fn()} close={vi.fn()} />);
+  const button = await screen.findByRole("button", { name: "Record 185.00 SAR" });
+  const from = screen.getByRole("combobox", { name: "From" }) as HTMLInputElement;
+  fireEvent.change(from, { target: { value: "sami" } });
+  expect(screen.getByRole("option", { name: "Samira Haddad" })).toBeTruthy();
+  fireEvent.keyDown(from, { key: "Enter" });
+  expect(from.value).toBe("Samira Haddad");
+  fireEvent.click(button);
+  await waitFor(() => expect(record).toHaveBeenCalled());
+  expect(record).toHaveBeenCalledWith(expect.objectContaining({ deposit: expect.objectContaining({ payee: "Samira Haddad" }) }));
+});
+
 it("takes part of it, says what's left, and won't take more than that", async () => {
   const { record } = setup(details({ reimbursed: 6000, remaining: 12500, reimbursements: [{ transactionId: "r1", date: "2026-11-02", accountId: "checking", payee: "Sam", memo: "", amount: 6000 }] }));
   await screen.findByText("60.00 SAR of 185.00 SAR reimbursed");
