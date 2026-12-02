@@ -103,6 +103,7 @@
 		D45B5C5AC5B728811FB32A25 /* AssistantHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 457C18CD082A7FDC03E29A10 /* AssistantHistory.swift */; };
 		D49FDE5A860C59EA647EF0B4 /* ReportBodies.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA894A7BB8A776FD27F32557 /* ReportBodies.swift */; };
 		D691F11DFADC9415E3362608 /* WideLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C998091BEF8F40138E8BBBFC /* WideLayout.swift */; };
+		5E85095EA410356FE9CC120C /* ReimburseSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB6481A48FC8DED3661972EA /* ReimburseSheet.swift */; };
 		D81AF37C8430EB10214FE0A2 /* TransactionEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76F924CDAA07D5DA28AD9916 /* TransactionEditor.swift */; };
 		DB2BD67A52DF6A756254F2C9 /* AppShortcuts.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = EE7D88667F087171F46E0E9E /* AppShortcuts.xcstrings */; };
 		DEA2A25236BE875AE4F4385E /* AppActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 980E75B0717CC96E76CF57C0 /* AppActions.swift */; };
@@ -224,6 +225,7 @@
 		70BD76E36AB5C8C0087DC077 /* GuideTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideTests.swift; sourceTree = "<group>"; };
 		7278927D6BB56458DAC34A6C /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		74C81AAF4BADAF4239122299 /* PayeeIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayeeIndex.swift; sourceTree = "<group>"; };
+		DB6481A48FC8DED3661972EA /* ReimburseSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReimburseSheet.swift; sourceTree = "<group>"; };
 		76F924CDAA07D5DA28AD9916 /* TransactionEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionEditor.swift; sourceTree = "<group>"; };
 		797BFFEFE6E71691CA8627BA /* WidgetModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetModel.swift; sourceTree = "<group>"; };
 		7CC82F96FC0C0E073EBA636A /* LibrarySupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySupport.swift; sourceTree = "<group>"; };
@@ -549,6 +551,7 @@
 		B128DD76E73AE92C1CE9FD13 /* Transactions */ = {
 			isa = PBXGroup;
 			children = (
+				DB6481A48FC8DED3661972EA /* ReimburseSheet.swift */,
 				76F924CDAA07D5DA28AD9916 /* TransactionEditor.swift */,
 				A07201A4CC0AFC5E489E91F3 /* TransactionsList.swift */,
 			);
@@ -902,6 +905,7 @@
 				23CAA3AE6B765631A284A5D4 /* SyncKeySheets.swift in Sources */,
 				B86131FD5D3550ADE7166C1F /* SyncSubscriptionSection.swift in Sources */,
 				561E17F0F51CDA2B29FB063E /* Theme.swift in Sources */,
+				5E85095EA410356FE9CC120C /* ReimburseSheet.swift in Sources */,
 				CD499B4D032278063D7386A1 /* Toasts.swift in Sources */,
 				D81AF37C8430EB10214FE0A2 /* TransactionEditor.swift in Sources */,
 				ED92809ECFDA86FD27605827 /* TransactionsList.swift in Sources */,

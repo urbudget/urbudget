@@ -21,6 +21,10 @@ struct RegisterIndex: Sendable {
         var search: String
         /// Which lines need a category (desktop's uncategorized rule), by split index.
         var needsCategory: Set<Int>
+        /// As spending: how much of it has come back, or nil when it can't be reimbursed.
+        var reimbursed: Reimbursements.Status? = nil
+        /// Money in that pays something back.
+        var reimbursement = false
 
         func amount(for account: String) -> Int64 { account.isEmpty ? amount : accountAmounts[account] ?? 0 }
     }
@@ -118,6 +122,8 @@ struct RegisterIndex: Sendable {
         // What a line is doesn't wait for its date: spending dated later needs a category too (the
         // counts wait until it has happened), as the engine and the desktop register say.
         let uncategorized = Uncategorized(budget: budget, today: "9999-12-31")
+        // What has come back for each expense, added up once for every row.
+        let reimbursements = Reimbursements(budget: budget)
         entries = budget.rows("transactions").map { t in
             let splits = t.rows("splits")
             let accountIds = Self.accountIds(t)
@@ -146,7 +152,138 @@ struct RegisterIndex: Sendable {
                 search: Self.folded([t.text("payee"), t.text("memo"), t.text("date"), accounts[t.text("accountId")] ?? "",
                                      accounts[t.text("transferAccountId")] ?? "", splitWords, Money.editable(Int64(amount.magnitude)),
                                      money(Int64(amount.magnitude), currency)].joined(separator: "\n")),
-                needsCategory: needs)
+                needsCategory: needs, reimbursed: reimbursements.status(t), reimbursement: reimbursements.isReimbursement(t))
+        }
+    }
+}
+
+/// Money that comes back for something paid (crates/urbudget-core/src/reimburse.rs): money in whose
+/// lines name the expense they pay back (`"reimburses"`). Nothing is written on the expense, so
+/// what it has had back is the sum of the lines naming it, worked out here once per budget. A link
+/// counts only while the expense it names is in the budget and can still be paid back: deleting the
+/// expense (or making it a transfer) leaves the link inert, and undoing that brings it back.
+struct Reimbursements: Sendable {
+    /// The line field naming the expense a line pays back.
+    static let link = "reimburses"
+
+    /// How much of an expense that can be reimbursed has come back.
+    enum Status: Equatable, Hashable, Sendable {
+        case none
+        /// Part of it, this much.
+        case partial(Int64)
+        case full
+
+        init(spent: Int64, reimbursed: Int64) {
+            if reimbursed <= 0 { self = .none } else if reimbursed >= spent { self = .full } else { self = .partial(reimbursed) }
+        }
+    }
+
+    /// What has come back for each expense, by its id.
+    let returned: [String: Int64]
+    /// The accounts whose money is in the budget.
+    private let budgetAccounts: Set<String>
+    /// The expenses in the budget that can be paid back, by id: what a link must name to count.
+    private let payable: [String: JSON]
+
+    init(budget: JSON) {
+        let accounts = Set(budget.rows("accounts").filter(AccountTypes.onBudget).map { $0.text("id") })
+        budgetAccounts = accounts
+        let transactions = budget.rows("transactions")
+        // Looked up once here, not searched for line by line.
+        var payable: [String: JSON] = [:]
+        for t in transactions where Self.eligible(t, accounts: accounts) { payable[t.text("id")] = t }
+        self.payable = payable
+        var returned: [String: Int64] = [:]
+        for t in transactions {
+            let id = t.text("id")
+            for line in t.rows("splits") {
+                if let expense = Self.link(line), expense != id, payable[expense] != nil { returned[expense, default: 0] += line.long("amount") }
+            }
+        }
+        self.returned = returned
+    }
+
+    /// The expense a line names, live or not.
+    private static func link(_ line: JSON) -> String? {
+        let id = line.text(link)
+        return id.isEmpty ? nil : id
+    }
+
+    /// The expenses a transaction pays back, each once, in the order its lines name them: those
+    /// still in the budget that can still be paid back.
+    func paysBack(_ t: JSON) -> [String] {
+        let own = t.text("id")
+        var seen: Set<String> = []
+        return t.rows("splits").compactMap(Self.link).filter { $0 != own && payable[$0] != nil && seen.insert($0).inserted }
+    }
+
+    /// Whether a transaction pays something back, wholly or in part.
+    func isReimbursement(_ t: JSON) -> Bool { !paysBack(t).isEmpty }
+
+    /// A spending the budget has that can be paid back, by its id.
+    func expense(_ id: String) -> JSON? { payable[id] }
+
+    /// What an expense spent that can come back: its money-out lines that aren't transfers.
+    static func spent(_ t: JSON) -> Int64 {
+        t.rows("splits").filter { $0.long("amount") < 0 && $0.text("transferAccountId").isEmpty }.reduce(0) { $0 - $1.long("amount") }
+    }
+
+    /// The categories it was spent from, in the order its lines name them (nil for Unassigned).
+    static func categories(_ t: JSON) -> [String?] {
+        var seen: [String?] = []
+        for line in t.rows("splits") where line.long("amount") < 0 && line.text("transferAccountId").isEmpty {
+            let category = line.text("categoryId").isEmpty ? nil : line.text("categoryId")
+            if !seen.contains(category) { seen.append(category) }
+        }
+        return seen
+    }
+
+    /// Money the app wrote rather than the person: a broker's values, and starting balances.
+    static func writtenByApp(_ t: JSON) -> Bool {
+        if !t["investment"].isNull { return true }
+        // A starting balance as ledger::starting_balance tells one: marked, and named so.
+        var payee = t.text("payee")
+        if case .string(let parent) = t["parentPayee"] { payee = parent }
+        let lines = t.rows("splits")
+        return t.flag("startingBalance") && payee == "Starting Balance" && t.text("transferAccountId").isEmpty && !lines.isEmpty
+            && lines.allSatisfy { $0.text("categoryId").isEmpty && $0.text("transferAccountId").isEmpty && $0["unassigned"] != .bool(false) }
+    }
+
+    /// Whether a transaction can be paid back: money out of a budget account, by the person, to a
+    /// category or Unassigned, not a transfer.
+    func eligible(_ t: JSON) -> Bool { Self.eligible(t, accounts: budgetAccounts) }
+
+    private static func eligible(_ t: JSON, accounts: Set<String>) -> Bool {
+        t.text("transferAccountId").isEmpty && accounts.contains(t.text("accountId")) && !writtenByApp(t)
+            && t.long("amount") < 0 && spent(t) > 0
+    }
+
+    /// How much of it has come back, or nil when it can't be reimbursed.
+    func status(_ t: JSON) -> Status? {
+        guard eligible(t) else { return nil }
+        return Status(spent: Self.spent(t), reimbursed: returned[t.text("id")] ?? 0)
+    }
+
+    /// What the transaction editor says of one saved transaction: as spending, how much of it has
+    /// come back; as money back, the spending it pays back.
+    struct Links: Sendable {
+        struct Paid: Sendable, Identifiable {
+            var id: String
+            var expense: JSON
+        }
+
+        var spent: Int64 = 0
+        /// Nil when it can't be reimbursed.
+        var status: Status?
+        /// The spending it pays back, each still in the budget and payable.
+        var pays: [Paid] = []
+
+        init(budget: JSON, transaction id: String) {
+            guard let t = budget.row("transactions", id: id) else { return }
+            let all = Reimbursements(budget: budget)
+            spent = Reimbursements.spent(t)
+            status = all.status(t)
+            pays = all.paysBack(t).compactMap { expense in all.expense(expense).map { Paid(id: expense, expense: $0) } }
         }
     }
 }

@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// One transaction as the register draws it: everything formatted once, off the main thread.
 private struct TransactionLine: Identifiable, Sendable {
-    struct Chip: Sendable, Hashable { var text: String; var attention: Bool }
+    struct Chip: Sendable, Hashable { var text: String; var attention: Bool; var positive = false }
     var id: String
     var date: String
     var payee: String
@@ -19,6 +19,8 @@ private struct TransactionLine: Identifiable, Sendable {
     var future: Bool
     var flag: String
     var approved: Bool
+    /// Spending that can be paid back (Reimburse in its menu).
+    var reimbursable = false
 }
 
 private struct DaySection: Identifiable, Sendable {
@@ -63,6 +65,12 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
             if uncategorized.unassigned(t, first) { chips = [.init(text: String(localized: "Unassigned"), attention: false)] }
             else if !first.text("categoryId").isEmpty { chips = [.init(text: categories[first.text("categoryId")] ?? String(localized: "Category"), attention: false)] }
         }
+        // Money back, after the categories: how much of spending has come back, or that it's money back.
+        switch entry.reimbursed {
+        case .full: chips.append(.init(text: String(localized: "Reimbursed"), attention: false, positive: true))
+        case .partial(let back): chips.append(.init(text: String(localized: "\(money(back, currency)) reimbursed"), attention: false, positive: true))
+        default: if entry.reimbursement { chips.append(.init(text: String(localized: "Reimbursement"), attention: false, positive: true)) }
+        }
         let statuses = account.isEmpty ? [entry.status] : entry.accountStatuses[account] ?? [entry.status]
         return TransactionLine(
             id: entry.id, date: entry.date,
@@ -72,7 +80,7 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
             accountName: account.isEmpty ? accounts[t.text("accountId")]?.text("name") ?? "" : "",
             memo: source.text("memo").isEmpty ? t.text("memo") : source.text("memo"),
             cleared: statuses.first ?? entry.status, future: entry.date > today,
-            flag: reverse ? source.text("flag_color") : entry.flag, approved: entry.approved)
+            flag: reverse ? source.text("flag_color") : entry.flag, approved: entry.approved, reimbursable: entry.reimbursed != nil)
     }
 }
 
@@ -285,6 +293,8 @@ struct TransactionsList: View {
     /// Whether the schedules atop the register start unfolded: a preference, on unless turned off.
     @State private var scheduledOpen = UserDefaults.standard.object(forKey: "showUpcoming") as? Bool ?? true
     @State private var paying: String?
+    /// The spending whose money back is being recorded (ReimburseSheet).
+    @State private var reimbursing: String?
     @State private var loanFor: String?
     /// A loan whose payment is being recorded, from its register's loan card.
     @State private var recordingLoan: String?
@@ -436,11 +446,14 @@ struct TransactionsList: View {
             }
     }
 
-    var body: some View {
+    /// The register with the sheets that record or change one thing. Kept apart from `body` so
+    /// the compiler checks two shorter chains (a long one times out on older Xcodes).
+    private var withSheets: some View {
         decorated
             .cover(item: $editing) { TransactionEditor(request: $0) }
             .navigationDestination(item: $jump) { TransactionsList(target: $0) }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
+            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
             .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
             .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
             .sheet(item: $editingSchedule) { ScheduleEditor(schedule: $0.value) }
@@ -448,6 +461,10 @@ struct TransactionsList: View {
             .assistant($asking)
             .sheet(item: $accountForm) { AccountForm(request: $0) }
             .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
+    }
+
+    var body: some View {
+        withSheets
             .sheet(isPresented: $bulkCategory) {
                 NavigationStack {
                     CategoryPicker(title: String(localized: "Categorize \(selected.count)", locale: .app), month: Dates.currentMonth, selected: "",
@@ -528,7 +545,8 @@ struct TransactionsList: View {
         bulk(ids, "approve", done: String(localized: "Approved \(transactionCount(ids.count))."))
     }
 
-    /// Debug builds can open the register selecting (`-open select`) or its filters, for screenshots.
+    /// Debug builds can open the register selecting (`-open select`), its filters, or the first
+    /// spending's Reimburse sheet (`-open reimburse`), for screenshots.
     private func openLaunchRoute() {
         guard let built = sections else { return }
         if LaunchRoute.open == "select" {
@@ -538,6 +556,9 @@ struct TransactionsList: View {
         } else if LaunchRoute.open == "filters" {
             LaunchRoute.open = nil
             moreFilters = true
+        } else if LaunchRoute.open?.hasPrefix("reimburse") == true {
+            // The sheet reads the rest of the route (`-open reimbursePartial`) and clears it.
+            reimbursing = built.flatMap(\.lines).first { $0.reimbursable }?.id
         }
     }
 
@@ -828,6 +849,9 @@ struct TransactionsList: View {
                     if !line.transfer {
                         Button { categorizing = line.id } label: { Label("Categorize…", systemImage: "tag") }
                     }
+                    if line.reimbursable {
+                        Button { reimbursing = line.id } label: { Label("Reimburse", systemImage: "arrow.uturn.backward.circle") }
+                    }
                     if line.transfer, line.otherAccount != target.account, let other = store.budget?.row("accounts", id: line.otherAccount) {
                         Button { jump = RegisterTarget(account: line.otherAccount) } label: {
                             Label("Go to \(other.text("name"))", systemImage: "arrow.forward.circle")
@@ -1056,7 +1080,10 @@ private struct TransactionRow: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    ForEach(line.chips, id: \.self) { TagChip(text: $0.text, attention: $0.attention) }
+                    ForEach(line.chips, id: \.self) { chip in
+                        // Money back is said in full; the account's name gives way to it first.
+                        TagChip(text: chip.text, attention: chip.attention, positive: chip.positive).layoutPriority(chip.positive ? 1 : 0)
+                    }
                     Spacer(minLength: 4)
                     if !line.accountName.isEmpty {
                         Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)

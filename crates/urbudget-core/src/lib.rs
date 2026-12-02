@@ -23,6 +23,7 @@ pub mod ledger;
 pub mod loans;
 pub mod patch;
 pub mod positions_file;
+pub mod reimburse;
 pub mod reports;
 pub mod schedules;
 pub mod setup;

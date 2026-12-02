@@ -50,7 +50,8 @@ installers update themselves from inside the app; the stores update theirs.
   categories set aside what you owe as you spend. Quick assign fills categories from their
   targets or from last month.
 - **Accounts and transactions.** Checking, savings, cash, credit cards and loans, with a register
-  you can search and filter, split transactions, transfers and reconciliation.
+  you can search and filter, split transactions, transfers and reconciliation. Record money paid
+  back for a purchase, all of it or part, and it goes back into the category it was spent from.
 - **Scheduled transactions and loans.** Bills enter themselves when they're due, and the loan
   planner shows the payoff date and interest with extra payments.
 - **Twelve reports.** From spending by category to net worth and a forecast of your balances, each

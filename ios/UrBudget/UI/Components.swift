@@ -68,19 +68,22 @@ struct FlagDot: View {
     var body: some View { Circle().fill(Color.flag(color)).frame(width: size, height: size) }
 }
 
-/// A category under a transaction: a grey chip, yellow while it still needs a category.
+/// A category under a transaction: a grey chip, yellow while it still needs a category, green
+/// for money that came back (a reimbursement).
 struct TagChip: View {
     var text: String
     var attention = false
+    var positive = false
 
     var body: some View {
         Text(text)
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
-            .foregroundStyle(attention ? Color.urOnAttention : .primary)
+            .foregroundStyle(attention ? Color.urOnAttention : positive ? Color.urPositive : .primary)
             .padding(.horizontal, 8)
             .frame(minHeight: 24)
-            .background(attention ? Color.urAttention : Color.urZero, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(attention ? Color.urAttention : positive ? Color.urPositive.opacity(0.14) : Color.urZero,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 

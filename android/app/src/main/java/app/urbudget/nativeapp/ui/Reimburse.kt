@@ -1,0 +1,355 @@
+package app.urbudget.nativeapp.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Notes
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CurrencyExchange
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AccountTypes
+import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.Reimbursements
+import app.urbudget.nativeapp.Uncategorized
+import app.urbudget.nativeapp.Words
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.time.LocalDate
+import java.util.UUID
+
+/** Money coming back for something paid. */
+internal val ReimburseIcon: ImageVector get() = Icons.Outlined.CurrencyExchange
+
+/** What has come back for each expense in [budget], worked out once for the snapshot, whichever asks first. */
+internal fun reimbursementsOf(vm: BudgetViewModel, budget: JSONObject): Reimbursements =
+    vm.pages.derived("reimbursements", budget) { Reimbursements.of(budget) }
+
+/**
+ * [reimbursementsOf] for a screen: at once when the register has worked it out for this snapshot,
+ * otherwise on a worker (null until then, and the last snapshot's while the next is worked out).
+ */
+@Composable
+internal fun rememberReimbursements(vm: BudgetViewModel, budget: JSONObject): Reimbursements? {
+    fun kept() = vm.pages["reimbursements", budget]?.value as? Reimbursements
+    return produceState(remember { kept() }, budget) {
+        value = kept() ?: withContext(Dispatchers.Default) { reimbursementsOf(vm, budget) }
+    }.value
+}
+
+/**
+ * Recording money that came back for an expense (reimburse.rs): all that's left of it or a part, as
+ * a new deposit or out of money in already recorded, put back into the categories it was spent from.
+ * What has come back so far is listed, each with Unlink. It works on the expense as saved.
+ */
+@Composable
+internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, close: () -> Unit) {
+    val openedBudget = remember { budget }
+    val toast = LocalToast.current
+    val currency = budget.text("currency")
+    val today = remember { LocalDate.now().toString() }
+    val expense = remember(budget, expenseId) { Reimbursements.find(budget, expenseId) }
+    val accountNames = remember(budget) { budget.rows("accounts").associate { it.text("id") to it.text("name") } }
+    val openBudgetAccount = { account: JSONObject -> !account.optBoolean("archived") && AccountTypes.onBudget(account) }
+    val depositId = remember { UUID.randomUUID().toString() }
+    val startCleared = LocalPreferences.current.newCleared
+    var details by remember { mutableStateOf<JSONObject?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var howMuch by remember { mutableStateOf("full") }
+    val pad = rememberPad(null)
+    var keypad by remember { mutableStateOf(false) }
+    var source by remember { mutableStateOf("new") }
+    var account by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(today) }
+    var from by remember { mutableStateOf("") }
+    var memo by remember { mutableStateOf("") }
+    var candidate by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var dating by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    // Read when it opens, and again whenever the budget changes (one unlinked here, a sync), the last
+    // reading staying in view meanwhile. A reading a newer budget overtook is read again, not said.
+    DisposableEffect(budget, expenseId) {
+        val job = vm.query("reimbursement", JSONObject().put("expenseId", expenseId), onError = { message ->
+            if (vm.state.value.budget === budget) { if (details == null) loadError = message else error = message }
+        }) { reply ->
+            val candidates = reply.rows("candidates")
+            if (details == null) {
+                // Where a new deposit most likely goes, and a deposit that matches what's left, chosen.
+                account = reply.text("accountId").takeIf { id -> budget.rows("accounts").any { it.text("id") == id && openBudgetAccount(it) } }.orEmpty()
+                candidate = candidates.firstOrNull()?.takeIf { it.optBoolean("exact") }?.text("transactionId")
+            } else if (candidates.none { it.text("transactionId") == candidate })
+                candidate = candidates.firstOrNull()?.takeIf { it.optBoolean("exact") }?.text("transactionId")
+            details = reply; loadError = null
+        }
+        onDispose { job.cancel() }
+    }
+    val read = details
+    val remaining = read?.optLong("remaining") ?: 0L
+    val candidates = remember(read) { read?.rows("candidates").orEmpty() }
+    val using = if (source == "existing" && candidates.isNotEmpty()) "existing" else "new"
+    val chosen = candidates.firstOrNull { it.text("transactionId") == candidate }
+    val typed = if (howMuch == "full") remaining else pad.cents ?: 0L
+    // Out of a deposit that has less free than that, what it has is what's recorded.
+    val amount = if (using == "existing" && chosen != null) minOf(typed, chosen.optLong("free")) else typed
+    val valid = read != null && remaining > 0 && typed in 1..remaining && (howMuch == "full" || pad.cents != null) && when (using) {
+        "existing" -> chosen != null
+        // Money that came back has come: a day ahead would make it a scheduled transaction.
+        else -> account.isNotBlank() && runCatching { LocalDate.parse(date) }.isSuccess && date <= today
+    }
+    retainEditorDraft(vm, "reimburse", openedBudget, JSONObject().put("expenseId", expenseId).put("depositId", depositId).put("howMuch", howMuch).put("expression", pad.text)
+        .put("source", using).put("account", account).put("date", date).put("from", from).put("memo", memo).put("candidate", candidate ?: ""))
+
+    /** A budget command from this sheet: done when it's saved, and why not over the form when it isn't. */
+    fun command(method: String, params: JSONObject, done: () -> Unit) {
+        error = null
+        val failures = vm.operationFailureEpoch
+        vm.runCommand(method, params, done)
+        vm.afterPending { if (vm.operationFailureEpoch != failures) { saving = false; error = vm.state.value.error ?: Words[R.string.model_action_not_saved] } }
+    }
+    val record = record@{
+        if (!valid || saving) return@record
+        val params = JSONObject().put("expenseId", expenseId).put("amount", amount)
+        if (using == "existing") params.put("existingId", chosen!!.text("transactionId"))
+        else params.put("deposit", JSONObject().put("id", depositId).put("accountId", account).put("date", date).put("payee", from.trim()).put("memo", memo.trim())
+            // As a new transaction starts in the form: cleared as Settings says.
+            .put("status", if (startCleared) "cleared" else "uncleared"))
+        val payee = expense?.text("payee").orEmpty()
+        val said = if (payee.isBlank()) Words[R.string.reimburse_recorded, money(amount, currency)] else Words[R.string.reimburse_recorded_for, money(amount, currency), payee]
+        saving = true
+        command("reimburse", params) { close(); toast(said, true) }
+    }
+    val unlink = { transaction: String ->
+        command("unreimburse", JSONObject().put("transactionId", transaction).put("expenseId", expenseId)) { toast(Words[R.string.reimburse_unlinked], true) }
+    }
+    UrSheet(close) {
+        // Paid back in full there's nothing to record: Done closes it.
+        if (read != null && remaining == 0L) SheetHeader(stringResource(R.string.reimburse_action), close, null, null)
+        else SheetHeader(stringResource(R.string.reimburse_action), close, stringResource(R.string.reimburse_record), { record() }, enabled = valid && !saving)
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (expense != null) ExpenseCard(expense, budget, accountNames, currency)
+            if (read == null) {
+                FormError(loadError)
+                if (loadError == null) DelayedSpinner(Modifier.fillMaxWidth().height(160.dp))
+            } else {
+                val back = read.rows("reimbursements")
+                if (back.isNotEmpty()) {
+                    SheetSection(stringResource(R.string.reimburse_so_far))
+                    ListCard {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val spent = read.optLong("spent")
+                            val reach = if (spent > 0) (read.optLong("reimbursed").toFloat() / spent).coerceIn(0f, 1f) else 0f
+                            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(ur.text.copy(alpha = .08f))) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth(reach).clip(RoundedCornerShape(2.dp)).background(ur.positive))
+                            }
+                            Text(stringResource(R.string.reimburse_progress, money(read.optLong("reimbursed"), currency), money(spent, currency)),
+                                style = MaterialTheme.typography.bodyMedium, color = ur.text)
+                        }
+                        Hairline()
+                        back.forEachIndexed { index, line ->
+                            val name = accountNames[line.text("accountId")].orEmpty()
+                            ListRow(line.text("payee").ifBlank { name }, Modifier.testTag("reimbursement:${line.text("transactionId")}"),
+                                subtitle = Money.joined(listOf(Money.date(line.text("date")), name).filter { it.isNotBlank() }),
+                                value = Money.signed(line.optLong("amount"), currency), valueColor = ur.positive, chevron = false, divider = index < back.lastIndex,
+                                trailing = { SmallAction(stringResource(R.string.reimburse_unlink), { unlink(line.text("transactionId")) }) })
+                        }
+                    }
+                }
+                if (remaining == 0L) Notice(stringResource(R.string.reimburse_in_full), tone = "positive", icon = Icons.Outlined.CheckCircle)
+                else {
+                    SheetSection(stringResource(R.string.reimburse_how_much))
+                    Segmented(listOf("full" to stringResource(R.string.reimburse_full), "partial" to stringResource(R.string.reimburse_partial)), howMuch, {
+                        howMuch = it; keypad = it == "partial"; pad.fresh = true
+                    })
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2)
+                        .then(if (howMuch == "partial") Modifier.clickable(onClickLabel = stringResource(R.string.amount_edit)) { keypad = true; pad.fresh = true } else Modifier)
+                        .padding(vertical = 14.dp).testTag("reimburse-amount"), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (howMuch == "full") Text(Money.signed(remaining, currency), color = ur.positive, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
+                        else {
+                            PadAmount(pad, currency, color = ur.positive, sign = "+")
+                            Text(if (keypad) stringResource(R.string.amount_type) else stringResource(R.string.amount_tap_to_change), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (howMuch == "partial") when {
+                        pad.cents == null -> Unit
+                        typed > remaining -> Text(stringResource(R.string.reimburse_too_much, money(remaining, currency)), Modifier.padding(horizontal = 4.dp),
+                            color = ur.negative, style = MaterialTheme.typography.bodySmall)
+                        typed in 1 until remaining -> Text(stringResource(R.string.reimburse_left_after, money(remaining - typed, currency)), Modifier.padding(horizontal = 4.dp),
+                            color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    SheetSection(stringResource(R.string.reimburse_money_in))
+                    if (candidates.isNotEmpty()) Segmented(listOf("new" to stringResource(R.string.reimburse_new_deposit), "existing" to stringResource(R.string.reimburse_already_recorded)),
+                        using, { source = it; keypad = false })
+                    if (using == "new") {
+                        // Money in recorded already that's exactly what's left: offered, rather than a second deposit for it.
+                        candidates.firstOrNull()?.takeIf { it.optBoolean("exact") }?.let { match ->
+                            val figure = money(match.optLong("free"), currency)
+                            val day = Money.date(match.text("date"))
+                            Notice(if (match.text("payee").isBlank()) stringResource(R.string.reimburse_match_hint_no_payee, figure, day)
+                                else stringResource(R.string.reimburse_match_hint, figure, match.text("payee"), day), tone = "info",
+                                action = stringResource(R.string.reimburse_use_it), onAction = { source = "existing"; candidate = match.text("transactionId"); keypad = false })
+                        }
+                        ListCard {
+                            val chosenAccount = budget.row("accounts", account)
+                            FormRow(chosenAccount?.let(::accountIcon) ?: Icons.Outlined.AccountBalance, stringResource(R.string.account_label), accountNames[account]?.takeIf { account.isNotBlank() },
+                                stringResource(R.string.account_choose), divider = true, attention = account.isBlank()) { keypad = false; picking = true }
+                            FormRow(Icons.Outlined.CalendarToday, stringResource(R.string.common_date),
+                                if (date == today) stringResource(R.string.date_today_suffix, Money.date(date)) else Money.date(date), "", divider = true) { keypad = false; dating = true }
+                            TextRow(Icons.Outlined.Storefront, stringResource(R.string.reimburse_from), stringResource(R.string.reimburse_from_hint), from, { from = it },
+                                divider = true, tag = "reimburse-from") { keypad = false }
+                            TextRow(Icons.AutoMirrored.Outlined.Notes, stringResource(R.string.memo_label), stringResource(R.string.reimburse_optional), memo, { memo = it },
+                                tag = "reimburse-memo") { keypad = false }
+                        }
+                    } else {
+                        ListCard {
+                            candidates.forEachIndexed { index, deposit ->
+                                CandidateRow(deposit, deposit.text("transactionId") == candidate, accountNames, currency, divider = index < candidates.lastIndex) {
+                                    candidate = deposit.text("transactionId"); keypad = false
+                                }
+                            }
+                        }
+                        if (chosen != null && chosen.optLong("free") < typed && typed <= remaining)
+                            Notice(stringResource(R.string.reimburse_deposit_covers, money(chosen.optLong("free"), currency)), tone = "info")
+                    }
+                    Text(helpLine(expense, budget), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                }
+                FormError(error)
+            }
+        }
+        AnimatedVisibility(keypad && howMuch == "partial" && remaining > 0, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            AmountKeypad(pad, { keypad = false })
+        }
+    }
+    if (dating) DatePickerSheet(date, { date = it; dating = false }, latest = today) { dating = false }
+    if (picking) AccountPickerSheet(budget, summary, account, { account = it; picking = false }, offered = openBudgetAccount) { picking = false }
+}
+
+/** A heading over a part of the sheet. */
+@Composable
+private fun SheetSection(text: String) {
+    Text(text, Modifier.padding(start = 4.dp, top = 6.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)
+}
+
+/** The expense being paid back: its payee, date and account, category and amount, as the register shows it. */
+@Composable
+private fun ExpenseCard(expense: JSONObject, budget: JSONObject, accountNames: Map<String, String>, currency: String) {
+    val lines = expense.rows("splits")
+    val unassigned = stringResource(R.string.category_unassigned)
+    val uncategorized = stringResource(R.string.category_uncategorized)
+    val split = stringResource(R.string.category_split)
+    val category = remember(budget, expense, unassigned) {
+        val line = lines.singleOrNull()
+        when {
+            lines.size > 1 -> split
+            line == null -> null
+            line.text("categoryId").isNotBlank() -> budget.row("categories", line.text("categoryId"))?.text("name") ?: Words[R.string.category_fallback]
+            Uncategorized(budget).unassigned(expense, line) -> unassigned
+            else -> uncategorized
+        }
+    }
+    ListCard(Modifier.testTag("reimburse-expense")) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(Money.own(expense.text("payee").ifBlank { stringResource(R.string.payee_none) }), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                    color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Money.joined(listOf(Money.date(expense.text("date")), accountNames[expense.text("accountId")].orEmpty()).filter { it.isNotBlank() }),
+                    style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                category?.let { TagChip(it) }
+            }
+            Text(Money.signed(expense.optLong("amount"), currency), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular),
+                fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)
+        }
+    }
+}
+
+/** Where the money back goes: the expense's one category, or the categories it was spent from. */
+@Composable
+private fun helpLine(expense: JSONObject?, budget: JSONObject): String {
+    val unassigned = stringResource(R.string.category_unassigned)
+    val categories = remember(expense) {
+        expense?.rows("splits").orEmpty().filter { it.optLong("amount") < 0 && it.opt("transferAccountId") !is String }.map { it.text("categoryId") }.distinct()
+    }
+    return if (categories.size == 1) stringResource(R.string.reimburse_help_one,
+        categories[0].takeIf { it.isNotBlank() }?.let { id -> budget.row("categories", id)?.text("name") ?: stringResource(R.string.category_fallback) } ?: unassigned)
+    else stringResource(R.string.reimburse_help_many)
+}
+
+/** Money in recorded already that could be it: one choice of a list, with Match when it's exactly what's left. */
+@Composable
+private fun CandidateRow(deposit: JSONObject, selected: Boolean, accountNames: Map<String, String>, currency: String, divider: Boolean, choose: () -> Unit) {
+    val free = deposit.optLong("free")
+    val whole = deposit.optLong("amount")
+    Column {
+        Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = choose).padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("reimburse-candidate:${deposit.text("transactionId")}"), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected, null, colors = RadioButtonDefaults.colors(selectedColor = ur.accent))
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(Money.own(deposit.text("payee").ifBlank { stringResource(R.string.payee_none) }), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
+                    color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Money.joined(listOfNotNull(Money.date(deposit.text("date")), accountNames[deposit.text("accountId")]?.takeIf { it.isNotBlank() },
+                    if (free != whole) stringResource(R.string.reimburse_free_left, money(free, currency)) else null)),
+                    style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (deposit.optBoolean("exact")) TagChip(stringResource(R.string.reimburse_match), Modifier.padding(start = 8.dp), fill = ur.positiveSoft, color = ur.positive)
+            Text(Money.signed(whole, currency), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
+                color = ur.positive, maxLines = 1)
+        }
+        if (divider) Hairline(start = 52.dp)
+    }
+}
+
+/** A field of a card typed into in place, as the transaction form's memo is: its icon, its name over what's typed or a hint. */
+@Composable
+private fun TextRow(icon: ImageVector, label: String, placeholder: String, value: String, onChange: (String) -> Unit, divider: Boolean = false, tag: String,
+                    focused: () -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(22.dp), tint = ur.muted)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                Box {
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = ur.muted, maxLines = 1)
+                    BasicTextField(value, onChange, Modifier.fillMaxWidth().testTag(tag).onFocusChanged { if (it.isFocused) focused() }, singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = ur.text), cursorBrush = SolidColor(ur.accent))
+                }
+            }
+        }
+        if (divider) Hairline(start = 52.dp)
+    }
+}

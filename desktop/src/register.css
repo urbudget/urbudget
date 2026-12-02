@@ -1645,3 +1645,72 @@ body:has(.bulk-dock) .toasts {
 .schedule-actions-row .danger-hover:hover {
   color: var(--negative);
 }
+
+/* Money back for an expense (Reimburse.tsx), beside its category: filled once it's all come back
+   and on a deposit that pays one back, outlined while only part of it has. */
+.reg-row > span.with-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: normal;
+  container: category-pill / inline-size;
+}
+.with-pill > .cell-text {
+  flex: 0 1 auto;
+  min-width: 2.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Short of room, the category keeps it: the pill gives up its words for the amount, then for its
+   icon alone (its tooltip has the whole of it). */
+.reimburse-pill .pill-short {
+  display: none;
+}
+@container category-pill (max-width: 229px) {
+  .reimburse-pill .pill-long {
+    display: none;
+  }
+  .reimburse-pill .pill-short {
+    display: inline;
+  }
+  .reimburse-pill:not(:has(.pill-short)) {
+    padding-inline: 5px;
+  }
+}
+@container category-pill (max-width: 119px) {
+  .reimburse-pill .pill-short {
+    display: none;
+  }
+  .reimburse-pill {
+    padding-inline: 5px;
+  }
+}
+.reimburse-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding-block: 0;
+  padding-inline: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--positive-soft);
+  color: var(--positive);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.reimburse-pill.part {
+  border-color: color-mix(in srgb, var(--positive) 45%, transparent);
+  background: transparent;
+}
+.reimburse-pill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--positive) 20%, transparent);
+}
+.reimburse-pill:disabled {
+  cursor: default;
+}

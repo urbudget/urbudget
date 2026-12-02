@@ -14,6 +14,10 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
         val categories: Set<String>, val flag: String, val searchFields: List<String>,
         /** Which lines need a category (desktop's uncategorized rule), by split index. */
         val needsCategory: Set<Int> = emptySet(),
+        /** An expense that has had money back: what it spent and what came back (Reimbursements). */
+        val back: Reimbursements.Back? = null,
+        /** Money in that pays something back. */
+        val reimbursement: Boolean = false,
     ) {
         fun amountFor(account: String) = if (account.isBlank()) amount else accountAmounts[account] ?: 0L
     }
@@ -74,7 +78,8 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
     }
 
     companion object {
-        suspend fun build(budget: JSONObject): RegisterIndex {
+        /** [reimbursements]: what has come back for each expense in [budget], when it's been worked out already. */
+        suspend fun build(budget: JSONObject, reimbursements: Reimbursements = Reimbursements.of(budget)): RegisterIndex {
             val context = currentCoroutineContext()
             val accounts = budget.records("accounts").associate { it.indexText("id") to it.indexText("name") }
             val categories = budget.records("categories").associate { it.indexText("id") to it.indexText("name") }
@@ -113,7 +118,7 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                         accounts[transaction.indexText("accountId")].orEmpty(), accounts[transaction.indexText("transferAccountId")].orEmpty(),
                         splits.joinToString(" ") { "${categories[it.indexText("categoryId")].orEmpty()} ${it.indexText("memo")} ${it.indexText("payee")}" },
                         Money.editable(kotlin.math.abs(amount)), Money.format(kotlin.math.abs(amount), budget.optString("currency"))),
-                    needs))
+                    needs, reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }, reimbursements.isReimbursement(transaction)))
             }
             context.ensureActive()
             return RegisterIndex(entries)

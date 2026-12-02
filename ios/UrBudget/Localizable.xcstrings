@@ -32376,6 +32376,176 @@
         }
       }
     },
+    "Reimburse" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استرداد"
+          }
+        }
+      }
+    },
+    "Reimbursed" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مُسترَد"
+          }
+        }
+      }
+    },
+    "%@ reimbursed" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استُرد ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Reimbursement" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استرداد"
+          }
+        }
+      }
+    },
+    "Reimbursed so far" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المسترد حتى الآن"
+          }
+        }
+      }
+    },
+    "%@ of %@ reimbursed" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استُرد ⁨%1$@⁩ من ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "Reimbursed in full" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مُسترَد بالكامل"
+          }
+        }
+      }
+    },
+    "How much came back?" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كم المبلغ المسترد؟"
+          }
+        }
+      }
+    },
+    "Full" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كامل"
+          }
+        }
+      }
+    },
+    "Partial" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جزئي"
+          }
+        }
+      }
+    },
+    "%@ left to reimburse after this" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبقى ⁨%@⁩ للاسترداد بعد ذلك"
+          }
+        }
+      }
+    },
+    "That's more than the %@ left to reimburse." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا أكثر من المتبقي للاسترداد، وهو ⁨%@⁩."
+          }
+        }
+      }
+    },
+    "New deposit" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إيداع جديد"
+          }
+        }
+      }
+    },
+    "Already recorded" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مُسجَّل مسبقًا"
+          }
+        }
+      }
+    },
+    "Who paid you back" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من ردّ إليك المال"
+          }
+        }
+      }
+    },
+    "Optional" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختياري"
+          }
+        }
+      }
+    },
+    "Match" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مطابق"
+          }
+        }
+      }
+    },
     "%@ a day" : {
       "localizations" : {
         "ar" : {
@@ -32422,6 +32592,116 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "بقي ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "This deposit covers %@ of it." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يغطي هذا الإيداع ⁨%@⁩ منه."
+          }
+        }
+      }
+    },
+    "Recorded as money back into %@, so the spending there nets out." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُسجَّل مبلغًا واردًا إلى ⁨%@⁩، فيُطرح من الإنفاق فيها."
+          }
+        }
+      }
+    },
+    "Recorded as money back into the categories it was spent from, so the spending there nets out." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُسجَّل مبلغًا واردًا إلى الفئات التي أُنفق منها، فيُطرح من الإنفاق فيها."
+          }
+        }
+      }
+    },
+    "Record" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تسجيل"
+          }
+        }
+      }
+    },
+    "Recorded %@ back for %@." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سُجّل استرداد ⁨%1$@⁩ عن ⁨%2$@⁩."
+          }
+        }
+      }
+    },
+    "Recorded %@ back." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سُجّل استرداد ⁨%@⁩."
+          }
+        }
+      }
+    },
+    "Unlinked the reimbursement." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فُكّ ربط الاسترداد."
+          }
+        }
+      }
+    },
+    "Reimbursement for %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استرداد عن ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "%@ from %@ on %@ matches." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يطابقه ⁨%1$@⁩ من ⁨%2$@⁩ بتاريخ ⁨%3$@⁩."
+          }
+        }
+      }
+    },
+    "%@ on %@ matches." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يطابقه ⁨%1$@⁩ بتاريخ ⁨%2$@⁩."
+          }
+        }
+      }
+    },
+    "Use it" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدامه"
           }
         }
       }

@@ -537,3 +537,22 @@ it("keeps adding with Enter once Save & add another has been used, until Escape"
   fireEvent.keyDown(outflow, { key: "Escape" });
   expect(onCancel).toHaveBeenCalled();
 });
+
+it("keeps each split line's own fields, such as what it pays back, when a line above it goes", async () => {
+  const budget = demoBudget();
+  const initial: Transaction = {
+    id: "deposit", date: "2026-11-20", accountId: "checking", payee: "ACME", memo: "", amount: 5000, status: "cleared",
+    transferAccountId: null, transferStatus: null,
+    splits: [
+      { categoryId: "rent", amount: 2000, reimburses: "b" },
+      { categoryId: "groceries", amount: 3000, reimburses: "a" },
+    ],
+  };
+  const onSave = vi.fn(async (_transaction: Transaction) => {});
+  render(<TransactionEditor budget={budget} accountId="checking" initial={initial} onSave={onSave} onCancel={() => {}} onMore={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Remove line 1" }));
+  fireEvent.change(screen.getByLabelText("Inflow"), { target: { value: "30" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(onSave).toHaveBeenCalled());
+  expect(onSave.mock.calls[0][0].splits).toEqual([expect.objectContaining({ categoryId: "groceries", amount: 3000, reimburses: "a" })]);
+});
