@@ -91,7 +91,9 @@ const newStatus = (): Status => (getPref("newCleared") ? "cleared" : "uncleared"
 const cents = (n: number) => (n === 0 ? "" : editableAmount(Math.abs(n)));
 /** The editor's fields, by the label of their input. */
 export type EditorField = "Date" | "Payee" | "Category" | "Memo" | "Outflow" | "Inflow";
-type Line = { categoryId: string | null; memo: string; outflow: string; inflow: string };
+/** A split line being edited. `origin` is the saved line it came from (its index), whose other
+ * fields it keeps, such as what it pays back: removing a line above mustn't hand them to another. */
+type Line = { categoryId: string | null; memo: string; outflow: string; inflow: string; origin?: number };
 /** A saved line for editing. With no category it opens on Unassigned, unless it still `needs` one. */
 const lineOf = (s: Split, needs: boolean): Line => ({
   categoryId: s.categoryId ?? (needs ? null : READY_TO_ASSIGN),
@@ -213,8 +215,10 @@ export function TransactionEditor({
     initial ? (reverse ? (initial.transferStatus ?? "uncleared") : initial.status) : newStatus(),
   );
   const [lines, setLines] = useState<Line[] | null>(
-    initial && !startTransfer && initial.splits.length > 1 ? initial.splits.map((s) => lineOf(s, needs(initial, s))) : null,
+    initial && !startTransfer && initial.splits.length > 1 ? initial.splits.map((s, i) => ({ ...lineOf(s, needs(initial, s)), origin: i })) : null,
   );
+  // Without lines, the saved line the one category keeps the other fields of (none for a new line).
+  const [origin, setOrigin] = useState<number | undefined>(0);
   // A new transaction can repeat: it's scheduled, and entered now unless it's dated ahead.
   const [repeat, setRepeat] = useState("never");
   // Dated ahead and not yet cleared, it's a scheduled transaction, entered on its date
@@ -358,14 +362,14 @@ export function TransactionEditor({
       initial && !reverse
         ? initial
         : { id: draftId, approved: initial?.approved ?? true, transferAccountId: null, transferStatus: null };
-    const old = (i: number): Partial<Split> => (base.transferAccountId ? {} : (base.splits?.[i] ?? {}));
+    const old = (i: number | undefined): Partial<Split> => (base.transferAccountId || i === undefined ? {} : (base.splits?.[i] ?? {}));
     const splits: Split[] = transfer
       ? needsCategory
         ? [{ ...choose(base.splits?.[0] ?? {}, category), amount }]
         : []
       : lines
-        ? lines.map((l, i) => ({ ...choose(old(i), l.categoryId), memo: l.memo, amount: draft ? safeAmount(l) || 0 : amountOf(l) }))
-        : [{ ...(tracking ? { ...old(0), categoryId: null } : choose(old(0), category)), amount }];
+        ? lines.map((l) => ({ ...choose(old(l.origin), l.categoryId), memo: l.memo, amount: draft ? safeAmount(l) || 0 : amountOf(l) }))
+        : [{ ...(tracking ? { ...old(origin), categoryId: null } : choose(old(origin), category)), amount }];
     const sameTransfer = !!transfer && base.transferAccountId === transfer;
     return {
       ...base,
@@ -533,7 +537,7 @@ export function TransactionEditor({
     }
     const out = !inflow;
     setLines([
-      { categoryId: category, memo: "", outflow: out ? amount : "", inflow: out ? "" : amount },
+      { categoryId: category, memo: "", outflow: out ? amount : "", inflow: out ? "" : amount, origin },
       { categoryId: null, memo: "", outflow: "", inflow: "" },
     ]);
     requestAnimationFrame(() =>
@@ -556,6 +560,7 @@ export function TransactionEditor({
     if (next.length > 1) return setLines(next);
     // One line left: back to a single category.
     setCategory(next[0]?.categoryId ?? null);
+    setOrigin(next[0]?.origin);
     setLines(null);
   };
   /** The suggested amount stands in for a field's placeholder. */

@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type RefObject } from "react";
-import { CalendarClock, Check, CheckCheck, Copy, Download, Flag, ListFilter, MessageSquareText, MoreHorizontal, Plus, RefreshCw, Tag, Trash2, Upload, X } from "lucide-react";
+import { CalendarClock, Check, CheckCheck, Copy, Download, Flag, HandCoins, ListFilter, MessageSquareText, MoreHorizontal, Plus, RefreshCw, Tag, Trash2, Upload, X } from "lucide-react";
 import { CategoryPicker, DateRangePicker, HeaderSlot, Menu, Popover, type DateRange } from "./ui";
 import { FlagIcon, flagsOf } from "./TransactionRow";
 import { SearchBox } from "./SearchBox";
@@ -333,10 +333,13 @@ export function BulkBar({
   onDelete,
   onClear,
   onAsk,
+  onReimburse,
   leaving = false,
 }: {
   /** Opens the assistant with the selection attached. */
   onAsk?: () => void;
+  /** Records money back for the one expense selected (Reimburse.tsx); left out otherwise. */
+  onReimburse?: () => void;
   /** The selection has ended: the bar is on its way out, out of reach. */
   leaving?: boolean;
   budget: Budget;
@@ -409,6 +412,7 @@ export function BulkBar({
             { label: t("Rename payee…"), onSelect: () => setTimeout(() => setOpen("payee")) },
             { label: t("Set memo…"), onSelect: () => setTimeout(() => setOpen("memo")) },
             { label: t("Duplicate"), icon: <Copy size={14} />, hint: keyLabel("Ctrl+D"), onSelect: () => onRun("duplicate", "", t("Duplicated {transactions}.", { transactions: n })) },
+            ...(onReimburse ? [{ label: t("Reimburse…"), icon: <HandCoins size={14} />, onSelect: onReimburse }] : []),
           ]}
         />
         <ValuePopover

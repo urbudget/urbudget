@@ -1,0 +1,147 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ReimburseForm } from "./Reimburse";
+import { paysBack, reimbursable, reimbursedOf, reimbursedTotals, spentOf } from "./reimbursements";
+import type { ReimbursementDetails } from "./reimbursements";
+import { demoBudget } from "./demo";
+import { today, type Budget, type Transaction } from "./types";
+
+afterEach(cleanup);
+
+const dinner = (b: Budget) => b.transactions.find((t) => t.payee === "Dinner with friends")!;
+/** Money back into checking, a line paying back `expense`. */
+const back = (id: string, expense: string, amount: number, category = "dining"): Transaction => ({
+  id,
+  date: today(),
+  accountId: "checking",
+  payee: "Sam",
+  memo: "",
+  amount,
+  status: "uncleared",
+  splits: [{ categoryId: category, amount, reimburses: expense }],
+  transferAccountId: null,
+  transferStatus: null,
+});
+
+it("knows what can be paid back and how much has been", () => {
+  const b = demoBudget();
+  const expense = dinner(b);
+  expect(reimbursable(b, expense)).toBe(true);
+  expect(spentOf(expense)).toBe(18500);
+  expect(reimbursedOf(b, expense)).toBeNull();
+  // Income, a transfer and money the app wrote can't be.
+  expect(reimbursable(b, { ...expense, amount: 100, splits: [{ categoryId: null, amount: 100 }] })).toBe(false);
+  expect(reimbursable(b, { ...expense, transferAccountId: "savings", transferStatus: "uncleared", splits: [] })).toBe(false);
+  expect(reimbursable(b, { ...expense, investment: "change" })).toBe(false);
+
+  b.transactions = [...b.transactions, back("r1", expense.id, 6000)];
+  expect(reimbursedOf(b, expense)).toEqual({ spent: 18500, reimbursed: 6000, full: false });
+  b.transactions = [...b.transactions, back("r2", expense.id, 12500)];
+  expect(reimbursedOf(b, expense)).toEqual({ spent: 18500, reimbursed: 18500, full: true });
+  expect(paysBack(b, b.transactions.at(-1)!)).toEqual([expense.id]);
+  // A link to an expense that's gone is inert.
+  expect(paysBack({ ...b, transactions: b.transactions.filter((t) => t !== expense) }, b.transactions.at(-1)!)).toEqual([]);
+  // The totals are worked out once per list of transactions.
+  expect(reimbursedTotals(b)).toBe(reimbursedTotals(b));
+});
+
+function details(over: Partial<ReimbursementDetails> = {}): ReimbursementDetails {
+  return {
+    expenseId: "t5",
+    spent: 18500,
+    reimbursed: 0,
+    remaining: 18500,
+    reimbursements: [],
+    candidates: [],
+    accountId: "checking",
+    ...over,
+  };
+}
+function setup(read: ReimbursementDetails = details()) {
+  const budget = demoBudget();
+  const expense = dinner(budget);
+  const record = vi.fn(async () => {});
+  const unlink = vi.fn(async () => {});
+  const close = vi.fn();
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => read} record={record} unlink={unlink} close={close} />);
+  return { expense, record, unlink, close };
+}
+
+it("records the whole amount as a new deposit by default", async () => {
+  const { expense, record } = setup();
+  expect(screen.getByText("Dinner with friends")).toBeTruthy();
+  const button = await screen.findByRole("button", { name: "Record 185.00 SAR" });
+  expect(screen.getByRole("radio", { name: /Full/ })).toHaveProperty("checked", true);
+  expect(screen.getByText(/money back into Dining out/)).toBeTruthy();
+  fireEvent.change(screen.getByPlaceholderText("Who paid you back"), { target: { value: " Sam " } });
+  fireEvent.click(button);
+  await waitFor(() => expect(record).toHaveBeenCalled());
+  expect(record).toHaveBeenCalledWith({
+    expenseId: expense.id,
+    amount: 18500,
+    deposit: expect.objectContaining({ accountId: "checking", date: today(), payee: "Sam", memo: "" }),
+  });
+});
+
+it("takes part of it, says what's left, and won't take more than that", async () => {
+  const { record } = setup(details({ reimbursed: 6000, remaining: 12500, reimbursements: [{ transactionId: "r1", date: "2026-11-02", accountId: "checking", payee: "Sam", memo: "", amount: 6000 }] }));
+  await screen.findByText("60.00 SAR of 185.00 SAR reimbursed");
+  const amount = screen.getByLabelText("Amount that came back");
+  fireEvent.change(amount, { target: { value: "50" } });
+  expect(screen.getByRole("radio", { name: /Partial/ })).toHaveProperty("checked", true);
+  expect(screen.getByText("75.00 SAR left to reimburse after this")).toBeTruthy();
+  fireEvent.change(amount, { target: { value: "200" } });
+  expect(screen.getByText("That's more than the 125.00 SAR left to reimburse.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Record/ })).toHaveProperty("disabled", true);
+  fireEvent.change(amount, { target: { value: "50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Record 50.00 SAR" }));
+  await waitFor(() => expect(record).toHaveBeenCalledWith(expect.objectContaining({ amount: 5000 })));
+});
+
+it("points out a recorded deposit that matches, and uses only what a smaller one has", async () => {
+  const candidates = [
+    { transactionId: "d1", date: "2026-11-20", accountId: "checking", payee: "Sam", memo: "", amount: 18500, free: 18500, exact: true },
+    { transactionId: "d2", date: "2026-11-21", accountId: "savings", payee: "", memo: "", amount: 30000, free: 4000, exact: false },
+  ];
+  const { expense, record } = setup(details({ candidates }));
+  // A new deposit stays the choice until the match is used.
+  await screen.findByText(/185.00 SAR from Sam on .* matches\./);
+  fireEvent.click(screen.getByRole("button", { name: "Use it" }));
+  expect(screen.getByRole("radio", { name: "Already recorded" })).toHaveProperty("ariaChecked", "true");
+  const list = screen.getByRole("radiogroup", { name: "Already recorded" });
+  expect(within(list).getByText("Match")).toBeTruthy();
+  expect(within(list).getByText(/40.00 SAR left/)).toBeTruthy();
+  fireEvent.click(within(list).getByRole("radio", { name: /No payee/ }));
+  expect(screen.getByText("This deposit covers 40.00 SAR of it.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Record 40.00 SAR" }));
+  await waitFor(() => expect(record).toHaveBeenCalledWith({ expenseId: expense.id, amount: 4000, existingId: "d2" }));
+});
+
+it("shows an expense paid back in full, and unlinks one of its reimbursements", async () => {
+  const { unlink, close } = setup(
+    details({ reimbursed: 18500, remaining: 0, reimbursements: [{ transactionId: "r1", date: "2026-11-02", accountId: "checking", payee: "", memo: "", amount: 18500 }] }),
+  );
+  await screen.findByText("Reimbursed in full");
+  expect(screen.queryByRole("button", { name: /^Record/ })).toBeNull();
+  // A reimbursement without a payee goes by its account.
+  expect(screen.getByText("Everyday account", { selector: ".reimburse-so-far strong" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+  await waitFor(() => expect(unlink).toHaveBeenCalledWith("r1"));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(close).toHaveBeenCalled();
+});
+
+it("says why it can't read the expense", async () => {
+  const budget = demoBudget();
+  render(
+    <ReimburseForm
+      budget={budget}
+      expense={dinner(budget)}
+      load={() => Promise.reject(new Error("That transaction no longer exists."))}
+      record={vi.fn()}
+      unlink={vi.fn()}
+      close={vi.fn()}
+    />,
+  );
+  expect((await screen.findByRole("alert")).textContent).toBe("That transaction no longer exists.");
+});

@@ -342,6 +342,61 @@ final class EngineEditTests: XCTestCase {
         XCTAssertEqual(after.revision, snapshot.revision)
         XCTAssertEqual(after.summary?.rows("categories").first { $0.text("id") == groceries }?.long("assigned"), 180_000)
     }
+
+    /// Money back for spending, as the Reimburse sheet records it: through the store's edit
+    /// commands (`reimburse`, `unreimburse`) and its read (`reimbursement`), with no wiring of its own.
+    func testReimbursingRoundTripsThroughTheStore() async throws {
+        var snapshot = try await sample("Reimburse")
+        let groceries = category
+        snapshot = try await repository.command("saveTransaction", ["transaction": transaction("dinner", amount: -12_000), "through": .string(Dates.today)])
+        func details() throws -> JSON {
+            try NativeCore.service("query_budget", ["method": "reimbursement", "params": ["expenseId": "dinner"], "expectedToken": .string(snapshot.revision)])
+        }
+        var read = try details()
+        XCTAssertEqual([read.long("spent"), read.long("reimbursed"), read.long("remaining")], [12_000, 0, 12_000])
+        let account = read.text("accountId")
+        XCTAssertNotNil(snapshot.budget?.row("accounts", id: account), "It suggests an account for a new deposit")
+
+        // Part of it comes back as a new deposit, in the category it was spent from.
+        let deposit: JSON = ["id": "back-1", "accountId": .string(account), "date": .string(Dates.today), "payee": " Sam ", "memo": "", "status": "uncleared"]
+        snapshot = try await repository.command("reimburse", ["expenseId": "dinner", "amount": 4_000, "deposit": deposit])
+        let back = try XCTUnwrap(snapshot.budget?.row("transactions", id: "back-1"))
+        XCTAssertEqual(back.long("amount"), 4_000)
+        XCTAssertEqual(back.text("payee"), "Sam")
+        XCTAssertEqual(back.rows("splits").map { $0.text("reimburses") }, ["dinner"])
+        XCTAssertEqual(back.rows("splits").map { $0.text("categoryId") }, [groceries])
+        read = try details()
+        XCTAssertEqual([read.long("reimbursed"), read.long("remaining")], [4_000, 8_000])
+        XCTAssertEqual(read.rows("reimbursements").map { $0.text("transactionId") }, ["back-1"])
+        // The register reads the same from the budget it's shown.
+        let shown = try XCTUnwrap(snapshot.budget)
+        let dinner = try XCTUnwrap(shown.row("transactions", id: "dinner"))
+        XCTAssertEqual(Reimbursements(budget: shown).status(dinner), .partial(4_000))
+        let loaded = try await repository.load()
+        XCTAssertTrue(BudgetPatch.same(shown, try XCTUnwrap(loaded.budget)), "The patched copy drifted from the store")
+
+        // The sheet keeps its deposit's id across retries, so the same one again records nothing more.
+        do {
+            _ = try await repository.command("reimburse", ["expenseId": "dinner", "amount": 1_000, "deposit": deposit])
+            XCTFail("The same deposit must not be recorded twice")
+        } catch {}
+
+        // Unlinked, the money and its category stay; it's free money in again, and pays it back once more.
+        snapshot = try await repository.command("unreimburse", ["transactionId": "back-1", "expenseId": "dinner"])
+        let kept = try XCTUnwrap(snapshot.budget?.row("transactions", id: "back-1"))
+        XCTAssertEqual(kept.long("amount"), 4_000)
+        XCTAssertFalse(Reimbursements(budget: try XCTUnwrap(snapshot.budget)).isReimbursement(kept))
+        XCTAssertEqual(Reimbursements(budget: try XCTUnwrap(snapshot.budget)).status(dinner), Reimbursements.Status.none)
+        read = try details()
+        let candidate = try XCTUnwrap(read.rows("candidates").first { $0.text("transactionId") == "back-1" })
+        XCTAssertEqual(candidate.long("free"), 4_000)
+        snapshot = try await repository.command("reimburse", ["expenseId": "dinner", "amount": 4_000, "existingId": "back-1"])
+        XCTAssertEqual(Reimbursements(budget: try XCTUnwrap(snapshot.budget)).status(dinner), .partial(4_000))
+
+        // One undo takes the last one back.
+        snapshot = try await repository.undo()
+        XCTAssertEqual(Reimbursements(budget: try XCTUnwrap(snapshot.budget)).status(dinner), Reimbursements.Status.none)
+    }
 }
 
 /// The published store: what the screens call.

@@ -459,3 +459,162 @@ final class UnassignedLineTests: XCTestCase {
         XCTAssertEqual(index.matching(.init(category: NeedsCategory)).map(\.id), ["later"])
     }
 }
+
+/// Money back for spending, as the register and the editor read it from the budget
+/// (crates/urbudget-core/src/reimburse.rs decides the same things for the engine).
+final class ReimbursementsTests: XCTestCase {
+    private func line(_ category: String?, _ amount: Int64, reimburses: String? = nil, transfer: String? = nil) -> JSON {
+        var line: JSON = ["categoryId": JSON.text(orNull: category), "amount": .int(amount)]
+        if let reimburses { line["reimburses"] = .string(reimburses) }
+        if let transfer { line["transferAccountId"] = .string(transfer) }
+        return line
+    }
+
+    private func transaction(_ id: String, _ account: String, _ amount: Int64, _ lines: [JSON], extra: JSON = [:]) -> JSON {
+        var t: JSON = ["id": .string(id), "date": "2026-10-15", "accountId": .string(account), "payee": .string(id.capitalized),
+                       "amount": .int(amount), "transferAccountId": .null, "splits": .array(lines)]
+        for (key, value) in extra.object { t[key] = value }
+        return t
+    }
+
+    private var budget: JSON {
+        ["accounts": [["id": "cash", "name": "Cash", "kind": "cash"], ["id": "card", "name": "Card", "kind": "credit"],
+                      ["id": "house", "name": "House", "kind": "tracking"], ["id": "aside", "name": "Aside", "kind": "cash", "onBudget": false]],
+         "categories": [["id": "food", "name": "Food"], ["id": "travel", "name": "Travel"], ["id": "home", "name": "Home"]],
+         "transactions": [
+            transaction("dinner", "card", -12_000, [line("food", -12_000)]),
+            transaction("taxi", "cash", -8_000, [line("travel", -8_000)]),
+            transaction("lunch", "cash", -1_500, [line("food", -1_500)]),
+            // Sam's share of dinner, then a payday that pays the taxi back in full in one of its lines.
+            transaction("sam", "cash", 4_000, [line("food", 4_000, reimburses: "dinner")]),
+            transaction("payday", "cash", 20_000, [line(nil, 12_000), line("travel", 8_000, reimburses: "taxi")]),
+            // A line naming a transaction that's gone, and one naming its own transaction.
+            transaction("orphan", "cash", 500, [line("food", 500, reimburses: "deleted")]),
+            transaction("itself", "cash", -700, [line("food", -1_000), line("food", 300, reimburses: "itself")]),
+            transaction("move", "cash", -2_000, [line(nil, -2_000)], extra: ["transferAccountId": "card"]),
+            transaction("valuation", "house", -5_000, [line("home", -5_000)]),
+            transaction("outside", "aside", -900, [line("food", -900)]),
+            transaction("broker", "cash", -300, [line("food", -300)], extra: ["investment": ["kind": "fee"]]),
+            transaction("opening", "card", -45_000, [line(nil, -45_000)], extra: ["startingBalance": true, "payee": "Starting Balance"]),
+            transaction("pay", "cash", 9_000, [line(nil, 9_000)]),
+         ]]
+    }
+
+    private func row(_ id: String) throws -> JSON { try XCTUnwrap(budget.row("transactions", id: id)) }
+
+    func testWhatHasComeBackIsTheSumOfTheLinesNamingIt() throws {
+        let all = Reimbursements(budget: budget)
+        XCTAssertEqual(all.returned["dinner"], 4_000)
+        XCTAssertEqual(all.returned["taxi"], 8_000)
+        XCTAssertNil(all.returned["deleted"], "A line naming spending that's gone counts for nothing")
+        XCTAssertNil(all.returned["itself"], "A transaction's own line doesn't pay it back")
+        XCTAssertNil(all.returned["lunch"])
+
+        XCTAssertEqual(all.status(try row("dinner")), .partial(4_000), "Part of it, on a card: a card is a budget account")
+        XCTAssertEqual(all.status(try row("taxi")), .full)
+        XCTAssertEqual(all.status(try row("lunch")), Reimbursements.Status.none)
+    }
+
+    func testOnlySpendingFromABudgetAccountByThePersonCanComeBack() throws {
+        let all = Reimbursements(budget: budget)
+        for id in ["move", "valuation", "outside", "broker", "opening", "pay", "sam", "payday"] {
+            XCTAssertNil(all.status(try row(id)), id)
+            XCTAssertFalse(all.eligible(try row(id)), id)
+        }
+        // Money out that's only transfer lines spent nothing that can come back.
+        let lines = transaction("split-move", "cash", -500, [line(nil, -500, transfer: "card")])
+        XCTAssertEqual(Reimbursements.spent(lines), 0)
+        XCTAssertFalse(all.eligible(lines))
+        // A starting balance is the app's only when it's marked and named so.
+        var named = try row("opening")
+        named["startingBalance"] = false
+        XCTAssertTrue(all.eligible(named))
+        XCTAssertTrue(Reimbursements.writtenByApp(try row("opening")))
+    }
+
+    func testSpentIsTheMoneyOutLinesThatArentTransfers() throws {
+        let mixed = transaction("mixed", "cash", -7_000, [line("food", -5_000), line(nil, -3_000, transfer: "card"), line("home", 1_000)])
+        XCTAssertEqual(Reimbursements.spent(mixed), 5_000)
+        XCTAssertEqual(Reimbursements.spent(try row("itself")), 1_000)
+        XCTAssertEqual(Reimbursements.categories(mixed), ["food"])
+        let split = transaction("split", "cash", -3_000, [line("food", -1_000), line("home", -1_000), line("food", -500), line(nil, -500)])
+        XCTAssertEqual(Reimbursements.categories(split), ["food", "home", nil])
+    }
+
+    func testStatusByWhatCameBack() {
+        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 0), Reimbursements.Status.none)
+        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: -5), Reimbursements.Status.none)
+        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 1), .partial(1))
+        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 99), .partial(99))
+        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 100), .full)
+        XCTAssertEqual(Reimbursements.Status(spent: 100, reimbursed: 150), .full)
+    }
+
+    func testWhatADepositPaysBack() throws {
+        let all = Reimbursements(budget: budget)
+        let claim = transaction("claim", "cash", 9_000, [line("food", 3_000, reimburses: "dinner"), line("travel", 2_000, reimburses: "taxi"),
+                                                         line("food", 1_000, reimburses: "dinner"), line(nil, 3_000), line("food", 0, reimburses: ""),
+                                                         line("food", 500, reimburses: "deleted"), line("food", 500, reimburses: "move")])
+        XCTAssertEqual(all.paysBack(claim), ["dinner", "taxi"], "Only spending that's there and can be paid back")
+        XCTAssertTrue(all.isReimbursement(claim))
+        XCTAssertFalse(all.isReimbursement(try row("pay")))
+        XCTAssertFalse(all.isReimbursement(transaction("blank", "cash", 10, [line(nil, 10, reimburses: "")])))
+        XCTAssertFalse(all.isReimbursement(try row("orphan")), "A link to spending that's gone is no reimbursement")
+        XCTAssertFalse(all.isReimbursement(try row("itself")), "Nor is a link to its own transaction")
+    }
+
+    /// A link counts only while the spending it names is there and can be paid back: deleting it, or
+    /// making it a transfer, leaves the deposit plain money in, and undoing that brings the link back.
+    func testLinksToSpendingThatsGoneOrNoLongerPayableAreInert() throws {
+        var deleted = budget
+        try deleted.removeRecord("transactions", id: "dinner")
+        let sam = try row("sam")
+        XCTAssertFalse(Reimbursements(budget: deleted).isReimbursement(sam))
+        XCTAssertTrue(Reimbursements(budget: budget).isReimbursement(sam), "The dinner back, the link counts again")
+        XCTAssertEqual(RegisterIndex(budget: deleted).entries.first { $0.id == "sam" }?.reimbursement, false)
+        XCTAssertTrue(Reimbursements.Links(budget: deleted, transaction: "sam").pays.isEmpty)
+
+        var moved = budget
+        var rows = moved["transactions"].array
+        let taxi = try XCTUnwrap(rows.firstIndex { $0.text("id") == "taxi" })
+        rows[taxi]["transferAccountId"] = "card"
+        moved["transactions"] = .array(rows)
+        let all = Reimbursements(budget: moved)
+        let payday = try row("payday")
+        XCTAssertEqual(all.paysBack(payday), [])
+        XCTAssertFalse(all.isReimbursement(payday))
+        XCTAssertNil(all.returned["taxi"])
+        XCTAssertNil(all.status(rows[taxi]), "A transfer can't be reimbursed")
+        XCTAssertEqual(RegisterIndex(budget: moved).entries.first { $0.id == "payday" }?.reimbursement, false)
+        XCTAssertTrue(Reimbursements.Links(budget: moved, transaction: "payday").pays.isEmpty)
+    }
+
+    /// The register's index carries each row's money back, worked out once with it.
+    func testTheRegisterIndexCarriesIt() {
+        let index = RegisterIndex(budget: budget)
+        let entries = Dictionary(uniqueKeysWithValues: index.entries.map { ($0.id, $0) })
+        XCTAssertEqual(entries["dinner"]?.reimbursed, .partial(4_000))
+        XCTAssertEqual(entries["taxi"]?.reimbursed, .full)
+        XCTAssertEqual(entries["lunch"]?.reimbursed, Reimbursements.Status.none)
+        XCTAssertNil(entries["move"]?.reimbursed)
+        XCTAssertEqual(entries["sam"]?.reimbursement, true)
+        XCTAssertEqual(entries["payday"]?.reimbursement, true)
+        XCTAssertEqual(entries["pay"]?.reimbursement, false)
+        XCTAssertEqual(entries["orphan"]?.reimbursement, false)
+    }
+
+    /// What the transaction editor shows: spending's status, a deposit's expenses.
+    func testTheEditorsLinks() throws {
+        let dinner = Reimbursements.Links(budget: budget, transaction: "dinner")
+        XCTAssertEqual(dinner.status, .partial(4_000))
+        XCTAssertEqual(dinner.spent, 12_000)
+        XCTAssertTrue(dinner.pays.isEmpty)
+        let payday = Reimbursements.Links(budget: budget, transaction: "payday")
+        XCTAssertNil(payday.status)
+        XCTAssertEqual(payday.pays.map(\.id), ["taxi"])
+        XCTAssertEqual(payday.pays.first?.expense.text("payee"), "Taxi")
+        XCTAssertTrue(Reimbursements.Links(budget: budget, transaction: "orphan").pays.isEmpty, "No row for spending that's gone")
+        XCTAssertTrue(Reimbursements.Links(budget: budget, transaction: "itself").pays.isEmpty, "Its own line isn't another expense")
+        XCTAssertNil(Reimbursements.Links(budget: budget, transaction: "gone").status)
+    }
+}

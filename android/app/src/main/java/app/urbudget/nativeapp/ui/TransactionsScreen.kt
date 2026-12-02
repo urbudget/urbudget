@@ -66,6 +66,7 @@ import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
+import app.urbudget.nativeapp.Reimbursements
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
@@ -108,7 +109,7 @@ private const val RegisterScopes = 2
 
 /** The register's lines for [filter], from the snapshot's index (made once for each snapshot, whichever asks first). */
 private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, filter: RegisterIndex.Filter, today: String): RegisterContent {
-    val index = vm.pages.derived("registerIndex", budget) { traced("ui.registerIndex") { RegisterIndex.build(budget) } }
+    val index = vm.pages.derived("registerIndex", budget) { traced("ui.registerIndex") { RegisterIndex.build(budget, reimbursementsOf(vm, budget)) } }
     val lines = traced("ui.registerLines") { registerLines(index.matching(filter), filter.order, filter.account, budget, today) }
     return RegisterContent(lines, index.awaitingApproval(filter.account))
 }
@@ -154,6 +155,8 @@ private class ApprovalWatch {
 private const val ChipNormal = 0
 private const val ChipNeeds = 1
 private const val ChipMore = 2
+/** Money back: an expense reimbursed, in full or in part, or the reimbursement itself. */
+private const val ChipBack = 3
 
 /** A day band's date written out, in the budget's order with the interface's day and month names. */
 private fun dayLabel(iso: String, monthFirst: Boolean) = runCatching {
@@ -190,7 +193,7 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
             uncategorized.unassigned(t, splits.first()) -> listOf(TxChip(Words[R.string.category_unassigned], ChipNormal))
             splits.first().text("categoryId").isBlank() -> emptyList()
             else -> listOf(TxChip(categories[splits.first().text("categoryId")] ?: Words[R.string.category_fallback], ChipNormal))
-        }
+        } + listOfNotNull(backChip(entry, currency))
         val otherName = otherAccount?.text("name") ?: Words[R.string.account_fallback]
         lines.add(TxLine(
             id = entry.id, date = entry.date,
@@ -206,6 +209,17 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
         ))
     }
     return lines
+}
+
+/** After the categories, what has come back for an expense, or that the transaction is money back for one. */
+private fun backChip(entry: RegisterIndex.Entry, currency: String): TxChip? {
+    val back = entry.back
+    return when {
+        back != null && back.state == Reimbursements.State.Full -> TxChip(Words[R.string.reimburse_chip_full], ChipBack)
+        back != null -> TxChip(Words[R.string.reimburse_chip_partial, money(back.reimbursed, currency)], ChipBack)
+        entry.reimbursement -> TxChip(Words[R.string.reimburse_chip_deposit], ChipBack)
+        else -> null
+    }
 }
 
 /** Date range presets, as the desktop's register offers them. */
@@ -257,6 +271,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     var bulk by remember { mutableStateOf<String?>(null) }
     var bulkCategory by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // The expense whose money back is being recorded, from the selection's More.
+    var reimbursing by remember { mutableStateOf<String?>(null) }
     var showAllScheduled by remember { mutableStateOf(false) }
     // Schedules start folded or open as Settings says; the band switches them.
     val upcomingOpen = LocalPreferences.current.showUpcoming
@@ -554,7 +570,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     if (filtersOpen) FiltersSheet(budget, status, { status = it }, flagFilter, { flagFilter = it }, minimum, { minimum = it }, maximum, { maximum = it },
         order, { order = it }, categoryFilter, setCategory, accountFilter.isBlank()) { filtersOpen = false }
     if (datesOpen) DatesSheet(from, through, { f, t -> from = f; through = t }, earliest) { datesOpen = false }
-    bulk?.let { operation -> BulkTransactionDialog(chosen(), accountFilter, budget, vm, operation, { bulk = null }) { bulk = null; selected = emptySet() } }
+    bulk?.let { operation -> BulkTransactionDialog(chosen(), accountFilter, budget, vm, operation, { bulk = null },
+        reimburse = { id -> reimbursing = id; bulk = null; selected = emptySet() }) { bulk = null; selected = emptySet() } }
+    reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
     if (bulkCategory) CategoryPickerSheet(budget, summary, LocalDate.now().toString().take(7), "", stringResource(R.string.bulk_categorize, "${selected.size}"), includeUnassigned = true, includePayment = false,
         onPick = { id -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "category", id, accountFilter)); selected = emptySet() }; bulkCategory = false }) { bulkCategory = false }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(countText(R.plurals.delete_transactions_title, selected.size)) },
@@ -639,6 +657,8 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         line.chips.forEach { chip ->
                             if (chip.kind == ChipNeeds) TagChip(chip.text, Modifier.weight(1f, fill = false), fill = ur.attention.copy(alpha = if (ur.dark) .25f else 1f), color = if (ur.dark) ur.attention else ur.onAttention)
+                            // Money back keeps its few words whole, the categories before it giving way first.
+                            else if (chip.kind == ChipBack) TagChip(chip.text, Modifier.widthIn(max = 180.dp), fill = ur.positiveSoft, color = ur.positive)
                             else TagChip(chip.text, if (chip.kind == ChipMore) Modifier else Modifier.weight(1f, fill = false))
                         }
                     }
@@ -900,6 +920,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     var picker by remember { mutableStateOf<String?>(null) }
     var splitPicker by remember { mutableStateOf<Int?>(null) }
     var flagMenu by remember { mutableStateOf(false) }
+    // Money back, for a transaction already in the budget: what came back for it as an expense, or the
+    // expenses it pays back. Read from the budget as saved, as the Reimburse sheet works on it.
+    val reimbursements = if (original != null && saveOverride == null) rememberReimbursements(vm, budget) else null
+    var reimbursing by remember { mutableStateOf<String?>(null) }
     val accountName = { id: String -> budget.row("accounts", id)?.text("name") }
     val unassignedName = stringResource(R.string.category_unassigned)
     fun categoryName(id: String) = when (id) { "" -> null; Unassigned -> unassignedName; else -> budget.row("categories", id)?.text("name") }
@@ -1078,6 +1102,27 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                             })
                         }
                     }
+                    val saved = reimbursements?.transaction(original?.text("id").orEmpty())
+                    if (reimbursements != null && saved != null) {
+                        reimbursements.of(saved)?.let { back ->
+                            Hairline(start = 52.dp)
+                            ReimburseRow(stringResource(R.string.reimburse_action), when (back.state) {
+                                Reimbursements.State.Full -> stringResource(R.string.reimburse_chip_full)
+                                Reimbursements.State.Partial -> stringResource(R.string.reimburse_progress, money(back.reimbursed, currency), money(back.spent, currency))
+                                Reimbursements.State.None -> null
+                            }, button = true) { keypad = false; reimbursing = saved.text("id") }
+                        }
+                        // Money back: a row for each expense it pays back, which opens that expense's reimbursements.
+                        // A link to an expense that's gone (or can't be reimbursed now) counts for nothing, and shows nothing.
+                        reimbursements.paysBack(saved).forEach { id ->
+                            val expense = reimbursements.transaction(id) ?: return@forEach
+                            Hairline(start = 52.dp)
+                            ReimburseRow(if (expense.text("payee").isBlank()) stringResource(R.string.reimburse_chip_deposit) else stringResource(R.string.reimburse_for, expense.text("payee")),
+                                Money.joined(listOf(Money.date(expense.text("date")), Money.signed(expense.optLong("amount"), currency))), button = false) {
+                                keypad = false; reimbursing = id
+                            }
+                        }
+                    }
                 }
                 FormError(error)
                 if (original != null && saveOverride == null) TextButton({ confirmDelete = true }, Modifier.align(Alignment.CenterHorizontally)) {
@@ -1127,6 +1172,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
         CategoryPickerSheet(budget, summary, date.take(7), splitRows.getOrNull(index)?.category.orEmpty(), stringResource(R.string.split_category), includeUnassigned = true, includeUncategorized = true, includePayment = false,
             onPick = { value -> splitRows = splitRows.mapIndexed { i, row -> if (i == index) row.copy(category = value) else row }; splitPicker = null }) { splitPicker = null }
     }
+    // It records against the expense as saved, whatever is being changed here.
+    reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) }, text = { Text(stringResource(R.string.transaction_delete_message)) },
         containerColor = ur.surface,
         confirmButton = { TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteTransaction(original!!.text("id")); close() } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } }, dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } })
@@ -1144,9 +1191,31 @@ private fun ClearedRow(label: String, reconciledLabel: String, status: String, s
     }
 }
 
+/**
+ * Money back in the transaction form: Reimburse as a button with what has come back beside it, or,
+ * on money in that pays something back, the expense it's for with its date and amount under it.
+ */
+@Composable
+private fun ReimburseRow(title: String, detail: String?, button: Boolean, onClick: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp).testTag(if (button) "tx-reimburse" else "tx-reimbursement"), verticalAlignment = Alignment.CenterVertically) {
+        Icon(ReimburseIcon, null, Modifier.size(22.dp), tint = if (button) ur.accent else ur.muted)
+        if (button) {
+            // The action keeps its word; what has come back takes the rest of the line.
+            Text(title, Modifier.padding(start = 14.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.accent, maxLines = 1)
+            Text(detail.orEmpty(), Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = ur.positive,
+                textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        } else Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1) }
+        }
+        if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.muted)
+    }
+}
+
 /** A row of the transaction form: an icon, the field's value (or what to choose), a chevron. */
 @Composable
-private fun FormRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String?, placeholder: String, divider: Boolean = false,
+internal fun FormRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String?, placeholder: String, divider: Boolean = false,
                     attention: Boolean = false, leading: (@Composable () -> Unit)? = null, onClick: (() -> Unit)?) {
     Column {
         Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClickLabel = stringResource(R.string.choose_field, label), onClick = onClick) else Modifier)
@@ -1275,15 +1344,16 @@ private fun PayeePickerSheet(budget: JSONObject, payees: List<PayeeInfo>, accoun
     }
 }
 
+/** The accounts to choose from: the open ones, or those of them [offered] keeps (and the one chosen already). */
 @Composable
-private fun AccountPickerSheet(budget: JSONObject, summary: JSONObject?, selected: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun AccountPickerSheet(budget: JSONObject, summary: JSONObject?, selected: String, onPick: (String) -> Unit, offered: (JSONObject) -> Boolean = { true }, onDismiss: () -> Unit) {
     val currency = budget.text("currency")
     val balances = remember(summary) { summary?.rows("accounts")?.associate { it.text("id") to it.optLong("balance") }.orEmpty() }
     UrSheet(onDismiss) {
         SheetHeader(stringResource(R.string.account_label), onDismiss, null, null)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 24.dp)) {
             ListCard {
-                val accounts = budget.rows("accounts").filter { !it.optBoolean("archived") || it.text("id") == selected }
+                val accounts = budget.rows("accounts").filter { !it.optBoolean("archived") && offered(it) || it.text("id") == selected }
                 accounts.forEachIndexed { index, account ->
                     val id = account.text("id")
                     ListRow(account.text("name"), subtitle = accountTypeLabel(account), value = money(balances[id] ?: 0, currency),
@@ -1297,8 +1367,11 @@ private fun AccountPickerSheet(budget: JSONObject, summary: JSONObject?, selecte
 
 
 @Composable
-private fun BulkTransactionDialog(ids: Set<String>, account: String, budget: JSONObject, vm: BudgetViewModel, initial: String, close: () -> Unit, done: () -> Unit) {
+private fun BulkTransactionDialog(ids: Set<String>, account: String, budget: JSONObject, vm: BudgetViewModel, initial: String, close: () -> Unit,
+                                  reimburse: (String) -> Unit, done: () -> Unit) {
     val openedBudget = remember { budget }
+    // One expense selected that money can come back for: it can be reimbursed from here.
+    val reimbursable = remember(budget, ids) { ids.singleOrNull()?.takeIf { id -> Reimbursements.find(budget, id)?.let { Reimbursements.eligible(it, budget) } == true } }
     var operation by remember { mutableStateOf(initial) }
     var value by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -1315,11 +1388,14 @@ private fun BulkTransactionDialog(ids: Set<String>, account: String, budget: JSO
             "delete" -> CheckRow(stringResource(R.string.bulk_delete_confirm), confirmDelete, { confirmDelete = it })
         }
         // The selection can go to the assistant instead, to ask about: its panel opens on it, with nothing sent.
-        LocalAssistantAsk.current?.let { ask ->
-            ListCard {
-                ListRow(stringResource(R.string.assistant_ask_assistant), Modifier.testTag("bulk-ask-assistant"), icon = Icons.AutoMirrored.Outlined.Chat, chevron = false,
-                    onClick = { ask.transactions(ids.toList()); done() })
+        val ask = LocalAssistantAsk.current
+        if (ask != null || reimbursable != null) ListCard {
+            reimbursable?.let { id ->
+                ListRow(stringResource(R.string.reimburse_action), Modifier.testTag("bulk-reimburse"), icon = ReimburseIcon, chevron = false, divider = ask != null,
+                    onClick = { reimburse(id) })
             }
+            ask?.let { ListRow(stringResource(R.string.assistant_ask_assistant), Modifier.testTag("bulk-ask-assistant"), icon = Icons.AutoMirrored.Outlined.Chat, chevron = false,
+                onClick = { it.transactions(ids.toList()); done() }) }
         }
     }
 }

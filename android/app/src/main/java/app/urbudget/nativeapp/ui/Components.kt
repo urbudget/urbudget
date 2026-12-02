@@ -303,9 +303,18 @@ internal fun DateField(value: String, onChange: (String) -> Unit, label: String 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DatePickerSheet(value: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun DatePickerSheet(value: String, onPick: (String) -> Unit, latest: String? = null, onDismiss: () -> Unit) {
     val initial = remember(value) { runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
-    val state = rememberDatePickerState(initialSelectedDateMillis = initial)
+    // With a latest day, the days after it can't be picked (money that came back can't be ahead of today).
+    val last = remember(latest) { latest?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
+    val selectable = remember(last) {
+        if (last == null) DatePickerDefaults.AllDates else object : SelectableDates {
+            val end = last.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= end
+            override fun isSelectableYear(year: Int) = year <= last.year
+        }
+    }
+    val state = rememberDatePickerState(initialSelectedDateMillis = initial, selectableDates = selectable)
     DatePickerDialog(onDismissRequest = onDismiss, confirmButton = {
         TextButton({ state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) } ?: onDismiss() }) { Text(stringResource(R.string.common_done)) }
     }, dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.common_cancel)) } },

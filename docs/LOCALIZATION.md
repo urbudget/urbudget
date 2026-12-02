@@ -237,4 +237,5 @@ Use these everywhere. If a term you need isn't here, choose one, use it consiste
 | include; leave out | تضمين، مُضمَّن؛ استبعاد، مستبعَد | |
 | needs attention | بحاجة إلى انتباه | |
 | refund; pair (transfers) | عملية استرداد؛ إقران | |
+| reimburse; reimbursement; reimbursed | استرداد؛ استرداد؛ مُسترَد | money paid back for an expense: «استُرد {amount}», «مُسترَد بالكامل» |
 | batch; entry (a booked line) | حزمة؛ قيد | never مجموعة, which is a category group |

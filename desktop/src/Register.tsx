@@ -12,7 +12,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, CornerDownLeft, CreditCard, Info, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
 import { errorText, formatDate, money, tone } from "./format";
@@ -45,6 +45,9 @@ import { SchedulesModal } from "./SchedulesModal";
 import { scheduleId as resolveScheduleId } from "./scheduleId";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
 import { lineBudgetAmount, unassignedLine } from "./accounting";
+import { ReimburseForm } from "./Reimburse";
+import { paysBack, reimbursable, reimbursedOf } from "./reimbursements";
+import { keyLabel } from "./platform";
 import {
   scheduledAhead,
   today,
@@ -546,6 +549,9 @@ export function Register({
   const [scheduleEditor, setScheduleEditor] = useState<{ schedule?: Schedule } | null>(null);
   const onEditSchedule = (schedule?: Schedule) => setScheduleEditor({ schedule });
   const [namingFlags, setNamingFlags] = useState(false);
+  // The expense whose Reimburse dialog is open, and a row's right-click menu.
+  const [reimbursing, setReimbursing] = useState<string | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [cursor, setCursor] = useState<string | null>(null);
@@ -592,8 +598,8 @@ export function Register({
     setScrollTop(0);
   }, [query, filters.terms, from, to, accountId, sort]);
   useEffect(() => {
-    onEditorChange?.(adding || !!editing || !!scheduleEditor || namingFlags);
-  }, [adding, !!editing, !!scheduleEditor, namingFlags, onEditorChange]);
+    onEditorChange?.(adding || !!editing || !!scheduleEditor || namingFlags || !!reimbursing);
+  }, [adding, !!editing, !!scheduleEditor, namingFlags, !!reimbursing, onEditorChange]);
   useEffect(() => () => onEditorChange?.(false), [onEditorChange]);
   useLayoutEffect(() => {
     const at = rowsStart.current?.offsetTop;
@@ -667,9 +673,14 @@ export function Register({
         // budget accounts needs no category and says so quietly.
         const transfer = transferView(accountsById, self, peer, r.amount);
         const isTransfer = !!part || categoryName === t("Transfer");
+        // Money that came back for it, or what it pays back (reimbursements.ts), on its own side only.
+        const reimbursed = r.reverse ? null : reimbursedOf(budget, tx);
+        const pays = r.reverse ? [] : paysBack(budget, tx);
         return {
           ...r,
           memo,
+          reimbursed,
+          pays,
           flag: typeof flag === "string" && flag ? flag : "",
           category: isTransfer ? t(TRANSFER_CATEGORY) : categoryName,
           noCategory: isTransfer,
@@ -686,7 +697,7 @@ export function Register({
           categories: lines.map((s) => categoryNames.get(s.categoryId ?? "") ?? (unassignedLine(tx, s, onBudget) ? "unassigned" : "")).join(" ").toLowerCase(),
           accountIds: new Set<string | null>([tx.accountId, tx.transferAccountId, ...tx.splits.map((s) => s.transferAccountId ?? null)]),
           searchAccount: `${account} ${peer ? (accountNames.get(peer) ?? "") : ""}`.toLowerCase(),
-          text: `${tx.payee} ${searchMemo} ${categoryName} ${splitMemos} ${tx.date} ${money(Math.abs(r.amount))}`.toLowerCase(),
+          text: `${tx.payee} ${searchMemo} ${categoryName} ${splitMemos} ${tx.date} ${money(Math.abs(r.amount))}${reimbursed ? ` ${t("Reimbursed")}` : ""}${pays.length ? ` ${t("Reimbursement")}` : ""}`.toLowerCase(),
         };
       }),
     [entries, categoryNames, accountNames, accountsById, accountId, onBudget, needsCategory, sampleMoney, language],
@@ -1366,6 +1377,68 @@ export function Register({
       }}
     />
   );
+  // The one expense selected, when money can come back for it (the bar's Reimburse…).
+  const chosenExpense = useMemo(() => {
+    if (chosen.length !== 1) return null;
+    const tx = existing.get(chosen[0]);
+    return tx && reimbursable(budget, tx) ? tx : null;
+  }, [chosen, existing, budget.accounts]);
+  /** How a reimbursement names the expense it pays back: its payee, or without one its date and
+   * amount; null once it's gone. */
+  const payeeOf = (expense: string) => {
+    const tx = existing.get(expense);
+    return tx ? tx.payee || `${formatDate(tx.date)} · ${money(tx.amount)}` : null;
+  };
+  /** Opens the expense a reimbursement pays back, in its own account's register. */
+  const openExpense = (expense: string) => {
+    const tx = budget.transactions.find((x) => x.id === expense);
+    if (tx && onOpenTransfer) onOpenTransfer(tx.accountId, tx.id);
+  };
+  // Beside the category: what has come back for an expense (opens Reimburse), or that a deposit
+  // is money back for one (opens that).
+  const reimbursePill = (r: Row) => {
+    if (r.reimbursed) {
+      const { full, reimbursed, spent } = r.reimbursed;
+      return (
+        <button
+          type="button"
+          className={`reimburse-pill${full ? "" : " part"}`}
+          title={t("{reimbursed} of {spent} reimbursed", { reimbursed: money(reimbursed), spent: money(spent) })}
+          aria-label={t("{reimbursed} of {spent} reimbursed", { reimbursed: money(reimbursed), spent: money(spent) })}
+          onClick={(e) => {
+            e.stopPropagation();
+            setReimbursing(r.t.id);
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <HandCoins size={12} aria-hidden />
+          {/* The words where there's room for them beside the category; else the amount, or the icon. */}
+          <span className="pill-long">{full ? t("Reimbursed") : t("{amount} reimbursed", { amount: money(reimbursed) })}</span>
+          {!full && <span className="pill-short">{money(reimbursed)}</span>}
+        </button>
+      );
+    }
+    if (!r.pays.length) return null;
+    const payee = payeeOf(r.pays[0]);
+    const title = payee === null ? t("Reimbursement") : t("Reimbursement for {payee}", { payee });
+    return (
+      <button
+        type="button"
+        className="reimburse-pill"
+        title={title}
+        aria-label={title}
+        disabled={payee === null || !onOpenTransfer}
+        onClick={(e) => {
+          e.stopPropagation();
+          openExpense(r.pays[0]);
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <HandCoins size={12} aria-hidden />
+        <span className="pill-long">{t("Reimbursement")}</span>
+      </button>
+    );
+  };
   const bulkBar = (
     <BulkBar
       key="bulk"
@@ -1378,6 +1451,7 @@ export function Register({
       onDelete={() => void remove(chosen)}
       onClear={() => setSelected(new Set())}
       onAsk={onAsk && (() => onAsk(chosen))}
+      onReimburse={chosenExpense ? () => setReimbursing(chosenExpense.id) : undefined}
     />
   );
   // A change to the transactions or schedules (one entered, skipped, added, deleted or saved from
@@ -1683,6 +1757,15 @@ export function Register({
                   const target = e.target as HTMLElement;
                   if (!target.closest("button,input,.select-cell")) startEdit(r, fieldOf(target));
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (!isChosen(tx.id)) {
+                    setSelected(new Set([tx.id]));
+                    anchor.current = r.key;
+                  }
+                  setCursor(r.key);
+                  setRowMenu({ key: r.key, x: e.clientX, y: e.clientY });
+                }}
               >
                 <span role="cell" className="select-cell">
                   <input
@@ -1735,7 +1818,7 @@ export function Register({
                   role="cell"
                   data-field="Category"
                   title={r.category}
-                  className={r.noCategory ? "transfer-note" : r.uncategorized ? "needs-category" : undefined}
+                  className={`${r.noCategory ? "transfer-note" : r.uncategorized ? "needs-category" : ""}${r.reimbursed || r.pays.length ? " with-pill" : ""}`.trim() || undefined}
                 >
                   {split ? (
                     <button
@@ -1755,9 +1838,12 @@ export function Register({
                     </button>
                   ) : r.uncategorized ? (
                     <NeedsCategory />
+                  ) : r.reimbursed || r.pays.length ? (
+                    <span className="cell-text">{r.category}</span>
                   ) : (
                     r.category
                   )}
+                  {reimbursePill(r)}
                 </span>
                 <span role="cell" className="memo muted" data-field="Memo" title={r.memo}>
                   {r.memo}
@@ -1895,6 +1981,57 @@ export function Register({
                 { label: t("No flag"), disabled: !r.flag, onSelect: () => set(null) },
                 { label: t("Name the flags…"), onSelect: () => setNamingFlags(true) },
               ]}
+            />
+          );
+        })()}
+      {rowMenu &&
+        (() => {
+          const r = indexed.find((x) => x.key === rowMenu.key);
+          if (!r) return null;
+          const tx = r.t;
+          const items: MenuItem[] = [{ label: t("Edit"), icon: <Pencil size={14} />, hint: "Enter", onSelect: () => startEdit(r) }];
+          if (!r.reverse && reimbursable(budget, tx))
+            items.push({ label: t("Reimburse…"), icon: <HandCoins size={14} />, onSelect: () => setReimbursing(tx.id) });
+          for (const expense of r.pays) {
+            const payee = payeeOf(expense);
+            if (payee !== null && onOpenTransfer)
+              items.push({ label: t("Go to {payee}", { payee }), icon: <CornerDownLeft size={14} />, onSelect: () => openExpense(expense) });
+          }
+          items.push(
+            "separator",
+            { label: t("Duplicate"), icon: <Copy size={14} />, hint: keyLabel("Ctrl+D"), onSelect: () => void run("duplicate", "", t("Duplicated {transactions}.", { transactions: tn(chosen.length || 1, "{count} transaction", "{count} transactions", { count: formatCount(chosen.length || 1) }) })) },
+            { label: chosen.length > 1 ? t("Delete selected") : t("Delete"), icon: <Trash2 size={14} />, hint: "Del", danger: true, onSelect: () => void remove(chosen.length ? chosen : [tx.id]) },
+          );
+          return (
+            <Menu
+              open
+              onClose={() => setRowMenu(null)}
+              anchor={{ x: rowMenu.x, y: rowMenu.y }}
+              label={t("Transaction: {payee}", { payee: r.payee })}
+              items={items}
+            />
+          );
+        })()}
+      {reimbursing &&
+        (() => {
+          const expense = budget.transactions.find((x) => x.id === reimbursing);
+          if (!expense) return null;
+          return (
+            <ReimburseForm
+              budget={budget}
+              expense={expense}
+              load={(signal) => api.reimbursement(budget, expense.id, signal)}
+              record={async (request) => {
+                await transform((b) => api.reimburse(b, request));
+                setReimbursing(null);
+                const amount = money(request.amount);
+                undoable(expense.payee ? t("Recorded {amount} back for {payee}.", { amount, payee: expense.payee }) : t("Recorded {amount} back.", { amount }));
+              }}
+              unlink={async (transactionId) => {
+                await transform((b) => api.unreimburse(b, transactionId, expense.id));
+                undoable(t("Unlinked the reimbursement."));
+              }}
+              close={() => setReimbursing(null)}
             />
           );
         })()}

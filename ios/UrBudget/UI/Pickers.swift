@@ -127,13 +127,15 @@ struct CategoryPicker: View {
 struct AccountPicker: View {
     @Environment(BudgetStore.self) private var store
     var selected: String
+    /// The accounts it offers, of the open ones (and the one chosen).
+    var include: (JSON) -> Bool = { _ in true }
     var onPick: (String) -> Void
 
     var body: some View {
         let currency = store.currency
         var balances: [String: Int64] = [:]
         for row in store.summary?.rows("accounts") ?? [] { balances[row.text("id")] = row.long("balance") }
-        let accounts = (store.budget?.rows("accounts") ?? []).filter { !$0.flag("archived") || $0.text("id") == selected }
+        let accounts = (store.budget?.rows("accounts") ?? []).filter { (!$0.flag("archived") || $0.text("id") == selected) && include($0) }
         return AppList(accounts, id: \.idText) { account in
             let id = account.text("id")
             Button { onPick(id) } label: {

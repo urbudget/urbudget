@@ -22,6 +22,7 @@ import type {
 } from "./types";
 import type { SetupAnswers, SetupPreview } from "./setup";
 import type { LessonCard, Tip } from "./guideState";
+import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
 export const desktop = isTauri();
 
 // The engine writes the templates in its language, so they're asked once it has the window's and
@@ -318,6 +319,14 @@ export const api = {
     }),
   action: (budget: Budget, action: Record<string, unknown>) =>
     change(budget, "budget_action", { action }),
+  /** An expense's reimbursements, what's left to come back, and money in that could be it. */
+  reimbursement: (budget: Budget, expenseId: string, signal?: AbortSignal) =>
+    read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),
+  /** Money back for an expense, as a new deposit or out of one recorded already. */
+  reimburse: (budget: Budget, request: ReimburseRequest) => change(budget, "reimburse_transaction", { request }),
+  /** Takes a deposit's lines off the expense they paid back; the money and its category stay. */
+  unreimburse: (budget: Budget, transactionId: string, expenseId: string) =>
+    change(budget, "unreimburse_transaction", { transactionId, expenseId }),
   /**
    * What every quick-assign option would change for these categories, in one call: per option,
    * the categories whose Assigned changes, or null for an option that can't run.

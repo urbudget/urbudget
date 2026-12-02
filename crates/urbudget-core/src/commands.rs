@@ -2,7 +2,7 @@
 //! `edit_budget` both run these, so one command can't behave differently on the two paths.
 use crate::domain::{self, Budget, Summary};
 use crate::patch::Patch;
-use crate::{bank_csv, bank_import, bank_statement, engine, ledger, loans, reports, schedules, sms_import, t, workflows, ynab};
+use crate::{bank_csv, bank_import, bank_statement, engine, ledger, loans, reimburse, reports, schedules, sms_import, t, workflows, ynab};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -104,6 +104,8 @@ pub fn changes_budget(method: &str) -> bool {
             | "bankApply"
             | "holdingsRecord"
             | "smsBatchApply"
+            | "reimburse"
+            | "unreimburse"
     )
 }
 
@@ -178,6 +180,15 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
         }
         "smsBatchApply" => {
             budget = sms_import::apply_batch(budget, &required::<Vec<_>>(p, "messages")?, &required(p, "analysis")?, required(p, "decisions")?)?;
+        }
+        // Money back for an expense, as a new deposit or out of one recorded already
+        // (`reimburse::Request`), and taking a deposit's lines off an expense again.
+        "reimburse" => {
+            let request = serde_json::from_value(p.clone()).map_err(|error| format!("Invalid reimbursement: {error}"))?;
+            budget = reimburse::reimburse(budget, request)?;
+        }
+        "unreimburse" => {
+            budget = reimburse::unlink(budget, &required::<String>(p, "transactionId")?, &required::<String>(p, "expenseId")?)?;
         }
         _ => return Err(format!("Unknown engine method: {method}")),
     }
@@ -318,6 +329,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         }
         "exportPlan" => encode(ynab::export_plan(budget)?),
         "auditYnab" => ynab::audit(budget),
+        // An expense's reimbursements, what's left to come back, and money in that could be it.
+        "reimbursement" => encode(reimburse::details(budget, &required::<String>(p, "expenseId")?)?),
         _ => Err(format!("Unknown engine method: {method}")),
     }
 }
@@ -382,11 +395,11 @@ mod tests {
 
     #[test]
     fn every_method_has_one_home_and_unknown_ones_are_refused() {
-        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply"] {
+        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse"] {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan"] {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement"] {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
         }

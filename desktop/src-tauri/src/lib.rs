@@ -296,6 +296,23 @@ fn record_loan_payment(
     })
 }
 
+/// An expense's reimbursements, what's left to come back, and money in that could be it
+/// (`reimburse::details`).
+#[tauri::command(async)]
+fn reimbursement_details(db: State<'_, Database>, patch: Option<Patch>, expense_id: String) -> Result<urbudget_core::reimburse::Details, String> {
+    db.read(patch, |b| urbudget_core::reimburse::details(b, &expense_id))
+}
+/// Money back for an expense, as a new deposit or out of one recorded already.
+#[tauri::command(async)]
+fn reimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, request: urbudget_core::reimburse::Request) -> Result<Patch, String> {
+    db.change(patch, |b| urbudget_core::reimburse::reimburse(b, request))
+}
+/// Takes a deposit's lines off the expense they paid back; the money and its category stay.
+#[tauri::command(async)]
+fn unreimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, transaction_id: String, expense_id: String) -> Result<Patch, String> {
+    db.change(patch, |b| urbudget_core::reimburse::unlink(b, &transaction_id, &expense_id))
+}
+
 #[tauri::command(async)]
 fn budget_action(
     db: State<'_, Database>,
@@ -638,6 +655,9 @@ pub fn run() {
             bank_apply_fixes,
             import_bank_file,
             budget_action,
+            reimbursement_details,
+            reimburse_transaction,
+            unreimburse_transaction,
             auto_assign_preview,
             preview_auto_assign_result,
             calculate_reports,

@@ -67,6 +67,10 @@ struct TransactionEditor: View {
     @State private var statusTouched = false
     /// The desktop's "New transactions start cleared" (Settings).
     @AppStorage("newCleared") private var newCleared = false
+    /// The saved transaction's money back: how much of it has come back, or what it pays back.
+    @State private var moneyBack: Reimbursements.Links?
+    /// The spending whose Reimburse sheet is open.
+    @State private var reimbursing: String?
 
     private var original: JSON? { request.transaction }
     private var budget: JSON { store.budget ?? [:] }
@@ -214,6 +218,7 @@ struct TransactionEditor: View {
                         Button { startSplit() } label: { Label("Split between categories", systemImage: "arrow.triangle.branch") }
                     }
                 }
+                if let moneyBack, original != nil { reimburseSection(moneyBack, currency) }
                 if let error { FormErrorView(message: error) }
                 if original == nil && repeatEvery == "never" {
                     Section {
@@ -247,6 +252,8 @@ struct TransactionEditor: View {
                 }
             }
             .navigationDestination(for: EditorRoute.self) { destination($0) }
+            // It works on the saved budget: what's typed here and not saved yet stays as it is.
+            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
             .tightTop()
             .safeAreaInset(edge: .bottom) {
                 if keypad {
@@ -307,6 +314,55 @@ struct TransactionEditor: View {
             let budget = budget
             payees = await Task.detached(priority: .userInitiated) { payeeIndex(budget) }.value
         }
+        .task(id: store.version) {
+            guard let id = original?.text("id") else { return }
+            let budget = budget
+            let links = await Task.detached(priority: .userInitiated) { Reimbursements.Links(budget: budget, transaction: id) }.value
+            if !Task.isCancelled { moneyBack = links }
+        }
+    }
+
+    /// Reimburse for spending, with how much has come back; for money back, the spending it pays
+    /// back, each opening its Reimburse sheet.
+    @ViewBuilder private func reimburseSection(_ links: Reimbursements.Links, _ currency: String) -> some View {
+        if links.status != nil || !links.pays.isEmpty {
+            Section {
+                if let status = links.status {
+                    Button { reimbursing = original?.text("id") } label: {
+                        HStack(spacing: 8) {
+                            Label("Reimburse", systemImage: "arrow.uturn.backward.circle")
+                            Spacer(minLength: 8)
+                            switch status {
+                            case .full: Text("Reimbursed").font(.subheadline).foregroundStyle(Color.urPositive).lineLimit(1)
+                            case .partial(let back):
+                                Text("\(money(back, currency)) of \(money(links.spent, currency)) reimbursed")
+                                    .font(.subheadline).monospacedDigit().foregroundStyle(Color.urPositive).lineLimit(1).minimumScaleFactor(0.8)
+                            case .none: EmptyView()
+                            }
+                        }
+                    }
+                }
+                ForEach(links.pays) { paid in
+                    Button { reimbursing = paid.id } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(paidTitle(paid)).lineLimit(1)
+                                Text([Money.date(paid.expense.text("date")), money(paid.expense.long("amount"), currency)].joined(separator: " · "))
+                                    .font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1)
+                            }
+                        } icon: {
+                            Image(systemName: "arrow.uturn.backward.circle")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// "Reimbursement for Dinner"; "Reimbursement" for spending with no payee.
+    private func paidTitle(_ paid: Reimbursements.Links.Paid) -> String {
+        let payee = paid.expense.text("payee")
+        return payee.isEmpty ? String(localized: "Reimbursement") : String(localized: "Reimbursement for \(payee)")
     }
 
     /// Leaves the form: the pane lets go of it beside the register, a cover dismisses.

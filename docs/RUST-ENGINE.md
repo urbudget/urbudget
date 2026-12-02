@@ -28,6 +28,7 @@ not complete equivalence to every YNAB feature or imported budget.
 | [targets.rs](../crates/urbudget-core/src/targets.rs) | Calculate target funding from assignments, available balances, recurrence dates and the reference month. |
 | [schedules.rs](../crates/urbudget-core/src/schedules.rs) | Validate recurring transactions and calculate upcoming category requirements. |
 | [workflows.rs](../crates/urbudget-core/src/workflows.rs) | Preview and apply allocation workflows using engine results. |
+| [reimburse.rs](../crates/urbudget-core/src/reimburse.rs) | Money paid back for an expense: a deposit's lines name the expense (`reimburses`) and take its categories, in proportion for a split. Records a new deposit or splits one already recorded; lists an expense's reimbursements and the deposits that could be one. |
 | [commands.rs](../crates/urbudget-core/src/commands.rs) | The engine's methods by name: `apply` for those that change a budget, `read` for those that don't, `apply_steps` for a list of them. The stateless engine (`invoke_json`) and the services' `edit_budget` and `query_budget` all call these, so a method can't behave differently on the two paths. |
 | [ynab.rs](../crates/urbudget-core/src/ynab.rs) | Import/export conversion and comparisons against source account and category-month totals. |
 | [store.rs](../crates/urbudget-core/src/store.rs) | SQLite persistence, row-level commits, revision checks and cached budget drafts. Persistence is separate from envelope arithmetic. |
