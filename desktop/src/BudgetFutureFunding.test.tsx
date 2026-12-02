@@ -21,7 +21,7 @@ it("shows an intermediate future shortage even when later returns cancel the agg
     edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} /></ToastProvider>);
   const warning = screen.getByText(/November 2026 is short by 500.00/);
   expect(warning.closest(".notice")?.classList.contains("error")).toBe(true);
-  expect(warning.textContent).toContain("Move funds back from a future month");
+  expect(warning.textContent).toContain("Move money back from a future month");
 });
 it.each([
   [150000, true],
@@ -39,8 +39,8 @@ it.each([
   };
   render(<ToastProvider><BudgetPage budget={budget} summary={summary} month="2024-10"
     edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} /></ToastProvider>);
-  const notice = screen.getByText(/Assigned in future months/);
+  const notice = screen.getByText(/Assigned to future months/);
   expect(notice.classList.contains("error")).toBe(false);
   expect(notice.textContent).not.toContain("short");
-  expect(notice.textContent?.includes("held back")).toBe(heldBack);
+  expect(notice.textContent?.includes("set aside for then")).toBe(heldBack);
 });

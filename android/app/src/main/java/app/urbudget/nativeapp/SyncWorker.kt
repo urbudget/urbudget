@@ -18,6 +18,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 val generation = applicationContext.getSharedPreferences("sync-wakes", Context.MODE_PRIVATE).getLong("generation", 0)
                 val report = NativeServices.syncAutomatically() ?: return@withContext Result.retry()
                 if (report.optString("state") in setOf("offline", "error")) return@withContext Result.retry()
+                // What sync brought in shows on the widgets without the app being opened.
+                runCatching { app.urbudget.nativeapp.widgets.WidgetRefresher.refreshNow(applicationContext) }
                 if (generation == applicationContext.getSharedPreferences("sync-wakes", Context.MODE_PRIVATE).getLong("generation", 0)) return@withContext Result.success()
             }
             Result.retry()

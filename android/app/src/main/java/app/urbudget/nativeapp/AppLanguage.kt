@@ -38,8 +38,14 @@ object AppLanguage {
         val code = resources.getString(R.string.language_code)
         Money.useInterface(Locale.forLanguageTag(code), configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
         keepWesternDigits()
+        // The widgets, shortcuts and tile are written in the app's language: a switch writes them again.
+        if (applied != null && applied != code) app.urbudget.nativeapp.widgets.WidgetRefresher.request(application)
+        applied = code
         return code
     }
+
+    /** The language last applied, to tell a switch from any other configuration change. */
+    @Volatile private var applied: String? = null
 
     /**
      * Arabic shows the same Western digits as the budget (docs/LOCALIZATION.md), including where

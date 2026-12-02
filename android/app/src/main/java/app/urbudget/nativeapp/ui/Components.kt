@@ -45,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import app.urbudget.nativeapp.FormTours
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
@@ -166,11 +167,23 @@ internal fun MonthPickerSheet(month: String, onPick: (String) -> Unit, onDismiss
  */
 @Composable
 internal fun FormDialog(title: String, onDismiss: () -> Unit, confirm: String = stringResource(R.string.common_save), onConfirm: (() -> Unit)? = null,
-                        enabled: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
-    UrSheet(onDismiss) {
-        SheetHeader(title, onDismiss, if (onConfirm == null) null else confirm, onConfirm, enabled)
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+                        enabled: Boolean = true, tour: FormTour? = null, content: @Composable ColumnScope.() -> Unit) {
+    UrSheet(onDismiss, holdsTour = tour != null) {
+        if (tour == null) {
+            SheetHeader(title, onDismiss, if (onConfirm == null) null else confirm, onConfirm, enabled)
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+        } else {
+            // A form with a tour (FormTourFrame): its ? beside the title, and the tour drawn over the whole sheet.
+            val scroll = rememberScrollState()
+            FormTourFrame(tour, Modifier.fillMaxWidth(), scroll) {
+                Column {
+                    SheetHeader(title, onDismiss, if (onConfirm == null) null else confirm, onConfirm, enabled, help = tour)
+                    Column(Modifier.fillMaxWidth().weight(1f, fill = false).tourTarget(FormTours.VIEW).verticalScroll(scroll).padding(horizontal = 18.dp).padding(bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+                }
+            }
+        }
     }
 }
 

@@ -192,3 +192,26 @@ it("finds Emergency fund by the name the engine gives it in either language", ()
   expect(engine).toContain(`("Emergency fund", "${arabic}")`);
   expect(engine).toContain(`("Other", "${ar["Other"] as string}")`);
 });
+
+it("reads what's owed on a card, a month's cost and income by their size, typed with a minus or not", () => {
+  // "What you owe" under a card: −300 (as its balance would show) is 300 owed, not 300 in hand.
+  const typed = draft({
+    accounts: [
+      { name: "Giro", type: "checking", balance: "-50" },
+      { name: "Karte", type: "creditCard", balance: "-300" },
+    ],
+    amounts: { "0.0": { amount: "-800" } },
+    income: "-2.500",
+  });
+  const answers = answersOf(typed, 3);
+  // A checking account can be overdrawn: its sign stays.
+  expect(answers.accounts).toEqual([
+    { name: "Giro", type: "checking", balance: -5000 },
+    { name: "Karte", type: "creditCard", balance: 30000 },
+  ]);
+  expect(answers.amounts).toEqual([{ category: "0.0", amount: 80000, period: "month" }]);
+  expect(answers.expectedIncome).toBe(250000);
+  const empty: Budget = { schemaVersion: 2, name: "B", currency: "EUR", accounts: [], categories: [], transactions: [], assignments: [] };
+  const added = produce(empty, (d) => addAccounts(d, [{ name: "Visa", type: "creditCard", balance: "-300" }, { name: "Amex", type: "creditCard", balance: "300" }], "."));
+  expect(added.accounts.map((a) => a.openingBalance)).toEqual([-30000, -30000]);
+});

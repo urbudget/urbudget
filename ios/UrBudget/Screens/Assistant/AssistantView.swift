@@ -39,6 +39,11 @@ struct AssistantRequest: Identifiable {
     var importing: JSON?
     /// Applies fixes the assistant proposes for that import, from their card (its thread, the proposal).
     var applyFix: ((String, JSON) -> Void)?
+    /// From a widget: send `text` at once rather than leave it to edit; open a conversation; or
+    /// open the photo picker for a receipt.
+    var send = false
+    var thread = ""
+    var receipt = false
 }
 
 /// A reply to report: the excerpt to edit down, and the tools its turn had called, for the
@@ -418,7 +423,9 @@ struct AssistantView: View {
         .task {
             controller.connect(store)
             controller.refresh()
-            if let request {
+            if let request, request.send || !request.thread.isEmpty || request.receipt {
+                await fromWidget(request)
+            } else if let request {
                 controller.take(request)
                 composing = true
             }
@@ -723,7 +730,7 @@ struct AssistantView: View {
     }
 
     /// Questions to start with, put in the message field in the app's language.
-    private static let suggestions = [String(localized: "Where is my money going this month?"), String(localized: "Help me cover overspending"),
+    private static let suggestions = [String(localized: "Where is my money going this month?"), String(localized: "Help me fix overspending"),
                                       String(localized: "Make a report of this month's budget")]
 
     /// A row's name in the scroll view, for going to it.
@@ -900,6 +907,22 @@ struct AssistantView: View {
     /// A message can be sent for the person now: a question's answer, a next step, or a card
     /// asked for again.
     private var canSay: Bool { controller.ready && !controller.running && !controller.busy.contains("send") }
+
+    /// What a widget asked for: a conversation opened, a question sent once the assistant is
+    /// ready (a moment after opening), or the photo picker for a receipt.
+    private func fromWidget(_ request: AssistantRequest) async {
+        if !request.thread.isEmpty { controller.openThread(request.thread) }
+        if request.receipt {
+            if !controller.entries.isEmpty || controller.running { controller.newChat() }
+            choosingPhotos = true
+        }
+        guard request.send, !request.text.isEmpty else { return }
+        if !controller.entries.isEmpty || controller.running { controller.newChat() }
+        for _ in 0..<40 where !canSay {
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        if canSay { say(request.text) } else { controller.take(AssistantRequest(text: request.text)) }
+    }
 
     /// Sends `text` as the person's message, as Send does the field's: after the notice of what
     /// gets sent when it's due, and with what's on "With this message". The message being

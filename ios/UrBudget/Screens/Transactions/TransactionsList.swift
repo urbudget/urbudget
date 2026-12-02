@@ -336,6 +336,11 @@ struct TransactionsList: View {
     }
 
     private var account: JSON? { target.account.isEmpty ? nil : store.budget?.row("accounts", id: target.account) }
+    /// The Transactions tab's own register (not an account's or a category's): it has the page's
+    /// help and tour.
+    private var tabRoot: Bool { target.account.isEmpty && target.category.isEmpty }
+    /// A stop of the Transactions page's tour, on the tab's own register.
+    private func stop(_ id: String) -> GuideStop? { tabRoot && !selecting ? GuideStop(page: "transactions", id: id) : nil }
     private var sections: [DaySection]? { shown.value?.sections }
     /// The line naming the filters in force, with Clear.
     private var filterLine: String? { !from.isEmpty || !through.isEmpty || activeFilters > 0 ? filterSummary : nil }
@@ -384,9 +389,11 @@ struct TransactionsList: View {
             .searchable(text: $search, prompt: "Payee, category, memo, amount")
             .searchMinimized()
             .toolbar { toolbar }
+            // The page's tour, from its help: the tab's own register only.
+            .startsGuideTour(tabRoot ? "transactions" : "", prepare: endSelection)
             // The selection's dock stands where a phone's tabs are; tabs along the top or the side stay.
             .tabBarHidden(selecting && widthClass == .compact)
-            .overlay(alignment: .bottomTrailing) { if !selecting { AddTransactionButton(account: target.account, compact: addCompact) } }
+            .overlay(alignment: .bottomTrailing) { if !selecting { AddTransactionButton(account: target.account, compact: addCompact, guide: stop("add")) } }
             // What can be done to a selection, each action under its name, where the tabs were:
             // a toolbar would show the symbols alone.
             .safeAreaInset(edge: .bottom) {
@@ -703,9 +710,10 @@ struct TransactionsList: View {
                     }
                     .plainRow()
                 }
+                let first = sections.first { !$0.lines.isEmpty }?.lines.first?.id
                 ForEach(allRows ? sections : Self.firstRows(sections)) { section in
                     Section {
-                        ForEach(section.lines) { line in row(line) }
+                        ForEach(section.lines) { line in row(line).guideTarget(line.id == first ? stop("row") : nil) }
                     } header: {
                         if !section.label.isEmpty { Text(section.label).font(.body.weight(.bold)).foregroundStyle(Color.primary).listBand(minHeight: 44) }
                     }
@@ -897,9 +905,11 @@ struct TransactionsList: View {
             ToolbarItemGroup(placement: .trailingBar) {
                 filterMenu
                 // An account's or a category's own register keeps the bar's room for its name.
-                if target.account.isEmpty && target.category.isEmpty { AssistantBarButton(page: "transactions") }
+                if tabRoot { AssistantBarButton(page: "transactions") }
                 // An account's or a category's register is still said to the assistant from the menu.
-                BudgetActionsMenu(place: target.account.isEmpty ? "transactions" : "accounts", account: target.account, category: target.category)
+                // The page's help is in the menu too: a ? of its own would cut the title short.
+                BudgetActionsMenu(place: target.account.isEmpty ? "transactions" : "accounts", account: target.account, category: target.category,
+                                  help: tabRoot ? "transactions" : nil)
             }
         }
     }

@@ -10,20 +10,28 @@ struct FormSheet<Content: View>: View {
     /// Runs the change and waits for it to save; the sheet closes only when it has.
     var onConfirm: () async throws -> Void
     @ViewBuilder var content: Content
+    /// The form's tour, from a ? in its bar (`GuideFormHelpButton`); no ? without one.
+    var help: (() -> Void)?
     @State private var error: String?
     @State private var saving = false
 
     var body: some View {
         NavigationStack {
-            CompactForm {
-                content
-                if let error { FormErrorView(message: error) }
+            ScrollViewReader { proxy in
+                CompactForm {
+                    content
+                    if let error { FormErrorView(message: error) }
+                }
+                .scrollsToGuideField(proxy)
             }
             .lockedWhileSaving(saving)
             .navigationTitle(title)
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.lockedWhileSaving(saving) }
+                if let help {
+                    ToolbarItem(placement: .trailingBar) { GuideFormHelpButton(action: help).lockedWhileSaving(saving) }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         Button(confirm, role: destructive ? .destructive : nil) {

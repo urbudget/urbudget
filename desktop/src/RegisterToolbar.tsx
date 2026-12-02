@@ -1,3 +1,4 @@
+import { PageHelpButton } from "./Guide";
 import { useRef, useState, type FormEvent, type RefObject } from "react";
 import { CalendarClock, Check, CheckCheck, Copy, Download, Flag, HandCoins, ListFilter, MessageSquareText, MoreHorizontal, Plus, RefreshCw, Tag, Trash2, Upload, X } from "lucide-react";
 import { CategoryPicker, DateRangePicker, HeaderSlot, Menu, Popover, type DateRange } from "./ui";
@@ -127,7 +128,7 @@ export function RegisterToolbar({
   const chips = terms.filter((t) => t.field !== "text").length;
   return (
     <div className="register-toolbar">
-      <button className="primary add-button" disabled={!canAdd} onClick={onAdd}>
+      <button className="primary add-button" data-tour="transactions-add" disabled={!canAdd} onClick={onAdd}>
         <Plus size={15} aria-hidden /> <span className="toolbar-label">{t("Add transaction")}</span>
       </button>
       <button
@@ -190,6 +191,7 @@ export function RegisterToolbar({
           {t("Report transactions")} <X size={13} aria-hidden />
         </button>
       )}
+      <PageHelpButton page="transactions" />
       <span className="count" aria-live="polite">
         {tn(count, "{count} transaction", "{count} transactions", { count: formatCount(count) })}
       </span>

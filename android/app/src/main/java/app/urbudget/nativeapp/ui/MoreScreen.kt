@@ -7,7 +7,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.KeyboardReturn
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +18,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.Uncategorized
@@ -207,9 +207,6 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
     var theme by remember { mutableStateOf(preferences.theme) }
     var language by remember { mutableStateOf(AppLanguage.choice()) }
     var dialog by remember { mutableStateOf("") }
-    // How budgeting works, opened from Help: its last card is Done.
-    var lesson by remember { mutableStateOf(false) }
-    val tour = LocalTour.current
     val flagNames = remember(budget) { budget.optJSONObject("flagNames")?.let { names -> flagColors.mapNotNull { names.text(it).ifBlank { null } } }.orEmpty() }
     PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SectionTitle(stringResource(R.string.tab_budget)) }
@@ -233,7 +230,9 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
                 SwitchRow(stringResource(R.string.settings_show_needed), prefs.showNeeded, prefs::setShowNeeded, subtitle = stringResource(R.string.settings_show_needed_detail), divider = true)
                 SwitchRow(stringResource(R.string.settings_new_cleared), prefs.newCleared, prefs::setNewCleared, subtitle = stringResource(R.string.settings_new_cleared_detail), divider = true)
                 SwitchRow(stringResource(R.string.settings_open_scheduled), prefs.showUpcoming, prefs::setShowUpcoming, subtitle = stringResource(R.string.settings_open_scheduled_detail), divider = true)
-                SwitchRow(stringResource(R.string.settings_enter_due), prefs.automaticSchedules, prefs::setAutomaticSchedules, subtitle = stringResource(R.string.settings_enter_due_detail))
+                SwitchRow(stringResource(R.string.settings_enter_due), prefs.automaticSchedules, prefs::setAutomaticSchedules, subtitle = stringResource(R.string.settings_enter_due_detail), divider = true)
+                // The guide's tips on Budget; the rest of the guide is Learn's page, in More.
+                SwitchRow(stringResource(R.string.guide_tips), prefs.guideTips, prefs::setGuideTips, subtitle = stringResource(R.string.guide_tips_detail))
             }
         }
         item {
@@ -256,24 +255,12 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
                 ListRow(stringResource(R.string.import_ynab), subtitle = stringResource(R.string.import_ynab_detail), icon = Icons.Outlined.FileDownload, onClick = { edit("ynabImport", null) })
             }
         }
-        // Learning the method (docs/plans/learn-the-method.md), always here whatever the tips switch says,
-        // with the website's guide as a row of its own.
-        item { SectionTitle(stringResource(R.string.guide_help)) }
-        item {
-            ListCard {
-                ListRow(stringResource(R.string.guide_lesson), subtitle = stringResource(R.string.guide_lesson_detail), icon = Icons.AutoMirrored.Outlined.MenuBook,
-                    onClick = { lesson = true }, divider = true)
-                if (tour != null) ListRow(stringResource(R.string.guide_tour), subtitle = stringResource(R.string.guide_tour_detail), icon = Icons.Outlined.Explore,
-                    onClick = { tour.request() }, divider = true)
-                HowThisWorksRow(divider = true) { vm.service("account_open", JSONObject().put("next", GUIDE_PATH)) }
-                SwitchRow(stringResource(R.string.guide_tips), prefs.guideTips, prefs::setGuideTips, subtitle = stringResource(R.string.guide_tips_detail))
-            }
-        }
         item { SectionTitle(stringResource(R.string.tab_more)) }
         item {
             ListCard {
                 ListRow(stringResource(R.string.page_library), subtitle = stringResource(R.string.page_library_detail), icon = Icons.Outlined.FolderOpen, onClick = { navigate("Budget library") }, divider = true)
                 ListRow(stringResource(R.string.page_account_sync), subtitle = stringResource(R.string.page_account_sync_detail), icon = Icons.Outlined.CloudSync, onClick = { navigate("Account & sync") }, divider = true)
+                ListRow(stringResource(R.string.widget_settings_title), subtitle = stringResource(R.string.widget_settings_detail), icon = Icons.Outlined.Widgets, onClick = { navigate("Widgets") }, divider = true)
                 FeedbackRow(divider = true)
                 RateRow()
             }
@@ -287,13 +274,12 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
     }
     if (dialog == "budget") BudgetSettingsDialog(budget, vm) { dialog = "" }
     if (dialog == "flags") FlagNamesDialog(budget, vm) { dialog = "" }
-    if (lesson) LessonScreen(LessonEnd.Done, budget.text("currency"), close = { lesson = false }, finish = { lesson = false })
 }
 
 /** The getting-started guide as the phone apps open it: urbudget.app's copy without site navigation, checkout or account links. */
 internal const val GUIDE_PATH = "/getting-started/app/"
 
-/** Help's way to the website's guide, beside How budgeting works and the tour in the app. */
+/** The way to the website's guide, at the foot of Learn's page. */
 @Composable
 internal fun HowThisWorksRow(divider: Boolean = false, open: () -> Unit) =
     ListRow(stringResource(R.string.help_how_this_works), subtitle = stringResource(R.string.help_how_this_works_detail), icon = Icons.AutoMirrored.Outlined.HelpOutline, onClick = open, divider = divider)

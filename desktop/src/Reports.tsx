@@ -1,3 +1,4 @@
+import { PageHelpButton } from "./Guide";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ChartPie,
@@ -739,11 +740,13 @@ export function Reports({
         {/* The overview and the reports are one row of tabs in the page header. */}
         <HeaderSlot>
           <Tabs<Place>
+            className="reports-tabs"
             label={t("Reports")}
             tabs={[{ id: "overview", label: t("Overview") }, ...reports.map((r) => ({ id: r.id, label: t(r.label) }))]}
             value={report?.id ?? "overview"}
             onChange={(place) => go(place)}
           />
+          <PageHelpButton page="reports" />
         </HeaderSlot>
         {!report || !view ? (
           <div className="report-main">

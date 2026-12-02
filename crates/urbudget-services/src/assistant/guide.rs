@@ -221,7 +221,7 @@ mod tests {
         "close-account", "loans", "credit-limit", "net-worth", "import-bank-file", "bank-connections", "ynab-import", "bank-texts",
         "payees-rules", "reports", "report-export", "account-sign-in", "sync-setup", "sync-subscription", "sync-conflicts", "budgets",
         "trash", "backups", "json-export-import", "fresh-start", "language", "theme", "formats", "flag-names", "assistant-setup",
-        "assistant-history", "assistant-notes", "undo", "reimburse",
+        "assistant-history", "assistant-notes", "undo", "reimburse", "widgets",
     ];
 
     #[test]

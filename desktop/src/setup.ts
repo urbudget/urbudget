@@ -130,6 +130,17 @@ export function looseCents(text: string, decimal: NumberFormat["decimal"]): numb
   }
 }
 
+/**
+ * An amount that has only a size: what's owed on a card, what a month costs, what comes in. Typed
+ * with a minus (as a card's balance shows, or spending as money out), it means the same.
+ */
+export function sizeCents(text: string, decimal: NumberFormat["decimal"]): number {
+  return Math.abs(looseCents(text, decimal));
+}
+/** A typed account's balance: a card's is what's owed, whatever its sign; others as typed. */
+const rowBalance = (row: AccountRow, decimal: NumberFormat["decimal"]) =>
+  row.type === "creditCard" ? sizeCents(row.balance, decimal) : looseCents(row.balance, decimal);
+
 /** A year's amount as its monthly target, rounded up so twelve months cover it (setup.rs). */
 export const monthly = (cents: number, yearly?: boolean) => (yearly ? Math.ceil(cents / 12) : cents);
 
@@ -147,17 +158,17 @@ export function answersOf(draft: SetupDraft, step: number = draft.step): SetupAn
     dateFormat: draft.format.dateFormat,
     accounts: draft.accounts
       .filter((row) => row.name.trim())
-      .map((row) => ({ name: row.name.trim(), type: row.type, balance: looseCents(row.balance, decimal) })),
+      .map((row) => ({ name: row.name.trim(), type: row.type, balance: rowBalance(row, decimal) })),
   };
   if (step < 3) return answers;
-  const income = looseCents(draft.income, decimal);
+  const income = sizeCents(draft.income, decimal);
   return {
     ...answers,
     template: draft.template,
     leftOut: draft.leftOut,
     added: draft.added,
     amounts: Object.entries(draft.amounts)
-      .map(([category, entry]) => ({ category, amount: looseCents(entry.amount, decimal), period: entry.yearly ? ("year" as const) : ("month" as const) }))
+      .map(([category, entry]) => ({ category, amount: sizeCents(entry.amount, decimal), period: entry.yearly ? ("year" as const) : ("month" as const) }))
       .filter((entry) => entry.amount > 0),
     expectedIncome: income > 0 ? income : null,
   };
@@ -264,7 +275,9 @@ export function addAccounts(draft: Budget, rows: AccountRow[], decimal: NumberFo
   for (const row of rows) {
     if (!row.name.trim()) continue;
     const card = row.type === "creditCard";
-    const balance = typedCents(row.balance, decimal) ?? 0;
+    const typed = typedCents(row.balance, decimal) ?? 0;
+    // A card's is what's owed, whatever its sign.
+    const balance = card ? Math.abs(typed) : typed;
     const account: Account = {
       id: id(),
       name: row.name.trim(),

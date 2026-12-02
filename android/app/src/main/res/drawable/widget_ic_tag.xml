@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widgets: A tag, for transactions that need a category. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="2" android:pathData="M3.5,12.2V5A1.5,1.5 0,0 1,5 3.5h7.2l8.3,8.3a1.5,1.5 0,0 1,0 2.1l-7,7a1.5,1.5 0,0 1,-2.1 0z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M8.2,8.2m-1.6,0a1.6,1.6 0,1 1,3.2 0a1.6,1.6 0,1 1,-3.2 0" />
+</vector>

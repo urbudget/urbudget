@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <!-- Asked only when the user turns on reading bank texts as they arrive. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A shopping run's notification shows as a live update on Android 16, with what's left in the status bar. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- ChatGPT sign-in keeps the app answering the browser for a few minutes (SignInService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- A reading of bank messages the user started keeps going when the app is left (SmsReadingService).
@@ -74,6 +76,66 @@
                 <data android:scheme="urbudget" android:host="pair" />
                 <data android:scheme="urbudget" android:host="ask" />
             </intent-filter>
+            <!-- A widget's, the Quick Settings tile's or a shortcut's place in the app (widgets/WidgetLinks.kt).
+                 Money-changing places open their sheet filled in; nothing changes until it's confirmed there. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="urbudget" android:host="open" />
+            </intent-filter>
         </activity>
+        <!-- Home-screen widgets (widgets/Widgets.kt), drawn from the file the app writes for them. -->
+        <receiver android:name=".widgets.LeftToSpendReceiver" android:exported="true" android:label="@string/widget_left_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_left_to_spend" />
+        </receiver>
+        <receiver android:name=".widgets.EnvelopesReceiver" android:exported="true" android:label="@string/widget_envelopes_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_envelopes" />
+        </receiver>
+        <receiver android:name=".widgets.UnassignedReceiver" android:exported="true" android:label="@string/widget_unassigned_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_unassigned" />
+        </receiver>
+        <receiver android:name=".widgets.QuickAddReceiver" android:exported="true" android:label="@string/widget_quick_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_add" />
+        </receiver>
+        <receiver android:name=".widgets.ComingUpReceiver" android:exported="true" android:label="@string/widget_coming_up">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_coming_up" />
+        </receiver>
+        <receiver android:name=".widgets.MonthReceiver" android:exported="true" android:label="@string/widget_month_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_month" />
+        </receiver>
+        <receiver android:name=".widgets.NeedsYouReceiver" android:exported="true" android:label="@string/widget_needs_you">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_needs_you" />
+        </receiver>
+        <receiver android:name=".widgets.AskReceiver" android:exported="true" android:label="@string/widget_ask_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask" />
+        </receiver>
+        <receiver android:name=".widgets.AssistantReceiver" android:exported="true" android:label="@string/widget_assistant_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_assistant" />
+        </receiver>
+        <receiver android:name=".widgets.BankMessagesReceiver" android:exported="true" android:label="@string/sms_title">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_bank_messages" />
+        </receiver>
+        <!-- Left to spend's category and Envelopes' rows, chosen as the widget is placed or later from its menu. -->
+        <activity android:name=".widgets.WidgetConfigActivity" android:exported="true" android:theme="@style/Theme.UrBudget">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+        <!-- New transaction from Quick Settings. -->
+        <service android:name=".widgets.NewTransactionTile" android:exported="true" android:label="@string/transaction_new"
+            android:icon="@drawable/widget_ic_plus" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
+        </service>
+        <!-- End on a shopping run's notification. -->
+        <receiver android:name=".widgets.ShoppingRunReceiver" android:exported="false" />
     </application>
 </manifest>

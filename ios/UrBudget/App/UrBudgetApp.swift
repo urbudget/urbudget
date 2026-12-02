@@ -121,7 +121,11 @@ struct RootView: View {
                 store.foreground()
                 startForegroundWork()
                 AssistantController.shared.enterForeground()
+                WidgetSync.schedule(store, after: .seconds(2))
+                WeeklyNote.runIfDue(store)
             case .background:
+                // The widgets get the budget as it's left.
+                WidgetSync.flush(store)
                 // A reply still being written keeps its events coming for the time iOS grants
                 // it; the assistant stops them itself when the reply ends or that time is up.
                 if !AssistantController.shared.enterBackground() { HostEvents.shared.stop() }
@@ -134,6 +138,8 @@ struct RootView: View {
         .onChange(of: store.loading) { _, loading in
             if !loading && phase == .active { startForegroundWork() }
         }
+        // The widgets draw every change, a moment after the last (Widgets/WidgetSync.swift).
+        .onChange(of: "\(store.identity ?? "")|\(store.version)|\(store.loading)") { _, _ in WidgetSync.schedule(store) }
         .onReceive(NotificationCenter.default.publisher(for: .urbudgetHostEvent)) { notification in
             guard let event = notification.hostEvent else { return }
             switch event.name {
@@ -227,10 +233,18 @@ struct RootView: View {
     private func takeAction() {
         guard AppActions.shared.pending == .newTransaction, !store.loading, store.budget != nil else { return }
         AppActions.shared.pending = nil
-        newTransaction = TransactionEditorRequest()
+        // A widget's payee comes with its category and account, where they're still in the budget.
+        let asked = AppActions.shared.newTransaction
+        AppActions.shared.newTransaction = .init()
+        let budget = store.budget
+        newTransaction = TransactionEditorRequest(account: budget?.row("accounts", id: asked.account) != nil ? asked.account : "",
+                                                  payee: asked.payee,
+                                                  category: budget?.row("categories", id: asked.category) != nil ? asked.category : "")
     }
 
     private func open(_ url: URL) {
+        // A widget's link: where its tap goes.
+        if AppActions.shared.open(url) { return }
         // The code that adds a device to sync, scanned with the phone's own Camera.
         if url.scheme?.lowercased() == "urbudget" {
             sync.scannedLink = url.absoluteString
@@ -480,18 +494,30 @@ struct MainTabs: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: actions.panel?.id)
-        // The tour of Budget, over the tabs and their bar; asked for from anywhere, it goes there.
+        // A page's tour, over the tabs and their bar; asked for from anywhere, it goes to the page.
         .overlay { GuideTourLayer() }
-        .onChange(of: GuideTour.shared.request) { _, request in if request != nil { tab = .budget } }
-        // Another tab (a keyboard shortcut) ends it: its stops are Budget's.
-        .onChange(of: tab) { _, tab in if tab != .budget { GuideTour.shared.end() } }
+        .onChange(of: GuideTour.shared.request) { _, request in if request != nil { tab = Self.tab(for: GuideTour.shared.page) } }
+        // Another tab (a keyboard shortcut) ends it: its stops are its page's.
+        .onChange(of: tab) { _, tab in if tab != Self.tab(for: GuideTour.shared.page) { GuideTour.shared.end() } }
         .onDisappear { GuideTour.shared.end() }
+        // The weekly check-in (its reminder, or Help) opens on Budget.
+        .onChange(of: AppActions.shared.checkin, initial: true) { _, request in if request != nil { tab = .budget } }
         .measuringSpan($window)
         .onChange(of: side != nil, initial: true) { _, fits in
             actions.besideFits = fits
             // The window narrowed (or the phone folded) with the assistant beside the app: it
             // closes, its conversation kept.
             if !fits { actions.panel = nil }
+        }
+    }
+
+    /// The tab a page's tour is on.
+    private static func tab(for page: String) -> AppTab {
+        switch page {
+        case "transactions": return .transactions
+        case "accounts": return .accounts
+        case "reports": return .reports
+        default: return .budget
         }
     }
 
@@ -515,6 +541,8 @@ struct MainTabs: View {
             }
             // A card of the assistant asked to see something, as its sheet closed.
             .onChange(of: AppActions.shared.destination) { _, destination in go(destination) }
+            // A widget's link, at launch or while the app runs.
+            .onChange(of: AppActions.shared.link, initial: true) { _, link in follow(link) }
             // The assistant, asked for by a message over the tabs (an import's "Categorize with
             // the assistant"), which no screen of its own could present.
             .assistant(Binding(get: { AppActions.shared.asking }, set: { AppActions.shared.asking = $0 }))
@@ -547,6 +575,37 @@ struct MainTabs: View {
             if Dates.isMonth(destination.month) { store.selectMonth(destination.month) }
             if !destination.categories.isEmpty { AppActions.shared.marking = .init(categories: Set(destination.categories)) }
             tab = .budget
+        }
+    }
+
+    /// Goes where a widget's link points: Budget on this month (with a category or a sheet
+    /// open), a register, a page under More, Reports, or the assistant.
+    private func follow(_ link: AppActions.Link?) {
+        guard let link else { return }
+        let actions = AppActions.shared
+        actions.link = nil
+        switch link.route {
+        case .budget, .category, .cover, .assign, .unassigned:
+            if store.month != Dates.currentMonth { store.selectMonth(Dates.currentMonth) }
+            if link.route != .budget { actions.budgetRequest = link }
+            tab = .budget
+        case .uncategorized:
+            register = RegisterTarget(category: NeedsCategory)
+            registerShown += 1
+            tab = .transactions
+        case .scheduled:
+            actions.moreRequest = .init(page: "schedules")
+            tab = .more
+        case .widgets:
+            actions.moreRequest = .init(page: "widgets")
+            tab = .more
+        case .reports:
+            tab = .reports
+        case .assistant(let ask, let thread, let receipt):
+            let request = AssistantRequest(text: ask, send: !ask.isEmpty, thread: thread, receipt: receipt)
+            if !actions.openBeside(request) { actions.asking = request }
+        case .new:
+            break
         }
     }
 
@@ -590,6 +649,12 @@ struct TransactionEditorRequest: Identifiable {
     let id = UUID()
     var transaction: JSON?
     var account = ""
+    /// A new transaction's payee and category, from a widget's Quick add.
+    var payee = ""
+    var category = ""
+    /// Opened by the guide (the first month's or the check-in's Add a transaction): the form's
+    /// tour starts by itself the first time.
+    var guided = false
 }
 
 /// "+ Transaction" floats above the tab bar on Liquid Glass, as Android's floats on its frosted
@@ -597,8 +662,8 @@ struct TransactionEditorRequest: Identifiable {
 struct AddTransactionButton: View {
     var account = ""
     var compact = false
-    /// Budget's, which the tour points at.
-    var guide = false
+    /// The tour stop it is (Budget's, or the Transactions tab's), when a tour points at it.
+    var guide: GuideStop?
     @State private var editing: TransactionEditorRequest?
     /// On a wide window's Transactions tab the new transaction opens beside the register.
     @Environment(\.editorPane) private var pane
@@ -637,7 +702,7 @@ struct AddTransactionButton: View {
         }
         .buttonStyle(.plain)
         .glassCapsule()
-        .guideTarget(.add, guide)
+        .guideTarget(guide)
         .animation(.snappy(duration: 0.28), value: compact)
         .padding(.trailing, 16)
         .padding(.bottom, 12 + dockRoom + rise)
@@ -698,11 +763,15 @@ struct BudgetActionsMenu: View {
     var place = "assistant"
     var account = ""
     var category = ""
+    /// Budget's weekly check-in, in its menu.
+    var checkin: (() -> Void)?
+    /// The page whose help the menu offers, where the bar has no room for its own ? (Transactions).
+    var help: String?
     @State private var page: Page?
     @State private var asking: AssistantRequest?
 
     enum Page: String, Identifiable {
-        case library, settings, sync, assistant
+        case library, settings, sync, assistant, help
         var id: String { rawValue }
     }
 
@@ -715,6 +784,14 @@ struct BudgetActionsMenu: View {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!store.redoAvailable || store.busy)
             Divider()
+            if let checkin {
+                Button(action: checkin) { Label("Weekly check-in", systemImage: "checklist") }
+                Divider()
+            }
+            if help != nil {
+                Button { page = .help } label: { Label("Help with this page", systemImage: "questionmark.circle") }
+                Divider()
+            }
             Button { page = .library } label: { Label("Budgets", systemImage: "books.vertical") }
             // Also a button on the bar; here too, for a bar too crowded to show it (an iPad's, with its tabs).
             Button {
@@ -736,10 +813,15 @@ struct BudgetActionsMenu: View {
                 }
         }
         .accessibilityLabel(sync.conflicts > 0 ? Text("More actions, a synced budget needs review") : sync.needsYou ? Text("More actions, sync is paused") : Text("More actions"))
+        // Help's tour and weekly check-in go to their page: Settings, open from here, makes way.
+        .onChange(of: GuideTour.shared.request) { _, request in if request != nil { page = nil } }
+        .onChange(of: AppActions.shared.checkin) { _, request in if request != nil { page = nil } }
         .sheet(item: $page) { page in
             switch page {
             case .assistant:
                 AssistantView(request: asking)
+            case .help:
+                GuidePageHelp(page: help ?? "")
             case .library, .settings, .sync:
                 NavigationStack {
                     Group {

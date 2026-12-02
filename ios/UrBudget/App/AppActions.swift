@@ -1,6 +1,7 @@
 import AppIntents
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// Something asked of the app from outside it: the Home Screen quick action, or Siri, Spotlight,
 /// the Action button and Shortcuts through the app's shortcut. The root view carries it out.
@@ -13,6 +14,10 @@ final class AppActions {
 
     /// The action waiting for the app's screens, cleared once one takes it.
     var pending: Action?
+
+    /// The weekly check-in, asked for by its reminder or by Help: the tabs go to Budget, which
+    /// opens it and clears this.
+    var checkin: UUID?
 
     /// Where a card of the assistant asks the app to go as its sheet closes: the Transactions
     /// tab showing some transactions alone, or else the Budget tab on a month with the card's
@@ -38,6 +43,7 @@ final class AppActions {
         case "investments": return "brokers"
         case "bankConnections": return "banks"
         case "settings": return "settings"
+        case "learn": return "learn"
         default: return nil
         }
     }
@@ -87,9 +93,44 @@ final class AppActions {
         return true
     }
 
+    /// What a new transaction opens with when a widget asked for it: a payee used often, with its
+    /// category and account. Taken with `pending`.
+    struct NewTransaction: Equatable {
+        var payee = ""
+        var category = ""
+        var account = ""
+    }
+    var newTransaction = NewTransaction()
+
+    /// A widget's link (`urbudget://open/…`), for the tabs to go to. Each is its own, so the same
+    /// link tapped again goes there again.
+    struct Link: Equatable {
+        var id = UUID()
+        var route: WidgetRoute
+    }
+    var link: Link?
+
+    /// What Budget opens for a widget's link: a category, Cover overspending or Assign for one,
+    /// or the Unassigned sheet. Budget clears it once it has.
+    var budgetRequest: Link?
+
+    /// Takes a widget's link; false for any other (a sync code's).
+    @discardableResult
+    func open(_ url: URL) -> Bool {
+        guard let route = WidgetRoute(url) else { return false }
+        if case .new(let payee, let category, let account) = route {
+            newTransaction = NewTransaction(payee: payee, category: category, account: account)
+            pending = .newTransaction
+        } else {
+            link = Link(route: route)
+        }
+        return true
+    }
+
     @discardableResult
     func handle(_ item: UIApplicationShortcutItem) -> Bool {
         guard item.type == Self.newTransactionType else { return false }
+        newTransaction = NewTransaction()
         pending = .newTransaction
         return true
     }
@@ -103,6 +144,7 @@ struct AddTransactionIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        AppActions.shared.newTransaction = .init()
         AppActions.shared.pending = .newTransaction
         return .result()
     }
@@ -119,7 +161,12 @@ struct UrBudgetShortcuts: AppShortcutsProvider {
 /// Hands the Home Screen quick action to `AppActions`, at launch and while the app runs.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        MainActor.assumeIsolated { SyncBackground.register() }
+        MainActor.assumeIsolated {
+            SyncBackground.register()
+            WidgetBackground.register()
+        }
+        // The weekly check-in's reminder opens the check-in, even when it starts the app.
+        UNUserNotificationCenter.current().delegate = self
         return true
     }
 
@@ -134,6 +181,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
         configuration.delegateClass = QuickActionSceneDelegate.self
         return configuration
+    }
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.notification.request.identifier == GuideReminder.id {
+            Task { @MainActor in AppActions.shared.checkin = UUID() }
+        }
+        completionHandler()
+    }
+
+    /// With the app open, the reminder still shows.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 }
 

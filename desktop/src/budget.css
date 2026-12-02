@@ -1334,6 +1334,8 @@ button.available:hover {
 }
 .segmented.small {
   align-self: flex-start;
+  /* In the popover's grid of fields too, it's as wide as its buttons. */
+  justify-self: start;
   margin: 0;
 }
 .money-popover .modal-actions {

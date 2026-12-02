@@ -21,6 +21,18 @@ final class JSONTests: XCTestCase {
 }
 
 final class CreditLimitTests: XCTestCase {
+    /// A new card or loan starts with what's owed as debt, typed with a minus sign or without; an
+    /// account being edited, or one that isn't a debt, keeps the sign typed.
+    func testANewCardOrLoanStartsInDebtWhateverTheSign() {
+        XCTAssertEqual(AccountTypes.openingBalance(30_000, type: "creditCard", new: true), -30_000)
+        XCTAssertEqual(AccountTypes.openingBalance(-30_000, type: "creditCard", new: true), -30_000)
+        XCTAssertEqual(AccountTypes.openingBalance(500_000, type: "mortgage", new: true), -500_000)
+        XCTAssertEqual(AccountTypes.openingBalance(0, type: "creditCard", new: true), 0)
+        XCTAssertEqual(AccountTypes.openingBalance(30_000, type: "creditCard", new: false), 30_000)
+        XCTAssertEqual(AccountTypes.openingBalance(-30_000, type: "checking", new: true), -30_000)
+        XCTAssertEqual(AccountTypes.openingBalance(30_000, type: "checking", new: true), 30_000)
+    }
+
     func testCreditLeftIsTheLimitPlusTheBalance() {
         let card: JSON = ["id": "visa", "kind": "credit", "accountType": "creditCard", "creditLimit": 1_000_000]
         XCTAssertEqual(AccountTypes.creditLimit(card), 1_000_000)

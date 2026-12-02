@@ -204,14 +204,11 @@
     <!-- Learning the method (docs/plans/learn-the-method.md): How budgeting works, the tour of Budget and the
          tips on it. The engine writes the lesson's cards and the tips; these are the app's own words around them. -->
     <string name="common_next">Next</string>
-    <string name="guide_help">Help</string>
     <string name="guide_lesson">How budgeting works</string>
     <string name="guide_lesson_detail">The method in five cards, about a minute.</string>
     <!-- The first screen's quiet link to How budgeting works, then how long that takes. -->
     <string name="guide_first_link">New to budgeting? See how it works</string>
     <string name="guide_one_minute">1 min</string>
-    <string name="guide_tour">Tour of the Budget page</string>
-    <string name="guide_tour_detail">Where things are on Budget, in five stops.</string>
     <string name="guide_tips">Tips for new budgets</string>
     <string name="guide_tips_detail">A short tip on Budget at moments that matter, like your first overspending or a new month.</string>
     <!-- Where the lesson or the tour is: "2 of 5". -->
@@ -220,11 +217,66 @@
     <!-- The close of a tip on Budget, for screen readers. -->
     <string name="guide_hide_tip">Hide tip</string>
     <!-- The tour's stops, each in a bubble pointing at what it names on Budget. -->
-    <string name="guide_tour_unassigned">Unassigned is money without a job yet. Tap it to give it one. When it says 0, all of your money has a job.</string>
+    <string name="guide_tour_unassigned">Unassigned is money you haven\'t assigned yet. Tap it to assign it to your categories. When it says 0, all of your money is assigned.</string>
     <string name="guide_tour_assigned">Assigned is what you\'ve put in this category this month. Tap it to change it.</string>
     <string name="guide_tour_available">Available is what\'s left to spend. Green is fine; red means overspent: tap it to move money over.</string>
     <string name="guide_tour_add">Add what you spend here. Each purchase comes out of its category.</string>
     <string name="guide_tour_month">Each month starts with what was left in every category. Come back when money comes in.</string>
+    <!-- Learning the method, part two (docs/plans/learn-the-method-2.md): Learn, practice, How it adds up, the first
+         month, the weekly check-in and each page's help. The engine writes the lessons, tips, sums and steps; these
+         are the app's own words around them. -->
+    <string name="guide_learn">Learn</string>
+    <!-- Learn's page, first in More: its row there, and its sections. -->
+    <string name="guide_learn_page_detail">Lessons, practice, the weekly check-in and tours</string>
+    <string name="guide_start_here">Start here</string>
+    <string name="guide_checkin_open">Do this week\'s check-in</string>
+    <string name="guide_tours">Tours</string>
+    <string name="guide_tours_detail">A few stops on each page, showing where things are.</string>
+    <!-- Practice's card on Learn's page: "3 of 10 tasks done", and its button once some are. -->
+    <string name="guide_tasks_done">%1$s of %2$s tasks done</string>
+    <string name="guide_practice_continue">Continue</string>
+    <string name="guide_practice">Practice</string>
+    <string name="guide_practice_budget">Practice budget</string>
+    <string name="guide_practice_detail">A budget to try things in, with tasks that check themselves.</string>
+    <string name="guide_try_it">Try it</string>
+    <string name="guide_check_yourself">Check yourself</string>
+    <string name="guide_right">That\'s right</string>
+    <string name="guide_not_quite">Not quite</string>
+    <string name="guide_glossary">Glossary</string>
+    <string name="guide_glossary_detail">The words the app uses, in a line or two.</string>
+    <string name="guide_glossary_search">Search the glossary</string>
+    <string name="guide_glossary_none">Nothing in the glossary matches “%1$s”.</string>
+    <string name="guide_learn_more">Learn more</string>
+    <string name="guide_adds_up">How it adds up</string>
+    <!-- Practice's bar on Budget: "Task 3 of 10". -->
+    <string name="guide_task_of">Task %1$s of %2$s</string>
+    <string name="guide_tasks">Tasks</string>
+    <string name="guide_next_task">Next task</string>
+    <string name="guide_leave_practice">Leave practice</string>
+    <string name="guide_start_over">Start over</string>
+    <string name="guide_all_tasks_done">All done: you\'ve tried every task.</string>
+    <string name="guide_practice_not_synced">The practice budget isn\'t synced.</string>
+    <string name="guide_first_month">Your first month</string>
+    <!-- The first month's card, folded: the milestone to do next. -->
+    <string name="guide_next_step">Next: %1$s</string>
+    <string name="guide_hide">Hide</string>
+    <string name="guide_first_month_done">All five milestones done</string>
+    <string name="guide_checkin">Weekly check-in</string>
+    <string name="guide_checkin_detail">Five steps, about ten minutes.</string>
+    <string name="guide_reminder">Weekly check-in reminder</string>
+    <string name="guide_reminder_detail">Sundays at 6 pm, on this phone.</string>
+    <!-- The reminder's notification. -->
+    <string name="guide_reminder_text">A few minutes with your budget: add what you spent and assign new money.</string>
+    <string name="guide_reminder_blocked">Notifications are off for UrBudget, so the reminder can\'t show. Turn them on in Android\'s settings.</string>
+    <string name="guide_page_help">Help with this page</string>
+    <string name="guide_page_tour">Tour of this page</string>
+    <!-- The ? in the transaction, account and target forms' headers: that form's tour, field by field. -->
+    <string name="guide_form_help">Help with this form</string>
+    <string name="guide_lessons">Lessons</string>
+    <string name="guide_page_words">Words on this page</string>
+    <!-- Lines under the transaction form's fields: money in with a category, and a transfer out of the budget. -->
+    <string name="guide_refund_line">Money in with a category is a refund to it. Pay and other income go to Unassigned.</string>
+    <string name="guide_leaves_line">This leaves your budget, so it needs a category, like spending.</string>
     <string name="feedback_title">Send feedback</string>
     <string name="feedback_detail">Email %1$s</string>
     <string name="feedback_no_mail">No email app on this phone. The address is copied: %1$s</string>
@@ -452,10 +504,10 @@
     <string name="month_back_to">Back to %1$s</string>
     <string name="month_previous">Previous month</string>
     <string name="month_next">Next month</string>
-    <string name="future_assigned">Assigned in future months: %1$s.</string>
+    <string name="future_assigned">Assigned to future months: %1$s.</string>
     <string name="future_short_by">%1$s is short by %2$s.</string>
-    <string name="future_move_back">Move funds back from a future month.</string>
-    <string name="future_held_back">It is held back from this month\'s unassigned money.</string>
+    <string name="future_move_back">Move money back from a future month.</string>
+    <string name="future_held_back">It\'s set aside for then, so it isn\'t in this month\'s Unassigned.</string>
     <plurals name="needs_category_notice">
         <item quantity="one">%1$s transaction needs a category. %2$s counts as overspending until it has one.</item>
         <item quantity="other">%1$s transactions need a category. %2$s counts as overspending until they have one.</item>
@@ -544,7 +596,7 @@
     <string name="move_toast">Moved %1$s from %2$s to %3$s.</string>
     <string name="move_from_title">Move from</string>
     <string name="move_to_title">Move to</string>
-    <string name="cover_overspending">Cover overspending</string>
+    <string name="cover_overspending">Fix overspending</string>
     <string name="target_kind_set_aside">Set aside</string>
     <string name="target_kind_refill">Refill up to</string>
     <string name="target_kind_balance">Balance target</string>
@@ -581,7 +633,6 @@
     <string name="category_assigned_in">Assigned in %1$s</string>
     <string name="category_upcoming">Upcoming</string>
     <string name="category_upcoming_detail">Scheduled this month</string>
-    <string name="category_cover">Cover</string>
     <string name="category_moves_this_month">Moves this month</string>
     <string name="category_actions">Category actions</string>
     <string name="category_details">Name, group &amp; note</string>
@@ -674,7 +725,7 @@
     <string name="unassigned_available_to_assign">Available to assign</string>
     <string name="unassigned_ready">Unassigned: ready for a job</string>
     <string name="unassigned_still_needed">%1$s still needed this month</string>
-    <string name="unassigned_funding_complete">This month\'s funding is complete</string>
+    <string name="unassigned_funding_complete">Every target has what it needs this month</string>
     <string name="unassigned_take_back">Take money back</string>
     <string name="unassigned_assign_to_category">Assign to a category</string>
     <string name="unassigned_carried">Carried over</string>
@@ -781,7 +832,7 @@
     <string name="account_name">Account name</string>
     <string name="account_type">Account type</string>
     <string name="account_kind_cash_help">Its money is in your budget, ready to assign.</string>
-    <string name="account_kind_credit_help">A credit card payment category is created for it.</string>
+    <string name="account_kind_credit_help">A category is made for it, to hold the money set aside for the card.</string>
     <string name="account_kind_tracking_help">Tracked outside the budget, in net worth.</string>
     <string name="account_current_balance">Current balance (%1$s)</string>
     <string name="account_opening_balance">Opening balance (%1$s)</string>
@@ -3135,4 +3186,182 @@
     <string name="reimburse_unlink">Unlink</string>
     <string name="reimburse_unlinked">Unlinked the reimbursement.</string>
     <string name="reimburse_for">Reimbursement for %1$s</string>
+    <!-- Home-screen widgets, the Quick Settings tile, shortcuts and shopping runs (widgets/). -->
+    <string name="widget_settings_title">Widgets</string>
+    <string name="widget_settings_detail">What your home-screen widgets show</string>
+    <string name="widget_add_title">Add a widget</string>
+    <string name="widget_add_detail">Tap one to place it on your home screen.</string>
+    <string name="widget_add_detail_manual">Touch and hold an empty spot on your home screen, then choose Widgets.</string>
+    <string name="widget_left_name">Left to spend</string>
+    <string name="widget_left_description">What\'s left in one category, and what that is a day.</string>
+    <string name="widget_envelopes_name">Envelopes</string>
+    <string name="widget_envelopes_description">Your categories at a glance, the ones that need attention first.</string>
+    <string name="widget_unassigned_name">Unassigned</string>
+    <string name="widget_unassigned_description">Money you haven\'t assigned yet, and transactions that need a category.</string>
+    <string name="widget_quick_name">Quick add</string>
+    <string name="widget_quick_description">A new transaction, with the payees you use most.</string>
+    <string name="widget_coming_up">Coming up</string>
+    <string name="widget_coming_up_description">Bills due in the next two weeks, and whether each has its money set aside.</string>
+    <string name="widget_month_name">Month</string>
+    <string name="widget_month_description">The month\'s totals, spending against an even pace, and what needs you.</string>
+    <string name="widget_needs_you">Needs you</string>
+    <string name="widget_needs_you_description">Appears when something needs you, with the button that fixes it.</string>
+    <string name="widget_ask_name">Ask the assistant</string>
+    <string name="widget_ask_description">Questions for the assistant, and a receipt to read.</string>
+    <string name="widget_assistant_name">Assistant</string>
+    <string name="widget_assistant_description">Changes waiting for you, or this week\'s note.</string>
+    <string name="widget_bank_description">Bank texts read and waiting for your review.</string>
+    <string name="widget_nudges_title">Nudges</string>
+    <string name="widget_nudges_detail">Worked out on this phone. Each shows on Envelopes and Needs you until it\'s dealt with.</string>
+    <string name="widget_set_overspent">Overspending</string>
+    <string name="widget_set_bills">Bills that are short</string>
+    <string name="widget_set_needs_category">Needs a category</string>
+    <string name="widget_set_running_out">A category running out early</string>
+    <string name="widget_set_running_out_detail">From how fast it\'s being spent this month</string>
+    <string name="widget_set_new_month">A new month\'s money</string>
+    <string name="widget_set_bank_texts">Bank messages to review</string>
+    <string name="widget_assistant_title">The assistant on widgets</string>
+    <string name="widget_assistant_detail">Uses the AI service you connected. Each starts off.</string>
+    <string name="widget_set_ask">Ask about a nudge</string>
+    <string name="widget_set_ask_detail">Adds Ask beside the fix, for the assistant to suggest a change</string>
+    <string name="widget_set_note">Weekly note</string>
+    <string name="widget_set_note_detail">One request each Sunday evening: two sentences about your week</string>
+    <string name="widget_set_waiting">Changes waiting for you</string>
+    <string name="widget_set_waiting_detail">Cards from the assistant you haven\'t applied or discarded</string>
+    <string name="widget_set_no_amounts">Show colours without amounts</string>
+    <string name="widget_set_no_amounts_detail">Widgets say how categories are doing without showing any figures</string>
+    <string name="widget_colours_title">Colours</string>
+    <string name="widget_colours_detail">Green, amber and red stay UrBudget\'s either way.</string>
+    <string name="widget_colours_own">UrBudget\'s</string>
+    <string name="widget_colours_wallpaper">Match wallpaper</string>
+    <string name="widget_loading">Opening your budget…</string>
+    <string name="widget_open_to_start">Open UrBudget to start a budget.</string>
+    <string name="widget_open_to_update">Open UrBudget to bring this month up to date.</string>
+    <string name="widget_no_categories">No categories to show yet.</string>
+    <string name="widget_overspent">Overspent</string>
+    <string name="widget_left_of">left of %1$s</string>
+    <string name="widget_available">available</string>
+    <string name="widget_cover_from_unassigned">Move money from Unassigned</string>
+    <string name="widget_cover_from_another">Move money from another category</string>
+    <string name="widget_nothing_left">Nothing left this month</string>
+    <string name="widget_status_overspent">Overspent</string>
+    <string name="widget_status_needs">Needs money</string>
+    <string name="widget_status_on_track">On track</string>
+    <string name="widget_status_empty">Nothing left</string>
+    <string name="widget_unassigned_amount">Unassigned %1$s</string>
+    <string name="widget_more_needed">%1$s more needed</string>
+    <string name="widget_a_day">%1$s a day</string>
+    <string name="widget_ask">Ask</string>
+    <string name="widget_status_to_assign">Money to assign</string>
+    <string name="widget_status_over">Over-assigned</string>
+    <string name="widget_status_assigned">All assigned</string>
+    <string name="widget_tap_to_assign">Tap to assign</string>
+    <string name="widget_over_assigned">More is assigned than you have</string>
+    <string name="widget_every_dollar">All of your money is assigned</string>
+    <string name="widget_quick_last">Last: %1$s</string>
+    <string name="widget_quick_title">Add a transaction</string>
+    <string name="widget_quick_new">+ New</string>
+    <string name="widget_quick_any_payee">Any payee</string>
+    <string name="widget_next_14_days">Next 14 days</string>
+    <string name="widget_nothing_due">Nothing due in the next two weeks</string>
+    <string name="widget_short">%1$s short</string>
+    <string name="widget_funded">Set aside</string>
+    <string name="widget_next_month">Next month</string>
+    <string name="widget_assigned">Assigned</string>
+    <string name="widget_spent">Spent</string>
+    <string name="widget_available_short">Available</string>
+    <string name="widget_chart_description">Spending so far this month against an even pace</string>
+    <string name="widget_spending_plain">Spending this month</string>
+    <string name="widget_spent_of">Spent %1$s of %2$s</string>
+    <string name="widget_even_pace">Dashed: an even pace</string>
+    <string name="widget_all_clear">All clear</string>
+    <string name="widget_all_clear_detail">Nothing overspent, and every bill due this week has its money set aside.</string>
+    <string name="widget_read_receipt">Read a receipt</string>
+    <string name="widget_this_week">This week</string>
+    <string name="widget_from_assistant">From your assistant</string>
+    <string name="widget_waiting_for_you">waiting for you</string>
+    <string name="widget_assistant_set_up">Connect an AI service to ask about your budget from here.</string>
+    <string name="widget_set_up">Set up</string>
+    <string name="widget_bank_texts_split">%1$s out · %2$s in</string>
+    <string name="widget_texts_none">Nothing to review</string>
+    <string name="widget_texts_none_detail">Bank texts are read as they arrive.</string>
+    <string name="widget_nudge_over_assigned">More is assigned than you have</string>
+    <string name="widget_nudge_over_assigned_detail">%1$s too much</string>
+    <string name="widget_fix_it">Fix it</string>
+    <string name="widget_ask_over_assigned">More is assigned than I have. What should I take it back from?</string>
+    <string name="widget_nudge_overspent">%1$s is %2$s over</string>
+    <string name="widget_nudge_overspent_plain">%1$s is overspent</string>
+    <string name="widget_nudge_overspent_cover">Unassigned has enough for it.</string>
+    <string name="widget_nudge_overspent_move">Move money from another category.</string>
+    <string name="widget_cover_it">Move money</string>
+    <string name="widget_ask_cover">Help me fix the overspending in %1$s</string>
+    <string name="widget_nudge_bill">%1$s is due %2$s</string>
+    <string name="widget_nudge_bill_plain">Its money isn\'t all set aside yet.</string>
+    <string name="widget_nudge_bill_short">%1$s short.</string>
+    <string name="widget_assign">Assign</string>
+    <string name="widget_assign_amount">Assign %1$s</string>
+    <string name="widget_ask_bill">Help me set aside the money for %1$s before %2$s</string>
+    <string name="widget_categorize">Categorize</string>
+    <string name="widget_nudge_running_out">%1$s may run out around %2$s</string>
+    <string name="widget_nudge_running_out_detail">Spending %1$s a day; %2$s a day lasts the month.</string>
+    <string name="widget_see_category">See it</string>
+    <string name="widget_ask_last">Help me make %1$s last the month</string>
+    <string name="widget_nudge_new_month">%1$s to assign</string>
+    <string name="widget_nudge_new_month_plain">Money to assign</string>
+    <string name="widget_nudge_new_month_detail">%1$s has started.</string>
+    <string name="widget_ask_more">Ask more</string>
+    <string name="widget_automatic">Automatic</string>
+    <string name="widget_automatic_detail">The category you\'ve spent from most this week</string>
+    <string name="widget_mode_attention">Needs attention first</string>
+    <string name="widget_mode_attention_detail">Overspent categories, and those short of what they need, at the top</string>
+    <string name="widget_mode_pinned">Pinned</string>
+    <string name="widget_mode_pinned_detail">Up to six categories you choose</string>
+    <string name="widget_mode_group">One group</string>
+    <string name="widget_note_prompt">Write a note for my home-screen widget about this week\'s spending: at most two short sentences and 160 characters, plain text, no greeting. Use this month\'s figures.</string>
+    <string name="widget_receipt_prompt">Read this receipt and add it as a transaction.</string>
+    <string name="widget_shopping_start">Start a shopping run</string>
+    <string name="widget_shopping_started">Shopping run started on %1$s. What\'s left shows in your notifications.</string>
+    <string name="widget_shopping_channel">Shopping run</string>
+    <string name="widget_shopping_channel_detail">What\'s left in a category while you shop</string>
+    <string name="widget_shopping_title">Shopping run · %1$s</string>
+    <string name="widget_shopping_left">%1$s left of %2$s</string>
+    <string name="widget_shopping_over">%1$s over</string>
+    <string name="widget_shopping_add">+ Add</string>
+    <string name="widget_shopping_end">End</string>
+    <plurals name="widget_daily">
+        <item quantity="one">%2$s a day · %1$s day</item>
+        <item quantity="other">%2$s a day · %1$s days</item>
+    </plurals>
+    <plurals name="widget_days_left">
+        <item quantity="one">%1$s day left</item>
+        <item quantity="other">%1$s days left</item>
+    </plurals>
+    <plurals name="widget_need_category">
+        <item quantity="one">%1$s needs a category</item>
+        <item quantity="other">%1$s need a category</item>
+    </plurals>
+    <plurals name="widget_changes">
+        <item quantity="one">%1$s change</item>
+        <item quantity="other">%1$s changes</item>
+    </plurals>
+    <plurals name="widget_texts_read">
+        <item quantity="one">%1$s text read</item>
+        <item quantity="other">%1$s texts read</item>
+    </plurals>
+    <plurals name="widget_nudge_needs_category">
+        <item quantity="one">%1$s transaction needs a category</item>
+        <item quantity="other">%1$s transactions need a category</item>
+    </plurals>
+    <plurals name="widget_and_more">
+        <item quantity="one">%2$s and %1$s more</item>
+        <item quantity="other">%2$s and %1$s more</item>
+    </plurals>
+    <plurals name="widget_nudge_bank_texts">
+        <item quantity="one">%1$s bank text read</item>
+        <item quantity="other">%1$s bank texts read</item>
+    </plurals>
+    <plurals name="widget_nudge_waiting">
+        <item quantity="one">%1$s change waiting</item>
+        <item quantity="other">%1$s changes waiting</item>
+    </plurals>
 </resources>

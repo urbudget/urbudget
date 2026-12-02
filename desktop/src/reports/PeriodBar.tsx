@@ -56,7 +56,7 @@ export function PeriodBar({
         ? "twelve"
         : "other";
   return (
-    <div className="period-bar">
+    <div className="period-bar" data-tour="reports-range">
       <div className="period-step">
         {period.kind !== "all" && (
           <button className="secondary" aria-label={t("Previous period")} disabled={!back} onClick={() => back && onChange(back)}>

@@ -10,12 +10,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Close
@@ -29,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +55,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -62,30 +68,38 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.Area
+import app.urbudget.nativeapp.FormTours
 import app.urbudget.nativeapp.GuideTip
+import app.urbudget.nativeapp.LearnLesson
 import app.urbudget.nativeapp.LessonCard
 import app.urbudget.nativeapp.LessonRow
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.NativeBridge
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.TipAction
+import app.urbudget.nativeapp.PageHelp
 import app.urbudget.nativeapp.TourStop
 import app.urbudget.nativeapp.TourStops
-import app.urbudget.nativeapp.fillTip
+import app.urbudget.nativeapp.Phrase
+import app.urbudget.nativeapp.formStops
+import app.urbudget.nativeapp.formTourStarts
+import app.urbudget.nativeapp.pageStops
 import app.urbudget.nativeapp.parseLesson
 import app.urbudget.nativeapp.placeBubble
+import app.urbudget.nativeapp.revealBy
 import app.urbudget.nativeapp.tourStops
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import java.time.YearMonth
 
 /*
  * Learning the method (docs/plans/learn-the-method.md), as Android draws it: How budgeting works as a
- * page of its own, the tour of Budget as an overlay on it, and the tip card at the top of its list.
- * Nothing here opens by itself, and each closes in one tap. Guide.kt has the logic.
+ * page of its own, the tour of Budget as an overlay on it, the tip card at the top of its list, and the
+ * forms' tours inside their own sheets. Nothing here opens by itself (but a form's tour, once, when the
+ * guide opened the form), and each closes in one tap. Guide.kt has the logic.
  */
 
 /** The method in five cards, as the engine writes them in the language in use (guide::lesson). Needs no budget. */
@@ -98,48 +112,81 @@ internal fun guideLesson(): List<LessonCard> = runCatching {
 internal enum class LessonEnd { Create, Tour, Done }
 
 /**
- * How budgeting works: the five cards one at a time, swiped or stepped through with Next and Back,
- * closed at any point. Each draws its example in [currency], written as the open budget writes
- * amounts; on the first screen, with no budget yet, as the one it makes will ([Money.starting]).
- * The last card's button is [end]'s, and [finish] does what it says once the page has closed.
+ * The minute lesson as Learn has it (its five cards and its question), or part one's five cards alone
+ * when Learn can't say; null when neither can.
+ */
+private fun minuteLesson(): LearnLesson? = guideLearn()?.lesson("minute")
+    ?: guideLesson().takeIf { it.isNotEmpty() }?.let { LearnLesson("minute", "", "", it, null, null, null) }
+
+/**
+ * How budgeting works, from the first screen or a budget's welcome tip: the minute lesson in the player,
+ * its question last. Each card draws its example in [currency], written as the open budget writes
+ * amounts; on the first screen, with no budget yet, as the one it makes will ([Money.starting]). The
+ * last step's button is [end]'s, and [finish] does what it says once the page has closed.
  */
 @Composable
 internal fun LessonScreen(end: LessonEnd, currency: String, close: () -> Unit, finish: () -> Unit) {
     val format = remember(end, currency) { if (end == LessonEnd.Create) Money.starting(currency) else null }
     val amount: (Long) -> String = { if (format != null) Money.format(it, currency, format) else money(it, currency) }
+    val prefs = LocalPreferences.current
     // The engine is told the app's language with the configuration, so a change asks again.
     val language = LocalConfiguration.current.locales[0].toLanguageTag()
-    val cards = rememberPrepared(language) { guideLesson() }
+    val loaded = rememberPrepared(language) { listOfNotNull(minuteLesson()) }
     ScreenWindow(close) {
-        val shown = cards ?: return@ScreenWindow
         // An engine that couldn't say leaves nothing to show.
-        if (shown.isEmpty()) { LaunchedEffect(Unit) { close() }; return@ScreenWindow }
-        val pager = rememberPagerState { shown.size }
-        val scope = rememberCoroutineScope()
-        val page = pager.currentPage
-        val last = page == shown.lastIndex
-        Column(Modifier.fillMaxSize().testTag("guide-lesson")) {
-            Row(Modifier.fillMaxWidth().padding(start = Gutter + 4.dp, end = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.guide_lesson), style = MaterialTheme.typography.titleMedium, color = ur.text)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StepDots(page, shown.size)
-                        Text(stringResource(R.string.guide_step_of, "${page + 1}", "${shown.size}"), Modifier.padding(start = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                            style = MaterialTheme.typography.bodySmall, color = ur.muted)
-                    }
+        val lesson = (loaded ?: return@ScreenWindow).firstOrNull()
+        if (lesson == null) { LaunchedEffect(Unit) { close() }; return@ScreenWindow }
+        LessonPlayer(lesson, stringResource(R.string.guide_lesson), amount, when (end) {
+            LessonEnd.Create -> stringResource(R.string.welcome_create)
+            LessonEnd.Tour -> stringResource(R.string.guide_show_around)
+            LessonEnd.Done -> stringResource(R.string.common_done)
+        }, close, finish, reached = { prefs.markLessonDone(lesson.id) })
+    }
+}
+
+/**
+ * A lesson, one step at a time: its cards, then its question, swiped or stepped through with Next and
+ * Back, closed at any point. The last step's button says [endLabel] and does [finish]; [extra] (Try it,
+ * Show me around) stands beside it there in Back's place. [reached] is told once the last step shows,
+ * which is when the lesson counts as done.
+ */
+@Composable
+internal fun LessonPlayer(lesson: LearnLesson, title: String, amount: (Long) -> String, endLabel: String, close: () -> Unit, finish: () -> Unit,
+                          extra: Pair<String, () -> Unit>? = null, reached: () -> Unit = {}) {
+    val steps = lesson.steps
+    if (steps == 0) { LaunchedEffect(Unit) { close() }; return }
+    val pager = rememberPagerState { steps }
+    val scope = rememberCoroutineScope()
+    val page = pager.currentPage
+    val last = page == steps - 1
+    // The answer chosen stays while the cards are swiped back and forth.
+    var chosen by rememberSaveable(lesson.id) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(last) { if (last) reached() }
+    Column(Modifier.fillMaxSize().testTag("guide-lesson")) {
+        Row(Modifier.fillMaxWidth().padding(start = Gutter + 4.dp, end = 12.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 2)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StepDots(page, steps)
+                    Text(stringResource(R.string.guide_step_of, "${page + 1}", "$steps"), Modifier.padding(start = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 }
-                RoundIconButton(Icons.Outlined.Close, stringResource(R.string.common_close), close)
             }
-            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { shown[it].id }) { index -> LessonPage(shown[index], amount) }
-            Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (page > 0) SecondaryButton(stringResource(R.string.common_back), { scope.launch { pager.animateScrollToPage(page - 1) } }, Modifier.weight(1f).testTag("guide-lesson-back"))
-                else Spacer(Modifier.weight(1f))
-                PrimaryButton(if (!last) stringResource(R.string.common_next) else when (end) {
-                    LessonEnd.Create -> stringResource(R.string.welcome_create)
-                    LessonEnd.Tour -> stringResource(R.string.guide_show_around)
-                    LessonEnd.Done -> stringResource(R.string.common_done)
-                }, { if (last) finish() else scope.launch { pager.animateScrollToPage(page + 1) } }, Modifier.weight(1f).testTag("guide-lesson-next"))
+            RoundIconButton(Icons.Outlined.Close, stringResource(R.string.common_close), close)
+        }
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { it }) { index ->
+            val card = lesson.cards.getOrNull(index)
+            if (card != null) LessonPage(card, amount)
+            else lesson.question?.let { QuestionPage(it, chosen) { picked -> chosen = picked } }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            when {
+                last && extra != null -> SecondaryButton(extra.first, extra.second, Modifier.weight(1f).testTag("guide-lesson-extra"))
+                page > 0 -> SecondaryButton(stringResource(R.string.common_back), { scope.launch { pager.animateScrollToPage(page - 1) } }, Modifier.weight(1f).testTag("guide-lesson-back"))
+                else -> Spacer(Modifier.weight(1f))
             }
+            PrimaryButton(if (!last) stringResource(R.string.common_next) else endLabel,
+                { if (last) finish() else scope.launch { pager.animateScrollToPage(page + 1) } }, Modifier.weight(1f).testTag("guide-lesson-next"))
         }
     }
 }
@@ -155,13 +202,14 @@ private fun StepDots(current: Int, count: Int) {
     }
 }
 
-/** Each card's mark, by its id in guide.rs. */
+/** Each card's mark, by its id in guide.rs and guide/content.rs; a card with none of its own has the bulb. */
 private fun lessonIcon(id: String): ImageVector = when (id) {
     "have" -> Icons.Outlined.AccountBalanceWallet
-    "jobs" -> Icons.Outlined.GridView
-    "bend" -> Icons.Outlined.SwapHoriz
-    "ahead" -> Icons.Outlined.EventRepeat
-    else -> Icons.Outlined.Autorenew
+    "jobs", "zero", "assigned" -> Icons.Outlined.GridView
+    "bend", "cover", "moves", "both", "transfer" -> Icons.Outlined.SwapHoriz
+    "ahead", "next", "true", "spread", "target", "needed" -> Icons.Outlined.EventRepeat
+    "again" -> Icons.Outlined.Autorenew
+    else -> Icons.Outlined.Lightbulb
 }
 
 /** A card: its mark, title and words, then its example as a card of rows with the total under a line. */
@@ -236,15 +284,14 @@ internal fun FirstLessonLink(onClick: () -> Unit, modifier: Modifier = Modifier)
 }
 
 /**
- * A tip on Budget: its title and sentence (the amount and the month filled in in the app's own
- * formats), its button, a quieter second way on where it has one, and a close.
+ * A tip on Budget: its title and sentence (its amounts and months filled in in the app's own formats,
+ * the amounts in bold; a `{month}` with no month of its own is the one shown), its button, a quieter
+ * second way on where it has one, and a close.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TipCard(tip: GuideTip, currency: String, month: String, modifier: Modifier = Modifier, act: (TipAction) -> Unit, hide: () -> Unit) {
-    val language = languageKey()
-    val monthName = remember(month, language) { runCatching { YearMonth.parse(month).format(Money.pattern("MMMM")) }.getOrNull() }
-    val text = fillTip(tip.text, tip.amount?.let { money(it, currency) }, monthName)
+    val text = phraseText(remember(tip) { Phrase(tip.text, tip.amounts, tip.months) }, currency, month)
     ListCard(modifier.testTag("guide-tip")) {
         Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -271,60 +318,111 @@ internal fun TipCard(tip: GuideTip, currency: String, month: String, modifier: M
 }
 
 /**
- * The tour of the Budget page. Help, the welcome tip and the lesson ask for it ([request]); Budget
- * takes the request once its page is at its top and laid out, and [begin]s with the stops on screen
- * then. What the stops point at say where they are with [tourTarget], kept as the layout's own
- * coordinates so where each is is read only when the tour needs it.
+ * The tour of a page. Budget's (part one's) is asked for by Help, the welcome tip and the lesson
+ * ([request]); Budget takes the request once its page is at its top and laid out, and [begin]s with the
+ * stops on screen then. Another page's tour comes from that page's help, with the engine's stops
+ * ([request] with them), and [beginPage] starts on those on screen. What the stops point at say where
+ * they are with [tourTarget], kept as the layout's own coordinates so where each is is read only when
+ * the tour needs it.
  */
 @Stable
 internal class Tour {
-    /** How many times the tour has been asked for; Budget has taken [handled] of them. */
+    /** How many times a tour has been asked for; the page it's for has taken [handled] of them. */
     var requested by mutableIntStateOf(0)
         private set
     var handled = 0
+    /** The page the tour asked for (or showing) is of: PageHelp's names. */
+    var page by mutableStateOf(PageHelp.BUDGET)
+        private set
+    /** Another page's stops, as the engine words them, for the request that's waiting. */
+    var asked: List<TourStop> = emptyList()
+        private set
     var stops by mutableStateOf<List<TourStop>>(emptyList())
         private set
     var step by mutableIntStateOf(0)
         private set
     val active: Boolean get() = stops.isNotEmpty()
-    private val places = HashMap<String, Pair<Any, LayoutCoordinates>>()
+    /**
+     * Where each target is, by id and then by whatever marked it: two things can stand for one stop (the add
+     * button floating over the page and the one heading the rail, as the Fold unfolds), and one going (fading
+     * out after the other has come) mustn't take the other's place with it.
+     */
+    private val places = HashMap<String, LinkedHashMap<Any, LayoutCoordinates>>()
 
-    fun request() { requested++ }
+    fun request(page: String = PageHelp.BUDGET, stops: List<TourStop> = emptyList()) { this.page = page; asked = stops; requested++ }
 
-    fun place(id: String, owner: Any, coordinates: LayoutCoordinates) { places[id] = owner to coordinates }
-    fun forget(id: String, owner: Any) { if (places[id]?.first === owner) places.remove(id) }
+    fun place(id: String, owner: Any, coordinates: LayoutCoordinates) { places.getOrPut(id) { LinkedHashMap() }[owner] = coordinates }
+    fun forget(id: String, owner: Any) { places[id]?.let { it.remove(owner); if (it.isEmpty()) places.remove(id) } }
+
+    /** The layout [id] stands at now: the last one placed of those still in the window with a size, so a shown one wins over one gone or folded away. */
+    private fun at(id: String): LayoutCoordinates? = places[id]?.values?.lastOrNull { it.isAttached && it.size.width > 0 && it.size.height > 0 }
 
     /** Where [id] is now, in the window's pixels, or null if it isn't laid out. */
     fun area(id: String): Area? {
-        val coordinates = places[id]?.second?.takeIf { it.isAttached } ?: return null
+        val coordinates = at(id) ?: return null
         val at = coordinates.positionInRoot()
         return Area(at.x, at.y, at.x + coordinates.size.width, at.y + coordinates.size.height)
     }
+
+    private fun targets() = places.keys.mapNotNull { id -> area(id)?.let { id to it } }.toMap()
+    private fun window() = places.keys.firstNotNullOfOrNull(::at)?.findRootCoordinates()?.let { Area(0f, 0f, it.size.width.toFloat(), it.size.height.toFloat()) }
 
     /**
      * Starts on the stops on screen now: [rows] are the categories in the page's order, and the list's
      * stops have to be clear of [listTop] pixels at its top (the bar over it) and [listBottom] at its foot.
      */
     fun begin(rows: List<String>, listTop: Float, listBottom: Float) {
-        val root = places.values.firstOrNull { it.second.isAttached }?.second?.findRootCoordinates() ?: return close()
-        val window = Area(0f, 0f, root.size.width.toFloat(), root.size.height.toFloat())
-        val targets = places.keys.mapNotNull { id -> area(id)?.let { id to it } }.toMap()
+        val window = window() ?: return close()
+        val targets = targets()
         val list = targets[TourStops.LIST]?.let { it.copy(top = it.top + listTop, bottom = it.bottom - listBottom) }
         stops = tourStops(targets, rows, list, window)
         step = 0
     }
 
+    /** The stops of [wanted] on screen now, below [top] pixels (the page's bar). */
+    fun onScreen(wanted: List<TourStop>, top: Float): List<TourStop> {
+        val window = window() ?: return emptyList()
+        return pageStops(wanted, targets(), window, top)
+    }
+
+    /** Starts another page's tour on the stops it was asked with that are on screen, below [top] pixels. */
+    fun beginPage(top: Float) {
+        stops = onScreen(asked, top)
+        step = 0
+    }
+
+    /** A form's scroll, for its tour to bring each stop into view (FormTours.VIEW); none on a page's tour. */
+    var scroll: ScrollState? = null
+
+    /** Starts a form's tour on [wanted]'s stops the form shows now, in the order they stand on it (formStops). */
+    fun beginForm(wanted: List<TourStop>) {
+        stops = formStops(wanted, targets())
+        step = 0
+    }
+
+    /** Scrolls a form so [id] shows whole below any bar over it, [margin] pixels clear (revealBy). Nothing on a page's tour. */
+    suspend fun reveal(id: String, margin: Float) {
+        val scroll = scroll ?: return
+        val target = area(id) ?: return
+        val view = area(FormTours.VIEW) ?: return
+        val top = area(FormTours.BAR)?.bottom?.coerceIn(view.top, view.bottom) ?: view.top
+        val by = revealBy(target, view.copy(top = top), margin)
+        if (by != 0f) scroll.animateScrollBy(by, tween(320))
+    }
+
     /**
      * Waits for what the tour points at to stop moving (a card leaving the top of the list, the list
-     * coming to its top), a few frames still in a row, for a second at most.
+     * coming to its top), a few frames still in a row, for a second at most. A form waits for [frames]
+     * still ones, and only once it's laid out ([placed]): it may not have begun to rise yet, nor the
+     * keyboard to go.
      */
-    suspend fun settle() {
+    suspend fun settle(frames: Int = 4, placed: Boolean = false, most: Int = 60) {
         var last: Map<String, Area>? = null
         var still = 0
-        repeat(60) {
+        repeat(most) {
             withFrameNanos { }
-            val now = places.keys.mapNotNull { id -> area(id)?.let { id to it } }.toMap()
-            if (now == last) { if (++still >= 4) return } else still = 0
+            val now = targets()
+            if (now == last && (!placed || now.isNotEmpty())) { if (++still >= frames) return } else still = 0
             last = now
         }
     }
@@ -344,7 +442,7 @@ internal fun Modifier.tourTarget(id: String): Modifier {
     return onGloballyPositioned { tour.place(id, owner, it) }
 }
 
-/** What each stop says, by its name in TourStops. */
+/** What each of Budget's stops says, by its name in TourStops; another page's stops say what the engine words them. */
 private fun stopText(name: String): Int = when (name) {
     TourStops.UNASSIGNED -> R.string.guide_tour_unassigned
     TourStops.ASSIGNED -> R.string.guide_tour_assigned
@@ -354,19 +452,25 @@ private fun stopText(name: String): Int = when (name) {
 }
 
 /**
- * The tour over the app: everything dimmed but the stop's target, ringed, with a bubble beside it
- * that says what it is, where the tour is, Next (Done on the last stop) and a close. It takes every
- * touch while it shows; Back closes it. A target that's gone is passed over.
+ * The tour over the app (all of what holds it: the whole window for a page's, the form's own sheet or
+ * panel for a form's): everything dimmed but the stop's target, ringed, with a bubble beside it that
+ * says what it is, where the tour is, Next (Done on the last stop) and a close. It takes every touch
+ * while it shows; Back closes it. A target that's gone is passed over. On a form's tour each stop is
+ * scrolled into view first, and the ring follows it there.
  */
 @Composable
-internal fun TourOverlay(tour: Tour) {
+internal fun TourOverlay(tour: Tour, modifier: Modifier = Modifier) {
     val stop = tour.stops.getOrNull(tour.step) ?: return
     BackHandler { tour.close() }
     val density = LocalDensity.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    // Where the overlay is in its window, once laid out: a form's starts partway down its sheet, and its
+    // spotlight is drawn only once that's known, so it never slides in from the window's top.
+    var origin by remember { mutableStateOf<Offset?>(null) }
+    var root by remember { mutableStateOf(IntSize.Zero) }
     // Read every frame while it shows, so a target still settling (a card leaving above it) is followed.
     var target by remember(stop) { mutableStateOf(tour.area(stop.target)) }
     LaunchedEffect(stop) {
+        launch { tour.reveal(stop.target, with(density) { 24.dp.toPx() }) }
         var missing = 0
         while (true) {
             val now = tour.area(stop.target)
@@ -376,18 +480,19 @@ internal fun TourOverlay(tour: Tour) {
     }
     val at = target ?: return
     val ring = with(density) { 6.dp.toPx() }
-    val hole = Rect(at.left - origin.x - ring, at.top - origin.y - ring, at.right - origin.x + ring, at.bottom - origin.y + ring)
-    val shown by animateRectAsState(hole, tween(280), label = "tour target")
     val dim = if (ur.dark) Color.Black.copy(alpha = .66f) else Color.Black.copy(alpha = .52f)
     val radius = with(density) { 16.dp.toPx() }
     val edge = with(density) { 2.dp.toPx() }
     val safe = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.testTag("guide-tour")) {
-        Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
-            // Nothing under the overlay takes a touch while it shows.
-            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
-        }) {
+    Box(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot(); root = it.findRootCoordinates().size }.pointerInput(Unit) {
+        // Nothing under the overlay takes a touch while it shows.
+        awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+    }.testTag("guide-tour")) {
+        val offset = origin ?: return@Box
+        val hole = Rect(at.left - offset.x - ring, at.top - offset.y - ring, at.right - offset.x + ring, at.bottom - offset.y + ring)
+        val shown by animateRectAsState(hole, tween(280), label = "tour target")
+        Canvas(Modifier.fillMaxSize()) {
             val path = Path().apply { addRoundRect(RoundRect(shown, CornerRadius(radius))) }
             clipPath(path, ClipOp.Difference) { drawRect(dim) }
             drawRoundRect(Color.White.copy(alpha = .9f), shown.topLeft, shown.size, CornerRadius(radius), style = Stroke(edge))
@@ -402,8 +507,13 @@ internal fun TourOverlay(tour: Tour) {
             val bubble = measurables[0].measure(Constraints(minWidth = width, maxWidth = width, maxHeight = constraints.maxHeight))
             val caretSize = 14.dp.roundToPx()
             val caret = measurables[1].measure(Constraints.fixed(caretSize, caretSize))
-            val window = Area(safe.getLeft(this, layoutDirection).toFloat(), safe.getTop(this).toFloat(),
-                (constraints.maxWidth - safe.getRight(this, layoutDirection)).toFloat(), (constraints.maxHeight - safe.getBottom(this)).toFloat())
+            // The overlay's own room, less whatever of it the system's bars, a cutout or the keyboard cover
+            // (the window's safe area, put in the overlay's coordinates: a form's starts partway down).
+            val rootWidth = if (root.width > 0) root.width.toFloat() else constraints.maxWidth + offset.x
+            val rootHeight = if (root.height > 0) root.height.toFloat() else constraints.maxHeight + offset.y
+            val safeArea = Area(safe.getLeft(this, layoutDirection) - offset.x, safe.getTop(this) - offset.y,
+                rootWidth - safe.getRight(this, layoutDirection) - offset.x, rootHeight - safe.getBottom(this) - offset.y)
+            val window = Area(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()).within(safeArea)
             val area = Area(shown.left, shown.top, shown.right, shown.bottom)
             val place = placeBubble(area, bubble.width.toFloat(), bubble.height.toFloat(), window, margin, 14.dp.toPx())
             layout(constraints.maxWidth, constraints.maxHeight) {
@@ -432,9 +542,96 @@ private fun StopBubble(stop: TourStop, step: Int, count: Int, next: () -> Unit, 
                 Icon(Icons.Outlined.Close, stringResource(R.string.common_close), Modifier.size(18.dp), tint = ur.muted)
             }
         }
-        Text(stringResource(stopText(stop.name)), Modifier.padding(end = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        Text(stop.text ?: stringResource(stopText(stop.name)), Modifier.padding(end = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodyLarge, color = ur.text)
         PrimaryButton(stringResource(if (step == count - 1) R.string.common_done else R.string.common_next), next,
             Modifier.align(Alignment.End).padding(top = 12.dp, end = 10.dp).testTag("guide-tour-next"))
+    }
+}
+
+// ---------- A form's tour ----------
+
+/**
+ * A form's tour (the engine's `forms`: FormTours' names), kept with the form while it's open, wherever
+ * it moves as the phone folds: started from the form's ? ([start]), or by itself once as it opens when
+ * formTourStarts says so ([auto], decided as it opened).
+ */
+@Stable
+internal class FormTour(val form: String, auto: Boolean) {
+    val tour = Tour()
+    /** It's to start by itself once the form has settled; false once it has. */
+    var auto = auto
+        internal set
+    /** How many times its ? has been tapped; the form has taken [handled] of them. */
+    var asked by mutableIntStateOf(0)
+        private set
+    internal var handled = 0
+    /** Its stops as the engine words them, once Learn is read: none while it's read, or from an engine without them. */
+    var stops by mutableStateOf<List<TourStop>>(emptyList())
+        internal set
+    /** It's about to start: the form makes room for the bubble first (FormTourFrame). */
+    internal var starting by mutableStateOf(false)
+
+    fun start() { asked++ }
+}
+
+/** A form's tour, deciding as the form opens whether it starts by itself: opened [fromGuide], or on the [practice] budget. */
+@Composable
+internal fun rememberFormTour(form: String, fromGuide: Boolean = false, practice: Boolean = false): FormTour {
+    val prefs = LocalPreferences.current
+    return remember(form) { FormTour(form, formTourStarts(form, fromGuide, practice, prefs.guideTips, prefs.guideForms)) }
+}
+
+/**
+ * A form with its tour: [content] is the form, its fields marked with tourTarget (formTarget's ids, the
+ * part that scrolls as FormTours.VIEW, with [scroll] its scroll), and the tour is drawn over it here, in
+ * the form's own sheet or panel: a sheet is a window of its own, which the app's overlay would sit under.
+ * Before it starts the keyboard goes, so it covers neither the form nor the bubble, and a short sheet
+ * grows to most of the window, so the bubble has room beside every field rather than over it; then the
+ * form is left to finish opening (or growing). One that starts by itself is marked seen as it starts.
+ * Back, or closing the sheet, closes the tour first.
+ */
+@Composable
+internal fun FormTourFrame(formTour: FormTour, modifier: Modifier = Modifier, scroll: ScrollState? = null, content: @Composable () -> Unit) {
+    val tour = formTour.tour
+    val stops = rememberLearn()?.firstOrNull()?.form(formTour.form)?.stops.orEmpty()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val prefs = LocalPreferences.current
+    SideEffect { tour.scroll = scroll; formTour.stops = stops }
+    val sheetBack = LocalSheetBack.current
+    DisposableEffect(sheetBack, tour) {
+        sheetBack?.first = { tour.active.also { if (it) tour.close() } }
+        onDispose { sheetBack?.first = null }
+    }
+    LaunchedEffect(formTour, stops, formTour.asked) {
+        if (stops.isEmpty()) return@LaunchedEffect
+        val asked = formTour.asked > formTour.handled
+        if (!asked && !formTour.auto) return@LaunchedEffect
+        formTour.handled = formTour.asked
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        formTour.starting = true
+        try {
+            // The sheet rising (or the form sliding in) and growing, and whatever moves as the keyboard goes.
+            tour.settle(frames = 12, placed = true, most = 120)
+            if (formTour.auto) { formTour.auto = false; prefs.markFormToured(formTour.form) }
+            tour.beginForm(stops)
+        } finally { formTour.starting = false }
+    }
+    // Grown and shrunk back smoothly, rather than the sheet jumping as the tour starts and ends.
+    val room by animateDpAsState(if (formTour.starting || tour.active) windowHeight() * .75f else 0.dp, tween(260), label = "form tour room")
+    Box(modifier.heightIn(min = room)) {
+        CompositionLocalProvider(LocalTour provides tour) { content() }
+        if (tour.active) TourOverlay(tour, Modifier.matchParentSize())
+    }
+}
+
+/** The ? in a form's header (inside its FormTourFrame): its tour, from the start, whenever it's tapped. Not there while the engine has no tour for the form. */
+@Composable
+internal fun FormHelpButton(formTour: FormTour?, modifier: Modifier = Modifier) {
+    if (formTour == null || formTour.stops.isEmpty()) return
+    IconButton(formTour::start, modifier.size(40.dp).testTag("form-help:${formTour.form}")) {
+        Icon(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.guide_form_help), Modifier.size(20.dp), tint = ur.muted)
     }
 }

@@ -31,6 +31,10 @@ import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
+import app.urbudget.nativeapp.isPracticeBudget
+import app.urbudget.nativeapp.FormTours
+import app.urbudget.nativeapp.formTarget
+import app.urbudget.nativeapp.GuideMemory
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.Dispatchers
@@ -107,14 +111,14 @@ private fun cadenceLabel(goal: JSONObject?): String? {
 @Composable
 internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSONObject?, summary: JSONObject?, month: String, vm: BudgetViewModel,
                            startAssigning: Boolean, close: () -> Unit, move: (String) -> Unit, transactions: (RegisterTarget) -> Unit, payCard: (String) -> Unit,
-                           arrange: (() -> Unit)? = null) {
+                           arrange: (() -> Unit)? = null, startPage: String = "main") {
     val currency = budget.text("currency")
     val id = category.text("id")
     val toast = LocalToast.current
     val state = remember(category, total, month) { CategoryStatuses.of(category, total, month) }
     val language = languageKey()
     val words = remember(category, total, state, language) { CategoryStatuses.targetWords(category, total, state, budget.text("dateFormat") == "mdy") }
-    var page by remember { mutableStateOf("main") }
+    var page by remember { mutableStateOf(startPage) }
     var editingAssigned by remember { mutableStateOf(startAssigning) }
     var noting by remember { mutableStateOf(false) }
     // Move to group: the groups to pick from, then a new group's name when that's the pick.
@@ -122,6 +126,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     var namingGroup by remember { mutableStateOf(false) }
     val assigned = total?.optLong("assigned") ?: 0
     val available = total?.optLong("available") ?: 0
+    val prefs = LocalPreferences.current
     // Keyed on the category, so a sync arriving while typing doesn't wipe the keypad.
     val pad = rememberPad(assigned, id)
     var error by remember { mutableStateOf<String?>(null) }
@@ -140,6 +145,9 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             })
         }
     }
+    // How its Available adds up (guide/explain.rs), with the budget's own figures.
+    val explanation = rememberExplanation(vm, budget, summary, month, JSONObject().put("kind", "category").put("id", id))
+    val guide = LocalGuide.current
     if (page != "main") {
         CategoryEditor(page, category, budget, total, month, vm, back = { page = "main"; error = null }, close = close)
         return
@@ -153,9 +161,22 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     Text(if (category.optBoolean("hidden")) stringResource(R.string.category_group_hidden, category.text("group")) else category.text("group"), style = MaterialTheme.typography.bodyMedium, color = ur.muted)
                 }
                 val askAssistant = LocalAssistantAsk.current
+                // A shopping run on this category (widgets/WidgetWork.kt): what's left, in a notification, while you shop.
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val startRun = {
+                    app.urbudget.nativeapp.widgets.ShoppingRun.start(context, id)
+                    toast(Words[R.string.widget_shopping_started, category.text("name")], false)
+                    close()
+                }
+                val askToNotify = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { startRun() }
                 CategoryMenu(payment, category.optBoolean("hidden"), askAssistant != null, { action ->
                     // The assistant's panel opens on a question about this category, unsent; the sheet gets out of its way.
                     if (action == "ask") { askAssistant?.category(category); close() }
+                    else if (action == "shopping") {
+                        if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                            askToNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        else startRun()
+                    }
                     else if (action == "hide" || action == "show") withCurrentBudget(budget, vm) {
                         vm.upsert("categories", category.copyJson().put("hidden", action == "hide"))
                         toast(Words[if (action == "hide") R.string.category_hid else R.string.category_shown_again, category.text("name")], true)
@@ -201,12 +222,17 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     value = money(category.optLong("target"), currency), onClick = { page = "target" })
             }
             error?.let { Box(Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { FormError(it) } }
+            // Covering and the target are the sheet's own buttons just under it, so the sum offers only Assign,
+            // which here is the Assigned row's keypad.
+            if (!editingAssigned) AddsUpCard(explanation?.let { e -> e.copy(action = e.action?.takeIf { it.kind == "fund" }) }, currency, month, act = {
+                editingAssigned = true; pad.set(assigned + maxOf(state.needed, -available, 0L))
+            }, learnMore = { guide?.openLearn(it) }, modifier = Modifier.padding(horizontal = Gutter).padding(top = 12.dp))
             if (!editingAssigned) {
                 // A loan's payment category: the loans it pays, and paying them (LoanHeader.kt).
                 CategoryLoans(category, budget, summary, vm, close)
                 if (payment) PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
                 Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton(if (available < 0) stringResource(R.string.category_cover) else stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
+                    SecondaryButton(stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
                     SecondaryButton(if (category.optLong("target") > 0 || category.optJSONObject("goal") != null) stringResource(R.string.target_edit) else stringResource(R.string.target_create), { page = "target" },
                         Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }
@@ -245,6 +271,9 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             // The sheet stays open on the new figures, as the desktop's inspector does.
             withCurrentBudget(budget, vm) {
                 vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "assignAmount").put("month", month).put("categoryId", id).put("amount", cents)))
+                // Covering an overspending here (its Cover suggestion, or any raise of a red category) is the
+                // first month's "The plan bent" too, as covering it from the move sheet is. Not in practice.
+                if (available < 0 && cents > assigned && !isPracticeBudget(budget)) prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
                 editingAssigned = false
                 error = null
             }
@@ -290,6 +319,7 @@ private fun CategoryMenu(payment: Boolean, hidden: Boolean, assistant: Boolean, 
         UrMenu(expanded, { expanded = false }) {
             val items = buildList {
                 if (!payment) add(Triple("details", R.string.category_details, Icons.Outlined.Edit))
+                if (!payment && !hidden) add(Triple("shopping", R.string.widget_shopping_start, Icons.Outlined.ShoppingCart))
                 add(Triple("move", R.string.move_to_group, Icons.AutoMirrored.Outlined.DriveFileMove))
                 if (!payment) add(Triple("renameGroup", R.string.group_rename_or_merge, Icons.Outlined.DriveFileRenameOutline))
                 add(Triple("history", R.string.category_moves_menu, Icons.Outlined.History))
@@ -414,11 +444,13 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
 
 /**
  * Creating or changing a target, as the desktop's editor does: the four behaviours, the amount on
- * the keypad, how often it repeats and from when, and snoozing for this month.
+ * the keypad, how often it repeats and from when, and snoozing for this month. Its tour (the amount,
+ * the kinds, how often, when it's due) is its ?'s, and starts by itself once on the practice budget.
  */
 @Composable
 private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String, vm: BudgetViewModel, back: () -> Unit, close: () -> Unit) {
     val openedBudget = remember { budget }
+    val formTour = rememberFormTour(FormTours.TARGET, practice = isPracticeBudget(budget))
     val toast = LocalToast.current
     val currency = budget.text("currency")
     val existing = category.optJSONObject("goal")
@@ -465,55 +497,64 @@ private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String
             toast(Words[R.string.target_set_toast, category.text("name"), money(amount, currency)], true)
         }.onSuccess { close() }.onFailure { error = it.message }
     }
-    UrSheet(close) {
-        SheetHeader(if (existing != null || category.optLong("target") > 0) stringResource(R.string.target_edit) else stringResource(R.string.target_create), close, stringResource(R.string.common_save), { save() }, onBack = back)
-        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item(key = "amount") {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2).clickable { keypad = true; pad.fresh = true }.padding(vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    PadAmount(pad, currency, color = if (keypad) ur.accent else ur.text)
-                    Text(if (behaviour == "TB" || behaviour == "TBD") stringResource(R.string.target_balance_to_reach) else stringResource(R.string.target_amount_each_period), color = ur.muted, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            item(key = "behaviours") {
-                ListCard {
-                    options.forEachIndexed { index, (id, label, hint) ->
-                        Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { behaviour = id }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(behaviour == id, { behaviour = id }, colors = RadioButtonDefaults.colors(selectedColor = ur.accent))
-                            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                                Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
-                                Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+    UrSheet(close, holdsTour = true) {
+        // All of it in one scrolling column, so every field its tour points at is laid out, shown or scrolled away.
+        val scroll = rememberScrollState()
+        FormTourFrame(formTour, Modifier.fillMaxWidth(), scroll) {
+            Column {
+                SheetHeader(if (existing != null || category.optLong("target") > 0) stringResource(R.string.target_edit) else stringResource(R.string.target_create), close, stringResource(R.string.common_save), { save() }, onBack = back,
+                    help = formTour)
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).tourTarget(FormTours.VIEW).verticalScroll(scroll).padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.fillMaxWidth().tourTarget(formTarget(FormTours.TARGET, "amount")).clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2).clickable { keypad = true; pad.fresh = true }.padding(vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        PadAmount(pad, currency, color = if (keypad) ur.accent else ur.text)
+                        Text(if (behaviour == "TB" || behaviour == "TBD") stringResource(R.string.target_balance_to_reach) else stringResource(R.string.target_amount_each_period), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    ListCard(Modifier.tourTarget(formTarget(FormTours.TARGET, "behavior"))) {
+                        options.forEachIndexed { index, (id, label, hint) ->
+                            Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { behaviour = id }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(behaviour == id, { behaviour = id }, colors = RadioButtonDefaults.colors(selectedColor = ur.accent))
+                                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                                    Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
+                                    Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                                }
+                            }
+                            if (index < options.lastIndex) Hairline(start = 52.dp)
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (need) {
+                            val language = languageKey()
+                            val cadences = remember(language) {
+                                listOf("0" to Words[R.string.cadence_option_once], "1" to Words[R.string.repeat_monthly], "2" to Words[R.string.repeat_weekly], "13" to Words[R.string.repeat_yearly]) +
+                                    (3..12).map { it.toString() to Words.count(R.plurals.cadence_option_every_months, (it - 1).toLong()) } + listOf("14" to Words[R.string.cadence_option_every_two_years])
+                            }
+                            // How often: the cadence and its "every so many".
+                            Column(Modifier.tourTarget(formTarget(FormTours.TARGET, "repeat")), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Choice(stringResource(R.string.target_repeats), cadence, cadences, { cadence = it; interval = "1" })
+                                if (cadence in listOf("1", "2", "13")) Field(interval, { interval = it }, stringResource(when (cadence) { "2" -> R.string.target_interval_weeks; "13" -> R.string.target_interval_years; else -> R.string.target_interval_months }), true)
+                            }
+                            // Day 0 is Sunday, as the desktop and YNAB number them. The day of the week is when a weekly one is due.
+                            if (cadence == "2") Box(Modifier.tourTarget(formTarget(FormTours.TARGET, "due"))) {
+                                Choice(stringResource(R.string.target_day_of_week), weekday, remember(language) { (0..6).map { i -> i.toString() to Money.weekday(java.time.DayOfWeek.of(if (i == 0) 7 else i)) } }, { weekday = it })
+                            }
+                            else if (cadence != "1" || interval != "1") Box(Modifier.tourTarget(formTarget(FormTours.TARGET, "due"))) {
+                                DateField(due, { due = it }, if (cadence == "0") stringResource(R.string.target_needed_by) else stringResource(R.string.target_first_due))
                             }
                         }
-                        if (index < options.lastIndex) Hairline(start = 52.dp)
+                        if (behaviour == "TBD") Box(Modifier.tourTarget(formTarget(FormTours.TARGET, "due"))) { DateField(due, { due = it }, stringResource(R.string.target_reach_by)) }
+                        if (behaviour != "TB") MonthField(start, { start = it }, stringResource(R.string.target_starts))
+                        if (month == YearMonth.now().toString() && !payment && (existing != null || category.optLong("target") > 0)) ListCard { SwitchRow(stringResource(R.string.target_snooze), snoozed, { snoozed = it }, subtitle = stringResource(R.string.target_snooze_detail)) }
+                        FormError(error)
+                        if (existing != null || category.optLong("target") > 0) TextButton({
+                            withCurrentBudget(openedBudget, vm) { vm.saveTarget(category.text("id"), null); toast(Words[R.string.target_removed_toast, category.text("name")], true); close() }
+                        }) { Text(stringResource(R.string.target_remove), color = ur.negative) }
                     }
                 }
-            }
-            item(key = "cadence") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (need) {
-                        val language = languageKey()
-                        val cadences = remember(language) {
-                            listOf("0" to Words[R.string.cadence_option_once], "1" to Words[R.string.repeat_monthly], "2" to Words[R.string.repeat_weekly], "13" to Words[R.string.repeat_yearly]) +
-                                (3..12).map { it.toString() to Words.count(R.plurals.cadence_option_every_months, (it - 1).toLong()) } + listOf("14" to Words[R.string.cadence_option_every_two_years])
-                        }
-                        Choice(stringResource(R.string.target_repeats), cadence, cadences, { cadence = it; interval = "1" })
-                        if (cadence in listOf("1", "2", "13")) Field(interval, { interval = it }, stringResource(when (cadence) { "2" -> R.string.target_interval_weeks; "13" -> R.string.target_interval_years; else -> R.string.target_interval_months }), true)
-                        // Day 0 is Sunday, as the desktop and YNAB number them.
-                        if (cadence == "2") Choice(stringResource(R.string.target_day_of_week), weekday, remember(language) { (0..6).map { i -> i.toString() to Money.weekday(java.time.DayOfWeek.of(if (i == 0) 7 else i)) } }, { weekday = it })
-                        else if (cadence != "1" || interval != "1") DateField(due, { due = it }, if (cadence == "0") stringResource(R.string.target_needed_by) else stringResource(R.string.target_first_due))
-                    }
-                    if (behaviour == "TBD") DateField(due, { due = it }, stringResource(R.string.target_reach_by))
-                    if (behaviour != "TB") MonthField(start, { start = it }, stringResource(R.string.target_starts))
-                    if (month == YearMonth.now().toString() && !payment && (existing != null || category.optLong("target") > 0)) ListCard { SwitchRow(stringResource(R.string.target_snooze), snoozed, { snoozed = it }, subtitle = stringResource(R.string.target_snooze_detail)) }
-                    FormError(error)
-                    if (existing != null || category.optLong("target") > 0) TextButton({
-                        withCurrentBudget(openedBudget, vm) { vm.saveTarget(category.text("id"), null); toast(Words[R.string.target_removed_toast, category.text("name")], true); close() }
-                    }) { Text(stringResource(R.string.target_remove), color = ur.negative) }
-                }
+                if (keypad) AmountKeypad(pad, { keypad = false })
             }
         }
-        if (keypad) AmountKeypad(pad, { keypad = false })
     }
 }
 
@@ -562,6 +603,7 @@ internal fun moveStartAmount(fromUnassigned: Boolean, start: Long, cover: Long?)
 @Composable
 internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: JSONObject?, month: String, vm: BudgetViewModel, close: () -> Unit) {
     val openedBudget = remember { budget }
+    val prefs = LocalPreferences.current
     val toast = LocalToast.current
     val currency = budget.text("currency")
     val totals = remember(summary) { summary?.rows("categories")?.associateBy { it.text("id") }.orEmpty() }
@@ -572,12 +614,12 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
     fun name(id: String) = if (id == Unassigned) unassignedName else names[id] ?: chooseCategory
     val start = available(request.category)
     val rta = summary?.optLong("readyToAssign") ?: 0
-    var from by remember { mutableStateOf(when { request.direction == "to" -> request.category; start < 0 && rta > 0 && request.category != Unassigned -> Unassigned; else -> "" }) }
+    var from by remember { mutableStateOf(request.from ?: when { request.direction == "to" -> request.category; start < 0 && rta > 0 && request.category != Unassigned -> Unassigned; else -> "" }) }
     var to by remember { mutableStateOf(if (request.direction == "from") request.category else "") }
     // Covering this category's overspending: the amount is what the source can give of it.
     val overspent = if (start < 0 && request.direction != "to" && request.category != Unassigned) -start else 0L
     fun covered(source: String) = coverAmount(overspent, source.takeIf { it.isNotBlank() }?.let(::available))
-    val pad = rememberPad(moveStartAmount(request.category == Unassigned, start, if (overspent > 0) covered(from) else null))
+    val pad = rememberPad(request.amount ?: moveStartAmount(request.category == Unassigned, start, if (overspent > 0) covered(from) else null))
     // The amount the sheet last put in: while it's still there, a new source puts in its own.
     var suggested by remember { mutableStateOf(pad.cents) }
     LaunchedEffect(from) {
@@ -625,14 +667,20 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
                     require(amount > 0) { Words[R.string.move_amount_required] }
                     vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "moveMoney").put("month", month).put("from", from).put("to", to).put("amount", amount)))
                     toast(Words[R.string.move_toast, money(amount, currency), name(from), name(to)], true)
+                    // The first month's "The plan bent": an overspent category covered (from Unassigned too, whichever
+                    // sheet it was opened from), or money moved between two categories. Not in practice.
+                    val covers = to != Unassigned && available(to) < 0
+                    if ((covers || from != Unassigned && to != Unassigned) && !isPracticeBudget(openedBudget))
+                        prefs.journey(GuideMemory.budgetKey(vm.state.value.budgetIdentity)).tick("moved")
                 }.onSuccess { close() }.onFailure { error = it.message }
             }, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
         }
         if (keypad) AmountKeypad(pad, { keypad = false })
     }
     picking?.let { end ->
+        // Unassigned is offered at one end only: from Unassigned, the money goes to a category.
         CategoryPickerSheet(budget, summary, month, if (end == "from") from else to, if (end == "from") stringResource(R.string.move_from_title) else stringResource(R.string.move_to_title),
-            includeUnassigned = true, includePayment = false, onPick = { if (end == "from") from = it else to = it; picking = null }) { picking = null }
+            includeUnassigned = (if (end == "from") to else from) != Unassigned, includePayment = false, onPick = { if (end == "from") from = it else to = it; picking = null }) { picking = null }
     }
 }
 
@@ -791,6 +839,9 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
     val (needed, targets, carried) = figures
     val income = if (budget.isNull("expectedIncome") || !budget.has("expectedIncome")) null else budget.optLong("expectedIncome")
     val changes = remember(budget, month) { budget.rows("moneyMoves").filter { it.text("month") == month }.reversed() }
+    // How Unassigned adds up (guide/explain.rs), with the budget's own figures.
+    val explanation = rememberExplanation(vm, budget, summary, month, JSONObject().put("kind", "unassigned"))
+    val guide = LocalGuide.current
     strategy?.let { mode -> QuickAssignDialog(budget, summary, month, vm, mode) { strategy = null; close() }; return }
     UrSheet(close) {
         SheetHeader(monthLabel(month), close, null, null)
@@ -801,8 +852,11 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
                 Text(when { rta > 0 -> stringResource(R.string.unassigned_ready); rta < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) }, color = ur.muted)
             }
             if (needed > 0) Notice(stringResource(R.string.unassigned_still_needed, money(needed, currency)), tone = "attention", icon = Icons.Outlined.TrackChanges)
-            else Notice(stringResource(R.string.unassigned_funding_complete), tone = "positive", icon = Icons.Outlined.CheckCircle)
+            // Only when there are targets to have funded: a new budget with none isn't "complete" with all of it unassigned.
+            else if (targets > 0) Notice(stringResource(R.string.unassigned_funding_complete), tone = "positive", icon = Icons.Outlined.CheckCircle)
             PrimaryButton(if (rta < 0) stringResource(R.string.unassigned_take_back) else stringResource(R.string.unassigned_assign_to_category), assignTo, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
+            // Its action is the button just above, so the sum doesn't offer it twice.
+            AddsUpCard(explanation?.copy(action = null), currency, month, act = {}, learnMore = { guide?.openLearn(it) })
             ListCard {
                 ListRow(stringResource(R.string.unassigned_carried), value = money(carried, currency), divider = true)
                 ListRow(stringResource(R.string.unassigned_income), value = money(summary.optLong("income"), currency), divider = true)

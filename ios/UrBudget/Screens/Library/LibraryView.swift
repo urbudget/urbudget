@@ -254,6 +254,8 @@ struct LibraryView: View {
         let recovery = entry.text("lifecycle") == "recovery"
         let deletionConflict = entry.text("status") == "deletion_conflict"
         let account = entry.text("scope") == "account"
+        // Learn's practice budget: kept on this device, never offered to sync.
+        let practice = GuidePractice.isPractice(entry: entry.text("id"))
         return Button { if deletionConflict { libraryAction("review_deletion", entry) } else if !trashed && !recovery { open(entry) } } label: {
             VStack(alignment: .leading) {
                 LibraryBudgetLabel(entry: entry)
@@ -261,6 +263,7 @@ struct LibraryView: View {
                 // it, so the row says how it comes back.
                 Text(deletionConflict ? String(localized: "Newer changes need review before deletion")
                      : recovery ? String(localized: "Kept copy. Hold to recover it as a new budget.")
+                     : practice ? String(localized: "Practice budget") + " · " + String(localized: "The practice budget isn't synced.")
                      : libraryStatus(entry.text("status")))
                     .font(.caption).foregroundStyle(Color.secondary)
             }
@@ -276,7 +279,7 @@ struct LibraryView: View {
                 if account && !remote && !entry.flag("pending") {
                     Button { libraryAction("evict", entry) } label: { Label("Remove download", systemImage: "icloud") }
                 }
-                if !account && sync.status?["sync"]["protocol"].int == 2 {
+                if !account && !practice && sync.status?["sync"]["protocol"].int == 2 {
                     Button("Add to account sync") {
                         run {
                             _ = try await store.service("sync_enable", ["enabled": true, "ids": [entry["id"]]])

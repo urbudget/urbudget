@@ -6,9 +6,14 @@ vi.mock("./bridge", () => ({
   api: {
     action: vi.fn(async (b: unknown) => b),
     reports: vi.fn(async () => ({ ageOfMoney: 23 })),
+    guideTip: vi.fn(async () => null),
+    guideJourney: vi.fn(async () => null),
   },
 }));
 import { BudgetPage } from "./BudgetPage";
+import { api } from "./bridge";
+import { checkinReturn, guideList, onGuideOpen, practice, type Journey } from "./guideState";
+import { requestBudgetAction } from "./Guide";
 import { categoryActivity } from "./ActivityPopover";
 import { demoBudget } from "./demo";
 import { editableAmount, money } from "./format";
@@ -441,4 +446,89 @@ it("says how much spending needs a category, and opens it", () => {
   expect(notice.textContent).toContain("counts as overspending until they have one.");
   fireEvent.click(within(notice).getByRole("button", { name: "Review" }));
   expect(onOpenRegister).toHaveBeenCalledWith({ accountId: "all", uncategorized: true });
+});
+
+it("covering an overspent category by its Assigned counts as the plan bending, as moving money does", () => {
+  localStorage.clear();
+  setup();
+  const type = (name: string, value: string) => {
+    const field = screen.getByLabelText(`Assigned to ${name}`) as HTMLInputElement;
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value } });
+    act(() => field.blur());
+  };
+  // More for a category that isn't red is just assigning.
+  type("Groceries", "20");
+  expect(guideList("ticks", "")).toEqual([]);
+  // Rent is 5.00 overspent: giving it more covers it.
+  type("Rent", "5");
+  expect(guideList("ticks", "")).toEqual(["moved"]);
+});
+
+it("says there's no money in yet, not that it's all assigned, before any account is added", () => {
+  setup({ ...demoBudget(), accounts: [] }, { readyToAssign: 0 });
+  expect(screen.getByText("No money in yet")).toBeTruthy();
+  cleanup();
+  setup(demoBudget(), { readyToAssign: 0 });
+  expect(screen.getByText("All of it is assigned")).toBeTruthy();
+});
+
+it("leaves the note about future months to the Assigned ahead tip while it shows, but not a month that's short", async () => {
+  localStorage.clear();
+  vi.mocked(api.guideTip).mockResolvedValue({ id: "ahead", title: "Assigned ahead", text: "You've started on next month.", action: { kind: "learn", label: "Getting a month ahead" }, amounts: [], months: [] });
+  setup(demoBudget(), { futureAssigned: 5000, futureReadyToAssign: 0 });
+  expect(await screen.findByRole("region", { name: "Assigned ahead" })).toBeTruthy();
+  await vi.waitFor(() => expect(screen.queryByText(/Assigned to future months/)).toBeNull());
+  cleanup();
+  setup(demoBudget(), { futureAssigned: 5000, futureReadyToAssign: -5000, futureShortfalls: [{ month: "2027-01", amount: 5000 }] });
+  await screen.findByRole("region", { name: "Assigned ahead" });
+  expect(screen.getByText(/is short by/)).toBeTruthy();
+  vi.mocked(api.guideTip).mockResolvedValue(null);
+});
+
+it("a check-in step's Assign brings the check-in back once its popover closes", async () => {
+  setup();
+  const opened = vi.fn();
+  const stop = onGuideOpen(opened);
+  try {
+    checkinReturn.arm();
+    act(() => requestBudgetAction({ kind: "assign" }));
+    const popover = await screen.findByRole("dialog", { name: "Assign money" });
+    fireEvent.click(within(popover).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledWith({ open: "checkin" }));
+  } finally {
+    stop();
+    checkinReturn.cancel();
+  }
+});
+
+it("shows one guide card at a time: a tip that's due, then the first month once it's put away; in practice, neither", async () => {
+  localStorage.clear();
+  const journey: Journey = {
+    milestones: [{ id: "accounts", title: "Add your accounts", text: "Add every account you spend from.", done: false, action: { kind: "addAccount", label: "Add an account" } }],
+  };
+  vi.mocked(api.guideJourney).mockResolvedValue(journey);
+  vi.mocked(api.guideTip).mockResolvedValue({ id: "welcome", title: "New to envelope budgeting?", text: "Learn the method in a minute.", action: { kind: "lesson", label: "How it works" }, amounts: [], months: [] });
+  const page = (budgetId: string) => (
+    <ToastProvider>
+      <BudgetPage budget={demoBudget()} budgetId={budgetId} summary={{ readyToAssign: 0, assigned: 0, activity: 0, available: 0, income: 0, netWorth: 0, accounts: [], categories: [] }} month={month} edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} />
+    </ToastProvider>
+  );
+  render(page("mine"));
+  expect(await screen.findByRole("region", { name: "New to envelope budgeting?" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Your first month" })).toBeNull();
+  // Put away: the first month has the place.
+  vi.mocked(api.guideTip).mockResolvedValue(null);
+  fireEvent.click(screen.getByRole("button", { name: "Hide tip" }));
+  expect(await screen.findByRole("region", { name: "Your first month" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "New to envelope budgeting?" })).toBeNull();
+  cleanup();
+  // The practice budget has its bar, and nothing else from the guide.
+  vi.mocked(api.guideTip).mockClear();
+  practice.remember("practice-1", "mine");
+  render(page("practice-1"));
+  await act(async () => {});
+  expect(api.guideTip).not.toHaveBeenCalled();
+  expect(screen.queryByRole("region", { name: "Your first month" })).toBeNull();
+  vi.mocked(api.guideJourney).mockResolvedValue(null);
 });

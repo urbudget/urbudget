@@ -34,7 +34,12 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
-        BGTaskSchedulerPermittedIdentifiers: [app.urbudget.account-sync]
+        # Sync in the background, and the widgets' refresh just after midnight (Widgets/WidgetSync.swift).
+        BGTaskSchedulerPermittedIdentifiers: [app.urbudget.account-sync, app.urbudget.widgets]
+        # The App Group the widgets read the budget's figures from (APP_GROUP, below).
+        UrBudgetAppGroup: $(APP_GROUP)
+        # A shopping run shows what's left in a category on the Lock Screen and in the Dynamic Island.
+        NSSupportsLiveActivities: true
         UIBackgroundModes: [fetch]
         # Only to scan the one-time code that adds a device to sync (Account & sync). Its Arabic is in
         # InfoPlist.xcstrings.
@@ -92,6 +97,12 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+    # The widgets' App Group: the release app's, or the debug copy's own, so testing never
+    # touches a real budget's widgets.
+    entitlements:
+      path: UrBudget/UrBudget.entitlements
+      properties:
+        com.apple.security.application-groups: [$(APP_GROUP)]
     settings:
       base:
         PRODUCT_NAME: UrBudget
@@ -109,15 +120,56 @@ targets:
         # Debug installs beside a release build, so testing never touches real budgets.
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: app.urbudget.native
+          APP_GROUP: group.app.urbudget.native
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: app.urbudget
+          APP_GROUP: group.app.urbudget
     dependencies:
       - sdk: Security.framework
       - sdk: CoreFoundation.framework
+      - target: UrBudgetWidgets
     preBuildScripts:
       - name: Build Rust engine
         script: '"$SRCROOT/scripts/build-rust.sh"'
         basedOnDependencyAnalysis: false
+  # The widgets, the New transaction control and the shopping run's Live Activity. They draw the
+  # file the app writes into the App Group (UrBudget/Widgets), whose shared files they compile too.
+  UrBudgetWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: UrBudgetWidgets
+      - path: UrBudget/Widgets/WidgetModel.swift
+      - path: UrBudget/Widgets/WidgetViews.swift
+      - path: UrBudget/Widgets/WidgetIntents.swift
+      - path: UrBudget/Localizable.xcstrings
+    info:
+      path: UrBudgetWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: UrBudget
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UrBudgetAppGroup: $(APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: UrBudgetWidgets/UrBudgetWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [$(APP_GROUP)]
+    settings:
+      base:
+        PRODUCT_NAME: UrBudgetWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: app.urbudget.native.widgets
+          APP_GROUP: group.app.urbudget.native
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: app.urbudget.widgets
+          APP_GROUP: group.app.urbudget
   UrBudgetTests:
     type: bundle.unit-test
     platform: iOS

@@ -21,7 +21,7 @@ import type {
   YnabPlan,
 } from "./types";
 import type { SetupAnswers, SetupPreview } from "./setup";
-import type { LessonCard, Tip } from "./guideState";
+import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
 import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
 export const desktop = isTauri();
 
@@ -45,6 +45,24 @@ function guideLesson(): Promise<LessonCard[]> {
     lessons.set(language, cards);
   }
   return cards;
+}
+const learns = new Map<Language, Promise<Learn>>();
+/** Learn's lessons, glossary, tours and tasks, asked once per language as the lesson is. */
+function guideLearn(): Promise<Learn> {
+  const language = getLanguage();
+  let learn = learns.get(language);
+  if (!learn) {
+    learn = engineLanguageSet()
+      .then(() => invoke<Learn>("guide_learn"))
+      .then((found) => {
+        if (getLanguage() === language) return found;
+        learns.delete(language);
+        return guideLearn();
+      });
+    learn.catch(() => learns.delete(language));
+    learns.set(language, learn);
+  }
+  return learn;
 }
 const templates = new Map<Language, Promise<BudgetTemplate[]>>();
 function budgetTemplates(): Promise<BudgetTemplate[]> {
@@ -199,6 +217,22 @@ export const api = {
   /** The tip a new budget is at today, or null (guide.rs). `seen` are the tips shown already. */
   guideTip: (budget: Budget, month: string, today: string, seen: string[], signal?: AbortSignal) =>
     engineLanguageSet().then(() => read<Tip | null>(budget, "guide_tip", { month, today, seen }, signal)),
+  /** Learn's lessons, glossary, tours and practice tasks, in the language in use (guide/content.rs). */
+  guideLearn,
+  /** A new practice budget, the sample named Practice; nothing is saved (guide/practice.rs). */
+  practiceBudget: (month: string, today: string, currency?: string) =>
+    engineLanguageSet().then(() => invoke<Budget>("practice_budget", { month, today, currency: currency ?? null })),
+  /** How Unassigned or a category's Available adds up (guide/explain.rs). */
+  guideExplain: (budget: Budget, month: string, subject: ExplainSubject, signal?: AbortSignal) =>
+    engineLanguageSet().then(() => read<Explanation>(budget, "guide_explain", { month, subject }, signal)),
+  /** Which practice tasks the budget shows done (guide/practice.rs). */
+  guideTasks: (budget: Budget, month: string, signal?: AbortSignal) => read<TaskState[]>(budget, "guide_tasks", { month }, signal),
+  /** The first month's milestones, or null on a budget that isn't new (guide/journey.rs). */
+  guideJourney: (budget: Budget, today: string, ticks: string[], signal?: AbortSignal) =>
+    engineLanguageSet().then(() => read<Journey | null>(budget, "guide_journey", { today, ticks }, signal)),
+  /** The weekly check-in's steps (guide/journey.rs). */
+  guideCheckin: (budget: Budget, today: string, signal?: AbortSignal) =>
+    engineLanguageSet().then(() => read<Checkin>(budget, "guide_checkin", { today }, signal)),
   /**
    * The budget a setup walkthrough's answers describe (setup.rs), named in the language in use.
    * Nothing is saved or assigned.
@@ -213,6 +247,8 @@ export const api = {
   /** Switches the window to another budget (save the open one first). */
   openBudget: (id: string) => reset<OpenSnapshot>("library_open", { id }, (s) => s.budget, true),
   deleteBudget: async (id: string) => (await invoke<LibraryMutation>("library_trash", { id })).library.entries,
+  /** Deletes a trashed budget for good. Only for a practice budget Start over replaced. */
+  purgeBudget: async (id: string) => (await invoke<LibraryMutation>("library_purge", { id })).library.entries,
   /** Shows a file from the app's data folder, or an export it just saved, in the system file manager. */
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
   importYnab: (exportData: unknown) =>
