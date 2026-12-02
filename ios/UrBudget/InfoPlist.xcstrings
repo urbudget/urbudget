@@ -52,18 +52,18 @@
       }
     },
     "NSCameraUsageDescription" : {
-      "comment" : "Why the app asks for the camera: only to scan the one-time code that adds a device to sync.",
+      "comment" : "Why the app asks for the camera: to scan the one-time code that adds a device to sync, and receipts or other papers for the assistant.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يستخدم UrBudget الكاميرا لمسح الرمز الذي يضيف جهازًا إلى المزامنة."
+            "value" : "يستخدم UrBudget الكاميرا لمسح الرمز الذي يضيف جهازًا إلى المزامنة، والإيصالات والأوراق الأخرى التي ترسلها إلى المساعد."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "UrBudget uses the camera to scan the code that adds a device to sync."
+            "value" : "UrBudget uses the camera to scan the code that adds a device to sync, and receipts and other papers you send to the assistant."
           }
         }
       }

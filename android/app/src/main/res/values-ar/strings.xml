@@ -2243,6 +2243,10 @@
         <item quantity="other">\u2068%1$s\u2069 معاملة محددة</item>
     </plurals>
     <string name="assistant_attach">إرفاق كشف حساب أو مستند أو صورة</string>
+    <string name="assistant_take_photo">التقاط صورة</string>
+    <string name="assistant_choose_photo">اختيار صورة</string>
+    <string name="assistant_photo_name">صورة %1$s</string>
+    <string name="assistant_camera_unavailable">لا يمكن استخدام الكاميرا. اسمح لـ UrBudget باستخدام الكاميرا من إعدادات الهاتف، أو اختر صورة بدلًا من ذلك.</string>
     <string name="assistant_select_transactions">تحديد معاملات من الميزانية</string>
     <string name="assistant_ask">اسأل عن ميزانيتك</string>
     <string name="assistant_stop">إيقاف الرد</string>
