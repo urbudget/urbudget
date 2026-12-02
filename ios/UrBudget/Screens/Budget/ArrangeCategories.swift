@@ -166,7 +166,7 @@ struct ArrangeCategoriesView: View {
             .sheet(isPresented: $picking) {
                 let ids = selectedIds
                 let one = ids.count == 1 ? groups.flatMap(\.categories).first { ids.contains($0.id) } : nil
-                MoveToGroupPicker(title: one.map { String(localized: "Move \($0.name) to") } ?? String(localized: "Move \(ids.count) categories to"),
+                MoveToGroupPicker(title: one.map { String(localized: "Move \($0.name) to") } ?? String(localized: "Move \(ids.count) categories to", locale: .app),
                                   groups: groups.map { ($0.name, $0.categories.count) },
                                   current: one.flatMap { o in groups.first { $0.categories.contains(o) }?.name }) { target in
                     edit(Arrangement.moved(groups, ids: ids, to: target))
@@ -291,7 +291,7 @@ struct ArrangeCategoriesView: View {
                 ForEach(groups, id: \.name) { group in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(group.name).font(.body.weight(.medium)).lineLimit(2)
-                        Text(group.categories.isEmpty ? String(localized: "No categories") : String(localized: "\(group.categories.count) categories"))
+                        Text(group.categories.isEmpty ? String(localized: "No categories") : String(localized: "\(group.categories.count) categories", locale: .app))
                             .font(.footnote).foregroundStyle(Color.secondary)
                     }
                     .padding(.vertical, 2)
@@ -360,7 +360,7 @@ struct MoveToGroupPicker: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(group.name).foregroundStyle(Color.primary)
-                                    Text(group.count == 0 ? String(localized: "No categories") : String(localized: "\(group.count) categories"))
+                                    Text(group.count == 0 ? String(localized: "No categories") : String(localized: "\(group.count) categories", locale: .app))
                                         .font(.footnote).foregroundStyle(Color.secondary)
                                 }
                                 Spacer()

@@ -79,8 +79,12 @@ struct WelcomeView: View {
                     .buttonStyle(.borderless)
                     .listRowSeparator(.hidden)
                 } footer: {
-                    Text("Next, add the accounts your money is in. You can change the formats in Settings."
-                         + (leaving?.delete == true ? " The sample budget is deleted once yours opens." : ""))
+                    // Whole sentences, so each is looked up in the app's language.
+                    if leaving?.delete == true {
+                        Text("Next, add the accounts your money is in. You can change the formats in Settings. The sample budget is deleted once yours opens.")
+                    } else {
+                        Text("Next, add the accounts your money is in. You can change the formats in Settings.")
+                    }
                 }
                 Section {
                     if leaving == nil {

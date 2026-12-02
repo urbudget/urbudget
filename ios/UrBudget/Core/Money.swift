@@ -131,11 +131,12 @@ enum Money {
     /// The budget's decimal mark, for the keypad's display.
     static func decimalMark() -> String { format.decimal }
 
-    /// An ISO date in the budget's chosen format.
+    /// An ISO date in the budget's chosen format. In Arabic it's kept left to right: beside Arabic
+    /// words, "2026-12-02" would otherwise come out as "02-12-2026".
     static func date(_ iso: String) -> String {
         let id = lock.withLock { dateFormat }
         guard let date = Dates.day(iso), let formatter = dates[id] ?? dates["iso"] else { return iso }
-        return formatter.string(from: date)
+        return AppLanguage.leftToRight(formatter.string(from: date))
     }
 
     static var monthFirst: Bool { lock.withLock { dateFormat } == "mdy" }

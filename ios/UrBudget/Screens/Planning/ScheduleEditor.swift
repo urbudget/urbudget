@@ -178,7 +178,7 @@ struct ScheduleEditor: View {
     private var scheduleSection: some View {
         let following = ScheduleMath.dates(from: nextDate, anchor: anchorDate, frequency: frequency, count: 4).dropFirst()
         return Section {
-            DatePicker(selection: Binding(get: { Dates.pickerDate(nextDate) }, set: { nextDate = Dates.fromPicker($0) }), displayedComponents: .date) {
+            DayField(iso: $nextDate) {
                 Label { Text(due ? "Next date · Due" : "Next date") } icon: { Image(systemName: "calendar") }
             }
             Picker(selection: $frequency) {

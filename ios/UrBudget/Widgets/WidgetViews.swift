@@ -616,6 +616,102 @@ extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
+// MARK: - Spending
+
+/// Spent today and this month, with Add transaction. The small one is one tap: a new transaction.
+/// On the medium one the figures open Reports and the button a new transaction.
+struct SpendingView: View {
+    var context: WidgetContext?
+    @ShownFamily private var family
+
+    var body: some View {
+        WidgetFrame(context: context) { c in
+            if family == .systemMedium {
+                medium(c)
+            } else {
+                small(c)
+            }
+        }
+    }
+
+    private func small(_ c: WidgetContext) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            WidgetCaption(text: c.t("Spent today"), symbol: nil)
+            SpendingAmount(text: c.money(c.spentToday), size: 30, hide: c.prefs.hideWhileLocked)
+                .widgetAccentable()
+                .padding(.top, 2)
+            Text(c.t("Spent this month")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.wgMuted)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.top, 4)
+            SpendingAmount(text: c.money(c.spentThisMonth), size: 17, hide: c.prefs.hideWhileLocked)
+            Spacer(minLength: 6)
+            SpendingAddButton(text: c.t("Add transaction"))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(WidgetLink.new())
+    }
+
+    private func medium(_ c: WidgetContext) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                WidgetCaption(text: c.t("Spending"), symbol: nil)
+                Spacer()
+                Text(WidgetDates.dayMonth(WidgetDates.iso(c.date), c.locale)).font(.system(size: 12.5)).foregroundStyle(Color.wgMuted)
+            }
+            HStack(spacing: 8) {
+                panel(c.t("Spent today"), c.money(c.spentToday), c)
+                panel(c.t("Spent this month"), c.money(c.spentThisMonth), c)
+            }
+            .padding(.top, 8)
+            Spacer(minLength: 8)
+            Link(destination: WidgetLink.new()) { SpendingAddButton(text: c.t("Add transaction")) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(WidgetLink.reports)
+    }
+
+    private func panel(_ label: String, _ amount: String, _ c: WidgetContext) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.wgMuted).lineLimit(1).minimumScaleFactor(0.8)
+            SpendingAmount(text: amount, size: 22, hide: c.prefs.hideWhileLocked).widgetAccentable()
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .widgetPanel(12)
+    }
+}
+
+private struct SpendingAmount: View {
+    var text: String
+    var size: CGFloat
+    var hide: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size, weight: size > 20 ? .bold : .semibold)).monospacedDigit()
+            .foregroundStyle(Color.wgText)
+            .lineLimit(1).minimumScaleFactor(0.5)
+            .privacySensitive(hide)
+    }
+}
+
+/// The widget's one solid button, across its width: a plus and its words.
+private struct SpendingAddButton: View {
+    var text: String
+    @Environment(\.widgetRenderingMode) private var mode
+
+    var body: some View {
+        Label(text, systemImage: "plus")
+            .font(.system(size: 14, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(mode == .fullColor ? Color.wgOnSolid : Color.primary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(mode == .fullColor ? Color.wgAccent : Color.primary.opacity(0.2), in: Capsule())
+            .widgetAccentable()
+    }
+}
+
 // MARK: - Coming up
 
 struct ComingUpView: View {

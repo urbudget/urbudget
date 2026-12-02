@@ -53,6 +53,15 @@ internal fun groupNames(budget: JSONObject): List<String> {
     return names.toList()
 }
 
+/** Groups a new spending category can go in: every group but the credit card payments one
+ *  (desktop's spendingGroups). A group asked for by name is kept even so. */
+internal fun spendingGroupNames(budget: JSONObject, keeping: String? = null): List<String> {
+    val ordinary = HashSet<String>()
+    val payment = HashSet<String>()
+    budget.rows("categories").forEach { (if (it.text("paymentAccountId").isEmpty()) ordinary else payment).add(it.text("group", "Everyday")) }
+    return groupNames(budget).filter { it in ordinary || it !in payment || it == keeping }
+}
+
 /** Builds the list's model off the main thread, once per budget snapshot and month. */
 internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: String): BudgetModel {
     val currency = budget.text("currency")

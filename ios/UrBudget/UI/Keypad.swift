@@ -47,8 +47,8 @@ struct PadAmount: View {
             .foregroundStyle(color)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
-            .contentTransition(.numericText())
-            .animation(.snappy(duration: 0.15), value: pad.text)
+            // Each key's figure just shows, as typing does: rolling digits are drawn frame by
+            // frame on the main thread, and a key pressed meanwhile waited for them.
     }
 }
 

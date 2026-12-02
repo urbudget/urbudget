@@ -42,6 +42,7 @@ struct UrBudgetApp: App {
                 .background(TapAwayWatcher(taps: tapAway))
                 // The app's language, with Western digits in counts and other numbers, as budgets write them.
                 .environment(\.locale, .app)
+                .environment(\.calendar, .app)
                 .tint(.urAccent)
                 .preferredColorScheme(theme == "dark" ? .dark : theme == "light" ? .light : nil)
                 .task {
@@ -84,6 +85,12 @@ struct RootView: View {
         // `-sample` on a fresh Simulator starts on the sample budget, so a `-open` route has a budget to show.
         if usable.isEmpty, ProcessInfo.processInfo.arguments.contains("-sample") {
             store.createBudget(name: String(localized: "Sample budget"), currency: "USD", sample: true)
+            return
+        }
+        if usable.isEmpty, let name = LaunchRoute.seed,
+           let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+           let data = try? Data(contentsOf: documents.appendingPathComponent(name)) {
+            store.importAsNewBudget(data)
             return
         }
         #endif
@@ -446,13 +453,29 @@ struct MainTabs: View {
     @Environment(\.fold) private var fold
     /// A screen has its foot in use (a selection's actions): the fold's dock steps aside, as the tab bar does.
     @State private var tabsHidden = false
+    /// On a phone More is a sheet over the page, as Android's drawer is: its tab opens it, and the
+    /// page picked there opens on the More tab, with a way back to the tab it was picked over.
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @State private var moreShown = false
+    @State private var morePick: MoreDrawer.Pick?
+    @State private var tabBeforeMore: AppTab = .budget
+    @State private var importing: MoreImport?
+    #if canImport(UIKit)
+    /// Answers a tap on More's tab before the tab bar does (it opens the sheet instead).
+    @State private var tabGate = TabTapGate()
+    #endif
+
+    enum MoreImport: String, Identifiable {
+        case bank, ynab
+        var id: String { rawValue }
+    }
 
     private static let tabs: [(tab: AppTab, title: String, symbol: String)] = [
         (.budget, String(localized: "Budget"), "square.grid.2x2"),
         (.transactions, String(localized: "Transactions"), "arrow.left.arrow.right"),
         (.accounts, String(localized: "Accounts"), "building.columns"),
         (.reports, String(localized: "Reports"), "chart.bar.xaxis"),
-        (.more, String(localized: "More"), "ellipsis.circle"),
+        (.more, String(localized: "More"), "line.3.horizontal"),
     ]
 
     /// The page the assistant is told the app is on while it's open beside it.
@@ -480,7 +503,7 @@ struct MainTabs: View {
                 .overlay(alignment: .bottomLeading) {
                     // On the start side of a fold the tabs stand in a dock that keeps to that side.
                     if !beside, !tabsHidden, fold.docksTabs, let hinge = WideLayout.hinge(across: tabsSpan, fold: fold) {
-                        FoldDock(tabs: Self.tabs, selection: $tab).frame(width: hinge.before).ignoresSafeArea(.keyboard)
+                        FoldDock(tabs: Self.tabs, selection: selection).frame(width: hinge.before).ignoresSafeArea(.keyboard)
                     }
                 }
                 .onPreferenceChange(TabsHiddenKey.self) { tabsHidden = $0 }
@@ -523,18 +546,13 @@ struct MainTabs: View {
 
     private var tabs: some View {
         tabView
-            // The main pages are worked out a moment after the budget or its month settles, while
-            // another is open, so each opens on its content the first time too.
-            .task(id: "\(store.pageOwner ?? "")|\(store.month)|\(store.budget != nil)") {
-                guard store.budget != nil else { return }
-                await PageWarm.run(PageWarm.pages(store), owner: store.pageOwner)
-            }
+            .background { PageWarmer() }
             .measuringWidth($width)
             .environment(\.windowWidth, width)
             .background {
             // Hidden buttons carry ⌘1–⌘5, as the desktop's sidebar shortcuts do.
                 ForEach(Array(Self.tabs.enumerated()), id: \.offset) { index, destination in
-                    Button { tab = destination.tab } label: { Text(verbatim: "") }
+                    Button { selection.wrappedValue = destination.tab } label: { Text(verbatim: "") }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                         .hidden()
                 }
@@ -546,6 +564,49 @@ struct MainTabs: View {
             // The assistant, asked for by a message over the tabs (an import's "Categorize with
             // the assistant"), which no screen of its own could present.
             .assistant(Binding(get: { AppActions.shared.asking }, set: { AppActions.shared.asking = $0 }))
+            .onChange(of: tab) { old, new in if new == .more, old != .more { tabBeforeMore = old } }
+            #if canImport(UIKit)
+            .onChange(of: widthClass, initial: true) { _, width in
+                let sheet = $moreShown
+                tabGate.takesLast = { width == .compact }
+                tabGate.tapped = { sheet.wrappedValue = true }
+            }
+            #endif
+            .sheet(isPresented: $moreShown, onDismiss: openPicked) {
+                MoreDrawer { pick in
+                    morePick = pick
+                    moreShown = false
+                }
+            }
+            .sheet(item: $importing) { kind in
+                switch kind {
+                case .bank: BankFileImportView()
+                case .ynab: YnabImportView()
+                }
+            }
+    }
+
+    /// The tab picked: on a phone More opens its sheet over the page instead (a tap on its tab is
+    /// caught before this by `tabGate`; this is for ⌘5 and the fold's dock).
+    private var selection: Binding<AppTab> {
+        Binding(get: { tab }, set: { new in
+            if new == .more, widthClass == .compact { moreShown = true } else { tab = new }
+        })
+    }
+
+    /// Opens what was picked on More's sheet, once it has gone.
+    private func openPicked() {
+        guard let pick = morePick else { return }
+        morePick = nil
+        switch pick {
+        case .page(let page):
+            AppActions.shared.moreRequest = .init(page: page)
+            tab = .more
+        case .assistant:
+            if !AppActions.shared.openBeside(nil) { AppActions.shared.asking = AssistantRequest() }
+        case .bankImport: importing = .bank
+        case .ynabImport: importing = .ynab
+        }
     }
 
     /// Goes where a card of the assistant asked: the Transactions tab showing its transactions
@@ -612,14 +673,14 @@ struct MainTabs: View {
     /// On iPad (iOS 18 and later) the tabs can also open as a sidebar; on iPhone they're the tab bar.
     @ViewBuilder private var tabView: some View {
         if #available(iOS 18.0, *) {
-            TabView(selection: $tab) {
+            TabView(selection: selection) {
                 ForEach(Self.tabs, id: \.tab) { item in
                     Tab(item.title, systemImage: item.symbol, value: item.tab) { screen(item.tab) }
                 }
             }
             .tabViewStyle(.sidebarAdaptable)
         } else {
-            TabView(selection: $tab) {
+            TabView(selection: selection) {
                 ForEach(Self.tabs, id: \.tab) { item in
                     screen(item.tab).tabItem { Label(item.title, systemImage: item.symbol) }.tag(item.tab)
                 }
@@ -631,17 +692,44 @@ struct MainTabs: View {
         // Accounts and More have no detail of their own: on a fold they keep to its start side.
         Group {
             switch tab {
-            case .budget: BudgetView()
+            case .budget: BudgetTab()
             case .transactions: RegisterTab(target: register).id(registerShown)
             case .accounts: FoldPage { AccountsView() }
             case .reports: ReportsView()
-            case .more: FoldPage { MoreView() }
+            case .more: FoldPage { MoreView(leave: { self.tab = tabBeforeMore }) }
             }
         }
         .tabBarOffFold()
         // The messages over the tabs stand just above the tab bar.
         .toastFloor()
+        #if canImport(UIKit)
+        .background(TabTapGateProbe(gate: tabGate))
+        #endif
     }
+}
+
+/// Works the main pages out a moment after the budget or its month settles, while another is
+/// open, so each opens on its content the first time too; and again after an edit, for the ones
+/// waiting behind the page in use (`PageWarm`). A view of its own: read by the tabs, the budget's
+/// version had them, and every tab's page with them, worked through again at each edit.
+private struct PageWarmer: View {
+    @Environment(BudgetStore.self) private var store
+
+    var body: some View {
+        Color.clear
+            .task(id: "\(store.pageOwner ?? "")|\(store.month)|\(store.budget != nil)|\(store.version)|\(store.summary != nil)") {
+                guard store.budget != nil else { return }
+                await PageWarm.run(PageWarm.pages(store), owner: store.pageOwner)
+            }
+    }
+}
+
+/// Budget's tab. It has nothing of its own to compare, so the tabs drawn again (another tab picked,
+/// More's sheet opened) leave it alone: `BudgetView` keeps settings (`@AppStorage`) that SwiftUI
+/// can't see are unchanged, and made anew by the tabs it was drawn again, every row with it, at each
+/// tap on the tab bar.
+private struct BudgetTab: View {
+    var body: some View { BudgetView() }
 }
 
 /// What the transaction editor opens with: a transaction to edit, or the account a new one goes in.
@@ -657,11 +745,18 @@ struct TransactionEditorRequest: Identifiable {
     var guided = false
 }
 
+/// Whether a page's add button is shrunk. Kept apart from the page, so the button alone redraws
+/// when a scroll turns, not the page and its list with it (which stalled a flick as it began).
+@MainActor @Observable final class AddButtonShrink {
+    var compact = false
+}
+
 /// "+ Transaction" floats above the tab bar on Liquid Glass, as Android's floats on its frosted
 /// glass, and shrinks to its plus while a list scrolls down (see `shrinksAddButton`).
 struct AddTransactionButton: View {
     var account = ""
-    var compact = false
+    /// Its page's scrolling, which shrinks it (`shrinksAddButton`).
+    var shrink: AddButtonShrink?
     /// The tour stop it is (Budget's, or the Transactions tab's), when a tour points at it.
     var guide: GuideStop?
     @State private var editing: TransactionEditorRequest?
@@ -677,6 +772,7 @@ struct AddTransactionButton: View {
     }
 
     var body: some View {
+        let compact = shrink?.compact ?? false
         Button {
             let request = TransactionEditorRequest(account: account)
             if let pane { pane.open(request) } else { editing = request }
@@ -726,14 +822,14 @@ extension View {
         }
     }
 
-    /// Sets `compact` while the list scrolls down and clears it when it scrolls back up, as
-    /// Android's add button shrinks. iOS 17 keeps the button full size.
-    @ViewBuilder func shrinksAddButton(_ compact: Binding<Bool>) -> some View {
+    /// Shrinks the page's add button while the list scrolls down and brings it back when it
+    /// scrolls up, as Android's add button shrinks. iOS 17 keeps the button full size.
+    @ViewBuilder func shrinksAddButton(_ shrink: AddButtonShrink) -> some View {
         if #available(iOS 18.0, *) {
             onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { old, new in
-                if new < 24 { compact.wrappedValue = false }
-                else if new > old + 6 { compact.wrappedValue = true }
-                else if new < old - 6 { compact.wrappedValue = false }
+                if new < 24 { shrink.compact = false }
+                else if new > old + 6 { shrink.compact = true }
+                else if new < old - 6 { shrink.compact = false }
             }
         } else {
             self

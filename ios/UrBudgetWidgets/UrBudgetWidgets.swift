@@ -14,6 +14,7 @@ struct UrBudgetWidgets: WidgetBundle {
         EnvelopesWidget()
         UnassignedWidget()
         QuickAddWidget()
+        SpendingWidget()
         ComingUpWidget()
         MonthWidget()
         NeedsYouWidget()
@@ -123,6 +124,15 @@ struct QuickAddWidget: Widget {
         StaticConfiguration(kind: "QuickAdd", provider: BudgetProvider()) { QuickAddView(context: $0.context) }
             .configurationDisplayName(name("Quick add"))
             .description(name("Record a purchase, with the payees you use most filled in."))
+            .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct SpendingWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "Spending", provider: BudgetProvider()) { SpendingView(context: $0.context) }
+            .configurationDisplayName(name("Spending"))
+            .description(name("What you've spent today and this month, and a button to add a transaction."))
             .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

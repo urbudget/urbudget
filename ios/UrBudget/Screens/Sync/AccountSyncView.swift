@@ -378,7 +378,7 @@ struct AccountSyncView: View {
         case .syncing:
             return String(localized: "Syncing…")
         case .needsYou(let count):
-            return String(localized: "\(count) budgets need you. See Budgets below.")
+            return String(localized: "\(count) budgets need you. See Budgets below.", locale: .app)
         case .offline:
             return String(localized: "Sync is on, but this device is offline. Changes sync when it's back online.")
         case .failed(let message):

@@ -12,6 +12,28 @@ func quickAssignParams(_ budget: JSON, month: String, mode: String, categories: 
             "asOfMonth": .string(reference)]
 }
 
+/// The sheets a category's sheet opens over itself, kept out of its body. There, each was a new
+/// sheet to SwiftUI every time the body ran (what a sheet shows read the page's state), and a
+/// change of the page's own height made in the same update was lost: the keypad came up with the
+/// sheet still at half height, over the amount being typed. Here they change only with the
+/// category.
+private struct CategorySheetOpens: ViewModifier {
+    @Environment(BudgetStore.self) private var store
+    var categoryId: String
+    @Binding var noting: Bool
+    @Binding var lesson: GuideLessonRequest?
+    @Binding var paying: String?
+    @Binding var loanFor: String?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $noting) { NoteEditor(categoryId: categoryId) }
+            .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
+            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
+    }
+}
+
 /// A category's details, as a sheet: what's available and why, Assigned edited on the keypad (with
 /// YNAB's per-category shortcuts), this month's moves, the note, and its other editors a step in.
 struct CategorySheet: View {
@@ -19,7 +41,6 @@ struct CategorySheet: View {
     @Environment(\.dismiss) private var dismiss
     /// The category shown; the arrows step to the one before or after it on Budget.
     @State private var categoryId: String
-    var startAssigning: Bool
     /// Moves money for a category, "to" or "from" it.
     var move: (_ category: String, _ direction: String) -> Void
     var transactions: (RegisterTarget) -> Void
@@ -30,11 +51,16 @@ struct CategorySheet: View {
     /// budget can mark its row.
     var shows: ((String) -> Void)?
 
-    init(categoryId: String, startAssigning: Bool, move: @escaping (_ category: String, _ direction: String) -> Void,
+    /// `assigning`: what's assigned to the category this month, to open on the keypad with that
+    /// amount on it (a tap on a row's Assigned); none opens on the details.
+    init(categoryId: String, assigning: Int64? = nil, move: @escaping (_ category: String, _ direction: String) -> Void,
          transactions: @escaping (RegisterTarget) -> Void, startRoute: CategoryRoute? = nil,
          close: (() -> Void)? = nil, shows: ((String) -> Void)? = nil) {
         _categoryId = State(initialValue: categoryId)
-        self.startAssigning = startAssigning
+        // On the keypad from the first frame. Opened on the details and turned to the keypad as
+        // it appeared, the sheet was built twice over, and grew from half height on its way up.
+        _editingAssigned = State(initialValue: assigning != nil)
+        _pad = State(initialValue: PadState(assigning))
         self.move = move
         self.transactions = transactions
         self.startRoute = startRoute
@@ -69,7 +95,6 @@ struct CategorySheet: View {
     @State private var error: String?
     @State private var route: [CategoryRoute] = []
     @State private var noting = false
-    @State private var started = false
     @State private var paying: String?
     @State private var loanFor: String?
     /// How this category's Available adds up, for the month shown (GuideLearn.swift).
@@ -102,25 +127,17 @@ struct CategorySheet: View {
         // A page opened from the sheet (the target, the name and note) is a form, and has the full height.
         .sheetDetents(editingAssigned || !route.isEmpty ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
-        .onAppear {
-            guard !started else { return }
-            started = true
-            if startAssigning { beginAssigning() }
-        }
         .loadPage("category.suggestions", scope: SuggestionScope(category: categoryId, month: store.month),
                   version: "\(store.version)|\(editingAssigned)", into: $suggestions) { [categoryId, editingAssigned] in
             try await loadSuggestions(categoryId, editing: editingAssigned)
         }
-        .sheet(isPresented: $noting) { NoteEditor(categoryId: categoryId) }
-        .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
+        .modifier(CategorySheetOpens(categoryId: categoryId, noting: $noting, lesson: $lesson, paying: $paying, loanFor: $loanFor))
         .task(id: "\(store.version)|\(store.month)|\(categoryId)") {
             let next = await Guide.explain(store, ["kind": "category", "id": .string(categoryId)])
             guard !Task.isCancelled else { return }
             // Another category's sum goes at once; this one's new figures move in.
             if next?.categoryId != explanation?.categoryId { explanation = next } else if next != explanation { withAnimation(.snappy) { explanation = next } }
         }
-        .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-        .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
         .assistant($asking)
         .sensoryFeedback(.selection, trigger: categoryId)
         .onChange(of: categoryId) { _, id in shows?(id) }
@@ -231,6 +248,9 @@ struct CategorySheet: View {
                         .lineLimit(1).minimumScaleFactor(0.5)
                         // What an assignment leaves rolls in, with the sheet staying open on it.
                         .contentTransition(.numericText(value: Double(available)))
+                        // Another category's figure is another figure: it doesn't roll out of the
+                        // last one's (rolling digits are drawn frame by frame on the main thread).
+                        .id(categoryId)
                     Text(state.status == "negative" ? "Overspent" : state.status == "credit" ? "Overspent on a card" : payment ? "Set aside for the card" : "Available")
                         .foregroundStyle(Color.secondary)
                     if let words {
@@ -260,6 +280,7 @@ struct CategorySheet: View {
                         } else {
                             Text(money(assigned, currency)).monospacedDigit().foregroundStyle(Color.urAccent)
                                 .contentTransition(.numericText(value: Double(assigned)))
+                                .id(categoryId)
                             Image(systemName: "pencil").foregroundStyle(Color.urAccent)
                         }
                     }

@@ -371,7 +371,14 @@ struct ToastAction {
 final class BudgetStore {
     private(set) var loading = true
     private(set) var busy = false
-    private(set) var budget: JSON?
+    /// Set only with a new `version`, so it's always a change: screens are told without the two
+    /// whole budgets being compared first, which an observed property's setter otherwise does on
+    /// the main thread (a large budget took several milliseconds every edit).
+    private(set) var budget: JSON? {
+        get { access(keyPath: \.budget); return budgetValue }
+        set { withMutation(keyPath: \.budget) { budgetValue = newValue } }
+    }
+    @ObservationIgnored private var budgetValue: JSON?
     private(set) var summary: JSON?
     private(set) var calculationError: String?
     private(set) var month = Dates.currentMonth

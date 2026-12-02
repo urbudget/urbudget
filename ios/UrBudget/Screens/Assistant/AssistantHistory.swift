@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Saved conversations: search them by title, open one, rename it, or delete it from this device.
 struct AssistantHistorySheet: View {
+    /// Exports the open conversation, offered here as on Android; nil while there's nothing to export.
+    var export: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     private let controller = AssistantController.shared
     @State private var deleting: String?
@@ -30,6 +32,11 @@ struct AssistantHistorySheet: View {
             .navigationTitle("Conversations")
             .inlineTitle()
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if let export {
+                        Button { export() } label: { Label("Export conversation", systemImage: "square.and.arrow.up") }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .task { controller.reloadHistory() }

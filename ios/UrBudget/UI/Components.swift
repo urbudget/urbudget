@@ -225,14 +225,19 @@ struct AmountField: View {
 
     var body: some View {
         if labeled {
-            LabeledContent {
-                // Room for the amount; the label keeps the rest of the row.
+            // A row of its own rather than LabeledContent, whose row keeps one line's height: a long
+            // label ("Expected monthly income (USD)") wraps on a small phone and the row grows, never "…".
+            HStack(spacing: 12) {
+                Text(title)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+                // Room for the amount, at least a few digits' worth; the label keeps the rest of the row.
                 TextField(title, text: $text, prompt: Text(Money.editable(0)))
                     .decimalKeyboard().monospacedDigit().multilineTextAlignment(Self.endAlignment)
                     .amountDirection()
-                    .frame(maxWidth: 150)
-            } label: {
-                Text(title).layoutPriority(1)
+                    .frame(minWidth: 96, maxWidth: 150)
             }
         } else {
             TextField(title, text: $text).decimalKeyboard().monospacedDigit()
@@ -275,7 +280,49 @@ struct DayPicker: View {
     @Binding var iso: String
 
     var body: some View {
-        DatePicker(title, selection: Binding(get: { Dates.pickerDate(iso) }, set: { iso = Dates.fromPicker($0) }), displayedComponents: .date)
+        DayField(iso: $iso) { Text(title) }
+    }
+}
+
+/// A form row's day, written as the budget writes dates ("02/12/2026"), as Android's date field
+/// shows it, in a pill like the system's; a tap opens the calendar. The system's own pill would write
+/// it in the phone's format instead, beside rows in the budget's.
+struct DayField<Title: View>: View {
+    @Binding var iso: String
+    /// The first and last days that can be chosen, if any.
+    var earliest: String?
+    var latest: String?
+    @ViewBuilder var title: Title
+    @State private var open = false
+
+    var body: some View {
+        LabeledContent {
+            Button { open = true } label: {
+                Text(Money.date(iso))
+                    .monospacedDigit()
+                    .foregroundStyle(open ? Color.urAccent : Color.primary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $open) { calendar }
+        } label: {
+            title
+        }
+    }
+
+    private var calendar: some View {
+        let lower = earliest.map(Dates.pickerDate) ?? .distantPast
+        let upper = latest.map(Dates.pickerDate) ?? .distantFuture
+        // Choosing a day is the answer: the calendar closes, as the system's does on a phone.
+        return DatePicker(selection: Binding(get: { Dates.pickerDate(iso) }, set: { iso = Dates.fromPicker($0); open = false }),
+                          in: lower...upper, displayedComponents: .date) { EmptyView() }
+            .datePickerStyle(.graphical)
+            .labelsHidden()
+            .frame(width: 320)
+            .padding(8)
+            .presentationCompactAdaptation(.popover)
     }
 }
 
@@ -410,10 +457,13 @@ extension View {
 /// dark, where iOS has black and charcoal). A row that sets its own `listRowBackground` keeps it:
 /// what a row says of itself wins over this, said around all of them.
 struct AppList<Content: View>: View {
+    /// Rows picked by their ids, for a list whose tap and hold are its own
+    /// (`contextMenu(forSelectionType:menu:primaryAction:)`); none by default.
+    var selection: Binding<Set<String>>? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
-        List { content.appRows() }.appGround()
+        List(selection: selection) { content.appRows() }.appGround()
     }
 }
 

@@ -20,6 +20,8 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertEqual(snapshot.nudges.first?.kind, "overspent")
         XCTAssertEqual(snapshot.nudges.first?.categoryId, "sample-gifts")
         XCTAssertEqual(snapshot.spending.days.count, 17)
+        // Today's own spending is the last day's step in the running total.
+        XCTAssertEqual(snapshot.spending.today, max(0, snapshot.spending.days[16] - snapshot.spending.days[15]))
         // Every category the engine sends round-trips through the file the app writes.
         let file = WidgetFile(language: "en", snapshot: snapshot)
         let again = try JSONDecoder().decode(WidgetFile.self, from: JSONEncoder().encode(file))
@@ -139,6 +141,28 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertTrue(january.nudges.isEmpty)
     }
 
+    /// Spending's figures: the engine's today and month on the day it was written; nothing yet on a
+    /// new day before the app runs; and a file from an earlier app, with no today, still adds up.
+    func testSpentTodayAndThisMonth() {
+        var file = WidgetSample.file()
+        let spending = file.snapshot!.spending
+        let today = WidgetContext(file: file, prefs: WidgetPrefs(), date: WidgetSample.date)
+        XCTAssertEqual(today.spentToday, 7600)
+        XCTAssertEqual(today.spentThisMonth, spending.spent)
+        let midnight = WidgetDates.midnights(after: WidgetSample.date, count: 1)[0]
+        let tomorrow = WidgetContext(file: file, prefs: WidgetPrefs(), date: midnight)
+        XCTAssertEqual(tomorrow.spentToday, 0)
+        XCTAssertEqual(tomorrow.spentThisMonth, spending.spent)
+        file.snapshot!.spending.today = nil
+        XCTAssertEqual(WidgetContext(file: file, prefs: WidgetPrefs(), date: WidgetSample.date).spentToday, 7600)
+        // A new month with last month's figures shows nothing of them.
+        let january = WidgetContext(file: file, prefs: WidgetPrefs(), date: WidgetDates.day("2027-01-01")!)
+        XCTAssertEqual(january.spentToday, 0)
+        XCTAssertEqual(january.spentThisMonth, 0)
+        // The whole small widget, and the medium one's button, open a new transaction.
+        XCTAssertEqual(WidgetRoute(WidgetLink.new()), .new(payee: "", category: "", account: ""))
+    }
+
     func testLeftToSpendPicksTheBusiestCategory() {
         let context = WidgetContext(file: WidgetSample.file(), prefs: WidgetPrefs(), date: WidgetSample.date)
         XCTAssertEqual(context.spendCategory(nil)?.id, "dining")
@@ -169,6 +193,9 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertTrue(context.money(1240).hasPrefix("\u{2066}"))
         XCTAssertTrue(context.nudges[0].title.contains("القهوة"), context.nudges[0].title)
         XCTAssertEqual(context.t("\(3) need a category"), "3 معاملات تحتاج إلى فئة")
+        XCTAssertEqual(context.t("Spent today"), "المُنفَق اليوم")
+        XCTAssertEqual(context.t("Spent this month"), "المُنفَق هذا الشهر")
+        XCTAssertEqual(context.money(context.spentToday), "\u{2066}$76.00\u{2069}")
     }
 
     func testWeeklyNoteIsDueOnceAWeek() {
@@ -272,6 +299,11 @@ final class WidgetRenderTests: XCTestCase {
                 HStack(alignment: .top, spacing: 16) {
                     card(QuickAddView(context: c), .systemMedium, Size.medium, mode: mode)
                     card(AskView(context: c), .systemMedium, Size.medium, mode: mode)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    card(SpendingView(context: c), .systemSmall, Size.small, mode: mode)
+                    card(SpendingView(context: c), .systemMedium, Size.medium, mode: mode)
+                    card(SpendingView(context: WidgetContext(file: c.file, prefs: c.prefs, date: WidgetDates.day("2026-12-18")!)), .systemSmall, Size.small, mode: mode)
                 }
                 HStack(alignment: .top, spacing: 16) {
                     card(WeeklyNoteView(context: c), .systemMedium, Size.medium, mode: mode)

@@ -43,6 +43,8 @@ import UIKit
     private var entries: [String: [Entry]] = [:]
     private var warmed: Set<Mark> = []
     private var open: [String: Int] = [:]
+    /// The pages that have been on screen for this owner.
+    private var visited: Set<String> = []
     /// How many scopes of one page are kept: a few months, accounts or filters to step back to.
     private let depth: Int
     private var memoryWarnings: NSObjectProtocol?
@@ -66,6 +68,7 @@ import UIKit
         self.owner = owner
         entries = [:]
         warmed = []
+        visited = []
     }
 
     /// Lets everything kept go, for the same owner (memory is short).
@@ -98,7 +101,10 @@ import UIKit
     // MARK: Pages on screen, and working ahead
 
     /// A page that loads is on screen (`opened`) until it goes (`closed`); nothing works ahead for it meanwhile.
-    func opened(_ name: String) { open[name, default: 0] += 1 }
+    func opened(_ name: String) {
+        open[name, default: 0] += 1
+        visited.insert(name)
+    }
     func closed(_ name: String) { open[name] = max(0, (open[name] ?? 1) - 1) }
     func isOpen(_ name: String) -> Bool { (open[name] ?? 0) > 0 }
 
@@ -108,6 +114,15 @@ import UIKit
     func wantsWarming(_ name: String, scope: AnyHashable, owner: String?) -> Bool {
         owner == self.owner && !isOpen(name) && !warmed.contains(Mark(name: name, scope: scope))
             && !(entries[name]?.contains { $0.scope == scope } ?? false)
+    }
+
+    /// Whether a page that has been on screen, and isn't now, has fallen behind: what's kept for
+    /// its scope is from another snapshot than `version`. It waits while it's away
+    /// (`PageLoad.asked`); worked out again a moment after the budget settles (`PageWarm`), it
+    /// comes back on the budget as it stands, with nothing left to catch up on in front of anyone.
+    func isBehind(_ name: String, scope: AnyHashable, version: AnyHashable, owner: String?) -> Bool {
+        owner == self.owner && visited.contains(name) && !isOpen(name)
+            && (entries[name]?.contains { $0.scope == scope && $0.version != version } ?? false)
     }
 
     /// Notes that a scope was worked out ahead (or tried), so it isn't again for this owner.
@@ -270,6 +285,24 @@ struct Loaded<Value> {
     /// held, while it's read again.
     static func version(_ version: AnyHashable, refresh: PageRefresh, instance: UUID, visits: Int) -> AnyHashable {
         refresh == .everyVisit ? AnyHashable(Visit(version: version, instance: instance, visits: visits)) : version
+    }
+
+    /// What a page asks for: on screen, `live`. Off screen (`away` is what it asked for as it
+    /// went), it waits with that while only the snapshot moves on: each edit made elsewhere would
+    /// otherwise have it work its figures out and lay its whole list out again behind the page in
+    /// use. Another budget or scope it still follows at once, so what it holds is never another's.
+    static func asked(_ live: PageAsk, away: PageAsk?) -> PageAsk {
+        guard let away, away.place == live.place else { return live }
+        return away
+    }
+
+    /// A page back on screen, its budget changed behind it, catches up as one opening would: on
+    /// what was worked out for this very snapshot while it was away (`PageWarm`), which just
+    /// shows; else it holds what it showed while its load works out the rest.
+    static func comeBack<Value>(_ loaded: inout Loaded<Value>, _ ask: PageAsk, name: String, keep: PageKeep,
+                                instant: (@MainActor () -> Value?)? = nil) {
+        take(&loaded, ask, name: name, keep: keep, instant: instant)
+        if case .kept(let value) = start(loaded, ask, name: name, keep: keep) { loaded.finished(value, for: ask) }
     }
 
     /// What a page shows when it asks: kept for this very snapshot; else held from an earlier

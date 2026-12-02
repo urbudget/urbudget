@@ -608,8 +608,7 @@ private struct BankLinkSheet: View {
                     NavigationLink(value: LinkRoute.account) {
                         LabeledContent("Budget account", value: chosen?.text("name") ?? String(localized: "Choose"))
                     }
-                    DatePicker("First import from", selection: Binding(get: { Dates.pickerDate(from) }, set: { from = Dates.fromPicker($0) }),
-                               in: Dates.pickerDate(Dates.addDays(today, -365))...Dates.pickerDate(today), displayedComponents: .date)
+                    DayField(iso: $from, earliest: Dates.addDays(today, -365), latest: today) { Text("First import from") }
                     Toggle("Reverse bank amount signs", isOn: $flip)
                 } footer: {
                     Text(footer(otherLink: otherLink != nil, chosen: chosen?.text("name") ?? "", lastSync: lastSync))
