@@ -94,10 +94,10 @@ struct EnvelopesIntent: WidgetConfigurationIntent {
     var group: GroupEntity?
 
     static var parameterSummary: some ParameterSummary {
-        When(\.$show, .equalTo, .pinned) {
+        When(\EnvelopesIntent.$show, .equalTo, .pinned) {
             Summary("\(\.$show) \(\.$categories)")
         } otherwise: {
-            When(\.$show, .equalTo, .group) {
+            When(\EnvelopesIntent.$show, .equalTo, .group) {
                 Summary("\(\.$show) \(\.$group)")
             } otherwise: {
                 Summary("\(\.$show)")
