@@ -446,7 +446,9 @@ struct TransactionsList: View {
             }
     }
 
-    var body: some View {
+    /// The register with the sheets that record or change one thing. Kept apart from `body` so
+    /// the compiler checks two shorter chains (a long one times out on older Xcodes).
+    private var withSheets: some View {
         decorated
             .cover(item: $editing) { TransactionEditor(request: $0) }
             .navigationDestination(item: $jump) { TransactionsList(target: $0) }
@@ -459,6 +461,10 @@ struct TransactionsList: View {
             .assistant($asking)
             .sheet(item: $accountForm) { AccountForm(request: $0) }
             .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
+    }
+
+    var body: some View {
+        withSheets
             .sheet(isPresented: $bulkCategory) {
                 NavigationStack {
                     CategoryPicker(title: String(localized: "Categorize \(selected.count)", locale: .app), month: Dates.currentMonth, selected: "",
