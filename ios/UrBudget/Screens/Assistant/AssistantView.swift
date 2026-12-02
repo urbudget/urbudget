@@ -730,7 +730,7 @@ struct AssistantView: View {
     }
 
     /// Questions to start with, put in the message field in the app's language.
-    private static let suggestions = [String(localized: "Where is my money going this month?"), String(localized: "Help me cover overspending"),
+    private static let suggestions = [String(localized: "Where is my money going this month?"), String(localized: "Help me fix overspending"),
                                       String(localized: "Make a report of this month's budget")]
 
     /// A row's name in the scroll view, for going to it.

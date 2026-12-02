@@ -12306,16 +12306,6 @@
         }
       }
     },
-    "Help me cover overspending" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ساعدني في تغطية الإنفاق الزائد"
-          }
-        }
-      }
-    },
     "Help me with %@ this month." : {
       "comment" : "Starts a question to the assistant about a category.",
       "localizations" : {
@@ -32886,16 +32876,6 @@
         }
       }
     },
-    "A scheduled bill due this week whose category is short" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فاتورة مجدولة تستحق هذا الأسبوع وينقص فئتَها المال"
-          }
-        }
-      }
-    },
     "Add a category to your budget." : {
       "localizations" : {
         "ar" : {
@@ -33036,26 +33016,6 @@
         }
       }
     },
-    "Bills that aren't funded" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فواتير غير مموَّلة"
-          }
-        }
-      }
-    },
-    "Card spending to cover" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "إنفاق بالبطاقة يحتاج إلى تغطية"
-          }
-        }
-      }
-    },
     "Cards the assistant proposed that you haven't applied or discarded" : {
       "localizations" : {
         "ar" : {
@@ -33132,26 +33092,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "اربط خدمة ذكاء اصطناعي، ثم شغّل الملاحظة الأسبوعية من الإعدادات › الأدوات."
-          }
-        }
-      }
-    },
-    "Cover it" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "غطِّها"
-          }
-        }
-      }
-    },
-    "Cover it from another category." : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "غطِّها من فئة أخرى."
           }
         }
       }
@@ -33296,26 +33236,6 @@
         }
       }
     },
-    "Help me cover the overspending in %@" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ساعدني في تغطية الإنفاق الزائد في ⁨%@⁩"
-          }
-        }
-      }
-    },
-    "Help me fund %@ before %@" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ساعدني في تمويل ⁨%1$@⁩ قبل ⁨%2$@⁩"
-          }
-        }
-      }
-    },
     "Hide amounts while locked" : {
       "localizations" : {
         "ar" : {
@@ -33422,16 +33342,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "لم يُخصَّص شيء"
-          }
-        }
-      }
-    },
-    "Nothing overspent, and this week's bills are funded." : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لا إنفاق زائد، وفواتير هذا الأسبوع مموَّلة."
           }
         }
       }
@@ -33666,16 +33576,6 @@
         }
       }
     },
-    "Tap to cover it" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اضغط لتغطيتها"
-          }
-        }
-      }
-    },
     "The assistant on widgets" : {
       "localizations" : {
         "ar" : {
@@ -33762,16 +33662,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "غير المخصَّص ⁨%@⁩"
-          }
-        }
-      }
-    },
-    "Unassigned can cover it." : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يمكن لغير المخصَّص تغطيتها."
           }
         }
       }
@@ -34529,6 +34419,116 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ابدأ المراجعة"
+          }
+        }
+      }
+    },
+    "Unassigned has enough for it." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في «غير المخصَّص» ما يكفيها."
+          }
+        }
+      }
+    },
+    "Move money to it from another category." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقل إليها المال من فئة أخرى."
+          }
+        }
+      }
+    },
+    "Help me fix the overspending in %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ساعدني في معالجة الإنفاق الزائد في ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Help me set money aside for %@ before %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ساعدني في تجنيب المال لـ ⁨%1$@⁩ قبل ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "Card spending not set aside" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنفاق بالبطاقة بلا مال مُجنَّب"
+          }
+        }
+      }
+    },
+    "Tap to move money" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اضغط لنقل المال"
+          }
+        }
+      }
+    },
+    "Nothing overspent, and this week's bills have what they need." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا إنفاق زائد، ولفواتير هذا الأسبوع ما تحتاجه."
+          }
+        }
+      }
+    },
+    "Help me fix overspending" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ساعدني في معالجة الإنفاق الزائد"
+          }
+        }
+      }
+    },
+    "Bills that are short" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فواتير ينقصها المال"
+          }
+        }
+      }
+    },
+    "A scheduled bill due this week whose category doesn't have enough yet" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فاتورة مجدولة مستحقة هذا الأسبوع لا يكفيها ما في فئتها بعد"
+          }
+        }
+      }
+    },
+    "Money set aside" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المال مُجنَّب"
           }
         }
       }

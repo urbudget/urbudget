@@ -3690,7 +3690,7 @@
     <string name="widget_quick_name">إضافة سريعة</string>
     <string name="widget_quick_description">معاملة جديدة، مع الجهات التي تتعامل معها أكثر.</string>
     <string name="widget_coming_up">القادم</string>
-    <string name="widget_coming_up_description">الفواتير المستحقة في الأسبوعين القادمين، وهل خُصِّص لكل منها مالها.</string>
+    <string name="widget_coming_up_description">الفواتير المستحقة في الأسبوعين القادمين، وهل جُنِّب لكل منها مالها.</string>
     <string name="widget_month_name">الشهر</string>
     <string name="widget_month_description">مجاميع الشهر، والإنفاق مقارنةً بوتيرة منتظمة، وما يحتاج إليك.</string>
     <string name="widget_needs_you">يحتاج إليك</string>
@@ -3703,7 +3703,7 @@
     <string name="widget_nudges_title">التنبيهات</string>
     <string name="widget_nudges_detail">تُحسب على هذا الهاتف. يظهر كل منها في الأظرف ويحتاج إليك إلى أن تعالجه.</string>
     <string name="widget_set_overspent">الإنفاق الزائد</string>
-    <string name="widget_set_bills">فواتير لم يُخصَّص لها مالها</string>
+    <string name="widget_set_bills">فواتير ينقصها مال</string>
     <string name="widget_set_needs_category">تحتاج إلى فئة</string>
     <string name="widget_set_running_out">فئة توشك أن تنفد مبكرًا</string>
     <string name="widget_set_running_out_detail">بحسب سرعة الإنفاق منها هذا الشهر</string>
@@ -3730,8 +3730,8 @@
     <string name="widget_overspent">تجاوز الإنفاق</string>
     <string name="widget_left_of">متبقٍّ من \u2068%1$s\u2069</string>
     <string name="widget_available">متاح</string>
-    <string name="widget_cover_from_unassigned">غطِّه من غير المخصَّص</string>
-    <string name="widget_cover_from_another">غطِّه من فئة أخرى</string>
+    <string name="widget_cover_from_unassigned">انقل المال من «غير المخصَّص»</string>
+    <string name="widget_cover_from_another">انقل المال من فئة أخرى</string>
     <string name="widget_nothing_left">لم يبقَ شيء هذا الشهر</string>
     <string name="widget_status_overspent">تجاوز الإنفاق</string>
     <string name="widget_status_needs">يحتاج إلى مال</string>
@@ -3746,7 +3746,7 @@
     <string name="widget_status_assigned">خُصِّص كله</string>
     <string name="widget_tap_to_assign">اضغط للتخصيص</string>
     <string name="widget_over_assigned">المخصَّص أكثر مما لديك</string>
-    <string name="widget_every_dollar">لكل مبلغ مهمة</string>
+    <string name="widget_every_dollar">خُصِّص مالك كله</string>
     <string name="widget_quick_last">الأخيرة: \u2068%1$s\u2069</string>
     <string name="widget_quick_title">إضافة معاملة</string>
     <string name="widget_quick_new">+ جديدة</string>
@@ -3754,7 +3754,7 @@
     <string name="widget_next_14_days">خلال 14 يومًا</string>
     <string name="widget_nothing_due">لا شيء مستحق في الأسبوعين القادمين</string>
     <string name="widget_short">ينقصه \u2068%1$s\u2069</string>
-    <string name="widget_funded">مموَّل</string>
+    <string name="widget_funded">مُجنَّب</string>
     <string name="widget_next_month">الشهر القادم</string>
     <string name="widget_assigned">المخصَّص</string>
     <string name="widget_spent">المُنفَق</string>
@@ -3764,7 +3764,7 @@
     <string name="widget_spent_of">أُنفق \u2068%1$s\u2069 من \u2068%2$s\u2069</string>
     <string name="widget_even_pace">المتقطّع: وتيرة منتظمة</string>
     <string name="widget_all_clear">كل شيء على ما يرام</string>
-    <string name="widget_all_clear_detail">لا إنفاق زائد، وكل فاتورة مستحقة هذا الأسبوع مموَّلة.</string>
+    <string name="widget_all_clear_detail">لا إنفاق زائد، ولكل فاتورة مستحقة هذا الأسبوع مالها المُجنَّب.</string>
     <string name="widget_read_receipt">قراءة إيصال</string>
     <string name="widget_this_week">هذا الأسبوع</string>
     <string name="widget_from_assistant">من مساعدك</string>
@@ -3780,16 +3780,16 @@
     <string name="widget_ask_over_assigned">خصّصت أكثر مما لدي. من أين أستعيد الفرق؟</string>
     <string name="widget_nudge_overspent">تجاوزت \u2068%1$s\u2069 بمقدار \u2068%2$s\u2069</string>
     <string name="widget_nudge_overspent_plain">تجاوزت \u2068%1$s\u2069 حدّها</string>
-    <string name="widget_nudge_overspent_cover">يمكن تغطيتها من غير المخصَّص.</string>
+    <string name="widget_nudge_overspent_cover">في «غير المخصَّص» ما يكفيه.</string>
     <string name="widget_nudge_overspent_move">انقل مالًا من فئة أخرى.</string>
-    <string name="widget_cover_it">غطِّه</string>
-    <string name="widget_ask_cover">ساعدني في تغطية الإنفاق الزائد في \u2068%1$s\u2069</string>
+    <string name="widget_cover_it">نقل المال</string>
+    <string name="widget_ask_cover">ساعدني في معالجة الإنفاق الزائد في \u2068%1$s\u2069</string>
     <string name="widget_nudge_bill">تستحق \u2068%1$s\u2069 في \u2068%2$s\u2069</string>
-    <string name="widget_nudge_bill_plain">لم يُخصَّص مالها كاملًا بعد.</string>
+    <string name="widget_nudge_bill_plain">لم يُجنَّب مالها كله بعد.</string>
     <string name="widget_nudge_bill_short">ينقصها \u2068%1$s\u2069.</string>
     <string name="widget_assign">خصِّص</string>
     <string name="widget_assign_amount">خصِّص \u2068%1$s\u2069</string>
-    <string name="widget_ask_bill">ساعدني في تمويل \u2068%1$s\u2069 قبل \u2068%2$s\u2069</string>
+    <string name="widget_ask_bill">ساعدني في تجنيب المال لـ\u2068%1$s\u2069 قبل \u2068%2$s\u2069</string>
     <string name="widget_categorize">صنِّف</string>
     <string name="widget_nudge_running_out">قد تنفد \u2068%1$s\u2069 قرابة \u2068%2$s\u2069</string>
     <string name="widget_nudge_running_out_detail">الإنفاق \u2068%1$s\u2069 في اليوم؛ و\u2068%2$s\u2069 في اليوم يكفي الشهر.</string>
@@ -3802,7 +3802,7 @@
     <string name="widget_automatic">تلقائي</string>
     <string name="widget_automatic_detail">الفئة التي أنفقت منها أكثر هذا الأسبوع</string>
     <string name="widget_mode_attention">ما يحتاج إلى انتباه أولًا</string>
-    <string name="widget_mode_attention_detail">الفئات المتجاوزة والناقصة في الأعلى</string>
+    <string name="widget_mode_attention_detail">الفئات المتجاوزة، والتي ينقصها ما تحتاجه، في الأعلى</string>
     <string name="widget_mode_pinned">مثبّتة</string>
     <string name="widget_mode_pinned_detail">حتى ست فئات تختارها</string>
     <string name="widget_mode_group">مجموعة واحدة</string>

@@ -237,6 +237,7 @@ struct MoreView: View {
         case "settings": path = [.settings]
         case "assistantSettings": path = [.assistantSettings]
         case "learn": path = [.learn]
+        case "widgets": path = [.settings, .widgets]
         case "assistant": if !AppActions.shared.openBeside(nil) { sheet = .assistant }
         case "bankImport": sheet = .bankImport
         case "ynab": sheet = .ynabImport
@@ -283,7 +284,7 @@ struct MoreRow: View {
 /// Where a debug build opens at launch: `-tab accounts`, `-open sync`. Release builds ignore it.
 enum LaunchRoute {
     static let morePages: Set<String> = ["library", "sync", "schedules", "loans", "payees", "banks", "brokers", "settings",
-                                         "assistantSettings", "assistant", "bankImport", "ynab", "learn"]
+                                         "assistantSettings", "assistant", "bankImport", "ynab", "learn", "widgets"]
     static let accountPages: Set<String> = ["register", "networth", "loanRegister", "cardRegister"]
     static var initialTab: AppTab {
         tab ?? (open.map(morePages.contains) == true ? .more : open.map(accountPages.contains) == true ? .accounts : startTab)

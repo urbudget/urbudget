@@ -69,7 +69,7 @@ internal class WidgetWords(context: Context, val language: String, private val f
     /** A counted phrase; the count is written in Western digits, as everywhere in the app. */
     fun count(@PluralsRes id: Int, count: Int, vararg more: Any): String = resources.getQuantityString(id, count, count.toString(), *more)
 
-    private fun ltr(text: String) = if (rtl) "⁦$text⁩" else text
+    private fun ltr(text: String) = if (rtl) "\u2066$text\u2069" else text
     fun money(cents: Long, plus: Boolean = false): String = ltr(format.money(cents, plus))
     fun whole(cents: Long): String = ltr(format.whole(cents))
     /** "Sun 20 Dec": a bill's or a nudge's day, in the app's language. */
@@ -78,7 +78,7 @@ internal class WidgetWords(context: Context, val language: String, private val f
     fun dayOfMonth(iso: String): String = iso.takeLast(2).trimStart('0')
     fun month(month: String): String = runCatching { java.time.YearMonth.parse(month).format(DateTimeFormatter.ofPattern("LLLL", locale)) }.getOrDefault(month)
     /** A name the person wrote, kept in its own direction inside Arabic. */
-    fun own(text: String): String = if (rtl && text.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }) "⁨$text⁩" else text
+    fun own(text: String): String = if (rtl && text.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }) "\u2068$text\u2069" else text
 }
 
 /** The widgets' colours: UrBudget's own (ui/Theme.kt) in light and dark, or the wallpaper's where status colours don't decide. */

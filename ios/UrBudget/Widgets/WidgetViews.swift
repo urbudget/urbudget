@@ -217,7 +217,7 @@ private func categoryDetail(_ c: WidgetSnapshot.Category, _ context: WidgetConte
     }
     switch c.status {
     case "negative": return (context.t("Overspent"), .wgNegative)
-    case "credit": return (context.t("Card spending to cover"), .wgWarning)
+    case "credit": return (context.t("Card spending not set aside"), .wgWarning)
     case "underfunded": return (context.t("\(context.money(c.needed)) more needed"), .wgWarning)
     default:
         if let daily = context.daily(c) { return (context.t("\(context.money(daily)) a day"), .wgMuted) }
@@ -265,7 +265,7 @@ struct LeftToSpendView: View {
             Spacer(minLength: 4)
             Group {
                 if over {
-                    Text(c.t("Tap to cover it")).fontWeight(.semibold).foregroundStyle(Color.wgAccent)
+                    Text(c.t("Tap to move money")).fontWeight(.semibold).foregroundStyle(Color.wgAccent)
                 } else if let daily = c.daily(category) {
                     Text(c.t("\(c.money(daily)) a day") + " · " + c.t("\(c.daysLeft) days")).foregroundStyle(Color.wgText)
                 } else {
@@ -673,7 +673,7 @@ struct ComingUpView: View {
     @ViewBuilder private func status(_ bill: WidgetSnapshot.Bill, _ c: WidgetContext) -> some View {
         switch bill.status {
         case "short": Text(c.t("\(c.money(bill.short)) short")).foregroundStyle(Color.wgWarning).privacySensitive(c.prefs.hideWhileLocked)
-        case "funded": Text(c.t("Funded")).foregroundStyle(Color.wgPositive)
+        case "funded": Text(c.t("Money set aside")).foregroundStyle(Color.wgPositive)
         case "later": Text(c.t("Next month")).foregroundStyle(Color.wgMuted)
         default: Text(bill.categoryName ?? c.t("Split")).foregroundStyle(Color.wgMuted)
         }
@@ -808,7 +808,7 @@ struct NeedsYouView: View {
                         .widgetAccentable()
                         .padding(.top, 8)
                     Text(c.t("All clear")).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.wgText).padding(.top, 8)
-                    Text(c.t("Nothing overspent, and this week's bills are funded."))
+                    Text(c.t("Nothing overspent, and this week's bills have what they need."))
                         .font(.system(size: 12)).foregroundStyle(Color.wgMuted).lineLimit(3).padding(.top, 2)
                     Spacer(minLength: 0)
                 }
@@ -823,7 +823,7 @@ struct NeedsYouView: View {
 
 /// The assistant's starter questions (AssistantView's suggestions).
 func assistantQuestions(_ c: WidgetContext) -> [String] {
-    [c.t("Where is my money going this month?"), c.t("Help me cover overspending")]
+    [c.t("Where is my money going this month?"), c.t("Help me fix overspending")]
 }
 
 struct AskView: View {

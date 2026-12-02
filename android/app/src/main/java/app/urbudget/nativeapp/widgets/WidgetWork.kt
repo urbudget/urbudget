@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.widgets
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +9,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.drawable.Icon as PlatformIcon
@@ -16,6 +19,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -156,13 +160,18 @@ class NewTransactionTile : TileService() {
         }
     }
 
+    /** Before Android 14 the tile can only start an activity from an Intent: the one way there is. */
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun startOlder(intent: Intent) = startActivityAndCollapse(intent)
+
     override fun onClick() {
         super.onClick()
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppLink.NewTransaction().uri()), this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val open = {
             if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            else @Suppress("DEPRECATION") startActivityAndCollapse(intent)
+            else startOlder(intent)
         }
         if (isLocked) unlockAndRun(open) else open()
     }
@@ -234,6 +243,8 @@ internal object ShoppingRun {
                 .setProgress(1000, progress, false)
                 .addAction(0, words[R.string.widget_shopping_add], add).addAction(0, words[R.string.widget_shopping_end], endIntent).build()
         }
+        // Checked beside notify(), where lint looks for it: without leave to notify, the run shows nothing.
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION, notification) }
     }
 }

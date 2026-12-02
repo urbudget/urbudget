@@ -26,7 +26,7 @@ struct WidgetSettingsView: View {
         CompactForm {
             Section {
                 row($overspent, "Overspending", "A category that went below zero, and more assigned than you have")
-                row($bills, "Bills that aren't funded", "A scheduled bill due this week whose category is short")
+                row($bills, "Bills that are short", "A scheduled bill due this week whose category doesn't have enough yet")
                 row($needsCategory, "Needs a category", "Spending still waiting for a category")
                 row($runningOut, "A category running out early", "From how fast it's being spent this month")
                 row($newMonth, "A new month's money", "In a month's first days, what's waiting to be assigned")

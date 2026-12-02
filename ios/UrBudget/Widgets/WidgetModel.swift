@@ -331,10 +331,10 @@ struct WidgetNudge: Identifiable {
             (tone, symbol) = (.negative, "exclamationmark")
             title = c.t("\(name) is \(amount) over")
             short = title
-            detail = n.coverable == true ? c.t("Unassigned can cover it.") : c.t("Cover it from another category.")
-            fix = c.t("Cover it")
+            detail = n.coverable == true ? c.t("Unassigned has enough for it.") : c.t("Move money to it from another category.")
+            fix = c.t("Move money")
             link = WidgetLink.cover(n.categoryId ?? "", amount: n.amount ?? 0)
-            if askOn { ask = WidgetLink.assistant(ask: c.t("Help me cover the overspending in \(name)")) }
+            if askOn { ask = WidgetLink.assistant(ask: c.t("Help me fix the overspending in \(name)")) }
         case "billShort":
             let payee = n.payee ?? name
             let day = WidgetDates.dayMonth(n.date ?? "", c.locale)
@@ -344,7 +344,7 @@ struct WidgetNudge: Identifiable {
             detail = c.t("\(amount) short of what's due.")
             fix = c.t("Assign \(amount)")
             link = WidgetLink.assign(n.categoryId ?? "", amount: n.amount ?? 0)
-            if askOn { ask = WidgetLink.assistant(ask: c.t("Help me fund \(payee) before \(day)")) }
+            if askOn { ask = WidgetLink.assistant(ask: c.t("Help me set money aside for \(payee) before \(day)")) }
         case "needsCategory":
             let count = n.count ?? 0
             (tone, symbol) = (.attention, "tag")
@@ -673,7 +673,7 @@ enum WidgetSample {
                 .init(kind: "runningOut", categoryId: "groceries", name: n("Groceries", "البقالة"), date: "2026-12-24", pace: 2426, daily: 1251),
             ])
         return WidgetFile(writtenAt: Date().timeIntervalSince1970, language: language, format: WidgetFormat(), snapshot: snapshot,
-                          assistant: WidgetAssistant(connected: true, waiting: .init(count: 2, threadId: "t1", titles: [n("Cover Coffee", "تغطية القهوة"), n("Categorize 3 transactions", "تصنيف 3 معاملات")]),
+                          assistant: WidgetAssistant(connected: true, waiting: .init(count: 2, threadId: "t1", titles: [n("Move money to Coffee", "نقل المال إلى القهوة"), n("Categorize 3 transactions", "تصنيف 3 معاملات")]),
                                                      note: .init(text: n("You spent $318, $42 less than a usual week. Coffee went over; Dining out still has $96 for 15 days.",
                                                                          "أنفقت 318$، أقل بـ42$ من أسبوع معتاد. تجاوزت القهوة ميزانيتها، وما زال في المطاعم 96$ لـ15 يومًا."),
                                                                  threadId: "t2", writtenAt: (WidgetDates.day("2026-12-13") ?? Date()).timeIntervalSince1970)))
