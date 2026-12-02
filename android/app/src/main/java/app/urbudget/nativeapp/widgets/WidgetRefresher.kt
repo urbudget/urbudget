@@ -1,0 +1,168 @@
+package app.urbudget.nativeapp.widgets
+
+import android.content.Context
+import android.util.Log
+import app.urbudget.nativeapp.NativeServices
+import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.SmsInbox
+import app.urbudget.nativeapp.smsStorageLane
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.time.LocalDate
+import java.util.Currency
+import java.util.Locale
+
+/**
+ * Writes the file the widgets draw (docs/plans/2026-12-02-widgets.md §2): the engine's snapshot of
+ * the open budget for today (`widgetSnapshot`), with the budget's number format, the Widgets
+ * settings, the assistant's waiting cards and weekly note, and Bank messages' review. Then the
+ * placed widgets are drawn again. The widgets never call the engine themselves.
+ */
+internal object WidgetRefresher {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writing = Mutex()
+
+    /** When this process last wrote the file (0 before the first): open widget sessions read it again when it changes. */
+    val written = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private var pending: Job? = null
+
+    fun file(context: Context): File = File(context.applicationContext.filesDir, "widgets/widget.json")
+
+    /** The file as it was last written, or null before the first. */
+    fun read(context: Context): String? = file(context).takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
+
+    /**
+     * The app showed [budget] (loaded, edited, synced): its format is kept for later writes, and the
+     * file is written again once changes have settled for a second.
+     */
+    fun budgetShown(context: Context, budget: JSONObject?) {
+        runCatching {
+            val app = context.applicationContext ?: return
+            if (budget != null) WidgetPrefs(app).format = WidgetFormat.ofBudget(budget, ::currencySymbol)
+            request(app)
+        }
+    }
+
+    /** Writes the file again after [wait] ms; a later request in the meantime replaces this one. */
+    @Synchronized fun request(context: Context, wait: Long = 1_000) {
+        val app = context.applicationContext
+        pending?.cancel()
+        pending = scope.launch { delay(wait); refreshNow(app) }
+    }
+
+    /** Writes the file now and redraws the widgets. Never throws: a widget keeps the last file it had. */
+    suspend fun refreshNow(context: Context) = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        writing.withLock {
+            runCatching {
+                val prefs = WidgetPrefs(app)
+                NativeServices.initialize(app)
+                val text = runCatching { compose(app, prefs).toString() }.getOrElse { failure ->
+                    // No budget open yet (a new phone), or it couldn't be read: the widgets ask to open the app.
+                    Log.i("UrBudgetWidgets", "No snapshot: ${failure.javaClass.simpleName}")
+                    JSONObject().put("empty", true).put("writtenAt", System.currentTimeMillis()).put("language", language(app)).toString()
+                }
+                write(file(app), text)
+                written.value = System.currentTimeMillis()
+            }.onFailure { Log.w("UrBudgetWidgets", "Widget file not written: ${it.javaClass.simpleName}") }
+            UrWidgets.updateAll(app)
+            runCatching { Shortcuts.update(app) }
+            // A shopping run's notification follows the same figures.
+            runCatching { ShoppingRun.refresh(app) }
+        }
+    }
+
+    private fun compose(context: Context, prefs: WidgetPrefs): JSONObject {
+        val today = LocalDate.now()
+        val snapshot = NativeServices.call("query_budget", JSONObject().put("method", "widgetSnapshot")
+            .put("params", JSONObject().put("today", today.toString()))) as JSONObject
+        val settings = prefs.settings
+        val format = formatFor(snapshot, prefs.format, ::currencySymbol)
+        val status = runCatching { NativeServices.call("assistant_status") as JSONObject }.getOrNull()
+        val connected = status?.optBoolean("ready") == true
+        val assistant = JSONObject().put("connected", connected)
+        if (connected && settings.waiting) runCatching { assistant.put("waiting", NativeServices.call("assistant_waiting") as JSONObject) }
+        if (connected && settings.weeklyNote) prefs.note?.let { assistant.put("note", it) }
+        // Always counted: Bank messages' own widget shows them whatever the nudge's switch says.
+        val bank = bankTexts(context)
+        return composeFile(snapshot, format, settings, assistant, bank, System.currentTimeMillis(), language(context))
+    }
+
+    /**
+     * Bank messages for the open budget: whether it reads texts as they arrive (switched on, with
+     * the permission), and its review: how many wait, and which way their money goes.
+     */
+    private fun bankTexts(context: Context): JSONObject? = runCatching {
+        val identity = (NativeServices.call("native_budget_status") as JSONObject).optString("databasePath").takeIf { it.isNotEmpty() } ?: return null
+        val (draft, reading) = kotlinx.coroutines.runBlocking(smsStorageLane) {
+            val inbox = SmsInbox.get(context)
+            inbox.state(identity, "draft") to (identity in inbox.reading())
+        }
+        (bankTextCounts(draft) ?: JSONObject().put("waiting", 0).put("out", 0).put("in", 0))
+            .put("reading", reading && app.urbudget.nativeapp.SmsReader.canRead(context))
+    }.getOrNull()
+
+    private fun language(context: Context): String = runCatching { app.urbudget.nativeapp.Words[R.string.language_code] }
+        .getOrElse { context.getString(R.string.language_code) }
+
+    private fun currencySymbol(currency: String): String = runCatching { Currency.getInstance(currency).getSymbol(Locale.ENGLISH) }.getOrDefault(currency)
+
+    private fun write(target: File, text: String) {
+        target.parentFile?.mkdirs()
+        val temporary = File(target.parentFile, target.name + ".tmp")
+        temporary.writeText(text)
+        if (!temporary.renameTo(target)) { target.delete(); check(temporary.renameTo(target)) { "rename" } }
+    }
+}
+
+/**
+ * How the widgets write amounts: the budget's own format as the snapshot carries it (its
+ * `numberFormat` and `dateFormat`), so a write in the background before the app has shown the
+ * budget is right too; else the one kept when the app last showed this currency's budget; else
+ * the currency's defaults.
+ */
+internal fun formatFor(snapshot: JSONObject, cached: WidgetFormat?, symbolOf: (String) -> String): WidgetFormat {
+    val currency = snapshot.optString("currency", "SAR")
+    if (snapshot.has("dateFormat")) return WidgetFormat.ofBudget(snapshot, symbolOf)
+    cached?.takeIf { it.currency == currency }?.let { return it }
+    val symbol = symbolOf(currency)
+    return WidgetFormat(symbol = symbol, currency = currency, placement = if (symbol == currency) "after" else "before")
+}
+
+/** The widget file: the engine's snapshot as it came, with what the phone adds (spec §2). */
+internal fun composeFile(snapshot: JSONObject, format: WidgetFormat, settings: WidgetSettings, assistant: JSONObject, bank: JSONObject?,
+                         writtenAt: Long, language: String): JSONObject {
+    val file = JSONObject(snapshot.toString())
+    file.put("format", format.json()).put("prefs", settings.json()).put("assistant", assistant)
+    if (bank != null) file.put("bankTexts", bank)
+    return file.put("writtenAt", writtenAt).put("language", language)
+}
+
+/**
+ * Counts Bank messages' review draft (SmsBatch.saved): rows about money that haven't been set
+ * aside, and how many of them take money out and bring it in. Null when there's no review.
+ */
+internal fun bankTextCounts(draft: String?): JSONObject? {
+    val saved = draft?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+    val items = saved.optJSONObject("analysis")?.optJSONArray("items") ?: return null
+    val dismissed = saved.optJSONArray("dismissed")?.let { a -> (0 until a.length()).map { a.optInt(it) }.toSet() }.orEmpty()
+    var out = 0
+    var inward = 0
+    for (index in 0 until items.length()) {
+        if (index in dismissed) continue
+        val item = items.optJSONObject(index) ?: continue
+        if (item.optString("disposition") == "ignore") continue
+        val amount = item.optJSONObject("transaction")?.optString("amount").orEmpty()
+        if (amount.startsWith("-")) out++ else inward++
+    }
+    return JSONObject().put("waiting", out + inward).put("out", out).put("in", inward)
+}

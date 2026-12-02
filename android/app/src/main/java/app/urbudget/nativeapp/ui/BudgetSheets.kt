@@ -161,9 +161,22 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     Text(if (category.optBoolean("hidden")) stringResource(R.string.category_group_hidden, category.text("group")) else category.text("group"), style = MaterialTheme.typography.bodyMedium, color = ur.muted)
                 }
                 val askAssistant = LocalAssistantAsk.current
+                // A shopping run on this category (widgets/WidgetWork.kt): what's left, in a notification, while you shop.
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val startRun = {
+                    app.urbudget.nativeapp.widgets.ShoppingRun.start(context, id)
+                    toast(Words[R.string.widget_shopping_started, category.text("name")], false)
+                    close()
+                }
+                val askToNotify = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { startRun() }
                 CategoryMenu(payment, category.optBoolean("hidden"), askAssistant != null, { action ->
                     // The assistant's panel opens on a question about this category, unsent; the sheet gets out of its way.
                     if (action == "ask") { askAssistant?.category(category); close() }
+                    else if (action == "shopping") {
+                        if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                            askToNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        else startRun()
+                    }
                     else if (action == "hide" || action == "show") withCurrentBudget(budget, vm) {
                         vm.upsert("categories", category.copyJson().put("hidden", action == "hide"))
                         toast(Words[if (action == "hide") R.string.category_hid else R.string.category_shown_again, category.text("name")], true)
@@ -306,6 +319,7 @@ private fun CategoryMenu(payment: Boolean, hidden: Boolean, assistant: Boolean, 
         UrMenu(expanded, { expanded = false }) {
             val items = buildList {
                 if (!payment) add(Triple("details", R.string.category_details, Icons.Outlined.Edit))
+                if (!payment && !hidden) add(Triple("shopping", R.string.widget_shopping_start, Icons.Outlined.ShoppingCart))
                 add(Triple("move", R.string.move_to_group, Icons.AutoMirrored.Outlined.DriveFileMove))
                 if (!payment) add(Triple("renameGroup", R.string.group_rename_or_merge, Icons.Outlined.DriveFileRenameOutline))
                 add(Triple("history", R.string.category_moves_menu, Icons.Outlined.History))
@@ -600,12 +614,12 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
     fun name(id: String) = if (id == Unassigned) unassignedName else names[id] ?: chooseCategory
     val start = available(request.category)
     val rta = summary?.optLong("readyToAssign") ?: 0
-    var from by remember { mutableStateOf(when { request.direction == "to" -> request.category; start < 0 && rta > 0 && request.category != Unassigned -> Unassigned; else -> "" }) }
+    var from by remember { mutableStateOf(request.from ?: when { request.direction == "to" -> request.category; start < 0 && rta > 0 && request.category != Unassigned -> Unassigned; else -> "" }) }
     var to by remember { mutableStateOf(if (request.direction == "from") request.category else "") }
     // Covering this category's overspending: the amount is what the source can give of it.
     val overspent = if (start < 0 && request.direction != "to" && request.category != Unassigned) -start else 0L
     fun covered(source: String) = coverAmount(overspent, source.takeIf { it.isNotBlank() }?.let(::available))
-    val pad = rememberPad(moveStartAmount(request.category == Unassigned, start, if (overspent > 0) covered(from) else null))
+    val pad = rememberPad(request.amount ?: moveStartAmount(request.category == Unassigned, start, if (overspent > 0) covered(from) else null))
     // The amount the sheet last put in: while it's still there, a new source puts in its own.
     var suggested by remember { mutableStateOf(pad.cents) }
     LaunchedEffect(from) {

@@ -404,6 +404,13 @@ struct CategorySheet: View {
         Menu {
             if !payment { Button { route.append(.details) } label: { Label("Name, group & note", systemImage: "pencil") } }
             Button { route.append(.history) } label: { Label("Money moves this month", systemImage: "clock.arrow.circlepath") }
+            if !payment, ShoppingRuns.supported {
+                if ShoppingRuns.running == categoryId {
+                    Button { ShoppingRuns.end() } label: { Label("End the shopping run", systemImage: "cart.badge.minus") }
+                } else {
+                    Button { ShoppingRuns.start(categoryId, store: store) } label: { Label("Start a shopping run", systemImage: "cart") }
+                }
+            }
             Button {
                 // Asked from Budget, about this category.
                 asking = AssistantRequest(page: "budget", category: categoryId, text: String(localized: "Help me with \(category.text("name")) this month."))

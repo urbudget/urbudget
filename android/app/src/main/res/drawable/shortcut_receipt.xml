@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon's Read a receipt shortcut (with the assistant connected): a white camera on the assistant's purple. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FF6D4AE8" android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeWidth="2.6" android:strokeLineJoin="round"
+        android:pathData="M18.5,17h2.2l2,-2.6h5.6l2,2.6h2.2A3,3 0,0 1,35.5 20v9a3,3 0,0 1,-3 3h-14A3,3 0,0 1,15.5 29v-9A3,3 0,0 1,18.5 17z" />
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeWidth="2.6" android:pathData="M25.5,24.5m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

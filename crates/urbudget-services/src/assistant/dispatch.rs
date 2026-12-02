@@ -50,6 +50,8 @@ pub async fn dispatch(
         "assistant_forget_key" => encoded(assistant_forget_key(assistant, argument(&params, "provider")?)?),
         "assistant_models" => encoded(assistant_models(assistant, optional(&params, "refresh")?).await?),
         "assistant_threads" => encoded(assistant_threads(db, assistant)?),
+        // Cards the person hasn't applied or discarded yet, for the home-screen widget.
+        "assistant_waiting" => encoded(assistant_waiting(db, assistant)?),
         "assistant_thread" => assistant_thread(db, assistant, argument(&params, "id")?, optional(&params, "patch")?),
         "assistant_rename_thread" => encoded(assistant_rename_thread(db, assistant, argument(&params, "id")?, argument(&params, "title")?)?),
         "assistant_continue" => encoded(assistant_continue(db, assistant, argument(&params, "threadId")?)?),

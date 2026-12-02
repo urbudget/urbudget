@@ -727,6 +727,63 @@ pub fn assistant_threads(db: &Database, assistant: &Assistant) -> Result<Vec<his
     Ok(history::list(&folder))
 }
 
+/// Changes the assistant proposed that are still waiting for the person, across this budget's
+/// recent conversations: how many, the newest conversation that has some, and the first cards'
+/// titles. Only cards that change the budget count; a report or a question isn't waiting.
+#[derive(Debug, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Waiting {
+    pub count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    pub titles: Vec<String>,
+}
+
+/// Conversations looked at, newest first, and how old one can be.
+const WAITING_THREADS: usize = 12;
+const WAITING_DAYS: i64 = 14;
+
+pub fn waiting_in<'a>(threads: impl Iterator<Item = &'a Thread>) -> Waiting {
+    const CHANGES: [&str; 9] = ["budget", "transactions", "payees", "accounts", "categories", "schedules", "notes", "delete", "bankTexts"];
+    let mut waiting = Waiting::default();
+    for thread in threads {
+        let open: Vec<&proposals::Proposal> = thread
+            .proposals
+            .iter()
+            .filter(|p| p.status == Status::Proposed && CHANGES.contains(&p.kind.as_str()))
+            .collect();
+        if open.is_empty() {
+            continue;
+        }
+        waiting.count += open.len();
+        waiting.thread_id.get_or_insert_with(|| thread.id.clone());
+        for p in open {
+            if waiting.titles.len() < 3 {
+                waiting.titles.push(p.title.clone());
+            }
+        }
+    }
+    waiting
+}
+
+pub fn assistant_waiting(db: &Database, assistant: &Assistant) -> Result<Waiting, String> {
+    let folder = folder(db)?;
+    let since = (chrono::Utc::now() - chrono::Duration::days(WAITING_DAYS)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    if !assistant.settings().keep_history {
+        let threads = lock(&assistant.threads);
+        let mut kept: Vec<&Thread> = threads.values().filter(|(dir, t)| dir == &folder && t.updated >= since).map(|(_, t)| t).collect();
+        kept.sort_by(|a, b| b.updated.cmp(&a.updated));
+        return Ok(waiting_in(kept.into_iter().take(WAITING_THREADS)));
+    }
+    let loaded: Vec<Thread> = history::list(&folder)
+        .into_iter()
+        .filter(|l| l.updated >= since)
+        .take(WAITING_THREADS)
+        .filter_map(|l| history::load(&folder, &l.id).ok())
+        .collect();
+    Ok(waiting_in(loaded.iter()))
+}
+
 /// The conversation as the panel shows it, with its waiting proposals made again on the budget
 /// as the window has it: a card that would change says so before Apply is pressed, not after.
 pub fn assistant_thread(db: &Database, assistant: &Assistant, id: String, patch: Option<Patch>) -> Result<Value, String> {
@@ -1578,6 +1635,23 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
     use super::testing::with_budget;
+
+    #[test]
+    fn waiting_counts_open_changes_only() {
+        let card = |id: &str, kind: &str, status: Status| proposals::Proposal {
+            id: id.into(), title: format!("Card {id}"), kind: kind.into(), status, ..Default::default()
+        };
+        let newer = Thread { id: "newer".into(), proposals: vec![card("a", "budget", Status::Proposed), card("b", "report", Status::Proposed),
+            card("c", "transactions", Status::Applied)], ..Default::default() };
+        let older = Thread { id: "older".into(), proposals: vec![card("d", "categories", Status::Proposed), card("e", "budget", Status::Discarded)],
+            ..Default::default() };
+        let quiet = Thread { id: "quiet".into(), proposals: vec![card("f", "question", Status::Proposed)], ..Default::default() };
+        let waiting = waiting_in([&quiet, &newer, &older].into_iter());
+        assert_eq!(waiting.count, 2);
+        assert_eq!(waiting.thread_id.as_deref(), Some("newer"));
+        assert_eq!(waiting.titles, vec!["Card a".to_owned(), "Card d".to_owned()]);
+        assert_eq!(waiting_in([&quiet].into_iter()), Waiting::default());
+    }
 
     #[test]
     fn stale_sign_in_callbacks_cannot_replace_the_current_registration() {

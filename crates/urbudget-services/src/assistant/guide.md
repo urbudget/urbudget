@@ -399,6 +399,13 @@ desktop: Go to **Settings & data** → **General** → **Theme** and click **Mat
 android: Go to **More** → **Settings & data**, and under **Appearance** tap **Device**, **Light** or **Dark**.
 ios: Go to **More** → **Settings & data** → **Appearance** → **Theme** and choose **System**, **Light** or **Dark**.
 
+## widgets: Home-screen widgets, nudges and shopping runs
+keywords: widget, widgets, home screen, lock screen, control center, quick settings, tile, shortcut, nudge, shopping run, live activity, glance
+what: Widgets show the budget without opening the app: what's left in a category and per day, your categories, Unassigned, bills coming up, the month, and a nudge when something needs you. Tapping one opens the exact sheet to fix it; a widget never changes the budget itself.
+desktop: Not available on desktop. Widgets are on the phone apps.
+android: Touch and hold an empty spot on the home screen, choose Widgets and pick UrBudget's: Left to spend, Envelopes, Unassigned, Quick add, Coming up, Month, Needs you, Ask the assistant, Assistant and Bank messages. Or go to **More** → **Settings & data** → **Widgets** and tap one under **Add a widget** to place it. On that page, **Nudges** chooses what can pop up on Envelopes and Needs you, **The assistant on widgets** (once the assistant is connected) turns on Ask about a nudge, the **Weekly note** and **Changes waiting for you**, and **Colours** picks UrBudget's or **Match wallpaper**. A Quick Settings tile and the app icon's long-press menu add a new transaction. To watch a category while you shop, open its ⋯ menu and tap **Start a shopping run**: what's left stays in your notifications with + Add and End.
+ios: Touch and hold the Home Screen or the Lock Screen, tap Edit, then Add Widget, and choose UrBudget; touch and hold a widget to choose its category. Go to **More** → **Settings & data** → **Widgets** to choose the **Nudges**, turn on **The assistant on widgets** (once the assistant is connected), and set **Privacy**: **Hide amounts while locked** and **Show colours without amounts**. Control Center can hold a New transaction control (iOS 18 and later). To watch a category while you shop, open its ⋯ menu and tap **Start a shopping run**: what's left shows on the Lock Screen and in the Dynamic Island, with + Add and End run.
+
 ## formats: Number, currency and date formats
 keywords: format, currency, number format, date format, decimal, comma, symbol
 what: How amounts and dates are written, such as the currency symbol, separators and date order.

@@ -283,6 +283,11 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
     val attach = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.attach(context, uri)
     }
+    // A widget's Read a receipt: the picker opens on photos and PDFs as the panel does.
+    val picks by controller.pickRequests.collectAsStateWithLifecycle()
+    LaunchedEffect(picks) {
+        if (picks > controller.picksTaken) { controller.picksTaken = picks; attach.launch(arrayOf("image/*", "application/pdf")) }
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val data = pendingExport
         if (uri != null && data != null) scope.launch {

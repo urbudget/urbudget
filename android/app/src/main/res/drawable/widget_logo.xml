@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UrBudget's icon (desktop/assets/icon.svg) for widget headers, the tile and shortcuts: "Ur" in one
+     stroke, the U a pocket with a stack of coins saved in it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="1024" android:viewportHeight="1024">
+    <path android:fillColor="#FF6D4AE8" android:pathData="M252,40H772A212,212 0,0 1,984 252V772A212,212 0,0 1,772 984H252A212,212 0,0 1,40 772V252A212,212 0,0 1,252 40Z" />
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeWidth="110" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M267,330V620a110,110 0,0 0,110 110h120a110,110 0,0 0,110 -110V430c0,-80 55,-130 150,-128" />
+    <path android:fillColor="#FFFBBF24" android:pathData="M379,595h112a30,30 0,0 1,0 60h-112a30,30 0,0 1,0 -60zM393,501h112a30,30 0,0 1,0 60h-112a30,30 0,0 1,0 -60zM371,407h112a30,30 0,0 1,0 60h-112a30,30 0,0 1,0 -60z" />
+</vector>

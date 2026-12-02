@@ -131,19 +131,19 @@ struct MoveMoneySheet: View {
         started = true
         let start = available(request.category)
         let rta = store.summary?.long("readyToAssign") ?? 0
-        let source = request.direction == "to" ? request.category : start < 0 && rta > 0 && request.category != Unassigned ? Unassigned : ""
+        let source = request.from ?? (request.direction == "to" ? request.category : start < 0 && rta > 0 && request.category != Unassigned ? Unassigned : "")
         from = source
         if request.direction == "from" { to = request.category }
         // Covering this category's overspending: the amount is what the source can give of it.
         let over: Int64 = start < 0 && request.direction != "to" && request.category != Unassigned ? -start : 0
         overspent = over
-        let opening = moveStartAmount(fromUnassigned: request.category == Unassigned, start: start,
-                                      cover: over > 0 ? coverAmount(over, has: source.isEmpty ? nil : available(source)) : nil)
+        let opening = request.amount ?? moveStartAmount(fromUnassigned: request.category == Unassigned, start: start,
+                                                        cover: over > 0 ? coverAmount(over, has: source.isEmpty ? nil : available(source)) : nil)
         pad = PadState(opening)
         suggested = opening
         // With no amount to start from, the keypad is up and waiting for one.
         keypad = opening == nil
-        if request.category == Unassigned && start >= 0 { title = String(localized: "Assign money") }
+        if (request.category == Unassigned && start >= 0) || (request.from == Unassigned && over == 0) { title = String(localized: "Assign money") }
         else if start < 0 && request.category != Unassigned { title = String(localized: "Fix overspending") }
     }
 

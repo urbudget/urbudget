@@ -241,6 +241,8 @@ enum SyncBackground {
                     let status = try NativeCore.service("cloud_status")
                     guard syncBackgroundEligible(status) else { return (true, false) }
                     let report = try NativeCore.service("sync_now")
+                    // The widgets draw what sync brought.
+                    WidgetSync.refreshInBackground()
                     return (report.text("state") == "ok", true)
                 } catch { return (false, true) }
             }.value

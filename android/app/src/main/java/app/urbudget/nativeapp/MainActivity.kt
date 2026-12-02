@@ -115,6 +115,13 @@ class MainActivity : AppCompatActivity() {
         NativeServices.setForeground(true)
         // A reply may have ended while the app was behind another: the open conversation is read again.
         assistant.reloadThread()
+        // The widgets: written again, their midnight redraw kept booked, the weekly note asked for when it's due.
+        app.urbudget.nativeapp.widgets.WidgetRefresher.request(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { app.urbudget.nativeapp.widgets.WidgetWorker.schedule(applicationContext) }
+            runCatching { NativeServices.initialize(applicationContext); app.urbudget.nativeapp.widgets.WeeklyNote.maybeAsk(applicationContext) }
+            runCatching { app.urbudget.nativeapp.widgets.UrWidgets.publishPreviews(applicationContext) }
+        }
     }
 
     override fun onStop() {
@@ -150,6 +157,11 @@ class MainActivity : AppCompatActivity() {
     private fun takeSyncLink(intent: Intent?) {
         val uri = intent?.data ?: return
         if (intent.action != Intent.ACTION_VIEW || !uri.scheme.equals("urbudget", ignoreCase = true)) return
+        // A widget's, the tile's or a shortcut's place in the app (widgets/WidgetLinks.kt), not a sync code.
+        if (uri.host.equals("open", ignoreCase = true)) {
+            app.urbudget.nativeapp.widgets.AppLink.parse(uri.toString())?.let { PageRequests.link.value = it }
+            return
+        }
         PageRequests.syncLink.value = uri.toString()
         PageRequests.page.value = "Account & sync"
     }

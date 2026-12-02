@@ -90,6 +90,15 @@ jobs:
           xcodebuild -project ios/UrBudget.xcodeproj -scheme UrBudget -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build -archivePath "$RUNNER_TEMP/UrBudget.xcarchive" \
             CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
+          # An unsigned archive carries no entitlements, so the export would sign the app and its
+          # widgets without the App Group the widgets read the budget's figures through. Sign the
+          # extension, then the app, ad hoc with it (no certificate needed); the export signs them
+          # again for the App Store and keeps what they ask for.
+          app="$RUNNER_TEMP/UrBudget.xcarchive/Products/Applications/UrBudget.app"
+          entitlements="$RUNNER_TEMP/UrBudget.entitlements"
+          sed 's/$(APP_GROUP)/group.app.urbudget/' ios/UrBudget/UrBudget.entitlements > "$entitlements"
+          codesign --force --sign - --entitlements "$entitlements" "$app/PlugIns/UrBudgetWidgets.appex"
+          codesign --force --sign - --entitlements "$entitlements" "$app"
           # ExportOptions.plist's destination "upload" sends the signed app to App Store Connect.
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/UrBudget.xcarchive" \
             -exportOptionsPlist ios/ExportOptions.plist -exportPath "$RUNNER_TEMP/export" "${auth[@]}"

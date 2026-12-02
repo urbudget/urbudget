@@ -64,6 +64,8 @@ import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.fixImportText
+import app.urbudget.nativeapp.widgets.AppLink
+import app.urbudget.nativeapp.widgets.ShoppingRun
 import app.urbudget.nativeapp.fixOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -131,7 +133,7 @@ internal class Showing(val key: Int, val what: AssistantShow)
 /** A page's title in the interface's language, from its key. */
 @Composable
 internal fun pageTitle(page: String): String = morePages.firstOrNull { it.key == page }?.let { stringResource(it.title) }
-    ?: if (page == "Assistant") stringResource(R.string.assistant_title) else page
+    ?: when (page) { "Assistant" -> stringResource(R.string.assistant_title); "Widgets" -> stringResource(R.string.widget_settings_title); else -> page }
 
 @Composable
 private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
@@ -181,6 +183,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     // Add an account): its tour may start by itself (formTourStarts), where an ordinary open's never does.
     var editorFromGuide by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<JSONObject?>(null) }
+    // A new transaction's payee, category and account from a widget (Quick add, a shopping run's + Add).
+    var prefill by remember { mutableStateOf<JSONObject?>(null) }
+    // What a widget asked Budget to open, taken there once (BudgetScreen).
+    var budgetRequest by remember { mutableStateOf<BudgetRequest?>(null) }
     var accountFilter by rememberSaveable { mutableStateOf("") }
     var categoryFilter by rememberSaveable { mutableStateOf("") }
     // A date range the register opens with, when a budget figure leads to one month's transactions.
@@ -284,11 +290,11 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         val notSaved = context.getString(R.string.backup_not_saved)
         if (uri != null) vm.exportBudget { json -> replacing { mode -> resolver.openOutputStream(uri, mode) }?.use { it.write(json.toByteArray(Charsets.UTF_8)) } ?: error(notSaved) }
     }
-    fun openEditor(kind: String, record: JSONObject? = null, fromGuide: Boolean = false) {
+    fun openEditor(kind: String, record: JSONObject? = null, fill: JSONObject? = null, fromGuide: Boolean = false) {
         // The row already open beside the register stays as it is.
         if (formBeside && editor == "transaction" && kind == "transaction" && record != null && record.text("id") == selected?.text("id")) return
         leaveForm {
-            selected = record; editor = kind; editorFromGuide = fromGuide; formKey++
+            selected = record; prefill = fill; editor = kind; editorFromGuide = fromGuide; formKey++
             if (kind == "bankImport" && bankImport == null) state.budget?.let { bankImport = newBankImport(it) }
         }
     }
@@ -418,6 +424,47 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     fun closeRegister() {
         val back = returnTab
         categoryFilter = ""; accountFilter = ""; rangeFrom = ""; rangeThrough = ""; rangeSearch = ""; returnTab = -1; tab = back
+    }
+    // A widget's, the Quick Settings tile's or a shortcut's place in the app (widgets/WidgetLinks.kt), taken once
+    // loading is over, as a notification's page is. Money-changing places open their sheet filled in, to confirm there.
+    val linked by PageRequests.link.collectAsStateWithLifecycle()
+    var requestKey by remember { mutableIntStateOf(0) }
+    LaunchedEffect(linked, state.loading) {
+        val link = linked ?: return@LaunchedEffect
+        if (state.loading) return@LaunchedEffect
+        PageRequests.link.value = null
+        if (state.budget == null) return@LaunchedEffect
+        drawer = false
+        fun budget(kind: String, id: String? = null, amount: Long? = null) {
+            assistant = false; openTab(0); budgetRequest = BudgetRequest(++requestKey, kind, id, amount)
+        }
+        when (link) {
+            AppLink.Budget -> { assistant = false; openTab(0) }
+            is AppLink.Category -> budget("category", link.id)
+            is AppLink.Cover -> budget("cover", link.id, link.amount)
+            is AppLink.Assign -> budget("assign", link.id, link.amount)
+            AppLink.Unassigned -> budget("unassigned")
+            is AppLink.NewTransaction -> {
+                assistant = false
+                val fill = JSONObject().apply { link.payee?.let { put("payee", it) }; link.category?.let { put("categoryId", it) }; link.account?.let { put("accountId", it) } }
+                openEditor("transaction", fill = fill.takeIf { it.length() > 0 })
+            }
+            AppLink.Scheduled -> { assistant = false; openPage("Scheduled") }
+            AppLink.Uncategorized -> { assistant = false; leaveForm { morePage = ""; parentPage = ""; accountFilter = ""; openRegister(RegisterTarget(category = "__none"), 0) } }
+            AppLink.Reports -> { assistant = false; openTab(3) }
+            is AppLink.Assistant -> {
+                when {
+                    link.thread != null -> assistantController.openThread(link.thread)
+                    link.ask != null -> { assistantController.newChat(); assistantController.send(link.ask) }
+                    link.receipt -> { assistantController.handOver(context.getString(R.string.widget_receipt_prompt)); assistantController.pickFile() }
+                }
+                assistant = true
+            }
+            AppLink.BankTexts -> { assistant = false; openPage("Bank messages") }
+            AppLink.WidgetSettings -> { assistant = false; openPage("Settings & data"); openChildPage("Widgets") }
+            is AppLink.ShoppingRun -> if (link.end) ShoppingRun.end(context)
+                else ShoppingRun.category(context)?.let { openEditor("transaction", fill = JSONObject().put("categoryId", it)) }
+        }
     }
     /**
      * Does what a guide's button says (a tip, a milestone, a check-in step, How it adds up, Learn), in
@@ -561,7 +608,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     // moves between them as the phone folds and unfolds, and keeps what's been typed.
     val transactionForm = remember(formKey) {
         movableContentOf { budget: JSONObject, summary: JSONObject?, host: FormHost ->
-            TransactionDialog(selected, budget, accountFilter, vm, close = { editor = null }, summary = summary, host = host, fromGuide = editorFromGuide)
+            TransactionDialog(selected, budget, accountFilter, vm, close = { editor = null }, summary = summary, host = host, prefill = prefill, fromGuide = editorFromGuide)
         }
     }
     val besideList = remember(paneForm) { FormHost.Beside(paneForm) }
@@ -668,6 +715,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                             leavePractice = { vm.leavePractice() }, checkin = { guide.checkin = true }, tour = ::showAround,
                             guideSite = { vm.service("account_open", JSONObject().put("next", GUIDE_PATH)) })
                         "Budget library" -> LibraryScreen(budget, vm, importFile, exportFile)
+                        "Widgets" -> WidgetSettingsScreen()
                         else -> MoreScreen(morePage, ::openChildPage, budget, vm, importFile, exportFile,
                             if (state.recoveryAvailable) ({ confirmRestore = true }) else null) { kind, item -> openEditor(kind, item) }
                     }
@@ -694,7 +742,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 when (tab) {
                 0 -> BudgetScreen(budget, state.summary, state.month, vm::selectMonth, vm, common,
                     onTransactions = { target -> openRegister(target, 0) },
-                    onPayCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, addAccount = { openEditor("account") }, showing = showing)
+                    onPayCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, addAccount = { openEditor("account") }, showing = showing,
+                    request = budgetRequest)
                 1 -> TransactionsScreen(budget, state.summary, accountFilter, categoryFilter,
                     onBack = when {
                         returnTab >= 0 -> ({ leaveForm { closeRegister() } })
