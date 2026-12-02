@@ -4,6 +4,10 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [1.0.19] - 2026-12-02
+
+This update teaches the method as you go: a Learn page of short lessons with your own numbers, a practice budget, tours and a weekly check-in, and tips at the moments that matter. It also adds Reimburse, for money paid back, and widgets on iPhone and Android.
+
 ### Added
 
 - Widgets on iPhone and Android: Left to spend (what's left in a category and what that is a day, also on the iPhone Lock Screen), Envelopes, Unassigned, Quick add (the payees you use most, filled in), Coming up (bills due in two weeks and whether each is funded), Month (spending against an even pace), and Needs you. A nudge pops up on Envelopes and Needs you when a category is overspent, a bill due this week is short, transactions need a category, a category is running out early or a new month's money waits, and leaves once it's dealt with; each tap opens the sheet that fixes it, filled in. Widgets never change the budget. Settings › Widgets chooses the nudges, hides amounts on the iPhone Lock Screen (on unless turned off) or everywhere, and on Android picks UrBudget's colours or the wallpaper's.
@@ -458,7 +462,8 @@ Also
 - Quick Assign's Underfunded now funds "maintain a balance" targets.
 - Notifications are easier to read in dark mode.
 
-[Unreleased]: https://github.com/urbudget/urbudget/compare/desktop-v1.0.18...HEAD
+[Unreleased]: https://github.com/urbudget/urbudget/compare/desktop-v1.0.19...HEAD
+[1.0.19]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.19
 [1.0.18]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.18
 [1.0.17]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.17
 [1.0.16]: https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.16
