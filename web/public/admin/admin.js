@@ -379,10 +379,9 @@ loaders.overview = async () => {
     {
       label: "Downloads, 30 days",
       value: num(o.downloads.last30),
-      sub: `${channelSplit(o.downloads)}${notPeople(o.downloads.bots, o.downloads.team)}`,
+      sub: `${platformSplit(o.downloads, o.phones)}${notPeople(o.downloads.bots, o.downloads.team)}`,
       trend: [o.downloads.last30, p.downloads],
     },
-    phonesTile(o.phones),
     {
       label: "First opens, 30 days",
       value: num(u.opens30),
@@ -445,26 +444,18 @@ loaders.overview = async () => {
   $("overview-attention").replaceChildren(...notes);
 
   funnel(o.funnel, o.countingSince, u.since);
-  weeks(o.weeks, o.countingSince, o.phones);
+  weeks(o.weeks, o.countingSince);
 
   const days = o.daily.days;
   const labels = days.map(shortDay);
   const tips = days.map(dateOnly);
   columnChart($("chart-downloads"), {
     title: "Downloads per day",
-    sub: `Last 90 days · GitHub excluded · ${o.downloads.storeSource === "clicks" ? "the Store as clicks on the site's Store button, until Partner Center is connected" : "the Store's acquisitions from Partner Center"}`,
+    sub: downloadsChartSub(o.downloads.storeSource === "partner-center"),
     labels,
     tips,
-    series: channelSeries(o.daily),
+    series: downloadSeries(o.daily),
     empty: "No downloads counted yet.",
-  });
-  columnChart($("chart-phones"), {
-    title: "Phone installs per day",
-    sub: PHONE_CHART_SUB,
-    labels,
-    tips,
-    series: phoneSeries(o.daily),
-    empty: phonesEmpty(o.phones),
   });
   columnChart($("chart-in-use"), {
     title: "Copies in use per day",
@@ -491,32 +482,29 @@ loaders.overview = async () => {
   });
 };
 
-/** The channels included in a period's user download total. */
-function channelSplit(d) {
-  return `urbudget.app ${num(d.website)} · Store ${num(d.store)}${d.storeSource === "clicks" ? " (button clicks)" : ""}`;
-}
-
-/** User download channels; unfiltered GitHub activity has its own chart. */
-function channelSeries({ website, store }) {
-  return [
-    { name: "urbudget.app", values: website, color: "var(--series-1)" },
-    { name: "Microsoft Store", values: store, color: "var(--series-3)" },
-  ];
-}
-
-/* ---------- The phone apps ---------- */
+/* ---------- Downloads, every platform ---------- */
 
 const PHONES = { android: "Android", ios: "iOS" };
 const PHONE_STORES = { android: "Google Play", ios: "App Store" };
-const PHONE_CHART_SUB =
-  "Last 90 days · first-time installs, from Google Play's and the App Store's own reports · not in the desktop downloads · Play's days land 3 to 7 days late, the App Store's a day late";
 
-/** The phone apps' first-time installs per day, one series each. */
-function phoneSeries({ android, ios }) {
+/**
+ * Every platform's downloads per day, one series each: the site's installers, the phone stores'
+ * first-time installs and the Microsoft Store. In the Usage charts' order and colors, so Android's
+ * orange never stands beside iOS's yellow. Unfiltered GitHub activity has its own chart.
+ */
+function downloadSeries({ website, store, android, ios }) {
   return [
-    { name: "Android (Google Play)", values: android, color: "var(--series-3)" },
-    { name: "iOS (App Store)", values: ios, color: "var(--series-1)" },
+    { name: "urbudget.app", values: website, color: "var(--series-1)" },
+    { name: "Google Play", values: android, color: "var(--series-2)" },
+    { name: "Microsoft Store", values: store, color: "var(--series-3)" },
+    { name: "App Store", values: ios, color: "var(--series-4)" },
   ];
+}
+
+/** What the downloads chart counts, under its title. */
+function downloadsChartSub(partnerCenter) {
+  const store = partnerCenter ? "the Microsoft Store's acquisitions" : "the Microsoft Store as clicks on the site's Store button";
+  return `Last 90 days · GitHub left out · ${store} · the phone stores' first-time installs, a day (App Store) to a week (Google Play) late`;
 }
 
 /** A phone store's state in a few words: "Android 12", or why there's no number. */
@@ -524,42 +512,24 @@ function phoneState(platform, phone, count) {
   const name = PHONES[platform];
   if (!phone.configured) return `${name} not set up`;
   if (!phone.fetched) return `${name} waiting for its first report`;
-  if (!phone.fetched.okAt) return `${name} not answering, see Downloads`;
+  if (!phone.fetched.okAt) return `${name} not answering yet`;
   return `${name} ${num(count)}`;
 }
 
-/** Overview's tile for the phone apps, kept apart from the desktop app's downloads. */
-function phonesTile(phones) {
-  const { android, ios } = phones;
-  const sub = `${phoneState("android", android, android.last30)} · ${phoneState("ios", ios, ios.last30)} · first-time installs from the stores, not in Downloads`;
-  if (!android.configured && !ios.configured) return { label: "Phone installs, 30 days", value: "Not set up", sub };
-  return {
-    label: "Phone installs, 30 days",
-    value: num(android.last30 + ios.last30),
-    sub,
-    trend: [android.last30 + ios.last30, android.previous30 + ios.previous30],
-  };
+/** "Computers 77 · Android 12 · iOS 31": a period's downloads by platform. */
+function platformSplit(d, phones) {
+  return `Computers ${num(d.desktop)} · ${phoneState("android", phones.android, d.android)} · ${phoneState("ios", phones.ios, d.ios)}`;
 }
 
-/** What the phone chart says when it has nothing to draw. */
-function phonesEmpty(phones) {
-  const missing = Object.keys(PHONES).filter((p) => !phones[p].configured).map((p) => PHONE_STORES[p]);
-  if (missing.length === 2) return "Google Play and the App Store aren't set up yet. Downloads, Where the numbers come from, says what each needs.";
-  return `No phone installs reported yet.${missing.length ? ` ${missing[0]} isn't set up yet.` : ""}`;
-}
-
-/** A week's phone installs for the weekly table, or a dash where the store isn't set up. */
-function phoneCell(n, phone, platform) {
-  return phone.configured
-    ? h("td", { class: "num" }, num(n))
-    : h("td", { class: "num" }, h("span", { class: "muted", title: `${PHONE_STORES[platform]} isn't set up` }, "—"));
-}
+/** A week's downloads by channel, for the weekly table's tooltip. */
+const weekSplit = (week) =>
+  `urbudget.app ${num(week.website)} · Microsoft Store ${num(week.store)} · Google Play ${num(week.android)} · App Store ${num(week.ios)}`;
 
 /** The steps from a visit to a Sync checkout, each with its share of the step before. */
 function funnel(f, countingSince, usageSince) {
   const steps = [
     ["Page views", f.views],
-    ["Downloads, website + Store", f.downloads],
+    ["Downloads, every platform", f.downloads],
     ["First opens of the app", f.opens],
     ["Sync checkouts opened", f.checkouts],
   ];
@@ -606,7 +576,7 @@ function weeklyLogRow(week) {
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /** The weeks, newest first. The first is this week so far, which isn't ready for the weekly log yet. */
-function weeks(rows, countingSince, phones) {
+function weeks(rows, countingSince) {
   const notCounted = () => h("span", { class: "muted", title: "Checkouts weren't counted yet" }, "—");
   fillTable(
     $("weeks-table"),
@@ -616,10 +586,8 @@ function weeks(rows, countingSince, phones) {
         {},
         h("td", { class: "mono" }, shortDay(week.start), i === 0 ? h("span", { class: "muted" }, " so far") : null),
         h("td", { class: "num" }, num(week.views)),
-        h("td", { class: "num", title: channelSplit(week) }, num(week.downloads)),
+        h("td", { class: "num", title: weekSplit(week) }, num(week.downloads)),
         h("td", { class: "detail" }, week.tags.length ? tagList(week.tags, 5) : h("span", { class: "muted" }, "None")),
-        phoneCell(week.android, phones.android, "android"),
-        phoneCell(week.ios, phones.ios, "ios"),
         h("td", { class: "num" }, num(week.opens)),
         h("td", { class: "num" }, num(week.active)),
         h("td", { class: "num" }, countingSince && addDays(week.start, 6) >= countingSince ? num(week.checkouts) : notCounted()),
@@ -850,10 +818,10 @@ loaders.traffic = async () => {
 
 /* ---------- Downloads: every channel ---------- */
 
-/** " · plus 6 from bots and the team", or nothing. Only people count as downloads. */
+/** " · 6 bots and team left out", or nothing. Only people count as downloads. */
 function notPeople(bots, team) {
   const n = (bots ?? 0) + (team ?? 0);
-  return n ? ` · plus ${num(n)} from bots and the team` : "";
+  return n ? ` · ${num(n)} bots and team left out` : "";
 }
 
 /** Series of the same length added up, day by day. */
@@ -878,97 +846,34 @@ function fetchedItem(name, fetched, waiting, fine) {
   return statusItem("Fine", "success", h("b", {}, name), `: ${fine} Last answered ${when(fetched.okAt)}.`);
 }
 
-/** A phone store's tile on Downloads: its first-time installs, or that it isn't set up. */
+/** A phone store's tile on Downloads: its first-time installs, or why there are none. */
 function phoneStoreTile(platform, phone, values, detail) {
-  const label = `${PHONE_STORES[platform]} (${PHONES[platform]}), 30 days`;
-  if (!phone.configured) return { label, value: "Not set up", sub: "Where the numbers come from says what it needs" };
-  if (!phone.fetched?.okAt) return { label, value: "—", sub: phone.fetched ? "Not answering yet: see Where the numbers come from" : "Waiting for the first report" };
+  const label = `${PHONE_STORES[platform]}, 30 days`;
+  if (!phone.configured) return { label, value: "Not set up", sub: "Where the numbers come from, below, says what it needs" };
+  if (!phone.fetched?.okAt) return { label, value: "—", sub: phone.fetched ? "Not answering yet: see the note above" : "Waiting for the first report" };
   return { label, value: num(lastDaysOf(values, 30)), sub: detail, trend: [lastDaysOf(values, 30), lastDaysOf(values, 30, true)] };
 }
 
-/** A phone store's rows in By channel, [what, values] each; one "Not set up" row when it isn't. */
-function phoneRows(platform, phone, rows) {
-  const channel = `${PHONE_STORES[platform]} (${PHONES[platform]})`;
-  if (!phone.configured)
-    return h("tr", {}, h("td", {}, channel), h("td", { class: "muted" }, "Not set up"), [7, 30, 90].map(() => h("td", { class: "num muted" }, "—")));
-  return rows.map(([what, values]) =>
-    h("tr", {}, h("td", {}, channel), h("td", {}, what), [7, 30, 90].map((n) => h("td", { class: "num" }, num(lastDaysOf(values, n))))),
-  );
+/** Opens Where the numbers come from and brings it into view. */
+function showSources() {
+  const fold = $("sources-fold");
+  fold.open = true;
+  fold.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-loaders.downloads = async () => {
-  const d = await api("/admin/downloads");
-  const website = add(d.website.windows, d.website.macos, d.website.linux);
-  const github = add(d.github.windows, d.github.macos, d.github.linux);
-  const store = d.store.partnerCenter ? d.store.acquisitions : d.website.store;
-  const opens = add(d.opens.direct, d.opens.store);
-  const total30 = lastDaysOf(d.total, 30);
-  tiles($("downloads-tiles"), [
-    {
-      label: "Downloads, 30 days",
-      value: num(total30),
-      sub: `Website + Store · GitHub excluded · ${num(sum(d.total))} in 90 days`,
-      trend: [total30, lastDaysOf(d.total, 30, true)],
-    },
-    {
-      label: "urbudget.app, 30 days",
-      value: num(lastDaysOf(website, 30)),
-      sub: `Windows ${num(lastDaysOf(d.website.windows, 30))} · macOS ${num(lastDaysOf(d.website.macos, 30))} · Linux ${num(lastDaysOf(d.website.linux, 30))} · ${num(lastDaysOf(d.website.store, 30))} sent to the Store`,
-    },
-    {
-      label: "GitHub installer downloads, 30 days",
-      value: num(lastDaysOf(github, 30)),
-      sub: "Includes release, QA and automation · excluded from user totals",
-    },
-    {
-      label: "Microsoft Store, 30 days",
-      value: num(lastDaysOf(store, 30)),
-      sub: d.store.partnerCenter
-        ? `Acquisitions, from Partner Center · ${num(lastDaysOf(d.store.installs, 30))} installs`
-        : "Clicks on the site's Store button, until Partner Center is connected",
-    },
-    phoneStoreTile(
-      "android",
-      d.android,
-      d.android.userInstalls,
-      `First-time installs by a person · ${num(lastDaysOf(d.android.deviceInstalls, 30))} device installs · the last days land 3 to 7 days late`,
-    ),
-    phoneStoreTile(
-      "ios",
-      d.ios,
-      d.ios.downloads,
-      `First-time downloads · ${num(lastDaysOf(d.ios.redownloads, 30))} re-downloads · ${num(lastDaysOf(d.ios.updates, 30))} updates`,
-    ),
-    {
-      label: "First opens, 30 days",
-      value: num(lastDaysOf(opens, 30)),
-      sub: "Copies installed and opened, including GitHub installs",
-    },
-    {
-      label: "Bots and team, 30 days",
-      value: num(d.others.bots.last30 + d.others.team.last30),
-      sub: `Left out of the site's clicks: ${num(d.others.bots.last30)} bots and agents · ${num(d.others.team.last30)} from this page's browsers`,
-    },
-    d.latest
-      ? { label: "Latest release", value: d.latest.version, sub: `Published ${dateOnly(d.latest.date)}` }
-      : { label: "Latest release", value: "None", sub: "Nothing published yet" },
-  ]);
-
-  $("channel-status").replaceChildren(
+/**
+ * Where each number comes from, as a line each; and the channels a total leans on that aren't
+ * answering, for a note at the top. GitHub's file counts are in no total, so their hiccups (its
+ * rate limit, without GITHUB_TOKEN) stay in the list.
+ */
+function downloadSources(d, opens) {
+  const items = [
     statusItem(
       "Every click",
       "success",
       h("b", {}, "urbudget.app"),
       ": clicks on the installers and on the Store button, counted as they happen. Bots, AI agents' browsers and browsers that opened this page are counted apart.",
     ),
-    d.github.configured
-      ? fetchedItem(
-          "GitHub installer downloads",
-          d.github.fetched,
-          "unfiltered file downloads, including release workflows, QA and automation. Excluded from user totals. Waiting for the first hourly snapshot.",
-          "unfiltered file downloads, including release workflows, QA and automation. Excluded from user totals. Daily changes are noted hourly; the first snapshot is a baseline.",
-        )
-      : statusItem("Not set", "warn", h("b", {}, "GitHub"), ": set GITHUB_REPO to count downloads from GitHub's releases."),
     d.store.configured
       ? fetchedItem(
           "Microsoft Store",
@@ -977,14 +882,14 @@ loaders.downloads = async () => {
           "acquisitions and installs from Partner Center, fetched daily for the last 30 days. The latest days fill in a few days late.",
         )
       : statusItem(
-          "Not connected",
-          "warn",
+          "Button clicks",
+          "",
           h("b", {}, "Microsoft Store"),
-          ": set the MSSTORE_TENANT_ID, MSSTORE_CLIENT_ID and MSSTORE_CLIENT_SECRET secrets (the Entra application the Store workflow uses, with the Manager role) for the Store's own acquisitions and installs. Until then, clicks on the site's Store button stand in, which miss everyone who finds UrBudget in the Store itself.",
+          ": counted as clicks on the site's Store button, which miss everyone who finds UrBudget in the Store itself. For the Store's own acquisitions, set MSSTORE_TENANT_ID, MSSTORE_CLIENT_ID and MSSTORE_CLIENT_SECRET (the Entra application the Store workflow uses, with the Manager role).",
         ),
     d.android.configured
       ? fetchedItem(
-          "Google Play (Android)",
+          "Google Play",
           d.android.fetched,
           "the Worker reads Play Console's installs reports once a day.",
           "first-time installs from Play Console's monthly installs reports, read daily for this month and last. Days land 3 to 7 days late, and testers' installs count too.",
@@ -992,123 +897,183 @@ loaders.downloads = async () => {
       : statusItem(
           "Not set up",
           "warn",
-          h("b", {}, "Google Play (Android)"),
+          h("b", {}, "Google Play"),
           ': set the PLAY_REPORTS_BUCKET secret to the Cloud Storage URI from Play Console (Download reports, Statistics), and give the GOOGLE_PLAY_SERVICE_ACCOUNT the "View app information and download bulk reports" permission for all apps.',
         ),
     d.ios.configured
       ? fetchedItem(
-          "App Store (iOS)",
+          "App Store",
           d.ios.fetched,
           "the Worker asks App Store Connect once a day.",
-          "first-time downloads, re-downloads and updates from the App Store's daily sales summaries, fetched daily for the last 7 days. A day's report comes out the day after.",
+          "first-time downloads, re-downloads and updates from the App Store's daily sales summaries: the last week once a day, and every three hours while a day is missing, until Apple publishes it (by about 13:00 UTC the day after).",
         )
       : statusItem(
           "Not set up",
           "warn",
-          h("b", {}, "App Store (iOS)"),
+          h("b", {}, "App Store"),
           ": set the ASC_ISSUER_ID, ASC_KEY_ID and ASC_PRIVATE_KEY secrets (a Team API key with the Sales and Reports role) and ASC_VENDOR_NUMBER (Payments and Financial Reports).",
         ),
     sum(opens)
-      ? statusItem("Counting", "success", h("b", {}, "The app"), ": copies count themselves once a day, with nothing that identifies them. First opens are copies installed and opened.")
-      : statusItem(
-          "None yet",
-          "",
-          h("b", {}, "The app"),
-          ": copies count themselves from the next desktop release on, unless someone turns it off in Settings → Privacy & data.",
-        ),
+      ? statusItem("Counting", "success", h("b", {}, "First opens"), ": copies count themselves once a day, with nothing that identifies them. A first open is a copy installed and opened.")
+      : statusItem("None yet", "", h("b", {}, "First opens"), ": copies count themselves from the next release on, unless someone turns it off in Settings → Privacy & data."),
+    d.github.configured
+      ? fetchedItem(
+          "GitHub release files",
+          d.github.fetched,
+          "unfiltered file downloads, including release workflows, QA and automation; in no total. Waiting for the first hourly snapshot.",
+          "unfiltered file downloads, including release workflows, QA and automation; in no total. Daily changes are noted hourly; the first snapshot is a baseline.",
+        )
+      : statusItem("Not set", "", h("b", {}, "GitHub"), ": set GITHUB_REPO to count downloads from GitHub's releases."),
+  ];
+  // The channels in the total that are set up but not answering.
+  const silent = [
+    ["Microsoft Store", d.store],
+    ["Google Play", d.android],
+    ["App Store", d.ios],
+  ].filter(([, channel]) => channel.configured && channel.fetched?.error);
+  return { items, silent };
+}
+
+loaders.downloads = async () => {
+  const d = await api("/admin/downloads");
+  const in30 = (values) => lastDaysOf(values, 30);
+  const before30 = (values) => lastDaysOf(values, 30, true);
+  const website = add(d.website.windows, d.website.macos, d.website.linux);
+  const github = add(d.github.windows, d.github.macos, d.github.linux);
+  const store = d.store.partnerCenter ? d.store.acquisitions : d.website.store;
+  const android = d.android.userInstalls;
+  const ios = d.ios.downloads;
+  // First opens by where the copy came from; the site's include copies from GitHub.
+  const opens = { website: d.opens.direct, store: d.opens.store, android: d.opens.play, ios: d.opens.appstore };
+  const allOpens = add(...Object.values(d.opens));
+
+  tiles($("downloads-tiles"), [
+    {
+      label: "Downloads, 30 days",
+      value: num(in30(d.total)),
+      sub: `${platformSplit({ desktop: in30(d.desktop), android: in30(android), ios: in30(ios) }, d)} · ${num(sum(d.total))} in 90 days`,
+      trend: [in30(d.total), before30(d.total)],
+    },
+    {
+      label: "urbudget.app, 30 days",
+      value: num(in30(website)),
+      sub: `Windows ${num(in30(d.website.windows))} · macOS ${num(in30(d.website.macos))} · Linux ${num(in30(d.website.linux))}${notPeople(d.others.bots.last30, d.others.team.last30)}`,
+      trend: [in30(website), before30(website)],
+    },
+    {
+      label: "Microsoft Store, 30 days",
+      value: num(in30(store)),
+      sub: d.store.partnerCenter ? `Acquisitions · ${num(in30(d.store.installs))} installs` : "Clicks on the site's Store button",
+      trend: [in30(store), before30(store)],
+    },
+    phoneStoreTile("android", d.android, android, `First-time installs · ${num(in30(d.android.deviceInstalls))} device installs`),
+    phoneStoreTile("ios", d.ios, ios, `First-time downloads · ${num(in30(d.ios.redownloads))} re-downloads · ${num(in30(d.ios.updates))} updates`),
+    {
+      label: "First opens, 30 days",
+      value: num(in30(allOpens)),
+      sub: "Copies installed and opened, every platform",
+      trend: [in30(allOpens), before30(allOpens)],
+    },
+  ]);
+
+  const sources = downloadSources(d, allOpens);
+  $("channel-status").replaceChildren(...sources.items);
+  $("sources-summary").textContent = sources.silent.length
+    ? `${sources.silent.map(([name]) => name).join(" and ")} not answering`
+    : d.store.partnerCenter
+      ? "Every channel answering"
+      : "Every channel answering · the Microsoft Store as button clicks";
+  $("downloads-attention").replaceChildren(
+    ...sources.silent.map(([name, channel]) =>
+      attention(
+        channel.fetched.okAt
+          ? `${name} hasn't answered since ${dateOnly(channel.fetched.okAt)}, so its last days are missing from the total.`
+          : `${name} isn't answering yet, so it's missing from the total.`,
+        "warn",
+        "Why",
+        showSources,
+      ),
+    ),
   );
 
   columnChart($("chart-downloads-90"), {
     title: "Downloads per day",
-    sub: `Last 90 days · GitHub excluded · ${d.store.partnerCenter ? "the Store's acquisitions from Partner Center" : "the Store as clicks on the site's Store button"}`,
+    sub: downloadsChartSub(d.store.partnerCenter),
     labels: d.days.map(shortDay),
     tips: d.days.map(dateOnly),
-    series: channelSeries({ website, store }),
+    series: downloadSeries({ website, store, android, ios }),
     empty: "No downloads counted yet.",
-  });
-
-  columnChart($("chart-phones-90"), {
-    title: "Phone installs per day",
-    sub: PHONE_CHART_SUB,
-    labels: d.days.map(shortDay),
-    tips: d.days.map(dateOnly),
-    series: phoneSeries({ android: d.android.userInstalls, ios: d.ios.downloads }),
-    empty: phonesEmpty(d),
   });
 
   columnChart($("chart-github-downloads"), {
     title: "GitHub installer downloads",
-    sub: "Includes release, QA and automation · excluded from user totals",
+    sub: "Last 90 days · unfiltered, including release, QA and automation",
     labels: d.days.map(shortDay),
     tips: d.days.map(dateOnly),
     series: [{ name: "GitHub installer downloads (unfiltered)", values: github, color: "var(--series-2)" }],
     empty: "No file download activity recorded since the first snapshot.",
   });
 
-  const opened = (label, downloads, firstOpens) =>
+  // A channel's row: its name with a line of detail under it, its downloads over 7, 30 and 90 days,
+  // and its first opens; or why it has no numbers yet.
+  const counts = (values) => [7, 30, 90].map((n) => h("td", { class: "num" }, num(lastDaysOf(values, n))));
+  const channel = (name, detail, values, firstOpens, missing) =>
     h(
       "tr",
       {},
-      h("td", {}, label),
-      h("td", { class: "num" }, downloads === null ? "—" : num(downloads)),
-      h("td", { class: "num" }, num(firstOpens)),
-      h("td", { class: "num" }, downloads ? percent(firstOpens / downloads) : "—"),
+      h("td", {}, h("span", { class: "channel-name" }, name), detail ? h("span", { class: "channel-detail" }, detail) : null),
+      missing ? h("td", { class: "muted", colspan: 3 }, missing) : counts(values),
+      h("td", { class: "num" }, num(in30(firstOpens))),
     );
-  fillTable(
-    $("opened-table"),
-    [
-      opened("urbudget.app or GitHub (download total unavailable)", null, lastDaysOf(d.opens.direct, 30)),
-      opened(d.store.partnerCenter ? "Microsoft Store" : "Microsoft Store (site's button clicks)", lastDaysOf(store, 30), lastDaysOf(d.opens.store, 30)),
-    ],
-    "",
-  );
-
-  const row = (channel, what, values) =>
-    h(
-      "tr",
-      {},
-      h("td", {}, channel),
-      h("td", {}, what),
-      [7, 30, 90].map((n) => h("td", { class: "num" }, num(lastDaysOf(values, n)))),
-    );
+  const phoneMissing = (phone) => (!phone.configured ? "Not set up" : !phone.fetched?.okAt ? "Not answering yet" : null);
+  // Copies of test builds opened for the first time: in the total, under no channel.
+  const testOpens = in30(add(d.opens.preview, d.opens.testflight));
   fillTable(
     $("channels-table"),
     [
-      row("urbudget.app", "Windows installer clicks", d.website.windows),
-      row("urbudget.app", "macOS installer clicks", d.website.macos),
-      row("urbudget.app", "Linux installer clicks", d.website.linux),
-      row("urbudget.app", "Clicks through to the Microsoft Store", d.website.store),
-      row("GitHub (unfiltered)", "Windows installer files, including release/QA/automation", d.github.windows),
-      row("GitHub (unfiltered)", "macOS installer files, including release/QA/automation", d.github.macos),
-      row("GitHub (unfiltered)", "Linux installer files, including release/QA/automation", d.github.linux),
-      d.store.configured ? row("Microsoft Store", "Acquisitions, from Partner Center", d.store.acquisitions) : null,
-      d.store.configured ? row("Microsoft Store", "Installs, from Partner Center", d.store.installs) : null,
-      row("The app", "First opens of copies from urbudget.app or GitHub", d.opens.direct),
-      row("The app", "First opens of Store copies", d.opens.store),
+      channel(
+        "urbudget.app",
+        `Installer clicks: Windows ${num(in30(d.website.windows))} · macOS ${num(in30(d.website.macos))} · Linux ${num(in30(d.website.linux))}, 30 days`,
+        website,
+        opens.website,
+      ),
+      channel(
+        "Microsoft Store",
+        d.store.partnerCenter ? `Acquisitions, from Partner Center · ${num(in30(d.store.installs))} installs, 30 days` : "Clicks on the site's Store button",
+        store,
+        opens.store,
+      ),
+      channel(
+        "Google Play",
+        phoneMissing(d.android)
+          ? "First-time installs, from Play Console's installs reports"
+          : `First-time installs, from Play Console · ${num(in30(d.android.deviceInstalls))} device installs, 30 days`,
+        android,
+        opens.android,
+        phoneMissing(d.android),
+      ),
+      channel(
+        "App Store",
+        phoneMissing(d.ios)
+          ? "First-time downloads, from App Store Connect's sales reports"
+          : `First-time downloads, from App Store Connect · ${num(in30(d.ios.redownloads))} re-downloads · ${num(in30(d.ios.updates))} updates, 30 days`,
+        ios,
+        opens.ios,
+        phoneMissing(d.ios),
+      ),
       h(
         "tr",
-        {},
-        h("th", { scope: "row" }, "Website + Store"),
-        h("td", {}, "User download total; GitHub excluded"),
-        [7, 30, 90].map((n) => h("td", { class: "num" }, h("b", {}, num(lastDaysOf(d.total, n))))),
+        { class: "total-row" },
+        h(
+          "td",
+          {},
+          h("span", { class: "channel-name" }, "Every platform"),
+          testOpens ? h("span", { class: "channel-detail" }, `First opens include ${plural(testOpens, "test build")} (TestFlight or a preview APK)`) : null,
+        ),
+        [7, 30, 90].map((n) => h("td", { class: "num" }, num(lastDaysOf(d.total, n)))),
+        h("td", { class: "num" }, num(in30(allOpens))),
       ),
-      ...[phoneRows("android", d.android, [
-        ["First-time installs by a person, from Play Console", d.android.userInstalls],
-        ["Device installs, from Play Console", d.android.deviceInstalls],
-      ])].flat(),
-      ...[phoneRows("ios", d.ios, [
-        ["First-time downloads, from App Store Connect", d.ios.downloads],
-        ["Re-downloads, from App Store Connect", d.ios.redownloads],
-        ["Updates, from App Store Connect", d.ios.updates],
-      ])].flat(),
-      !d.android.configured && !d.ios.configured ? null : h(
-        "tr",
-        {},
-        h("th", { scope: "row" }, "Google Play + App Store"),
-        h("td", {}, "Phone installs, first-time; apart from the desktop total"),
-        [7, 30, 90].map((n) => h("td", { class: "num" }, h("b", {}, num(lastDaysOf(d.android.userInstalls, n) + lastDaysOf(d.ios.downloads, n))))),
-      ),
-    ].filter(Boolean),
+    ],
     "",
   );
 

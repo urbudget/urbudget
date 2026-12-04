@@ -56,14 +56,13 @@
       </section>
       <div class="chart-grid">
         <figure class="chart-card" id="chart-downloads"></figure>
-        <figure class="chart-card" id="chart-phones"></figure>
         <figure class="chart-card" id="chart-in-use"></figure>
         <figure class="chart-card" id="chart-checkouts"></figure>
         <figure class="chart-card" id="chart-signups"></figure>
       </div>
       <section class="panel" aria-labelledby="weeks-title">
         <h2 id="weeks-title" class="h3">Week by week</h2>
-        <p class="muted small">Monday to Sunday (UTC). Downloads are the desktop app's: filtered website clicks and the Microsoft Store; unfiltered GitHub activity is excluded. Android and iOS are the phone apps' first-time installs from Google Play's and the App Store's own reports, kept apart; Play's last days fill in 3 to 7 days late. Link tags are the site's. <b>Copy</b> on a finished week gives its row for <code>marketing/weekly-log.md</code> with this page's downloads (top link tags) filled in; the other columns stay blank for you.</p>
+        <p class="muted small">Monday to Sunday (UTC). Downloads are every platform's: the site's filtered clicks, the Microsoft Store, and the phone apps' first-time installs from Google Play's and the App Store's own reports (point at a number for the split); unfiltered GitHub activity is left out, and Play's last days fill in 3 to 7 days late. Link tags are the site's. <b>Copy</b> on a finished week gives its row for <code>marketing/weekly-log.md</code> with this page's downloads (top link tags) filled in; the other columns stay blank for you.</p>
         <div class="table-wrap">
           <table class="data-table" id="weeks-table">
             <thead>
@@ -72,8 +71,6 @@
                 <th scope="col" class="num">Page views</th>
                 <th scope="col" class="num">Downloads</th>
                 <th scope="col">Top link tags</th>
-                <th scope="col" class="num" title="First-time installs from Google Play">Android</th>
-                <th scope="col" class="num" title="First-time downloads from the App Store">iOS</th>
                 <th scope="col" class="num" title="Copies of the app opened for the first time">First opens</th>
                 <th scope="col" class="num" title="Copies of the app used that week">In use</th>
                 <th scope="col" class="num" title="Sync checkouts opened at Polar">Checkouts</th>
@@ -125,25 +122,19 @@
       </div>
     </section>
 
-    <!-- Downloads: every channel -->
+    <!-- Downloads: every platform. A total, each channel, a chart and a table; where the numbers
+         come from and GitHub's unfiltered files are folded away, and a channel that stops answering
+         says so at the top. -->
     <section id="panel-downloads" class="tab-panel" role="tabpanel" aria-labelledby="tab-downloads" tabindex="0" hidden>
       <div id="downloads-tiles" class="tiles"></div>
-      <section class="panel" aria-labelledby="channels-title">
-        <h2 id="channels-title" class="h3">Where the numbers come from</h2>
-        <ul id="channel-status" class="settings-list status-list"></ul>
-      </section>
+      <div id="downloads-attention" class="attention"></div>
       <figure class="chart-card chart-wide" id="chart-downloads-90"></figure>
-      <figure class="chart-card chart-wide" id="chart-phones-90"></figure>
-      <section class="panel" aria-labelledby="opened-title">
-        <h2 id="opened-title" class="h3">Downloads and first opens</h2>
-        <p class="muted small">Last 30 days. First opens report installed copies, including copies from GitHub. GitHub cannot distinguish people from release, QA or automation downloads, so the combined website/GitHub download total and conversion rate are unavailable. Store counts and first opens are aggregate activity, not individually matched installs.</p>
-        <div class="table-wrap"><table class="data-table" id="opened-table"><thead><tr><th scope="col">Installed from</th><th scope="col" class="num">Downloads</th><th scope="col" class="num">First opens</th><th scope="col" class="num">Opened per download</th></tr></thead><tbody></tbody></table></div>
-      </section>
       <section class="panel" aria-labelledby="by-channel-title">
         <h2 id="by-channel-title" class="h3">By channel</h2>
+        <p class="muted small">People's downloads: the site's clicks with bots and the team left out, the Microsoft Store, and the phone apps' first-time installs from the stores' own reports. First opens are copies installed and opened, as the app counts them; the site's include copies installed from GitHub, so they can outnumber its downloads.</p>
         <div class="table-wrap">
           <table class="data-table" id="channels-table">
-            <thead><tr><th scope="col">Channel</th><th scope="col">Counted</th><th scope="col" class="num">7 days</th><th scope="col" class="num">30 days</th><th scope="col" class="num">90 days</th></tr></thead>
+            <thead><tr><th scope="col">Channel</th><th scope="col" class="num">7 days</th><th scope="col" class="num">30 days</th><th scope="col" class="num">90 days</th><th scope="col" class="num">First opens, 30 days</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -160,12 +151,16 @@
           <div class="table-wrap"><table class="data-table" id="versions-table"><thead><tr><th scope="col">Version</th><th scope="col">System</th><th scope="col" class="num">Clicks</th><th scope="col">Last</th></tr></thead><tbody></tbody></table></div>
         </section>
       </div>
-      <figure class="chart-card chart-wide" id="chart-github-downloads"></figure>
-      <section class="panel">
-        <h2 class="h3">GitHub release files, all time (unfiltered)</h2>
-        <p class="muted small">GitHub's raw count for each file, including release workflows, QA and other automation. GitHub does not identify who downloaded a file or whether it was installed. These counts are excluded from user download totals and conversion rates.</p>
+      <details class="panel fold" id="sources-fold">
+        <summary><h2 class="h3">Where the numbers come from</h2><span id="sources-summary" class="muted small"></span></summary>
+        <ul id="channel-status" class="settings-list status-list"></ul>
+      </details>
+      <details class="panel fold" id="github-fold">
+        <summary><h2 class="h3">GitHub release files</h2><span class="muted small">Unfiltered, so in no total</span></summary>
+        <p class="muted small">GitHub's raw count for each file, including release workflows, QA and other automation. GitHub does not identify who downloaded a file or whether it was installed, so these counts are left out of every download total and rate.</p>
+        <figure class="chart-card chart-wide" id="chart-github-downloads"></figure>
         <div id="github"></div>
-      </section>
+      </details>
     </section>
 
     <!-- Usage: copies of the app in use -->

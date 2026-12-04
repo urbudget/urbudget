@@ -420,6 +420,29 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+/* Downloads' two long lists side by side: each scrolls within itself, so neither stretches the page. */
+.table-wrap:has(#sources-table),
+.table-wrap:has(#versions-table) {
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+/* By channel: each channel's name over a line of detail, and the total below them. */
+.data-table .channel-name {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}
+.data-table .channel-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: var(--step--2);
+}
+.data-table .total-row td {
+  border-top: 2px solid var(--border-strong, var(--border));
+  font-weight: 650;
+}
 .data-table .empty td {
   padding-block: var(--space-5);
   color: var(--text-3);
@@ -616,6 +639,44 @@
   flex: none;
   min-width: 6.5rem;
   justify-content: center;
+}
+
+/* A panel folded away until it's wanted: its heading, and a word on what's inside, open it. */
+details.fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  list-style: none;
+  cursor: pointer;
+}
+details.fold > summary::-webkit-details-marker {
+  display: none;
+}
+details.fold > summary::before {
+  content: "";
+  align-self: center;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-right: 2px solid var(--text-3);
+  border-bottom: 2px solid var(--text-3);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+details.fold[open] > summary::before {
+  transform: rotate(45deg);
+}
+details.fold > summary h2 {
+  margin: 0;
+}
+details.fold > summary .muted.small {
+  margin: 0;
+}
+details.fold[open] > summary {
+  margin-bottom: var(--space-4);
+}
+details.fold .chart-card {
+  margin-block: var(--space-4);
 }
 #usage-note:empty {
   display: none;
