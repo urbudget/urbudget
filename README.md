@@ -36,7 +36,7 @@ $3 a month.
 | Mac | [Download (.dmg)](https://urbudget.app/download/macos), one app for Apple silicon and Intel | macOS 12 Monterey or later |
 | Linux | [AppImage](https://urbudget.app/download/linux) or [.deb for Ubuntu and Debian](https://urbudget.app/download/linux-deb) | 64-bit Intel or AMD, a distribution from 2022 or later |
 | iPhone and iPad | [App Store](https://apps.apple.com/app/id6825535486) | iOS and iPadOS 17 or later |
-| Android | [Closed test on Google Play](https://urbudget.app/android/), open to anyone | Android 8.0 or later |
+| Android | [Google Play](https://play.google.com/store/apps/details?id=app.urbudget) | Android 8.0 or later |
 
 Every download, with checksums, install steps and what's new, is on
 [urbudget.app/download](https://urbudget.app/download/). The desktop installers are also attached

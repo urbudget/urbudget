@@ -5,7 +5,7 @@
 // newest release has a Linux installer. Every other link works without any of this.
 
 import { api } from "./api.js";
-import { APP_STORE, formatBytes, formatDate, isApple, params } from "./site.js?v=2";
+import { APP_STORE, GOOGLE_PLAY, formatBytes, formatDate, isApple, params } from "./site.js?v=2";
 import { noteSections } from "./release-notes.js";
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +17,7 @@ const HINTS = {
   macos: ["For Apple silicon and Intel, macOS 12 or later.", "Windows downloads"],
   linux: ["An AppImage for 64-bit Intel and AMD computers.", "The .deb and other systems"],
   ios: ["For iPhone and iPad, with iOS or iPadOS 17 or later.", "Downloads for your computer"],
-  android: ["For Android 8.0 or later, in a closed test on Google Play.", "Downloads for your computer"],
+  android: ["For Android 8.0 or later, from Google Play.", "Downloads for your computer"],
 };
 
 function detectOS() {
@@ -70,7 +70,7 @@ function osNote(os) {
   if (os === "ios") {
     note.replaceChildren(sentence("On an iPhone or iPad, UrBudget comes from the ", "App Store", APP_STORE, ". The rest of this page is for your computer."));
   } else if (os === "android") {
-    note.replaceChildren(sentence("UrBudget for Android is in testing on Google Play: ", "join the test", "/android/", ". The rest of this page is for your computer."));
+    note.replaceChildren(sentence("On Android, UrBudget comes from ", "Google Play", GOOGLE_PLAY, ". The rest of this page is for your computer."));
   } else if (os === "linux") {
     note.textContent = "UrBudget runs on Windows and macOS. The Linux version isn't published yet.";
   } else {

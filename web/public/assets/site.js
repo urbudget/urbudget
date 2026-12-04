@@ -287,6 +287,7 @@ function countVisit() {
 }
 
 export const APP_STORE = "https://apps.apple.com/app/id6825535486";
+export const GOOGLE_PLAY = "https://play.google.com/store/apps/details?id=app.urbudget";
 
 /** An iPhone or iPad. iPadOS reports itself as a Mac, so a Mac with a touch screen is one too. */
 export const isApple = () =>
@@ -296,14 +297,14 @@ export const isApple = () =>
 /**
  * On a phone or tablet the Windows and Mac installers are no use: the header's Download button,
  * and any labelled download button (the home page's), lead to the App Store on an iPhone or iPad,
- * and to the test on Android.
+ * and to Google Play on Android.
  */
 function phoneVisitors() {
   const apple = isApple();
   if (!apple && !/android/i.test(navigator.userAgent)) return;
   const [href, short, long] = apple
     ? [APP_STORE, "App Store", "Download on the App Store"]
-    : ["/android/", "Android test", "Join the Android test"];
+    : [GOOGLE_PLAY, "Google Play", "Get it on Google Play"];
   for (const link of document.querySelectorAll("a.header-download")) {
     link.href = href;
     link.textContent = short;
