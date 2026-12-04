@@ -16,13 +16,15 @@ sent to Google for review on 12 November 2026.
 | App category and contact details | Saved |
 | Store listing | Saved, with no AI label on the assets |
 | Content rating | Saved after agreeing to IARC's terms: 3+ in most regions, 14+ in Brazil |
-| Data safety | Saved, with all 11 data types answered. Before a build with the anonymous usage counts goes to any track, add App interactions as [Data safety](#data-safety) says |
+| Data safety | Saved, with all 11 data types answered. App interactions (the anonymous usage counts) was added on 4 December 2026, as [Data safety](#data-safety) says, and sent for review with the first production release |
 | Sign in details | Saved by the owner, with the sharing switch for Google's test devices left on |
 | Target audience | Saved: 18 and over |
 | Closed test | Closed testing - Alpha, set up on 12 November 2026: all 178 countries, the "UrBudget Android testers" email list, feedback to `support@urbudget.app`, and release 1.0.1 (version code 1000001, from [#26](https://github.com/urbudget/urbudget/pull/26)), which superseded the first draft, 1.0.0. No errors; Play warns that native debug symbols weren't uploaded. Sent for review on 12 November 2026 with the other 14 changes waiting in Publishing overview (store listing, content rating, target audience, privacy policy, ads, data safety, health and the app category) |
 | SMS declaration | Saved on 12 November 2026: SMS-based money management, the reviewer steps (shortened to Play's 500 characters from [the steps below](#sms-permission-declaration)), and the [walkthrough video](#the-videos) |
 | Foreground service | Saved on 12 November 2026: Network processing, Other, with the [service video](#the-videos). The draft release has no errors left, only Play's warning that native debug symbols weren't uploaded. It's saved in Publishing overview, which offers to submit 15 changes for review. Nothing has been submitted |
 | Sign in details | Ready on 12 November 2026. "Review account (Google Play)" is `play-review@urbudget.app`, Google Play's own review account with complimentary Sync ([#27](https://github.com/urbudget/urbudget/pull/27)); its code is in Password and its sync passphrase in the instructions. "Assistant for Bank messages" carries a capped OpenAI key at the end of its instructions, since Password takes only 100 characters. The App Store keeps `review@urbudget.app` |
+
+**Production:** Google granted production access by 4 December 2026. That day 1.0.9 (1000009) was sent for review on the Production track as a full rollout in all 178 countries and regions. The public listing is https://play.google.com/store/apps/details?id=app.urbudget.
 
 Managed publishing is off, so anything Google approves publishes straight away. Turn it on under
 Publishing overview before sending a release if launch day should be a manual choice.
