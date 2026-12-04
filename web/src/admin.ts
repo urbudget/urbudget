@@ -149,12 +149,15 @@ async function channelSeries(env: Env, days: string[]) {
   const websiteAll = add(series.websiteWindows, series.websiteMacos, series.websiteLinux);
   const githubAll = add(series.githubWindows, series.githubMacos, series.githubLinux);
   const storeAll = partnerCenter ? series.storeAcquisitions : series.storeClicks;
+  const desktop = add(websiteAll, storeAll);
   return {
     ...series,
     website: websiteAll,
     github: githubAll,
     store: storeAll,
-    total: add(websiteAll, storeAll),
+    // The desktop app's downloads; and every platform's, the phones' first-time installs included.
+    desktop,
+    total: add(desktop, series.playUserInstalls, series.appStoreDownloads),
     windows: add(series.websiteWindows, storeAll),
     macos: series.websiteMacos,
     linux: series.websiteLinux,
@@ -306,6 +309,7 @@ admin.get("/overview", async (c) => {
     signups: perDay(days, signups.results),
     views: perDay(days, views.results),
     downloads: channels.total,
+    desktop: channels.desktop,
     website: channels.website,
     github: channels.github,
     store: channels.store,
@@ -327,6 +331,7 @@ admin.get("/overview", async (c) => {
       start,
       views: inWeek(series.views),
       downloads: inWeek(series.downloads),
+      desktop: inWeek(series.desktop),
       website: inWeek(series.website),
       github: inWeek(series.github),
       store: inWeek(series.store),
@@ -361,9 +366,13 @@ admin.get("/overview", async (c) => {
       users: sync?.users ?? 0,
       bytes: sync?.bytes ?? 0,
     },
-    // User download totals exclude unclassified GitHub file downloads; site bots/team stay separate.
+    // Every platform's downloads: the desktop app's (website clicks and the Store) and the phones'
+    // first-time installs. Unclassified GitHub file downloads stay out; site bots/team stay separate.
     downloads: {
       last30: last30(series.downloads),
+      desktop: last30(series.desktop),
+      android: last30(series.android),
+      ios: last30(series.ios),
       website: last30(series.website),
       github: last30(series.github),
       store: last30(series.store),
@@ -374,8 +383,8 @@ admin.get("/overview", async (c) => {
       team: sum(downloads.results, (r) => r.n, (r) => r.kind === "team"),
       bots: sum(downloads.results, (r) => r.n, (r) => r.kind === "bot"),
     },
-    // The phone apps' first-time installs from Google Play and the App Store, last 30 days and the 30
-    // before. Apart from `downloads`, which is the desktop app's.
+    // Whether Google Play and the App Store are set up and answering, with their first-time installs,
+    // last 30 days and the 30 before (also in `downloads`).
     phones: {
       android: { ...phones.android, last30: last30(series.android), previous30: prev30(series.android) },
       ios: { ...phones.ios, last30: last30(series.ios), previous30: prev30(series.ios) },
@@ -608,7 +617,7 @@ admin.get("/downloads", async (c) => {
       since: storeSince.microsoft ?? null,
       fetched: channels.status.store ?? null,
     },
-    // The phone apps, from the stores' own reports; never in `total`. Android: Play Console's
+    // The phone apps, from the stores' own reports; their first-time installs are in `total`, not `desktop`. Android: Play Console's
     // monthly installs reports ("Daily User Installs" are first-time installs by a person, on any
     // device). iOS: the App Store's daily sales summaries (first-time downloads, re-downloads, updates).
     android: {
@@ -624,8 +633,10 @@ admin.get("/downloads", async (c) => {
       updates: channels.appStoreUpdates,
       since: storeSince.appstore ?? null,
     },
-    // Filtered website clicks plus Store acquisitions (or button clicks), as on Overview.
+    // Every platform's downloads, as on Overview, and the desktop app's alone: filtered website clicks
+    // plus Store acquisitions (or button clicks).
     total: channels.total,
+    desktop: channels.desktop,
     // Copies opened for the first time: the downloads that became a copy in use. Every channel's,
     // so Google Play's and the App Store's downloads can be set beside their own.
     opens: channels.opensBy,

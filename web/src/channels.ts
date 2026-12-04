@@ -216,6 +216,12 @@ async function dailyDue(db: D1Database, source: Source) {
   return !last || Date.now() - Date.parse(last.tried_at) >= 3 * HOUR_MS;
 }
 
+/** Whether a source was last asked at least `hours` ago, or never. */
+async function triedHoursAgo(db: D1Database, source: Source, hours: number) {
+  const last = await db.prepare("SELECT tried_at FROM channel_fetches WHERE source = ?1").bind(source).first<{ tried_at: string }>();
+  return !last || Date.now() - Date.parse(last.tried_at) >= hours * HOUR_MS;
+}
+
 /** A store's daily numbers by kind, each day's replacing what was there. One statement per store. */
 async function saveStoreCounts(db: D1Database, store: Store, kinds: Record<string, Map<string, number>>) {
   const rows = Object.entries(kinds).flatMap(([kind, days]) => [...days].map(([day, n]) => [day, kind, n]));
@@ -417,8 +423,12 @@ export async function fetchPlay(env: Env) {
 export const appStoreConfigured = (env: Env) =>
   Boolean(env.ASC_ISSUER_ID && env.ASC_KEY_ID && env.ASC_PRIVATE_KEY && env.ASC_VENDOR_NUMBER);
 
-/** The days asked for each time: Apple posts a day's report the day after, and may correct it. */
+/** The days asked for each day: Apple posts a day's report the day after, and may correct it. */
 const APP_STORE_DAYS = 7;
+/** How far back the App Store's numbers are kept filled, as far as the admin page's charts go. */
+const APP_STORE_HISTORY = 90;
+/** Older days with no numbers yet asked for each time, so a new key or a long outage fills in over a few runs. */
+const APP_STORE_CATCH_UP = 10;
 
 /**
  * What a sales report's Product Type Identifier counts, for the app itself (in-app purchases have
@@ -432,6 +442,8 @@ const PRODUCT_TYPES: Record<string, "downloads" | "redownloads" | "updates"> = {
   F1: "downloads",
   "3": "redownloads",
   "3F": "redownloads",
+  "3T": "redownloads",
+  F3: "redownloads",
   "7": "updates",
   "7F": "updates",
   "7T": "updates",
@@ -482,8 +494,14 @@ async function appleReason(response: Response) {
   return reason ? ` Apple says: ${reason.slice(0, 200)}` : "";
 }
 
-/** A day's Summary Sales Report as text, or null when Apple has none (no sales that day, or not out yet). */
-async function appStoreReport(env: Env, token: string, day: string) {
+/** Apple's answer for a day it hasn't published yet, apart from a day with no sales. */
+const NOT_OUT = Symbol("not out yet");
+
+/**
+ * A day's Summary Sales Report as text; null when the app had no sales that day; NOT_OUT when Apple
+ * hasn't published the day yet (a 404 that says so), which isn't the same as none.
+ */
+async function appStoreReport(env: Env, token: string, day: string): Promise<string | null | typeof NOT_OUT> {
   const query = new URLSearchParams({
     "filter[frequency]": "DAILY",
     "filter[reportType]": "SALES",
@@ -495,7 +513,7 @@ async function appStoreReport(env: Env, token: string, day: string) {
   const response = await fetch(`https://api.appstoreconnect.apple.com/v1/salesReports?${query}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: "application/a-gzip" },
   });
-  if (response.status === 404) return null;
+  if (response.status === 404) return /not available yet/i.test(await appleReason(response)) ? NOT_OUT : null;
   if (!response.ok) {
     const hint =
       response.status === 401
@@ -513,15 +531,42 @@ async function appStoreReport(env: Env, token: string, day: string) {
   return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
 }
 
-/** Fetches the App Store's last week of daily sales summaries once a day; after a failure, again three hours later. */
+/** YYYY-MM-DD `ago` days before today (UTC). */
+const daysAgo = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The App Store's days, up to yesterday and APP_STORE_HISTORY back, that have no numbers yet, newest
+ * first: yesterday until Apple publishes it, and history a new key hasn't filled in yet.
+ */
+async function appStoreMissing(db: D1Database) {
+  const have = await db
+    .prepare("SELECT day FROM store_counts WHERE store = 'appstore' AND kind = 'downloads' AND day >= ?1")
+    .bind(daysAgo(APP_STORE_HISTORY))
+    .all<{ day: string }>();
+  const filled = new Set(have.results.map((r) => r.day));
+  return Array.from({ length: APP_STORE_HISTORY }, (_, i) => daysAgo(i + 1)).filter((day) => !filled.has(day));
+}
+
+/**
+ * Fetches the App Store's daily sales summaries. Once a day, the last week (Apple may correct a
+ * day); between those, every three hours while a day is missing, so yesterday lands once Apple
+ * publishes it (by about 13:00 UTC) and a new key's history fills in APP_STORE_CATCH_UP days at a
+ * time. After a failure, again three hours later.
+ */
 export async function fetchAppStore(env: Env) {
-  if (!appStoreConfigured(env) || !(await dailyDue(env.DB, "appstore"))) return;
+  if (!appStoreConfigured(env)) return;
+  const daily = await dailyDue(env.DB, "appstore");
+  const missing = daily || (await triedHoursAgo(env.DB, "appstore", 3)) ? await appStoreMissing(env.DB) : [];
+  const recent = daily ? Array.from({ length: APP_STORE_DAYS }, (_, i) => daysAgo(APP_STORE_DAYS - i)) : [];
+  const days = [...recent, ...missing.filter((day) => !recent.includes(day)).slice(0, APP_STORE_CATCH_UP)];
+  if (!days.length) return;
   try {
     const token = await appStoreToken(env);
     const kinds = { downloads: new Map<string, number>(), redownloads: new Map<string, number>(), updates: new Map<string, number>() };
-    for (let ago = APP_STORE_DAYS; ago >= 1; ago--) {
-      const day = new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    for (const day of days) {
       const report = await appStoreReport(env, token, day);
+      // A day not out yet stays missing, to be asked for again, rather than counted as none.
+      if (report === NOT_OUT) continue;
       const units = report === null ? { downloads: 0, redownloads: 0, updates: 0 } : appStoreUnits(report);
       for (const kind of Object.keys(kinds) as (keyof typeof kinds)[]) kinds[kind].set(day, units[kind]);
     }
