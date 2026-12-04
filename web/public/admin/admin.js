@@ -147,9 +147,12 @@ function columnPath(x, y, width, height, round) {
 /**
  * Stacked columns over time, with a legend (two or more series), a hover/keyboard tooltip and a
  * table view. `labels` are the x positions' names (days, weeks or months); `tips` their long form.
+ * `partial`: the last column is still counting (today, this week), so it's drawn faded and its
+ * tooltip and table row say "so far": a short last column isn't a drop.
  */
-function columnChart(card, { title, sub, labels, tips = labels, series, format = num, axis = (v) => compact.format(v), empty }) {
+function columnChart(card, { title, sub, labels, tips = labels, series, format = num, axis = (v) => compact.format(v), empty, partial = false }) {
   card.replaceChildren();
+  if (partial) tips = [...tips.slice(0, -1), `${tips.at(-1)} (so far)`];
   const totals = series.map((one) => sum(one.values));
   const caption = h(
     "figcaption",
@@ -226,7 +229,8 @@ function columnChart(card, { title, sub, labels, tips = labels, series, format =
         // A 2px surface gap between stacked segments.
         const gap = base > 0 ? 2 : 0;
         const height = Math.max(1, y(base) - yTop - gap);
-        root.append(s("path", { d: columnPath(x, yTop, bar, height, k === lastSeries), fill: one.color }));
+        const column = { d: columnPath(x, yTop, bar, height, k === lastSeries), fill: one.color };
+        root.append(s("path", partial && i === n - 1 ? { ...column, class: "is-partial" } : column));
         base += value;
       });
     }
@@ -450,6 +454,7 @@ loaders.overview = async () => {
   const labels = days.map(shortDay);
   const tips = days.map(dateOnly);
   columnChart($("chart-downloads"), {
+    partial: true,
     title: "Downloads per day",
     sub: downloadsChartSub(o.downloads.storeSource === "partner-center"),
     labels,
@@ -458,6 +463,7 @@ loaders.overview = async () => {
     empty: "No downloads counted yet.",
   });
   columnChart($("chart-in-use"), {
+    partial: true,
     title: "Copies in use per day",
     sub: "Last 90 days · copies of the app opened that day, as they count themselves",
     labels,
@@ -466,6 +472,7 @@ loaders.overview = async () => {
     empty: "No copies have counted themselves yet. Usage counts start with the next desktop release.",
   });
   columnChart($("chart-checkouts"), {
+    partial: true,
     title: "Sync checkouts per day",
     sub: "Last 90 days · opened at Polar, paid or not",
     labels,
@@ -474,6 +481,7 @@ loaders.overview = async () => {
     empty: "No Sync checkouts opened yet.",
   });
   columnChart($("chart-signups"), {
+    partial: true,
     title: "New accounts per day",
     sub: "Last 90 days",
     labels,
@@ -781,6 +789,7 @@ loaders.traffic = async () => {
     },
   ]);
   columnChart($("chart-views-90"), {
+    partial: true,
     title: "Page views per day",
     sub: "Last 90 days · people only; bots, AI agents and the team are counted apart",
     labels: t.days.map(shortDay),
@@ -997,6 +1006,7 @@ loaders.downloads = async () => {
   );
 
   columnChart($("chart-downloads-90"), {
+    partial: true,
     title: "Downloads per day",
     sub: downloadsChartSub(d.store.partnerCenter),
     labels: d.days.map(shortDay),
@@ -1006,6 +1016,7 @@ loaders.downloads = async () => {
   });
 
   columnChart($("chart-github-downloads"), {
+    partial: true,
     title: "GitHub installer downloads",
     sub: "Last 90 days · unfiltered, including release, QA and automation",
     labels: d.days.map(shortDay),
@@ -1212,6 +1223,7 @@ loaders.usage = async () => {
   const tips = u.days.map(dateOnly);
   const none = "No copies have counted themselves yet.";
   columnChart($("chart-active-90"), {
+    partial: true,
     title: "Copies in use per day",
     sub: "Last 90 days · by where they were installed from",
     labels,
@@ -1220,6 +1232,7 @@ loaders.usage = async () => {
     empty: none,
   });
   columnChart($("chart-opens-90"), {
+    partial: true,
     title: "First opens per day",
     sub: "Last 90 days · copies installed and opened for the first time",
     labels,
@@ -1229,10 +1242,11 @@ loaders.usage = async () => {
   });
   const oldestFirst = [...u.weeks].reverse();
   columnChart($("chart-weekly"), {
+    partial: true,
     title: "Copies in use per week",
     sub: "Last 12 weeks, Monday to Sunday (UTC) · the last is this week so far",
     labels: oldestFirst.map((w) => shortDay(w.start)),
-    tips: oldestFirst.map((w, i) => `Week of ${dateOnly(w.start)}${i === oldestFirst.length - 1 ? " (so far)" : ""}`),
+    tips: oldestFirst.map((w) => `Week of ${dateOnly(w.start)}`),
     series: usageSeries(Object.fromEntries(Object.keys(CHANNEL).map((channel) => [channel, oldestFirst.map((w) => w[channel])]))),
     empty: none,
   });
@@ -1275,6 +1289,7 @@ loaders.usage = async () => {
   );
 
   columnChart($("chart-launches-90"), {
+    partial: true,
     title: "Update checks per day",
     sub: "Last 90 days · copies of 1.0.2 and later, outside the Store · about one a launch, not users or installs",
     labels,

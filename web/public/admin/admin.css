@@ -269,6 +269,10 @@
 .chart-svg .hover-band.is-on {
   opacity: 0.06;
 }
+/* Today or this week: still counting. */
+.chart-svg .is-partial {
+  opacity: 0.45;
+}
 .chart-empty {
   padding: var(--space-6) 0;
   color: var(--text-3);
