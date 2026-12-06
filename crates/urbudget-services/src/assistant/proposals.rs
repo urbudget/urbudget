@@ -1052,7 +1052,7 @@ impl Change {
                                 .ok_or_else(|| t!("A schedule in this proposal was deleted."))?
                                 .next_date
                                 .ok_or_else(|| t!("That schedule has nothing left to enter."))?;
-                            crate::schedules::apply(&mut b, &due, Some(id), matches!(op, ScheduleOp::Skip { .. }))?;
+                            crate::schedules::apply(&mut b, &due, Some(id), None, matches!(op, ScheduleOp::Skip { .. }))?;
                         }
                     }
                 }

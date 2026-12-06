@@ -1093,6 +1093,13 @@ rect.heat-cell.active {
   width: 150px;
   text-align: end;
 }
+/* An assumption and what goes with it on one line: the payday beside the income. */
+.forecast-assumed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
 .forecast-assumption .help {
   margin: 0;
 }

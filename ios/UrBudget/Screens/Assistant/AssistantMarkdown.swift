@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One block of a reply or report: a paragraph, heading, list item, quote, code, rule or table.
-/// Inline formatting stays in `text` and is read by `AssistantMarkdown.inline` when drawn.
+/// Inline formatting stays in `text`; `inline` is that text read for drawing, made with the block.
 struct AssistantMarkdownBlock: Equatable, Sendable {
     /// "text", "heading", "item", "quote", "code", "rule" or "table".
     var kind: String
@@ -18,6 +18,17 @@ struct AssistantMarkdownBlock: Equatable, Sendable {
     var widths: [Int] = []
     /// A later piece of a long table in a report: drawn without the header row.
     var continued = false
+    /// A paragraph's, heading's, list item's or quote's words as they're drawn: `text` with its
+    /// bold, links and the rest read (`AssistantMarkdown.inline`). `blocks` reads them as it
+    /// makes the block, off the main thread for a finished reply, so drawing one reads nothing.
+    var inline = AttributedString()
+
+    /// `inline` is `text` read, so it isn't compared as well: blocks are compared at every frame
+    /// of a reply being written.
+    static func == (a: AssistantMarkdownBlock, b: AssistantMarkdownBlock) -> Bool {
+        a.kind == b.kind && a.text == b.text && a.level == b.level && a.marker == b.marker && a.rows == b.rows
+            && a.alignments == b.alignments && a.widths == b.widths && a.continued == b.continued
+    }
 }
 
 /// Small native Markdown reader for provider replies and reports, as Android's AssistantMarkdown:
@@ -29,7 +40,14 @@ enum AssistantMarkdown {
     /// Table rows per lazily drawn piece of a report.
     static let documentTableChunk = 40
 
-    static func blocks(_ source: String) -> [AssistantMarkdownBlock] {
+    /// The kinds of block whose words are read into `inline`. Code is drawn as it's written, and
+    /// a table's cells are read by the rows that draw them, a page of a long table at a time.
+    private static let worded: Set<String> = ["text", "heading", "item", "quote"]
+
+    /// `source` read into blocks, each with its words read for drawing. `known` is what the same
+    /// text read into a moment ago (a reply being written is read again at each frame): a block
+    /// that's the same as the one in its place there takes its words from it, not read again.
+    static func blocks(_ source: String, reusing known: [AssistantMarkdownBlock] = []) -> [AssistantMarkdownBlock] {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n")
         var blocks: [AssistantMarkdownBlock] = []
@@ -93,6 +111,13 @@ enum AssistantMarkdown {
             }
         }
         flush()
+        for place in blocks.indices where worded.contains(blocks[place].kind) {
+            if place < known.count, known[place].kind == blocks[place].kind, known[place].text == blocks[place].text {
+                blocks[place].inline = known[place].inline
+            } else {
+                blocks[place].inline = inline(blocks[place].text)
+            }
+        }
         return blocks
     }
 
@@ -268,15 +293,21 @@ enum AssistantMarkdown {
     /// Japanese, Korean) counted as nearly two.
     static func displayLength(_ text: String) -> Double {
         var shown = text
-        for match in webLink.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
-            guard let whole = Range(match.range, in: shown), let words = Range(match.range(at: 1), in: shown),
-                  let address = Range(match.range(at: 2), in: shown) else { continue }
-            let said = String(shown[words])
-            let host = URL(string: String(shown[address]))?.host ?? ""
-            let drawn = host.isEmpty || said.lowercased().contains(host.lowercased()) ? said : "\(said) (\(host))"
-            shown.replaceSubrange(whole, with: drawn)
+        // Most cells are plain words and figures, and a table being written is measured again at
+        // every frame: only a cell with a link in it is searched for one, and only one with
+        // marks has them taken out.
+        if text.contains("](") {
+            for match in webLink.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+                guard let whole = Range(match.range, in: shown), let words = Range(match.range(at: 1), in: shown),
+                      let address = Range(match.range(at: 2), in: shown) else { continue }
+                let said = String(shown[words])
+                let host = URL(string: String(shown[address]))?.host ?? ""
+                let drawn = host.isEmpty || said.lowercased().contains(host.lowercased()) ? said : "\(said) (\(host))"
+                shown.replaceSubrange(whole, with: drawn)
+            }
         }
-        shown = shown.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        if shown.contains("**") { shown = shown.replacingOccurrences(of: "**", with: "") }
+        if shown.contains("`") { shown = shown.replacingOccurrences(of: "`", with: "") }
         return shown.reduce(0) { $0 + (($1.unicodeScalars.first?.value ?? 0) >= 0x2E80 ? 1.8 : 1) }
     }
 
@@ -470,17 +501,23 @@ struct AssistantMarkdownView: View {
     var blocks: [AssistantMarkdownBlock]
     var pageSize = 60
     var whole = false
-    @State private var page = 0
+    /// Where the page it's on, and the page of each of its tables, is kept (`AssistantCards`),
+    /// by the reply's place in the conversation: kept in the view, they were lost when its row
+    /// scrolled away, and the reply was on its first page again, another height, on coming back.
+    var cards: AssistantCards
+    var reply: Int
 
     var body: some View {
         let pageSize = whole ? max(1, blocks.count) : pageSize
         let pages = max(1, (blocks.count + pageSize - 1) / pageSize)
-        let current = min(page, pages - 1)
+        let name = AssistantCards.replyPage(reply)
+        // Asked only by a reply with pages to turn, so turning a page draws no other reply again.
+        let current = pages > 1 ? min(max(0, cards.page(name)), pages - 1) : 0
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(current * pageSize..<min(blocks.count, (current + 1) * pageSize)), id: \.self) { index in
-                AssistantMarkdownBlockView(block: blocks[index])
+                AssistantMarkdownBlockView(block: blocks[index], cards: cards, reply: reply, index: index)
             }
-            if pages > 1 { AssistantPager(page: current, pages: pages) { page = $0 } }
+            if pages > 1 { AssistantPager(page: current, pages: pages) { cards.show(page: $0, of: name) } }
         }
     }
 }
@@ -515,6 +552,11 @@ struct AssistantMarkdownBlockView: View {
     var writing = false
     /// How many of its last characters are still fading in, as they're shown (`AssistantReveal`).
     var fading: Double = 0
+    /// For a table in a reply: where the page it's on is kept, and the reply's place in the
+    /// conversation and the block's in the reply, which name it there. A report has none.
+    var cards: AssistantCards? = nil
+    var reply = 0
+    var index = 0
     @ScaledMetric(relativeTo: .body) private var indent: CGFloat = 18
 
     var body: some View {
@@ -548,7 +590,7 @@ struct AssistantMarkdownBlockView: View {
     private var content: some View {
         switch block.kind {
         case "heading":
-            words(Text(AssistantMarkdown.inline(block.text)))
+            words(Text(block.inline))
                 .font(block.level <= 1 ? .title3.bold() : block.level == 2 ? .headline : .subheadline.bold())
                 .padding(.top, 4)
                 .accessibilityAddTraits(.isHeader)
@@ -562,21 +604,22 @@ struct AssistantMarkdownBlockView: View {
         case "rule":
             Divider().padding(.vertical, 2)
         case "table":
-            AssistantTableView(block: block, paged: !document)
+            AssistantTableView(block: block, paged: !document, cards: cards,
+                               name: cards == nil ? "" : AssistantCards.tablePage(reply, block: index))
         case "item":
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(block.marker).monospacedDigit().foregroundStyle(Color.secondary).accessibilityHidden(block.marker == "•")
-                words(Text(AssistantMarkdown.inline(block.text))).fixedSize(horizontal: false, vertical: true)
+                words(Text(block.inline)).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, CGFloat(block.level) * indent)
         case "quote":
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.secondary.opacity(0.4)).frame(width: 3)
-                words(Text(AssistantMarkdown.inline(block.text))).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                words(Text(block.inline)).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .fixedSize(horizontal: false, vertical: true)
         default:
-            words(Text(AssistantMarkdown.inline(block.text))).fixedSize(horizontal: false, vertical: true)
+            words(Text(block.inline)).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -635,7 +678,14 @@ struct AssistantWritingEnd: TextRenderer {
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         if fading > 0.05 {
-            drawFading(layout, in: context)
+            // Words written right to left don't stand along their line in the order they were
+            // written, so their newest are found another way. Words all written left to right
+            // are drawn as they always were.
+            if layout.contains(where: { line in line.contains { $0.layoutDirection == .rightToLeft } }) {
+                drawFadingByCharacter(layout, in: context)
+            } else {
+                drawFading(layout, in: context)
+            }
         } else {
             for line in layout { context.draw(line) }
         }
@@ -672,12 +722,57 @@ struct AssistantWritingEnd: TextRenderer {
             }
         }
     }
+
+    /// The same, where some of the words are written right to left. A line of those gives its
+    /// glyphs as they stand along it, and the newest of a line of Arabic stand first, at its
+    /// left end: counted from the end of the line, the fade fell on the line's oldest words. So
+    /// how new a glyph is comes from what is certain whichever way the words run: every glyph
+    /// on a later line is newer, and on its own line those are newer whose character comes later
+    /// in the text (`AssistantPacing.newer`).
+    private func drawFadingByCharacter(_ layout: Text.Layout, in context: GraphicsContext) {
+        let fadingGlyphs = Int(fading.rounded(.up))
+        let counts = layout.map { line in line.reduce(0) { $0 + $1.count } }
+        // The glyphs on the lines under the one being drawn.
+        var below = counts.reduce(0, +)
+        for (number, line) in layout.enumerated() {
+            below -= counts[number]
+            // Only the last line, or the last two, has a glyph still fading.
+            guard below < fadingGlyphs else {
+                context.draw(line)
+                continue
+            }
+            // Where in the text the character of each of the line's glyphs is, in order.
+            var written: [Text.Layout.CharacterIndex] = []
+            for run in line { written.append(contentsOf: run.characterIndices) }
+            written.sort()
+            for run in line {
+                let characters = run.characterIndices
+                // A run whose newest glyph has finished fading is drawn whole.
+                guard characters.count == run.count, let newest = characters.max(),
+                      below + AssistantPacing.newer(than: newest, in: written) < fadingGlyphs else {
+                    context.draw(run)
+                    continue
+                }
+                for glyph in run.indices {
+                    let back = Double(below + AssistantPacing.newer(than: characters[glyph - run.startIndex], in: written))
+                    var faint = context
+                    faint.opacity = min(1, (back + 1) / (fading + 1))
+                    faint.draw(run[glyph])
+                }
+            }
+        }
+    }
 }
 
 /// A table with its columns lined up; it scrolls sideways when wider than the screen.
 private struct AssistantTableView: View {
     var block: AssistantMarkdownBlock
     var paged: Bool
+    /// Where the page it's on is kept (`AssistantCards`), under `name`: a table of a reply in
+    /// the conversation, which lost a page kept here when its row scrolled away. A table with
+    /// nowhere to keep it (a report's, which has no pages) keeps its own.
+    var cards: AssistantCards? = nil
+    var name = ""
     @ScaledMetric(relativeTo: .footnote) private var unit: CGFloat = 7.6
     @State private var page = 0
 
@@ -686,43 +781,32 @@ private struct AssistantTableView: View {
         let rows = Array(block.rows.dropFirst())
         let size = AssistantMarkdown.chatTablePage
         let pages = paged ? max(1, (rows.count + size - 1) / size) : 1
-        let current = min(page, pages - 1)
+        // Asked only by a table with pages to turn, so turning a page draws no other table again.
+        let current = pages > 1 ? min(max(0, cards?.page(name) ?? page), pages - 1) : 0
         let shown = paged ? Array(rows[min(rows.count, current * size)..<min(rows.count, (current + 1) * size)]) : rows
+        // Each column's width is worked out once for the table, not again for every cell in it.
+        let widths = (0..<max(block.widths.count, header.count)).map { width($0) }
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     if !block.continued {
-                        row(header, heading: true)
+                        AssistantTableRow(cells: header, heading: true, widths: widths, alignments: block.alignments)
                         Divider()
                     }
                     ForEach(Array(shown.indices), id: \.self) { index in
-                        row(shown[index], heading: false)
+                        AssistantTableRow(cells: shown[index], heading: false, widths: widths, alignments: block.alignments)
                         if index < shown.count - 1 { Divider().opacity(0.6) }
                     }
                 }
                 .background(Color.cardBackground.opacity(0.5))
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            if pages > 1 { AssistantPager(page: current, pages: pages) { page = $0 } }
-        }
-    }
-
-    private func row(_ cells: [String], heading: Bool) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(Array(cells.indices), id: \.self) { column in
-                Text(AssistantMarkdown.inline(cells[column]))
-                    .font(heading ? .footnote.weight(.semibold) : .footnote)
-                    .monospacedDigit()
-                    .multilineTextAlignment(textAlignment(column))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: width(column), alignment: alignment(column))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
+            if pages > 1 {
+                AssistantPager(page: current, pages: pages) { turned in
+                    if let cards { cards.show(page: turned, of: name) } else { page = turned }
+                }
             }
         }
-        .background(heading ? Color.insetBackground : Color.clear)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(heading ? .isHeader : [])
     }
 
     /// A column's width, from its widest cell in characters. A heading is drawn heavier than the
@@ -734,9 +818,42 @@ private struct AssistantTableView: View {
         let heavier = !block.continued && heading >= Double(characters) - 0.5 ? 1.12 : 1
         return max(44, CGFloat(characters) * unit * heavier)
     }
+}
+
+/// One row of a table. It's told apart by what it shows: while a table is being written, the
+/// rows above the one being written are the same at every frame, and aren't read and laid out
+/// again with it.
+private struct AssistantTableRow: View, Equatable {
+    var cells: [String]
+    var heading: Bool
+    /// Each column's width in points, and how each lines up ("leading", "center" or "trailing").
+    var widths: [CGFloat]
+    var alignments: [String]
+
+    nonisolated static func == (a: AssistantTableRow, b: AssistantTableRow) -> Bool {
+        a.cells == b.cells && a.heading == b.heading && a.widths == b.widths && a.alignments == b.alignments
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(cells.indices), id: \.self) { column in
+                Text(AssistantMarkdown.inline(cells[column]))
+                    .font(heading ? .footnote.weight(.semibold) : .footnote)
+                    .monospacedDigit()
+                    .multilineTextAlignment(textAlignment(column))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: column < widths.count ? widths[column] : 44, alignment: alignment(column))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
+            }
+        }
+        .background(heading ? Color.insetBackground : Color.clear)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(heading ? .isHeader : [])
+    }
 
     private func alignment(_ column: Int) -> Alignment {
-        switch column < block.alignments.count ? block.alignments[column] : "leading" {
+        switch column < alignments.count ? alignments[column] : "leading" {
         case "center": return .center
         case "trailing": return .trailing
         default: return .leading
@@ -744,7 +861,7 @@ private struct AssistantTableView: View {
     }
 
     private func textAlignment(_ column: Int) -> TextAlignment {
-        switch column < block.alignments.count ? block.alignments[column] : "leading" {
+        switch column < alignments.count ? alignments[column] : "leading" {
         case "center": return .center
         case "trailing": return .trailing
         default: return .leading

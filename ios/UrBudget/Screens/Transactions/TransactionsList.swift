@@ -21,6 +21,9 @@ private struct TransactionLine: Identifiable, Equatable, Sendable {
     var approved: Bool
     /// Spending that can be paid back (Reimburse in its menu).
     var reimbursable = false
+    /// One ordinary line, which a category can be given from the list. A transfer or a split is
+    /// categorized in its form: the engine gives a category in bulk only to ordinary, unsplit lines.
+    var categorizable = true
 }
 
 private struct DaySection: Identifiable, Equatable, Sendable {
@@ -46,7 +49,8 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
         let t = entry.transaction
         let amount = entry.amount(for: account)
         let transferId = t.text("transferAccountId")
-        // Seen from the receiving account, a transfer shows its own side's memo and flag.
+        // Seen from the receiving account, a transfer shows its own side's memo (and its flag,
+        // which the entry keeps for each of its accounts).
         let reverse = !account.isEmpty && transferId == account
         let source = reverse ? t["transferSource"] : JSON.null
         let other = reverse ? t.text("accountId") : transferId
@@ -80,7 +84,8 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
             accountName: account.isEmpty ? accounts[t.text("accountId")]?.text("name") ?? "" : "",
             memo: source.text("memo").isEmpty ? t.text("memo") : source.text("memo"),
             cleared: statuses.first ?? entry.status, future: entry.date > today,
-            flag: reverse ? source.text("flag_color") : entry.flag, approved: entry.approved, reimbursable: entry.reimbursed != nil)
+            flag: entry.flag(for: account), approved: entry.approved, reimbursable: entry.reimbursed != nil,
+            categorizable: transferId.isEmpty && splits.count == 1 && splits[0].text("transferAccountId").isEmpty)
     }
 }
 
@@ -126,8 +131,52 @@ private struct RegisterShown {
     var schedules: [JSON]
 }
 
+/// What a register last showed, kept beside the page and not observed (nothing is drawn again as
+/// it's kept). Where another filter's rows aren't in hand as it's chosen (a very long register's
+/// are picked off the main thread; the budget may have just changed), these stay on screen until
+/// they arrive, rather than the list emptying for a moment and going back to its top.
+@MainActor private final class RegisterStandIn {
+    private var owner: String?
+    private var shown: RegisterShown?
+
+    func keep(_ shown: RegisterShown?, owner: String?) {
+        guard let shown else { return }
+        self.shown = shown
+        self.owner = owner
+    }
+
+    /// The rows to hold for a budget, if the last it showed were its own and there were any: an
+    /// empty register's words ("No matches") aren't said of rows still on their way.
+    func rows(for owner: String?) -> RegisterShown? {
+        guard let shown, owner == self.owner, shown.sections.contains(where: { !$0.lines.isEmpty }) else { return nil }
+        return shown
+    }
+}
+
 extension TransactionsList {
     static let page = "register"
+
+    /// The most rows a register picks and orders for a filter as the filter changes, in the same
+    /// pass that draws them. That reads every row (a search looks through each one's text),
+    /// sorts them and groups them by day, so it takes longer the longer the register: quick for
+    /// the few thousand rows of a budget kept for years, but tens of thousands would hold the
+    /// main thread at every key of a search. Longer registers work it out off the main thread
+    /// (`load`), and the rows on screen stay until theirs arrive (`RegisterStandIn`).
+    nonisolated static let mostRowsPickedAtOnce = 5_000
+
+    nonisolated static func picksAtOnce(rows: Int) -> Bool { rows <= mostRowsPickedAtOnce }
+
+    /// The selected transactions that a register still lists. A search that hides some of them
+    /// (or a change that takes them away) lets them go, so the count, the total and the actions
+    /// offered are of the very rows the actions then touch.
+    nonisolated static func selection(_ selected: Set<String>, among listed: some Sequence<String>) -> Set<String> {
+        var kept: Set<String> = []
+        for id in listed where selected.contains(id) {
+            kept.insert(id)
+            if kept.count == selected.count { break }
+        }
+        return kept
+    }
 
     /// The base for an account's register at the budget's snapshot, kept for every register on
     /// it (the index under it is shared by all accounts').
@@ -152,11 +201,11 @@ extension TransactionsList {
         return built.1
     }
 
-    /// A filter's rows at the budget's snapshot, where its base is in hand: quick enough to work
-    /// out as the filter changes.
+    /// A filter's rows at the budget's snapshot, where its base is in hand and the register is
+    /// short enough to work them out as the filter changes (`mostRowsPickedAtOnce`).
     @MainActor fileprivate static func instant(_ store: BudgetStore, _ filter: RegisterIndex.Filter, schedules: [JSON]) -> RegisterShown? {
         guard let kept: PageKeep.Kept<RegisterBase> = PageKeep.shared.kept("register.base", scope: filter.account, owner: store.pageOwner),
-              kept.version == AnyHashable(DayVersion(store.version)) else { return nil }
+              kept.version == AnyHashable(DayVersion(store.version)), picksAtOnce(rows: kept.value.lines.count) else { return nil }
         return kept.value.shown(filter, schedules: schedules)
     }
 
@@ -267,6 +316,8 @@ struct TransactionsList: View {
     /// (`RegisterShown`). Kept per filter, so the register opens on them; another filter's rows
     /// never stand in for these.
     @State private var shown = Loaded<RegisterShown>()
+    /// The rows it showed last, which stay while another filter's are on their way (`RegisterStandIn`).
+    @State private var standIn = RegisterStandIn()
     /// For a moment once the last transaction waiting is approved, the notice says so before it goes.
     @State private var allApproved = false
     /// How many of the rows the list holds: the first screenfuls as the register first shows, then
@@ -326,6 +377,9 @@ struct TransactionsList: View {
         _through = State(initialValue: target.through)
         _only = State(initialValue: Set(target.only))
         _search = State(initialValue: target.search)
+        // A register opened on a search (a report's payee) lists what it found from the start,
+        // not everything in the range first.
+        _query = State(initialValue: target.search)
     }
 
     private var filter: RegisterIndex.Filter {
@@ -427,7 +481,11 @@ struct TransactionsList: View {
                 // The last one waiting was just approved: the notice says so for a moment before it goes.
                 if (before ?? 0) > 0, now == 0, shown.current { withAnimation(.snappy) { allApproved = true } }
             }
-            .onChange(of: shown.stamp) { _, _ in openLaunchRoute() }
+            .onChange(of: shown.stamp) { _, _ in
+                standIn.keep(shown.value, owner: store.pageOwner)
+                keepSelectionToWhatsListed()
+                openLaunchRoute()
+            }
             .task {
                 // More rows once the first have been drawn.
                 await Task.yield()
@@ -449,7 +507,7 @@ struct TransactionsList: View {
             .navigationDestination(item: $jump) { TransactionsList(target: $0) }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
             .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
             .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
             .sheet(item: $editingSchedule) { ScheduleEditor(schedule: $0.value) }
             .sheet(isPresented: $importing) { BankFileImportView(account: target.account) }
@@ -601,14 +659,19 @@ struct TransactionsList: View {
 
     private var list: some View {
         let currency = store.currency
-        let toApprove = shown.value?.awaiting ?? 0
-        let schedules = shown.value?.schedules ?? []
+        // While this filter's rows are on their way and none are in hand, the rows it showed last
+        // stay where they are. They're only drawn: what's tapped, selected or exported goes by
+        // this filter's own rows (`sections`), so nothing acts on them meanwhile.
+        let standing = shown.waiting ? standIn.rows(for: store.pageOwner) : nil
+        let drawn = shown.value ?? standing
+        let toApprove = drawn?.awaiting ?? 0
+        let schedules = drawn?.schedules ?? []
         // Nothing is ever selected the list's way (selecting has its own marks): the binding only
         // lets the list tell which transaction a tap or a hold is on.
         return AppList(selection: .constant([])) {
             if let account, !selecting {
                 Section {
-                    AccountSummary(account: account, reconcile: { reconciling = account }, edit: { accountForm = AccountFormRequest(account: account) },
+                    AccountSummary(account: account, reconcile: { reconciling = account }, edit: { editAccount(account) },
                                    pay: { paying = account.text("id") }, loan: { loanFor = account.text("id") },
                                    record: { recordingLoan = account.text("id") }, importFile: { importing = true })
                 }
@@ -667,7 +730,7 @@ struct TransactionsList: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
                 .listRowBackground(Color.groupedBackground)
                 // Its count is the held rows' until theirs arrive.
-                .heldStill(shown.held)
+                .heldStill(shown.held || standing != nil)
             }
             if !schedules.isEmpty && !selecting {
                 Section {
@@ -687,9 +750,9 @@ struct TransactionsList: View {
                 .plainRow()
                 // A schedule just entered stays listed until the rows with its transaction
                 // arrive; entering it again meanwhile would enter its next date.
-                .heldStill(shown.held)
+                .heldStill(shown.held || standing != nil)
             }
-            if let sections {
+            if let sections = drawn?.sections {
                 if sections.isEmpty || sections.allSatisfy(\.lines.isEmpty) {
                     Section {
                         if status == "approval" && query.isEmpty && toApprove == 0 {
@@ -716,11 +779,16 @@ struct TransactionsList: View {
                              openId: pane?.openId, guide: stop("row"), categorizing: $categorizing)
             }
             Color.clear.frame(height: 64).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                // The list's end in view while rows are still unlisted (another filter chosen far
+                // down the last one's rows, past the rows that ask): the next rows are added.
+                .onAppear { window.asked(.now(window.limit)) }
         }
         .listStyle(.plain)
         .contextMenu(forSelectionType: String.self, menu: rowMenu, primaryAction: open)
         .pageGround()
-        .pageProgress(shown)
+        // The line along the top over rows that are on screen, its own or the ones held for
+        // them; the spinner in the middle only over none.
+        .pageProgress(updating: shown.slow && drawn != nil, starting: shown.slow && shown.waiting && drawn == nil)
         .shrinksAddButton(addShrink)
         .whenScrollingRests { window.rested() }
         .refreshable {
@@ -780,6 +848,13 @@ struct TransactionsList: View {
         status = ""; flag = ""; order = "newest"; from = ""; through = ""; category = target.category; minimum = ""; maximum = ""; only = []
     }
 
+    /// Opens the account's form, with its balance as the summary has it: the form reads an
+    /// account with no type saved by it, as the accounts list does.
+    private func editAccount(_ account: JSON) {
+        let balance = store.summary?.rows("accounts").first { $0.text("id") == account.text("id") }?.long("balance")
+        accountForm = AccountFormRequest(account: account, balance: balance)
+    }
+
     /// Opens a transaction's form: beside the list where there's room, else over the screen.
     private func edit(_ request: TransactionEditorRequest) {
         if let pane { pane.open(request) } else { editing = request }
@@ -813,7 +888,7 @@ struct TransactionsList: View {
                     Button(choice.name) { bulk([line.id], "flag", choice.id) }
                 }
             } label: { Label("Flag", systemImage: "flag") }
-            if !line.transfer {
+            if line.categorizable {
                 Button { categorizing = line.id } label: { Label("Categorize…", systemImage: "tag") }
             }
             if line.reimbursable {
@@ -865,6 +940,14 @@ struct TransactionsList: View {
     private func endSelection() {
         selected = []
         selecting = false
+    }
+
+    /// As the register's rows change under a selection (a search typed, a transaction deleted on
+    /// another device), the selected ones no longer listed are let go (`selection(_:among:)`).
+    private func keepSelectionToWhatsListed() {
+        guard selecting, !selected.isEmpty, let sections else { return }
+        let kept = Self.selection(selected, among: sections.lazy.flatMap(\.lines).map(\.id))
+        if kept.count != selected.count { selected = kept }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -1231,6 +1314,9 @@ private struct TransactionRow: View, Equatable {
                     Text(line.memo).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1).padding(.trailing, Self.clearedColumn)
                 }
             }
+            // The line under every row starts where the row does, a transfer's or a flagged one's
+            // too (it would start at the payee, past the mark before it).
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
         .padding(.vertical, 3)
         .opacity(line.future ? 0.6 : 1)
@@ -1250,7 +1336,7 @@ private struct TransactionRow: View, Equatable {
                 Button(action: approve) { Label("Approve", systemImage: "hand.thumbsup") }
                     .tint(.urAccent)
             }
-            if line.chips.contains(where: \.attention) && !selecting {
+            if line.categorizable && line.chips.contains(where: \.attention) && !selecting {
                 Button { categorizing = line.id } label: { Label("Categorize", systemImage: "tag") }.tint(.urWarning)
             }
         }
@@ -1577,7 +1663,17 @@ private struct RegisterFiltersSheet: View {
     @Binding var maximum: String
     @Binding var from: String
     @Binding var through: String
-    @State private var custom = false
+    @State private var custom: Bool
+
+    init(minimum: Binding<String>, maximum: Binding<String>, from: Binding<String>, through: Binding<String>) {
+        _minimum = minimum
+        _maximum = maximum
+        _from = from
+        _through = through
+        // A range already set opens on its two days: switched on once the sheet was up, the
+        // sheet was laid out without them first and then again with them.
+        _custom = State(initialValue: !from.wrappedValue.isEmpty || !through.wrappedValue.isEmpty)
+    }
 
     var body: some View {
         NavigationStack {
@@ -1608,7 +1704,6 @@ private struct RegisterFiltersSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { finish() } } }
         }
         .sheetDetents([.medium, .large])
-        .onAppear { custom = !from.isEmpty || !through.isEmpty }
     }
 
     private func finish() {

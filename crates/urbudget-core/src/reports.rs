@@ -401,6 +401,8 @@ pub struct ForecastEvent {
     /// Unassigned's: income, or money taken from it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_category: bool,
+    /// What Reports count of it as income: its parts to Unassigned from outside the budget.
+    pub income: i64,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -414,6 +416,8 @@ pub struct Forecast {
     pub events: Vec<ForecastEvent>,
     /// Average monthly spending in the three full months before this one.
     pub recent_spending: i64,
+    /// What the forecast assumes beyond these events, for the accounts asked for (ahead.rs).
+    pub ahead: crate::ahead::Ahead,
 }
 #[derive(Default)]
 struct ForecastWork {
@@ -503,6 +507,12 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
                         _ => 0,
                     }).sum()
                 };
+                let income = if !crosses || invested { 0 } else {
+                    t.splits.iter().map(|p| match ledger::classify(t, p, p.amount * direction) {
+                        ledger::Flow::Income => p.amount * direction,
+                        _ => 0,
+                    }).sum()
+                };
                 work.event(amount)?;
                 events.push(ForecastEvent {
                     date: date.into(),
@@ -515,6 +525,7 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
                     invested,
                     spending,
                     needs_category: crosses && t.splits.iter().any(|p| ledger::needs_category(b, t, p)),
+                    income,
                 });
             }
             Ok(())
@@ -561,15 +572,25 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             .map(|d| d.format("%Y-%m").to_string())
             .ok_or_else(|| t!("Invalid date"))
     };
+    // The three full months before this one, then this one.
     let recent = calculate(
         b,
         &Filter {
             from: shift(3)?,
-            to: shift(1)?,
+            to: shift(0)?,
             account_ids: account_ids.to_vec(),
             category_ids: vec![],
         },
     )?;
+    let ids: HashSet<String> = balances.keys().filter(|id| account_ids.is_empty() || account_ids.contains(id)).cloned().collect();
+    let ahead = crate::ahead::ahead(b, &crate::ahead::Known {
+        today: start,
+        through: end,
+        ids: &ids,
+        events: &events,
+        months: &recent.months,
+        entries: &entries,
+    })?;
     let mut closing_balances = balances.clone();
     for event in &events {
         // Each transfer already has an event for each account side.
@@ -581,7 +602,8 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
         balances,
         closing_balances,
         events,
-        recent_spending: recent.spending / 3,
+        recent_spending: recent.months[..3].iter().map(|m| m.spending).sum::<i64>() / 3,
+        ahead,
     })
 }
 #[cfg(test)]

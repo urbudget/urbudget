@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -55,6 +56,20 @@ internal fun WidgetSettingsScreen() {
         Triple(R.string.widget_ask_name, R.string.widget_ask_description, AskReceiver::class.java) to Icons.Outlined.AutoAwesome,
         Triple(R.string.widget_assistant_name, R.string.widget_assistant_description, AssistantReceiver::class.java) to Icons.Outlined.AutoAwesome,
         Triple(R.string.sms_title, R.string.widget_bank_description, BankMessagesReceiver::class.java) to Icons.Outlined.Sms,
+        Triple(R.string.widget_spending_name, R.string.widget_spending_description, SpendingReceiver::class.java) to Icons.Outlined.Payments,
+        Triple(R.string.widget_safe_name, R.string.widget_safe_description, SafeToSpendReceiver::class.java) to Icons.Outlined.Shield,
+        Triple(R.string.widget_next_bill, R.string.widget_next_bill_description, NextBillReceiver::class.java) to Icons.AutoMirrored.Outlined.ReceiptLong,
+        Triple(R.string.widget_calendar_name, R.string.widget_calendar_description, BillCalendarReceiver::class.java) to Icons.Outlined.CalendarMonth,
+        Triple(R.string.widget_payday_name, R.string.widget_payday_description, PaydayReceiver::class.java) to Icons.Outlined.Today,
+        Triple(R.string.tab_accounts, R.string.widget_accounts_description, AccountsReceiver::class.java) to Icons.Outlined.AccountBalance,
+        Triple(R.string.widget_recent_name, R.string.widget_recent_description, RecentReceiver::class.java) to Icons.Outlined.History,
+        Triple(R.string.widget_keypad_name, R.string.widget_keypad_description, KeypadReceiver::class.java) to Icons.Outlined.Dialpad,
+        Triple(R.string.widget_usual_name, R.string.widget_usual_description, TheUsualReceiver::class.java) to Icons.Outlined.Repeat,
+        Triple(R.string.widget_target_name, R.string.widget_target_description, GoalReceiver::class.java) to Icons.Outlined.TrackChanges,
+        Triple(R.string.widget_pace_name, R.string.widget_pace_description, PaceReceiver::class.java) to Icons.Outlined.Speed,
+        Triple(R.string.widget_no_spend_name, R.string.widget_no_spend_description, NoSpendReceiver::class.java) to Icons.Outlined.EventAvailable,
+        Triple(R.string.widget_runway_name, R.string.widget_runway_description, RunwayReceiver::class.java) to Icons.Outlined.HourglassEmpty,
+        Triple(R.string.widget_this_week, R.string.widget_week_description, ThisWeekReceiver::class.java) to Icons.Outlined.AutoAwesome,
     )
     PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SectionTitle(stringResource(R.string.widget_add_title), stringResource(if (canPin) R.string.widget_add_detail else R.string.widget_add_detail_manual)) }

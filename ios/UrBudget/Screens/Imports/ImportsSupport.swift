@@ -247,6 +247,12 @@ struct StatementLine: Identifiable, Equatable, Sendable {
         let written = cells.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         return written.isEmpty ? String(localized: "Line \(id)") : ImportsText.line(written)
     }
+    /// Its parts as the form that fixes it opens on them: every part, empty where the line gives none.
+    var formValues: [String: String] {
+        var values: [String: String] = [:]
+        for (id, _) in BankStatementText.fields { values[id] = fields[id] ?? "" }
+        return values
+    }
 }
 
 struct StatementSource: Equatable, Sendable {
@@ -358,6 +364,26 @@ struct BankReviewRequest: Equatable, Sendable {
     /// Of the same import as `other`, as read after the same changes, into the same account.
     func sameImport(as other: BankReviewRequest) -> Bool {
         generation == other.generation && session == other.session && revision == other.revision && account == other.account
+    }
+}
+
+/// What the form that links a bank account opens on: the budget account the bank account fills
+/// now, the day its imports start from and whether its signs are reversed. Not linked yet, it
+/// opens on no account and the last 30 days.
+struct BankLinkStart: Equatable {
+    var account = ""
+    var from: String
+    var flip = false
+
+    /// `linked` is the budget account linked to the bank account, when one is.
+    init(linked: JSON?, today: String) {
+        from = Dates.addDays(today, -30)
+        guard let linked else { return }
+        account = linked.text("id")
+        let link = linked["simplefin"]
+        // A link whose first day doesn't read starts from the last 30 days too.
+        if Dates.day(link.text("from")) != nil { from = link.text("from") }
+        flip = link.flag("flipSigns")
     }
 }
 

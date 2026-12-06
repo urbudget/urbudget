@@ -549,10 +549,24 @@ class EngineEditUiTest {
         assertTrue(category()!!.has("goal"))
         finish("U17 target")
 
+        // A monthly target is due on the last day of the month until a day is chosen.
         openCategory(id)
         press(words(R.string.target_edit))
-        waitFor(hasScrollToKeyAction())
-        compose.onAllNodes(hasScrollToKeyAction()).onLast().performScrollToKey("cadence")
+        compose.onNodeWithText(words(R.string.target_due_last_day)).assertExists()
+        compose.onNodeWithTag("choice-open:${words(R.string.target_due_day)}").performScrollTo().performClick()
+        // The 31 days and the last are a list to search or scroll, in a sheet (merged into one node when it floats).
+        val days = hasTestTag("choice-options:${words(R.string.target_due_day)}")
+        compose.waitUntil(20_000) { compose.onAllNodes(days, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(days, useUnmergedTree = true).performScrollToNode(hasText(words(R.string.ordinal_other, "15")))
+        press(words(R.string.ordinal_other, "15"))
+        press(words(R.string.common_save))
+        settle()
+        assertEquals(15, category()!!.getJSONObject("goal").getInt("goal_day"))
+        finish("U17 due day")
+
+        openCategory(id)
+        press(words(R.string.target_edit))
+        // The form is one scrolling column: press scrolls Remove target into view.
         press(words(R.string.target_remove))
         settle()
         assertEquals(0L, category()!!.getLong("target"))

@@ -128,6 +128,8 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("This budget exceeds the supported size.", "تتجاوز هذه الميزانية الحجم المدعوم."),
     ("Invalid calculation reference month.", "الشهر المرجعي للاحتساب غير صالح."),
     ("Invalid expected income.", "الدخل المتوقع غير صالح."),
+    ("Invalid everyday spending.", "الإنفاق اليومي غير صالح."),
+    ("Invalid payday.", "يوم الراتب غير صالح."),
     ("Account data is invalid or duplicated.", "بيانات أحد الحسابات غير صالحة أو مكررة."),
     ("Category data is invalid or duplicated.", "بيانات إحدى الفئات غير صالحة أو مكررة."),
     ("Invalid credit card payment category link.", "ربط فئة دفعة بطاقة الائتمان غير صالح."),

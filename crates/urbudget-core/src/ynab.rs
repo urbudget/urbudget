@@ -1456,7 +1456,7 @@ mod tests {
         legacy.extra.get_mut("schedules").unwrap()[0]["transaction"]["splits"][0]["unassigned"] = json!(false);
         normalize_import_metadata(&mut legacy);
         assert_eq!(legacy.extra["schedules"][0]["transaction"]["splits"][0]["unassigned"], false);
-        assert_eq!(crate::schedules::apply(&mut b, "2026-10-05", None, false).unwrap(), 2);
+        assert_eq!(crate::schedules::apply(&mut b, "2026-10-05", None, None, false).unwrap(), 2);
         assert_eq!((report(&b).income, report(&b).spending), (8500, 3500));
         // Already posted occurrences from older versions retain their provider schedule identity.
         for t in b.transactions.iter_mut().filter(|t| t.extra.contains_key("scheduleId")) {

@@ -148,6 +148,23 @@ enum AssistantPacing {
         let step = max(slowest * elapsed, gap * (1 - exp(-elapsed / catchUp)))
         return min(Double(arrived), shown + step)
     }
+
+    /// How many of `written` come after `place`: how far back from the newest of its line a
+    /// glyph is, for the fade. `written` has, in ascending order, the place in the text of the
+    /// character each of the line's glyphs draws, and `place` is this glyph's. Words written
+    /// left to right stand along their line in that order; of words written right to left the
+    /// newest stand first, and only their characters' places say which those are. Glyphs of one
+    /// character are as new as each other.
+    static func newer<Place: Comparable>(than place: Place, in written: [Place]) -> Int {
+        // The first of them that comes after it.
+        var low = 0
+        var high = written.count
+        while low < high {
+            let middle = (low + high) / 2
+            if written[middle] <= place { low = middle + 1 } else { high = middle }
+        }
+        return written.count - low
+    }
 }
 
 /// One row of the conversation as the service shows it: a message, step, proposal, error or stop.
@@ -450,6 +467,13 @@ enum AssistantFollow {
         following && height > was + 0.5 && bottom > viewport + slack
     }
 
+    /// Whether the list goes to its end when entries arrive in a conversation that had `before`
+    /// of them. While its end is followed, it does. A conversation's first entries are gone to
+    /// as well, wherever the screen it started on was left, so its first message is never out of
+    /// view. After those, someone who has scrolled up to read stays where they are: a reply
+    /// finishing, or a lookup arriving, doesn't take them back to the end.
+    static func goesToEnd(following: Bool, before: Int) -> Bool { following || before == 0 }
+
     /// Whether a card opened to be read (`AssistantScroll.hold`) is still read where it stands:
     /// until the person scrolls the end back on screen themselves (`byHand`). The list laying
     /// itself out doesn't end it, however near the end stays: a card unfolding a little at a time
@@ -695,12 +719,14 @@ enum AssistantAttachments {
     static let extensions = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "pdf", "xlsx", "xlsm", "xls", "xlsb", "ods",
                              "csv", "tsv", "txt", "ofx", "qfx", "qif", "json", "md"]
 
-    static var contentTypes: [UTType] {
+    /// The kinds of file the Files picker offers. Made once: the picker is given them each time
+    /// the assistant is drawn, and each extension is a lookup.
+    static let contentTypes: [UTType] = {
         var seen = Set<String>()
-        return ([.pdf, .png, .jpeg, .gif, .webP, .heic, .commaSeparatedText, .tabSeparatedText, .plainText, .json, .spreadsheet]
-            + extensions.compactMap { UTType(filenameExtension: $0) })
-            .filter { seen.insert($0.identifier).inserted }
-    }
+        let named: [UTType] = [.pdf, .png, .jpeg, .gif, .webP, .heic, .commaSeparatedText, .tabSeparatedText, .plainText, .json, .spreadsheet]
+        let byExtension = AssistantAttachments.extensions.compactMap { UTType(filenameExtension: $0) }
+        return (named + byExtension).filter { seen.insert($0.identifier).inserted }
+    }()
 
     /// Reads a file chosen in Files, within the 25 MiB a message may carry.
     static func read(_ url: URL) throws -> (name: String, data: Data) {

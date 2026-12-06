@@ -92,7 +92,7 @@ struct SettingsView: View {
         .onChange(of: store.error) { _, error in if error != nil { saving = [:] } }
         .onChange(of: naming) { _, focused in if !focused { commitName() } }
         .onDisappear { commitName() }
-        .sheet(isPresented: $editingFlags) { FlagNamesForm() }
+        .sheet(isPresented: $editingFlags) { FlagNamesForm(saved: store.budget?["flagNames"] ?? .null) }
         .sheet(item: $importSheet) { sheet in
             switch sheet {
             case .bankFile: BankFileImportView()
@@ -441,10 +441,16 @@ struct SettingsView: View {
     }
 
     private func exportBackup() {
+        error = nil
         Task {
-            guard let data = await store.exportData() else { return }
-            export = LibraryExport(file: TextFile(data: data), type: .json, name: "UrBudget-\(Dates.today).json", done: String(localized: "Backup exported"))
-            exporting = true
+            do {
+                let data = try await store.exportData()
+                export = LibraryExport(file: TextFile(data: data), type: .json, name: "UrBudget-\(Dates.today).json", done: String(localized: "Backup exported"))
+                exporting = true
+            } catch {
+                // A backup that can't be made says why, as the other exports do.
+                self.error = BudgetStore.readable(error)
+            }
         }
     }
 
@@ -482,8 +488,13 @@ struct SettingsView: View {
 /// Names for the flag colours, such as Reimburse or Tax, saved in the budget for every device.
 private struct FlagNamesForm: View {
     @Environment(BudgetStore.self) private var store
-    @State private var names: [String: String] = [:]
-    @State private var started = false
+    @State private var names: [String: String]
+
+    /// `saved` is the budget's flag names (`flagNames`), which the fields start on, so the
+    /// sheet's first frame has them.
+    init(saved: JSON) {
+        _names = State(initialValue: Dictionary(uniqueKeysWithValues: flagColors.map { ($0, saved.text($0)) }))
+    }
 
     var body: some View {
         FormSheet(title: String(localized: "Flag names")) {
@@ -505,12 +516,6 @@ private struct FlagNamesForm: View {
         }
         .sheetDetents([.medium, .large])
         .retainingEditorDraft("flagNames", values: .object(names.mapValues(JSON.string)))
-        .onAppear {
-            guard !started else { return }
-            started = true
-            let saved = store.budget?["flagNames"] ?? .null
-            names = Dictionary(uniqueKeysWithValues: flagColors.map { ($0, saved.text($0)) })
-        }
     }
 
     /// "Red flag": what an unnamed flag is called.

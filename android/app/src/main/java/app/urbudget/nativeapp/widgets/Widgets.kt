@@ -1,10 +1,14 @@
 package app.urbudget.nativeapp.widgets
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.Dp
@@ -25,7 +29,6 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -43,8 +46,13 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.TextAlign
 import app.urbudget.nativeapp.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.reflect.KClass
 
 /**
  * Every UrBudget widget draws the file the app wrote (WidgetRefresher) and nothing else. This base
@@ -72,28 +80,41 @@ internal abstract class UrWidget : GlanceAppWidget() {
             // A widget's session outlives one drawing: each time the app writes the file, it's read
             // again here, or a redraw would show the figures and settings the session began with.
             val written by WidgetRefresher.written.collectAsState()
+            // What a widget keeps outside the file (its own choice, the keypad's amount) is read again when that changes.
+            val kept by WidgetTicks.kept.collectAsState()
             val text = remember(written) { if (written == 0L) first else WidgetRefresher.read(context) ?: first }
             val data = remember(text) { if (text == first) firstData else WidgetData.parse(text) }
             val extra by produceState(firstExtra, data) { value = if (data === firstData) firstExtra else data?.let { prepare(context, it) } }
-            Draw(context, data, widgetId, extra, text == null)
+            Draw(context, data, widgetId, extra, text == null, kept)
         }
     }
 
     override suspend fun providePreview(context: Context, widgetCategory: Int) {
         val data = WidgetSamples.data(context)
         val extra = prepare(context, data)
-        provideContent { Draw(context, data, 0, extra, false) }
+        provideContent { Draw(context, data, 0, extra, false, 0) }
     }
 
+    /**
+     * [kept] is the count of changes to what a widget keeps outside its file. The content is drawn
+     * under it as a key: with the count only passed in, nothing below read it, so the drawing was
+     * skipped and a keypad open on the home screen went on showing its first digit.
+     */
     @Composable
-    private fun Draw(context: Context, data: WidgetData?, widgetId: Int, extra: Any?, waiting: Boolean) {
+    private fun Draw(context: Context, data: WidgetData?, widgetId: Int, extra: Any?, waiting: Boolean, kept: Int) {
         GlanceTheme {
-            val colors = if (data?.settings?.wallpaper == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WidgetColors.wallpaper() else WidgetColors.urbudget()
-            val today = LocalDate.now()
-            when {
-                data == null -> OpenApp(context, colors, null, if (waiting) R.string.widget_loading else R.string.widget_open_to_start)
-                data.stale(today) -> OpenApp(context, colors, WidgetWords(context, data.language, data.format), R.string.widget_open_to_update)
-                else -> Content(WidgetScope(context, data, WidgetWords(context, data.language, data.format), colors, today, widgetId, extra))
+            key(kept) {
+                val colors = if (data?.settings?.wallpaper == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) WidgetColors.wallpaper() else WidgetColors.urbudget()
+                val today = LocalDate.now()
+                val words = data?.let { WidgetWords(context, it.language, it.format) }
+                // Arabic words keep their own order on a home screen that lays out left to right (WidgetUi's `said`).
+                CompositionLocalProvider(LocalRightToLeft provides (words?.rtl == true)) {
+                    when {
+                        data == null || words == null -> OpenApp(context, colors, null, if (waiting) R.string.widget_loading else R.string.widget_open_to_start)
+                        data.stale(today) -> OpenApp(context, colors, words, R.string.widget_open_to_update)
+                        else -> Content(WidgetScope(context, data, words, colors, today, widgetId, extra))
+                    }
+                }
             }
         }
     }
@@ -107,14 +128,49 @@ internal class WidgetScope(val context: Context, val data: WidgetData, val w: Wi
     fun money(cents: Long): String? = if (hide) null else w.money(cents)
 }
 
-/** The widgets, for drawing them all again when the file changes. */
+/** The widgets, each with the receiver the home screen places it by, for drawing them all again when the file changes. */
 internal object UrWidgets {
-    val all: List<GlanceAppWidget> = listOf(LeftToSpendWidget(), EnvelopesWidget(), UnassignedWidget(), QuickAddWidget(), ComingUpWidget(),
-        MonthWidget(), NeedsYouWidget(), AskWidget(), AssistantWidget(), BankMessagesWidget())
-    val receivers = listOf(LeftToSpendReceiver::class, EnvelopesReceiver::class, UnassignedReceiver::class, QuickAddReceiver::class, ComingUpReceiver::class,
-        MonthReceiver::class, NeedsYouReceiver::class, AskReceiver::class, AssistantReceiver::class, BankMessagesReceiver::class)
+    private val kinds: List<Pair<KClass<out GlanceAppWidgetReceiver>, GlanceAppWidget>> = listOf(
+        LeftToSpendReceiver::class to LeftToSpendWidget(), EnvelopesReceiver::class to EnvelopesWidget(), UnassignedReceiver::class to UnassignedWidget(),
+        QuickAddReceiver::class to QuickAddWidget(), ComingUpReceiver::class to ComingUpWidget(), MonthReceiver::class to MonthWidget(),
+        NeedsYouReceiver::class to NeedsYouWidget(), AskReceiver::class to AskWidget(), AssistantReceiver::class to AssistantWidget(),
+        BankMessagesReceiver::class to BankMessagesWidget(),
+        // The later ones (MoreWidgets.kt).
+        SpendingReceiver::class to SpendingWidget(), ThisWeekReceiver::class to ThisWeekWidget(), GoalReceiver::class to GoalWidget(),
+        NextBillReceiver::class to NextBillWidget(), SafeToSpendReceiver::class to SafeToSpendWidget(), AccountsReceiver::class to AccountsWidget(),
+        RecentReceiver::class to RecentWidget(), PaydayReceiver::class to PaydayWidget(), NoSpendReceiver::class to NoSpendWidget(),
+        PaceReceiver::class to PaceWidget(), KeypadReceiver::class to KeypadWidget(), TheUsualReceiver::class to TheUsualWidget(),
+        RunwayReceiver::class to RunwayWidget(), BillCalendarReceiver::class to BillCalendarWidget())
+    val receivers = kinds.map { it.first }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    suspend fun updateAll(context: Context) { all.forEach { runCatching { it.updateAll(context) } } }
+    /**
+     * Draws every placed widget again, each as its own kind: the system is asked which widgets
+     * each receiver has placed. Glance's own updateAll finds a kind's widgets by its class's name,
+     * and a release build's R8 had merged the ten classes into one, so every placed widget was
+     * drawn as whichever kind asked first (an Assistant widget turned into Left to spend).
+     * proguard-rules.pro keeps the classes apart now; this doesn't depend on it.
+     */
+    suspend fun updateAll(context: Context) {
+        kinds.forEach { (receiver, _) -> redraw(context, receiver) }
+    }
+
+    /** Draws one kind's placed widgets again: the keypad after a key, The usual after a purchase, a widget after its choice. */
+    suspend fun redraw(context: Context, receiver: KClass<out GlanceAppWidgetReceiver>) {
+        val widget = kinds.firstOrNull { it.first == receiver }?.second ?: return
+        val placed = runCatching { AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, receiver.java)) }.getOrNull() ?: return
+        val glance = GlanceAppWidgetManager(context)
+        placed.forEach { id -> runCatching { widget.update(context, glance.getGlanceIdBy(id)) } }
+    }
+
+    /** [redraw], from where there's no waiting for it. */
+    fun redrawSoon(context: Context, receiver: KClass<out GlanceAppWidgetReceiver>) {
+        val app = context.applicationContext
+        scope.launch { redraw(app, receiver) }
+    }
+
+    /** The kind of the widget a receiver named [className] places, for the configuration screen to draw it again. */
+    fun receiver(className: String): KClass<out GlanceAppWidgetReceiver>? = receivers.firstOrNull { it.java.name == className }
 
     /** The pickers' previews (Android 15 and later), once for each version of the app: the system limits how often they're set. */
     suspend fun publishPreviews(context: Context) {
@@ -139,20 +195,23 @@ internal class LeftToSpendWidget : UrWidget() {
         val daysLeft = data.daysLeft(today)
         val daily = data.daily(c, today)
         val fraction = if (negative) 1f else c.spent.toFloat() / maxOf(c.assigned, c.spent + c.available, 1L)
+        val tall = tallWidget
+        val figure = money(c.available) ?: statusWord(c.status)
         Card(colors, open(link)) {
             Column(GlanceModifier.fillMaxSize()) {
                 Header(colors, w.own(c.name))
-                Spacer(GlanceModifier.height(8.dp))
-                Words(money(c.available) ?: statusWord(c.status), colors.ink(c.status), 27.sp, FontWeight.Bold)
+                Spacer(GlanceModifier.height(figureGap(tall)))
+                Words(figure, colors.ink(c.status), fitSize(figure, bigFigure(tall)), FontWeight.Bold)
                 Words(when {
                     negative -> w[R.string.widget_overspent]
                     hide -> w.count(R.plurals.widget_days_left, daysLeft)
                     c.assigned > 0 -> w[R.string.widget_left_of, w.money(c.assigned)]
                     else -> w[R.string.widget_available]
                 }, colors.muted)
-                Spacer(GlanceModifier.defaultWeight())
+                // The bar belongs to the figure: right under its words, and the day's line at the bottom.
+                Spacer(GlanceModifier.height(9.dp))
                 Bar(colors, fraction, if (negative) "negative" else c.status, 6.dp)
-                Spacer(GlanceModifier.height(6.dp))
+                Spacer(GlanceModifier.defaultWeight())
                 Words(when {
                     negative && data.readyToAssign >= -c.available -> w[R.string.widget_cover_from_unassigned]
                     negative -> w[R.string.widget_cover_from_another]
@@ -191,17 +250,15 @@ internal class EnvelopesWidget : UrWidget() {
                 if (nudge != null) { Spacer(GlanceModifier.height(8.dp)); NudgeStrip(scope, nudge) }
                 Spacer(GlanceModifier.height(if (large) 8.dp else 7.dp))
                 if (rows.isEmpty()) Words(w[R.string.widget_no_categories], colors.muted, lines = 2)
-                rows.forEach { c ->
-                    if (large) LargeRow(scope, c) else SmallRow(scope, c)
-                    Spacer(GlanceModifier.height(if (large) 6.dp else 5.dp))
-                }
+                // In a column of their own, each with its gap as padding: a column keeps ten things at most, and the rows with their gaps were more.
+                else Column(GlanceModifier.fillMaxWidth()) { rows.forEach { c -> if (large) LargeRow(scope, c) else SmallRow(scope, c) } }
             }
         }
     }
 
     @Composable
     private fun SmallRow(s: WidgetScope, c: WidgetCategory) {
-        Row(GlanceModifier.fillMaxWidth().clickable(s.open(AppLink.Category(c.id))), verticalAlignment = Alignment.CenterVertically) {
+        Row(GlanceModifier.fillMaxWidth().padding(bottom = 5.dp).clickable(s.open(AppLink.Category(c.id))), verticalAlignment = Alignment.CenterVertically) {
             Column(GlanceModifier.defaultWeight()) {
                 Words(s.w.own(c.name), s.colors.text, 13.5.sp, FontWeight.Medium)
                 Spacer(GlanceModifier.height(2.dp))
@@ -214,7 +271,7 @@ internal class EnvelopesWidget : UrWidget() {
 
     @Composable
     private fun LargeRow(s: WidgetScope, c: WidgetCategory) {
-        Column(GlanceModifier.fillMaxWidth().clickable(s.open(AppLink.Category(c.id)))) {
+        Column(GlanceModifier.fillMaxWidth().padding(bottom = 6.dp).clickable(s.open(AppLink.Category(c.id)))) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(GlanceModifier.defaultWeight()) {
                     Words(s.w.own(c.name), s.colors.text, 14.sp, FontWeight.Medium)
@@ -271,6 +328,8 @@ internal class UnassignedWidget : UrWidget() {
         val rta = data.readyToAssign
         val green = rta > 0
         val ink = if (green) colors.onSolid else colors.text
+        val tall = tallWidget
+        val figure = money(rta) ?: w[if (green) R.string.widget_status_to_assign else if (rta < 0) R.string.widget_status_over else R.string.widget_status_assigned]
         Card(colors, open(AppLink.Unassigned), fill = if (green) colors.positive else colors.surface) {
             Column(GlanceModifier.fillMaxSize()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -278,9 +337,8 @@ internal class UnassignedWidget : UrWidget() {
                     Spacer(GlanceModifier.width(6.dp))
                     Words(w[R.string.category_unassigned], if (green) colors.onSolid else colors.text2, 13.sp, FontWeight.Medium)
                 }
-                Spacer(GlanceModifier.height(8.dp))
-                Words(money(rta) ?: w[if (green) R.string.widget_status_to_assign else if (rta < 0) R.string.widget_status_over else R.string.widget_status_assigned],
-                    if (rta < 0) colors.negative else ink, 27.sp, FontWeight.Bold)
+                Spacer(GlanceModifier.height(figureGap(tall)))
+                Words(figure, if (rta < 0) colors.negative else ink, fitSize(figure, bigFigure(tall)), FontWeight.Bold)
                 Words(w[when { green -> R.string.widget_tap_to_assign; rta < 0 -> R.string.widget_over_assigned; else -> R.string.widget_every_dollar }],
                     if (green) colors.onSolid else colors.muted, lines = 2)
                 Spacer(GlanceModifier.defaultWeight())
@@ -363,6 +421,8 @@ internal class ComingUpWidget : UrWidget() {
         // A row is two lines of date beside the payee, about 40dp with its gap; the header and padding about 58dp.
         val count = ((height.value - 58f) / 40f).toInt().coerceIn(1, 7)
         val bills = data.upcoming.take(count)
+        // A large one its bills don't fill says what they come to, at the bottom, rather than end in an empty half.
+        val footer = bills.isNotEmpty() && height >= 280.dp && height.value - 58f - bills.size * 40f >= 34f
         Card(colors, null) {
             Column(GlanceModifier.fillMaxSize()) {
                 Header(colors, w[R.string.widget_coming_up], w[R.string.widget_next_14_days], action = open(AppLink.Scheduled))
@@ -370,10 +430,29 @@ internal class ComingUpWidget : UrWidget() {
                 if (bills.isEmpty()) Box(GlanceModifier.fillMaxSize().clickable(open(AppLink.Scheduled)), contentAlignment = Alignment.Center) {
                     Words(w[R.string.widget_nothing_due], colors.muted, 13.sp, lines = 2, align = TextAlign.Center)
                 }
-                bills.forEach { bill ->
-                    BillRow(scope, bill)
-                    Spacer(GlanceModifier.height(6.dp))
+                // In a column of their own, each with its gap as padding: a column keeps ten things at most, and seven rows with their gaps were more.
+                else Column(GlanceModifier.fillMaxWidth()) { bills.forEach { BillRow(scope, it) } }
+                if (footer) {
+                    Spacer(GlanceModifier.defaultWeight())
+                    Footer(scope)
                 }
+            }
+        }
+    }
+
+    /** Every bill of the fortnight, counted and added up, and what they're short of between them. */
+    @Composable
+    private fun Footer(s: WidgetScope) {
+        val bills = s.data.upcoming
+        val short = bills.filter { it.status == "short" }
+        val count = s.w.count(R.plurals.widget_bills, bills.size)
+        Column(GlanceModifier.fillMaxWidth().clickable(s.open(AppLink.Scheduled))) {
+            Spacer(GlanceModifier.fillMaxWidth().height(1.dp).background(s.colors.zero))
+            Spacer(GlanceModifier.height(7.dp))
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Words(if (s.hide) count else count + " · " + s.w.money(bills.sumOf { it.amount }), s.colors.muted, 12.5.sp, modifier = GlanceModifier.defaultWeight())
+                if (short.isNotEmpty()) Words(if (s.hide) s.w[R.string.widget_status_needs] else s.w[R.string.widget_short, s.w.money(short.sumOf { it.short })],
+                    s.colors.warning, 12.5.sp, FontWeight.Bold)
             }
         }
     }
@@ -381,7 +460,7 @@ internal class ComingUpWidget : UrWidget() {
     @Composable
     private fun BillRow(s: WidgetScope, bill: WidgetBill) {
         val link = if (bill.status == "short" && bill.categoryId != null) AppLink.Assign(bill.categoryId, bill.short) else AppLink.Scheduled
-        Row(GlanceModifier.fillMaxWidth().clickable(s.open(link)), verticalAlignment = Alignment.CenterVertically) {
+        Row(GlanceModifier.fillMaxWidth().padding(bottom = 6.dp).clickable(s.open(link)), verticalAlignment = Alignment.CenterVertically) {
             Column(GlanceModifier.width(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Words(s.w.weekday(bill.date).uppercase(s.w.locale), s.colors.accent, 9.5.sp, FontWeight.Bold)
                 Words(s.w.dayOfMonth(bill.date), s.colors.text, 16.sp, FontWeight.Medium)

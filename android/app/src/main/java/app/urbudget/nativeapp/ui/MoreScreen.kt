@@ -341,7 +341,8 @@ internal fun ScheduleDialog(original: JSONObject?, budget: JSONObject, vm: Budge
     val id = remember { original?.text("id") ?: UUID.randomUUID().toString() }
     var frequency by remember { mutableStateOf(original?.text("frequency") ?: "monthly") }
     var paused by remember { mutableStateOf(original?.optBoolean("paused") ?: false) }
-    val transaction = remember { (original?.optJSONObject("transaction")?.copyJson() ?: JSONObject().put("id", "schedule:$id").put("status", "uncleared").put("amount", 0)).put("date", original?.text("nextDate") ?: LocalDate.now().plusDays(1).toString()) }
+    // A new schedule's transaction says nothing of its account or amount: the form starts those as a new transaction's, on the usual account and as money out.
+    val transaction = remember { (original?.optJSONObject("transaction")?.copyJson() ?: JSONObject().put("id", "schedule:$id").put("status", "uncleared")).put("date", original?.text("nextDate") ?: LocalDate.now().plusDays(1).toString()) }
     // The saved schedule's next date, while waiting to enter it once the save is published.
     var entering by remember { mutableStateOf<String?>(null) }
     // Whether the queue has reached past that save. Not a new root: a save that changes nothing keeps it.
@@ -353,9 +354,11 @@ internal fun ScheduleDialog(original: JSONObject?, budget: JSONObject, vm: Budge
         if (!saved) return@LaunchedEffect
         val current = state.budget ?: return@LaunchedEffect
         val row = current.rows("schedules").firstOrNull { it.text("id") == id }
-        // Enter only the schedule as it was just saved, never one changed meanwhile.
+        // Enter only the schedule as it was just saved, never one changed meanwhile. `only`: this
+        // schedule's occurrences due by today, each on its own date, and no other schedule's
+        // (`selected` would enter one, dated today, whatever date was just saved).
         if (row != null && !row.optBoolean("paused") && row.text("nextDate") == due)
-            vm.runCommand("applySchedules", JSONObject().put("through", LocalDate.now().toString()).put("selected", id))
+            vm.runCommand("applySchedules", JSONObject().put("through", LocalDate.now().toString()).put("only", id))
         close()
     }
     retainEditorDraft(vm, "schedule", openedBudget, JSONObject().put("id", id).put("frequency", frequency).put("paused", paused))
@@ -364,10 +367,11 @@ internal fun ScheduleDialog(original: JSONObject?, budget: JSONObject, vm: Budge
         vm.upsert("schedules", (original?.copyJson() ?: JSONObject()).put("id", id).put("transaction", record).put("nextDate", date)
             .put("anchorDate", if (date == original?.text("nextDate")) original.text("anchorDate") else date).put("frequency", frequency).put("paused", paused))
         if (!paused && date <= LocalDate.now().toString()) { entering = date; vm.afterPending { saved = true } }
-    }, dialogTitle = if (original == null) stringResource(R.string.schedule_new) else stringResource(R.string.schedule_edit), extraFields = {
+    }, dialogTitle = if (original == null) stringResource(R.string.schedule_new) else stringResource(R.string.schedule_edit), extraFields = { dropDraft ->
         Choice(stringResource(R.string.schedule_repeat), frequency, remember(languageKey()) { frequencies() }, { frequency = it })
         ListCard { SwitchRow(stringResource(R.string.schedule_paused), paused, { paused = it }) }
         if (!paused) Text(stringResource(R.string.schedule_due_entered_on_save), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-        if (original != null) TextButton({ withCurrentBudget(openedBudget, vm) { vm.remove("schedules", id); close() } }) { Text(stringResource(R.string.schedule_delete), color = ur.negative) }
+        // Deleted, the form's draft of the schedule's transaction goes with it.
+        if (original != null) TextButton({ withCurrentBudget(openedBudget, vm) { vm.remove("schedules", id); dropDraft(); close() } }) { Text(stringResource(R.string.schedule_delete), color = ur.negative) }
     })
 }

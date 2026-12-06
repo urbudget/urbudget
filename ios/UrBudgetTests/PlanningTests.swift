@@ -46,6 +46,60 @@ final class ScheduleMathTests: XCTestCase {
     }
 }
 
+/// What the schedule editor opens on is worked out before the form is made, so its first frame
+/// is the one it stays on.
+final class ScheduleOpeningTests: XCTestCase {
+    private let budget: JSON = [
+        "accounts": [["id": "closed", "kind": "cash", "archived": true], ["id": "brokerage", "kind": "tracking"], ["id": "checking", "kind": "cash"]],
+        "categories": [["id": "food", "name": "Food"]],
+    ]
+
+    override func setUp() {
+        Money.configure(budget: ["currency": "USD"])
+    }
+
+    func testANewScheduleStartsOnTheFirstBudgetAccountDatedTomorrow() {
+        let opening = ScheduleOpening(schedule: nil, budget: budget, today: "2026-10-31")
+        XCTAssertEqual(opening.account, "checking")
+        XCTAssertEqual(opening.nextDate, "2026-11-01")
+        XCTAssertNil(opening.amount, "Nothing on the keypad yet")
+        XCTAssertEqual([opening.frequency, opening.direction, opening.category, opening.payee, opening.transfer], ["monthly", "out", "", "", ""])
+        XCTAssertFalse(opening.paused)
+        XCTAssertFalse(opening.splitMode)
+        XCTAssertTrue(opening.splits.isEmpty)
+        XCTAssertEqual(opening.id.count, 36, "An id of its own, which the save and the entering both use")
+        // With only tracking accounts it's the first of those; with none, there's none to start on.
+        XCTAssertEqual(ScheduleOpening(schedule: nil, budget: ["accounts": [["id": "brokerage", "kind": "tracking"]]], today: "2026-10-31").account, "brokerage")
+        XCTAssertEqual(ScheduleOpening(schedule: nil, budget: [:], today: "2026-10-31").account, "")
+    }
+
+    func testASavedScheduleOpensOnItsOwnFields() {
+        let rent: JSON = ["id": "rent", "nextDate": "2026-11-05", "frequency": "monthly", "paused": true,
+                          "transaction": ["accountId": "checking", "payee": "Landlord", "memo": "Flat", "flag": "red", "amount": -150_000,
+                                          "transferAccountId": .null,
+                                          "splits": [["categoryId": "food", "amount": -100_000, "memo": "Half"],
+                                                     ["categoryId": .null, "unassigned": true, "amount": -50_000]]]]
+        let opening = ScheduleOpening(schedule: rent, budget: budget, today: "2026-10-31")
+        XCTAssertEqual([opening.id, opening.account, opening.payee, opening.transfer, opening.memo, opening.flag], ["rent", "checking", "Landlord", "", "Flat", "red"])
+        XCTAssertEqual([opening.nextDate, opening.frequency, opening.direction, opening.category], ["2026-11-05", "monthly", "out", "food"])
+        XCTAssertTrue(opening.paused)
+        XCTAssertEqual(opening.amount, 150_000, "The keypad has the amount without its sign")
+        XCTAssertTrue(opening.splitMode)
+        XCTAssertEqual(opening.splits.map(\.category), ["food", Unassigned])
+        XCTAssertEqual(opening.splits.map(\.amount), ["1000.00", "500.00"])
+        XCTAssertEqual(opening.splits.map(\.memo), ["Half", ""])
+
+        // Income with no category opens on Unassigned, marked or not; a frequency this app doesn't
+        // know reads as once, and a schedule with no next date gets tomorrow's.
+        let salary: JSON = ["id": "salary", "nextDate": .null, "frequency": "fortnightly",
+                            "transaction": ["accountId": "checking", "payee": "Work", "amount": 400_000, "splits": [["categoryId": .null, "amount": 400_000]]]]
+        let income = ScheduleOpening(schedule: salary, budget: budget, today: "2026-10-31")
+        XCTAssertEqual([income.direction, income.category, income.frequency, income.nextDate], ["in", Unassigned, "never", "2026-11-01"])
+        XCTAssertEqual(income.amount, 400_000)
+        XCTAssertFalse(income.splitMode)
+    }
+}
+
 final class LoanMathTests: XCTestCase {
     override func setUp() {
         Money.configure(budget: ["currency": "USD"])
@@ -139,6 +193,36 @@ final class LoanMathTests: XCTestCase {
         XCTAssertEqual(PlanningCardMath.defaultSource(["transactions": []], cardId: "card", sources: [savings, spending], balances: ["savings": 9, "spending": 5]), "spending")
         let paidCard: JSON = ["transactions": [["date": "2026-09-01", "accountId": "savings", "amount": -10, "transferAccountId": "card"]]]
         XCTAssertEqual(PlanningCardMath.defaultSource(paidCard, cardId: "card", sources: [checking, savings], balances: [:]), "savings")
+        // Before the transactions are read for who paid it last, the form is on the usual account.
+        XCTAssertEqual(PlanningCardMath.usualSource([savings, checking], balances: ["savings": 900]), "checking")
+        XCTAssertEqual(PlanningCardMath.usualSource([], balances: [:]), "")
+    }
+
+    /// The card payment's form opens on the card's figures and the amount it offers, worked out
+    /// before the form is made: what's set aside, else the whole balance, else the keypad.
+    func testACardPaymentOpensOnWhatItCanOffer() {
+        let budget: JSON = [
+            "accounts": [["id": "card", "kind": "credit"], ["id": "savings", "kind": "cash", "accountType": "savings", "name": "Savings"],
+                         ["id": "checking", "kind": "cash", "accountType": "checking"],
+                         ["id": "closed", "kind": "cash", "accountType": "checking", "archived": true]],
+            "categories": [["id": "food", "name": "Food"], ["id": "card-payment", "name": "Card", "paymentAccountId": "card"]],
+        ]
+        var summary: JSON = ["accounts": [["id": "card", "balance": -30_000], ["id": "savings", "balance": 900_000], ["id": "closed", "balance": 5_000_000]],
+                             "categories": [["id": "food", "available": 70_000], ["id": "card-payment", "available": 20_000]]]
+        XCTAssertEqual(PlanningCardMath.opening(budget, summary: summary, cardId: "card"),
+                       PlanningCardMath.Opening(owed: 30_000, aside: 20_000, from: "checking", choice: "aside"))
+        // Nothing set aside (or less than nothing): the whole balance.
+        summary["categories"] = [["id": "card-payment", "available": -500]]
+        XCTAssertEqual(PlanningCardMath.opening(budget, summary: summary, cardId: "card"),
+                       PlanningCardMath.Opening(owed: 30_000, aside: 0, from: "checking", choice: "balance"))
+        // Nothing owed either, or no figures at all: another amount, on the keypad.
+        summary["accounts"] = [["id": "card", "balance": 1_200]]
+        XCTAssertEqual(PlanningCardMath.opening(budget, summary: summary, cardId: "card"),
+                       PlanningCardMath.Opening(owed: 0, aside: 0, from: "checking", choice: "other"))
+        XCTAssertEqual(PlanningCardMath.opening(budget, summary: [:], cardId: "card").choice, "other")
+        // A card with no payment category has nothing set aside, and no cash account leaves none to pay from.
+        let bare = PlanningCardMath.opening(["accounts": [["id": "card", "kind": "credit"]]], summary: ["accounts": [["id": "card", "balance": -100]]], cardId: "card")
+        XCTAssertEqual(bare, PlanningCardMath.Opening(owed: 100, aside: 0, from: "", choice: "balance"))
     }
 }
 
@@ -165,6 +249,40 @@ final class PayeePlanningTests: XCTestCase {
         let after: [JSON] = [["id": "a", "payee": "Amazon", "splits": [["categoryId": .null]]], ["id": "b", "payee": "Cafe", "splits": []]]
         XCTAssertEqual(PayeeRulePreview.differences(before: before, after: after), 1)
         XCTAssertEqual(PayeeRulePreview.differences(before: before, after: Array(after.reversed())), 1)
+    }
+
+    /// The bank text a payee's editor offers as bank names: what its transactions carry that the
+    /// rules would name otherwise, each text once, in the transactions' order, up to the limit.
+    func testBankTextSeenOnAPayeesTransactionsIsOfferedOnce() {
+        func bank(_ id: String, _ payee: String, _ raw: String) -> JSON { ["id": .string(id), "payee": .string(payee), "importedPayee": .string(raw)] }
+        let rules: [JSON] = [["id": "r1", "match": "AMZN Mktp", "payee": "Amazon"], ["id": "r2", "match": "blue bottle", "payee": "Cafe"]]
+        let budget: JSON = [
+            "payeeRules": .array(rules),
+            "transactions": [
+                bank("1", "Amazon", "AMZN Mktp US*2K4AB"),    // A rule already names it Amazon.
+                bank("2", "Amazon", "Amazon.com*1A2B3"),
+                bank("3", "Amazon", "AMAZON.COM*1a2b3"),      // The same text, written another way.
+                bank("4", "Other", "PRIME VIDEO 4455"),       // Another payee's.
+                bank("5", "Amazon", "  "),                    // Typed by hand: no bank text.
+                bank("6", "Amazon", "SQ *BLUE BOTTLE 0042"),  // A rule names it Cafe.
+                bank("7", "Amazon", "Prime Video 8891"),
+                bank("8", "Amazon", "AMZN Mktp US*9Z9Z9"),
+            ],
+        ]
+        let seen = BankNames.seen(budget, payee: "Amazon")
+        XCTAssertEqual(seen.map(\.raw), ["Amazon.com*1A2B3", "SQ *BLUE BOTTLE 0042", "Prime Video 8891"])
+        // Each comes with the text that would name it Amazon over every rule there is.
+        XCTAssertEqual(seen.map(\.match), ["amazon com", "sq blue bottle 0042", "prime video"])
+        XCTAssertEqual(seen.map(\.match), seen.map { BankNames.ruleFor(rules, raw: $0.raw, payee: "Amazon")?.text("match") ?? "" })
+        // It stops at as many as are wanted.
+        XCTAssertEqual(BankNames.seen(budget, payee: "Amazon", limit: 2).map(\.raw), ["Amazon.com*1A2B3", "SQ *BLUE BOTTLE 0042"])
+        XCTAssertTrue(BankNames.seen(budget, payee: "Nobody").isEmpty)
+        // Rules whose text is read once for many bank texts match as they do one at a time.
+        let patterns = BankNames.patterns(rules)
+        XCTAssertEqual(patterns, ["amzn mktp", "blue bottle"])
+        for raw in ["AMZN Mktp US*2K4AB", "SQ *BLUE BOTTLE 0042", "Prime Video 8891", ""] {
+            XCTAssertEqual(BankNames.rule(rules, patterns: patterns, for: raw), BankNames.rule(rules, for: raw), raw)
+        }
     }
 }
 
@@ -232,6 +350,32 @@ final class PlanningEngineTests: XCTestCase {
         let applied = try NativeCore.engine("workflow", budget: budget, params: ["action": ["type": "reapplyPayeeRules"]])
         XCTAssertEqual(applied.row("transactions", id: "t1")?.text("payee"), "Amazon")
         XCTAssertEqual(try PayeeRulePreview.changes(budget: applied), 0)
+    }
+
+    /// Save & enter asks the engine for the schedule being saved alone ("only"): every occurrence
+    /// of it that's due, each on its own date, and no other schedule that's due.
+    func testEnteringOnlyOneScheduleLeavesTheOthersThatAreDue() throws {
+        var budget = try budget()
+        func schedule(_ id: String, from date: String, _ frequency: String) -> JSON {
+            ["id": .string(id), "nextDate": .string(date), "anchorDate": .string(date), "frequency": .string(frequency), "paused": false,
+             "transaction": ["id": .string("schedule:\(id)"), "date": .string(date), "accountId": "sample-checking", "payee": .string(id), "memo": "",
+                             "amount": -1_000, "status": "uncleared", "flag": .null, "transferAccountId": .null, "transferStatus": .null,
+                             "splits": [["categoryId": "sample-groceries", "unassigned": false, "amount": -1_000]]]]
+        }
+        budget["schedules"] = [schedule("rent", from: "2026-08-05", "monthly"), schedule("gym", from: "2026-09-20", "weekly"),
+                               schedule("once", from: "2026-10-01", "never")]
+        let reply = try NativeCore.engine("applySchedules", budget: budget, params: ["through": "2026-10-10", "only": "rent"])
+        XCTAssertEqual(reply.long("count"), 3)
+        let after = reply["budget"]
+        let entered = after.rows("transactions").filter { $0.text("id").hasPrefix("scheduled:") }
+        XCTAssertEqual(entered.map { $0.text("id") }.sorted(), ["scheduled:rent:2026-08-05", "scheduled:rent:2026-09-05", "scheduled:rent:2026-10-05"])
+        XCTAssertEqual(entered.map { $0.text("date") }.sorted(), ["2026-08-05", "2026-09-05", "2026-10-05"], "Each on its own date")
+        XCTAssertEqual(after.row("schedules", id: "rent")?.text("nextDate"), "2026-11-05")
+        XCTAssertEqual(after.row("schedules", id: "gym")?.text("nextDate"), "2026-09-20", "Due, and left for its own entering")
+        XCTAssertEqual(after.row("schedules", id: "once")?.text("nextDate"), "2026-10-01")
+        // Entering what's due, as the Scheduled page does, then takes the other two.
+        let rest = try NativeCore.engine("applySchedules", budget: after, params: ["through": "2026-10-10"])
+        XCTAssertEqual(rest.long("count"), 4)
     }
 }
 
@@ -313,5 +457,69 @@ final class CoverAmountTests: XCTestCase {
         // Moving from a category still opens with what it has, and covering with what the source gives.
         XCTAssertEqual(moveStartAmount(fromUnassigned: false, start: 8_000, cover: nil), 8_000)
         XCTAssertEqual(moveStartAmount(fromUnassigned: false, start: -12_000, cover: 5_000), 5_000)
+    }
+
+    /// The sheet's two ends, its amount and what it's called are worked out from the request and
+    /// the month's figures before the sheet is made, so it opens as it will stay.
+    func testTheSheetOpensOnItsEndsItsAmountAndItsTitle() {
+        let summary: JSON = ["readyToAssign": 40_000, "categories": [
+            ["id": "food", "available": 8_000], ["id": "fun", "available": -12_000], ["id": "rent", "available": 0],
+        ]]
+        // Out of a category with money: all it has, to somewhere still to be chosen.
+        var start = MoveStart(MoveRequest(category: "food", direction: "to"), summary: summary)
+        XCTAssertEqual([start.from, start.to], ["food", ""])
+        XCTAssertEqual(start.amount, 8_000)
+        XCTAssertEqual(start.overspent, 0)
+        XCTAssertEqual(start.title, .move)
+
+        // Covering an overspent category: from Unassigned while it has money, all of the overspending.
+        start = MoveStart(MoveRequest(category: "fun", direction: "from"), summary: summary)
+        XCTAssertEqual([start.from, start.to], [Unassigned, "fun"])
+        XCTAssertEqual(start.amount, 12_000)
+        XCTAssertEqual(start.overspent, 12_000)
+        XCTAssertEqual(start.title, .cover)
+        // Unassigned short of it: what it can give.
+        var short = summary
+        short["readyToAssign"] = .int(5_000)
+        XCTAssertEqual(MoveStart(MoveRequest(category: "fun", direction: "from"), summary: short).amount, 5_000)
+        // Unassigned with nothing: no source yet, and the amount still says what's needed.
+        short["readyToAssign"] = .int(0)
+        start = MoveStart(MoveRequest(category: "fun", direction: "from"), summary: short)
+        XCTAssertEqual([start.from, start.to], ["", "fun"])
+        XCTAssertEqual(start.amount, 12_000)
+        XCTAssertEqual(start.title, .cover)
+
+        // Assigning from Unassigned: no amount, so the keypad is up.
+        start = MoveStart(MoveRequest(category: Unassigned, direction: "to"), summary: summary)
+        XCTAssertEqual([start.from, start.to], [Unassigned, ""])
+        XCTAssertNil(start.amount)
+        XCTAssertEqual(start.title, .assign)
+        // A widget's Assign: from Unassigned, the amount the bill is short.
+        start = MoveStart(MoveRequest(category: "rent", direction: "from", from: Unassigned, amount: 30_000), summary: summary)
+        XCTAssertEqual([start.from, start.to], [Unassigned, "rent"])
+        XCTAssertEqual(start.amount, 30_000)
+        XCTAssertEqual(start.title, .assign)
+
+        // More assigned than there is: back into Unassigned, what's short, from somewhere to be chosen.
+        short["readyToAssign"] = .int(-2_500)
+        start = MoveStart(MoveRequest(category: Unassigned, direction: "from"), summary: short)
+        XCTAssertEqual([start.from, start.to], ["", Unassigned])
+        XCTAssertEqual(start.amount, 2_500)
+        XCTAssertEqual(start.overspent, 0)
+        XCTAssertEqual(start.title, .move)
+
+        // With no figures at all (a calculation that failed), nothing is suggested.
+        start = MoveStart(MoveRequest(category: "food", direction: "to"), summary: nil)
+        XCTAssertEqual([start.from, start.to], ["food", ""])
+        XCTAssertEqual(start.amount, 0)
+    }
+
+    /// A form with its amount on the keypad keeps the keypad's text in its draft, among its other fields.
+    func testTheKeypadsTextIsKeptInTheDraft() {
+        let fields: JSON = ["from": "food", "to": "fun", "month": "2026-12"]
+        XCTAssertEqual(draftValues(fields, amount: "amountExpression", "12.50 + 3.00"),
+                       ["from": "food", "to": "fun", "month": "2026-12", "amountExpression": "12.50 + 3.00"])
+        // Nothing typed yet is kept as that.
+        XCTAssertEqual(draftValues(fields, amount: "amountExpression", "")["amountExpression"], .string(""))
     }
 }

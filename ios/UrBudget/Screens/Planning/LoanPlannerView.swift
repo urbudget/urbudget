@@ -32,8 +32,11 @@ private func loanLines(budget: JSON, balances: [String: Int64], month: String) -
     }
 }
 
-/// An account to open in the loan editor.
-private struct LoanEditorRequest: Identifiable { var id: String }
+/// An account to open in the loan editor, with its saved details for the form to start on.
+private struct LoanEditorRequest: Identifiable {
+    var id: String
+    var terms: JSON?
+}
 
 /// Loan planner: each debt with its payment, payoff date and what's owed; a tap opens its details
 /// and payoff planner (MoreScreen.kt's LoanPlannerPage).
@@ -64,7 +67,7 @@ struct LoanPlannerView: View {
                 }
                 Section {
                     ForEach(lines) { line in
-                        Button { editing = LoanEditorRequest(id: line.id) } label: { row(line, currency) }
+                        Button { editing = LoanEditorRequest(id: line.id, terms: line.terms) } label: { row(line, currency) }
                             .accessibilityHint("Opens the loan's details and payoff planner")
                     }
                 } footer: {
@@ -75,7 +78,7 @@ struct LoanPlannerView: View {
         .groupedList()
         .navigationTitle("Loan planner")
         .inlineTitle()
-        .sheet(item: $editing) { LoanEditor(accountId: $0.id) }
+        .sheet(item: $editing) { LoanEditor(accountId: $0.id, terms: $0.terms) }
         .sheet(item: $adding) { AccountForm(request: $0) }
         .loadPage("loans", version: DayVersion(store.version), into: $payoffs) { await loadPayoffs(lines) }
     }
@@ -151,11 +154,92 @@ private struct LoanNeededKey: Hashable {
 }
 
 /// One point of the payoff chart.
-private struct LoanChartPoint: Identifiable {
+private struct LoanChartPoint: Identifiable, Equatable {
     var id: String
-    var series: String
+    /// On the line with the changes tried, not the current plan's.
+    var changes: Bool
     var date: Date
     var owed: Double
+}
+
+/// The payoff chart's lines for a plan: what's owed after each payment, from the balance the
+/// plan starts on. They're made once, when the plan is worked out: the form is drawn again with
+/// every key typed, and a long loan has hundreds of payments.
+private struct LoanChartLines {
+    /// The current plan's line alone, and with the changes' line after it.
+    var current: [LoanChartPoint]
+    var both: [LoanChartPoint]
+
+    init(key: LoanPlanKey, today: String, base: JSON?, scenario: JSON?) {
+        let now = Dates.day(today) ?? Date()
+        let plan = base.map { Self.line($0, changes: false, from: key.owed, now: now) } ?? []
+        current = plan
+        both = plan + (scenario.map { Self.line($0, changes: true, from: key.left, now: now) } ?? [])
+    }
+
+    private static func line(_ projection: JSON, changes: Bool, from: Int64, now: Date) -> [LoanChartPoint] {
+        let name = changes ? "changes" : "plan"
+        return [LoanChartPoint(id: "\(name):now", changes: changes, date: now, owed: Double(from) / 100)]
+            + projection.rows("schedule").enumerated().map { index, row in
+                LoanChartPoint(id: "\(name):\(index)", changes: changes, date: Dates.day(row.text("date")) ?? now, owed: Double(row.long("balance")) / 100)
+            }
+    }
+}
+
+/// The balance after each payment, the current plan against the changes, from today's balance
+/// (LoanPlanner.tsx's PayoffChart). It's told apart by its points, so typing in the form around
+/// it doesn't draw the chart again.
+private struct LoanPayoffChart: View, Equatable {
+    var points: [LoanChartPoint]
+    /// The changes' line is among the points: the current plan's is dashed beside it, and the
+    /// legend names the two.
+    var compared: Bool
+
+    nonisolated static func == (a: LoanPayoffChart, b: LoanPayoffChart) -> Bool {
+        a.compared == b.compared && a.points == b.points
+    }
+
+    var body: some View {
+        // The series' names are the legend's words.
+        let current = String(localized: "Current plan")
+        let changes = String(localized: "With changes")
+        Chart(points) { point in
+            LineMark(x: .value("Date", point.date), y: .value("Owed", point.owed), series: .value("Plan", point.changes ? changes : current))
+                .foregroundStyle(by: .value("Plan", point.changes ? changes : current))
+                .lineStyle(StrokeStyle(lineWidth: 2, dash: compared && !point.changes ? [5, 4] : []))
+                .interpolationMethod(.monotone)
+        }
+        .chartForegroundStyleScale([current: Color.secondary, changes: Color.urAccent])
+        .chartLegend(compared ? .visible : .hidden)
+        .chartYAxis {
+            AxisMarks { value in
+                AxisGridLine()
+                AxisValueLabel { if let owed = value.as(Double.self) { Text(owed.formatted(.number.notation(.compactName).locale(.app))) } }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                AxisGridLine()
+                AxisValueLabel(format: .dateTime.year().locale(.app))
+            }
+        }
+        // Time runs left to right in every language, as the reports' charts do.
+        .environment(\.layoutDirection, .leftToRight)
+        .frame(height: 200)
+        .padding(.vertical, 6)
+        .accessibilityLabel("Balance owed after each payment")
+    }
+}
+
+/// What the loan's form reads many times each time it's drawn, kept for the state it was worked
+/// out from: a key typed anywhere in the form draws all of it again.
+private final class LoanFormMemo {
+    /// The details as loan terms, and those as the planner keys' text, for what's typed and the
+    /// budget they were read with.
+    var terms: (draft: LoanDraft, version: Int, value: Result<JSON, Error>, text: String?)?
+    /// This month's payments that came without the loan's interest, for the budget and the day
+    /// they were looked for in.
+    var unpaid: (version: Int, day: String, ids: [String])?
 }
 
 /// A loan: where it stands, its details (rate, payment, fees or escrow, payment category and dated
@@ -166,16 +250,27 @@ struct LoanEditor: View {
     @Environment(\.dismiss) private var dismiss
     private let accountId: String
 
-    init(accountId: String) { self.accountId = accountId }
+    /// `terms` is the loan's saved details, from whoever opens the editor with them at hand: the
+    /// form then starts on them, so its first frame has the rate and the payment. Without them it
+    /// reads them from the budget as it appears.
+    init(accountId: String, terms: JSON? = nil) {
+        self.accountId = accountId
+        let fresh = LoanDraft(saved: terms)
+        _loaded = State(initialValue: terms != nil)
+        _baseline = State(initialValue: fresh)
+        _draft = State(initialValue: fresh)
+    }
 
-    @State private var loaded = false
-    @State private var baseline = LoanDraft()
-    @State private var draft = LoanDraft()
+    @State private var loaded: Bool
+    @State private var baseline: LoanDraft
+    @State private var draft: LoanDraft
     @State private var extraText = ""
     @State private var oneOffText = ""
     @State private var by = ""
     @State private var start: String?
-    @State private var plan: (key: LoanPlanKey, base: LoanOutcome?, scenario: LoanOutcome?)?
+    /// The plan last worked out, with the chart's lines for it.
+    @State private var plan: (key: LoanPlanKey, base: LoanOutcome?, scenario: LoanOutcome?, lines: LoanChartLines)?
+    @State private var memo = LoanFormMemo()
     /// The plan on screen has been behind what's typed for a moment: only then does a spinner say
     /// it's being worked out, rather than one flashing with every pause in typing.
     @State private var slowPlan = false
@@ -191,13 +286,24 @@ struct LoanEditor: View {
     private var today: String { Dates.today }
     private var account: JSON? { store.budget?.row("accounts", id: accountId) }
     private var saved: JSON? { store.budget?.rows("loans").first { $0.text("accountId") == accountId } }
-    private var balance: Int64 { store.planningBalances[accountId] ?? account?.long("openingBalance") ?? 0 }
+    private var balance: Int64 { store.planningBalance(accountId) ?? account?.long("openingBalance") ?? 0 }
     private var owed: Int64 { max(0, -balance) }
     /// A mortgage's monthly charges are escrow; any other loan's are fees.
     private var mortgage: Bool { account.map { AccountTypes.infer($0, balance: balance) } == "mortgage" }
     private var feeLabel: String { mortgage ? String(localized: "Escrow") : String(localized: "Fees") }
     private var dirty: Bool { draft != baseline }
-    private var terms: Result<JSON, Error> { Result { try draft.terms(accountId: accountId, saved: saved, requireCategory: false) } }
+    private var terms: Result<JSON, Error> { termsRead.value }
+    /// The typed details as loan terms, and those as text for the planner's keys (nil when they
+    /// don't read). The form asks many times each time it's drawn, so they're worked out once for
+    /// what's typed and the budget's saved details, which change only with its version.
+    private var termsRead: (value: Result<JSON, Error>, text: String?) {
+        let version = store.version
+        if let kept = memo.terms, kept.version == version, kept.draft == draft { return (kept.value, kept.text) }
+        let value: Result<JSON, Error> = Result { try draft.terms(accountId: accountId, saved: saved, requireCategory: false) }
+        let text = (try? value.get())?.serialized()
+        memo.terms = (draft, version, value, text)
+        return (value, text)
+    }
     private var extra: Int64? { LoanMath.plannerAmount(extraText) }
     private var oneOff: Int64? { LoanMath.plannerAmount(oneOffText) }
     /// Recording a payment adds the month's interest and fees with its first payment. While this
@@ -209,13 +315,13 @@ struct LoanEditor: View {
     private var changed: Bool { (extra ?? 0) > 0 || (oneOff ?? 0) > 0 }
 
     private var planKey: LoanPlanKey? {
-        guard let value = try? terms.get(), let start else { return nil }
-        return LoanPlanKey(terms: value.serialized(), start: start, owed: owed, left: left, extra: extra ?? 0, lump: lump, changed: changed)
+        guard let terms = termsRead.text, let start else { return nil }
+        return LoanPlanKey(terms: terms, start: start, owed: owed, left: left, extra: extra ?? 0, lump: lump, changed: changed)
     }
 
     private var neededKey: LoanNeededKey? {
-        guard let value = try? terms.get(), let start, !by.isEmpty else { return nil }
-        return LoanNeededKey(terms: value.serialized(), start: start, due: by, left: left, lump: lump)
+        guard let terms = termsRead.text, let start, !by.isEmpty else { return nil }
+        return LoanNeededKey(terms: terms, start: start, due: by, left: left, lump: lump)
     }
 
     var body: some View {
@@ -295,8 +401,10 @@ struct LoanEditor: View {
                 scenario = .failure(BudgetStore.readable(error))
             }
         }
+        if Task.isCancelled { return }
+        let lines = LoanChartLines(key: key, today: today, base: base.value, scenario: scenario?.value)
         // What the changes save comes and goes in place, and the figures move to the new plan.
-        if !Task.isCancelled { withAnimation(plan == nil ? nil : .snappy) { plan = (key, base, scenario) } }
+        withAnimation(plan == nil ? nil : .snappy) { plan = (key, base, scenario, lines) }
     }
 
     /// The payment that clears what's left by the chosen date; the difference becomes the extra.
@@ -356,8 +464,8 @@ struct LoanEditor: View {
             plannerSection(currency, terms: termsValue)
             if fresh, let message = current?.base?.failure { FormErrorView(message: message) }
             if fresh, changed && left > 0, let message = current?.scenario?.failure { FormErrorView(message: message) }
-            if let base {
-                results(base: base, then: then, paidNow: paidNow, fees: fees, updating: !fresh && slowPlan, currency: currency)
+            if let base, let lines = current?.lines {
+                results(base: base, then: then, lines: lines, paidNow: paidNow, fees: fees, updating: !fresh && slowPlan, currency: currency)
             } else if termsValue != nil && owed > 0 && !fresh && slowPlan {
                 Section { ProgressRow() }
             }
@@ -433,16 +541,28 @@ struct LoanEditor: View {
     @ViewBuilder private func interestNotice(_ saved: JSON, currency: String) -> some View {
         let month = String(today.prefix(7))
         let charges = LoanMath.rateIn(saved, month: month) > 0 || saved.long("monthlyFees") > 0
-        let payments = charges ? (store.budget.map { LoanMath.paymentsWithoutInterest($0, accountId: accountId, today: today) } ?? []) : []
+        let payments = charges ? paymentsWithoutInterest : []
         if !payments.isEmpty {
             Section {
                 Notice(text: interestMissing(fees: saved.long("monthlyFees") > 0), tone: "attention", icon: "percent", action: String(localized: "Add")) {
-                    addInterest(payments.map { $0.text("id") })
+                    addInterest(payments)
                 }
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             .listRowBackground(Color.clear)
         }
+    }
+
+    /// The ids of this month's payments that came without the loan's interest. Finding them goes
+    /// through every transaction, so they're found once for a budget and a day, not each time
+    /// the form is drawn.
+    private var paymentsWithoutInterest: [String] {
+        let version = store.version
+        let day = today
+        if let kept = memo.unpaid, kept.version == version, kept.day == day { return kept.ids }
+        let ids = store.budget.map { LoanMath.paymentsWithoutInterest($0, accountId: accountId, today: day).map { $0.text("id") } } ?? []
+        memo.unpaid = (version, day, ids)
+        return ids
     }
 
     /// "This month's payment is in, but its interest isn't on the loan yet."
@@ -565,7 +685,7 @@ struct LoanEditor: View {
         return String(localized: "To pay it off by \(month), pay \(monthly) a month: \(more) more than now, tried below as the extra.")
     }
 
-    @ViewBuilder private func results(base: JSON, then: JSON?, paidNow: Bool, fees: Int64, updating: Bool, currency: String) -> some View {
+    @ViewBuilder private func results(base: JSON, then: JSON?, lines: LoanChartLines, paidNow: Bool, fees: Int64, updating: Bool, currency: String) -> some View {
         let showChanges = changed && (then != nil || paidNow)
         if showChanges {
             Section {
@@ -588,7 +708,9 @@ struct LoanEditor: View {
         }
         Section {
             comparison(base: base, then: then, paidNow: paidNow, fees: fees, currency: currency)
-            chart(base: base, then: then)
+            // The plan's own lines, made when it was worked out; the changes' line shows with their figures.
+            let points = then != nil ? lines.both : lines.current
+            if points.count > 2 { LoanPayoffChart(points: points, compared: then != nil) }
             let shown = (then ?? base).rows("schedule")
             if !shown.isEmpty {
                 NavigationLink(value: LoanRoute.schedule) {
@@ -638,49 +760,6 @@ struct LoanEditor: View {
             }
         }
         .padding(.vertical, 4)
-    }
-
-    /// The balance after each payment, the current plan against the changes, from today's balance (LoanPlanner.tsx's PayoffChart).
-    @ViewBuilder private func chart(base: JSON, then: JSON?) -> some View {
-        let now = Dates.pickerDate(today)
-        // The series' names are the legend's words.
-        let current = String(localized: "Current plan")
-        let changes = String(localized: "With changes")
-        let points = chartPoints(base, series: current, from: owed, now: now) + (then.map { chartPoints($0, series: changes, from: left, now: now) } ?? [])
-        if points.count > 2 {
-            Chart(points) { point in
-                LineMark(x: .value("Date", point.date), y: .value("Owed", point.owed), series: .value("Plan", point.series))
-                    .foregroundStyle(by: .value("Plan", point.series))
-                    .lineStyle(StrokeStyle(lineWidth: 2, dash: point.series == current && then != nil ? [5, 4] : []))
-                    .interpolationMethod(.monotone)
-            }
-            .chartForegroundStyleScale([current: Color.secondary, changes: Color.urAccent])
-            .chartLegend(then != nil ? .visible : .hidden)
-            .chartYAxis {
-                AxisMarks { value in
-                    AxisGridLine()
-                    AxisValueLabel { if let owed = value.as(Double.self) { Text(owed.formatted(.number.notation(.compactName).locale(.app))) } }
-                }
-            }
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 5)) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.year().locale(.app))
-                }
-            }
-            // Time runs left to right in every language, as the reports' charts do.
-            .environment(\.layoutDirection, .leftToRight)
-            .frame(height: 200)
-            .padding(.vertical, 6)
-            .accessibilityLabel("Balance owed after each payment")
-        }
-    }
-
-    private func chartPoints(_ projection: JSON, series: String, from: Int64, now: Date) -> [LoanChartPoint] {
-        [LoanChartPoint(id: "\(series):now", series: series, date: now, owed: Double(from) / 100)]
-            + projection.rows("schedule").enumerated().map { index, row in
-                LoanChartPoint(id: "\(series):\(index)", series: series, date: Dates.pickerDate(row.text("date")), owed: Double(row.long("balance")) / 100)
-            }
     }
 
     @ViewBuilder private func destination(_ route: LoanRoute) -> some View {

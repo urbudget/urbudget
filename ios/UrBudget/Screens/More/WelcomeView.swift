@@ -177,10 +177,12 @@ enum AppGuide {
     static let path = "/getting-started/app/"
 }
 
-/// The currencies offered when creating a budget, the device's first.
+/// The currencies offered when creating a budget, the device's first. It stays offered once
+/// another is chosen, and the one chosen is always among them.
 func currencyChoices(_ current: String) -> [String] {
     var seen: Set<String> = []
-    return ([current, "SAR", "USD", "EUR", "GBP", "CAD", "AUD", "AED", "INR"]).filter { seen.insert($0).inserted }
+    let device = Locale.current.currency?.identifier
+    return ([device, current, "SAR", "USD", "EUR", "GBP", "CAD", "AUD", "AED", "INR"]).compactMap { $0 }.filter { seen.insert($0).inserted }
 }
 
 /// Reads a file the person picked, within the 32 MB a backup may be.

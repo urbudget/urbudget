@@ -150,6 +150,22 @@ enum ReportMath {
         return out
     }
 
+    /// The day `count` days before another; the day itself when it isn't a real date.
+    static func day(_ iso: String, back count: Int) -> String {
+        guard var day = dayParts(iso) else { return iso }
+        for _ in 0..<Swift.max(0, count) {
+            if day.day > 1 {
+                day.day -= 1
+            } else if day.month > 1 {
+                day.month -= 1
+                day.day = daysIn(day.year, day.month)
+            } else {
+                day = (day.year - 1, 12, 31)
+            }
+        }
+        return dayText(day.year, day.month, day.day)
+    }
+
     /// Months added to a day, the day kept within the month (java.time's plusMonths).
     static func addMonths(day iso: String, _ count: Int) -> String {
         guard let parts = dayParts(iso) else { return iso }
@@ -578,6 +594,18 @@ enum ReportMath {
         case .all, .custom: (from, to) = (nil, today)
         }
         return ReportRange(preset: preset, from: from ?? String(earliest.prefix(7)), to: to)
+    }
+
+    /// All dates, as a report keeps it once chosen: with no months of its own. Its ends are read
+    /// when the figures are asked for (`months(of:earliest:today:)`), so a transaction entered
+    /// before the first one, or a new month begun, is covered without choosing the period again.
+    static let allDates = ReportRange(preset: .all, from: "", to: "")
+
+    /// The months a range covers, both ends known. All dates, and an end left open, are read as
+    /// things stand now: from the first month with anything in it (`earliest`) to this month.
+    static func months(of range: ReportRange, earliest: String, today: String) -> (from: String, to: String) {
+        let all = range.preset == .all
+        return (all || range.from.isEmpty ? String(earliest.prefix(7)) : range.from, all || range.to.isEmpty ? today : range.to)
     }
 
     /// A custom range, its ends swapped when they come the wrong way round.

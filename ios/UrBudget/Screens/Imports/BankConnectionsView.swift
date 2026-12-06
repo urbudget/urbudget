@@ -68,6 +68,8 @@ struct BankConnectionsView: View {
     @State private var attempted = ""
     @State private var busy = false
     @State private var importing = false
+    /// The account an import is going into, and what it held before the import.
+    @State private var held: (account: String, balance: String)?
     @State private var error: String?
     @State private var notice: String?
     @State private var linking: LinkRequest?
@@ -141,7 +143,7 @@ struct BankConnectionsView: View {
         .whenSlow(busy, $slow)
         .loadPage("bank.status", version: statusReads, refresh: .everyVisit, into: $connection) { try await store.service("simplefin_status") }
         .sheet(item: $linking) { request in
-            BankLinkSheet(bank: request.bank) {
+            BankLinkSheet(bank: request.bank, linked: linkedAccounts[request.bank.text("id")]) {
                 // A changed link changes what a download brings in.
                 download = nil
                 entries = []
@@ -394,6 +396,7 @@ struct BankConnectionsView: View {
     }
 
     private func ourBalance(_ id: String) -> String {
+        if let held, held.account == id { return held.balance }
         let summary = store.summary?.rows("accounts").first { $0.text("id") == id }
         return money(summary?.long("balance") ?? store.budget?.row("accounts", id: id)?.long("openingBalance") ?? 0, store.currency)
     }
@@ -461,6 +464,10 @@ struct BankConnectionsView: View {
         let budget = store.budget ?? [:]
         attempted = revision
         let result = try await store.service("simplefin_sync", ["refresh": .bool(refresh), "expectedToken": .string(revision)])
+        // The download also lists the accounts again, with today's request count. Read before the
+        // rows are taken, so that nothing is waited for between them and the end of the work that
+        // asked for them: a review is never up on new rows while its Import is still refused.
+        let listed = try? await store.service("simplefin_status")
         guard store.revision == revision else {
             throw AppError(String(localized: "The budget changed while downloading. Refresh the bank review before importing."))
         }
@@ -468,8 +475,7 @@ struct BankConnectionsView: View {
         reviewBudget = budget
         reviewRevision = revision
         entries = SyncEntry.all(result, budget: budget)
-        // The download also lists the accounts again, with today's request count.
-        if let fresh = try? await store.service("simplefin_status") { show(fresh) }
+        if let listed { show(listed) }
     }
 
     private func downloadActivity() {
@@ -479,7 +485,15 @@ struct BankConnectionsView: View {
         reviewing = false
         notice = nil
         run {
-            try await sync(refresh: true)
+            do {
+                try await sync(refresh: true)
+            } catch {
+                // The budget changed while the download ran (a sync from another device, a bill
+                // falling due). What was downloaded is kept, so it's checked against the budget as
+                // it is now: asked for again, it would use the day's requests a second time.
+                guard store.revision != attempted else { throw error }
+                try await sync(refresh: false)
+            }
             // What a brokerage sends of its holdings goes in with the sync, with nothing to review; the
             // download is then checked again against the budget that has them. If that can't be saved
             // now, the bank's rows are still reviewed, and the next sync brings the holdings.
@@ -514,10 +528,12 @@ struct BankConnectionsView: View {
         let revision = reviewRevision
         run(importing: true) {
             let before = store.budget ?? [:]
+            // The account's review stays up until the import is done with, saying what the
+            // account held before it and not the balance the import has just changed.
+            held = (account: entry.accountId, balance: ourBalance(entry.accountId))
+            defer { held = nil }
             _ = try await store.service("simplefin_import", ["account": .string(entry.accountId), "through": .string(through), "choices": choices,
                                                              "expectedToken": .string(revision)], changesBudget: true)
-            imported.insert(entry.accountId)
-            if first == entry.accountId { first = nil }
             let name = entry.name
             let date = Money.date(through)
             // The message offers the assistant for the ones that came in with no category.
@@ -529,11 +545,25 @@ struct BankConnectionsView: View {
             }
             store.showToast(count > 0 ? String(localized: "Imported \(count) transactions into \(name). They're waiting for your approval.", locale: .app)
                                       : String(localized: "\(name) is checked through \(date)."), undo: true, offer: offer)
-            importing = false
-            // The other accounts' rows are checked against the budget with this import in it.
-            try await sync(refresh: false)
+            // The other accounts' rows are checked against the budget with this import in it. This
+            // account's review stays up meanwhile, still importing, and gives way to the next
+            // account's in the pass that brings the new rows. Shown any sooner, the next review
+            // was built on rows about to be replaced, its Import doing nothing, then built again.
+            do {
+                try await sync(refresh: false)
+            } catch {
+                finish(entry.accountId)
+                throw error
+            }
+            finish(entry.accountId)
             if pending.isEmpty { reviewing = false }
         }
+    }
+
+    /// An account that has been imported leaves the ones still to review.
+    private func finish(_ account: String) {
+        imported.insert(account)
+        if first == account { first = nil }
     }
 }
 
@@ -579,13 +609,24 @@ private struct BankLinkSheet: View {
     @Environment(\.dismiss) private var dismiss
     var bank: JSON
     var onChange: () -> Void
-    @State private var account = ""
-    @State private var from = Dates.addDays(Dates.today, -30)
-    @State private var flip = false
+    @State private var account: String
+    @State private var from: String
+    @State private var flip: Bool
     @State private var error: String?
-    @State private var loaded = false
     @State private var confirmUnlink = false
     @State private var route: [LinkRoute] = []
+
+    /// `linked` is the budget account the bank account fills now, when one does: the form is on
+    /// its link from the first frame. Filled in as the sheet appeared, it was drawn unlinked and
+    /// then again with the link, while it rose.
+    init(bank: JSON, linked: JSON?, onChange: @escaping () -> Void) {
+        self.bank = bank
+        self.onChange = onChange
+        let start = BankLinkStart(linked: linked, today: Dates.today)
+        _account = State(initialValue: start.account)
+        _from = State(initialValue: start.from)
+        _flip = State(initialValue: start.flip)
+    }
 
     private var bankId: String { bank.text("id") }
     private var existing: JSON? { store.budget?.rows("accounts").first { $0["simplefin"].text("id") == bankId } }
@@ -641,15 +682,6 @@ private struct BankLinkSheet: View {
             }
         }
         .sheetDetents([.medium, .large])
-        .onAppear {
-            guard !loaded else { return }
-            loaded = true
-            guard let existing else { return }
-            account = existing.text("id")
-            let link = existing["simplefin"]
-            if Dates.day(link.text("from")) != nil { from = link.text("from") }
-            flip = link.flag("flipSigns")
-        }
     }
 
     private func footer(otherLink: Bool, chosen: String, lastSync: String) -> String {

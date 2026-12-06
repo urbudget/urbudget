@@ -151,6 +151,16 @@
         }
       }
     },
+    "Due day" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوم الاستحقاق"
+          }
+        }
+      }
+    },
     "Finishing sign-in with ChatGPT…" : {
       "localizations" : {
         "ar" : {
@@ -191,6 +201,16 @@
         }
       }
     },
+    "In shorter months, it’s due on the last day." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في الأشهر الأقصر، يُستحق في آخر يوم منها."
+          }
+        }
+      }
+    },
     "Kept copy" : {
       "localizations" : {
         "ar" : {
@@ -217,6 +237,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "محفوظة على هذا الجهاز كنسخة. استعدها كميزانية جديدة من مكتبة الميزانيات."
+          }
+        }
+      }
+    },
+    "Last day of the month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "آخر يوم في الشهر"
           }
         }
       }
@@ -22077,26 +22107,6 @@
         }
       }
     },
-    "Spending that isn't scheduled, spread evenly over each day." : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الإنفاق غير المجدول موزَّعًا بالتساوي على الأيام."
-          }
-        }
-      }
-    },
-    "Spending that isn't scheduled, spread evenly over each day. Your last three months averaged %@ a month; scheduled spending covers about %@ a month, which suggests %@ for the rest." : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الإنفاق غير المجدول موزَّعًا بالتساوي على كل يوم. بلغ متوسط أشهرك الثلاثة الأخيرة ⁨%@⁩ شهريًا؛ ويغطي الإنفاق المجدول نحو ⁨%@⁩ شهريًا، مما يقترح ⁨%@⁩ للباقي."
-          }
-        }
-      }
-    },
     "Spent" : {
       "localizations" : {
         "ar" : {
@@ -34920,6 +34930,1276 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "المسح بالكاميرا"
+          }
+        }
+      }
+    },
+    "Open UrBudget to update this widget." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح UrBudget لتحديث هذه الأداة."
+          }
+        }
+      }
+    },
+    "%@ to go" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بقي ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "%@ of %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⁨%1$@⁩ من ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "Give a category a target to watch it fill." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حدِّد هدفًا لفئة لتتابع امتلاءه."
+          }
+        }
+      }
+    },
+    "A target filling up, and what it still needs." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هدف يمتلئ، وما ينقصه بعد."
+          }
+        }
+      }
+    },
+    "Choose the category whose target to watch." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر الفئة التي تتابع هدفها."
+          }
+        }
+      }
+    },
+    "Leave empty for the target nearest done." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اتركها فارغة ليظهر الهدف الأقرب إلى الاكتمال."
+          }
+        }
+      }
+    },
+    "Next bill" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الفاتورة التالية"
+          }
+        }
+      }
+    },
+    "Overdue" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متأخرة"
+          }
+        }
+      }
+    },
+    "In %lld days" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بعد %lld يوم"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بعد يوم واحد"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بعد يومين"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بعد %lld أيام"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بعد %lld يومًا"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "بعد %lld يوم"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "In %lld day"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "In %lld days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Bills due in the next two weeks, and whether their money is there. Small, it's the next bill alone." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الفواتير المستحقة خلال الأسبوعين القادمين، وهل مالها جاهز. وبالحجم الصغير: الفاتورة التالية وحدها."
+          }
+        }
+      }
+    },
+    "Safe to spend" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الآمن للإنفاق"
+          }
+        }
+      }
+    },
+    "left today" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متبقٍ اليوم"
+          }
+        }
+      }
+    },
+    "over today" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تجاوز اليوم"
+          }
+        }
+      }
+    },
+    "%@ safe today" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⁨%@⁩ آمنة للإنفاق اليوم"
+          }
+        }
+      }
+    },
+    "%@ over today" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تجاوز اليوم بمقدار ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "What's left to spend today across your everyday categories." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما بقي للإنفاق اليوم في فئاتك اليومية."
+          }
+        }
+      }
+    },
+    "Choose which categories count." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر الفئات التي تُحتسب."
+          }
+        }
+      }
+    },
+    "Add an account to see its balance here." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أضف حسابًا ليظهر رصيده هنا."
+          }
+        }
+      }
+    },
+    "Your balances and net worth." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أرصدتك وصافي ثروتك."
+          }
+        }
+      }
+    },
+    "Choose the account the small widget shows." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر الحساب الذي تعرضه الأداة الصغيرة."
+          }
+        }
+      }
+    },
+    "Leave empty for your first cash account." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اتركه فارغًا ليظهر أول حساب نقدي لديك."
+          }
+        }
+      }
+    },
+    "Recent" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأحدث"
+          }
+        }
+      }
+    },
+    "No transactions yet." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا معاملات بعد."
+          }
+        }
+      }
+    },
+    "Yesterday" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أمس"
+          }
+        }
+      }
+    },
+    "To %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إلى ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Your latest transactions, and a button to add one." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أحدث معاملاتك، وزر لإضافة معاملة."
+          }
+        }
+      }
+    },
+    "Typed by you, and kept with the budget." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كتبته أنت، ويُحفظ مع الميزانية."
+          }
+        }
+      }
+    },
+    "From your monthly targets, spread evenly over each day. Bills with a due day come on that day." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من أهدافك الشهرية، موزَّعًا بالتساوي على الأيام. والفواتير التي لها يوم استحقاق تأتي في يومها."
+          }
+        }
+      }
+    },
+    "From your monthly targets and last month's spending (%@). Each month you record counts for more, until three." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من أهدافك الشهرية وإنفاق الشهر الماضي (⁨%@⁩). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر."
+          }
+        }
+      }
+    },
+    "From your monthly targets and your last 2 months of spending (%@ a month). Each month you record counts for more, until three." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من أهدافك الشهرية وإنفاق آخر شهرين (⁨%@⁩ شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر."
+          }
+        }
+      }
+    },
+    "Last month's spending came to %@. Scheduled spending and bills from targets cover about %@ of it, which leaves %@." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بلغ إنفاق الشهر الماضي ⁨%@⁩. ويغطي الإنفاق المجدول وفواتير الأهداف نحو ⁨%@⁩ منه، فيبقى ⁨%@⁩."
+          }
+        }
+      }
+    },
+    "Your last 2 months averaged %@ a month. Scheduled spending and bills from targets cover about %@ of it, which leaves %@." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بلغ متوسط آخر شهرين ⁨%@⁩ شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو ⁨%@⁩ منه، فيبقى ⁨%@⁩."
+          }
+        }
+      }
+    },
+    "Your last 3 months averaged %@ a month. Scheduled spending and bills from targets cover about %@ of it, which leaves %@." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بلغ متوسط آخر 3 أشهر ⁨%@⁩ شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو ⁨%@⁩ منه، فيبقى ⁨%@⁩."
+          }
+        }
+      }
+    },
+    "Type what you usually spend in a month, or set monthly targets, to see where your money is heading." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اكتب ما تنفقه عادةً في الشهر، أو حدِّد أهدافًا شهرية، لترى إلى أين يتجه مالك."
+          }
+        }
+      }
+    },
+    "Your expected income, less what's already scheduled." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دخلك المتوقع، مطروحًا منه ما هو مجدول."
+          }
+        }
+      }
+    },
+    "What came in last month, less what's already scheduled." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما دخل في الشهر الماضي، مطروحًا منه ما هو مجدول."
+          }
+        }
+      }
+    },
+    "What came in over your last 2 months, less what's already scheduled." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما دخل في آخر شهرين، مطروحًا منه ما هو مجدول."
+          }
+        }
+      }
+    },
+    "What came in over your last 3 months, less what's already scheduled." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما دخل في آخر 3 أشهر، مطروحًا منه ما هو مجدول."
+          }
+        }
+      }
+    },
+    "Add the income you expect each month." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أضف الدخل الذي تتوقعه كل شهر."
+          }
+        }
+      }
+    },
+    "Your scheduled income covers it." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يغطيه دخلك المجدول."
+          }
+        }
+      }
+    },
+    "It arrives on the %@." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يصل في يوم ⁨%@⁩."
+          }
+        }
+      }
+    },
+    "Spread over the month until you choose a payday." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "موزَّعًا على الشهر حتى تختار يوم الراتب."
+          }
+        }
+      }
+    },
+    "target" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هدف"
+          }
+        }
+      }
+    },
+    "expected" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متوقع"
+          }
+        }
+      }
+    },
+    "From your target" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من هدفك"
+          }
+        }
+      }
+    },
+    "Balances here count known transactions, and bills and income from your plan; not everyday spending." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحتسب الأرصدة هنا المعاملات المعروفة، والفواتير والدخل من خطتك؛ لا الإنفاق اليومي."
+          }
+        }
+      }
+    },
+    "Spending that isn't scheduled, spread evenly over each day. Leave it empty to use the suggestion." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإنفاق غير المجدول موزَّعًا بالتساوي على الأيام. اتركه فارغًا لاستخدام المبلغ المقترح."
+          }
+        }
+      }
+    },
+    "Income a month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الدخل شهريًا"
+          }
+        }
+      }
+    },
+    "Income a month, %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الدخل شهريًا، ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Changes the income the forecast assumes, and when it comes" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يغيّر الدخل الذي يفترضه التوقع، وموعد وصوله"
+          }
+        }
+      }
+    },
+    "Payday" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوم الراتب"
+          }
+        }
+      }
+    },
+    "Until payday" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حتى يوم الراتب"
+          }
+        }
+      }
+    },
+    "about %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نحو ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "%@ a day until then" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⁨%@⁩ في اليوم حتى ذلك الحين"
+          }
+        }
+      }
+    },
+    "Schedule your pay to count down to it." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جدوِل راتبك ليبدأ العدّ التنازلي له."
+          }
+        }
+      }
+    },
+    "Payday today" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الراتب اليوم"
+          }
+        }
+      }
+    },
+    "Payday tomorrow" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الراتب غدًا"
+          }
+        }
+      }
+    },
+    "Payday in %lld days" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الراتب بعد %lld يوم"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الراتب بعد يوم واحد"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الراتب بعد يومين"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الراتب بعد %lld أيام"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الراتب بعد %lld يومًا"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "الراتب بعد %lld يوم"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Payday in %lld day"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Payday in %lld days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Days until your next pay, and what you have a day until then." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأيام حتى راتبك القادم، وما لديك في اليوم حتى ذلك الحين."
+          }
+        }
+      }
+    },
+    "this month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الشهر"
+          }
+        }
+      }
+    },
+    "%lld-day run" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld يوم متتالٍ"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يوم واحد متتالٍ"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "يومان متتاليان"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld أيام متتالية"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld يومًا متتاليًا"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld يوم متتالٍ"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld-day run"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld-day run"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Under" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أقل"
+          }
+        }
+      }
+    },
+    "Over" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أكثر"
+          }
+        }
+      }
+    },
+    "The days this month you spent nothing, and your run of them." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أيام هذا الشهر التي لم تنفق فيها شيئًا، وعدد المتتالي منها."
+          }
+        }
+      }
+    },
+    "Pace" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الوتيرة"
+          }
+        }
+      }
+    },
+    "%@ under pace" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أقل من الوتيرة بمقدار ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "%@ over pace" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعلى من الوتيرة بمقدار ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "On pace" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على الوتيرة"
+          }
+        }
+      }
+    },
+    "Under pace" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أقل من الوتيرة"
+          }
+        }
+      }
+    },
+    "Over pace" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعلى من الوتيرة"
+          }
+        }
+      }
+    },
+    "This month's spending against an even pace." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إنفاق هذا الشهر مقارنةً بوتيرة ثابتة."
+          }
+        }
+      }
+    },
+    "Keypad" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لوحة الأرقام"
+          }
+        }
+      }
+    },
+    "Type an amount right on the widget, then add the transaction." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اكتب المبلغ على الأداة نفسها، ثم أضف المعاملة."
+          }
+        }
+      }
+    },
+    "Keypad key" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفتاح لوحة الأرقام"
+          }
+        }
+      }
+    },
+    "Key" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المفتاح"
+          }
+        }
+      }
+    },
+    "The usual" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المعتاد"
+          }
+        }
+      }
+    },
+    "One tap adds it" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لمسة واحدة تضيفه"
+          }
+        }
+      }
+    },
+    "Added %@ · %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أُضيف ⁨%1$@⁩ · ⁨%2$@⁩"
+          }
+        }
+      }
+    },
+    "Couldn't add %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّرت إضافة ⁨%@⁩"
+          }
+        }
+      }
+    },
+    "Buy the same thing a few times and it shows up here." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اشترِ الشيء نفسه بضع مرات فيظهر هنا."
+          }
+        }
+      }
+    },
+    "One tap adds a purchase you make all the time." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لمسة واحدة تضيف عملية شراء تكررها دائمًا."
+          }
+        }
+      }
+    },
+    "Add a usual purchase" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة عملية شراء معتادة"
+          }
+        }
+      }
+    },
+    "Undo a usual purchase" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التراجع عن عملية شراء معتادة"
+          }
+        }
+      }
+    },
+    "Runway" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كفاية النقد"
+          }
+        }
+      }
+    },
+    "of cash at this pace" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من النقد بهذه الوتيرة"
+          }
+        }
+      }
+    },
+    "Not enough spending yet to tell." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يوجد إنفاق كافٍ للتقدير بعد."
+          }
+        }
+      }
+    },
+    "How many days your cash lasts at the pace you spend." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كم يومًا يكفي نقدك بوتيرة إنفاقك."
+          }
+        }
+      }
+    },
+    "Bill calendar" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تقويم الفواتير"
+          }
+        }
+      }
+    },
+    "Next 5 weeks" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأسابيع الـ5 القادمة"
+          }
+        }
+      }
+    },
+    "Nothing scheduled in the next 5 weeks." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا شيء مجدول في الأسابيع الـ5 القادمة."
+          }
+        }
+      }
+    },
+    "Five weeks of bills and paydays at a glance." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خمسة أسابيع من الفواتير والرواتب في لمحة."
+          }
+        }
+      }
+    },
+    "Best run: %lld days" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "أطول سلسلة: %lld يوم"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "أطول سلسلة: يوم واحد"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "أطول سلسلة: يومان"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "أطول سلسلة: %lld أيام"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "أطول سلسلة: %lld يومًا"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "أطول سلسلة: %lld يوم"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Best run: %lld day"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Best run: %lld days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld bills" : {
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld فاتورة"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "فاتورة واحدة"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "فاتورتان"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld فواتير"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld فاتورة"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld فاتورة"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld bill"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld bills"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "until %@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حتى %@"
+          }
+        }
+      }
+    },
+    "Over a year" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أكثر من سنة"
+          }
+        }
+      }
+    },
+    "%@ · short" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · ناقص"
+          }
+        }
+      }
+    },
+    "Spread over the month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "موزَّع على الشهر"
+          }
+        }
+      }
+    },
+    "The income you expect each month. Leave it empty to go by what came in lately." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الدخل الذي تتوقعه كل شهر. اتركه فارغًا ليُحتسب مما دخل مؤخرًا."
+          }
+        }
+      }
+    },
+    "What you type here, expected income and targets count only when the forecast shows all budget accounts." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ما تكتبه هنا والدخل المتوقع والأهداف لا تُحتسب إلا عندما يعرض التوقع جميع حسابات الميزانية."
           }
         }
       }

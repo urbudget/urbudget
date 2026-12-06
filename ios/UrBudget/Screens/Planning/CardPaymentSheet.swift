@@ -7,20 +7,45 @@ private enum CardPaymentRoute: Hashable { case from }
 /// last. It's a transfer, so it isn't spending: it uses up what's set aside and lowers what's owed.
 struct CardPaymentSheet: View {
     @Environment(BudgetStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
     private let accountId: String
 
     init(accountId: String) { self.accountId = accountId }
 
-    @State private var loaded = false
+    var body: some View {
+        // The form is made with what it opens on, so its first frame already has the card's
+        // figures and the amount it offers, and the keypad when there's none to offer. Set as it
+        // appeared, the sheet rose on other figures and then changed, and the keypad slid in over it.
+        CardPaymentForm(accountId: accountId, opening: PlanningCardMath.opening(store.budget ?? [:], summary: store.summary ?? [:], cardId: accountId))
+    }
+}
+
+/// The card payment's form. It starts on `PlanningCardMath.opening`'s values, and they're its own
+/// from then on.
+private struct CardPaymentForm: View {
+    @Environment(BudgetStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    private let accountId: String
+
+    init(accountId: String, opening: PlanningCardMath.Opening) {
+        self.accountId = accountId
+        _owed = State(initialValue: opening.owed)
+        _aside = State(initialValue: opening.aside)
+        _from = State(initialValue: opening.from)
+        _choice = State(initialValue: opening.choice)
+        // With nothing set aside and nothing owed it opens on the keypad, which rises with the sheet.
+        _keypad = State(initialValue: opening.choice == "other")
+    }
+
     // Fixed when the sheet opens, so the choices don't move while it's open.
-    @State private var owed: Int64 = 0
-    @State private var aside: Int64 = 0
+    @State private var owed: Int64
+    @State private var aside: Int64
     @State private var paymentId = UUID().uuidString.lowercased()
-    @State private var from = ""
-    @State private var choice = "other"
+    @State private var from: String
+    /// Whether the account that paid this card last has been looked for.
+    @State private var sourceSought = false
+    @State private var choice: String
     @State private var pad = PadState(nil)
-    @State private var keypad = false
+    @State private var keypad: Bool
     @State private var date = Dates.today
     @State private var memo = ""
     @State private var error: String?
@@ -48,21 +73,21 @@ struct CardPaymentSheet: View {
         .sheetDetents([.large])
         .interactiveDismissDisabled(saving)
         .retainingEditorDraft("cardPayment", values: ["accountId": .string(accountId), "from": .string(from), "choice": .string(choice), "amountExpression": .string(pad.text), "date": .string(date), "memo": .string(memo)])
-        .onAppear(perform: load)
-    }
-
-    private func load() {
-        guard !loaded, let budget = store.budget else { return }
-        loaded = true
-        let balances = store.planningBalances
-        owed = max(0, -(balances[accountId] ?? 0))
-        if let category {
-            let available = store.summary?.rows("categories").first { $0.text("id") == category.text("id") }?.long("available") ?? 0
-            aside = max(0, available)
+        .task {
+            // The account that paid this card last is looked for among every transaction, so off
+            // the main thread. The form opens on the usual account meanwhile, and keeps an
+            // account chosen before the answer comes.
+            guard !sourceSought, let budget = store.budget else { return }
+            sourceSought = true
+            let usual = from
+            let cardId = accountId
+            let sources = sources
+            let balances = store.planningBalances
+            let last = await Task.detached(priority: .userInitiated) {
+                PlanningCardMath.defaultSource(budget, cardId: cardId, sources: sources, balances: balances)
+            }.value
+            if from == usual { from = last }
         }
-        from = PlanningCardMath.defaultSource(budget, cardId: accountId, sources: sources, balances: balances)
-        choice = aside > 0 ? "aside" : owed > 0 ? "balance" : "other"
-        keypad = choice == "other"
     }
 
     private func form(_ card: JSON) -> some View {

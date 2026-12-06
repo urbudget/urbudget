@@ -379,7 +379,7 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
     fun act(proposal: JSONObject, action: ProposalAction) {
         val id = proposal.text("id")
         when (action) {
-            ProposalAction.Apply -> controller.apply(id, vm::refresh)
+            ProposalAction.Apply -> controller.apply(id, vm::editedElsewhere)
             ProposalAction.ApplyToImport -> applyFix?.invoke(proposal)
             // A bank-text card is done on the phone: Bank messages opens when it reads.
             ProposalAction.ApplyBankTexts -> proposal.optJSONObject("bankTexts")?.let { payload ->
@@ -396,7 +396,7 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             ProposalAction.UseOriginal -> controller.useOriginal(id)
             ProposalAction.Discard, ProposalAction.Remove -> controller.mark(id, "discarded")
             ProposalAction.Restore -> controller.mark(id, "proposed")
-            ProposalAction.Undo -> controller.undoProposal(id, vm::refresh)
+            ProposalAction.Undo -> controller.undoProposal(id, vm::editedElsewhere)
             ProposalAction.AskAgain -> ask(ProposalCards.askAgain(proposal))
             ProposalAction.Show -> ProposalCards.show(proposal)?.let(show)
             ProposalAction.Preview -> controller.report(id) { report = it }

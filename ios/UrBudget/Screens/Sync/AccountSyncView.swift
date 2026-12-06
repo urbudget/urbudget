@@ -62,6 +62,9 @@ struct AccountSyncView: View {
     @State private var confirmSignOut = false
     @State private var deletingAccount = false
     @State private var moving = false
+    /// This page's mark among the Account & sync pages on screen (`SyncPages`): only the one in
+    /// front takes a code the Camera scanned.
+    @State private var mark = SyncPages.Mark()
     @FocusState private var typingCode: Bool
 
     private var status: JSON { sync.status ?? [:] }
@@ -141,8 +144,11 @@ struct AccountSyncView: View {
             guard devicesAdded > 0, (try? await Task.sleep(for: .seconds(8))) != nil else { return }
             devicesAsked += 1
         }
-        // A code the phone's own Camera opened the app with. Signed out, it waits for the sign-in.
-        .task(id: "\(sync.scannedLink ?? "")|\(signedIn)|\(sync.unlocked)") { takeScannedLink() }
+        // A code the phone's own Camera opened the app with, for the page in front to take.
+        // Signed out, it waits for the sign-in.
+        .onAppear { SyncPages.shared.appeared(mark) }
+        .onDisappear { SyncPages.shared.disappeared(mark) }
+        .task(id: "\(sync.scannedLink ?? "")|\(signedIn)|\(sync.unlocked)|\(busy)|\(SyncPages.shared.front === mark)") { takeScannedLink() }
         // The key goes to whoever shows that code, so the person says yes first.
         .alert("Add this device?", isPresented: Binding(get: { approvingLink != nil }, set: { if !$0 { approvingLink = nil } }), presenting: approvingLink) { code in
             Button("Add device") { approveLink(code) }
@@ -676,7 +682,12 @@ struct AccountSyncView: View {
     /// Does with a code the Camera scanned what this screen's own scanner would: unlocks this
     /// device with a code another device shows, or asks before approving a device that waits.
     private func takeScannedLink() {
-        guard let link = sync.scannedLink, !signedIn.isEmpty else { return }
+        // Another Account & sync page in front of this one has it: taken here too, the code would
+        // be tried under that page, where what comes of it can't be seen.
+        guard SyncPages.shared.front === mark else { return }
+        // While something else is running (the sign-in it waited for, still syncing) it goes on
+        // waiting: taken now, its unlock would be turned away and the code lost.
+        guard let link = sync.scannedLink, !signedIn.isEmpty, !busy else { return }
         sync.scannedLink = nil
         if SyncKey.isRequest(link) {
             if sync.unlocked { approvingLink = link }
@@ -756,6 +767,34 @@ struct AccountSyncView: View {
             do { try await action() } catch { self.error = BudgetStore.readable(error) }
             await sync.refreshStatus()
         }
+    }
+}
+
+/// The Account & sync pages on screen, in the order they came up. More than one can be there at
+/// once (More's page with the ⋯ menu's sheet over it), and a code the Camera opened the app with
+/// has one owner among them: the page in front, which is the last to have come up. With none on
+/// screen, the app brings one up for the code.
+@MainActor @Observable
+final class SyncPages {
+    static let shared = SyncPages()
+
+    /// A page's mark in the list, kept in the page's state: a page thrown away without having
+    /// left the screen first takes its mark with it, so it can't be waited on for a code.
+    final class Mark {}
+
+    private struct Shown { weak var mark: Mark? }
+    private var shown: [Shown] = []
+
+    /// The page in front, or nil with none on screen.
+    var front: Mark? { shown.last { $0.mark != nil }?.mark }
+
+    func appeared(_ mark: Mark) {
+        shown.removeAll { $0.mark == nil || $0.mark === mark }
+        shown.append(Shown(mark: mark))
+    }
+
+    func disappeared(_ mark: Mark) {
+        shown.removeAll { $0.mark == nil || $0.mark === mark }
     }
 }
 

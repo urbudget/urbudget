@@ -212,7 +212,7 @@ final class EngineEditTests: XCTestCase {
     /// the store through edits here, and comes back in a backup.
     func testImportMetadataSurvivesEditsOnTheLightCopy() async throws {
         var snapshot = try await sample("Imported")
-        let exported = await repository.exportData()
+        let exported = try await repository.exportData()
         var whole = try JSON.parse(try XCTUnwrap(exported))
         var imported = transaction("y1", memo: "From YNAB")
         imported["source"] = ["id": "ynab-1", "import_id": "YNAB:-450:2026-10-01:1", "category_name": "Groceries"]
@@ -243,7 +243,7 @@ final class EngineEditTests: XCTestCase {
         snapshot = try await repository.redo()
         XCTAssertEqual(snapshot.budget?.row("transactions", id: "y1")?.text("status"), "cleared")
 
-        let backup = await repository.exportData()
+        let backup = try await repository.exportData()
         for (name, budget) in [("store", try EngineEdits.stored()), ("backup", try JSON.parse(try XCTUnwrap(backup)))] {
             let row = try XCTUnwrap(budget.row("transactions", id: "y1"), name)
             XCTAssertEqual(row["source"], imported["source"], name)
@@ -472,10 +472,63 @@ final class BudgetStoreEditTests: XCTestCase {
         XCTAssertNil(store.error)
 
         // A backup is the whole budget from the store.
-        let exported = await store.exportData()
+        let exported = try await store.exportData()
         let backup = try JSON.parse(try XCTUnwrap(exported))
         XCTAssertEqual(backup.rows("transactions").count, store.budget?.rows("transactions").count)
         XCTAssertEqual(backup.text("name"), "Published")
+    }
+
+    /// A message's Undo is for the change it names. It stays through what isn't a change made
+    /// here, and goes once another change is saved, with a message of its own or without.
+    func testAMessagesUndoGoesWithTheNextChange() async throws {
+        let repository = try await TestLibrary.repository()
+        let store = BudgetStore(repository: repository)
+        store.createBudget(name: "Messages", currency: "USD", sample: true)
+        await settled(store)
+        let groceries = try XCTUnwrap(store.budget?.rows("categories").first { $0.text("name") == "Groceries" }).text("id")
+        func offersUndo(_ message: String) -> Bool? { store.toasts.first { $0.message == message }?.undo }
+
+        store.assign(category: groceries, amount: 11_100)
+        await settled(store)
+        store.showToast("First", undo: true)
+        let counted = store.edits
+
+        // Another month, a reload (what sync asks for as it finishes) and an edit that changes
+        // nothing: Undo still takes back the same change.
+        let month = store.month
+        store.selectMonth(Dates.addMonths(month, 1))
+        store.selectMonth(month)
+        store.reload()
+        store.edit { _ in }
+        await settled(store)
+        XCTAssertEqual(store.edits, counted)
+        XCTAssertEqual(offersUndo("First"), true)
+
+        // A change that shows no message.
+        store.assign(category: groceries, amount: 22_200)
+        await settled(store)
+        XCTAssertEqual(store.edits, counted + 1)
+        XCTAssertEqual(offersUndo("First"), false, "Undo would take back the later change")
+
+        // Undo and redo are changes too.
+        store.showToast("Second", undo: true)
+        store.undo()
+        await settled(store)
+        XCTAssertEqual(offersUndo("Second"), false)
+        store.showToast("Third", undo: true)
+        store.redo()
+        await settled(store)
+        XCTAssertEqual(offersUndo("Third"), false)
+
+        // A message with nothing to undo is left alone.
+        XCTAssertEqual(store.toasts.map(\.message), ["First", "Second", "Third"])
+
+        // Another budget has its own history.
+        store.showToast("Fourth", undo: true)
+        store.createBudget(name: "Messages, another", currency: "USD", sample: true)
+        await settled(store)
+        XCTAssertEqual(offersUndo("Fourth"), false)
+        XCTAssertNil(store.error)
     }
 }
 

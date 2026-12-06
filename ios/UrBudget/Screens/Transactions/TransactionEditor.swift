@@ -33,6 +33,10 @@ struct TransactionEditor: View {
     /// Set when this form is open beside the register on a wide window, not over the screen.
     @Environment(\.editorPane) private var pane
     var request: TransactionEditorRequest
+    /// The pane this form was opened in: beside the register, or over the screen while the window
+    /// has no room for the pane. The form closes through it, and leaves what's typed with it for
+    /// the move from one place to the other. Nil for a form that opens over the screen only.
+    var host: EditorPane?
 
     @State private var checkpoint: EditorDraftCheckpoint?
     /// The form as it opened, to tell the pane when something has been typed since.
@@ -43,7 +47,7 @@ struct TransactionEditor: View {
     @State private var date = Dates.today
     @State private var memo = ""
     @State private var pad = PadState(nil)
-    @State private var keypad = false
+    @State private var keypad: Bool
     @FocusState private var typing: Bool
     @State private var direction = "out"
     @State private var status = "uncleared"
@@ -75,6 +79,15 @@ struct TransactionEditor: View {
     @State private var tour = GuideFormTour("transaction")
     /// The keypad was up as the tour started: it comes back when the tour ends.
     @State private var keypadAfterTour = false
+
+    init(request: TransactionEditorRequest, in host: EditorPane? = nil) {
+        self.request = request
+        self.host = host
+        // A new transaction opens on its keypad, which rises with the form: opened once the form
+        // was up, it slid in over the form as that rose, and the list was laid out again at each
+        // frame of the two. A form carrying on from another place has its amount already.
+        _keypad = State(initialValue: request.transaction == nil && host?.carried(for: request.id) == nil)
+    }
 
     private var original: JSON? { request.transaction }
     private var budget: JSON { store.budget ?? [:] }
@@ -144,15 +157,69 @@ struct TransactionEditor: View {
         }
     }
 
-    private var rawDraft: JSON {
+    /// The draft's fields but the amount, which is on the keypad and changes with every key: the
+    /// form's body reads these, and only `PadReader`s read the keypad.
+    private var fields: JSON {
         ["account": .string(account), "payee": .string(payee), "date": .string(date), "memo": .string(memo),
-         "amountExpression": .string(pad.text), "direction": .string(direction), "status": .string(status),
+         "direction": .string(direction), "status": .string(status),
          "transfer": .string(transfer), "peerStatus": .string(peerStatus), "flag": .string(flag),
          "approved": .bool(approved), "splitMode": .bool(splitMode), "category": .string(category),
          "repeat": .string(repeatEvery), "splits": .array(splits.map { part in
              ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo),
               "transfer": .string(part.transfer), "payee": .string(part.payee), "transferStatus": .string(part.transferStatus)]
          })]
+    }
+
+    private var rawDraft: JSON {
+        var draft = fields
+        draft["amountExpression"] = .string(pad.text)
+        return draft
+    }
+
+    /// The form changed, by a field or a key of the keypad: the draft checkpoint has it, and the
+    /// pane knows whether there's something to lose and what to carry on from if the form moves.
+    private func drafted() {
+        let value = rawDraft
+        checkpoint?.save(value)
+        // Save & add another starts a new form, which opens as it's first laid out.
+        if opening == nil { opening = value }
+        // A form another row has taken the place of says nothing for that row's.
+        guard let host, host.request?.id == request.id else { return }
+        let dirty = value != opening
+        if host.dirty != dirty { host.dirty = dirty }
+        host.carry(EditorCarry(request: request.id, draft: value, lines: splits.map(\.original), opening: opening,
+                               statusTouched: statusTouched, checkpoint: checkpoint))
+    }
+
+    /// Takes up the form as it stood where it was last shown, beside the register or over the
+    /// screen (`EditorCarry`): its fields as they were typed, and the one draft checkpoint.
+    private func restore(_ carried: EditorCarry) {
+        let draft = carried.draft
+        account = draft.text("account")
+        payee = draft.text("payee")
+        date = draft.text("date", Dates.today)
+        memo = draft.text("memo")
+        let typed = PadState(nil)
+        typed.text = draft.text("amountExpression")
+        pad = typed
+        direction = draft.text("direction", "out")
+        status = draft.text("status", "uncleared")
+        transfer = draft.text("transfer")
+        peerStatus = draft.text("peerStatus", "uncleared")
+        flag = draft.text("flag")
+        approved = draft.flag("approved", true)
+        splitMode = draft.flag("splitMode")
+        category = draft.text("category")
+        repeatEvery = draft.text("repeat", "never")
+        splits = draft.rows("splits").enumerated().map { (index, part) -> SplitDraft in
+            // The line as it's stored goes with it: the draft has only what the form shows.
+            let stored: JSON = carried.lines.indices.contains(index) ? carried.lines[index] : [:]
+            return SplitDraft(original: stored, category: part.text("category"), amount: part.text("amount"), memo: part.text("memo"),
+                              transfer: part.text("transfer"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"))
+        }
+        statusTouched = carried.statusTouched
+        opening = carried.opening
+        checkpoint = carried.checkpoint
     }
 
     var body: some View {
@@ -179,21 +246,24 @@ struct TransactionEditor: View {
                     .listRowInsets(EdgeInsets())
                 }
                 Section {
-                    Button {
-                        typing = false
-                        keypad = true
-                        pad.fresh = true
-                    } label: {
-                        VStack(spacing: 4) {
-                            PadAmount(pad: pad, currency: currency, color: direction == "in" ? .urPositive : .primary, sign: direction == "in" ? "+" : "−")
-                            Text(keypad ? "Type the amount" : "Tap to change").font(.footnote).foregroundStyle(Color.secondary)
+                    // What VoiceOver says of the amount follows the keypad, a key at a time.
+                    PadReader {
+                        Button {
+                            typing = false
+                            keypad = true
+                            pad.fresh = true
+                        } label: {
+                            VStack(spacing: 4) {
+                                PadAmount(pad: pad, currency: currency, color: direction == "in" ? .urPositive : .primary, sign: direction == "in" ? "+" : "−")
+                                Text(keypad ? "Type the amount" : "Tap to change").font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
                     }
                     .guideField("amount", part: 1, scrollsHere: false)
                     .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
-                    .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
                 }
                 if accounts.isEmpty {
                     Notice(text: String(localized: "Create an account in Accounts before adding your first transaction."), tone: "info")
@@ -336,13 +406,24 @@ struct TransactionEditor: View {
         // The tour is the form's, drawn over it and its bar inside the cover.
         .environment(tour)
         .overlay { GuideFormTourLayer(tour: tour) }
-        .onDisappear { tour.end() }
+        .onDisappear {
+            tour.end()
+            // Gone without Cancel, Save or Delete (another row opened beside the register): its
+            // draft is let go of, or changes from other devices would wait for it until the app
+            // next starts. A form only out of sight, behind another tab, keeps it. So does one
+            // whose pane still has it open: the window's split went or came back, and the form
+            // made in the other place carries on with this draft.
+            if host?.request?.id != request.id {
+                checkpoint?.discard(onlyIfActive: true)
+                checkpoint = nil
+            }
+        }
         .onAppear {
-            let first = !loaded
+            // A form carrying on from another place has been seen already.
+            let first = !loaded && host?.carried(for: request.id) == nil
             load()
             if checkpoint == nil { checkpoint = EditorDraftCheckpoint(store: store, target: "transaction", baseline: original ?? [:]) }
-            checkpoint?.save(rawDraft)
-            if opening == nil { opening = rawDraft }
+            drafted()
             if first && Guide.formTourStartsItself("transaction", guided: request.guided, practice: GuidePractice.isPractice(store.budget)) {
                 startTour(auto: true)
             }
@@ -356,12 +437,10 @@ struct TransactionEditor: View {
             LaunchRoute.open = nil
             keypad = false
         }
-        .onChange(of: rawDraft) { _, value in
-            checkpoint?.save(value)
-            // Save & add another starts a new form, which opens as it's first laid out.
-            if opening == nil { opening = value }
-            pane?.dirty = value != opening
-        }
+        .onChange(of: fields) { _, _ in drafted() }
+        // The amount changes with every key of the keypad. The one view that reads it for the
+        // draft is behind the form, so a key draws that again and not the form.
+        .background { PadReader { Color.clear.onChange(of: pad.text) { _, _ in drafted() } } }
         .task(id: store.version) {
             let budget = budget
             payees = await Task.detached(priority: .userInitiated) { payeeIndex(budget) }.value
@@ -417,14 +496,19 @@ struct TransactionEditor: View {
         return payee.isEmpty ? String(localized: "Reimbursement") : String(localized: "Reimbursement for \(payee)")
     }
 
-    /// Leaves the form: the pane lets go of it beside the register, a cover dismisses.
+    /// Leaves the form: its pane lets go of it, beside the register or over the screen; a form
+    /// with no pane is a cover, which dismisses.
     private func close() {
-        if let pane { pane.close() } else { dismiss() }
+        guard let host else { dismiss(); return }
+        // A form another row has taken the place of leaves that row's open.
+        if host.request?.id == request.id { host.close() }
     }
 
     private func load() {
         guard !loaded else { return }
         loaded = true
+        // The window's split went or came back with this form open: it carries on as it stood.
+        if let carried = host?.carried(for: request.id) { restore(carried); return }
         let defaultAccount = request.account.isEmpty
             ? (accounts.first { $0.text("kind") != "tracking" } ?? accounts.first)?.text("id") ?? ""
             : request.account
@@ -434,7 +518,9 @@ struct TransactionEditor: View {
             // Quick add on a widget: a payee used often, with its category.
             payee = request.payee
             category = request.category
-            keypad = true
+            // The keypad widget's amount is already typed: the form opens on the rest.
+            if request.amount > 0 { pad = PadState(request.amount) }
+            keypad = request.amount <= 0
             return
         }
         account = original.text("accountId")
@@ -558,15 +644,19 @@ struct TransactionEditor: View {
         withAnimation(.snappy) {
             splitMode = true
             if splits.count < 2 {
-                splits = [SplitDraft(category: category, amount: Money.editable(pad.cents ?? 0)), SplitDraft(amount: Money.editable(0))]
+                // The one line it has stays the first, with what is stored on it (the expense it
+                // reimburses, for one); the second starts empty.
+                var first = splits.first ?? SplitDraft()
+                first.category = category
+                first.amount = Money.editable(pad.cents ?? 0)
+                splits = [first, SplitDraft(amount: Money.editable(0))]
             }
         }
     }
 
     private func splitSection(_ currency: String) -> some View {
-        let total = pad.cents ?? 0
+        // What's left to split follows the keypad, so only what shows it reads the total.
         let assigned = splits.reduce(Int64(0)) { $0 + ((try? Money.parse($1.amount)) ?? 0) }
-        let left = total - assigned
         return Section {
             ForEach($splits) { $part in
                 let index = splits.firstIndex { $0.id == part.id } ?? 0
@@ -591,9 +681,14 @@ struct TransactionEditor: View {
                         TextField("Memo", text: $part.memo)
                     }
                     .textFieldStyle(.roundedBorder)
-                    if left != 0 && ((try? Money.parse(part.amount)) ?? 0) == 0 {
-                        Button("Use the \(money(Int64(left.magnitude), currency)) left") { part.amount = Money.editable(left) }
-                            .font(.subheadline).buttonStyle(.borderless)
+                    if ((try? Money.parse(part.amount)) ?? 0) == 0 {
+                        PadReader {
+                            let left = (pad.cents ?? 0) - assigned
+                            if left != 0 {
+                                Button("Use the \(money(Int64(left.magnitude), currency)) left") { part.amount = Money.editable(left) }
+                                    .font(.subheadline).buttonStyle(.borderless)
+                            }
+                        }
                     }
                 }
                 .padding(.vertical, 4)
@@ -614,10 +709,14 @@ struct TransactionEditor: View {
             HStack {
                 Text("Split").textCase(nil).font(.headline).foregroundStyle(Color.primary)
                 Spacer()
-                Text(left == 0 ? "Fully split" : (total < 0) == (left < 0) ? "\(money(Int64(left.magnitude), currency)) left to split" : "\(money(Int64(left.magnitude), currency)) over the total")
-                    .textCase(nil)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(left == 0 ? Color.urPositive : Color.urWarning)
+                PadReader {
+                    let total = pad.cents ?? 0
+                    let left = total - assigned
+                    Text(left == 0 ? "Fully split" : (total < 0) == (left < 0) ? "\(money(Int64(left.magnitude), currency)) left to split" : "\(money(Int64(left.magnitude), currency)) over the total")
+                        .textCase(nil)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(left == 0 ? Color.urPositive : Color.urWarning)
+                }
             }
         } footer: {
             Text("Each line is its share of the total.")
@@ -720,4 +819,14 @@ struct TransactionEditor: View {
         route = []
         keypad = true
     }
+}
+
+/// What a form shows of the amount on its keypad (how much is left to split, whether Record can
+/// be pressed), as a view of its own. The keypad's text changes with every key, and a form that
+/// read it in its own body was worked out again, whole, at each one. Read in here, a key draws
+/// only this again.
+struct PadReader<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View { content() }
 }

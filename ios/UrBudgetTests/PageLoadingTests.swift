@@ -285,6 +285,34 @@ import XCTest
         XCTAssertTrue(keep.holds("payees", scope: "", owner: "a"))
     }
 
+    // MARK: What needs a category
+
+    /// Counted once for a snapshot and its day, not again with each month's list: an edit, the
+    /// next day and another budget are each counted afresh.
+    func testWhatNeedsACategoryIsKeptForItsSnapshotAndDay() {
+        let keep = keep()
+        let key = NeedsCategoryKeep.Key(owner: "a", version: DayVersion(4, today: "2026-12-06"))
+        XCTAssertNil(NeedsCategoryKeep.counts(key, keep: keep))
+        NeedsCategoryKeep.keep(Uncategorized.Counts(total: 2, amount: 4_500), for: key, in: keep)
+        XCTAssertEqual(NeedsCategoryKeep.counts(key, keep: keep), Uncategorized.Counts(total: 2, amount: 4_500))
+        XCTAssertNil(NeedsCategoryKeep.counts(NeedsCategoryKeep.Key(owner: "a", version: DayVersion(5, today: "2026-12-06")), keep: keep), "An edit")
+        XCTAssertNil(NeedsCategoryKeep.counts(NeedsCategoryKeep.Key(owner: "a", version: DayVersion(4, today: "2026-12-07")), keep: keep), "The next day")
+        XCTAssertNil(NeedsCategoryKeep.counts(NeedsCategoryKeep.Key(owner: "b", version: DayVersion(4, today: "2026-12-06")), keep: keep), "Another budget")
+        // The count after an edit takes the last one's place.
+        let edited = NeedsCategoryKeep.Key(owner: "a", version: DayVersion(5, today: "2026-12-06"))
+        NeedsCategoryKeep.keep(Uncategorized.Counts(total: 1, amount: 2_000), for: edited, in: keep)
+        XCTAssertEqual(NeedsCategoryKeep.counts(edited, keep: keep)?.total, 1)
+        XCTAssertNil(NeedsCategoryKeep.counts(key, keep: keep))
+    }
+
+    /// A month's list takes the count it's given, and reads the transactions only without one.
+    func testAMonthsListTakesTheCountItIsGiven() {
+        let budget: JSON = ["currency": "USD", "accounts": [["id": "checking", "kind": "cash"]],
+                            "transactions": [["id": "t", "date": "2020-01-15", "accountId": "checking", "amount": -500, "splits": [["amount": -500]]]]]
+        XCTAssertEqual(buildBudgetModel(budget: budget, summary: [:], month: "2020-01").needsCategory, Uncategorized.Counts(total: 1, amount: 500, byAccount: ["checking": 1]))
+        XCTAssertEqual(buildBudgetModel(budget: budget, summary: [:], month: "2020-01", needsCategory: Uncategorized.Counts(total: 7)).needsCategory.total, 7)
+    }
+
     // MARK: Approving what waits
 
     /// Finding 7: Approve all approves what waits in the budget as it stands, with transfers into

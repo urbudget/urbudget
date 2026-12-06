@@ -217,6 +217,22 @@ final class BankReviewTests: XCTestCase {
         XCTAssertTrue(second.allSatisfy(\.duplicate))
         XCTAssertEqual(BankReview.counts(second, [:]).importing, 0)
     }
+
+    /// The form that links a bank account opens on the link as it is, from its first frame.
+    func testTheLinkFormOpensOnTheLinkAsItIs() throws {
+        // Not linked yet: no account chosen, and the last 30 days.
+        let unlinked = BankLinkStart(linked: nil, today: "2026-12-06")
+        XCTAssertEqual([unlinked.account, unlinked.from], ["", "2026-11-06"])
+        XCTAssertFalse(unlinked.flip)
+        let card = try JSON.parse(#"{"id":"card","name":"Card","simplefin":{"id":"ACT-1","from":"2026-09-01","flipSigns":true,"lastSync":"2026-12-01"}}"#)
+        let linked = BankLinkStart(linked: card, today: "2026-12-06")
+        XCTAssertEqual([linked.account, linked.from], ["card", "2026-09-01"])
+        XCTAssertTrue(linked.flip)
+        // A link whose first day doesn't read keeps its account, and starts from the last 30 days.
+        let undated = BankLinkStart(linked: try JSON.parse(#"{"id":"card","simplefin":{"id":"ACT-1","from":"soon"}}"#), today: "2026-12-06")
+        XCTAssertEqual([undated.account, undated.from], ["card", "2026-11-06"])
+        XCTAssertFalse(undated.flip)
+    }
 }
 
 final class ImportYnabTests: XCTestCase {
@@ -360,6 +376,21 @@ final class BankStatementTests: XCTestCase {
         XCTAssertFalse(asked.sameImport(as: BankReviewRequest(number: 2, generation: 2, session: "b", revision: 0, account: "checking")))
         XCTAssertFalse(asked.sameImport(as: BankReviewRequest(number: 2, generation: 1, session: "a", revision: 1, account: "checking")))
         XCTAssertFalse(asked.sameImport(as: BankReviewRequest(number: 2, generation: 1, session: "a", revision: 0, account: "savings")))
+        // One on its way is waited for only while it's the last asked for, of the import as it
+        // still is: asked again, or the import changed, its reply counts for nothing.
+        XCTAssertNotEqual(asked, BankReviewRequest(number: 2, generation: 1, session: "a", revision: 0, account: "checking"))
+        XCTAssertNotEqual(asked, BankReviewRequest(number: 1, generation: 1, session: "a", revision: 1, account: "checking"))
+    }
+
+    /// The form that fixes a line opens on every part of it, and closed as it opened changes nothing.
+    func testTheFormToFixALineOpensOnItsPartsAndUnchangedFixesNothing() throws {
+        let lines = BankStatement(try statement()).lines
+        XCTAssertEqual(lines[0].formValues, ["date": "2026-10-02", "payee": "Grocer", "memo": "", "amount": "n/a"])
+        XCTAssertNil(BankFixes.fields(session, lines[0], lines[0].formValues))
+        // A part the line doesn't give is there too, empty.
+        var bare = lines[2]
+        bare.fields = ["date": "2026-10-04"]
+        XCTAssertEqual(bare.formValues, ["date": "2026-10-04", "payee": "", "memo": "", "amount": ""])
     }
 
     func testADateTheOrdersReadDifferentlyIsNamedBothWays() {

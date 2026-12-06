@@ -447,8 +447,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         PageRequests.syncLink.value = null
         when {
             syncCodeIsRequest(link) && unlocked -> approvingLink = link
-            syncCodeIsRequest(link) -> toast(context.getString(R.string.cloud_link_unlock_first), true)
-            unlocked -> toast(context.getString(R.string.cloud_link_already_syncs), true)
+            syncCodeIsRequest(link) -> toast(context.getString(R.string.cloud_link_unlock_first), false)
+            unlocked -> toast(context.getString(R.string.cloud_link_already_syncs), false)
             else -> unlock(link)
         }
     }

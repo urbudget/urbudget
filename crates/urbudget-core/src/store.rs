@@ -1450,7 +1450,7 @@ impl Store {
         let mut next = cache.persisted.clone();
         // Transactions dated ahead are scheduled ones; then whatever is due is entered.
         crate::schedules::schedule_future(&mut next, through)?;
-        crate::schedules::apply(&mut next, through, None, false)?;
+        crate::schedules::apply(&mut next, through, None, None, false)?;
         if next != cache.persisted {
             let previous = std::mem::replace(&mut cache.draft, next);
             match self.commit(expected_token) {

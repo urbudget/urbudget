@@ -112,6 +112,11 @@
     <string name="budget_template">Categories</string>
     <string name="sample_exit_next">Next, add the accounts your money is in.</string>
     <string name="sample_exit_next_delete">Next, add the accounts your money is in. The sample budget is deleted once yours opens.</string>
+    <!-- The banner over a sample budget: its first sentence in bold, then the second, and its two buttons. -->
+    <string name="sample_banner_title">This is a sample budget.</string>
+    <string name="sample_banner_detail">Try anything here; your own budget is separate.</string>
+    <string name="sample_go_to_mine">Go to my budget</string>
+    <string name="sample_delete">Delete sample</string>
     <string name="welcome_sample">Explore with sample money</string>
     <string name="welcome_sample_detail">A filled-in budget to try things on</string>
     <string name="welcome_import">Import UrBudget backup</string>
@@ -685,6 +690,9 @@
     <string name="target_interval_years">Every how many years</string>
     <string name="target_interval_months">Every how many months</string>
     <string name="target_day_of_week">Day of week</string>
+    <string name="target_due_day">Due day</string>
+    <string name="target_due_last_day">Last day of the month</string>
+    <string name="target_due_day_short_months">In shorter months, it’s due on the last day.</string>
     <string name="target_needed_by">Needed by</string>
     <string name="target_first_due">First due date</string>
     <string name="target_reach_by">Reach it by</string>
@@ -712,6 +720,8 @@
     <string name="group_new_ellipsis">New group…</string>
     <string name="group_new_name">New group name</string>
     <string name="group_name_taken">There is already a group called %1$s.</string>
+    <!-- %1$s is the name typed for a group: the one the lists keep for the hidden categories' heading. -->
+    <string name="group_name_reserved">The name %1$s is kept for the list of hidden categories. Choose another name.</string>
     <string name="group_rename_merges">An existing group\'s name merges the two groups.</string>
     <string name="group_deleted_moved">Deleted %1$s; its categories moved to %2$s.</string>
     <string name="group_empty">The group is empty.</string>
@@ -1098,7 +1108,29 @@
     <string name="report_known_money_out">Known money out</string>
     <string name="report_scheduled_or_entered">scheduled or entered</string>
     <string name="report_use_suggested">Use the suggested %1$s</string>
-    <string name="report_forecast_help">Spending that isn\'t scheduled, spread evenly over each day. Your last three months averaged %1$s a month; scheduled spending covers about %2$s a month, which suggests %3$s for the rest.</string>
+    <string name="report_forecast_typed">Typed by you, and kept with the budget.</string>
+    <string name="report_forecast_from_targets">From your monthly targets, spread evenly over each day. Bills with a due day come on that day.</string>
+    <plurals name="report_forecast_from_both">
+        <item quantity="one">From your monthly targets and last month\'s spending (%2$s). Each month you record counts for more, until three.</item>
+        <item quantity="other">From your monthly targets and your last %1$s months of spending (%2$s a month). Each month you record counts for more, until three.</item>
+    </plurals>
+    <plurals name="report_forecast_from_history">
+        <item quantity="one">Last month\'s spending came to %2$s. Scheduled spending and bills from targets cover about %3$s of it, which leaves %4$s.</item>
+        <item quantity="other">Your last %1$s months averaged %2$s a month. Scheduled spending and bills from targets cover about %3$s of it, which leaves %4$s.</item>
+    </plurals>
+    <string name="report_forecast_from_nothing">Type what you usually spend in a month, or set monthly targets, to see where your money is heading.</string>
+    <string name="report_income_expected">Your expected income, less what\'s already scheduled.</string>
+    <plurals name="report_income_history">
+        <item quantity="one">What came in last month, less what\'s already scheduled.</item>
+        <item quantity="other">What came in over your last %1$s months, less what\'s already scheduled.</item>
+    </plurals>
+    <string name="report_income_none">Add the income you expect each month.</string>
+    <string name="report_income_scheduled">Your scheduled income covers it.</string>
+    <string name="report_income_arrives">It arrives on the %1$s.</string>
+    <string name="report_income_spread">Spread over the month until you choose a payday.</string>
+    <string name="report_target_suffix">%1$s · target</string>
+    <string name="report_expected_suffix">%1$s · expected</string>
+    <string name="report_from_target">From your target</string>
     <string name="report_chosen_accounts_suffix">%1$s · chosen accounts</string>
 
     <!-- Reports: the overview, report pages and their sheets -->
@@ -1129,7 +1161,7 @@
     <string name="reports_empty_detail">Choose another range or clear the filters.</string>
     <string name="reports_categories_filter">Categories</string>
     <string name="reports_everyday">Everyday spending</string>
-    <string name="reports_everyday_help">Spending that isn\'t scheduled, spread evenly over each day.</string>
+    <string name="reports_everyday_help">Spending that isn\'t scheduled, spread evenly over each day. Leave it empty to use the suggestion.</string>
     <string name="reports_everyday_field">Everyday spending a month (%1$s)</string>
     <string name="reports_everyday_a_month">Everyday spending a month</string>
     <string name="reports_change_everyday">Change everyday spending</string>
@@ -1192,6 +1224,15 @@
     <string name="reports_nothing_ahead">Nothing is scheduled or entered for later dates.</string>
     <string name="reports_schedule_more">Schedule your income and bills to make this forecast more exact.</string>
     <string name="reports_known_balances">Balances here count known transactions only.</string>
+    <string name="reports_planned_balances">Balances here count known transactions, and bills and income from your plan; not everyday spending.</string>
+    <string name="reports_income_a_month">Income a month</string>
+    <string name="reports_change_income">Change income and payday</string>
+    <string name="reports_income_title">Income</string>
+    <string name="reports_income_help">The income you expect each month. Leave it empty to go by what came in lately.</string>
+    <string name="reports_income_field">Income a month (%1$s)</string>
+    <string name="reports_payday">Payday</string>
+    <string name="reports_payday_spread">Spread over the month</string>
+    <string name="reports_whole_budget_only">What you type here, expected income and targets count only when the forecast shows all budget accounts.</string>
     <string name="reports_range_help">Apply uses the custom months. A preset applies as soon as you choose it.</string>
     <string name="search_named">Search %1$s</string>
     <string name="nothing_matches">Nothing matches.</string>
@@ -2556,6 +2597,8 @@
     <string name="sms_check_category">Check the category</string>
     <string name="sms_already_added">Already added</string>
     <!-- A text that may be a transaction the budget already has: on its row, and heading the choice. -->
+    <string name="sms_add_new">Add as new</string>
+    <string name="sms_match_existing">Match…</string>
     <string name="sms_decide_title">Already in your budget?</string>
     <string name="sms_decide_detail">This looks like a transaction you already have. Match it so it isn’t counted twice, or add it as new.</string>
     <string name="sms_show_message">Show message</string>
@@ -3332,6 +3375,86 @@
     <string name="widget_shopping_over">%1$s over</string>
     <string name="widget_shopping_add">+ Add</string>
     <string name="widget_shopping_end">End</string>
+    <string name="widget_spending_name">Spending</string>
+    <string name="widget_spending_description">What you\'ve spent today and this month, and a button to add a transaction.</string>
+    <string name="widget_week_description">Two sentences from the assistant about your week.</string>
+    <string name="widget_target_name">Target</string>
+    <string name="widget_target_description">A target filling up, and what it still needs.</string>
+    <string name="widget_next_bill">Next bill</string>
+    <string name="widget_next_bill_description">The next bill due, and whether its money is set aside.</string>
+    <string name="widget_safe_name">Safe to spend</string>
+    <string name="widget_safe_description">What\'s left to spend today across your everyday categories.</string>
+    <string name="widget_accounts_description">Your balances and net worth.</string>
+    <string name="widget_recent_name">Recent</string>
+    <string name="widget_recent_description">Your latest transactions, and a button to add one.</string>
+    <string name="widget_payday_name">Until payday</string>
+    <string name="widget_payday_description">Days until your next pay, and what you have a day until then.</string>
+    <string name="widget_no_spend_name">No-spend days</string>
+    <string name="widget_no_spend_description">The days this month you spent nothing, and your run of them.</string>
+    <string name="widget_pace_name">Pace</string>
+    <string name="widget_pace_description">This month\'s spending against an even pace.</string>
+    <string name="widget_keypad_name">Keypad</string>
+    <string name="widget_keypad_description">Type an amount right on the widget, then add the transaction.</string>
+    <string name="widget_usual_name">The usual</string>
+    <string name="widget_usual_description">One tap adds a purchase you make all the time.</string>
+    <string name="widget_runway_name">Runway</string>
+    <string name="widget_runway_description">How many days your cash lasts at the pace you spend.</string>
+    <string name="widget_calendar_name">Bill calendar</string>
+    <string name="widget_calendar_description">Five weeks of bills and paydays at a glance.</string>
+    <string name="widget_open_to_update_widget">Open UrBudget to update this widget.</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_yesterday">Yesterday</string>
+    <string name="widget_tomorrow">Tomorrow</string>
+    <string name="widget_overdue">Overdue</string>
+    <string name="widget_spent_today">Spent today</string>
+    <string name="widget_spent_month">Spent this month</string>
+    <string name="widget_add_transaction">Add transaction</string>
+    <string name="widget_ask_more_link">Ask more ›</string>
+    <string name="widget_open_settings">Open settings</string>
+    <string name="widget_note_turn_on">Turn on the weekly note in Settings › Widgets, and the assistant writes two sentences about your week each Sunday evening.</string>
+    <string name="widget_note_connect">Connect an AI service, then turn on the weekly note in Settings › Widgets.</string>
+    <string name="widget_target_none">Give a category a target to watch it fill.</string>
+    <string name="widget_to_go">%1$s to go</string>
+    <string name="widget_target_funded">Funded</string>
+    <string name="widget_of">%1$s of %2$s</string>
+    <string name="widget_nothing_scheduled">Nothing scheduled in the next 14 days.</string>
+    <string name="widget_safe_none">Add a category to your budget.</string>
+    <string name="widget_over_today">over today</string>
+    <string name="widget_left_today">left today</string>
+    <string name="widget_accounts_none">Add an account to see its balance here.</string>
+    <string name="widget_net_worth_amount">Net worth %1$s</string>
+    <string name="widget_recent_none">No transactions yet.</string>
+    <string name="widget_to_account">To %1$s</string>
+    <string name="widget_from_account">From %1$s</string>
+    <string name="widget_no_category">No category</string>
+    <string name="widget_payday">Payday</string>
+    <string name="widget_payday_none">Schedule your pay to count down to it.</string>
+    <string name="widget_about">about %1$s</string>
+    <string name="widget_a_day_until">%1$s a day until then</string>
+    <string name="widget_this_month">this month</string>
+    <string name="widget_key_none">None</string>
+    <string name="widget_key_under">Under</string>
+    <string name="widget_key_over">Over</string>
+    <string name="widget_nothing_assigned">Nothing assigned</string>
+    <string name="widget_on_pace">On pace</string>
+    <string name="widget_over_pace">Over pace</string>
+    <string name="widget_under_pace">Under pace</string>
+    <string name="widget_over_pace_by">%1$s over pace</string>
+    <string name="widget_under_pace_by">%1$s under pace</string>
+    <string name="widget_usual_none">Buy the same thing a few times and it shows up here.</string>
+    <string name="widget_usual_hint">One tap adds it</string>
+    <string name="widget_usual_added">Added %1$s · %2$s</string>
+    <string name="widget_usual_failed">Couldn\'t add %1$s</string>
+    <string name="widget_cash_at_pace">of cash at this pace</string>
+    <string name="widget_cash_amount">Cash %1$s</string>
+    <string name="widget_runway_none">Not enough spending yet to tell.</string>
+    <string name="widget_next_5_weeks">Next 5 weeks</string>
+    <string name="widget_nothing_5_weeks">Nothing scheduled in the next 5 weeks.</string>
+    <string name="widget_goal_automatic_detail">The target nearest done</string>
+    <string name="widget_safe_everyday">Everyday spending</string>
+    <string name="widget_safe_everyday_detail">The categories you buy from most</string>
+    <string name="widget_safe_chosen">Categories I choose</string>
+    <string name="widget_account_automatic_detail">Your first cash account</string>
     <plurals name="widget_daily">
         <item quantity="one">%2$s a day · %1$s day</item>
         <item quantity="other">%2$s a day · %1$s days</item>
@@ -3367,5 +3490,32 @@
     <plurals name="widget_nudge_waiting">
         <item quantity="one">%1$s change waiting</item>
         <item quantity="other">%1$s changes waiting</item>
+    </plurals>
+    <plurals name="widget_days">
+        <item quantity="one">%1$s day</item>
+        <item quantity="other">%1$s days</item>
+    </plurals>
+    <plurals name="widget_in_days">
+        <item quantity="one">In %1$s day</item>
+        <item quantity="other">In %1$s days</item>
+    </plurals>
+    <plurals name="widget_day_run">
+        <item quantity="one">%1$s-day run</item>
+        <item quantity="other">%1$s-day run</item>
+    </plurals>
+    <string name="widget_due_short">%1$s · short</string>
+    <string name="widget_until">until %1$s</string>
+    <string name="widget_over_a_year">Over a year</string>
+    <plurals name="widget_of_days">
+        <item quantity="one">of %1$s day</item>
+        <item quantity="other">of %1$s days</item>
+    </plurals>
+    <plurals name="widget_best_run">
+        <item quantity="one">Best run: %1$s day</item>
+        <item quantity="other">Best run: %1$s days</item>
+    </plurals>
+    <plurals name="widget_bills">
+        <item quantity="one">%1$s bill</item>
+        <item quantity="other">%1$s bills</item>
     </plurals>
 </resources>

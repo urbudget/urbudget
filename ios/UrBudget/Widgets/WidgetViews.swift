@@ -49,9 +49,12 @@ struct WidgetFrame<Content: View>: View {
 /// No budget yet, or figures from an earlier month.
 struct WidgetEmpty: View {
     var context: WidgetContext?
+    /// Said instead: a widget that needs figures a newer app writes.
+    var say: String?
     @ShownFamily private var family
 
     private var message: String {
+        if let say { return say }
         guard let context else { return String(localized: "Open UrBudget to set up your budget.") }
         return context.stale ? context.t("Open UrBudget to update this month's figures.") : context.t("Open UrBudget to set up your budget.")
     }
@@ -190,13 +193,13 @@ struct WidgetBar: View {
 }
 
 /// The spent share of a category for its bar: spent of what it had, or full when overspent.
-private func spentFraction(_ c: WidgetSnapshot.Category) -> Double {
+func spentFraction(_ c: WidgetSnapshot.Category) -> Double {
     if c.available < 0 { return 1 }
     let had = c.spent + c.available
     return had > 0 ? Double(c.spent) / Double(had) : 0
 }
 
-private func statusInk(_ status: String) -> Color {
+func statusInk(_ status: String) -> Color {
     switch status {
     case "positive": return .wgPositive
     case "negative": return .wgNegative
@@ -257,7 +260,8 @@ struct LeftToSpendView: View {
                 .privacySensitive(c.prefs.hideWhileLocked)
                 .widgetAccentable()
                 .padding(.top, 8)
-            Text(over ? c.t("Overspent") : c.t("left of \(c.money(category.assigned))"))
+            // Nothing assigned (money carried over): "left of $0.00" said nothing.
+            Text(over ? c.t("Overspent") : category.assigned > 0 ? c.t("left of \(c.money(category.assigned))") : c.t("Available"))
                 .font(.system(size: 12.5)).foregroundStyle(Color.wgMuted).lineLimit(1).minimumScaleFactor(0.8)
                 .privacySensitive(c.prefs.hideWhileLocked)
             WidgetBar(fraction: spentFraction(category), color: over ? .wgNegative : statusInk(category.status) == .wgMuted ? .wgAccent : statusInk(category.status))
@@ -357,11 +361,20 @@ struct EnvelopesView: View {
                     Text(c.t("No categories to show.")).font(.footnote).foregroundStyle(Color.wgMuted)
                     Spacer()
                 } else if large {
-                    VStack(spacing: 7) {
-                        ForEach(rows.prefix(nudge == nil ? 7 : 5)) { row in largeRow(row, c) }
+                    // As many rows as there's room for, seven at most (five under a nudge). A large
+                    // widget is 382 pt high on the widest phones and 324 on the narrowest, and a
+                    // nudge's words can take a line or two: a fixed count ran into the margin, and
+                    // off the foot, on most phones. The rows are what's left to stretch here, so
+                    // they're offered all the height the header and the nudge leave.
+                    let most = nudge == nil ? 7 : 5
+                    ViewThatFits(in: .vertical) {
+                        ForEach(Array(stride(from: most, through: 1, by: -1)), id: \.self) { count in
+                            VStack(spacing: 7) {
+                                ForEach(rows.prefix(count)) { row in largeRow(row, c) }
+                            }
+                        }
                     }
                     .padding(.top, 10)
-                    Spacer(minLength: 0)
                 } else {
                     VStack(spacing: 6) {
                         ForEach(rows.prefix(4)) { row in mediumRow(row, c) }
@@ -499,10 +512,14 @@ struct UnassignedView: View {
     var context: WidgetContext?
     @ShownFamily private var family
     @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.showsWidgetContainerBackground) private var backed
 
     var body: some View {
         let ready = context?.snapshot?.readyToAssign ?? 0
-        let solid = ready > 0 && mode == .fullColor
+        // The green is the widget's background, which StandBy and an iPad's Lock Screen take
+        // away. The ink that reads on green is near-black in the dark, so without the green
+        // the words are drawn as they are when there's nothing to assign.
+        let solid = ready > 0 && mode == .fullColor && backed
         WidgetFrame(context: context, background: ready > 0 ? .wgPositive : .wgSurface) { c in
             if family == .accessoryInline {
                 Text(c.t("Unassigned \(c.money(ready))")).privacySensitive(c.prefs.hideWhileLocked)
@@ -681,7 +698,7 @@ struct SpendingView: View {
     }
 }
 
-private struct SpendingAmount: View {
+struct SpendingAmount: View {
     var text: String
     var size: CGFloat
     var hide: Bool
@@ -696,8 +713,10 @@ private struct SpendingAmount: View {
 }
 
 /// The widget's one solid button, across its width: a plus and its words.
-private struct SpendingAddButton: View {
+struct SpendingAddButton: View {
     var text: String
+    /// Under a keypad, where it's the last thing pressed: as easy to hit as a key.
+    var tall = false
     @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
@@ -706,7 +725,7 @@ private struct SpendingAddButton: View {
             .lineLimit(1).minimumScaleFactor(0.8)
             .foregroundStyle(mode == .fullColor ? Color.wgOnSolid : Color.primary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
+            .padding(.vertical, tall ? 11 : 7)
             .background(mode == .fullColor ? Color.wgAccent : Color.primary.opacity(0.2), in: Capsule())
             .widgetAccentable()
     }
@@ -717,31 +736,59 @@ private struct SpendingAddButton: View {
 struct ComingUpView: View {
     var context: WidgetContext?
     @ShownFamily private var family
+    @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
         WidgetFrame(context: context) { c in
-            let bills = c.snapshot!.upcoming.filter { $0.date >= WidgetDates.iso(c.date) || $0.status == "short" }
-            VStack(alignment: .leading, spacing: 0) {
-                Link(destination: WidgetLink.scheduled) {
-                    HStack {
-                        WidgetCaption(text: c.t("Coming up"), symbol: nil)
-                        Spacer()
-                        Text(c.t("Next 14 days")).font(.system(size: 12.5)).foregroundStyle(Color.wgMuted)
-                    }
-                }
-                if bills.isEmpty {
+            let bills = c.upcomingBills
+            if family == .systemSmall || family == .accessoryRectangular {
+                NextBillView(bill: bills.first, context: c)
+            } else {
+                list(bills, c)
+            }
+        }
+    }
+
+    private func list(_ bills: [WidgetSnapshot.Bill], _ c: WidgetContext) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Link(destination: WidgetLink.scheduled) {
+                HStack {
+                    WidgetCaption(text: c.t("Coming up"), symbol: nil)
                     Spacer()
-                    Text(c.t("Nothing scheduled in the next 14 days.")).font(.system(size: 13)).foregroundStyle(Color.wgMuted)
-                    Spacer()
-                } else {
-                    VStack(spacing: family == .systemLarge ? 9 : 6) {
-                        ForEach(Array(bills.prefix(family == .systemLarge ? 7 : 3).enumerated()), id: \.offset) { _, bill in row(bill, c) }
-                    }
-                    .padding(.top, 8)
-                    Spacer(minLength: 0)
+                    Text(c.t("Next 14 days")).font(.system(size: 12.5)).foregroundStyle(Color.wgMuted)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if bills.isEmpty {
+                Spacer()
+                Text(c.t("Nothing scheduled in the next 14 days.")).font(.system(size: 13)).foregroundStyle(Color.wgMuted)
+                Spacer()
+            } else {
+                VStack(spacing: family == .systemLarge ? (bills.count > 6 ? 9 : 12) : 6) {
+                    ForEach(Array(bills.prefix(family == .systemLarge ? 7 : 3).enumerated()), id: \.offset) { _, bill in row(bill, c) }
+                }
+                .padding(.top, 8)
+                Spacer(minLength: 0)
+                if family == .systemLarge { footer(bills, c) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// The fortnight added up, at the foot of the large one: with few bills its lower half was empty.
+    private func footer(_ bills: [WidgetSnapshot.Bill], _ c: WidgetContext) -> some View {
+        let short = bills.filter { $0.status == "short" }.reduce(Int64(0)) { $0 + $1.short }
+        return VStack(spacing: 8) {
+            Rectangle().fill(mode.track).frame(height: 1)
+            HStack(spacing: 6) {
+                Text(c.t("\(bills.count) bills") + " · " + c.money(bills.reduce(Int64(0)) { $0 + $1.amount }))
+                    .foregroundStyle(Color.wgMuted)
+                Spacer(minLength: 4)
+                if short > 0 {
+                    Text(c.t("\(c.money(short)) short")).fontWeight(.semibold).foregroundStyle(Color.wgWarning)
+                }
+            }
+            .font(.system(size: 12.5)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+            .privacySensitive(c.prefs.hideWhileLocked)
         }
     }
 
@@ -933,7 +980,7 @@ struct AskView: View {
                     HStack(spacing: 7) {
                         VStack(spacing: 7) {
                             ForEach(assistantQuestions(c), id: \.self) { question in
-                                Link(destination: WidgetLink.assistant(ask: question)) {
+                                Link(destination: c.ask(question)) {
                                     Text(question).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.wgText)
                                         .multilineTextAlignment(.leading)
                                         .lineLimit(2).minimumScaleFactor(0.85)
@@ -1001,7 +1048,7 @@ struct AssistantSmallView: View {
                         .lineLimit(4).padding(.top, 8)
                     Spacer(minLength: 4)
                     WidgetButton(text: c.t("Ask"), style: .ask, sparkles: true, full: true)
-                        .widgetURL(WidgetLink.assistant(ask: c.t("Where is my money going this month?")))
+                        .widgetURL(c.ask(c.t("Where is my money going this month?")))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -4,16 +4,72 @@ import SwiftUI
 struct ReportSectionHeader: View {
     var title: String
     var aside: String? = nil
+    @Environment(\.reportUnseen) private var unseen
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.headline).foregroundStyle(Color.primary)
             if let aside { Text(aside).font(.footnote).foregroundStyle(Color.secondary) }
         }
+        .opacity(unseen ? 0 : 1)
         .textCase(nil)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+        .accessibilityHidden(unseen)
     }
+}
+
+private struct ReportUnseenKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The report is standing in, unseen, for the one being fetched, so the page keeps its
+    /// length meanwhile: its headings hide with its rows.
+    var reportUnseen: Bool {
+        get { self[ReportUnseenKey.self] }
+        set { self[ReportUnseenKey.self] = newValue }
+    }
+}
+
+private struct ReportFiguresForKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+extension EnvironmentValues {
+    /// The months and filters the report on screen is for, as one number. When it changes under
+    /// a view that stays (the period stepped, an account ticked), the headline figures roll to
+    /// the new ones and the ring turns to them (`ReportTileCard`, `ReportDonut`). The movement
+    /// is theirs alone: the list's rows change in place, with none of it.
+    var reportFiguresFor: Int {
+        get { self[ReportFiguresForKey.self] }
+        set { self[ReportFiguresForKey.self] = newValue }
+    }
+}
+
+/// A slice picked on a ring, with the slices it was picked among. It counts only while the ring
+/// still shows those: new figures (another period, an edit, another way of splitting them) are
+/// drawn with nothing picked, and there is nothing to clear once they have been.
+struct ReportRingPick {
+    var key: String
+    var among: [ReportSlice]
+
+    /// The key of the slice picked, where `slices` are the ones it was picked among.
+    func slice(on slices: [ReportSlice]) -> String? { among == slices ? key : nil }
+}
+
+/// A heading or a footnote of a report's section, which a list draws outside the section's rows:
+/// it hides with them while the report stands in unseen, from VoiceOver too.
+private struct ReportHiddenWhileUnseen: ViewModifier {
+    @Environment(\.reportUnseen) private var unseen
+
+    func body(content: Content) -> some View {
+        content.opacity(unseen ? 0 : 1).accessibilityHidden(unseen)
+    }
+}
+
+extension View {
+    func hiddenWhileUnseen() -> some View { modifier(ReportHiddenWhileUnseen()) }
 }
 
 /// The headline figures as their own section, on the grouped background.
@@ -121,12 +177,12 @@ struct ReportBodyView: View {
     /// Spending by category in place of by group, on the Category view.
     @Binding var byCategory: Bool
     var payees: [ReportPayeeRow]
-    var payeeQuery: String
+    @Binding var payeeQuery: String
 
     var body: some View {
         switch report {
         case .categories(let model): ReportCategoryBody(model: model, actions: actions, byCategory: $byCategory)
-        case .payees(let model): ReportPayeeBody(model: model, actions: actions, rows: payees, query: payeeQuery)
+        case .payees(let model): ReportPayeeBody(model: model, actions: actions, rows: payees, query: $payeeQuery)
         case .trends(let model): ReportOverTimeBody(model: model, byGroup: $byGroup)
         case .calendar(let model): ReportCalendarBody(model: model, actions: actions)
         case .incomeExpense(let model): ReportIncomeExpenseBody(model: model)
@@ -148,9 +204,11 @@ private struct ReportCategoryBody: View {
     var actions: ReportActions
     @Binding var byCategory: Bool
     /// The slice picked on the ring; the rows under it are marked with it.
-    @State private var picked: String?
+    @State private var pick: ReportRingPick?
 
     var body: some View {
+        // New figures start with nothing picked: a pick counts on the slices it was made among.
+        let picked = pick?.slice(on: model.slices)
         // A row in the "Other" slice is picked with it.
         let others = Set(model.rows.filter { $0.color == ReportColors.other }.map(\.key))
         ReportTilesSection(tiles: model.tiles)
@@ -169,9 +227,9 @@ private struct ReportCategoryBody: View {
                 ContentUnavailableView("No spending", systemImage: "chart.pie", description: Text("No spending in these months."))
             } else {
                 ReportDonut(slices: model.slices, centerValue: model.centerValue, centerLabel: model.centerLabel, picked: picked,
-                            onPick: { picked = $0 },
+                            onPick: { key in pick = key.map { ReportRingPick(key: $0, among: model.slices) } },
                             onOpen: { key in
-                                picked = nil
+                                pick = nil
                                 if let value = link(key) { actions.navigate(value) }
                             },
                             openLabel: model.group != nil || model.flat ? String(localized: "See transactions") : String(localized: "See categories"))
@@ -185,7 +243,7 @@ private struct ReportCategoryBody: View {
         } header: {
             ReportSectionHeader(title: model.group ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group")))
         } footer: {
-            Text(model.help)
+            Text(model.help).hiddenWhileUnseen()
         }
         if let changes = model.changes {
             Section {
@@ -197,11 +255,9 @@ private struct ReportCategoryBody: View {
             } header: {
                 ReportSectionHeader(title: changes.title, aside: changes.aside)
             } footer: {
-                if !changes.rows.isEmpty { ReportLegendView(items: changes.legend).padding(.top, 2) }
+                if !changes.rows.isEmpty { ReportLegendView(items: changes.legend).padding(.top, 2).hiddenWhileUnseen() }
             }
         }
-        // New figures start with nothing picked.
-        EmptyView().onChange(of: model.slices) { picked = nil }
     }
 
     /// A group opens its categories; a category opens its transactions.
@@ -217,7 +273,7 @@ private struct ReportPayeeBody: View {
     var model: ReportPayeeModel
     var actions: ReportActions
     var rows: [ReportPayeeRow]
-    var query: String
+    @Binding var query: String
     /// The tile picked on the map.
     @State private var picked: String?
 
@@ -245,13 +301,32 @@ private struct ReportPayeeBody: View {
         } header: {
             ReportSectionHeader(title: model.title, aside: model.aside)
         } footer: {
-            Text(model.help)
+            Text(model.help).hiddenWhileUnseen()
         }
         Section {
+            // The search is a row over the payees it narrows, as on the desktop. A search bar put
+            // on the page for this view alone made the whole page anew, its list built again, each
+            // time the view was chosen or left.
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.secondary)
+                TextField("Find a payee", text: $query)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    #if canImport(UIKit)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+                }
+            }
+            .id("payees:all")
             Text(countText)
                 .font(.footnote).foregroundStyle(Color.secondary)
-                .id("payees:all")
-            if rows.isEmpty {
+            if rows.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 ContentUnavailableView.search(text: query)
             }
             ReportFold(rows: rows) { payee in
@@ -483,13 +558,13 @@ private struct ReportTableSections: View {
                 if index == 0, let header {
                     VStack(alignment: .leading, spacing: 8) {
                         ReportSectionHeader(title: header, aside: aside)
-                        if let title = section.title { Text(title) }
+                        if let title = section.title { Text(title).hiddenWhileUnseen() }
                     }
                 } else if let title = section.title {
-                    Text(title)
+                    Text(title).hiddenWhileUnseen()
                 }
             } footer: {
-                if index == sections.count - 1, let footer { Text(footer) }
+                if index == sections.count - 1, let footer { Text(footer).hiddenWhileUnseen() }
             }
         }
     }
@@ -508,7 +583,7 @@ private struct ReportIncomeExpenseBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Income and spending by month"))
         } footer: {
-            Text(model.help)
+            Text(model.help).hiddenWhileUnseen()
         }
         Section {
             ReportLinesChart(model: model.rate, height: 200).padding(.vertical, 6)
@@ -554,7 +629,7 @@ private struct ReportIncomeBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Where your income comes from"))
         } footer: {
-            if let help = model.chartHelp { Text(help) }
+            if let help = model.chartHelp { Text(help).hiddenWhileUnseen() }
         }
         if let monthly = model.monthly {
             Section {
@@ -572,7 +647,7 @@ private struct ReportIncomeBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Sources"))
         } footer: {
-            if let help = model.sourcesHelp { Text(help) }
+            if let help = model.sourcesHelp { Text(help).hiddenWhileUnseen() }
         }
     }
 }
@@ -590,7 +665,7 @@ private struct ReportCashFlowBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Money in and out by month"))
         } footer: {
-            Text(model.help)
+            Text(model.help).hiddenWhileUnseen()
         }
         Section {
             ReportLinesChart(model: model.running, height: 200).padding(.vertical, 6)
@@ -655,6 +730,7 @@ private struct ReportBalanceSheetBody: View {
                 Text(total).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
             }
             .accessibilityElement(children: .combine)
+            .hiddenWhileUnseen()
         }
     }
 }
@@ -686,7 +762,7 @@ private struct ReportBalancesBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "All accounts"))
         } footer: {
-            Text("Month-end balances; lowest and highest are among those.")
+            Text("Month-end balances; lowest and highest are among those.").hiddenWhileUnseen()
         }
     }
 
@@ -722,7 +798,7 @@ private struct ReportAgeBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Cash age at the end of each month"))
         } footer: {
-            Text("How long money sits in your cash accounts before you spend it: the average age of the last ten cash outflows, first in, first out, to the nearest day. Until there are ten, the missing ones count as zero days. It is an estimate when opening balances have no known dates.")
+            Text("How long money sits in your cash accounts before you spend it: the average age of the last ten cash outflows, first in, first out, to the nearest day. Until there are ten, the missing ones count as zero days. It is an estimate when opening balances have no known dates.").hiddenWhileUnseen()
         }
         Section {
             ReportFigureList(rows: model.rows)
@@ -766,7 +842,7 @@ private struct ReportPerformanceBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Gain each month"))
         } footer: {
-            if let note = model.gainNote { Text(note) }
+            if let note = model.gainNote { Text(note).hiddenWhileUnseen() }
         }
         Section {
             ReportFold(rows: model.accounts) { row in
@@ -785,7 +861,7 @@ private struct ReportPerformanceBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "By account"), aside: model.dates)
         } footer: {
-            ReportNotes(notes: model.notes)
+            ReportNotes(notes: model.notes).hiddenWhileUnseen()
         }
     }
 }
@@ -797,10 +873,13 @@ private struct ReportAllocationBody: View {
     /// How the ring splits the holdings: "kind", "account" or "currency".
     @State private var by = "kind"
     /// The slice picked on the ring; its row is marked with it.
-    @State private var picked: String?
+    @State private var pick: ReportRingPick?
 
     var body: some View {
         let ring = by == "account" ? model.byAccount : by == "currency" ? model.byCurrency : model.byKind
+        // Another way of splitting, or new figures, starts with nothing picked: a pick counts on
+        // the slices it was made among.
+        let picked = pick?.slice(on: ring.slices)
         let title = by == "account" ? String(localized: "By account") : by == "currency" ? String(localized: "By currency") : String(localized: "By kind")
         // A row in the "Other" slice is picked with it.
         let others = Set(ring.rows.filter { $0.color == ReportColors.other }.map(\.key))
@@ -813,7 +892,8 @@ private struct ReportAllocationBody: View {
             }
             .pickerStyle(.segmented)
             if ring.slices.count > 1 {
-                ReportDonut(slices: ring.slices, centerValue: model.total, centerLabel: String(localized: "Value"), picked: picked, onPick: { picked = $0 })
+                ReportDonut(slices: ring.slices, centerValue: model.total, centerLabel: String(localized: "Value"), picked: picked,
+                            onPick: { key in pick = key.map { ReportRingPick(key: $0, among: ring.slices) } })
                     .padding(.vertical, 8)
             }
             ReportFold(rows: ring.rows) { row in
@@ -822,7 +902,7 @@ private struct ReportAllocationBody: View {
         } header: {
             ReportSectionHeader(title: title, aside: model.asOf)
         } footer: {
-            Text("Today's holdings. What was held on past days isn't kept.")
+            Text("Today's holdings. What was held on past days isn't kept.").hiddenWhileUnseen()
         }
         if !model.holdings.isEmpty {
             Section {
@@ -830,12 +910,9 @@ private struct ReportAllocationBody: View {
             } header: {
                 ReportSectionHeader(title: String(localized: "Largest holdings"))
             } footer: {
-                ReportNotes(notes: model.notes)
+                ReportNotes(notes: model.notes).hiddenWhileUnseen()
             }
         }
-        // Another way of splitting, or new figures, starts with nothing picked.
-        EmptyView().onChange(of: by) { picked = nil }
-        EmptyView().onChange(of: model.byKind) { picked = nil }
     }
 }
 
@@ -863,7 +940,7 @@ private struct ReportInvestmentIncomeBody: View {
             } header: {
                 ReportSectionHeader(title: String(localized: "Income and costs"))
             } footer: {
-                if let note = model.note { Text(note) }
+                if let note = model.note { Text(note).hiddenWhileUnseen() }
             }
             if !model.accounts.isEmpty {
                 Section {
@@ -904,6 +981,7 @@ struct ReportForecastBody: View {
     var retry: () -> Void
     var editEveryday: () -> Void
     var useSuggested: () -> Void
+    var editIncome: () -> Void
 
     var body: some View {
         if let model { ReportTilesSection(tiles: model.tiles).heldStill(stale && error == nil) }
@@ -927,12 +1005,27 @@ struct ReportForecastBody: View {
                                 Text(model.everydayText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
                             }
                             Spacer()
-                            Text("Change").fontWeight(.semibold)
+                            if model.wholeBudget { Text("Change").fontWeight(.semibold) }
                         }
                     }
+                    .disabled(!model.wholeBudget)
                     .accessibilityLabel("Everyday spending a month, \(model.everydayText)")
                     .accessibilityHint("Changes the spending the forecast assumes")
                     if let suggestion = model.suggestion { Button(suggestion, action: useSuggested) }
+                    if !model.help.isEmpty { Text(model.help).font(.footnote).foregroundStyle(Color.secondary) }
+                    Button(action: editIncome) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Income a month").font(.footnote).foregroundStyle(Color.secondary)
+                                Text(model.incomeText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
+                            }
+                            Spacer()
+                            if model.wholeBudget { Text("Change").fontWeight(.semibold) }
+                        }
+                    }
+                    .disabled(!model.wholeBudget)
+                    .accessibilityLabel("Income a month, \(model.incomeText)")
+                    .accessibilityHint("Changes the income the forecast assumes, and when it comes")
                 }
                 .heldStill(stale && error == nil)
                 // Worked out again and failed: the last forecast stays, with why under it.
@@ -952,7 +1045,11 @@ struct ReportForecastBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Balance ahead"))
         } footer: {
-            if let model { Text(model.help) }
+            if let model {
+                Text([model.incomeHelp, model.wholeBudget ? "" : String(localized: "What you type here, expected income and targets count only when the forecast shows all budget accounts.")]
+                    .filter { !$0.isEmpty }.joined(separator: " "))
+                    .hiddenWhileUnseen()
+            }
         }
         if let model {
             Section {
@@ -978,7 +1075,7 @@ struct ReportForecastBody: View {
             } header: {
                 ReportSectionHeader(title: String(localized: "Coming up"), aside: model.count)
             } footer: {
-                Text("Balances here count known transactions only.")
+                Text(model.footnote).hiddenWhileUnseen()
             }
             .disabled(stale)
             .opacity(stale ? 0.55 : 1)

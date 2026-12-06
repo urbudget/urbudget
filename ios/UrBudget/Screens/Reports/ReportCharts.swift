@@ -692,6 +692,7 @@ struct ReportDonut: View {
     /// The largest the ring grows: a report's own, or smaller beside a key of its parts.
     var largest: CGFloat = 280
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 200
+    @Environment(\.reportFiguresFor) private var figuresFor
 
     var body: some View {
         let shown = slices.filter { $0.value > 0 }
@@ -727,6 +728,9 @@ struct ReportDonut: View {
                 // Clockwise from the top in every language, as `sliceKey` reads a tap.
                 .environment(\.layoutDirection, .leftToRight)
                 .animation(.easeInOut(duration: 0.2), value: picked)
+                // Another period, or other filters, turns the ring to its figures. The turn is the
+                // ring's own: the page draws the new period plainly, and no row of the list moves.
+                .animation(.smooth(duration: 0.45), value: figuresFor)
             }
             VStack(spacing: 1) {
                 if let chosen {
@@ -737,6 +741,7 @@ struct ReportDonut: View {
                 } else {
                     Text(centerValue).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                         .contentTransition(.numericText())
+                        .animation(.smooth(duration: 0.45), value: figuresFor)
                     Text(centerLabel).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
                 }
             }
@@ -887,7 +892,10 @@ struct ReportMonthCalendar: View {
         let months = ReportMonthCalendar.months(model)
         let shown = min(max(0, page ?? months.count - 1), max(0, months.count - 1))
         let weekStart = ReportMonthCalendar.weekStart(model)
-        VStack(spacing: 6) {
+        // Where each day is among the report's days: looked up once for all the months, not once a month.
+        var index: [String: Int] = [:]
+        for (at, day) in model.days.enumerated() { index[day] = at }
+        return VStack(spacing: 6) {
             HStack {
                 step(-1, "chevron.backward", String(localized: "Previous month"), enabled: shown > 0, shown: shown)
                 Text(months.indices.contains(shown) ? ReportMath.monthName(months[shown]) : "")
@@ -907,7 +915,7 @@ struct ReportMonthCalendar: View {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(months.indices, id: \.self) { at in
-                        grid(months[at], weekStart: weekStart).containerRelativeFrame(.horizontal)
+                        grid(months[at], weekStart: weekStart, index: index).containerRelativeFrame(.horizontal)
                     }
                 }
                 .scrollTargetLayout()
@@ -934,10 +942,8 @@ struct ReportMonthCalendar: View {
         .accessibilityLabel(label)
     }
 
-    private func grid(_ month: String, weekStart: Int) -> some View {
+    private func grid(_ month: String, weekStart: Int, index: [String: Int]) -> some View {
         let cells = ReportMonthCalendar.cells(month, weekStart: weekStart)
-        var index: [String: Int] = [:]
-        for (at, day) in model.days.enumerated() { index[day] = at }
         let weeks = stride(from: 0, to: cells.count, by: 7).map { Array(cells[$0..<min($0 + 7, cells.count)]) }
         return VStack(spacing: 4) {
             ForEach(weeks.indices, id: \.self) { w in
@@ -1288,6 +1294,7 @@ struct ReportSegmentBar: View {
 /// A report's headline figure.
 struct ReportTileCard: View {
     var tile: ReportTile
+    @Environment(\.reportFiguresFor) private var figuresFor
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -1297,6 +1304,10 @@ struct ReportTileCard: View {
                 // A new period's figure rolls in over the last one's.
                 .contentTransition(.numericText())
                 .foregroundStyle(tile.tone == .negative ? Color.urNegative : tile.tone == .positive ? Color.urPositive : Color.primary)
+                // The roll is this figure's own, started by the period or the filters changing
+                // under it. The page draws a new period plainly, so that the list's rows are
+                // never moved in and out; nothing but the figure moves here.
+                .animation(.smooth(duration: 0.45), value: figuresFor)
             if let note = tile.note {
                 Text(note).font(.caption).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
             }

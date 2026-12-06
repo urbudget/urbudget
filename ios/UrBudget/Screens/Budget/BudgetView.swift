@@ -73,10 +73,26 @@ extension PageWarm {
     static func budget(_ store: BudgetStore) -> Page? {
         guard let budget = store.budget, let summary = store.summary else { return nil }
         let month = store.month
+        let counted = NeedsCategoryKeep.key(store)
         return Page(name: BudgetView.page, scope: month, version: store.pageVersion) {
-            await Task.detached(priority: .userInitiated) { buildBudgetModel(budget: budget, summary: summary, month: month) }.value
+            await loadBudgetModel(store, budget: budget, summary: summary, month: month, counted: counted)
         }
     }
+}
+
+/// A month's list worked out off the main thread, from the budget as it was when asked for. What
+/// needs a category is the count kept for that snapshot; where there's none yet, it's counted
+/// with this list and kept, so the next month opened has it.
+@MainActor private func loadBudgetModel(_ store: BudgetStore, budget: JSON, summary: JSON, month: String,
+                                        counted key: NeedsCategoryKeep.Key) async -> BudgetModel {
+    let known = NeedsCategoryKeep.counts(key)
+    let model = await Task.detached(priority: .userInitiated) {
+        buildBudgetModel(budget: budget, summary: summary, month: month, needsCategory: known)
+    }.value
+    // Kept while the budget still stands as it was counted: a count that arrives late doesn't
+    // take a newer one's place.
+    if known == nil, key == NeedsCategoryKeep.key(store) { NeedsCategoryKeep.keep(model.needsCategory, for: key) }
+    return model
 }
 
 /// The budget, as YNAB's app lays it out on a phone: Unassigned as a solid banner, then each group a
@@ -226,8 +242,7 @@ struct BudgetView: View {
         // last month's.
         .loadPage(Self.page, scope: store.month, version: store.pageVersion, into: $model, instant: { Self.model(store) }) {
             guard let budget = store.budget, let summary = store.summary else { throw CancellationError() }
-            let month = store.month
-            return await Task.detached(priority: .userInitiated) { buildBudgetModel(budget: budget, summary: summary, month: month) }.value
+            return await loadBudgetModel(store, budget: budget, summary: summary, month: store.month, counted: NeedsCategoryKeep.key(store))
         }
         .sheet(item: $sheet) { sheetContent($0) }
         .sheet(item: $lesson) { request in
@@ -254,6 +269,8 @@ struct BudgetView: View {
         .onAppear(perform: loadFolds)
         // A widget's link: a category, Cover overspending or Assign for one, or Unassigned.
         .onChange(of: AppActions.shared.budgetRequest, initial: true) { _, request in takeWidgetRequest(request) }
+        // One that came with another month showing waits there until this month's figures are in.
+        .onChange(of: store.month) { _, _ in takeWidgetRequest(AppActions.shared.budgetRequest) }
         .onChange(of: collapsed) { _, folds in
             guard foldsLoaded, let key = store.budgetKey else { return }
             UserDefaults.standard.set(Array(folds), forKey: "folds.\(key)")
@@ -334,6 +351,10 @@ struct BudgetView: View {
 
     private func takeWidgetRequest(_ request: AppActions.Link?) {
         guard let request else { return }
+        // A widget's figures are this month's, and the app asks for this month as it hands the
+        // link over. Until the store is on it the request stays where it is, to be taken when the
+        // month lands: a sheet opened now would start from the month Budget was left on.
+        guard store.month == Dates.currentMonth else { return }
         AppActions.shared.budgetRequest = nil
         let known = { (id: String) in store.budget?.row("categories", id: id) != nil }
         switch request.route {
@@ -501,10 +522,17 @@ struct BudgetView: View {
     }
 
     /// The month's list as the budget stands, worked out here and now: quick enough for a month's
-    /// categories, so a new month opens on its own figures.
+    /// categories, so a new month opens on its own figures. What needs a category isn't the
+    /// month's: it's the count kept for the snapshot (`NeedsCategoryKeep`), which reading every
+    /// transaction for would hold the month's first frame back.
     private static func model(_ store: BudgetStore) -> BudgetModel? {
         guard let budget = store.budget, let summary = store.summary else { return nil }
-        return buildBudgetModel(budget: budget, summary: summary, month: store.month)
+        let key = NeedsCategoryKeep.key(store)
+        let known = NeedsCategoryKeep.counts(key)
+        let built = buildBudgetModel(budget: budget, summary: summary, month: store.month, needsCategory: known)
+        // Nothing has counted it for this snapshot yet: counted here this once, and kept.
+        if known == nil { NeedsCategoryKeep.keep(built.needsCategory, for: key) }
+        return built
     }
 
     @ViewBuilder private var content: some View {
@@ -918,7 +946,7 @@ struct BudgetView: View {
                           move: { sheet = .move(MoveRequest(category: $0, direction: $1)) },
                           transactions: { target in sheet = nil; path.append(target) }, startRoute: page)
         case .move(let move):
-            MoveMoneySheet(request: move)
+            MoveMoneySheet(request: move, summary: store.summary)
         case .unassigned:
             UnassignedSheet(assignTo: {
                 sheet = .move(MoveRequest(category: Unassigned, direction: (store.summary?.long("readyToAssign") ?? 0) < 0 ? "from" : "to"))
@@ -926,7 +954,7 @@ struct BudgetView: View {
         case .planning:
             BudgetPlanningForm(month: store.month)
         case .newCategory(let group):
-            NewCategoryForm(presetGroup: group)
+            NewCategoryForm(presetGroup: group, groups: store.budget.map { spendingGroupNames($0, keeping: group) } ?? [])
         case .newGroup:
             NewGroupForm()
         case .renameGroup(let group):
@@ -942,7 +970,7 @@ struct BudgetView: View {
         case .quickAssign(let group):
             GroupQuickAssignSheet(group: group)
         case .arrange(let start):
-            ArrangeCategoriesView(start: start)
+            ArrangeCategoriesView(start: start, budget: store.budget)
         case .checkin:
             GuideCheckinSheet()
         case .reconcile(let id):

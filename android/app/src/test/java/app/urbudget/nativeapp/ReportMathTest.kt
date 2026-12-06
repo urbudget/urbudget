@@ -346,29 +346,44 @@ class ReportMathTest {
         assertTrue(view.help.endsWith("whatever their type."))
     }
 
-    @Test fun aScheduledMoveIntoInvestmentsIsNotScheduledSpending() {
+    @Test fun theForecastListsTheBillsAndIncomeItPlansAndAddsWhatItAssumesToTheLine() {
         val data = parseForecast(JSONObject("""{"balances":{"b1":100000},"recentSpending":30000,"events":[
-            {"date":"2026-10-22","amount":-3000,"payee":"Rent","accountId":"b1","categoryId":"c1","scheduleId":"s1","spending":3000},
-            {"date":"2026-10-25","amount":-60000,"payee":"Broker","accountId":"b1","categoryId":"c9","scheduleId":"s9","invested":true,"spending":0}]}"""))
+            {"date":"2026-10-22","amount":-3000,"payee":"Gym","accountId":"b1","categoryId":"c1","scheduleId":"s1","spending":3000},
+            {"date":"2026-10-25","amount":-60000,"payee":"Broker","accountId":"b1","categoryId":"c9","scheduleId":"s9","invested":true,"spending":0}],
+            "ahead":{"everyday":36500,"suggested":36500,"everydaySource":"both","everydayTyped":false,"historyMonths":2,"historySpending":40000,"covered":0,
+              "income":400000,"incomeMonthly":400000,"incomeSource":"expected","payday":22,"paydayTyped":true,"wholeBudget":true,
+              "planned":[{"date":"2026-10-22","amount":400000},{"date":"2026-10-24","amount":-20000,"categoryId":"c1"}],
+              "change":[0,398800,397600,376400,375200]}}"""))
         assertEquals(listOf(false, true), data.events.map { it.invested })
-        val plan = forecastPlan(data, emptySet(), 3, today, today.plusMonths(3))
-        assertEquals(1000.0, plan.scheduledSpending, 0.0)
-        assertEquals(29000L, plan.suggested)
-        // It still moves the balance.
-        assertEquals(listOf(97000L, 37000L), plan.balances)
+        assertEquals(22, data.ahead.payday)
+        val plan = forecastPlan(data, emptySet(), today, LocalDate.parse("2026-10-25"))
+        // Known and planned in date order, money in first on a day.
+        assertEquals(listOf(400000L, -3000L, -20000L, -60000L), plan.items.map { it.amount })
+        assertEquals(listOf(500000L, 497000L, 477000L, 417000L), plan.balances)
+        assertEquals(listOf(100000L, 97000L, 97000L, 97000L, 37000L), plan.knownLine)
+        assertEquals(listOf(100000L, 495800L, 494600L, 473400L, 412200L), forecastLine(plan))
+        // Typed, the difference shows at once: 365.00 more a month is 12.00 a day.
+        assertEquals(listOf(100000L, 494600L, 492200L, 469800L, 407400L), forecastLine(plan, 73000))
+        val view = forecastView(data, parseReportBudget(budget(listOf(Triple("c1", "Rent", "Bills"))), today), emptySet(), 3, today)
+        assertEquals(listOf("Income · expected", "Gym", "Rent · target", "Broker"), view.rows.take(4).map { it.title })
+        assertTrue(view.rows[2].detail.endsWith("From your target"))
+        assertEquals("365.00", view.everydayText)
+        assertEquals("From your monthly targets and your last 2 months of spending (400.00 a month). Each month you record counts for more, until three.", view.help)
+        assertEquals("4,000.00", view.incomeText)
+        assertEquals("Your expected income, less what's already scheduled. It arrives on the 22nd.", view.incomeHelp)
+        // The income sheet starts from the budget's expected income, the one it would change.
+        assertEquals(400000L, view.expected)
+        assertEquals("Balances here count known transactions, and bills and income from your plan; not everyday spending.", view.footnote)
+        assertTrue(view.wholeBudget)
     }
 
-    @Test fun scheduledSpendingWithNoCategoryComesOutOfEverydaySpendingAsReportsCountIt() {
-        // The gym has no category: Reports count it in the recent average, so it comes out here too.
-        // The salary and a payment taken from Unassigned are no one's spending.
+    @Test fun scheduledSpendingWithNoCategoryNeedsOneAndMoneyInAndOutOfUnassignedIsItsOwn() {
+        // The gym has no category: it needs one. The salary and a payment taken from Unassigned are Unassigned's.
         val data = parseForecast(JSONObject("""{"balances":{"b1":100000},"recentSpending":30000,"events":[
             {"date":"2026-10-22","amount":-6000,"payee":"Gym","accountId":"b1","scheduleId":"s1","spending":6000,"needsCategory":true},
             {"date":"2026-10-23","amount":90000,"payee":"Employer","accountId":"b1","scheduleId":"s2","spending":0},
             {"date":"2026-10-24","amount":-2000,"payee":"Fix","accountId":"b1","scheduleId":"s3","spending":0}]}"""))
-        val plan = forecastPlan(data, emptySet(), 3, today, today.plusMonths(3))
-        assertEquals(2000.0, plan.scheduledSpending, 0.0)
-        assertEquals(28000L, plan.suggested)
-        val rows = forecastView(data, parseReportBudget(budget(), today), emptySet(), 3, null, today).rows
+        val rows = forecastView(data, parseReportBudget(budget(), today), emptySet(), 3, today).rows
         assertEquals(listOf(true, false, false), rows.map { it.detail.endsWith(Words[R.string.category_needed]) })
         assertEquals(listOf(false, true, true), rows.map { it.detail.endsWith(Words[R.string.category_unassigned]) })
     }
@@ -380,27 +395,30 @@ class ReportMathTest {
             ForecastEvent("2026-10-25", -5000, "Move", "b1", "b2", null, "s2"),
             ForecastEvent("2026-10-25", 5000, "Move", "b2", "b1", null, "s2"),
             ForecastEvent("2026-11-01", 200000, "Salary", "b1", null, null, "s3"),
-        ), 30000)
-        val plan = forecastPlan(data, setOf("b1", "b2"), 3, today, today.plusMonths(3))
+        ), 30000, ForecastAhead(everyday = 29000, suggested = 29000, everydaySource = "history", historyMonths = 3))
+        val plan = forecastPlan(data, setOf("b1", "b2"), today, today.plusMonths(3))
         assertEquals(listOf("Rent", "Salary"), plan.events.map { it.payee })
         assertEquals(150000L, plan.opening)
-        assertEquals(1000.0, plan.scheduledSpending, 0.0)
-        assertEquals(29000L, plan.suggested)
         assertEquals(93, plan.days.size)
         assertEquals(listOf(150000L, 147000L), plan.knownLine.take(2))
         assertEquals(347000L, plan.knownLine.last())
         assertEquals(listOf(147000L, 347000L), plan.balances)
-        val line = forecastLine(plan.knownLine, 36500)
+        // With nothing else assumed, everyday spending is taken off evenly: 365.00 a month is 12.00 a day.
+        val line = forecastLine(plan.copy(ahead = ForecastAhead()), 36500)
         assertEquals(listOf(150000L, 145800L), line.take(2))
         assertEquals(236600L, line.last())
-        val all = forecastPlan(data, emptySet(), 3, today, today.plusMonths(3))
+        val all = forecastPlan(data, emptySet(), today, today.plusMonths(3))
         assertEquals(listOf("Rent", "Shop", "Salary"), all.events.map { it.payee })
-        val view = forecastView(data, parseReportBudget(budget(), today), setOf("b1", "b2"), 3, null, today)
+        val view = forecastView(data, parseReportBudget(budget(), today), setOf("b1", "b2"), 3, today)
         assertEquals("1,500.00", view.tiles[0].value)
         assertEquals("in 2 budget accounts", view.tiles[0].note)
         assertEquals("290.00", view.everydayText)
         assertNull(view.suggestion)
-        assertEquals("Use the suggested 290.00", forecastView(data, parseReportBudget(budget(), today), setOf("b1", "b2"), 3, 100, today).suggestion)
+        assertEquals("Balances here count known transactions only.", view.footnote)
+        assertNull("it goes by what came in: nothing typed to change", view.expected)
+        val typed = data.copy(ahead = data.ahead.copy(everyday = 100, everydayTyped = true))
+        val edited = forecastView(typed, parseReportBudget(budget(), today), setOf("b1", "b2"), 3, today)
+        assertEquals("Use the suggested 290.00" to "Typed by you, and kept with the budget.", edited.suggestion to edited.help)
     }
 
     @Test fun incomeAgainstExpenseMatchesTheDesktopTiles() {

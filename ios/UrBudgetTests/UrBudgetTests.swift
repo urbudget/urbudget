@@ -118,6 +118,46 @@ final class MoneyTests: XCTestCase {
         XCTAssertEqual(Dates.dayLabel("2026-10-21", monthFirst: true), "Wednesday, October 21, 2026")
         XCTAssertEqual(Dates.dayLabel("2026-10-21", monthFirst: false), "Wednesday, 21 October 2026")
     }
+
+    /// Days are read and written from their digits, not by a date formatter: every day must come
+    /// out as the formatter has it, and nothing but a day written exactly so is one.
+    func testDaysAreReadAndWrittenAsADateFormatterDoes() {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyy-MM-dd"
+        // Every day of 1896 to 2104 (leap centuries and not), and a day in each month of years far off.
+        var date = formatter.date(from: "1896-01-01")!
+        let end = formatter.date(from: "2105-01-01")!
+        while date < end {
+            let iso = formatter.string(from: date)
+            XCTAssertEqual(Dates.day(iso), date, iso)
+            XCTAssertEqual(Dates.iso(date), iso)
+            XCTAssertEqual(Dates.iso(date.addingTimeInterval(86_399.5)), iso, "The day's last moment is still that day")
+            date.addTimeInterval(86_400)
+        }
+        for year in [1600, 1601, 1700, 1899, 2400, 9999] {
+            for month in 1...12 {
+                for day in [1, 28] {
+                    let iso = String(format: "%04d-%02d-%02d", year, month, day)
+                    XCTAssertEqual(Dates.day(iso), formatter.date(from: iso), iso)
+                    XCTAssertEqual(Dates.day(iso).map(Dates.iso), iso)
+                }
+            }
+        }
+        // Before 1600 the formatter still answers.
+        XCTAssertEqual(Dates.day("1500-03-01"), formatter.date(from: "1500-03-01"))
+        XCTAssertEqual(Dates.iso(formatter.date(from: "1500-03-01")!), "1500-03-01")
+        XCTAssertEqual(Dates.day("2024-02-29").map(Dates.iso), "2024-02-29")
+        for wrong in ["", "2026-02-29", "2100-02-29", "2026-13-01", "2026-00-10", "2026-04-31", "2026-10-00", "2026-1-05",
+                      "2026/10/21", "2026-10-21T", " 2026-10-2", "٢٠٢٦-١٠-٢١", "2026-10-2a", "20261021", "2026-10"] {
+            XCTAssertNil(Dates.day(wrong), wrong)
+        }
+        XCTAssertFalse(Dates.isMonth("2026-13"))
+        XCTAssertEqual(Dates.addDays("2024-02-28", 2), "2024-03-01")
+        XCTAssertEqual(Dates.addMonths("2026-12", 1), "2027-01")
+    }
 }
 
 final class CategoryStatusTests: XCTestCase {
@@ -193,7 +233,7 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(snapshot.budget?.rows("categories").count, 16)
 
         // A backup opened from Files is added beside the open budget, not over it.
-        let exported = await repository.exportData()
+        let exported = try await repository.exportData()
         snapshot = try await repository.importAsNew(try XCTUnwrap(exported))
         XCTAssertEqual(snapshot.budget?.text("name"), "Fresh")
         XCTAssertEqual(snapshot.budget?.rows("categories").count, 16)
@@ -328,20 +368,19 @@ final class UsageCountsTests: XCTestCase {
     }
 }
 
-/// When the app asks for a rating (AppRating): after real use, once per version, as a saved form closes.
+/// When the app asks for a rating (AppRating): after real use, four months apart, as a saved form closes.
 @MainActor
 final class AppRatingTests: XCTestCase {
-    func testItWaitsForRealUse() {
-        let ready = { (days: Int, saves: Int, first: String?, asked: String?) in
-            AppRating.ready(days: days, saves: saves, firstDay: first, today: "2026-12-01", askedVersion: asked, version: "1.0.1")
+    func testItWaitsForRealUseAndFourMonthsBetweenAsks() {
+        let ready = { (days: Int, saves: Int, asked: String?) in
+            AppRating.ready(days: days, saves: saves, askedDay: asked, today: "2026-12-01")
         }
-        XCTAssertTrue(ready(5, 10, "2026-11-24", nil))
-        XCTAssertFalse(ready(4, 10, "2026-11-24", nil), "fewer than five days of use")
-        XCTAssertFalse(ready(5, 9, "2026-11-24", nil), "fewer than ten transactions saved")
-        XCTAssertFalse(ready(5, 10, "2026-11-25", nil), "first opened under a week ago")
-        XCTAssertFalse(ready(5, 10, nil, nil), "never opened")
-        XCTAssertFalse(ready(5, 10, "2026-11-24", "1.0.1"), "already asked in this version")
-        XCTAssertTrue(ready(5, 10, "2026-11-24", "1.0.0"), "asked in an earlier version")
+        XCTAssertTrue(ready(3, 5, nil))
+        XCTAssertFalse(ready(2, 5, nil), "fewer than three days of use")
+        XCTAssertFalse(ready(3, 4, nil), "fewer than five transactions saved")
+        XCTAssertFalse(ready(3, 5, "2026-08-04"), "asked 119 days ago")
+        XCTAssertTrue(ready(3, 5, "2026-08-03"), "asked 120 days ago")
+        XCTAssertFalse(ready(3, 5, "soon"), "a day it can't read never asks")
     }
 
     func testItCountsDaysOnceEachAndAsksOnlyAsTheFormCloses() throws {
@@ -350,18 +389,38 @@ final class AppRatingTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         let rating = AppRating(defaults: defaults)
-        for day in ["2026-11-01", "2026-11-01", "2026-11-02", "2026-11-03", "2026-11-05", "2026-11-09"] { rating.opened(today: day) }
-        XCTAssertEqual(defaults.integer(forKey: AppRating.Key.days), 5)
-        XCTAssertEqual(defaults.string(forKey: AppRating.Key.firstDay), "2026-11-01")
-        for _ in 0..<9 { rating.saved(closing: true, today: "2026-11-09", version: "1.0.1") }
+        for day in ["2026-11-01", "2026-11-01", "2026-11-02", "2026-11-05"] { rating.opened(today: day) }
+        XCTAssertEqual(defaults.integer(forKey: AppRating.Key.days), 3)
+        for _ in 0..<4 { rating.saved(closing: true, today: "2026-11-05") }
         XCTAssertFalse(rating.due)
-        rating.saved(closing: false, today: "2026-11-09", version: "1.0.1")
+        rating.saved(closing: false, today: "2026-11-05")
         XCTAssertFalse(rating.due, "Save & add another keeps the form open")
-        rating.saved(closing: true, today: "2026-11-09", version: "1.0.1")
+        rating.saved(closing: true, today: "2026-11-05")
         XCTAssertTrue(rating.due)
+        XCTAssertEqual(defaults.string(forKey: AppRating.Key.askedDay), "2026-11-05")
         rating.due = false
-        rating.saved(closing: true, today: "2026-11-10", version: "1.0.1")
-        XCTAssertFalse(rating.due, "once per version")
+        rating.saved(closing: true, today: "2026-11-06")
+        XCTAssertFalse(rating.due, "asked yesterday")
+        rating.saved(closing: true, today: "2027-03-05")
+        XCTAssertTrue(rating.due, "120 days on")
+    }
+
+    /// 1.0.8 and earlier kept the version they asked in, not the day.
+    func testAnAskByAnEarlierVersionWaitsFourMonthsFromTheUpdate() throws {
+        let suite = "AppRatingUpdateTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("1.0.8", forKey: AppRating.Key.askedVersion)
+        defaults.set(6, forKey: AppRating.Key.days)
+        defaults.set(12, forKey: AppRating.Key.saves)
+        let rating = AppRating(defaults: defaults)
+        rating.opened(today: "2026-12-10")
+        rating.saved(closing: true, today: "2026-12-10")
+        XCTAssertFalse(rating.due)
+        rating.opened(today: "2027-04-09")
+        rating.saved(closing: true, today: "2027-04-09")
+        XCTAssertTrue(rating.due, "120 days after the update")
     }
 }
 
@@ -628,5 +687,86 @@ final class ReimbursementsTests: XCTestCase {
         XCTAssertTrue(Reimbursements.Links(budget: budget, transaction: "orphan").pays.isEmpty, "No row for spending that's gone")
         XCTAssertTrue(Reimbursements.Links(budget: budget, transaction: "itself").pays.isEmpty, "Its own line isn't another expense")
         XCTAssertNil(Reimbursements.Links(budget: budget, transaction: "gone").status)
+    }
+}
+
+/// An account's register shows a transaction from that account's side. Its flag there is the one
+/// Flag writes for that side, and the selection keeps to the rows the register lists.
+final class RegisterSidesTests: XCTestCase {
+    /// Spending, flagged in its own account.
+    private let shop: JSON = ["id": "shop", "date": "2026-10-10", "accountId": "checking", "amount": .int(-500), "payee": "Shop", "flag": "red",
+                              "transferAccountId": .null, "splits": [["amount": .int(-500), "categoryId": "food"]]]
+    /// A transfer flagged from the account it goes to: its own side has none.
+    private let move: JSON = ["id": "move", "date": "2026-10-11", "accountId": "checking", "amount": .int(-2_000), "payee": "", "flag": .null,
+                              "transferAccountId": "savings", "transferSource": ["flag_color": "blue"],
+                              "splits": [["amount": .int(-2_000), "categoryId": .null]]]
+    /// A split flagged in its own account, with a line that transfers to the card and was flagged
+    /// from the card's register.
+    private let split: JSON = ["id": "split", "date": "2026-10-12", "accountId": "checking", "amount": .int(-3_000), "payee": "Mixed", "flag": "green",
+                               "transferAccountId": .null,
+                               "splits": [["amount": .int(-1_000), "categoryId": "food"],
+                                          ["amount": .int(-2_000), "categoryId": .null, "transferAccountId": "card",
+                                           "transferSource": ["flag_color": "purple"]]]]
+
+    private var budget: JSON {
+        ["accounts": [["id": "checking", "kind": "cash"], ["id": "savings", "kind": "cash"], ["id": "card", "kind": "credit"]],
+         "categories": [["id": "food", "name": "Groceries"]],
+         "transactions": .array([shop, move, split])]
+    }
+
+    func testAFlagIsReadFromTheSideFlagWritesItOn() {
+        // Its own account, and the register of every account, show the transaction's own flag.
+        XCTAssertEqual(registerFlag(shop, account: "checking"), "red")
+        XCTAssertEqual(registerFlag(shop, account: ""), "red")
+        XCTAssertEqual(registerFlag(move, account: "checking"), "")
+        XCTAssertEqual(registerFlag(move, account: ""), "")
+        // The account a transfer goes to has its own.
+        XCTAssertEqual(registerFlag(move, account: "savings"), "blue")
+        // So does the account a split's line transfers to.
+        XCTAssertEqual(registerFlag(split, account: "checking"), "green")
+        XCTAssertEqual(registerFlag(split, account: "card"), "purple")
+        XCTAssertEqual(registerFlag(shop, account: "card"), "", "An account it isn't in has none")
+    }
+
+    func testAnAccountsFlagFilterFindsWhatItsRowsShow() {
+        let index = RegisterIndex(budget: budget)
+        func found(_ account: String, _ flag: String) -> Set<String> { Set(index.matching(.init(account: account, flag: flag)).map(\.id)) }
+        let entries = Dictionary(uniqueKeysWithValues: index.entries.map { ($0.id, $0) })
+        XCTAssertEqual(entries["move"]?.flag(for: "savings"), "blue")
+        XCTAssertEqual(entries["move"]?.flag(for: "checking"), "")
+        XCTAssertEqual(entries["split"]?.flag(for: "card"), "purple")
+        XCTAssertEqual(entries["split"]?.flag(for: ""), "green")
+
+        XCTAssertEqual(found("savings", "blue"), ["move"])
+        XCTAssertEqual(found("savings", "__any"), ["move"])
+        XCTAssertEqual(found("savings", "__none"), [])
+        XCTAssertEqual(found("card", "purple"), ["split"])
+        XCTAssertEqual(found("card", "green"), [], "The split's own flag is its own account's")
+        XCTAssertEqual(found("checking", "__any"), ["shop", "split"])
+        XCTAssertEqual(found("checking", "__none"), ["move"])
+        XCTAssertEqual(found("checking", "blue"), [])
+        // Every account's register goes by the transaction's own flag.
+        XCTAssertEqual(found("", "__any"), ["shop", "split"])
+        XCTAssertEqual(found("", "blue"), [])
+    }
+
+    func testASelectionKeepsToTheRowsListed() {
+        let listed = ["a", "b", "c", "d"]
+        XCTAssertEqual(TransactionsList.selection(["a", "c"], among: listed), ["a", "c"])
+        // A search or a filter took a row out of the list: it's no longer picked.
+        XCTAssertEqual(TransactionsList.selection(["a", "x", "d"], among: listed), ["a", "d"])
+        XCTAssertEqual(TransactionsList.selection(["x", "y"], among: listed), [])
+        XCTAssertEqual(TransactionsList.selection([], among: listed), [])
+        XCTAssertEqual(TransactionsList.selection(["a"], among: [String]()), [])
+    }
+
+    /// A filter change picks its rows at once on a register of a few thousand, and a very long
+    /// one works them out off the main thread.
+    func testOnlyAVeryLongRegisterWaitsForItsRows() {
+        XCTAssertTrue(TransactionsList.picksAtOnce(rows: 0))
+        XCTAssertTrue(TransactionsList.picksAtOnce(rows: 3_000))
+        XCTAssertTrue(TransactionsList.picksAtOnce(rows: TransactionsList.mostRowsPickedAtOnce))
+        XCTAssertFalse(TransactionsList.picksAtOnce(rows: TransactionsList.mostRowsPickedAtOnce + 1))
+        XCTAssertFalse(TransactionsList.picksAtOnce(rows: 20_000))
     }
 }

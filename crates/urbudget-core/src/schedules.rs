@@ -355,10 +355,21 @@ pub fn occurrence(s: &Schedule, due: &str, date: &str) -> Transaction {
     t.extra.remove("createdAt");
     t
 }
+/// Enters scheduled transactions and moves their schedules on. Returns how many were added.
+/// - With neither `selected` nor `only`: every occurrence due up to `through`, each on its own
+///   date, of every schedule that isn't paused.
+/// - With `only`, a schedule's id: the same, for that schedule and no other (saving a due
+///   schedule enters it, not whatever else is due).
+/// - With `selected`, a schedule's id: that schedule's next occurrence alone, due or not, dated
+///   `through`.
+///
+/// A schedule asked for by id is entered even while paused. With `skip`, the occurrences are
+/// passed over rather than entered.
 pub fn apply(
     b: &mut Budget,
     through: &str,
     selected: Option<&str>,
+    only: Option<&str>,
     skip: bool,
 ) -> Result<usize, String> {
     date(through)?;
@@ -371,8 +382,9 @@ pub fn apply(
         if t.splits.iter().any(|s| crate::ledger::transfer(s).is_some()) { t.splits.len() } else { 1 }).sum();
     let mut occurrences = 0usize;
     let now = stamp_now();
+    let asked = selected.is_some() || only.is_some();
     for s in &mut schedules {
-        if selected.is_some_and(|id| id != s.id) || (selected.is_none() && s.paused) {
+        if selected.is_some_and(|id| id != s.id) || only.is_some_and(|id| id != s.id) || (!asked && s.paused) {
             continue;
         }
         let mut iterations = 0;
@@ -727,7 +739,7 @@ mod tests {
         schedules[0].frequency = "daily".into();
         b.extra.insert("schedules".into(), json!(schedules));
         let original = b.clone();
-        assert!(apply(&mut b, "2015-01-01", None, false).unwrap_err().contains("supported transaction size"));
+        assert!(apply(&mut b, "2015-01-01", None, None, false).unwrap_err().contains("supported transaction size"));
         assert_eq!(b, original);
     }
 
@@ -799,7 +811,7 @@ mod tests {
         t.set_created_at("2026-09-01T08:00:00.000Z");
         let mut b = scheduled(t);
         let before = stamp_now();
-        apply(&mut b, "2026-10-01", None, false).unwrap();
+        apply(&mut b, "2026-10-01", None, None, false).unwrap();
         let entered = b.transactions.iter().find(|t| t.id == "scheduled:test:2026-10-01").unwrap();
         assert!(entered.created_at().is_some_and(|at| at >= before.as_str()), "{:?}", entered.created_at());
     }
@@ -812,7 +824,7 @@ mod tests {
         t.splits[0].extra.insert("transferAccountId".into(), json!("cash"));
         t.splits[0].extra.insert("bankImportIds".into(), json!(["old-destination"]));
         let mut b = scheduled(t);
-        apply(&mut b, "2026-10-01", None, false).unwrap();
+        apply(&mut b, "2026-10-01", None, None, false).unwrap();
         let entered = &b.transactions[0];
         assert!(!entered.extra.contains_key("bankImportIds") && !entered.extra.contains_key("bankImportMatches"));
         assert!(!entered.splits[0].extra.contains_key("bankImportIds"));
@@ -838,7 +850,7 @@ mod tests {
         b.accounts.push(tracking);
         validate(&b).unwrap();
         assert_eq!(upcoming(&b, "2026-10").unwrap().get("food"), Some(&5000));
-        apply(&mut b, "2026-10-01", None, false).unwrap();
+        apply(&mut b, "2026-10-01", None, None, false).unwrap();
         assert_eq!(calculate(&b, "2026-10").unwrap().categories[0].activity, -5000);
 
         let mut t = crate::domain::tests::purchase();
@@ -1048,9 +1060,9 @@ mod tests {
                 transaction: t
             }]),
         );
-        assert_eq!(apply(&mut b, "2026-03-01", None, false).unwrap(), 2);
-        assert_eq!(apply(&mut b, "2026-03-01", None, false).unwrap(), 0);
-        assert_eq!(apply(&mut b, "2026-03-15", Some("s"), false).unwrap(), 1);
+        assert_eq!(apply(&mut b, "2026-03-01", None, None, false).unwrap(), 2);
+        assert_eq!(apply(&mut b, "2026-03-01", None, None, false).unwrap(), 0);
+        assert_eq!(apply(&mut b, "2026-03-15", Some("s"), None, false).unwrap(), 1);
         assert_eq!(
             read(&b).unwrap()[0].next_date.as_deref(),
             Some("2026-04-30")
@@ -1108,8 +1120,8 @@ mod tests {
         assert_eq!(s.transaction.memo, "October");
         // Nothing more to move; on its date it's entered, and the one-time schedule is done.
         assert_eq!(schedule_future(&mut b, "2026-10-19").unwrap(), 0);
-        assert_eq!(apply(&mut b, "2026-10-23", None, false).unwrap(), 0);
-        assert_eq!(apply(&mut b, "2026-10-24", None, false).unwrap(), 1);
+        assert_eq!(apply(&mut b, "2026-10-23", None, None, false).unwrap(), 0);
+        assert_eq!(apply(&mut b, "2026-10-24", None, None, false).unwrap(), 1);
         assert!(read(&b).unwrap().is_empty());
         let entered = b.transactions.last().unwrap();
         assert_eq!((entered.id.as_str(), entered.date.as_str()), ("scheduled:ahead:2026-10-24", "2026-10-24"));
@@ -1119,9 +1131,75 @@ mod tests {
     fn skipping_a_one_time_schedule_removes_it() {
         let mut b = cash_budget(vec![spend("ahead", "2026-10-24")]);
         schedule_future(&mut b, "2026-10-19").unwrap();
-        assert_eq!(apply(&mut b, "2026-10-19", Some("ahead"), true).unwrap(), 0);
+        assert_eq!(apply(&mut b, "2026-10-19", Some("ahead"), None, true).unwrap(), 0);
         assert!(read(&b).unwrap().is_empty());
         assert!(b.transactions.is_empty());
+    }
+
+    #[test]
+    fn only_enters_one_schedules_due_occurrences_and_leaves_the_rest() {
+        let schedule = |id: &str, due: &str, frequency: &str| Schedule {
+            extra: Default::default(),
+            id: id.into(),
+            next_date: Some(due.into()),
+            anchor_date: due.into(),
+            frequency: frequency.into(),
+            paused: false,
+            transaction: spend(id, due),
+        };
+        let mut b = cash_budget(vec![]);
+        // All three are due on the 10th of October, Rent three months over.
+        b.extra.insert("schedules".into(), json!(vec![
+            schedule("rent", "2026-08-05", "monthly"),
+            schedule("gym", "2026-09-20", "weekly"),
+            schedule("netflix", "2026-10-01", "never"),
+        ]));
+        let next_date = |b: &Budget, id: &str| read(b).unwrap().into_iter().find(|s| s.id == id).and_then(|s| s.next_date);
+
+        assert_eq!(apply(&mut b, "2026-10-10", None, Some("rent"), false).unwrap(), 3);
+        let entered: Vec<_> = b.transactions.iter().map(|t| (t.id.as_str(), t.date.as_str())).collect();
+        assert_eq!(entered, [
+            ("scheduled:rent:2026-08-05", "2026-08-05"),
+            ("scheduled:rent:2026-09-05", "2026-09-05"),
+            ("scheduled:rent:2026-10-05", "2026-10-05"),
+        ]);
+        assert_eq!(next_date(&b, "rent").as_deref(), Some("2026-11-05"));
+        assert_eq!(next_date(&b, "gym").as_deref(), Some("2026-09-20"));
+        assert_eq!(next_date(&b, "netflix").as_deref(), Some("2026-10-01"));
+        // Asked again, it has nothing more due; the other two still wait for the usual run.
+        assert_eq!(apply(&mut b, "2026-10-10", None, Some("rent"), false).unwrap(), 0);
+        assert_eq!(apply(&mut b, "2026-10-10", None, None, false).unwrap(), 4);
+        assert_eq!(next_date(&b, "gym").as_deref(), Some("2026-10-11"));
+        assert_eq!(next_date(&b, "netflix"), None);
+    }
+
+    #[test]
+    fn only_waits_for_the_due_date_and_enters_a_paused_schedule_asked_for() {
+        let mut b = cash_budget(vec![spend("ahead", "2026-10-24")]);
+        schedule_future(&mut b, "2026-10-19").unwrap();
+        // Not due yet, so it waits: `selected` is the way to enter one early.
+        assert_eq!(apply(&mut b, "2026-10-23", None, Some("ahead"), false).unwrap(), 0);
+        assert_eq!(read(&b).unwrap().len(), 1);
+        // Once due it's entered on its own day, not the day it was asked for, and a one-time schedule is done.
+        assert_eq!(apply(&mut b, "2026-10-30", None, Some("ahead"), false).unwrap(), 1);
+        assert!(read(&b).unwrap().is_empty());
+        let entered = b.transactions.last().unwrap();
+        assert_eq!((entered.id.as_str(), entered.date.as_str()), ("scheduled:ahead:2026-10-24", "2026-10-24"));
+        // An id no schedule has enters nothing.
+        assert_eq!(apply(&mut b, "2026-10-30", None, Some("gone"), false).unwrap(), 0);
+
+        // The usual run leaves a paused schedule; asked for by id, it's entered.
+        b.extra.insert("schedules".into(), json!([Schedule { extra: Default::default(),
+            id: "paused".into(),
+            next_date: Some("2026-10-28".into()),
+            anchor_date: "2026-10-28".into(),
+            frequency: "never".into(),
+            paused: true,
+            transaction: spend("paused", "2026-10-28"),
+        }]));
+        assert_eq!(apply(&mut b, "2026-10-30", None, None, false).unwrap(), 0);
+        assert_eq!(apply(&mut b, "2026-10-30", None, Some("paused"), false).unwrap(), 1);
+        assert_eq!(b.transactions.last().unwrap().date, "2026-10-28");
     }
 
     #[test]
@@ -1210,9 +1288,9 @@ mod tests {
         let mapped_id = |budget: &Budget| read(budget).unwrap().into_iter()
             .find(|s| s.transaction.id == long_id).unwrap().id;
         assert_eq!(mapped_id(&b), mapped_id(&reversed));
-        assert_eq!(apply(&mut b, "2026-10-24", None, false).unwrap(), 3);
+        assert_eq!(apply(&mut b, "2026-10-24", None, None, false).unwrap(), 3);
         assert_eq!(b.transactions.len(), 3);
         assert_eq!(b.transactions.iter().map(|t| &t.id).collect::<HashSet<_>>().len(), 3);
-        assert_eq!(apply(&mut b, "2026-10-24", None, false).unwrap(), 0);
+        assert_eq!(apply(&mut b, "2026-10-24", None, None, false).unwrap(), 0);
     }
 }

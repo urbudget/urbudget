@@ -75,7 +75,8 @@ internal data class ArrangeStart(val tab: String = "categories", val focus: Stri
  */
 @Composable
 internal fun ArrangeCategoriesScreen(budget: JSONObject, vm: BudgetViewModel, start: ArrangeStart, close: () -> Unit) {
-    val openedBudget = remember { budget }
+    // The budget this was opened on. Done saves to it however it has changed meanwhile, and to no other.
+    val openedIdentity = remember { vm.state.value.budgetIdentity }
     val original = remember { arrangement(budget) }
     var groups by remember { mutableStateOf(original) }
     var tab by rememberSaveable { mutableStateOf(start.tab) }
@@ -88,12 +89,19 @@ internal fun ArrangeCategoriesScreen(budget: JSONObject, vm: BudgetViewModel, st
     val toast = LocalToast.current
     val changed = groups != original
     val cancel = { if (changed) discarding = true else close() }
+    // Done closes the screen once the arrangement is sent to be saved. A sync or an import while
+    // arranging doesn't stop it: the engine applies an arrangement to the budget as it is by then, and
+    // whatever the arrangement doesn't list (a category or group that arrived meanwhile) keeps its
+    // place. Only another budget opened meanwhile does, and then the screen stays, the arrangement
+    // still on it, under the message saying why.
     val done = {
-        if (changed) withCurrentBudget(openedBudget, vm) {
+        if (!changed) close()
+        else if (vm.state.value.budgetIdentity != openedIdentity) vm.notifyError(Words[R.string.editor_budget_switched])
+        else {
             vm.runCommand("workflow", JSONObject().put("action", arrangeAction(groups)))
             toast(Words[R.string.arrange_saved], true)
+            close()
         }
-        close()
     }
     val edit = { next: List<ArrangeGroup> -> groups = next; focus = null }
     ScreenWindow(cancel) {
@@ -303,14 +311,16 @@ internal fun MoveToGroupSheet(title: String, groups: List<Pair<String, Int>>, cu
     }
 }
 
-/** A new group's name, refused while it's blank or another group has it. */
+/** A new group's name, refused while it's blank, another group has it, or it's the hidden categories' heading. */
 @Composable
 internal fun GroupNameDialog(existing: List<String>, close: () -> Unit, done: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     val taken = name.trim() in existing
-    FormDialog(stringResource(R.string.group_new), close, confirm = stringResource(R.string.common_add), onConfirm = { done(name.trim()) }, enabled = name.isNotBlank() && !taken) {
+    val reserved = reservedGroupName(name)
+    FormDialog(stringResource(R.string.group_new), close, confirm = stringResource(R.string.common_add), onConfirm = { done(name.trim()) }, enabled = name.isNotBlank() && !taken && !reserved) {
         Field(name, { name = it }, stringResource(R.string.group_name))
         if (taken) FormError(stringResource(R.string.group_name_taken, name.trim()))
+        else if (reserved) FormError(stringResource(R.string.group_name_reserved, name.trim()))
     }
 }
 

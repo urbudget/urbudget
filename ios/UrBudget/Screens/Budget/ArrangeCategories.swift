@@ -94,11 +94,10 @@ struct ArrangeStart: Hashable {
 struct ArrangeCategoriesView: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    var start = ArrangeStart()
-    @State private var original: [ArrangeGroup] = []
-    @State private var groups: [ArrangeGroup] = []
-    @State private var loaded = false
-    @State private var tab = ArrangeStart.Tab.categories
+    var start: ArrangeStart
+    @State private var original: [ArrangeGroup]
+    @State private var groups: [ArrangeGroup]
+    @State private var tab: ArrangeStart.Tab
     @State private var selected: Set<String> = []
     @State private var focus: String?
     @State private var picking = false
@@ -107,6 +106,19 @@ struct ArrangeCategoriesView: View {
     @State private var discarding = false
     @State private var saving = false
     @State private var error: String?
+
+    /// `budget`: the budget as whoever presents the sheet has it. Its groups are listed, on the
+    /// tab asked for, from the first frame: filled in as the sheet appeared, it rose on an empty
+    /// list and was built again with the rows (and a start on Groups had its mark taken off by
+    /// the change of tab).
+    init(start: ArrangeStart = ArrangeStart(), budget: JSON?) {
+        self.start = start
+        let groups = budget.map(Arrangement.of) ?? []
+        _original = State(initialValue: groups)
+        _groups = State(initialValue: groups)
+        _tab = State(initialValue: start.tab)
+        _focus = State(initialValue: start.focus)
+    }
 
     private var changed: Bool { groups != original }
     /// The selected categories' ids (the list selects lines by theirs).
@@ -176,22 +188,16 @@ struct ArrangeCategoriesView: View {
             }
             .alert("New group", isPresented: $addingGroup) {
                 TextField("Group name", text: $newGroup).wordsCapitalized()
+                let name = newGroup.trimmingCharacters(in: .whitespaces)
                 Button("Add") {
-                    let name = newGroup.trimmingCharacters(in: .whitespaces)
                     if !name.isEmpty && !groups.contains(where: { $0.name == name }) { edit(groups + [ArrangeGroup(name: name, categories: [])]) }
                 }
+                // Off for no name or a name already taken, as where a category is moved to a new group.
+                .disabled(name.isEmpty || groups.contains { $0.name == name })
                 Button("Cancel", role: .cancel) {}
             }
         }
         .interactiveDismissDisabled(changed)
-        .onAppear {
-            guard !loaded, let budget = store.budget else { return }
-            loaded = true
-            original = Arrangement.of(budget)
-            groups = original
-            tab = start.tab
-            focus = start.focus
-        }
     }
 
     private func edit(_ next: [ArrangeGroup]) {

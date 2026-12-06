@@ -31,11 +31,12 @@ enum AmountPad {
         return negative ? -value : value
     }
 
+    /// An amount or an operator. Made once: the keypad asks for a sum's parts several times a key.
+    private static let token = try! NSRegularExpression(pattern: #"-?\d[\d,]*(?:\.\d*)?|\.\d+|[×÷+−]"#)
+
     static func tokens(_ text: String) -> [String] {
-        let pattern = #"-?\d[\d,]*(?:\.\d*)?|\.\d+|[×÷+−]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         let range = NSRange(text.startIndex..., in: text)
-        return regex.matches(in: text, range: range).compactMap { Range($0.range, in: text).map { String(text[$0]) } }
+        return token.matches(in: text, range: range).compactMap { Range($0.range, in: text).map { String(text[$0]) } }
     }
 
     /// What the keypad shows, in cents: × and ÷ before + and −. Nil when it ends on an operator or divides by zero.

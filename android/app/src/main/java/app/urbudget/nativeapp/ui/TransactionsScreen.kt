@@ -121,6 +121,14 @@ private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, fil
     return RegisterContent(lines, index.awaitingApproval(filter.account))
 }
 
+/** What Export asks the engine for, of what the list shows: an account's own transactions, and with a search or a filter on, the lines it leaves ([ids]). */
+private fun exportRequest(account: String, filter: RegisterIndex.Filter, ids: List<String>): JSONObject {
+    val shown = JSONObject()
+    if (account.isNotBlank()) shown.put("accountId", account)
+    if (filter != RegisterIndex.Filter()) shown.put("ids", JSONArray(ids))
+    return shown
+}
+
 /**
  * Works the whole register's first view (every account, nothing filtered, newest first) out ahead
  * while another page is open (App.kt), as the register itself keeps it.
@@ -230,7 +238,7 @@ private fun backChip(entry: RegisterIndex.Entry, currency: String): TxChip? {
 }
 
 /** Date range presets, as the desktop's register offers them. */
-private fun datePreset(id: String, earliest: String?): Pair<String, String> {
+private fun datePreset(id: String): Pair<String, String> {
     val now = YearMonth.now()
     fun months(back: Long) = now.minusMonths(back).atDay(1).toString() to now.atEndOfMonth().toString()
     return when (id) {
@@ -241,7 +249,7 @@ private fun datePreset(id: String, earliest: String?): Pair<String, String> {
         "last12" -> months(11)
         "ytd" -> now.withMonth(1).atDay(1).toString() to now.atEndOfMonth().toString()
         "lastYear" -> YearMonth.of(now.year - 1, 1).atDay(1).toString() to YearMonth.of(now.year - 1, 12).atEndOfMonth().toString()
-        else -> (earliest ?: "") to ""
+        else -> "" to ""
     }
 }
 private val datePresets = listOf("thisMonth" to R.string.range_this_month, "lastMonth" to R.string.range_last_month, "last3" to R.string.range_last_3_months,
@@ -256,7 +264,7 @@ private val datePresets = listOf("thisMonth" to R.string.range_this_month, "last
  */
 @Composable
 internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accountFilter: String, categoryFilter: String, onBack: (() -> Unit)?,
-                                setCategory: (String) -> Unit, edit: (JSONObject) -> Unit, add: () -> Unit, editAccount: (JSONObject) -> Unit,
+                                edit: (JSONObject) -> Unit, add: () -> Unit, editAccount: (JSONObject) -> Unit,
                                 reconcile: (JSONObject) -> Unit, editSchedule: (JSONObject?) -> Unit, vm: BudgetViewModel,
                                 bar: @Composable RowScope.() -> Unit, setDockHidden: (Boolean) -> Unit,
                                 initialFrom: String = "", initialThrough: String = "", initialSearch: String = "", payCard: (String) -> Unit = {}, openAccount: (String) -> Unit = {},
@@ -266,6 +274,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     var searching by rememberSaveable { mutableStateOf(initialSearch.isNotEmpty()) }
     var search by rememberSaveable { mutableStateOf(initialSearch) }
     var status by rememberSaveable { mutableStateOf("") }
+    // The category shown: the one the register was opened on ([categoryFilter], which names it to the
+    // rest of the app), until another is chosen here ("Needs a category", the Filters sheet), as any
+    // other filter is.
+    var category by rememberSaveable { mutableStateOf(categoryFilter) }
     var flagFilter by rememberSaveable { mutableStateOf("") }
     var from by rememberSaveable { mutableStateOf(initialFrom) }
     var through by rememberSaveable { mutableStateOf(initialThrough) }
@@ -284,18 +296,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // Schedules start folded or open as Settings says; the band switches them.
     val upcomingOpen = LocalPreferences.current.showUpcoming
     var scheduledOpen by rememberSaveable { mutableStateOf(upcomingOpen) }
-    var csv by remember { mutableStateOf("") }
     val selecting = selected.isNotEmpty()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        val content = csv
-        if (uri != null) scope.launch {
-            runCatching { withContext(Dispatchers.IO) { replacing { mode -> context.contentResolver.openOutputStream(uri, mode) }?.bufferedWriter()?.use { it.write(content) } ?: error(context.getString(R.string.export_destination_failed)) } }
-                .onFailure { vm.notifyError(it.message ?: context.getString(R.string.export_register_failed)) }
-        }
-    }
     DisposableEffect(selecting) { setDockHidden(selecting); onDispose { setDockHidden(false) } }
     BackHandler(selecting) { selected = emptySet() }
     BackHandler(searching && !selecting) { searching = false; search = "" }
@@ -315,13 +319,15 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val flags = remember(budget, language) { flagChoices(budget) }
     val minimumAmount = remember(budget, minimum) { if (minimum.isBlank()) null else runCatching { amountValue(minimum) }.getOrNull() }
     val maximumAmount = remember(budget, maximum) { if (maximum.isBlank()) null else runCatching { amountValue(maximum) }.getOrNull() }
-    val filter = remember(accountFilter, status, categoryFilter, flagFilter, from, through, minimum, maximum, minimumAmount, maximumAmount, query, order) {
-        RegisterIndex.Filter(accountFilter, status, categoryFilter, flagFilter, from, through, minimumAmount, maximumAmount,
+    val filter = remember(accountFilter, status, category, flagFilter, from, through, minimum, maximum, minimumAmount, maximumAmount, query, order) {
+        RegisterIndex.Filter(accountFilter, status, category, flagFilter, from, through, minimumAmount, maximumAmount,
             minimum.isNotBlank() && minimumAmount == null || maximum.isNotBlank() && maximumAmount == null, query, order)
     }
     val today = LocalDate.now().toString()
     // One visit to this register: what's on it (the holdings card's broker answer) is asked for again each time it opens.
     val visit = remember { Fresh.of(Any()) }
+    // An investment account's Sync is held here, above the list: its card leaves as the list is scrolled, and the sync carries on.
+    val holdingsSync = rememberHoldingsSync(accountFilter)
     // The lines are kept, so coming back to this register opens on them rather than on a loading bar;
     // after an edit made elsewhere, or while a search or filter changes, the last lines stand in
     // (taking no taps) while the new ones are worked out. Another account's or category's never do.
@@ -340,7 +346,29 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     var said by remember { mutableStateOf<Any?>(null) }
     val approvedIn = approvals.approvedIn
     LaunchedEffect(approvedIn) { if (approvedIn != null) { delay(1600); said = approvedIn } }
-    val latestLines by rememberUpdatedState(page.value)
+    val latestPage by rememberUpdatedState(page)
+    val latestFilter by rememberUpdatedState(filter)
+    // What Export writes is made when it's tapped and held while the system's picker is open. Android
+    // may put the app away meanwhile: started again with a file chosen, it has nothing held, and makes
+    // the export again from what the list shows once its lines are back.
+    var csv by remember { mutableStateOf("") }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val made = csv
+        if (uri != null) scope.launch {
+            try {
+                val content = if (made.isNotEmpty()) made else {
+                    val shown = snapshotFlow { latestPage }.first { it.current || it.error != null }
+                    val ids = shown.takeIf { it.current }?.value?.lines?.mapNotNull { (it as? TxLine)?.id } ?: error(context.getString(R.string.export_register_failed))
+                    vm.await("exportRegister", exportRequest(accountFilter, latestFilter, ids)).getOrThrow().text("items")
+                }
+                withContext(Dispatchers.IO) { replacing { mode -> context.contentResolver.openOutputStream(uri, mode) }?.bufferedWriter()?.use { it.write(content) } ?: error(context.getString(R.string.export_destination_failed)) }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (failure: Throwable) {
+                vm.notifyError(failure.message ?: context.getString(R.string.export_register_failed))
+            }
+        }
+    }
     // "Show in the budget" on an assistant's card that names transactions: they're selected here, in
     // the register's own selection, with the search and filters that could hide them put away and
     // the first of them in view. Each request is taken once, so coming back doesn't select them again.
@@ -350,11 +378,12 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         val target = showing?.takeIf { it.key != shownKey && it.what.transactions.isNotEmpty() } ?: return@LaunchedEffect
         shownKey = target.key
         val wanted = target.what.transactions.toSet()
-        val unfiltered = search.isEmpty() && status.isEmpty() && flagFilter.isEmpty() && from.isEmpty() && through.isEmpty() && minimum.isEmpty() && maximum.isEmpty()
-        val before = latestLines
-        searching = false; search = ""; status = ""; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""
-        // The whole register's lines: the ones here now, or the next ones once the filters are gone.
-        val whole = snapshotFlow { latestLines }.first { it != null && (unfiltered || it !== before) }?.lines.orEmpty()
+        searching = false; search = ""; status = ""; category = categoryFilter; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""
+        // The whole register's lines as the budget is now, once they're worked out: the ones kept from
+        // before a change (the assistant's own, which the card is about) or standing in for the last
+        // filter's don't have what was just added. The order isn't a filter: it stays as chosen.
+        val unfiltered = RegisterIndex.Filter(account = accountFilter, category = categoryFilter)
+        val whole = snapshotFlow { latestPage.takeIf { it.current && latestFilter.copy(order = "newest") == unfiltered } }.first { it != null }?.value?.lines.orEmpty()
         // One that has gone from the budget since the card was made isn't there to select.
         val found = whole.mapNotNullTo(LinkedHashSet()) { line -> (line as? TxLine)?.id?.takeIf { it in wanted } }
         selected = found
@@ -377,8 +406,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // rather than landing above the screen's edge as the list holds its first line in place.
     val noticeShown = (toApprove > 0 || approvedHere) && status != "approval" && selected.isEmpty()
     KeepAtTop(registerList, noticeShown to selected.isEmpty())
-    val schedules = remember(budget, accountFilter, categoryFilter) {
-        if (categoryFilter.isNotBlank()) emptyList() else budget.rows("schedules").filter { schedule ->
+    val schedules = remember(budget, accountFilter, category) {
+        if (category.isNotBlank()) emptyList() else budget.rows("schedules").filter { schedule ->
             // A schedule with no next date has finished.
             val t = schedule.optJSONObject("transaction") ?: return@filter false
             schedule.text("nextDate").isNotBlank() && (accountFilter.isBlank() || t.text("accountId") == accountFilter || t.text("transferAccountId") == accountFilter)
@@ -392,17 +421,16 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         }
         soon.filter { it > 0 }.sum() to soon.filter { it < 0 }.sum()
     }
-    // The Filters pill counts what its sheet sets; dates have their own pill.
-    val sheetFilters = listOf(status, flagFilter, minimum, maximum).count { it.isNotBlank() } + if (order != "newest") 1 else 0
+    // The Filters pill counts what its sheet sets (a category other than the one the register opened on is one); dates have their own pill.
+    val sheetFilters = listOf(status, flagFilter, minimum, maximum).count { it.isNotBlank() } + (if (order != "newest") 1 else 0) + (if (category != categoryFilter) 1 else 0)
     val activeFilters = sheetFilters + if (from.isNotBlank() || through.isNotBlank()) 1 else 0
     val title = when {
         account != null -> account.text("name")
-        categoryFilter == "__none" -> stringResource(R.string.category_uncategorized)
-        categoryFilter == Unassigned -> stringResource(R.string.category_unassigned)
-        categoryFilter.isNotBlank() -> categories[categoryFilter] ?: stringResource(R.string.category_fallback)
+        category == "__none" -> stringResource(R.string.category_uncategorized)
+        category == Unassigned -> stringResource(R.string.category_unassigned)
+        category.isNotBlank() -> categories[category] ?: stringResource(R.string.category_fallback)
         else -> stringResource(R.string.tab_transactions)
     }
-    val earliest = remember(budget) { budget.rows("transactions").minOfOrNull { it.text("date") } }
     val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
     // On a large screen the register is the list, and a transaction opens beside it (the app puts the form there).
     ListDetail(detail = { RegisterPaneHint() }, list = { Box(Modifier.fillMaxSize()) {
@@ -441,9 +469,12 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         FilterPill(if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through) else stringResource(R.string.dates_title), from.isNotBlank() || through.isNotBlank(), { datesOpen = true }, Icons.Outlined.DateRange)
                         FilterPill(stringResource(R.string.status_needs_approval), status == "approval", { status = if (status == "approval") "" else "approval" })
                         FilterPill(stringResource(R.string.status_uncleared), status == "uncleared", { status = if (status == "uncleared") "" else "uncleared" })
-                        if (accountFilter.isBlank()) FilterPill(stringResource(R.string.category_needed), categoryFilter == "__none", { setCategory(if (categoryFilter == "__none") "" else "__none") })
+                        if (accountFilter.isBlank()) FilterPill(stringResource(R.string.category_needed), category == "__none", { category = if (category == "__none") "" else "__none" })
                         FilterPill(stringResource(R.string.flag_flagged), flagFilter == "__any", { flagFilter = if (flagFilter == "__any") "" else "__any" }, Icons.Outlined.Flag)
-                        FilterPill(stringResource(R.string.common_export), false, { vm.query("exportRegister") { csv = it.text("items"); exporter.launch("urbudget-register.csv") } }, Icons.Outlined.FileUpload)
+                        // The export is of what the list shows: an account's own transactions, and with a search or a filter on, the lines it leaves.
+                        FilterPill(stringResource(R.string.common_export), false, {
+                            vm.query("exportRegister", exportRequest(accountFilter, filter, visibleIds)) { csv = it.text("items"); exporter.launch("urbudget-register.csv") }
+                        }, Icons.Outlined.FileUpload)
                     }
                 }
             }
@@ -469,7 +500,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 }
                 // What an investment account holds, as its broker reports it (InvestmentsScreen.kt).
                 if (account != null && holdingsShown) item(key = "holdings", contentType = "holdings") {
-                    HoldingsCard(account, budget, vm, visit, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
+                    HoldingsCard(account, budget, vm, visit, holdingsSync, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
                 if (brokerPrompt && !selecting) item(key = "broker-prompt", contentType = "holdings") {
                     IbkrPrompt(accountFilter, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
@@ -531,7 +562,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                             "approved" -> EmptyState(stringResource(R.string.transactions_all_approved), stringResource(R.string.transactions_all_approved_detail),
                                 stringResource(R.string.transactions_show_all)) { status = ""; searching = false }
                             "matches" -> EmptyState(stringResource(R.string.register_no_matches), stringResource(R.string.register_no_matches_detail), stringResource(R.string.filters_clear)) {
-                                search = ""; status = ""; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""; order = "newest"
+                                search = ""; status = ""; category = categoryFilter; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""; order = "newest"
                             }
                             "accounts" -> EmptyState(stringResource(R.string.accounts_empty_title), stringResource(R.string.accounts_empty_detail), stringResource(R.string.account_add), addAccount)
                             else -> EmptyState(stringResource(R.string.register_empty_title), stringResource(R.string.register_empty_detail), stringResource(R.string.transaction_add), add)
@@ -584,8 +615,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         }
     } })
     if (filtersOpen) FiltersSheet(budget, status, { status = it }, flagFilter, { flagFilter = it }, minimum, { minimum = it }, maximum, { maximum = it },
-        order, { order = it }, categoryFilter, setCategory, accountFilter.isBlank()) { filtersOpen = false }
-    if (datesOpen) DatesSheet(from, through, { f, t -> from = f; through = t }, earliest) { datesOpen = false }
+        order, { order = it }, category, { category = it }, categoryFilter, accountFilter.isBlank()) { filtersOpen = false }
+    if (datesOpen) DatesSheet(from, through, { f, t -> from = f; through = t }) { datesOpen = false }
     bulk?.let { operation -> BulkTransactionDialog(chosen(), accountFilter, budget, vm, operation, { bulk = null },
         reimburse = { id -> reimbursing = id; bulk = null; selected = emptySet() }) { bulk = null; selected = emptySet() } }
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
@@ -816,7 +847,7 @@ private fun SelectionDock(approve: (() -> Unit)?, category: () -> Unit, cleared:
 @Composable
 private fun FiltersSheet(budget: JSONObject, status: String, setStatus: (String) -> Unit, flag: String, setFlag: (String) -> Unit,
                          minimum: String, setMinimum: (String) -> Unit, maximum: String, setMaximum: (String) -> Unit,
-                         order: String, setOrder: (String) -> Unit, category: String, setCategory: (String) -> Unit, allowCategory: Boolean, close: () -> Unit) {
+                         order: String, setOrder: (String) -> Unit, category: String, setCategory: (String) -> Unit, openedCategory: String, allowCategory: Boolean, close: () -> Unit) {
     val categories = remember(budget, languageKey()) { listOf("" to Words[R.string.category_all], "__none" to Words[R.string.category_needed], Unassigned to Words[R.string.category_unassigned]) + budget.rows("categories").map { it.text("id") to it.text("name") } }
     FormDialog(stringResource(R.string.filters_title), close, confirm = stringResource(R.string.common_done), onConfirm = close) {
         Choice(stringResource(R.string.status_label), status, listOf("" to stringResource(R.string.status_any), "uncleared" to stringResource(R.string.status_uncleared),
@@ -831,7 +862,8 @@ private fun FiltersSheet(budget: JSONObject, status: String, setStatus: (String)
         Text(stringResource(R.string.filters_amount_help), color = ur.muted, style = MaterialTheme.typography.bodySmall)
         Choice(stringResource(R.string.sort_label), order, listOf("newest" to stringResource(R.string.sort_newest), "oldest" to stringResource(R.string.sort_oldest),
             "amount" to stringResource(R.string.amount_label), "payee" to stringResource(R.string.payee_label)), setOrder)
-        TextButton({ setStatus(""); setFlag(""); setMinimum(""); setMaximum(""); setOrder("newest"); if (allowCategory) setCategory("") }) {
+        // Clearing goes back to the category the register was opened on, which isn't a filter set here.
+        TextButton({ setStatus(""); setFlag(""); setMinimum(""); setMaximum(""); setOrder("newest"); if (allowCategory) setCategory(openedCategory) }) {
             Text(stringResource(R.string.filters_clear), color = ur.negative)
         }
     }
@@ -839,7 +871,7 @@ private fun FiltersSheet(budget: JSONObject, status: String, setStatus: (String)
 
 /** Dates: the desktop's presets, or a range of your own. */
 @Composable
-private fun DatesSheet(from: String, through: String, set: (String, String) -> Unit, earliest: String?, close: () -> Unit) {
+private fun DatesSheet(from: String, through: String, set: (String, String) -> Unit, close: () -> Unit) {
     var custom by remember { mutableStateOf(false) }
     var start by remember { mutableStateOf(from.ifBlank { LocalDate.now().minusMonths(1).toString() }) }
     var end by remember { mutableStateOf(through.ifBlank { LocalDate.now().toString() }) }
@@ -850,7 +882,7 @@ private fun DatesSheet(from: String, through: String, set: (String, String) -> U
                 ListRow(stringResource(R.string.date_any), onClick = { set("", ""); close() }, chevron = false, divider = true,
                     trailing = if (from.isBlank() && through.isBlank()) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
                 datePresets.forEach { (id, label) ->
-                    val (a, b) = datePreset(id, earliest)
+                    val (a, b) = datePreset(id)
                     ListRow(stringResource(label), onClick = { set(a, b); close() }, chevron = false, divider = true,
                         trailing = if (from == a && through == b) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
                 }
@@ -888,12 +920,13 @@ private fun balanced(rows: List<SplitDraft>, total: Long): List<SplitDraft> {
  * a transfer takes no category even across the budget's edge: what a bank text's review can add.
  * Its tour (the amount, the payee, a transfer, the category, cleared, splitting) is its ?'s, and starts
  * by itself once when [fromGuide] opened it (the first month's or the check-in's Add a transaction) or
- * on the practice budget (formTourStarts).
+ * on the practice budget (formTourStarts). [extraFields] are another form's own (a schedule's repeat),
+ * handed what drops the draft kept for this form: for an action of theirs that closes it, as Cancel does.
  */
 @Composable
-internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initialAccount: String, vm: BudgetViewModel, close: () -> Unit, saveOverride: ((JSONObject) -> Unit)? = null, dialogTitle: String? = null, extraFields: (@Composable () -> Unit)? = null,
+internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initialAccount: String, vm: BudgetViewModel, close: () -> Unit, saveOverride: ((JSONObject) -> Unit)? = null, dialogTitle: String? = null, extraFields: (@Composable (dropDraft: () -> Unit) -> Unit)? = null,
                                summary: JSONObject? = null, host: FormHost? = null, categorizeTransfers: Boolean = true, fromGuide: Boolean = false,
-                               /** A new transaction's payee, category and account, filled in by a widget's Quick add or a shopping run. */
+                               /** A new transaction's payee, category, account and amount (cents), filled in by a widget (Quick add, the keypad) or a shopping run. */
                                prefill: JSONObject? = null) {
     val placed = host ?: if (wideWindow()) FormHost.SideWindow else FormHost.Screen
     val formTour = rememberFormTour(FormTours.TRANSACTION, fromGuide, isPracticeBudget(budget))
@@ -904,6 +937,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val checkpoint = remember { EditorCheckpoint(openedIdentity, "transaction", original ?: JSONObject(), vm::notifyError) }
     val cancel = { checkpoint.discard(); close() }
     val saved = { checkpoint.discard(); close() }
+    // A new transaction's id, made once for the form: saving it again saves the same one, never a second.
+    val newId = remember { UUID.randomUUID().toString() }
     // Read once: the form doesn't follow every state emission while it's open.
     val summary = summary ?: remember { vm.state.value.summary }
     val accounts = remember(budget, original) { val used = original?.rows("splits")?.map { it.text("transferAccountId") }.orEmpty().toSet(); budget.rows("accounts").filter { !it.optBoolean("archived") || it.text("id") == original?.text("accountId") || it.text("id") == original?.text("transferAccountId") || it.text("id") in used } }
@@ -915,13 +950,16 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     // A widget's payee, category and account apply to a new transaction, each only while it's still in the budget.
     val filled = prefill?.takeIf { original == null }
     val filledAccount = filled?.text("accountId")?.takeIf { id -> accounts.any { it.text("id") == id } }
-    var account by remember { mutableStateOf(original?.text("accountId") ?: filledAccount ?: initialAccount.ifBlank { accounts.firstOrNull { it.text("kind") != "tracking" }?.text("id") ?: accounts.firstOrNull()?.text("id") ?: "" }) }
+    // What the transaction opened doesn't say (a new schedule's has no account or amount yet) starts as a new one's does: the usual account, money out.
+    var account by remember { mutableStateOf(original?.takeIf { it.has("accountId") }?.text("accountId") ?: filledAccount ?: initialAccount.ifBlank { accounts.firstOrNull { it.text("kind") != "tracking" }?.text("id") ?: accounts.firstOrNull()?.text("id") ?: "" }) }
     var payee by remember { mutableStateOf(original?.text("payee") ?: filled?.text("payee") ?: "") }
     var date by remember { mutableStateOf(original?.text("date") ?: LocalDate.now().toString()) }
     var memo by remember { mutableStateOf(original?.text("memo") ?: "") }
-    val pad = rememberPad(original?.optLong("amount")?.let { abs(it) })
-    var keypad by remember { mutableStateOf(original == null) }
-    var direction by remember { mutableStateOf(if ((original?.optLong("amount") ?: -1) >= 0) "in" else "out") }
+    // The keypad widget's amount is already typed: the form opens on its other fields, with the keypad put away.
+    val filledAmount = filled?.optLong("amount")?.takeIf { it > 0 }
+    val pad = rememberPad(original?.optLong("amount")?.let { abs(it) } ?: filledAmount)
+    var keypad by remember { mutableStateOf(original == null && filledAmount == null) }
+    var direction by remember { mutableStateOf(if ((original?.takeIf { it.has("amount") }?.optLong("amount") ?: -1) >= 0) "in" else "out") }
     val startCleared = LocalPreferences.current.newCleared
     var status by remember { mutableStateOf(original?.text("status") ?: if (startCleared) "cleared" else "uncleared") }
     // Nothing dated ahead has cleared yet: a new one moved ahead goes uncleared, until the switch is set by hand.
@@ -989,7 +1027,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
             val sign = if (direction == "out") -1L else 1L
             val cents = parsed * sign
             require(transfer != account) { Words[R.string.transaction_different_transfer] }
-            val record = (original?.copyJson() ?: JSONObject().put("id", UUID.randomUUID().toString()))
+            val record = (original?.copyJson() ?: JSONObject().put("id", newId))
                 .put("date", date).put("accountId", account).put("payee", payee).put("memo", memo).put("amount", cents).put("status", status)
                 .put("approved", approved).put("flag", flag.ifBlank { null } ?: JSONObject.NULL)
                 .put("transferAccountId", transfer.ifBlank { null } ?: JSONObject.NULL).put("transferStatus", if (transfer.isNotEmpty()) peerStatus else JSONObject.NULL)
@@ -1105,7 +1143,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                         pickCategory = { keypad = false; splitPicker = it }, unsplit = { splitMode = false; category = splitRows.firstOrNull()?.category ?: "" },
                         modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "split")))
                 }
-                extraFields?.invoke()
+                extraFields?.invoke { checkpoint.discard() }
                 ListCard {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.Top) {
                         Icon(Icons.AutoMirrored.Outlined.Notes, null, Modifier.size(22.dp), tint = ur.muted)
@@ -1229,7 +1267,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) }, text = { Text(stringResource(R.string.transaction_delete_message)) },
         containerColor = ur.surface,
-        confirmButton = { TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteTransaction(original!!.text("id")); close() } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } }, dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } })
+        // Deleted, the form has nothing left to recover: its draft goes with it, as on Cancel.
+        confirmButton = { TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteTransaction(original!!.text("id")); cancel() } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } }, dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } })
 }
 
 /** Cleared as a switch, or locked once reconciled ([reconciledLabel] then). */

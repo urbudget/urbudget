@@ -201,6 +201,18 @@ pub fn validate(b: &Budget) -> Result<(), String> {
     {
         return Err(t!("Invalid expected income."));
     }
+    // What the Forecast assumes, when someone types it there (ahead.rs).
+    if b.extra.get("forecastEveryday").filter(|v| !v.is_null())
+        .is_some_and(|v| !v.as_i64().is_some_and(|n| (0..=MAX_AMOUNT).contains(&n)))
+    {
+        return Err(t!("Invalid everyday spending."));
+    }
+    if b.extra.get("payday").filter(|v| !v.is_null())
+        .is_some_and(|v| !v.as_u64().is_some_and(|n| n <= 31))
+    {
+        // 1 to 31, or 0 for income spread over the month.
+        return Err(t!("Invalid payday."));
+    }
     let mut accounts = HashMap::new();
     let mut categories = HashSet::new();
     let mut payment_accounts = HashSet::new();

@@ -2210,8 +2210,8 @@ fun investmentsCard(p: Portfolio, ctx: ReportBudget): OverviewCard? {
  */
 fun forecastCard(data: ForecastData, ctx: ReportBudget, today: LocalDate, months: Int = 6): OverviewCard? {
     if (data.balances.isEmpty()) return null
-    val plan = forecastPlan(data, emptySet(), months, today, today.plusMonths(months.toLong()))
-    val line = forecastLine(plan.knownLine, plan.suggested)
+    val plan = forecastPlan(data, emptySet(), today, today.plusMonths(months.toLong()))
+    val line = forecastLine(plan)
     if (line.isEmpty()) return null
     var low = 0
     line.forEachIndexed { i, v -> if (v < line[low]) low = i }
@@ -2282,7 +2282,24 @@ fun overviewModel(data: ReportData, ctx: ReportBudget, portfolio: Portfolio? = n
 data class ForecastEvent(val date: String, val amount: Long, val payee: String, val accountId: String, val peerId: String?, val categoryId: String?, val scheduleId: String?,
     val invested: Boolean = false, val spending: Long = 0, val needsCategory: Boolean = false)
 
-@Immutable data class ForecastData(val balances: Map<String, Long>, val events: List<ForecastEvent>, val recentSpending: Long)
+/** A bill from a target on its due date (with its [categoryId]), or income on payday. */
+@Immutable data class PlannedEvent(val date: String, val amount: Long, val categoryId: String?)
+
+/**
+ * What the forecast assumes beyond the known transactions (the engine's ahead.rs): [everyday]
+ * spending a month spread over each day, what it would be untyped ([suggested]) and where that
+ * comes from, the income it adds and on what [payday], and the bills and income it plans.
+ * [change] is what all this adds to the known balance by the end of each day from today.
+ */
+@Immutable
+data class ForecastAhead(
+    val everyday: Long = 0, val suggested: Long = 0, val everydaySource: String = "none", val everydayTyped: Boolean = false,
+    val historyMonths: Int = 0, val historySpending: Long = 0, val covered: Long = 0,
+    val income: Long = 0, val incomeMonthly: Long = 0, val incomeSource: String = "none", val payday: Int? = null, val paydayTyped: Boolean = false,
+    val wholeBudget: Boolean = false, val planned: List<PlannedEvent> = emptyList(), val change: List<Long> = emptyList(),
+)
+
+@Immutable data class ForecastData(val balances: Map<String, Long>, val events: List<ForecastEvent>, val recentSpending: Long, val ahead: ForecastAhead = ForecastAhead())
 
 fun parseForecast(json: JSONObject): ForecastData = ForecastData(
     json.optJSONObject("balances").amounts(),
@@ -2292,24 +2309,31 @@ fun parseForecast(json: JSONObject): ForecastData = ForecastData(
             e.optBoolean("needsCategory"))
     },
     json.optLong("recentSpending"),
+    json.optJSONObject("ahead")?.let { a ->
+        ForecastAhead(a.optLong("everyday"), a.optLong("suggested"), a.str("everydaySource").ifEmpty { "none" }, a.optBoolean("everydayTyped"),
+            a.optInt("historyMonths"), a.optLong("historySpending"), a.optLong("covered"),
+            a.optLong("income"), a.optLong("incomeMonthly"), a.str("incomeSource").ifEmpty { "none" },
+            if (a.isNull("payday")) null else a.optInt("payday").takeIf { it in 1..31 }, a.optBoolean("paydayTyped"), a.optBoolean("wholeBudget"),
+            a.list("planned").map { PlannedEvent(it.str("date"), it.optLong("amount"), it.str("categoryId").ifEmpty { null }) },
+            a.optJSONArray("change")?.let { c -> List(c.length()) { c.optLong(it) } }.orEmpty())
+    } ?: ForecastAhead(),
 )
 
-/** The known part of a forecast: chosen accounts, their events and the balance at the end of each day. */
+/** A line of Coming up: a known transaction ([event]), or a bill or income from the plan ([planned]). */
+@Immutable data class ForecastItem(val date: String, val amount: Long, val event: ForecastEvent?, val planned: PlannedEvent?)
+
+/** The known part of a forecast and what it assumes: chosen accounts, their events, the balance at the end of each day, and Coming up's lines. */
 @Immutable
 data class ForecastPlan(
-    val ids: Set<String>, val events: List<ForecastEvent>, val opening: Long, val scheduledSpending: Double, val suggested: Long,
-    val days: List<String>, val knownLine: List<Long>, val balances: List<Long>,
+    val ids: Set<String>, val events: List<ForecastEvent>, val opening: Long, val ahead: ForecastAhead,
+    val days: List<String>, val knownLine: List<Long>, val items: List<ForecastItem>, val balances: List<Long>,
 )
 
-fun forecastPlan(data: ForecastData, accounts: Set<String>, months: Int, start: LocalDate, through: LocalDate): ForecastPlan {
+fun forecastPlan(data: ForecastData, accounts: Set<String>, start: LocalDate, through: LocalDate): ForecastPlan {
     val ids = data.balances.keys.filter { chosen(accounts, it) }.toCollection(LinkedHashSet())
     // Moves between two of the chosen accounts don't change their total.
     val events = data.events.filter { it.accountId in ids && !(it.peerId != null && it.peerId in ids) }
     val opening = ids.sumOf { data.balances[it] ?: 0L }
-    // What the recent average already holds of the scheduled events, counted as Reports count it,
-    // so spending with no category yet isn't counted again as everyday spending.
-    val scheduled = events.filter { it.scheduleId != null }.sumOf { it.spending }.toDouble() / months
-    val suggested = max(0L, Math.round(data.recentSpending - scheduled))
     val days = ArrayList<String>()
     var d = start
     while (!d.isAfter(through) && days.size < 2000) { days.add(d.toString()); d = d.plusDays(1) }
@@ -2317,15 +2341,47 @@ fun forecastPlan(data: ForecastData, accounts: Set<String>, months: Int, start: 
     events.forEach { byDay[it.date] = (byDay[it.date] ?: 0L) + it.amount }
     var known = opening
     val knownLine = days.map { known += byDay[it] ?: 0L; known }
+    // Known and planned in date order, money in first on a day, as the engine orders each.
+    val items = (events.map { ForecastItem(it.date, it.amount, it, null) } + data.ahead.planned.map { ForecastItem(it.date, it.amount, null, it) })
+        .sortedWith(compareBy<ForecastItem> { it.date }.thenByDescending { it.amount })
     var running = opening
-    val balances = events.map { running += it.amount; running }
-    return ForecastPlan(ids, events, opening, scheduled, suggested, days, knownLine, balances)
+    val balances = items.map { running += it.amount; running }
+    return ForecastPlan(ids, events, opening, data.ahead, days, knownLine, items, balances)
 }
 
-/** The known balance less an even amount of everyday spending each day. */
-fun forecastLine(knownLine: List<Long>, monthly: Long): List<Long> {
-    val perDay = monthly * 12 / 365.0
-    return knownLine.mapIndexed { i, v -> Math.round(v - perDay * i) }
+/**
+ * The balance each day: the known one with what the forecast assumes added. With [monthly] of
+ * everyday spending other than the figures', the difference is spread over the days.
+ */
+fun forecastLine(plan: ForecastPlan, monthly: Long = plan.ahead.everyday): List<Long> {
+    val change = plan.ahead.change
+    val extra = (monthly - plan.ahead.everyday) * 12 / 365.0
+    return plan.knownLine.mapIndexed { i, v -> v + (change.getOrNull(i) ?: change.lastOrNull() ?: 0L) - Math.round(extra * i) }
+}
+
+/** Where everyday spending comes from, in a sentence. */
+fun everydayHelp(a: ForecastAhead, money: (Long) -> String): String = when {
+    a.everydayTyped -> Words[R.string.report_forecast_typed]
+    a.everydaySource == "targets" -> Words[R.string.report_forecast_from_targets]
+    a.everydaySource == "both" -> Words.count(R.plurals.report_forecast_from_both, a.historyMonths.toLong(), money(a.historySpending))
+    a.everydaySource == "history" -> Words.count(R.plurals.report_forecast_from_history, a.historyMonths.toLong(), money(a.historySpending), money(a.covered), money(a.suggested))
+    // Some accounts only: nothing to type there, as the note under it says.
+    !a.wholeBudget -> ""
+    else -> Words[R.string.report_forecast_from_nothing]
+}
+
+/** Where the income comes from, and when it arrives. */
+fun incomeHelp(a: ForecastAhead): String {
+    val from = when (a.incomeSource) {
+        "expected" -> Words[R.string.report_income_expected]
+        "history" -> Words.count(R.plurals.report_income_history, a.historyMonths.toLong())
+        else -> if (a.wholeBudget) Words[R.string.report_income_none] else ""
+    }
+    return when {
+        a.incomeMonthly > 0 && a.income == 0L -> Words[R.string.report_income_scheduled]
+        a.income == 0L -> from
+        else -> from + " " + (a.payday?.let { Words[R.string.report_income_arrives, CategoryStatuses.ordinal(it)] } ?: Words[R.string.report_income_spread])
+    }
 }
 
 @Immutable data class ForecastRow(val key: String, val title: String, val detail: String, val amount: String, val amountPositive: Boolean, val balance: String, val balanceNegative: Boolean)
@@ -2334,12 +2390,19 @@ fun forecastLine(knownLine: List<Long>, monthly: Long): List<Long> {
 data class ForecastView(
     val tiles: List<Tile>, val chart: LinesModel, val legend: List<LegendItem>, val everyday: Long, val everydayText: String, val suggestion: String?,
     val help: String, val count: String, val rows: List<ForecastRow>,
+    /** The income it assumes a month (before what's scheduled is taken off), what that is, and when it comes. */
+    val income: Long = 0, val incomeText: String = "", val incomeHelp: String = "", val payday: Int? = null,
+    /** Expected income and targets count only when the forecast is of every open budget account. */
+    val wholeBudget: Boolean = true, val footnote: String = "",
+    /** The budget's expected income when that's what it goes by; null when it goes by what came in. */
+    val expected: Long? = null,
 )
 
-fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, months: Int, everyday: Long?, start: LocalDate): ForecastView {
-    val plan = forecastPlan(data, accounts, months, start, start.plusMonths(months.toLong()))
-    val monthly = everyday ?: plan.suggested
-    val line = forecastLine(plan.knownLine, monthly)
+fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, months: Int, start: LocalDate): ForecastView {
+    val plan = forecastPlan(data, accounts, start, start.plusMonths(months.toLong()))
+    val a = plan.ahead
+    val monthly = a.everyday
+    val line = forecastLine(plan, monthly)
     var low = 0
     line.forEachIndexed { i, v -> if (v < line[low]) low = i }
     val end = line.lastOrNull() ?: plan.opening
@@ -2354,13 +2417,22 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
         LineSeries("known", knownOnly, 1, plan.knownLine.map { it.toDouble() }, dashed = true),
     ), fmt, { compactMoney(it) }, ctx.axisUnit,
         xTick = { d, i -> if (i == 0) plainTick(Words[R.string.report_today]) else if (d.endsWith("-01")) plainTick(monthAbbrev(d)) else null }, title = { Money.date(it) })
-    val rows = plan.events.mapIndexed { i, e ->
-        val payee = e.payee.ifEmpty { Words[R.string.payee_none] }
-        ForecastRow("$i:${e.date}:${e.scheduleId}:${e.accountId}", if (e.scheduleId == null) Words[R.string.report_entered_suffix, payee] else payee,
-            Money.joined(listOf(Money.date(e.date), ctx.accountName(e.accountId), if (e.peerId != null) Words[R.string.transfer_to_account, ctx.accountName(e.peerId)]
-                else if (e.categoryId != null) categoryName[e.categoryId].orEmpty() else if (e.needsCategory) ctx.needsCategory else Words[R.string.category_unassigned])
-                .filter { it.isNotEmpty() }),
-            ctx.money(e.amount), e.amount >= 0, ctx.money(plan.balances[i]), plan.balances[i] < 0)
+    val rows = plan.items.mapIndexed { i, item ->
+        val e = item.event
+        val p = item.planned
+        val (title, other) = if (e != null) {
+            val payee = e.payee.ifEmpty { Words[R.string.payee_none] }
+            (if (e.scheduleId == null) Words[R.string.report_entered_suffix, payee] else payee) to
+                listOf(ctx.accountName(e.accountId), if (e.peerId != null) Words[R.string.transfer_to_account, ctx.accountName(e.peerId)]
+                    else if (e.categoryId != null) categoryName[e.categoryId].orEmpty() else if (e.needsCategory) ctx.needsCategory else Words[R.string.category_unassigned])
+        } else if (p?.categoryId != null) {
+            Words[R.string.report_target_suffix, categoryName[p.categoryId].orEmpty()] to listOf(Words[R.string.report_from_target])
+        } else {
+            Words[R.string.report_expected_suffix, Words[R.string.report_income]] to listOf(Words[R.string.category_unassigned])
+        }
+        ForecastRow("$i:${item.date}:${e?.scheduleId ?: p?.categoryId ?: "income"}:${e?.accountId.orEmpty()}", title,
+            Money.joined((listOf(Money.date(item.date)) + other).filter { it.isNotEmpty() }),
+            ctx.money(item.amount), item.amount >= 0, ctx.money(plan.balances[i]), plan.balances[i] < 0)
     }
     return ForecastView(listOf(
         Tile(Words[R.string.report_today], ctx.money(plan.opening), Words.count(R.plurals.report_in_budget_accounts, plan.ids.size.toLong())),
@@ -2370,9 +2442,12 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
         Tile(Words[R.string.report_known_money_in], ctx.money(knownIn), Words[R.string.report_scheduled_or_entered]),
         Tile(Words[R.string.report_known_money_out], ctx.money(knownOut), Words[R.string.report_scheduled_or_entered]),
     ), chart, listOf(LegendItem(forecast, 0, line = true), LegendItem(knownOnly, 1, line = true, dashed = true)),
-        monthly, ctx.money(monthly), if (everyday != null && everyday != plan.suggested) Words[R.string.report_use_suggested, ctx.money(plan.suggested)] else null,
-        Words[R.string.report_forecast_help, ctx.money(data.recentSpending), ctx.money(Math.round(plan.scheduledSpending)), ctx.money(plan.suggested)],
-        Words.count(R.plurals.report_transactions_plural, plan.events.size.toLong()), rows)
+        monthly, ctx.money(monthly), if (a.everydayTyped && monthly != a.suggested) Words[R.string.report_use_suggested, ctx.money(a.suggested)] else null,
+        everydayHelp(a) { ctx.money(it) },
+        Words.count(R.plurals.report_transactions_plural, plan.items.size.toLong()), rows,
+        a.incomeMonthly, ctx.money(a.incomeMonthly), incomeHelp(a), a.payday, a.wholeBudget,
+        Words[if (a.planned.isEmpty()) R.string.reports_known_balances else R.string.reports_planned_balances],
+        expected = a.incomeMonthly.takeIf { a.incomeSource == "expected" })
 }
 
 // ---------- The transactions behind a figure ----------

@@ -15,6 +15,9 @@ struct RegisterIndex: Sendable {
         var approved: Bool
         var categories: Set<String>
         var flag: String
+        /// The flag each of its accounts' registers shows for it (`registerFlag`): a transfer seen
+        /// from the account it goes to carries that side's own, which is the one Flag writes there.
+        var accountFlags: [String: String]
         /// What a search looks in (payee, memo, date, accounts, categories and splits, the amount),
         /// folded once here, a line each, so a search is plain substring matching: quick enough to
         /// run as it's typed on the main thread.
@@ -27,6 +30,8 @@ struct RegisterIndex: Sendable {
         var reimbursement = false
 
         func amount(for account: String) -> Int64 { account.isEmpty ? amount : accountAmounts[account] ?? 0 }
+        /// The flag as one account's register shows it, or its own where every account is listed.
+        func flag(for account: String) -> String { account.isEmpty ? flag : accountFlags[account] ?? flag }
     }
 
     struct Filter: Hashable, Sendable {
@@ -89,11 +94,14 @@ struct RegisterIndex: Sendable {
             default: if !statuses.contains(filter.status) { return false }
             }
             if !filter.category.isEmpty && !row.categories.contains(filter.category) { return false }
-            switch filter.flag {
-            case "": break
-            case "__any": if row.flag.isEmpty { return false }
-            case "__none": if !row.flag.isEmpty { return false }
-            default: if row.flag != filter.flag { return false }
+            if !filter.flag.isEmpty {
+                // The flag the register's rows show: in an account's, that account's side of it.
+                let flag = row.flag(for: filter.account)
+                switch filter.flag {
+                case "__any": if flag.isEmpty { return false }
+                case "__none": if !flag.isEmpty { return false }
+                default: if flag != filter.flag { return false }
+                }
             }
             if !filter.from.isEmpty && row.date < filter.from || !filter.through.isEmpty && row.date > filter.through { return false }
             // Amounts match by size, so a range finds outflows and inflows alike, as on the desktop.
@@ -140,15 +148,18 @@ struct RegisterIndex: Sendable {
             let amount = t.long("amount")
             var amounts: [String: Int64] = [:]
             var statuses: [String: [String]] = [:]
+            var flags: [String: String] = [:]
             for id in accountIds {
                 amounts[id] = registerAmount(t, account: id)
                 statuses[id] = registerStatuses(t, account: id)
+                flags[id] = registerFlag(t, account: id)
             }
             let splitWords = splits.map { "\(categories[$0.text("categoryId")] ?? "") \($0.text("memo")) \($0.text("payee"))" }.joined(separator: " ")
             return Entry(
                 transaction: t, id: t.text("id"), date: t.text("date"), created: t.text("createdAt"),
                 payeeOrder: t.text("payee").lowercased(), amount: amount, accountAmounts: amounts, status: t.text("status"),
                 accountStatuses: statuses, approved: t.flag("approved", true), categories: tags, flag: t.text("flag"),
+                accountFlags: flags,
                 search: Self.folded([t.text("payee"), t.text("memo"), t.text("date"), accounts[t.text("accountId")] ?? "",
                                      accounts[t.text("transferAccountId")] ?? "", splitWords, Money.editable(Int64(amount.magnitude)),
                                      money(Int64(amount.magnitude), currency)].joined(separator: "\n")),
@@ -305,4 +316,16 @@ func registerStatuses(_ t: JSON, account: String) -> [String] {
     if account.isEmpty || t.text("accountId") == account { return [t.text("status")] }
     if t.text("transferAccountId") == account { return [t.text("transferStatus", "uncleared")] }
     return t.rows("splits").filter { $0.text("transferAccountId") == account }.map { $0.text("transferStatus", "uncleared") }
+}
+
+/// The flag one account's side of a transaction has, where the engine's Flag writes it for that
+/// account (crates/urbudget-core/src/workflows.rs, "flag"): the transaction's own in its own
+/// account (and where every account is listed); in the account a transfer goes to, the one kept
+/// for that side; and for a split with lines that transfer there, those lines' (it flags them all
+/// alike, so the first that has one).
+func registerFlag(_ t: JSON, account: String) -> String {
+    if account.isEmpty || t.text("accountId") == account { return t.text("flag") }
+    if t.text("transferAccountId") == account { return t["transferSource"].text("flag_color") }
+    return t.rows("splits").lazy.filter { $0.text("transferAccountId") == account }
+        .map { $0["transferSource"].text("flag_color") }.first { !$0.isEmpty } ?? ""
 }

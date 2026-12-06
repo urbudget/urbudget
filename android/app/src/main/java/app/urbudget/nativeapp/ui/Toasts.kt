@@ -235,8 +235,9 @@ internal fun ToastHost(toasts: Toasts, modifier: Modifier = Modifier, backdrop: 
     SideEffect { toasts.height = stack }
 
     // New messages come in; gone ones fade out where they stood.
-    val ids = live.map { it.id }
-    LaunchedEffect(ids) {
+    // Keyed on the messages themselves, not their ids alone: one whose Undo is taken off (its
+    // change is no longer the last) is drawn again without it.
+    LaunchedEffect(live.toList()) {
         live.forEach { toast -> laid.firstOrNull { it.toast.id == toast.id }?.let { it.toast = toast } ?: laid.add(Shown(toast)) }
         laid.forEach { shown -> if (live.none { it.id == shown.toast.id }) shown.visible.targetState = false }
         heights.keys.retainAll(laid.map { it.toast.id }.toSet())

@@ -398,7 +398,12 @@ struct HoldingsCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         // What arrives after the card is up the first time (the gain, Sync, deposits to review) makes room for itself.
-        .loadPage("holdings.card", scope: accountId, version: DayVersion(store.version), refresh: .everyVisit, into: $facts) { try await refresh() }
+        // A sync under way is part of what it's read for: the read its change to the budget
+        // starts leaves the connection and the deposits alone while it's busy (`refresh`), so
+        // they're read again as it ends, or the deposits it brought would wait for the next visit.
+        .loadPage("holdings.card", scope: accountId, version: DayVersion("\(store.version)|\(busy)"), refresh: .everyVisit, into: $facts) {
+            try await refresh()
+        }
     }
 
     /// "Prices from 2026-11-13", and that they're a few days old when they are.

@@ -4,7 +4,7 @@ import SwiftUI
 @main
 struct UrBudgetApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var store = BudgetStore()
+    @State private var store = BudgetStore.live
     @State private var sync = SyncCoordinator()
     @State private var appStore = AppStoreSubscription()
     /// Taps that land away from a chart let go of what's picked on it (UI/Platform.swift).
@@ -16,6 +16,7 @@ struct UrBudgetApp: App {
     init() {
         #if DEBUG
         DebugServer.restore()
+        PerfLog.startIfAsked()
         #endif
         // What this device is called in the account's list of devices (Account & sync). The engine
         // takes a device's name from here, as it takes a computer's from its system.
@@ -141,9 +142,13 @@ struct RootView: View {
                 break
             }
         }
-        // Background services start once the library is open.
+        // Background services start once the library is open, and schedules that came due while
+        // the app was closed are entered: the app became active before there was a budget to enter them in.
         .onChange(of: store.loading) { _, loading in
-            if !loading && phase == .active { startForegroundWork() }
+            if !loading && phase == .active {
+                store.foreground()
+                startForegroundWork()
+            }
         }
         // The widgets draw every change, a moment after the last (Widgets/WidgetSync.swift).
         .onChange(of: "\(store.identity ?? "")|\(store.version)|\(store.loading)") { _, _ in WidgetSync.schedule(store) }
@@ -238,15 +243,24 @@ struct RootView: View {
     #endif
 
     private func takeAction() {
-        guard AppActions.shared.pending == .newTransaction, !store.loading, store.budget != nil else { return }
+        guard let action = AppActions.shared.pending, !store.loading, let budget = store.budget else { return }
         AppActions.shared.pending = nil
+        if case .transaction(let id) = action {
+            // A row of the Recent widget opens its transaction; one removed since, every transaction.
+            if let transaction = budget.row("transactions", id: id) {
+                newTransaction = TransactionEditorRequest(transaction: transaction)
+            } else {
+                AppActions.shared.link = .init(route: .transaction(id))
+            }
+            return
+        }
         // A widget's payee comes with its category and account, where they're still in the budget.
         let asked = AppActions.shared.newTransaction
         AppActions.shared.newTransaction = .init()
-        let budget = store.budget
-        newTransaction = TransactionEditorRequest(account: budget?.row("accounts", id: asked.account) != nil ? asked.account : "",
+        newTransaction = TransactionEditorRequest(account: budget.row("accounts", id: asked.account) != nil ? asked.account : "",
                                                   payee: asked.payee,
-                                                  category: budget?.row("categories", id: asked.category) != nil ? asked.category : "")
+                                                  category: budget.row("categories", id: asked.category) != nil ? asked.category : "",
+                                                  amount: asked.amount)
     }
 
     private func open(_ url: URL) {
@@ -255,7 +269,10 @@ struct RootView: View {
         // The code that adds a device to sync, scanned with the phone's own Camera.
         if url.scheme?.lowercased() == "urbudget" {
             sync.scannedLink = url.absoluteString
-            showingSyncLink = true
+            // An Account & sync page already on screen takes it, and shows what comes of it. Only
+            // with none is one brought up: a second, over the first, would leave the code to the
+            // page underneath.
+            if SyncPages.shared.front == nil { showingSyncLink = true }
             return
         }
         guard let file = OpenedFile(url) else {
@@ -313,11 +330,11 @@ struct RootView: View {
 }
 
 /// When to ask for a rating, with the system's prompt (StoreKit's, through SwiftUI's requestReview):
-/// only once the app has really been used, on at least five different days with ten transactions
-/// saved and a week after it was first opened, once per version, and only as a saved transaction's
-/// form closes, never over something open. iOS shows the prompt at most three times a year and never
-/// where ratings are turned off, so asking may show nothing. No question of the app's own comes first:
-/// App Review doesn't allow one that sorts who gets asked.
+/// only once the app has really been used, on at least three different days with five transactions
+/// saved, at most once in four months, and only as a saved transaction's form closes, never over
+/// something open. iOS shows the prompt at most three times a year and never where ratings are turned
+/// off, so asking may show nothing. No question of the app's own comes first: App Review doesn't
+/// allow one that sorts who gets asked.
 @MainActor @Observable
 final class AppRating {
     static let shared = AppRating()
@@ -329,35 +346,44 @@ final class AppRating {
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     enum Key {
-        static let firstDay = "rating.firstDay", lastDay = "rating.lastDay", days = "rating.days"
-        static let saves = "rating.saves", askedVersion = "rating.askedVersion"
+        static let lastDay = "rating.lastDay", days = "rating.days", saves = "rating.saves"
+        /// The day it last asked.
+        static let askedDay = "rating.askedDay"
+        /// What 1.0.8 and earlier kept in its place: the version they asked in, once each.
+        static let askedVersion = "rating.askedVersion"
     }
 
-    static let minimumDays = 5, minimumSaves = 10, minimumAge = 7
+    /// Days of use and transactions saved before the first ask, and the days from one ask to the next.
+    static let minimumDays = 3, minimumSaves = 5, minimumGap = 120
 
     /// The app came to the front today.
     func opened(today: String = Dates.today) {
-        if defaults.string(forKey: Key.firstDay) == nil { defaults.set(today, forKey: Key.firstDay) }
+        // Asked by 1.0.8 or earlier, which kept no day: the wait for the next ask starts with this update.
+        if defaults.string(forKey: Key.askedDay) == nil, defaults.string(forKey: Key.askedVersion) != nil {
+            defaults.set(today, forKey: Key.askedDay)
+        }
         guard defaults.string(forKey: Key.lastDay) != today else { return }
         defaults.set(today, forKey: Key.lastDay)
         defaults.set(defaults.integer(forKey: Key.days) + 1, forKey: Key.days)
     }
 
     /// A transaction was saved by hand; `closing` when its form closes with it (not Save & add another).
-    func saved(closing: Bool, today: String = Dates.today, version: String = AppRating.version) {
+    func saved(closing: Bool, today: String = Dates.today) {
         let saves = defaults.integer(forKey: Key.saves) + 1
         defaults.set(saves, forKey: Key.saves)
-        guard closing, Self.ready(days: defaults.integer(forKey: Key.days), saves: saves, firstDay: defaults.string(forKey: Key.firstDay),
-                                  today: today, askedVersion: defaults.string(forKey: Key.askedVersion), version: version) else { return }
-        defaults.set(version, forKey: Key.askedVersion)
+        guard closing, Self.ready(days: defaults.integer(forKey: Key.days), saves: saves,
+                                  askedDay: defaults.string(forKey: Key.askedDay), today: today) else { return }
+        defaults.set(today, forKey: Key.askedDay)
         due = true
     }
 
     /// Whether it's time to ask, from what's been kept.
-    nonisolated static func ready(days: Int, saves: Int, firstDay: String?, today: String, askedVersion: String?, version: String) -> Bool {
-        guard askedVersion != version, days >= minimumDays, saves >= minimumSaves,
-              let first = firstDay.flatMap(Dates.day), let now = Dates.day(today) else { return false }
-        return (Calendar(identifier: .gregorian).dateComponents([.day], from: first, to: now).day ?? 0) >= minimumAge
+    nonisolated static func ready(days: Int, saves: Int, askedDay: String?, today: String) -> Bool {
+        guard days >= minimumDays, saves >= minimumSaves else { return false }
+        guard let askedDay else { return true }
+        // Both are midnights in UTC, so whole days apart.
+        guard let asked = Dates.day(askedDay), let now = Dates.day(today) else { return false }
+        return now.timeIntervalSince(asked) >= Double(minimumGap) * 86_400
     }
 
     nonisolated static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
@@ -453,22 +479,6 @@ struct MainTabs: View {
     @Environment(\.fold) private var fold
     /// A screen has its foot in use (a selection's actions): the fold's dock steps aside, as the tab bar does.
     @State private var tabsHidden = false
-    /// On a phone More is a sheet over the page, as Android's drawer is: its tab opens it, and the
-    /// page picked there opens on the More tab, with a way back to the tab it was picked over.
-    @Environment(\.horizontalSizeClass) private var widthClass
-    @State private var moreShown = false
-    @State private var morePick: MoreDrawer.Pick?
-    @State private var tabBeforeMore: AppTab = .budget
-    @State private var importing: MoreImport?
-    #if canImport(UIKit)
-    /// Answers a tap on More's tab before the tab bar does (it opens the sheet instead).
-    @State private var tabGate = TabTapGate()
-    #endif
-
-    enum MoreImport: String, Identifiable {
-        case bank, ynab
-        var id: String { rawValue }
-    }
 
     private static let tabs: [(tab: AppTab, title: String, symbol: String)] = [
         (.budget, String(localized: "Budget"), "square.grid.2x2"),
@@ -503,7 +513,7 @@ struct MainTabs: View {
                 .overlay(alignment: .bottomLeading) {
                     // On the start side of a fold the tabs stand in a dock that keeps to that side.
                     if !beside, !tabsHidden, fold.docksTabs, let hinge = WideLayout.hinge(across: tabsSpan, fold: fold) {
-                        FoldDock(tabs: Self.tabs, selection: selection).frame(width: hinge.before).ignoresSafeArea(.keyboard)
+                        FoldDock(tabs: Self.tabs, selection: $tab).frame(width: hinge.before).ignoresSafeArea(.keyboard)
                     }
                 }
                 .onPreferenceChange(TabsHiddenKey.self) { tabsHidden = $0 }
@@ -552,7 +562,7 @@ struct MainTabs: View {
             .background {
             // Hidden buttons carry ⌘1–⌘5, as the desktop's sidebar shortcuts do.
                 ForEach(Array(Self.tabs.enumerated()), id: \.offset) { index, destination in
-                    Button { selection.wrappedValue = destination.tab } label: { Text(verbatim: "") }
+                    Button { tab = destination.tab } label: { Text(verbatim: "") }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                         .hidden()
                 }
@@ -564,49 +574,6 @@ struct MainTabs: View {
             // The assistant, asked for by a message over the tabs (an import's "Categorize with
             // the assistant"), which no screen of its own could present.
             .assistant(Binding(get: { AppActions.shared.asking }, set: { AppActions.shared.asking = $0 }))
-            .onChange(of: tab) { old, new in if new == .more, old != .more { tabBeforeMore = old } }
-            #if canImport(UIKit)
-            .onChange(of: widthClass, initial: true) { _, width in
-                let sheet = $moreShown
-                tabGate.takesLast = { width == .compact }
-                tabGate.tapped = { sheet.wrappedValue = true }
-            }
-            #endif
-            .sheet(isPresented: $moreShown, onDismiss: openPicked) {
-                MoreDrawer { pick in
-                    morePick = pick
-                    moreShown = false
-                }
-            }
-            .sheet(item: $importing) { kind in
-                switch kind {
-                case .bank: BankFileImportView()
-                case .ynab: YnabImportView()
-                }
-            }
-    }
-
-    /// The tab picked: on a phone More opens its sheet over the page instead (a tap on its tab is
-    /// caught before this by `tabGate`; this is for ⌘5 and the fold's dock).
-    private var selection: Binding<AppTab> {
-        Binding(get: { tab }, set: { new in
-            if new == .more, widthClass == .compact { moreShown = true } else { tab = new }
-        })
-    }
-
-    /// Opens what was picked on More's sheet, once it has gone.
-    private func openPicked() {
-        guard let pick = morePick else { return }
-        morePick = nil
-        switch pick {
-        case .page(let page):
-            AppActions.shared.moreRequest = .init(page: page)
-            tab = .more
-        case .assistant:
-            if !AppActions.shared.openBeside(nil) { AppActions.shared.asking = AssistantRequest() }
-        case .bankImport: importing = .bank
-        case .ynabImport: importing = .ynab
-        }
     }
 
     /// Goes where a card of the assistant asked: the Transactions tab showing its transactions
@@ -662,8 +629,20 @@ struct MainTabs: View {
             tab = .more
         case .reports:
             tab = .reports
-        case .assistant(let ask, let thread, let receipt):
-            let request = AssistantRequest(text: ask, send: !ask.isEmpty, thread: thread, receipt: receipt)
+        case .accounts:
+            tab = .accounts
+        case .account(let id):
+            // An account that's gone shows every transaction.
+            register = RegisterTarget(account: store.budget?.row("accounts", id: id) != nil ? id : "")
+            registerShown += 1
+            tab = .transactions
+        case .transaction:
+            // The transaction itself opens over the app (the root view's); one that's gone comes here.
+            register = RegisterTarget()
+            registerShown += 1
+            tab = .transactions
+        case .assistant(let ask, let thread, let receipt, let key):
+            let request = AppActions.assistantRequest(ask: ask, thread: thread, receipt: receipt, key: key)
             if !actions.openBeside(request) { actions.asking = request }
         case .new:
             break
@@ -673,14 +652,14 @@ struct MainTabs: View {
     /// On iPad (iOS 18 and later) the tabs can also open as a sidebar; on iPhone they're the tab bar.
     @ViewBuilder private var tabView: some View {
         if #available(iOS 18.0, *) {
-            TabView(selection: selection) {
+            TabView(selection: $tab) {
                 ForEach(Self.tabs, id: \.tab) { item in
                     Tab(item.title, systemImage: item.symbol, value: item.tab) { screen(item.tab) }
                 }
             }
             .tabViewStyle(.sidebarAdaptable)
         } else {
-            TabView(selection: selection) {
+            TabView(selection: $tab) {
                 ForEach(Self.tabs, id: \.tab) { item in
                     screen(item.tab).tabItem { Label(item.title, systemImage: item.symbol) }.tag(item.tab)
                 }
@@ -696,15 +675,12 @@ struct MainTabs: View {
             case .transactions: RegisterTab(target: register).id(registerShown)
             case .accounts: FoldPage { AccountsView() }
             case .reports: ReportsView()
-            case .more: FoldPage { MoreView(leave: { self.tab = tabBeforeMore }) }
+            case .more: FoldPage { MoreView() }
             }
         }
         .tabBarOffFold()
         // The messages over the tabs stand just above the tab bar.
         .toastFloor()
-        #if canImport(UIKit)
-        .background(TabTapGateProbe(gate: tabGate))
-        #endif
     }
 }
 
@@ -724,8 +700,8 @@ private struct PageWarmer: View {
     }
 }
 
-/// Budget's tab. It has nothing of its own to compare, so the tabs drawn again (another tab picked,
-/// More's sheet opened) leave it alone: `BudgetView` keeps settings (`@AppStorage`) that SwiftUI
+/// Budget's tab. It has nothing of its own to compare, so the tabs drawn again (another tab picked)
+/// leave it alone: `BudgetView` keeps settings (`@AppStorage`) that SwiftUI
 /// can't see are unchanged, and made anew by the tabs it was drawn again, every row with it, at each
 /// tap on the tab bar.
 private struct BudgetTab: View {
@@ -740,6 +716,8 @@ struct TransactionEditorRequest: Identifiable {
     /// A new transaction's payee and category, from a widget's Quick add.
     var payee = ""
     var category = ""
+    /// A new transaction's amount in cents, typed on the keypad widget.
+    var amount: Int64 = 0
     /// Opened by the guide (the first month's or the check-in's Add a transaction): the form's
     /// tour starts by itself the first time.
     var guided = false

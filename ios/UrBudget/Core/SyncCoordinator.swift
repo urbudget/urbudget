@@ -164,7 +164,8 @@ final class SyncCoordinator {
     /// A change was saved: sync a few seconds later, once edits settle.
     func syncSoon() {
         pending = true
-        SyncBackground.schedule(eligible: syncBackgroundEligible(status ?? [:]))
+        // The background refresh is asked for as the app is left (`enterBackground`), not here:
+        // asking the system on every saved edit held up the frame that shows the edit.
         if batchStarted == nil { batchStarted = Date() }
         let wait = max(0, min(isV2 ? 2 : 8, 15 - Date().timeIntervalSince(batchStarted!)))
         soon?.cancel()

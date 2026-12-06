@@ -48,6 +48,35 @@ describe("target transitions and monthly progress", () => {
     const imported = { goal_type: "NEED", goal_cadence: 1, goal_cadence_frequency: 1, goal_target_month: "2025-03-01" };
     expect(updateTarget(imported, { goal_needs_whole_amount: false })).toHaveProperty("goal_target_month", "2025-03-01");
   });
+  it("picks a monthly target's due day, the last day unless one is chosen", () => {
+    const onChange = vi.fn();
+    const monthly = { goal_type: "NEED", goal_cadence: 1, goal_cadence_frequency: 1 };
+    const { rerender } = render(<TargetFields goal={monthly} onChange={onChange} />);
+    const day = screen.getByLabelText("Target due day") as HTMLSelectElement;
+    expect(day.value).toBe("0");
+    expect(screen.getByRole("option", { name: "Last day of the month" })).toBeTruthy();
+    fireEvent.change(day, { target: { value: "15" } });
+    expect(onChange.mock.calls[0][0]).toMatchObject({ goal_day: 15 });
+    rerender(<TargetFields goal={{ ...monthly, goal_day: 31 }} onChange={onChange} />);
+    expect((screen.getByLabelText("Target due day") as HTMLSelectElement).value).toBe("31");
+    expect(screen.getByText("In shorter months, it's due on the last day.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Target due day"), { target: { value: "0" } });
+    expect(onChange.mock.calls[1][0].goal_day).toBeNull();
+    // Only a plain monthly target has one: every other month, weekly or yearly ones are due by a date or weekday.
+    for (const other of [{ ...monthly, goal_cadence_frequency: 2 }, { ...monthly, goal_cadence: 2 }, { ...monthly, goal_cadence: 13 }, { goal_type: "TBD" }]) {
+      rerender(<TargetFields goal={other} onChange={onChange} />);
+      expect(screen.queryByLabelText("Target due day")).toBeNull();
+    }
+  });
+  it("drops the due day when a monthly target starts repeating every few months", () => {
+    const monthly = { goal_type: "NEED", goal_cadence: 1, goal_cadence_frequency: 1, goal_day: 10 };
+    expect(updateTarget(monthly, { goal_cadence_frequency: 2 })).not.toHaveProperty("goal_day");
+    expect(updateTarget(monthly, { goal_cadence: 13 })).not.toHaveProperty("goal_day");
+    expect(updateTarget(monthly, { goal_needs_whole_amount: false })).toHaveProperty("goal_day", 10);
+    // A weekly target keeps its weekday through a change of how many weeks.
+    const weekly = { goal_type: "NEED", goal_cadence: 2, goal_cadence_frequency: 1, goal_day: 3 };
+    expect(updateTarget(weekly, { goal_cadence_frequency: 2 })).toHaveProperty("goal_day", 3);
+  });
   it("keeps the same period when only switching refill behavior", () => {
     const goal = { goal_type: "NEED", goal_cadence: 13, goal_target_date: "2027-01-31", goal_creation_month: "2026-10-01", source: "retained" };
     expect(updateTarget(goal, { goal_type: "NEED", goal_needs_whole_amount: false })).toEqual({ ...goal, goal_needs_whole_amount: false });

@@ -7,7 +7,11 @@ import UserNotifications
 /// the Action button and Shortcuts through the app's shortcut. The root view carries it out.
 @MainActor @Observable
 final class AppActions {
-    enum Action: Equatable { case newTransaction }
+    enum Action: Equatable {
+        case newTransaction
+        /// A transaction to open as it is: a row of the Recent widget.
+        case transaction(String)
+    }
 
     static let shared = AppActions()
     static let newTransactionType = "app.urbudget.newTransaction"
@@ -99,6 +103,8 @@ final class AppActions {
         var payee = ""
         var category = ""
         var account = ""
+        /// Cents typed on the keypad widget, for the editor to open with.
+        var amount: Int64 = 0
     }
     var newTransaction = NewTransaction()
 
@@ -114,13 +120,26 @@ final class AppActions {
     /// or the Unassigned sheet. Budget clears it once it has.
     var budgetRequest: Link?
 
+    /// What the assistant opens with for a link to it. A question is sent as it's tapped only
+    /// when the link carries this install's key, as this app's own widgets' do (`WidgetLinkKey`).
+    /// Any other app or a web page can open such a link too: its words then wait in the field,
+    /// for the person to send or not.
+    static func assistantRequest(ask: String, thread: String, receipt: Bool, key: String,
+                                 defaults: UserDefaults = WidgetGroup.defaults) -> AssistantRequest {
+        AssistantRequest(text: ask, send: !ask.isEmpty && WidgetLinkKey.matches(key, defaults), thread: thread, receipt: receipt)
+    }
+
     /// Takes a widget's link; false for any other (a sync code's).
     @discardableResult
     func open(_ url: URL) -> Bool {
         guard let route = WidgetRoute(url) else { return false }
-        if case .new(let payee, let category, let account) = route {
-            newTransaction = NewTransaction(payee: payee, category: category, account: account)
+        if case .new(let payee, let category, let account, let amount) = route {
+            newTransaction = NewTransaction(payee: payee, category: category, account: account, amount: amount)
             pending = .newTransaction
+            // The keypad widget's amount has come with it: the widget starts again from nothing.
+            if amount > 0 { KeypadAmount.clear() }
+        } else if case .transaction(let id) = route {
+            pending = .transaction(id)
         } else {
             link = Link(route: route)
         }

@@ -123,6 +123,8 @@ object NativeServices {
             // Each changes what the sync status says: who is signed in, whether this device holds the key, or the recovery code it keeps.
             if (method in setOf("account_verify", "account_sign_out", "account_delete", "sync_setup", "sync_unlock", "sync_upgrade", "sync_enable", "sync_reset", "sync_lock",
                     "sync_recovery_create", "sync_recovery_saved")) refreshSyncStatus()
+            // Connecting an AI service, or signing out of one, changes no budget: the widgets hear of it here (widgets/WidgetRefresher.kt).
+            if (method == "assistant_status" && result is JSONObject) application?.let { app.urbudget.nativeapp.widgets.WidgetRefresher.assistantSeen(it, result.optBoolean("ready")) }
             result
         } finally {
             // Reads started while a credential transition was in progress must not be joined

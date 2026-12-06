@@ -321,6 +321,31 @@ struct LoanDraft: Equatable {
 // MARK: Card payments
 
 enum PlanningCardMath {
+    /// What the card payment's form opens on.
+    struct Opening: Equatable {
+        /// What the card owes, and what's set aside in its payment category; neither below zero.
+        var owed: Int64
+        var aside: Int64
+        /// The account it's paid from: the usual one, until the one that paid it last is found.
+        var from: String
+        /// The amount it offers: what's set aside ("aside"), else the whole balance ("balance"),
+        /// else one typed on the keypad ("other").
+        var choice: String
+    }
+
+    /// The form's figures from the published ones, without reading the transactions.
+    static func opening(_ budget: JSON, summary: JSON, cardId: String) -> Opening {
+        var balances: [String: Int64] = [:]
+        for row in summary.rows("accounts") { balances[row.text("id")] = row.long("balance") }
+        let owed = max(0, -(balances[cardId] ?? 0))
+        let category = budget.rows("categories").first { $0.text("paymentAccountId") == cardId }?.text("id")
+        let available = category.flatMap { id in summary.rows("categories").first { $0.text("id") == id } }?.long("available") ?? 0
+        let aside = max(0, available)
+        let sources = budget.rows("accounts").filter { $0.text("kind") == "cash" && !$0.flag("archived") }
+        return Opening(owed: owed, aside: aside, from: usualSource(sources, balances: balances),
+                       choice: aside > 0 ? "aside" : owed > 0 ? "balance" : "other")
+    }
+
     /// The account a card payment comes from by default: the one that paid this card last; else
     /// checking, then anything but savings, then the one with the most in it (CardPayment.tsx).
     static func defaultSource(_ budget: JSON, cardId: String, sources: [JSON], balances: [String: Int64]) -> String {
@@ -328,7 +353,12 @@ enum PlanningCardMath {
         let latest = budget.rows("transactions")
             .filter { $0.text("transferAccountId") == cardId && $0.long("amount") < 0 && ids.contains($0.text("accountId")) }
             .max { $0.text("date") < $1.text("date") }
-        if let latest { return latest.text("accountId") }
+        return latest?.text("accountId") ?? usualSource(sources, balances: balances)
+    }
+
+    /// The account to pay from when none has paid the card yet: checking, then anything but
+    /// savings, then the one with the most in it.
+    static func usualSource(_ sources: [JSON], balances: [String: Int64]) -> String {
         func rank(_ account: JSON) -> Int {
             let type = account.text("accountType")
             if type == "checking" { return 0 }
@@ -489,6 +519,12 @@ extension BudgetStore {
         var balances: [String: Int64] = [:]
         for row in summary?.rows("accounts") ?? [] { balances[row.text("id")] = row.long("balance") }
         return balances
+    }
+
+    /// One account's balance from the published figures, for a form that asks for its own
+    /// account's many times as it's drawn: it doesn't make the table of them all.
+    func planningBalance(_ accountId: String) -> Int64? {
+        summary?["accounts"].array.first { $0.text("id") == accountId }?.long("balance")
     }
 }
 

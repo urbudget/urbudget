@@ -16,6 +16,10 @@ struct BudgetSnapshot: Sendable {
     /// The budget was replaced whole (a backup imported or restored, unsaved changes put back):
     /// the same library entry, but nothing any page kept of it still holds.
     var replaced = false
+    /// A change made on this device was saved to make this snapshot (an edit, an import, an undo
+    /// or a redo): the one the budget's Undo now takes back. Not a load, another month, or what
+    /// sync brought in.
+    var edited = false
 }
 
 /// The serial boundary around the shared engine and the SQLite store, as Android's BudgetRepository
@@ -128,6 +132,7 @@ actor BudgetRepository {
         }
         var snapshot = try load()
         snapshot.replaced = true
+        snapshot.edited = true
         return snapshot
     }
 
@@ -218,6 +223,9 @@ actor BudgetRepository {
     /// The edit is saved, and `reply` says what it changed. Nothing here may read as a failed edit:
     /// the screen would stay on the budget from before it, and trying again would make it twice.
     private func applied(_ base: JSON, _ reply: JSON, asOf: String) -> BudgetSnapshot {
+        // A step that changed nothing, or an undo with nothing to take back, saves nothing and
+        // keeps the revision.
+        let saved = reply.text("token") != token
         token = reply.text("token")
         isNew = reply["isNew"].bool
         if !reply.text("databasePath").isEmpty { identity = reply.text("databasePath") }
@@ -232,7 +240,9 @@ actor BudgetRepository {
         }
         // Null after an undo whose totals failed: `snapshot` asks for them.
         if reply["summary"].isObject { figures = (version, month, asOf, reply["summary"]) }
-        return snapshot()
+        var result = snapshot()
+        result.edited = saved
+        return result
     }
 
     /// An editor's record must still be the one it opened, so it never saves over a change from sync.
@@ -266,9 +276,11 @@ actor BudgetRepository {
         var request = params
         if !request.has("expectedToken") && !token.isEmpty { request["expectedToken"] = .string(token) }
         do {
+            let before = token
             let value = try NativeCore.service(method, request)
             var snapshot = try load()
             snapshot.replaced = Self.replacesBudget.contains(method)
+            snapshot.edited = snapshot.revision != before
             return (value, snapshot)
         } catch where Self.isConflict(error) {
             throw Conflict(snapshot: try load())
@@ -294,8 +306,8 @@ actor BudgetRepository {
     /// The open budget as a portable JSON backup: the whole of it, read from the store, with
     /// everything the light copy leaves out. Compact, or a large budget's backup could pass the
     /// import limit in indentation alone.
-    func exportData() -> Data? {
-        guard current != nil, case .string(let text)? = try? NativeCore.service("export_budget", ["compact": true]) else { return nil }
+    func exportData() throws -> Data {
+        guard current != nil, case .string(let text) = try NativeCore.service("export_budget", ["compact": true]) else { throw AppError(Self.noBudget) }
         return Data(text.utf8)
     }
 
@@ -354,10 +366,14 @@ struct Toast: Identifiable, Equatable {
     let id = UUID()
     var message: String
     var undo: Bool
+    /// The store's count of changes when this was shown (`BudgetStore.edits`). Its Undo is for
+    /// that change, and goes once a later one is saved.
+    var edit = 0
     var action: ToastAction?
     var offer: ToastAction?
 
-    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+    // Whether it still offers Undo is part of it: a message that stops offering it is drawn again.
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id && a.undo == b.undo }
 }
 
 struct ToastAction {
@@ -398,6 +414,10 @@ final class BudgetStore {
     var error: String?
     /// The messages showing, oldest first.
     var toasts: [Toast] = []
+    /// Counts the changes made on this device that the budget's Undo takes back, one for every
+    /// saved edit, import, undo and redo. Another month, a reload and what sync brings in aren't
+    /// counted: Undo still takes back the same change after them.
+    @ObservationIgnored private(set) var edits = 0
 
     @ObservationIgnored let repository: BudgetRepository
 
@@ -415,7 +435,9 @@ final class BudgetStore {
     /// Every budget's database has the same file name inside a folder of its own, so the folder
     /// names the budget; a database kept loose is named by its file.
     nonisolated static func key(forDatabase path: String) -> String {
-        let url = URL(fileURLWithPath: path)
+        // Said to be a file, so the path isn't looked up on disk to find out: pages ask for this
+        // key every time they're drawn.
+        let url = URL(fileURLWithPath: path, isDirectory: false)
         let folder = url.deletingLastPathComponent().lastPathComponent
         return url.lastPathComponent == "budget.sqlite3" && !folder.isEmpty && folder != "/" ? folder : url.lastPathComponent
     }
@@ -472,6 +494,10 @@ final class BudgetStore {
                 let (value, snapshot) = try await operation(repository)
                 if let snapshot {
                     publish(snapshot)
+                    if snapshot.edited {
+                        edits += 1
+                        retireUndo()
+                    }
                     // Only a new saved revision is a change worth syncing; reloads and month changes aren't.
                     if snapshot.revision != before { changed() }
                 }
@@ -532,6 +558,9 @@ final class BudgetStore {
 
     private func take(_ snapshot: BudgetSnapshot) {
         if snapshot.replaced && snapshot.identity == identity { generation += 1 }
+        // Another budget has a history of its own: Undo on a message from this one would take
+        // back a change there.
+        if snapshot.identity != identity { retireUndo(all: true) }
         identity = snapshot.identity
         // What pages kept of the last budget (or of this one before it was replaced) goes before
         // anything of this one is drawn.
@@ -547,14 +576,29 @@ final class BudgetStore {
         loading = false
     }
 
+    /// `undo`: the message is for the change just saved, and offers to take it back. Show it once
+    /// that change is saved (in its `then`, or after awaiting it), as every caller does: it's
+    /// marked with the count as it stands, and a change saved later takes its Undo away.
     func showToast(_ message: String, undo: Bool = false, action: ToastAction? = nil, offer: ToastAction? = nil) {
         // The same words again replace the ones showing rather than stand twice.
         var shown = toasts.filter { $0.message != message }
         // Undo takes back the budget's last change, so once a newer change offers it, an older
         // message's Undo would take back the wrong one.
         if undo { for index in shown.indices { shown[index].undo = false } }
-        shown.append(Toast(message: message, undo: undo, action: action, offer: offer))
+        shown.append(Toast(message: message, undo: undo, edit: edits, action: action, offer: offer))
         toasts = Array(shown.suffix(Toast.most))
+    }
+
+    /// Messages shown for an earlier change (or all of them, when the budget is another one) keep
+    /// their words and stop offering Undo: it would take back a change they don't name. Most
+    /// changes show no message of their own, so this can't wait for the next message.
+    private func retireUndo(all: Bool = false) {
+        guard toasts.contains(where: { $0.undo && (all || $0.edit < edits) }) else { return }
+        toasts = toasts.map { shown in
+            var toast = shown
+            if all || toast.edit < edits { toast.undo = false }
+            return toast
+        }
     }
 
     func dismissToast(_ id: Toast.ID) {
@@ -581,7 +625,7 @@ final class BudgetStore {
             return (entries, try await repository.load())
         }
     }
-    func exportData() async -> Data? { await repository.exportData() }
+    func exportData() async throws -> Data { try await repository.exportData() }
 
     // MARK: Changes
 

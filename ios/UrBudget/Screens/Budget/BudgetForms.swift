@@ -64,10 +64,28 @@ struct NewCategoryForm: View {
     var presetName = ""
     /// Called with the new category's id once it's saved, as a picker that offered to create it chooses it.
     var onCreated: ((String) -> Void)?
-    @State private var name = ""
-    @State private var group = ""
+    @State private var name: String
+    @State private var group: String
     @State private var newGroup = false
-    @State private var started = false
+    @State private var started: Bool
+
+    /// A budget's first group is named in the app's language, as the engine names its own.
+    private static var firstGroup: String { String(localized: "Everyday", comment: "The group of a budget's first category.") }
+
+    /// `groups`: the groups a category can go in (`spendingGroupNames`), as whoever presents the
+    /// form has them. With them, or a group asked for, the form opens with its name and group in
+    /// place; filled in as it appeared, it was built twice over. Without either, the group is
+    /// still chosen as the form appears.
+    init(presetGroup: String? = nil, presetName: String = "", groups: [String]? = nil, onCreated: ((String) -> Void)? = nil) {
+        self.presetGroup = presetGroup
+        self.presetName = presetName
+        self.onCreated = onCreated
+        var group = presetGroup
+        if group == nil, let groups { group = groups.first ?? Self.firstGroup }
+        _name = State(initialValue: presetName)
+        _group = State(initialValue: group ?? "")
+        _started = State(initialValue: group != nil)
+    }
 
     var body: some View {
         let existing = store.budget.map { spendingGroupNames($0, keeping: presetGroup) } ?? []
@@ -89,11 +107,10 @@ struct NewCategoryForm: View {
         }
         .sheetDetents([.medium])
         .onAppear {
+            // Only where the form was opened without its groups (`init`).
             guard !started else { return }
             started = true
-            name = presetName
-            // A budget's first group is named in the app's language, as the engine names its own.
-            group = presetGroup ?? existing.first ?? String(localized: "Everyday", comment: "The group of a budget's first category.")
+            group = existing.first ?? Self.firstGroup
         }
         .retainingEditorDraft("NewCategoryForm", values: ["name": .string(name), "group": .string(group)])
     }
@@ -345,6 +362,35 @@ private struct RetainedEditorDraft: ViewModifier {
 extension View {
     func retainingEditorDraft(_ target: String, values: JSON, enabled: Bool = true) -> some View {
         modifier(RetainedEditorDraft(target: target, values: values, enabled: enabled))
+    }
+
+    /// The same for a form whose amount is on the keypad: its text is kept under `amount`, with
+    /// the form's other `values`. The keypad's text changes with every key, and a form that read
+    /// it for its draft was worked out again, whole, at each one. Here only the draft reads it.
+    func retainingEditorDraft(_ target: String, values: JSON, amount: String, on pad: PadState, enabled: Bool = true) -> some View {
+        background { KeypadDraft(target: target, values: values, amount: amount, pad: pad, enabled: enabled) }
+    }
+}
+
+/// A draft's fields with the keypad's text among them, under `key`.
+func draftValues(_ values: JSON, amount key: String, _ text: String) -> JSON {
+    var all = values
+    all[key] = .string(text)
+    return all
+}
+
+/// A form's draft with the keypad's amount in it, kept from behind the form: the one view that
+/// reads the keypad's text as it's typed, so a key draws this again and not the form. Nothing
+/// shows; it's there with the form, and goes with it.
+private struct KeypadDraft: View {
+    var target: String
+    var values: JSON
+    var amount: String
+    var pad: PadState
+    var enabled: Bool
+
+    var body: some View {
+        Color.clear.retainingEditorDraft(target, values: draftValues(values, amount: amount, pad.text), enabled: enabled)
     }
 }
 

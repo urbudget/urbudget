@@ -497,6 +497,13 @@ internal fun JSONObject.records(key: String): List<JSONObject> {
     return (0 until array.length()).mapNotNull(array::optJSONObject)
 }
 
+/** Takes the record [id] out of [collection], as deleting it on its screen does. */
+internal fun JSONObject.removeRecord(collection: String, id: String) {
+    require(collection in setOf("accounts", "categories", "transactions", "schedules", "loans", "payeeRules", "payees")) { "Unsupported record collection." }
+    val identity = if (collection == "loans") "accountId" else "id"
+    put(collection, JSONArray(records(collection).filter { it.optString(identity) != id }))
+}
+
 /** Merge edited fields into a record; never discard source metadata unknown to Android. */
 internal fun JSONObject.upsertRecord(collection: String, patch: JSONObject) {
     require(collection in setOf("accounts", "categories", "transactions", "schedules", "loans", "payeeRules", "payees")) { "Unsupported record collection." }

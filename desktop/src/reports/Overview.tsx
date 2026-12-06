@@ -137,8 +137,8 @@ export function Overview<K extends string>({
       }
       case "forecast": {
         if (!forecast.data) return null;
-        const ahead = projection(forecast.data, spendable, start, through, AHEAD);
-        const line = forecastLine(ahead, ahead.suggested);
+        const ahead = projection(forecast.data, spendable, start, through);
+        const line = forecastLine(ahead);
         const low = line.reduce((m, v, i) => (v < line[m] ? i : m), 0);
         return {
           figure: fmt(line[low]),

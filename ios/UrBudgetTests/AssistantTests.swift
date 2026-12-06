@@ -160,6 +160,53 @@ final class AssistantMarkdownTests: XCTestCase {
         XCTAssertTrue(html.contains("x (https://example.com)"))
         XCTAssertTrue(html.contains("<thead>"))
     }
+
+    /// A paragraph's, heading's, list item's and quote's words are read when the block is made,
+    /// so drawing one reads nothing. Code is drawn as written, and a table's cells are read by
+    /// the rows that draw them.
+    func testBlocksCarryTheirWordsReadForDrawing() {
+        let source = "## A **bold** title\n\nSee [the guide](https://urbudget.app/guide) now.\n\n- An *item*\n\n> A `quote`\n\n```\n**code**\n```\n\n| A |\n| --- |\n| **1** |"
+        let blocks = AssistantMarkdown.blocks(source)
+        XCTAssertEqual(blocks.map(\.kind), ["heading", "text", "item", "quote", "code", "table"])
+        XCTAssertEqual(blocks.map { String($0.inline.characters) },
+                       ["A bold title", "See the guide (urbudget.app) now.", "An item", "A quote", "", ""])
+        for block in blocks.prefix(4) { XCTAssertEqual(block.inline, AssistantMarkdown.inline(block.text), block.kind) }
+        XCTAssertEqual(blocks[1].inline.runs.compactMap(\.link).map(\.absoluteString), ["https://urbudget.app/guide"])
+        // A report's blocks carry theirs too.
+        XCTAssertEqual(AssistantMarkdown.documentBlocks(source).map(\.inline), blocks.map(\.inline))
+    }
+
+    /// A reply being written is read again at every frame. A block that reads as the one in its
+    /// place a moment ago did takes its words from it; one that has changed is read again, and
+    /// blocks of some other text change nothing.
+    func testABlockReadAgainKeepsTheWordsReadForIt() {
+        let before = AssistantMarkdown.blocks("First **one**.\n\nSecond")
+        let source = "First **one**.\n\nSecond *two*\n\n- Third"
+        let after = AssistantMarkdown.blocks(source, reusing: before)
+        XCTAssertEqual(after.map { String($0.inline.characters) }, ["First one.", "Second two", "Third"])
+        XCTAssertEqual(after.map(\.inline), AssistantMarkdown.blocks(source).map(\.inline))
+        let other = AssistantMarkdown.blocks("- First **one**.\n\n# Second *two*\n\nwords\n\nmore")
+        XCTAssertEqual(AssistantMarkdown.blocks(source, reusing: other).map(\.inline), AssistantMarkdown.blocks(source).map(\.inline))
+    }
+
+    /// Two blocks are the same when everything but the words read from their text is. A block
+    /// has nine fields: one added to it is added to its `==` too, and counted here.
+    func testBlocksAreComparedByEverythingButTheirWordsReadForDrawing() {
+        XCTAssertEqual(Mirror(reflecting: AssistantMarkdownBlock(kind: "text")).children.count, 9)
+        var read = AssistantMarkdownBlock(kind: "text", text: "a")
+        read.inline = AttributedString("a")
+        XCTAssertEqual(read, AssistantMarkdownBlock(kind: "text", text: "a"))
+        let table = AssistantMarkdownBlock(kind: "table", rows: [["A"], ["1"]], alignments: ["leading"], widths: [3])
+        let changes: [(inout AssistantMarkdownBlock) -> Void] = [
+            { $0.kind = "code" }, { $0.text = "b" }, { $0.level = 2 }, { $0.marker = "•" }, { $0.rows = [["A"], ["2"]] },
+            { $0.alignments = ["trailing"] }, { $0.widths = [4] }, { $0.continued = true },
+        ]
+        for (index, change) in changes.enumerated() {
+            var changed = table
+            change(&changed)
+            XCTAssertNotEqual(changed, table, "Change \(index)")
+        }
+    }
 }
 
 final class AssistantPresentationTests: XCTestCase {
@@ -642,6 +689,34 @@ final class AssistantPresentationTests: XCTestCase {
         XCTAssertFalse(AssistantFollow.stillHeld(true, bottom: 620, viewport: 600, byHand: true))
         // Nothing was held.
         XCTAssertFalse(AssistantFollow.stillHeld(false, bottom: 900, viewport: 600, byHand: true))
+    }
+
+    func testEntriesArrivingBringTheEndOnlyToSomeoneFollowingItOrToAConversationsFirst() {
+        // The end is followed: every entry that comes is gone to.
+        XCTAssertTrue(AssistantFollow.goesToEnd(following: true, before: 0))
+        XCTAssertTrue(AssistantFollow.goesToEnd(following: true, before: 3))
+        // A conversation's first entries, wherever the screen it started on was left.
+        XCTAssertTrue(AssistantFollow.goesToEnd(following: false, before: 0))
+        // Scrolled up to read the first reply as it's written: its finishing (the conversation's
+        // second entry, or its third after a lookup) leaves the person where they are.
+        XCTAssertFalse(AssistantFollow.goesToEnd(following: false, before: 1))
+        XCTAssertFalse(AssistantFollow.goesToEnd(following: false, before: 2))
+        XCTAssertFalse(AssistantFollow.goesToEnd(following: false, before: 40))
+    }
+
+    /// A reply's newest characters fade in: how new a glyph is, is how many characters were
+    /// written after its own, whichever way the line it's on reads.
+    func testHowNewAGlyphIsCountsTheCharactersWrittenAfterIts() {
+        let written = Array(0..<6)
+        // Left to right, the glyphs stand in the order written: the last has none after it.
+        XCTAssertEqual(written.map { AssistantPacing.newer(than: $0, in: written) }, [5, 4, 3, 2, 1, 0])
+        // Right to left they stand the other way round, and the first of them is the newest.
+        XCTAssertEqual([5, 4, 3, 2, 1, 0].map { AssistantPacing.newer(than: $0, in: written) }, [0, 1, 2, 3, 4, 5])
+        // Places needn't be one apart, and the glyphs of one character are as new as each other.
+        XCTAssertEqual(AssistantPacing.newer(than: 3, in: [1, 2, 3, 3, 4]), 1)
+        XCTAssertEqual(AssistantPacing.newer(than: 0, in: [10, 20, 30]), 3)
+        XCTAssertEqual(AssistantPacing.newer(than: 30, in: [10, 20, 30]), 0)
+        XCTAssertEqual(AssistantPacing.newer(than: 7, in: [Int]()), 0)
     }
 
     func testUsageIsOneLineHiddenWhenNothingWasCounted() {
@@ -1207,5 +1282,97 @@ final class AssistantDraftTests: XCTestCase {
         cards.clear()
         XCTAssertEqual(cards.page("p1"), 0)
         XCTAssertFalse(cards.opened("p1"))
+    }
+
+    /// The conversation's other rows keep what was done with them there too, each under a name
+    /// of its own: a long reply's page, the page of each of its tables, its buttons brought
+    /// out, and a row of lookups unfolded.
+    func testRepliesAndLookupsKeepTheirStateUnderNamesOfTheirOwn() {
+        let names = [AssistantCards.replyPage(4), AssistantCards.replyPage(14), AssistantCards.tablePage(4, block: 1),
+                     AssistantCards.tablePage(4, block: 11), AssistantCards.tablePage(41, block: 1), AssistantCards.replyTools(4),
+                     AssistantCards.steps(4), "p_4"]
+        XCTAssertEqual(Set(names).count, names.count)
+        let cards = AssistantCards()
+        cards.show(page: 3, of: AssistantCards.replyPage(4))
+        cards.show(page: 1, of: AssistantCards.tablePage(4, block: 1))
+        cards.open(AssistantCards.replyTools(4), true)
+        cards.open(AssistantCards.steps(4), true)
+        XCTAssertEqual(cards.page(AssistantCards.replyPage(4)), 3)
+        XCTAssertEqual(cards.page(AssistantCards.tablePage(4, block: 1)), 1)
+        XCTAssertEqual(cards.page(AssistantCards.tablePage(4, block: 2)), 0)
+        XCTAssertTrue(cards.opened(AssistantCards.replyTools(4)))
+        XCTAssertTrue(cards.opened(AssistantCards.steps(4)))
+        XCTAssertFalse(cards.opened(AssistantCards.steps(5)))
+        cards.open(AssistantCards.steps(4), false)
+        XCTAssertFalse(cards.opened(AssistantCards.steps(4)))
+        XCTAssertTrue(cards.opened(AssistantCards.replyTools(4)))
+        // Another conversation's rows have the same places: all of it goes when this one is left.
+        cards.clear()
+        XCTAssertEqual(cards.page(AssistantCards.replyPage(4)), 0)
+        XCTAssertFalse(cards.opened(AssistantCards.replyTools(4)))
+    }
+
+    /// A request from another screen, a widget or a link is carried out once, however many
+    /// times a view is made with it, and whatever other request was carried out in between.
+    func testARequestIsCarriedOutOnce() {
+        let controller = AssistantController()
+        let widget = AssistantRequest(text: "How much is left for groceries?", send: true)
+        XCTAssertTrue(controller.begin(widget))
+        XCTAssertFalse(controller.begin(widget))
+
+        // Words handed over go to the field, unsent, once: cleared, they don't come back.
+        let link = AssistantRequest(text: "Plan next month")
+        controller.take(link)
+        XCTAssertEqual(controller.draft, "Plan next month")
+        controller.clearDraft()
+        controller.take(link)
+        XCTAssertEqual(controller.draft, "")
+        controller.take(AssistantRequest(text: "Something else"))
+        XCTAssertEqual(controller.draft, "Something else")
+        controller.clearDraft()
+        controller.take(link)
+        controller.take(widget)
+        XCTAssertEqual(controller.draft, "")
+        // Another request with the same words is another request.
+        controller.take(AssistantRequest(text: "Plan next month"))
+        XCTAssertEqual(controller.draft, "Plan next month")
+    }
+
+    /// Words a link brings for a conversation are in that conversation's field once it's open,
+    /// unsent; what was being written where the link was followed stays there.
+    func testWordsBroughtForAConversationWaitInItsField() async throws {
+        let repository = try await TestLibrary.repository()
+        let store = BudgetStore(repository: repository)
+        store.createBudget(name: "Assistant links", currency: "USD", sample: true)
+        await withCheckedContinuation { done in store.afterPending { done.resume() } }
+        let controller = AssistantController()
+        controller.connect(store)
+
+        controller.draft = "Typed already"
+        controller.openThread("t_linked", adding: "From a link")
+        try await idle(controller)
+        controller.dismissError()
+        XCTAssertEqual(controller.threadId, "t_linked")
+        XCTAssertEqual(controller.draft, "From a link")
+        controller.newChat()
+        XCTAssertEqual(controller.draft, "Typed already")
+
+        // Brought for the conversation that's open, they join what's written in it.
+        controller.openThread("t_linked")
+        try await idle(controller)
+        controller.dismissError()
+        XCTAssertEqual(controller.draft, "From a link")
+        controller.openThread("t_linked", adding: "And more")
+        try await idle(controller)
+        controller.dismissError()
+        XCTAssertEqual(controller.threadId, "t_linked")
+        XCTAssertEqual(controller.draft, "From a link\nAnd more")
+
+        // With no words, it's the conversation opened and nothing else.
+        controller.newChat()
+        controller.openThread("t_linked", adding: "")
+        try await idle(controller)
+        controller.dismissError()
+        XCTAssertEqual(controller.draft, "From a link\nAnd more")
     }
 }

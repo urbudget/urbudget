@@ -389,7 +389,7 @@ export function presentStops(root: ParentNode = document, stops: TourStop[] = TO
 /**
  * The engine's form stops desktop has a field for. Each form marks the field with
  * `data-form-stop`; "transfer" is the Transfer button at the top of the transaction form, and
- * "due" is the target's due date, or its day for a weekly one.
+ * "due" is the target's due date, or its day of the week or month for a weekly or monthly one.
  */
 const FORM_FIELDS: Record<FormTour, string[]> = {
   transaction: ["amount", "payee", "category", "transfer", "split", "cleared"],

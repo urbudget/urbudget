@@ -92,6 +92,7 @@ import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.MiniBarsModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.Words
+import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.DrillModel
 import app.urbudget.nativeapp.DrillTarget
@@ -210,7 +211,7 @@ private data class ReportKey(val budget: JSONObject, val from: String, val to: S
 private data class OverviewScope(val month: String, val language: Any?, val holdings: Boolean, val today: LocalDate)
 private data class ViewKey(val data: ReportKey, val id: String, val options: ReportOptions, val scope: ReportScope, val language: Any?)
 private data class ForecastKey(val budget: JSONObject, val today: LocalDate, val months: Int, val accounts: List<String>, val attempt: Int)
-private data class ForecastViewKey(val data: ForecastKey, val everyday: Long?, val language: Any?)
+private data class ForecastViewKey(val data: ForecastKey, val language: Any?)
 private data class DrillRequest(val key: ReportKey, val target: DrillTarget)
 
 /** Parses a budget for reports once per snapshot and language, from whichever worker asks first. */
@@ -552,9 +553,13 @@ private fun ReportPage(
     val strips = showsStrip(info.id)
     val range = chosenRange ?: defaultRange(month, YearMonth.from(today), single = strips)
     var attempt by remember { mutableIntStateOf(0) }
-    // Reports that don't split by category ignore the Categories filter.
-    val key = ReportKey(budget, range.from.ifEmpty { context?.earliestMonth ?: thisMonth }, range.to.ifEmpty { thisMonth }, accounts.sorted(),
-        if (info.categories) categories.sorted() else emptyList(), attempt)
+    // The figures one of the report's views asks for. Reports that don't split by category ignore the Categories filter.
+    fun keyFor(view: String): ReportKey {
+        val months = chosenRange ?: defaultRange(month, YearMonth.from(today), single = showsStrip(view))
+        return ReportKey(budget, months.from.ifEmpty { context?.earliestMonth ?: thisMonth }, months.to.ifEmpty { thisMonth }, accounts.sorted(),
+            if (categoriesApply(view)) categories.sorted() else emptyList(), attempt)
+    }
+    val key = keyFor(info.id)
     val latestKey by rememberUpdatedState(key)
     var data by remember { mutableStateOf<ScopedResult<ReportData>?>(null) }
     var error by remember { mutableStateOf<ScopedResult<String>?>(null) }
@@ -576,6 +581,16 @@ private fun ReportPage(
         val earliest = context?.earliestMonth ?: thisMonth
         for (delta in listOf(-1, 1)) {
             val next = stepPeriod(shown, delta, thisMonth, earliest)?.let { key.copy(from = it.from, to = it.to) } ?: continue
+            if (figures[next] == null) vm.await("reports", next.filter()).onSuccess { json -> figures[next] = withContext(Dispatchers.Default) { parseReport(json) } }
+        }
+    }
+    // The report's other views, where they ask for other figures (Spending's Over time shows twelve months where its other
+    // views show one; the forecast itself reads none, and Cash age beside it does): fetched too, once this view's are in, so the switch
+    // between views has the next one's in hand and the page shows it in the frame the switch moves in.
+    val otherKeys = if (investing) emptyList() else reportOfView(info.id)?.views.orEmpty().filter { it != info.id && it != "forecast" }.map(::keyFor).filter { forecast || it != key }.distinct()
+    LaunchedEffect(otherKeys, forecast || current != null) {
+        if (!forecast && current == null) return@LaunchedEffect
+        for (next in otherKeys) {
             if (figures[next] == null) vm.await("reports", next.filter()).onSuccess { json -> figures[next] = withContext(Dispatchers.Default) { parseReport(json) } }
         }
     }
@@ -613,7 +628,22 @@ private fun ReportPage(
     val language = languageKey()
     val viewKey = ViewKey(key, info.id, options, scope, language)
     var view by remember { mutableStateOf<ScopedResult<ReportView?>?>(null) }
+    // Another view of the report, chosen on its switch, with its figures in hand: built here, as the page is composed, so
+    // the frame the switch moves in already shows it. Left to the effect below, the page stood for a frame or more with a
+    // placeholder where the report goes: shorter than the report, so a list scrolled a little fell back to its top, and
+    // the page was drawn twice. The same view's next period or choice is still built on a worker, its last report staying.
+    val switched = remember(viewKey, current != null, held != null) {
+        val last = view
+        val owned = held?.value
+        val another = last != null && last.scope != viewKey && (last.scope as? ViewKey)?.id != info.id
+        when {
+            !another || forecast || (needsPortfolio && owned == null) -> null
+            investing -> ScopedResult<ReportView?>(viewKey, owned?.let { investmentsView(info.id, it, cache.get(key.budget, today), scope, options) })
+            else -> current?.let { ScopedResult<ReportView?>(viewKey, reportView(info.id, it.value, cache.get(key.budget, today), scope, options, owned)) }
+        }
+    }
     LaunchedEffect(viewKey, current != null, held != null) {
+        switched?.let { view = it; return@LaunchedEffect }
         val owned = held?.value
         if (needsPortfolio && owned == null) return@LaunchedEffect
         if (investing) view = ScopedResult(viewKey, withContext(Dispatchers.Default) { owned?.let { investmentsView(info.id, it, cache.get(key.budget, today), scope, options) } })
@@ -622,8 +652,10 @@ private fun ReportPage(
             view = ScopedResult(viewKey, withContext(Dispatchers.Default) { reportView(info.id, figures.value, cache.get(key.budget, today), scope, options, owned) })
         }
     }
+    // The report asked for where it's in hand (the page's own, or the one just built for a switch); else what the page last showed.
+    val latest = view?.takeIf { it.scope == viewKey } ?: switched ?: view
     // The last report of this kind stays on screen, dimmed, while the next range or snapshot loads.
-    val shown = view?.takeIf { it.value?.id == info.id }
+    val shown = latest?.takeIf { it.value?.id == info.id }
     val shownKey = shown?.scope as? ViewKey
     val stale = shownKey != null && shownKey.data != key
     val failed = error?.forScope(key)
@@ -633,12 +665,13 @@ private fun ReportPage(
 
     // Forecast
     var ahead by rememberSaveable(info.id) { mutableIntStateOf(6) }
-    var everyday by rememberSaveable(info.id) { mutableStateOf<Long?>(null) }
     val forecastKey = ForecastKey(budget, today, ahead, accounts.sorted(), attempt)
     var forecastData by remember { mutableStateOf<ScopedResult<ForecastData>?>(null) }
     var forecastError by remember { mutableStateOf<ScopedResult<String>?>(null) }
-    LaunchedEffect(forecastKey, forecast) {
-        if (!forecast) return@LaunchedEffect
+    // Asked for on the Forecast report's other view too (Cash age), so the switch to the forecast finds it in hand.
+    val forecastReport = place.id == "forecast"
+    LaunchedEffect(forecastKey, forecastReport) {
+        if (!forecastReport) return@LaunchedEffect
         val params = JSONObject().put("today", today.toString()).put("through", today.plusMonths(forecastKey.months.toLong()).toString())
             .put("accountIds", JSONArray(forecastKey.accounts))
         vm.await("forecast", params).fold(
@@ -646,12 +679,12 @@ private fun ReportPage(
             { forecastError = ScopedResult(forecastKey, it.message ?: Words[R.string.reports_forecast_failed]) })
     }
     val forecastCurrent = forecastData?.takeIf { it.scope == forecastKey }
-    val forecastViewKey = ForecastViewKey(forecastKey, everyday, language)
+    val forecastViewKey = ForecastViewKey(forecastKey, language)
     var forecastShown by remember { mutableStateOf<ScopedResult<ForecastView>?>(null) }
     LaunchedEffect(forecastViewKey, forecastCurrent != null) {
         val figures = forecastCurrent ?: return@LaunchedEffect
         forecastShown = ScopedResult(forecastViewKey, withContext(Dispatchers.Default) {
-            forecastView(figures.value, cache.get(forecastKey.budget, today), forecastKey.accounts.toSet(), forecastKey.months, forecastViewKey.everyday, today)
+            forecastView(figures.value, cache.get(forecastKey.budget, today), forecastKey.accounts.toSet(), forecastKey.months, today)
         })
     }
     val forecastShownKey = forecastShown?.scope as? ForecastViewKey
@@ -665,11 +698,15 @@ private fun ReportPage(
     val listState = rememberLazyListState()
     val coroutines = rememberCoroutineScope()
     val payeeView = shown?.value as? PayeeView
-    val filteredPayees = rememberPrepared(payeeView, payeeQuery) {
-        val rows = payeeView?.rows.orEmpty()
-        val q = payeeQuery.trim().lowercase()
-        if (q.isEmpty()) rows else rows.filter { it.name.lowercase().contains(q) }
+    // The payees a search finds, found on a worker. With nothing typed the list is the report's own rows, there in the
+    // frame the report is; and a search's answer shows only over the rows it searched. The last answer, whatever it was
+    // for, used to stand in while the next was found: coming to this view from another, that was an empty list ("No
+    // payees match") for a frame or two before the rows came.
+    val payeeSearch = payeeQuery.trim().lowercase()
+    val foundPayees = rememberPrepared(payeeView, payeeSearch) {
+        if (payeeView == null || payeeSearch.isEmpty()) null else payeeView to payeeView.rows.filter { it.name.lowercase().contains(payeeSearch) }
     }
+    val filteredPayees = if (payeeSearch.isEmpty()) null else foundPayees?.takeIf { it.first === payeeView }?.second
     val currency = budget.text("currency")
     val uncategorized = if (info.categories) current?.value?.categories?.get(UNCATEGORIZED_BUCKET) ?: 0L else 0L
     val notice = remember(uncategorized, currency, language) {
@@ -687,6 +724,13 @@ private fun ReportPage(
     var accountsOpen by remember { mutableStateOf(false) }
     var categoriesOpen by remember { mutableStateOf(false) }
     var everydayOpen by remember { mutableStateOf(false) }
+    var incomeOpen by remember { mutableStateOf(false) }
+    // What the Forecast assumes is kept with the budget (the engine's setForecast), so every device shows the same.
+    fun setForecast(vararg values: Pair<String, Any?>) {
+        val action = JSONObject().put("type", "setForecast")
+        values.forEach { (key, value) -> action.put(key, value ?: JSONObject.NULL) }
+        vm.runCommand("workflow", JSONObject().put("action", action))
+    }
     val accountGroups = remember(context, forecast, investing) { context?.let { accountFilterGroups(it, forecast, investing) }.orEmpty() }
     val categoryGroups = remember(context) { context?.let { categoryFilterGroups(it) }.orEmpty() }
     val accountLabel = filterSummary(accountGroups, accounts, stringResource(if (forecast) R.string.reports_all_budget_accounts else R.string.reports_all_accounts)) {
@@ -760,6 +804,8 @@ private fun ReportPage(
     val pick = remember(key, info.id, shown?.value) { ChartPick() }
     OnTapAway { pick.key = null }
     val views = reportOfView(info.id)?.views.orEmpty()
+    // Another view's report is what the page last showed: this one's is still to come.
+    val switching = view != null && shown == null
     val stripOn = ranged && strips
     val chromeItems = (if (views.size > 1) 3 else 2) + (if (ranged) 1 else 0) + (if (stripOn) 1 else 0) + (if (investedText != null) 1 else 0) + (if (notice != null) 1 else 0) + (if (failed != null && !forecast) 1 else 0) + (if (exportError != null) 1 else 0)
     val jumpToPayees: () -> Unit = { payeeView?.let { v -> coroutines.launch { listState.animateScrollToItem(chromeItems + payeeListOffset(v)) } } }
@@ -814,13 +860,17 @@ private fun ReportPage(
                     }
                 }
                 exportError?.let { message -> item(key = "exportError", contentType = "error") { Box(Modifier.padding(top = 10.dp)) { FormError(message) } } }
-                if (forecast) forecastBody(forecastShown?.value, ahead, { ahead = it }, forecastFailed, { attempt++ }, { everydayOpen = true }, { everyday = null },
+                if (forecast) forecastBody(forecastShown?.value, ahead, { ahead = it }, forecastFailed, { attempt++ }, { everydayOpen = true }, { setForecast("everyday" to null) }, { incomeOpen = true },
                     "fold:forecast" in expanded) { actions.toggleExpand("fold:forecast") }
                 else if (failed == null) {
                     val body = shown?.value
                     if (body != null) reportBody(body, bodyActions, expanded, payeeQuery, { payeeQuery = it }, filteredPayees ?: payeeView?.rows.orEmpty(), pick)
-                    else if (view?.scope == viewKey) item(key = "empty", contentType = "empty") { EmptyState(stringResource(R.string.reports_empty_title), stringResource(R.string.reports_empty_detail)) }
-                    else item(key = "loading", contentType = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(320.dp)) }
+                    else if (latest?.scope == viewKey) item(key = "empty", contentType = "empty") { EmptyState(stringResource(R.string.reports_empty_title), stringResource(R.string.reports_empty_detail)) }
+                    // Where another view was on the page a moment ago, the room kept is the page's height: a list scrolled
+                    // a little stays where it is while this view's figures are fetched, rather than falling back to its top.
+                    else item(key = "loading", contentType = "loading") {
+                        Box(if (switching) Modifier.fillParentMaxHeight() else Modifier, contentAlignment = Alignment.TopCenter) { DelayedSpinner(Modifier.fillMaxWidth().height(320.dp)) }
+                    }
                 }
             }
         }
@@ -841,7 +891,10 @@ private fun ReportPage(
     if (accountsOpen) MultiFilterSheet(stringResource(R.string.tab_accounts), accountGroups, accounts, setAccounts) { accountsOpen = false }
     if (categoriesOpen) MultiFilterSheet(stringResource(R.string.reports_categories_filter), categoryGroups, categories, setCategories) { categoriesOpen = false }
     if (everydayOpen) forecastShown?.value?.let { v ->
-        EverydaySheet(v.everyday, currency, { everyday = it }) { everydayOpen = false }
+        EverydaySheet(v.everyday, currency, { setForecast("everyday" to it) }) { everydayOpen = false }
+    }
+    if (incomeOpen) forecastShown?.value?.let { v ->
+        IncomeSheet(v.expected, v.payday ?: 0, currency, { setForecast(*it.toTypedArray()) }) { incomeOpen = false }
     }
     drill?.takeIf { it.key == key }?.let { request ->
         DrillSheet(request, vm, cache, today, close = { drill = null }, register = openRegister?.let { go -> registerTarget(request)?.let { target -> { drill = null; go(target) } } }) { record ->
@@ -850,16 +903,44 @@ private fun ReportPage(
     }
 }
 
-/** The everyday spending a forecast assumes, typed in. */
+/** The everyday spending a forecast assumes, typed in; left empty, the suggestion. */
 @Composable
-private fun EverydaySheet(current: Long, currency: String, onSave: (Long) -> Unit, onDismiss: () -> Unit) {
+private fun EverydaySheet(current: Long, currency: String, onSave: (Long?) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(amountText(current)) }
     var error by remember { mutableStateOf<String?>(null) }
     FormDialog(stringResource(R.string.reports_everyday), onDismiss, confirm = stringResource(R.string.common_save), onConfirm = {
-        runCatching { amountValue(text) }.onSuccess { onSave(abs(it)); onDismiss() }.onFailure { error = it.message }
+        if (text.isBlank()) { onSave(null); onDismiss() }
+        else runCatching { amountValue(text) }.onSuccess { if (abs(it) != current) onSave(abs(it)); onDismiss() }.onFailure { error = it.message }
     }) {
         HelpText(stringResource(R.string.reports_everyday_help))
         Field(text, { text = it }, stringResource(R.string.reports_everyday_field, currency), numeric = true)
+        FormError(error)
+    }
+}
+
+/**
+ * The income a forecast assumes each month, kept as the budget's expected income (left empty, it
+ * goes by what came in lately), and the day it comes, or spread over the month (0). [expected] is
+ * the budget's expected income, null while it goes by what came in; [payday] is the one shown,
+ * typed or learned. Only what was changed is saved, so a learned payday stays learned.
+ */
+@Composable
+private fun IncomeSheet(expected: Long?, payday: Int, currency: String, onSave: (List<Pair<String, Any?>>) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(expected?.let { amountText(it) }.orEmpty()) }
+    var day by remember { mutableStateOf(payday.toString()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val days = remember { listOf("0" to Words[R.string.reports_payday_spread]) + (1..31).map { it.toString() to CategoryStatuses.ordinal(it) } }
+    FormDialog(stringResource(R.string.reports_income_title), onDismiss, confirm = stringResource(R.string.common_save), onConfirm = {
+        runCatching { if (text.isBlank()) null else abs(amountValue(text)) }.onSuccess { amount ->
+            val changes = listOfNotNull(("expectedIncome" to amount).takeIf { amount != expected },
+                ("payday" to day.toInt()).takeIf { day.toInt() != payday })
+            if (changes.isNotEmpty()) onSave(changes)
+            onDismiss()
+        }.onFailure { error = it.message }
+    }) {
+        HelpText(stringResource(R.string.reports_income_help))
+        Field(text, { text = it }, stringResource(R.string.reports_income_field, currency), numeric = true)
+        Choice(stringResource(R.string.reports_payday), day, days, { day = it })
         FormError(error)
     }
 }

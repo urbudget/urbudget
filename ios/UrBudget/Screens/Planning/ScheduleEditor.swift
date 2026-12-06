@@ -3,7 +3,7 @@ import SwiftUI
 private enum ScheduleRoute: Hashable { case payee, category, account, splitCategory(Int) }
 
 /// One split line of a scheduled transaction: its share of the total, without a sign.
-private struct ScheduleSplitDraft: Identifiable {
+struct ScheduleSplitDraft: Identifiable {
     let id = UUID()
     var original: JSON = [:]
     var category = ""
@@ -13,33 +13,122 @@ private struct ScheduleSplitDraft: Identifiable {
     var payee = ""
 }
 
+/// What the schedule editor shows as it opens: a new schedule's starting values, or the fields of
+/// the schedule being edited.
+struct ScheduleOpening {
+    var id = UUID().uuidString.lowercased()
+    var account = ""
+    var payee = ""
+    var transfer = ""
+    var nextDate: String
+    var frequency = "monthly"
+    var paused = false
+    var memo = ""
+    var flag = ""
+    /// The amount for the keypad, without its sign; a new schedule has none yet.
+    var amount: Int64?
+    var direction = "out"
+    var category = ""
+    var splitMode = false
+    var splits: [ScheduleSplitDraft] = []
+
+    init(schedule: JSON?, budget: JSON, today: String = Dates.today) {
+        nextDate = Dates.addDays(today, 1)
+        guard let schedule else {
+            // A new schedule starts on the first account in the budget, else the first there is.
+            let accounts = budget.rows("accounts").filter { !$0.flag("archived") }
+            account = (accounts.first { $0.text("kind") != "tracking" } ?? accounts.first)?.text("id") ?? ""
+            return
+        }
+        let t = schedule["transaction"]
+        id = schedule.text("id")
+        account = t.text("accountId")
+        payee = t.text("payee")
+        transfer = t.text("transferAccountId")
+        if !schedule.text("nextDate").isEmpty { nextDate = schedule.text("nextDate") }
+        let saved = schedule.text("frequency")
+        frequency = ScheduleFrequency.all.contains { $0.id == saved } ? saved : "never"
+        paused = schedule.flag("paused")
+        memo = t.text("memo")
+        flag = t.text("flag")
+        amount = Int64(t.long("amount").magnitude)
+        direction = t.long("amount") > 0 ? "in" : "out"
+        let parts = t.rows("splits")
+        splitMode = parts.count > 1
+        // Income with no category opens on Unassigned, marked or not, as the money counts it.
+        let uncategorized = Uncategorized(budget: budget)
+        let unassigned = { (part: JSON) in uncategorized.unassigned(t, part) }
+        if let first = parts.first { category = unassigned(first) ? Unassigned : first.text("categoryId") }
+        let sign: Int64 = t.long("amount") < 0 ? -1 : 1
+        splits = parts.map { part in
+            ScheduleSplitDraft(original: part, category: unassigned(part) ? Unassigned : part.text("categoryId"),
+                               amount: Money.editable(part.long("amount") * sign), memo: part.text("memo"),
+                               transfer: part.text("transferAccountId"), payee: part.text("payee"))
+        }
+    }
+}
+
 /// A schedule: the transaction it enters (direction and amount on the keypad, payee or transfer,
 /// category or split, account, memo, flag), its next date, how often it repeats, and pausing it.
 /// One that's due when saved (dated today or earlier) is entered right away, as the desktop's
 /// Register.tsx saveSchedule does; `nil` makes a new schedule.
 struct ScheduleEditor: View {
     @Environment(BudgetStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
     private let original: JSON?
 
     init(schedule: JSON?) { original = schedule }
 
-    @State private var loaded = false
-    @State private var id = UUID().uuidString.lowercased()
-    @State private var account = ""
-    @State private var payee = ""
-    @State private var transfer = ""
-    @State private var nextDate = Dates.addDays(Dates.today, 1)
-    @State private var frequency = "monthly"
-    @State private var paused = false
-    @State private var memo = ""
-    @State private var flag = ""
-    @State private var pad = PadState(nil)
-    @State private var keypad = false
-    @State private var direction = "out"
-    @State private var category = ""
-    @State private var splitMode = false
-    @State private var splits: [ScheduleSplitDraft] = []
+    var body: some View {
+        // The form is made with what it opens on, so its first frame is already filled in. Filled
+        // in as it appeared, the sheet rose empty and then changed, and a new schedule's keypad
+        // slid in over the form on its way up.
+        ScheduleForm(schedule: original, budget: store.budget ?? [:])
+    }
+}
+
+/// The schedule editor's form. Its fields start on `ScheduleOpening`'s values and are the
+/// person's from then on: a later change to the budget doesn't move them.
+private struct ScheduleForm: View {
+    @Environment(BudgetStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    private let original: JSON?
+
+    init(schedule: JSON?, budget: JSON) {
+        original = schedule
+        let opening = ScheduleOpening(schedule: schedule, budget: budget)
+        _id = State(initialValue: opening.id)
+        _account = State(initialValue: opening.account)
+        _payee = State(initialValue: opening.payee)
+        _transfer = State(initialValue: opening.transfer)
+        _nextDate = State(initialValue: opening.nextDate)
+        _frequency = State(initialValue: opening.frequency)
+        _paused = State(initialValue: opening.paused)
+        _memo = State(initialValue: opening.memo)
+        _flag = State(initialValue: opening.flag)
+        _pad = State(initialValue: PadState(opening.amount))
+        // A new schedule opens on its keypad, which rises with the form.
+        _keypad = State(initialValue: schedule == nil)
+        _direction = State(initialValue: opening.direction)
+        _category = State(initialValue: opening.category)
+        _splitMode = State(initialValue: opening.splitMode)
+        _splits = State(initialValue: opening.splits)
+    }
+
+    @State private var id: String
+    @State private var account: String
+    @State private var payee: String
+    @State private var transfer: String
+    @State private var nextDate: String
+    @State private var frequency: String
+    @State private var paused: Bool
+    @State private var memo: String
+    @State private var flag: String
+    @State private var pad: PadState
+    @State private var keypad: Bool
+    @State private var direction: String
+    @State private var category: String
+    @State private var splitMode: Bool
+    @State private var splits: [ScheduleSplitDraft]
     @State private var error: String?
     @State private var saving = false
     @State private var confirmDelete = false
@@ -168,7 +257,6 @@ struct ScheduleEditor: View {
         }
         .interactiveDismissDisabled(saving)
         .retainingEditorDraft("schedule", values: ["account": .string(account), "payee": .string(payee), "transfer": .string(transfer), "nextDate": .string(nextDate), "frequency": .string(frequency), "paused": .bool(paused), "memo": .string(memo), "flag": .string(flag), "amountExpression": .string(pad.text), "direction": .string(direction), "category": .string(category), "splitMode": .bool(splitMode), "splits": .array(splits.map { part in ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo), "transfer": .string(part.transfer), "payee": .string(part.payee)] })])
-        .onAppear(perform: load)
         .task(id: store.version) {
             let budget = budget
             payees = await Task.detached(priority: .userInitiated) { payeeIndex(budget) }.value
@@ -207,41 +295,6 @@ struct ScheduleEditor: View {
     private var anchorDate: String {
         guard let original, nextDate == original.text("nextDate") else { return nextDate }
         return original.text("anchorDate", nextDate)
-    }
-
-    private func load() {
-        guard !loaded else { return }
-        loaded = true
-        guard let original else {
-            account = (accounts.first { $0.text("kind") != "tracking" } ?? accounts.first)?.text("id") ?? ""
-            keypad = true
-            return
-        }
-        let t = template
-        id = original.text("id")
-        account = t.text("accountId")
-        payee = t.text("payee")
-        transfer = t.text("transferAccountId")
-        nextDate = original.text("nextDate").isEmpty ? Dates.addDays(today, 1) : original.text("nextDate")
-        let saved = original.text("frequency")
-        frequency = ScheduleFrequency.all.contains { $0.id == saved } ? saved : "never"
-        paused = original.flag("paused")
-        memo = t.text("memo")
-        flag = t.text("flag")
-        pad = PadState(Int64(t.long("amount").magnitude))
-        direction = t.long("amount") > 0 ? "in" : "out"
-        let parts = t.rows("splits")
-        splitMode = parts.count > 1
-        // Income with no category opens on Unassigned, marked or not, as the money counts it.
-        let uncategorized = Uncategorized(budget: budget)
-        let unassigned = { (part: JSON) in uncategorized.unassigned(t, part) }
-        if let first = parts.first { category = unassigned(first) ? Unassigned : first.text("categoryId") }
-        let sign: Int64 = t.long("amount") < 0 ? -1 : 1
-        splits = parts.map { part in
-            ScheduleSplitDraft(original: part, category: unassigned(part) ? Unassigned : part.text("categoryId"),
-                               amount: Money.editable(part.long("amount") * sign), memo: part.text("memo"),
-                               transfer: part.text("transferAccountId"), payee: part.text("payee"))
-        }
     }
 
     @ViewBuilder private func destination(_ route: ScheduleRoute) -> some View {
@@ -437,8 +490,10 @@ struct ScheduleEditor: View {
         Task {
             defer { saving = false }
             do {
-                // A due schedule is entered with the save, as one change: every occurrence up to today, on its own date.
-                try await store.planningEdit(original: guarded, then: enter ? [("applySchedules", ["through": .string(today)])] : []) { budget in
+                // A due schedule is entered with the save, as one change: every occurrence of it up
+                // to today, each on its own date. Only this one: others that are due wait for
+                // their own entering.
+                try await store.planningEdit(original: guarded, then: enter ? [("applySchedules", ["through": .string(today), "only": .string(id)])] : []) { budget in
                     if !isNew && budget.row("schedules", id: id) == nil {
                         throw AppError(String(localized: "This schedule was entered or deleted since you opened it. Close the editor to see the latest."))
                     }
