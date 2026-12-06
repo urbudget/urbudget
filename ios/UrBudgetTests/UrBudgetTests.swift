@@ -368,20 +368,19 @@ final class UsageCountsTests: XCTestCase {
     }
 }
 
-/// When the app asks for a rating (AppRating): after real use, once per version, as a saved form closes.
+/// When the app asks for a rating (AppRating): after real use, four months apart, as a saved form closes.
 @MainActor
 final class AppRatingTests: XCTestCase {
-    func testItWaitsForRealUse() {
-        let ready = { (days: Int, saves: Int, first: String?, asked: String?) in
-            AppRating.ready(days: days, saves: saves, firstDay: first, today: "2026-12-01", askedVersion: asked, version: "1.0.1")
+    func testItWaitsForRealUseAndFourMonthsBetweenAsks() {
+        let ready = { (days: Int, saves: Int, asked: String?) in
+            AppRating.ready(days: days, saves: saves, askedDay: asked, today: "2026-12-01")
         }
-        XCTAssertTrue(ready(5, 10, "2026-11-24", nil))
-        XCTAssertFalse(ready(4, 10, "2026-11-24", nil), "fewer than five days of use")
-        XCTAssertFalse(ready(5, 9, "2026-11-24", nil), "fewer than ten transactions saved")
-        XCTAssertFalse(ready(5, 10, "2026-11-25", nil), "first opened under a week ago")
-        XCTAssertFalse(ready(5, 10, nil, nil), "never opened")
-        XCTAssertFalse(ready(5, 10, "2026-11-24", "1.0.1"), "already asked in this version")
-        XCTAssertTrue(ready(5, 10, "2026-11-24", "1.0.0"), "asked in an earlier version")
+        XCTAssertTrue(ready(3, 5, nil))
+        XCTAssertFalse(ready(2, 5, nil), "fewer than three days of use")
+        XCTAssertFalse(ready(3, 4, nil), "fewer than five transactions saved")
+        XCTAssertFalse(ready(3, 5, "2026-08-04"), "asked 119 days ago")
+        XCTAssertTrue(ready(3, 5, "2026-08-03"), "asked 120 days ago")
+        XCTAssertFalse(ready(3, 5, "soon"), "a day it can't read never asks")
     }
 
     func testItCountsDaysOnceEachAndAsksOnlyAsTheFormCloses() throws {
@@ -390,18 +389,38 @@ final class AppRatingTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         let rating = AppRating(defaults: defaults)
-        for day in ["2026-11-01", "2026-11-01", "2026-11-02", "2026-11-03", "2026-11-05", "2026-11-09"] { rating.opened(today: day) }
-        XCTAssertEqual(defaults.integer(forKey: AppRating.Key.days), 5)
-        XCTAssertEqual(defaults.string(forKey: AppRating.Key.firstDay), "2026-11-01")
-        for _ in 0..<9 { rating.saved(closing: true, today: "2026-11-09", version: "1.0.1") }
+        for day in ["2026-11-01", "2026-11-01", "2026-11-02", "2026-11-05"] { rating.opened(today: day) }
+        XCTAssertEqual(defaults.integer(forKey: AppRating.Key.days), 3)
+        for _ in 0..<4 { rating.saved(closing: true, today: "2026-11-05") }
         XCTAssertFalse(rating.due)
-        rating.saved(closing: false, today: "2026-11-09", version: "1.0.1")
+        rating.saved(closing: false, today: "2026-11-05")
         XCTAssertFalse(rating.due, "Save & add another keeps the form open")
-        rating.saved(closing: true, today: "2026-11-09", version: "1.0.1")
+        rating.saved(closing: true, today: "2026-11-05")
         XCTAssertTrue(rating.due)
+        XCTAssertEqual(defaults.string(forKey: AppRating.Key.askedDay), "2026-11-05")
         rating.due = false
-        rating.saved(closing: true, today: "2026-11-10", version: "1.0.1")
-        XCTAssertFalse(rating.due, "once per version")
+        rating.saved(closing: true, today: "2026-11-06")
+        XCTAssertFalse(rating.due, "asked yesterday")
+        rating.saved(closing: true, today: "2027-03-05")
+        XCTAssertTrue(rating.due, "120 days on")
+    }
+
+    /// 1.0.8 and earlier kept the version they asked in, not the day.
+    func testAnAskByAnEarlierVersionWaitsFourMonthsFromTheUpdate() throws {
+        let suite = "AppRatingUpdateTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("1.0.8", forKey: AppRating.Key.askedVersion)
+        defaults.set(6, forKey: AppRating.Key.days)
+        defaults.set(12, forKey: AppRating.Key.saves)
+        let rating = AppRating(defaults: defaults)
+        rating.opened(today: "2026-12-10")
+        rating.saved(closing: true, today: "2026-12-10")
+        XCTAssertFalse(rating.due)
+        rating.opened(today: "2027-04-09")
+        rating.saved(closing: true, today: "2027-04-09")
+        XCTAssertTrue(rating.due, "120 days after the update")
     }
 }
 
