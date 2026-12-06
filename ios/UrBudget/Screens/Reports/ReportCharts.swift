@@ -319,6 +319,8 @@ private struct ReportLinePoint: Identifiable {
     var title: String
     /// A point drawn a second time, to start the dashed stretch into the month under way.
     var echo = false
+    /// Its key's place, for a line chart's x axis (`ReportLinesChart`).
+    var x = 0
 }
 
 /// Columns by month (or any keys): one series, stacked series (positives up, negatives down) or
@@ -535,6 +537,8 @@ struct ReportLinesChart: View {
     @State private var selected: Int?
     @State private var hidden: Set<String> = []
     @ScaledMetric(relativeTo: .caption2) private var labelSpacing: CGFloat = 52
+    /// VoiceOver reads a chart point by point: it's given every day.
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     init(model: ReportLinesModel, legend: [ReportLegendItem]? = nil, height: CGFloat = 220, readout: Bool = true) {
         full = model
@@ -586,11 +590,31 @@ struct ReportLinesChart: View {
                 if index == model.partial, !series.dashed, let before = out.last, before.series == "\(series.key)#\(segment)" {
                     segment += 1
                     out.append(ReportLinePoint(id: out.count, key: before.key, value: before.value, series: "\(series.key)#\(segment)", color: series.color,
-                                               dashed: true, label: series.label, text: "", title: before.title, echo: true))
+                                               dashed: true, label: series.label, text: "", title: before.title, echo: true, x: before.x))
                 }
                 out.append(ReportLinePoint(id: out.count, key: model.keys[index], value: value, series: "\(series.key)#\(segment)", color: series.color,
-                                           dashed: series.dashed || index == model.partial, label: series.label, text: text, title: model.titles[index]))
+                                           dashed: series.dashed || index == model.partial, label: series.label, text: text, title: model.titles[index], x: index))
             }
+        }
+        return thinned(out)
+    }
+
+    /// A day-by-day line drawn through its bends only (`ReportMath.bends`), to within a fraction
+    /// of a point of every day: drawn the same, laid out in a fraction of the time. Monthly lines
+    /// are few enough to keep every point, and VoiceOver is given every one.
+    private func thinned(_ points: [ReportLinePoint]) -> [ReportLinePoint] {
+        guard model.keys.count > 60, !voiceOver, let low = model.ticks.first, let high = model.ticks.last, high > low else { return points }
+        let tolerance = (high - low) / 1000
+        var out: [ReportLinePoint] = []
+        out.reserveCapacity(points.count / 4)
+        var start = 0
+        while start < points.count {
+            var end = start + 1
+            // A stretch: one series' run of points, all solid or all dashed.
+            while end < points.count, points[end].series == points[start].series, points[end].dashed == points[start].dashed { end += 1 }
+            let stretch = points[start..<end]
+            for index in ReportMath.bends(stretch.map(\.value), tolerance: tolerance) { out.append(stretch[start + index]) }
+            start = end
         }
         return out
     }
@@ -605,7 +629,14 @@ struct ReportLinesChart: View {
         let low = model.ticks.first ?? 0
         let high = model.ticks.last ?? 1
         let pointMarks = count <= 1
-        let chosen: [ReportLinePoint] = selected.flatMap { index in index < model.keys.count ? all.filter { $0.key == model.keys[index] && !$0.echo } : nil } ?? []
+        // Read off the series, not the points drawn: a thinned line may have none on that day.
+        let chosen: [ReportLinePoint] = selected.flatMap { index in
+            index < model.keys.count ? model.series.enumerated().compactMap { k, series in
+                guard index < series.values.count, let value = series.values[index] else { return nil }
+                return ReportLinePoint(id: k, key: model.keys[index], value: value, series: series.key, color: series.color, dashed: false,
+                                       label: series.label, text: "", title: model.titles[index], x: index)
+            } : nil
+        } ?? []
         return Chart {
             RuleMark(y: .value("Zero", 0.0))
                 .foregroundStyle(Color.secondary.opacity(0.6))
@@ -613,42 +644,45 @@ struct ReportLinesChart: View {
                 .accessibilityHidden(true)
             if model.wash {
                 ForEach(all) { point in
-                    AreaMark(x: .value("Day", point.key), yStart: .value("Base", 0.0), yEnd: .value("Amount", point.value), series: .value("Series", point.series))
+                    AreaMark(x: .value("Day", point.x), yStart: .value("Base", 0.0), yEnd: .value("Amount", point.value), series: .value("Series", point.series))
                         .foregroundStyle(ReportPalette.color(point.color).opacity(0.12))
                         .accessibilityHidden(true)
                 }
             }
             ForEach(all) { point in
-                LineMark(x: .value("Day", point.key), y: .value("Amount", point.value), series: .value("Series", point.series))
+                LineMark(x: .value("Day", point.x), y: .value("Amount", point.value), series: .value("Series", point.series))
                     .foregroundStyle(ReportPalette.color(point.color))
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: point.dashed ? [6, 4] : []))
                     .accessibilityLabel(model.series.count > 1 ? "\(point.title), \(point.label)" : point.title)
                     .accessibilityValue(point.text)
                     .accessibilityHidden(point.echo)
                 if pointMarks {
-                    PointMark(x: .value("Day", point.key), y: .value("Amount", point.value))
+                    PointMark(x: .value("Day", point.x), y: .value("Amount", point.value))
                         .foregroundStyle(ReportPalette.color(point.color))
                         .accessibilityHidden(true)
                 }
             }
             if let selected, selected < model.keys.count {
-                RuleMark(x: .value("Day", model.keys[selected]))
+                RuleMark(x: .value("Day", selected))
                     .foregroundStyle(Color.secondary)
                     .lineStyle(StrokeStyle(lineWidth: 1))
                     .accessibilityHidden(true)
             }
             ForEach(selected == nil ? ends : chosen) { point in
-                PointMark(x: .value("Day", point.key), y: .value("Amount", point.value))
+                PointMark(x: .value("Day", point.x), y: .value("Amount", point.value))
                     .foregroundStyle(ReportPalette.color(point.color))
                     .symbolSize(40)
                     .accessibilityHidden(true)
             }
         }
-        .chartXScale(domain: model.keys)
+        // The keys' places, not the keys, each in the middle of its band as a category would be:
+        // Charts looks each point's category up along the axis one by one, and a year of days
+        // took over 250 ms of every tap on the forecast's pills.
+        .chartXScale(domain: -0.5...(Double(count) - 0.5))
         .chartYScale(domain: low...high)
         .chartXAxis {
-            AxisMarks(values: model.keys.filter { labels[$0] != nil }) { value in
-                AxisValueLabel(labels[value.as(String.self) ?? ""] ?? "", collisionResolution: .disabled)
+            AxisMarks(values: model.keys.indices.filter { labels[model.keys[$0]] != nil }) { value in
+                AxisValueLabel(value.as(Int.self).flatMap { $0 < model.keys.count ? labels[model.keys[$0]] : nil } ?? "", collisionResolution: .disabled)
             }
         }
         .chartYAxis {

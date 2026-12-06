@@ -614,6 +614,29 @@ private struct ReportKey: Hashable, Sendable {
     }
 }
 
+/// The engine's forecast for each of the pills' lengths, and the Forecast worked out from it, kept
+/// as the reports' figures are: fetched and built ahead once the length on screen is in, so a tap
+/// on another pill changes the page once, straight to it.
+@MainActor private struct ReportForecasts {
+    var owner: String?
+
+    subscript(key: ReportForecastKey) -> ReportForecastData? {
+        get { PageKeep.shared.kept("report.forecast", scope: key, owner: owner, as: ReportForecastData.self)?.value }
+        nonmutating set {
+            guard let newValue else { return }
+            PageKeep.shared.keep("report.forecast", scope: key, version: key.version, owner: owner, newValue, onlyThisVersion: true)
+        }
+    }
+
+    subscript(view key: ReportForecastViewKey) -> ReportForecastModel? {
+        get { PageKeep.shared.kept("report.forecastView", scope: key, owner: owner, as: ReportForecastModel.self)?.value }
+        nonmutating set {
+            guard let newValue else { return }
+            PageKeep.shared.keep("report.forecastView", scope: key, version: key.data.version, owner: owner, newValue, onlyThisVersion: true)
+        }
+    }
+}
+
 /// The months chosen and the filters ticked for the reports, as they stand at one moment.
 private struct ReportFilterValues {
     var range: ReportRange?
@@ -656,6 +679,17 @@ private struct ReportForecastKey: Hashable {
     var months: Int
     var accounts: [String]
     var attempt: Int
+}
+
+/// A forecast's length and accounts, whatever the snapshot: what its headline figures roll on.
+private struct ReportForecastAsked: Hashable {
+    var months: Int
+    var accounts: [String]
+
+    init(_ key: ReportForecastKey) {
+        months = key.months
+        accounts = key.accounts
+    }
 }
 
 private struct ReportForecastViewKey: Hashable {
@@ -789,6 +823,9 @@ private struct ReportPage: View {
     }
 
     private var figures: ReportFigures { ReportFigures(owner: store.pageOwner) }
+    private var forecasts: ReportForecasts { ReportForecasts(owner: store.pageOwner) }
+    /// The Forecast's pills: how many months ahead it looks.
+    private static let forecastLengths = [3, 6, 12]
     private var portfolios: ReportPortfolios { ReportPortfolios(owner: store.pageOwner) }
     /// The months chosen and the filters ticked that the page goes by: the reports' shared ones
     /// on screen, and off screen the ones it went with (`away`). Everything the page draws or
@@ -899,9 +936,36 @@ private struct ReportPage: View {
         ahead = 6
         exportError = nil
         remember(view)
+        if view == "forecast" { takeForecast(months: ahead) }
         let key = dataKey(for: view)
         showAtOnce(ReportViewKey(data: key, id: view, options: ReportOptions(group: group, flat: byCategory, byGroup: true, chartAccounts: nil),
                                  scope: scope(key)))
+    }
+
+    /// Another length from the Forecast's pills. With it in hand (built ahead, or its figures
+    /// fetched ahead and worked out here) the page changes once, straight to it, in the same tap;
+    /// otherwise the forecast on screen stays, held, until it's in. (It was taken away for the
+    /// wait, and the page emptied and filled again on every tap.)
+    private func showForecast(months: Int) {
+        guard months != ahead else { return }
+        ahead = months
+        takeForecast(months: months)
+    }
+
+    /// The forecast for this length made the page's, where it's in hand.
+    private func takeForecast(months: Int) {
+        var key = forecastKey
+        key.months = months
+        let viewKey = ReportForecastViewKey(data: key)
+        guard forecastShown?.scope != viewKey, key.version == store.version else { return }
+        let figures = forecastData?.forScope(key) ?? forecasts[key]
+        if let figures, forecastData?.scope != key { forecastData = ReportScoped(scope: key, value: figures) }
+        if let model = forecasts[view: viewKey] ?? figures.flatMap({ figures in
+            cache.peek(version: key.version).map { ReportMath.forecastView(figures, $0, accounts: Set(key.accounts), months: key.months, start: key.today) }
+        }) {
+            forecastShown = ReportScoped(scope: viewKey, value: model)
+            forecasts[view: viewKey] = model
+        }
     }
 
     /// A choice made inside a view (its Group or Category switch, an account ticked on a chart):
@@ -949,6 +1013,9 @@ private struct ReportPage: View {
         .modifier(ReportTitleMenu(enabled: group == nil, current: topic.id, holdings: hasHoldings) { next in open(next) })
         .toolbar { toolbar(key: key, viewKey: viewKey) }
         .onChange(of: viewKey, initial: true) { _, viewKey in showAtOnce(viewKey) }
+        // The Forecast too: one kept from an earlier visit, or for the accounts just chosen, shows
+        // at once, not after a frame of nothing.
+        .onChange(of: forecastViewKey, initial: true) { _, viewKey in if isForecast { takeForecast(months: viewKey.data.months) } }
         // The budget replaced whole under the report: nothing worked out for what it was stays.
         .onChange(of: store.pageOwner) {
             shown = nil
@@ -1169,14 +1236,17 @@ private struct ReportPage: View {
     private var forecastContent: some View {
         let key = forecastKey
         let failed = forecastFailure?.forScope(key)
-        // Only this forecast's months, accounts and spending stand in while it's worked out again.
-        let same = forecastShown.map { held in
-            held.scope.data.today == key.today && held.scope.data.months == key.months && held.scope.data.accounts == key.accounts
-        } ?? false
-        let stale = same && forecastShown?.scope.data != key
-        return ReportForecastBody(model: same ? forecastShown?.value : nil, stale: stale, slow: slow, error: failed, ahead: $ahead,
+        // A forecast of these accounts from today stands in while this one is worked out again,
+        // whatever its length: the page keeps its tiles, chart and rows, and doesn't empty.
+        let held = forecastShown.flatMap { held in held.scope.data.today == key.today && held.scope.data.accounts == key.accounts ? held : nil }
+        let stale = held != nil && held?.scope.data != key
+        return ReportForecastBody(model: held?.value, stale: stale, slow: slow, error: failed,
+                                  ahead: Binding(get: { ahead }, set: { showForecast(months: $0) }),
                                   retry: { attempt += 1 }, editEveryday: { editingEveryday = true },
                                   useSuggested: { Task { try? await setForecast(["everyday": .null]) } }, editIncome: { editingIncome = true })
+            // Another length or other accounts: the headline figures roll to the new ones, as
+            // another period's do. An edit's new figures are drawn plainly.
+            .environment(\.reportFiguresFor, held.map { ReportForecastAsked($0.scope.data).hashValue } ?? 0)
     }
 
     private func drillRequest(_ key: ReportKey, _ target: ReportDrillTarget) -> ReportDrillRequest {
@@ -1493,17 +1563,58 @@ private struct ReportPage: View {
         keepShown(owner: owner)
     }
 
+    private func forecastParams(_ key: ReportForecastKey) -> JSON {
+        ["today": .string(key.today), "through": .string(ReportMath.addMonths(day: key.today, key.months)), "accountIds": JSON(key.accounts)]
+    }
+
     private func loadForecast(_ key: ReportForecastKey) async {
         guard isForecast, forecastData?.scope != key, key.version == store.version, store.budget != nil else { return }
-        let params: JSON = ["today": .string(key.today), "through": .string(ReportMath.addMonths(day: key.today, key.months)), "accountIds": JSON(key.accounts)]
-        do {
-            let json = try await store.query("forecast", params)
-            let parsed = await Task.detached(priority: .userInitiated) { ReportMath.parseForecast(json) }.value
-            guard !Task.isCancelled else { return }
-            forecastData = ReportScoped(scope: key, value: parsed)
-        } catch {
-            guard !Task.isCancelled else { return }
-            forecastFailure = ReportScoped(scope: key, value: BudgetStore.readable(error))
+        if let kept = forecasts[key] {
+            forecastData = ReportScoped(scope: key, value: kept)
+        } else {
+            do {
+                let json = try await store.query("forecast", forecastParams(key))
+                let parsed = await Task.detached(priority: .userInitiated) { ReportMath.parseForecast(json) }.value
+                guard !Task.isCancelled else { return }
+                forecastData = ReportScoped(scope: key, value: parsed)
+                forecasts[key] = parsed
+            } catch {
+                guard !Task.isCancelled else { return }
+                forecastFailure = ReportScoped(scope: key, value: BudgetStore.readable(error))
+                return
+            }
+        }
+        await forecastAhead(key)
+    }
+
+    /// The pills' other lengths, fetched and worked out once this one is in, so a tap on one has
+    /// it in hand. (The engine's suggestion for everyday spending takes the length into account,
+    /// so each length is its own forecast, not a part of the longest.)
+    private func forecastAhead(_ key: ReportForecastKey) async {
+        let cache = cache
+        for months in Self.forecastLengths where months != key.months {
+            var next = key
+            next.months = months
+            let viewKey = ReportForecastViewKey(data: next)
+            guard next.version == store.version else { return }
+            if forecasts[view: viewKey] != nil { continue }
+            var figures = forecasts[next]
+            if figures == nil {
+                guard let json = try? await store.query("forecast", forecastParams(next)) else { continue }
+                guard !Task.isCancelled else { return }
+                let parsed = await Task.detached(priority: .utility) { ReportMath.parseForecast(json) }.value
+                guard !Task.isCancelled, next.version == store.version else { return }
+                forecasts[next] = parsed
+                figures = parsed
+            }
+            guard let figures else { continue }
+            let budget = store.budget
+            let model = await Task.detached(priority: .utility) {
+                ReportMath.forecastView(figures, cache.get(version: next.version, budget: budget), accounts: Set(next.accounts), months: next.months,
+                                        start: next.today)
+            }.value
+            guard !Task.isCancelled, next.version == store.version else { return }
+            forecasts[view: viewKey] = model
         }
     }
 
@@ -1525,6 +1636,7 @@ private struct ReportPage: View {
         }.value
         guard !Task.isCancelled else { return }
         forecastShown = ReportScoped(scope: viewKey, value: model)
+        forecasts[view: viewKey] = model
     }
 }
 
