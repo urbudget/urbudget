@@ -374,6 +374,32 @@ function attention(text, kind, label, onclick) {
   );
 }
 
+const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+const stars = (average) => `★ ${Number(average).toFixed(1)}`;
+
+/**
+ * The stores' star ratings: the App Store's, every country's added up (the store shows each
+ * country's own), with the countries that have any; and Google Play's average, which comes without
+ * a count.
+ */
+function ratingsTile(r) {
+  const a = r.appStore;
+  const countries = a.countries.slice(0, 3).map((c) => `${regionNames.of(c.country) ?? c.country} ${stars(c.average)} (${num(c.count)})`);
+  if (a.countries.length > 3) countries.push(`${num(a.countries.length - 3)} more`);
+  const appStore = a.count
+    ? `App Store: ${plural(a.count, "rating")}, ${countries.join(", ")}`
+    : a.checked
+      ? `App Store: none yet in ${num(a.checked)} of ${num(a.of)} countries`
+      : "App Store: not asked yet";
+  const play = r.play ? `Google Play ${stars(r.play.average)}, no count in Play's report` : "Google Play: none yet";
+  const failed = r.fetched?.error ? ` · Last check failed: ${r.fetched.error}` : "";
+  return {
+    label: "Store ratings",
+    value: a.count ? stars(a.average) : r.play ? stars(r.play.average) : "—",
+    sub: `${appStore} · ${play}${failed}`,
+  };
+}
+
 loaders.overview = async () => {
   const o = await api("/admin/overview");
   header(o);
@@ -426,6 +452,7 @@ loaders.overview = async () => {
       sub: "Opened at Polar, paid or not",
       trend: [o.funnel.checkouts, p.checkouts],
     },
+    ratingsTile(o.ratings),
   ]);
 
   const notes = [];
@@ -1687,8 +1714,19 @@ for (const button of document.querySelectorAll(".segmented [data-days]")) {
   });
 }
 
+// The App Store's Sync numbers, as tiles and table columns: [key, name, kind].
+const APP_STORE_NUMBERS = [
+  ["sales", "App Store sales", "money"],
+  ["proceeds", "App Store proceeds", "money"],
+  ["new", "First paid months", "count"],
+  ["renewals", "Renewals", "count"],
+  ["refunds", "Refunds", "count"],
+  ["free", "Months at no charge", "count"],
+];
+
 loaders.revenue = async () => {
   const error = $("revenue-error");
+  const appStoreError = $("revenue-appstore-error");
   let r;
   try {
     r = await api(`/admin/revenue?days=${revenueDays}`);
@@ -1696,53 +1734,126 @@ loaders.revenue = async () => {
     if (!(failure instanceof ApiError) || failure.code === "not_admin" || failure.status === 0) throw failure;
     error.textContent = failure.message;
     error.hidden = false;
-    $("revenue-tiles").replaceChildren();
+    appStoreError.hidden = true;
+    for (const id of ["revenue-tiles", "revenue-polar-tiles", "revenue-appstore-tiles"]) $(id).replaceChildren();
     $("chart-revenue").hidden = true;
     $("revenue-table").tHead.replaceChildren();
     fillTable($("revenue-table"), [], "No numbers.");
     return;
   }
-  error.hidden = true;
-  $("revenue-source").textContent = `From Polar (${r.environment === "production" ? "live" : "sandbox"}), by ${PERIOD[r.interval]}, since ${dateOnly(r.start)}`;
-  const known = new Map(r.metrics.map((m) => [m.slug, m]));
-  const latest = r.periods.at(-1) ?? {};
+  const polar = r.polar.error ? null : r.polar;
+  const a = r.appStore;
+  // Polar's periods when it answered; the App Store's have the same starts either way.
+  const periods = a.periods;
+  error.textContent = polar ? "" : `Polar: ${r.polar.message}`;
+  error.hidden = Boolean(polar);
+  const appStoreProblem = !a.configured
+    ? "App Store: the ASC_* settings aren't there, so there are no iPhone numbers. The Health tab lists them."
+    : a.fetched?.error
+      ? `App Store: the last try to read Apple's sales reports failed: ${a.fetched.error}`
+      : a.unconverted.length
+        ? `App Store: no exchange rate for ${a.unconverted.map((u) => `${u.currency} (${num(u.sales)} in sales, ${num(u.proceeds)} in proceeds)`).join(", ")}, so those amounts aren't in the dollars below.`
+        : "";
+  appStoreError.textContent = appStoreProblem;
+  appStoreError.hidden = !appStoreProblem;
+
+  const sources = [
+    polar ? `Website and desktop: Polar (${r.environment === "production" ? "live" : "sandbox"})` : null,
+    a.through ? `iPhone: App Store sales reports, through ${dateOnly(a.through)}` : a.configured ? "iPhone: App Store sales reports, none read yet" : null,
+  ].filter(Boolean);
+  $("revenue-source").textContent = `${sources.join(" · ")} · by ${PERIOD[r.interval]}, since ${dateOnly(r.start)}`;
+
+  // Every store together: Polar's revenue and the App Store's sales before fees; after them, Polar's
+  // net revenue and the App Store's proceeds.
+  const polarTotal = (slug) => (polar && typeof polar.totals[slug] === "number" ? polar.totals[slug] : null);
+  const split = (polarCents, appStoreCents) =>
+    [polar ? `Polar ${polarCents === null ? "—" : money(polarCents)}` : "Polar unavailable", `App Store ${money(appStoreCents)}`].join(" · ");
+  tiles($("revenue-tiles"), [
+    {
+      label: "Revenue, every store",
+      value: money((polarTotal("revenue") ?? 0) + a.totals.sales),
+      sub: `${split(polarTotal("revenue"), a.totals.sales)}. Before fees`,
+    },
+    {
+      label: "After fees, every store",
+      value: money((polarTotal("net_revenue") ?? 0) + a.totals.proceeds),
+      sub: `${split(polarTotal("net_revenue"), a.totals.proceeds)}. Polar's net revenue, Apple's proceeds`,
+    },
+  ]);
+
+  // Polar's own tiles, as before.
+  const known = new Map((polar?.metrics ?? []).map((m) => [m.slug, m]));
+  const latest = polar?.periods.at(-1) ?? {};
   const items = [];
   for (const [slug, how] of TILES) {
     const metric = known.get(slug);
     if (!metric) continue;
-    const value = how === "latest" ? latest[slug] : r.totals[slug];
+    const value = how === "latest" ? latest[slug] : polar.totals[slug];
     items.push({ label: metric.name, value: value === null || value === undefined ? "—" : metricFormat(metric.type)(value), sub: how === "latest" ? "Now" : null });
   }
-  tiles($("revenue-tiles"), items);
+  tiles($("revenue-polar-tiles"), items);
+  if (!polar) $("revenue-polar-tiles").replaceChildren(h("p", { class: "muted small" }, `No numbers from Polar: ${r.polar.message}`));
 
-  const revenue = known.get("revenue");
-  $("chart-revenue").hidden = !revenue;
-  if (revenue)
-    columnChart($("chart-revenue"), {
-      title: `Revenue per ${PERIOD[r.interval]}`,
-      sub: "Before Polar's fees and refunds",
-      labels: r.periods.map((p) => periodLabel(p.start, r.interval)),
-      tips: r.periods.map((p) => periodLabel(p.start, r.interval, true)),
-      series: [{ name: "Revenue", values: r.periods.map((p) => p.revenue || 0), color: "var(--series-1)" }],
-      format: money,
-      axis: (cents) => `$${compact.format(cents / 100)}`,
-      empty: "No revenue in this range yet.",
-    });
+  // Months at no charge only once there are any (Sync has no free trial).
+  const appStoreNumbers = APP_STORE_NUMBERS.filter(([key]) => key !== "free" || a.totals.free);
+  tiles(
+    $("revenue-appstore-tiles"),
+    appStoreNumbers.map(([key, name, kind]) => ({
+      label: name,
+      value: kind === "money" ? money(a.totals[key]) : num(a.totals[key]),
+      sub:
+        key === "sales"
+          ? "What people paid"
+          : key === "proceeds"
+            ? "What Apple pays"
+            : key === "refunds" && a.totals.refunds
+              ? "Taken off sales and proceeds"
+              : null,
+    })),
+  );
 
-  const columns = r.metrics;
+  $("chart-revenue").hidden = false;
+  const polarRevenue = polar && known.has("revenue") ? polar.periods.map((p) => p.revenue || 0) : null;
+  columnChart($("chart-revenue"), {
+    title: `Revenue per ${PERIOD[r.interval]}`,
+    sub: "Before fees: Polar's revenue, and what App Store customers paid",
+    labels: periods.map((p) => periodLabel(p.start, r.interval)),
+    tips: periods.map((p) => periodLabel(p.start, r.interval, true)),
+    series: [
+      ...(polarRevenue ? [{ name: "Website and desktop (Polar)", values: polarRevenue, color: "var(--series-1)" }] : []),
+      { name: "iPhone (App Store)", values: periods.map((p) => p.sales), color: "var(--series-2)" },
+    ],
+    format: money,
+    axis: (cents) => `$${compact.format(cents / 100)}`,
+    empty: "No revenue in this range yet.",
+  });
+
+  const columns = [
+    ...(polar?.metrics ?? []).map((m) => ({ name: `${m.name} (Polar)`, value: (i) => polar.periods[i]?.[m.slug], format: metricFormat(m.type) })),
+    ...appStoreNumbers.map(([key, name, kind]) => ({
+      name: kind === "money" ? name : `${name} (App Store)`,
+      value: (i) => periods[i][key],
+      format: kind === "money" ? money : num,
+    })),
+  ];
   $("revenue-table").tHead.replaceChildren(
-    h("tr", {}, h("th", { scope: "col" }, "Period"), columns.map((m) => h("th", { scope: "col", class: "num" }, m.name))),
+    h("tr", {}, h("th", { scope: "col" }, "Period"), columns.map((column) => h("th", { scope: "col", class: "num" }, column.name))),
   );
   fillTable(
     $("revenue-table"),
-    [...r.periods].reverse().map((period) =>
-      h(
-        "tr",
-        {},
-        h("td", {}, periodLabel(period.start, r.interval, true)),
-        columns.map((m) => h("td", { class: "num" }, period[m.slug] === null ? "—" : metricFormat(m.type)(period[m.slug]))),
-      ),
-    ),
+    periods
+      .map((period, i) =>
+        h(
+          "tr",
+          {},
+          h("td", {}, periodLabel(period.start, r.interval, true)),
+          columns.map((column) => {
+            const value = column.value(i);
+            return h("td", { class: "num" }, value === null || value === undefined ? "—" : column.format(value));
+          }),
+        ),
+      )
+      .reverse(),
     "No periods.",
   );
 };

@@ -363,20 +363,29 @@ describe("admin numbers", () => {
     for (const bad of [undefined, "", "a".repeat(33), "reddit_macapps", "../etc", "café", "hn&x=1", "<script>"]) expect(normalizeRef(bad)).toBeNull();
   });
 
-  it("shows Polar's revenue numbers, and says when the token lacks the scope", async () => {
-    const revenue = await read<{ totals: Record<string, number>; metrics: { slug: string; type: string }[]; periods: unknown[]; interval: string }>(
-      call("/api/v1/admin/revenue?days=30"),
-    );
+  it("shows Polar's revenue numbers beside the App Store's, and says when the token lacks the scope", async () => {
+    const revenue = await read<{
+      interval: string;
+      polar: { totals: Record<string, number>; metrics: { slug: string; type: string }[]; periods: { start: string }[] };
+      appStore: { configured: boolean; periods: { start: string; sales: number }[] };
+    }>(call("/api/v1/admin/revenue?days=30"));
     expect(revenue.interval).toBe("day");
-    expect(revenue.totals.revenue).toBe(2700);
-    expect(revenue.metrics).toEqual(expect.arrayContaining([{ slug: "revenue", name: "Revenue", type: "currency" }]));
-    expect(revenue.periods).toHaveLength(2);
+    expect(revenue.polar.totals.revenue).toBe(2700);
+    expect(revenue.polar.metrics).toEqual(expect.arrayContaining([{ slug: "revenue", name: "Revenue", type: "currency" }]));
+    expect(revenue.polar.periods).toHaveLength(2);
+    // The App Store's numbers go into Polar's periods, so the two line up.
+    expect(revenue.appStore.configured).toBe(false);
+    expect(revenue.appStore.periods.map((p) => p.start)).toEqual(["2026-10-16", "2026-10-17"]);
     const asked = new URL(fetches.find((f) => f.url.includes("/v1/metrics/"))!.url);
     expect(asked.searchParams.getAll("metrics")).toContain("monthly_recurring_revenue");
 
+    // Polar refusing leaves the App Store's numbers, in periods of their own.
     polarMetricsStatus = 403;
     const refused = await call("/api/v1/admin/revenue?days=90");
-    expect(await read(refused)).toMatchObject({ error: "missing_scope" });
+    expect(refused.status).toBe(200);
+    const body = await read<{ polar: { error: string; message: string }; appStore: { periods: unknown[] } }>(refused);
+    expect(body.polar).toMatchObject({ error: "missing_scope", message: expect.stringMatching(/metrics:read/) });
+    expect(body.appStore.periods).toHaveLength(13);
   });
 
   it("collects problems: rate limits, refused emails and webhooks that don't verify", async () => {

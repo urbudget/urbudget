@@ -3,13 +3,15 @@
 // releases, kept as a daily snapshot; the Microsoft Store's acquisitions and installs from
 // Partner Center's analytics API; and the phone apps' installs from Google Play's monthly installs
 // reports and the App Store's daily sales summaries. All are totals; none says anything about who.
-import { APP_STORE_APP_ID } from "./billing/apple";
+// The same App Store summaries carry the Sync subscription's sales, kept for the Revenue tab, and
+// the stores' star ratings are read here too: Apple's public lookup, and Play Console's ratings report.
+import { APP_STORE_APP_ID, APP_STORE_SYNC } from "./billing/apple";
 import { PLAY_PACKAGE, serviceAccountToken } from "./billing/google";
 import type { Env } from "./env";
 import { STORE_ID } from "./releases";
 import { base64url, fromBase64url, now, utf8 } from "./util";
 
-export type Source = "github" | "store" | "play" | "appstore";
+export type Source = "github" | "store" | "play" | "appstore" | "ratings";
 /** Which store a row of store_counts is from (migration 0015). */
 export type Store = "microsoft" | "play" | "appstore";
 
@@ -379,7 +381,10 @@ async function playFile(token: string, bucket: string, name: string) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-/** Reads Play's installs reports for this month and last once a day; after a failure, again three hours later. */
+/**
+ * Reads Play's installs reports, and its ratings reports, for this month and last once a day; after
+ * a failure, again three hours later.
+ */
 export async function fetchPlay(env: Env) {
   if (!playReportsConfigured(env) || !(await dailyDue(env.DB, "play"))) return;
   try {
@@ -412,6 +417,8 @@ export async function fetchPlay(env: Env) {
         `gs://${bucket} has no installs report for ${PLAY_PACKAGE} for ${months.join(" or ")}. Check PLAY_REPORTS_BUCKET; a new app's first report can take a few days.`,
       );
     await saveStoreCounts(env.DB, "play", { user_installs: users, device_installs: devices });
+    // The same bucket has the ratings reports; until the app has a rating there's no file.
+    await savePlayRating(env.DB, token, bucket, months);
     await noteFetch(env.DB, "play");
   } catch (error) {
     await noteFetch(env.DB, "play", message(error));
@@ -462,6 +469,136 @@ export function appStoreUnits(tsv: string, appleId = String(APP_STORE_APP_ID)) {
     if (row["Apple Identifier"] === appleId && kind) units[kind] += Number(row["Units"]) || 0;
   }
   return units;
+}
+
+/** What a sale of the Sync subscription was: a first paid period, a renewal, a period at no charge, or a refund. */
+export type SaleKind = "new" | "renewal" | "free" | "refund";
+
+/** The Sync subscription's sales in a report, added up per country, kind and currencies. */
+export interface Sale {
+  country: string;
+  kind: SaleKind;
+  customerCurrency: string;
+  proceedsCurrency: string;
+  /** Periods sold, or for a refund given back: never negative. */
+  units: number;
+  /** What people paid, tax included where Apple collects it, in customerCurrency; negative for refunds. */
+  sales: number;
+  /** What Apple pays after its commission and those taxes, in proceedsCurrency; negative for refunds. */
+  proceeds: number;
+}
+
+/** Money as the report has it, without float dust: no currency has more than three decimals. */
+const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
+
+/** Product Type Identifiers of an auto-renewable subscription: iOS and iPadOS (and visionOS), and the Mac. */
+const AUTO_RENEWABLE = new Set(["IAY", "IAY-M"]);
+
+/**
+ * The Sync subscription's sales from a Summary Sales Report. An in-app purchase's row names its
+ * product ID in the SKU column (or, as some of Apple's help reads, its Title), and its app's SKU in
+ * Parent Identifier; an auto-renewable subscription of this app is Sync either way, since it's the
+ * app's only one. Customer Price and Developer Proceeds are per unit, so a row's money is its units
+ * times them. A refund has negative units and price (and positive proceeds): its money is taken off.
+ * Renewals say "Renewal" in the Subscription column; a first period says "New".
+ */
+export function appStoreSales(tsv: string, productId = APP_STORE_SYNC, appleId = String(APP_STORE_APP_ID)): Sale[] {
+  const { header, rows } = reportRows(tsv, "tsv");
+  if (!rows.length) return [];
+  const columns = ["SKU", "Units", "Developer Proceeds", "Customer Price", "Customer Currency", "Currency of Proceeds", "Country Code", "Subscription"];
+  for (const column of columns)
+    if (!header.includes(column)) throw new Error(`The App Store's sales report has no "${column}" column; its columns are ${header.join(", ")}.`);
+  // The app's own SKU, from its download and update rows.
+  const appSkus = new Set(rows.filter((row) => row["Apple Identifier"] === appleId && row["SKU"]).map((row) => row["SKU"]));
+  const isSync = (row: Record<string, string>) =>
+    row["SKU"] === productId || row["Title"] === productId ||
+    (AUTO_RENEWABLE.has(row["Product Type Identifier"]) && appSkus.has(row["Parent Identifier"]));
+  const sales = new Map<string, Sale>();
+  for (const row of rows) {
+    if (!isSync(row)) continue;
+    const units = Number(row["Units"]) || 0;
+    const price = Number(row["Customer Price"]) || 0;
+    const proceeds = Number(row["Developer Proceeds"]) || 0;
+    if (!units) continue;
+    const refund = units < 0 || price < 0;
+    const kind: SaleKind = refund ? "refund" : price === 0 ? "free" : /renew/i.test(row["Subscription"]) ? "renewal" : "new";
+    const sale: Sale = {
+      country: row["Country Code"].toUpperCase(),
+      kind,
+      customerCurrency: row["Customer Currency"].toUpperCase(),
+      proceedsCurrency: row["Currency of Proceeds"].toUpperCase(),
+      units: 0,
+      sales: 0,
+      proceeds: 0,
+    };
+    const key = [sale.country, kind, sale.customerCurrency, sale.proceedsCurrency].join(" ");
+    const total = sales.get(key) ?? sales.set(key, sale).get(key)!;
+    const n = Math.abs(units);
+    const sign = refund ? -1 : 1;
+    total.units += n;
+    total.sales = round4(total.sales + sign * n * Math.abs(price));
+    total.proceeds = round4(total.proceeds + sign * n * Math.abs(proceeds));
+  }
+  return [...sales.values()];
+}
+
+/** Paid periods of Sync less the ones refunded: the 'sync' count kept per day in store_counts. */
+export const paidUnits = (sales: Sale[]) =>
+  sales.reduce((n, s) => n + (s.kind === "new" || s.kind === "renewal" ? s.units : s.kind === "refund" ? -s.units : 0), 0);
+
+/* ---------- Exchange rates ---------- */
+
+/** Frankfurter: central banks' reference rates, free and without a key (frankfurter.dev). */
+const RATES_URL = "https://api.frankfurter.dev/v2/rates";
+
+/** Each currency's rates per US dollar by day, oldest first. */
+export type Rates = Map<string, { day: string; rate: number }[]>;
+
+/**
+ * Exchange rates from `from` to `to` (YYYY-MM-DD) for the currencies given, as units of each per US
+ * dollar, starting a week early since a day may have none of its own. A currency Frankfurter
+ * doesn't know is left out (its amounts stay unconverted) rather than failing the rest.
+ */
+export async function usdRates(currencies: string[], from: string, to: string): Promise<Rates> {
+  let quotes = [...new Set(currencies)].filter((c) => c !== "USD" && /^[A-Z]{3}$/.test(c));
+  const rates: Rates = new Map();
+  const start = new Date(Date.parse(`${from}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+  for (let attempt = 0; quotes.length && attempt < 5; attempt++) {
+    const query = new URLSearchParams({ base: "USD", from: start, to, quotes: quotes.join(",") });
+    const response = await fetch(`${RATES_URL}?${query}`, { headers: { Accept: "application/json" } });
+    if (response.status === 422) {
+      const reason = ((await response.json().catch(() => ({}))) as { message?: string }).message ?? "";
+      const unknown = /invalid currency: ([A-Z]{3})/.exec(reason)?.[1];
+      if (unknown && quotes.includes(unknown)) {
+        quotes = quotes.filter((c) => c !== unknown);
+        continue;
+      }
+    }
+    if (!response.ok)
+      throw new Error(`Frankfurter answered ${response.status} for exchange rates, so the App Store's sales weren't converted to dollars. They're asked for again in three hours.`);
+    const body = (await response.json()) as { date?: string; quote?: string; rate?: number }[];
+    for (const row of Array.isArray(body) ? body : []) {
+      if (typeof row.quote !== "string" || typeof row.date !== "string" || !(typeof row.rate === "number" && row.rate > 0)) continue;
+      const list = rates.get(row.quote) ?? rates.set(row.quote, []).get(row.quote)!;
+      list.push({ day: row.date.slice(0, 10), rate: row.rate });
+    }
+    for (const list of rates.values()) list.sort((a, b) => a.day.localeCompare(b.day));
+    break;
+  }
+  return rates;
+}
+
+/**
+ * An amount in US cents at `day`'s rate: the latest on or before it, else the first after it.
+ * Null when there's no rate for the currency at all.
+ */
+export function usdCents(rates: Rates, currency: string, day: string, amount: number): number | null {
+  if (currency === "USD") return Math.round(amount * 100);
+  const list = rates.get(currency);
+  if (!list?.length) return null;
+  let rate = list[0].rate;
+  for (const r of list) if (r.day <= day) rate = r.rate;
+  return Math.round((amount / rate) * 100);
 }
 
 /** A 20-minute ES256 token for the App Store Connect API from the ASC_* secrets. */
@@ -539,19 +676,48 @@ const daysAgo = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOSt
  * first: yesterday until Apple publishes it, and history a new key hasn't filled in yet.
  */
 async function appStoreMissing(db: D1Database) {
+  // A day is in once its downloads and its Sync sales are: the 'sync' row came with store_sales, so
+  // days read before it are read again for their sales.
   const have = await db
-    .prepare("SELECT day FROM store_counts WHERE store = 'appstore' AND kind = 'downloads' AND day >= ?1")
+    .prepare(
+      `SELECT day FROM store_counts WHERE store = 'appstore' AND kind IN ('downloads', 'sync') AND day >= ?1
+       GROUP BY day HAVING COUNT(*) = 2`,
+    )
     .bind(daysAgo(APP_STORE_HISTORY))
     .all<{ day: string }>();
   const filled = new Set(have.results.map((r) => r.day));
   return Array.from({ length: APP_STORE_HISTORY }, (_, i) => daysAgo(i + 1)).filter((day) => !filled.has(day));
 }
 
+/** Replaces the days' rows of store_sales with what their reports say now, in dollars too. */
+async function saveAppStoreSales(db: D1Database, days: Map<string, Sale[]>) {
+  if (!days.size) return;
+  const sales = [...days].flatMap(([day, list]) => list.map((sale) => ({ day, ...sale })));
+  const currencies = sales.flatMap((s) => [s.customerCurrency, s.proceedsCurrency]);
+  const first = [...days.keys()].sort()[0];
+  const last = [...days.keys()].sort().at(-1)!;
+  const rates = currencies.some((c) => c !== "USD") ? await usdRates(currencies, first, last) : new Map();
+  const rows = sales.map((s) => [
+    s.day, s.country, s.kind, s.customerCurrency, s.proceedsCurrency, s.units, s.sales, s.proceeds,
+    usdCents(rates, s.customerCurrency, s.day, s.sales), usdCents(rates, s.proceedsCurrency, s.day, s.proceeds),
+  ]);
+  const column = (i: number) => `json_extract(value, '$[${i}]')`;
+  await db.batch([
+    db.prepare("DELETE FROM store_sales WHERE store = 'appstore' AND day IN (SELECT value FROM json_each(?1))").bind(JSON.stringify([...days.keys()])),
+    db
+      .prepare(
+        `INSERT INTO store_sales (store, day, country, kind, customer_currency, proceeds_currency, units, sales, proceeds, sales_usd, proceeds_usd)
+         SELECT 'appstore', ${Array.from({ length: 10 }, (_, i) => column(i)).join(", ")} FROM json_each(?1)`,
+      )
+      .bind(JSON.stringify(rows)),
+  ]);
+}
+
 /**
- * Fetches the App Store's daily sales summaries. Once a day, the last week (Apple may correct a
- * day); between those, every three hours while a day is missing, so yesterday lands once Apple
- * publishes it (by about 13:00 UTC) and a new key's history fills in APP_STORE_CATCH_UP days at a
- * time. After a failure, again three hours later.
+ * Fetches the App Store's daily sales summaries: the app's downloads, and the Sync subscription's
+ * sales. Once a day, the last week (Apple may correct a day); between those, every three hours while
+ * a day is missing, so yesterday lands once Apple publishes it (by about 13:00 UTC) and a new key's
+ * history fills in APP_STORE_CATCH_UP days at a time. After a failure, again three hours later.
  */
 export async function fetchAppStore(env: Env) {
   if (!appStoreConfigured(env)) return;
@@ -562,17 +728,132 @@ export async function fetchAppStore(env: Env) {
   if (!days.length) return;
   try {
     const token = await appStoreToken(env);
-    const kinds = { downloads: new Map<string, number>(), redownloads: new Map<string, number>(), updates: new Map<string, number>() };
+    const kinds = {
+      downloads: new Map<string, number>(),
+      redownloads: new Map<string, number>(),
+      updates: new Map<string, number>(),
+      sync: new Map<string, number>(),
+    };
+    const sales = new Map<string, Sale[]>();
     for (const day of days) {
       const report = await appStoreReport(env, token, day);
       // A day not out yet stays missing, to be asked for again, rather than counted as none.
       if (report === NOT_OUT) continue;
       const units = report === null ? { downloads: 0, redownloads: 0, updates: 0 } : appStoreUnits(report);
-      for (const kind of Object.keys(kinds) as (keyof typeof kinds)[]) kinds[kind].set(day, units[kind]);
+      for (const kind of ["downloads", "redownloads", "updates"] as const) kinds[kind].set(day, units[kind]);
+      sales.set(day, report === null ? [] : appStoreSales(report));
+      kinds.sync.set(day, paidUnits(sales.get(day)!));
     }
+    // Sales first: if the exchange rates can't be had, nothing is saved and the days stay missing.
+    await saveAppStoreSales(env.DB, sales);
     await saveStoreCounts(env.DB, "appstore", kinds);
     await noteFetch(env.DB, "appstore");
   } catch (error) {
     await noteFetch(env.DB, "appstore", message(error));
+  }
+}
+
+/* ---------- Star ratings ---------- */
+
+/**
+ * The App Store's countries (storefronts), as the lookup takes them. Ratings are per country: the
+ * lookup gives one country's average and count, and the App Store has no worldwide figure.
+ */
+export const APP_STORE_COUNTRIES = (
+  "ae ag ai al am ao ar at au az ba bb be bf bg bh bj bm bn bo br bs bt bw by bz ca cd cg ch ci cl cm cn co cr cv cy cz " +
+  "de dk dm do dz ec ee eg es fi fj fm fr ga gb gd ge gh gm gr gt gw gy hk hn hr hu id ie il in iq is it jm jo jp ke kg " +
+  "kh kn kr kw ky kz la lb lc lk lr lt lu lv ly ma md me mg mk ml mm mn mo mr ms mt mu mv mw mx my mz na ne ng ni nl no " +
+  "np nr nz om pa pe pg ph pk pl pt pw py qa ro rs ru rw sa sb sc se sg si sk sl sn sr sv sz tc td th tj tm tn to tr tt " +
+  "tw tz ua ug us uy uz vc ve vg vn vu xk ye za zm zw"
+).split(" ");
+/**
+ * Countries asked each hour, so each is asked about once a day (the 173 take 22 runs). Apple's lookup allows about
+ * 20 requests a minute, and a cron run keeps well under the Workers Free plan's 50 fetches.
+ */
+const RATINGS_PER_RUN = 8;
+/** How old a country's rating may get before it's asked again (Apple's answers are cached about 16 hours anyway). */
+const RATINGS_EVERY_HOURS = 20;
+
+/** One country's rating from Apple's public lookup: its average and count, 0 where there are none or the app isn't sold. */
+async function appStoreRating(country: string) {
+  const response = await fetch(`https://itunes.apple.com/lookup?id=${APP_STORE_APP_ID}&country=${country}`, {
+    headers: { Accept: "application/json" },
+  });
+  // A country that isn't a storefront is answered 400 ("Invalid value(s) for key(s): [country]").
+  if (response.status === 400) return { average: null, count: 0 };
+  if (!response.ok) throw new Error(`Apple's lookup answered ${response.status} for the App Store's ratings in ${country.toUpperCase()}.`);
+  const body = (await response.json()) as { results?: { averageUserRating?: number; userRatingCount?: number }[] };
+  const app = body.results?.[0];
+  const count = Number(app?.userRatingCount) || 0;
+  return { average: count && typeof app?.averageUserRating === "number" ? app.averageUserRating : null, count };
+}
+
+/**
+ * Asks Apple's public lookup for the App Store countries whose rating is oldest (or never asked),
+ * a few each hour, so every country is asked about once a day. Needs no key. A failure stops the
+ * run and is shown, and the next try is three hours later.
+ */
+export async function fetchAppStoreRatings(env: Env) {
+  const last = await env.DB.prepare("SELECT tried_at, error FROM channel_fetches WHERE source = 'ratings'").first<{ tried_at: string; error: string }>();
+  if (last?.error && Date.now() - Date.parse(last.tried_at) < 3 * HOUR_MS) return;
+  const checked = await env.DB.prepare("SELECT country, checked_at FROM store_ratings WHERE store = 'appstore'").all<{
+    country: string;
+    checked_at: string;
+  }>();
+  const at = new Map(checked.results.map((r) => [r.country, r.checked_at]));
+  const stale = new Date(Date.now() - RATINGS_EVERY_HOURS * HOUR_MS).toISOString();
+  const due = APP_STORE_COUNTRIES.filter((c) => (at.get(c) ?? "") < stale)
+    .sort((a, b) => (at.get(a) ?? "").localeCompare(at.get(b) ?? ""))
+    .slice(0, RATINGS_PER_RUN);
+  if (!due.length) return;
+  try {
+    for (const country of due) {
+      const rating = await appStoreRating(country);
+      await env.DB.prepare(
+        `INSERT INTO store_ratings (store, country, average, count, as_of, checked_at) VALUES ('appstore', ?1, ?2, ?3, NULL, ?4)
+         ON CONFLICT(store, country) DO UPDATE SET average = ?2, count = ?3, checked_at = ?4`,
+      )
+        .bind(country, rating.average, rating.count, now())
+        .run();
+    }
+    await noteFetch(env.DB, "ratings");
+  } catch (error) {
+    await noteFetch(env.DB, "ratings", message(error));
+  }
+}
+
+/**
+ * The app's average rating on the latest day of one of Play Console's monthly ratings reports
+ * ("Total Average Rating": every rating so far, not only that day's); null when no day has one.
+ */
+export function playRating(csv: string) {
+  const { header, rows } = reportRows(csv, "csv");
+  if (!rows.length) return null;
+  for (const column of ["Date", "Total Average Rating"])
+    if (!header.includes(column)) throw new Error(`Play's ratings report has no "${column}" column; its columns are ${header.join(", ")}.`);
+  let latest: { day: string; average: number } | null = null;
+  for (const row of rows) {
+    const average = Number(row["Total Average Rating"]);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(row["Date"]) || (row["Package Name"] && row["Package Name"] !== PLAY_PACKAGE)) continue;
+    if (!(average > 0 && average <= 5) || (latest && row["Date"] < latest.day)) continue;
+    latest = { day: row["Date"], average };
+  }
+  return latest;
+}
+
+/** Keeps the newest average from Play's ratings reports for this month and last; nothing when there's none yet. */
+async function savePlayRating(db: D1Database, token: string, bucket: string, months: string[]) {
+  for (const month of [...months].reverse()) {
+    const file = await playFile(token, bucket, `stats/ratings/ratings_${PLAY_PACKAGE}_${month}_overview.csv`);
+    const rating = file && playRating(reportText(file));
+    if (!rating) continue;
+    await db
+      .prepare(
+        `INSERT INTO store_ratings (store, country, average, count, as_of, checked_at) VALUES ('play', '', ?1, NULL, ?2, ?3)
+         ON CONFLICT(store, country) DO UPDATE SET average = ?1, count = NULL, as_of = ?2, checked_at = ?3`,
+      )
+      .bind(rating.average, rating.day, now())
+      .run();
+    return;
   }
 }

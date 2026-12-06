@@ -14,7 +14,7 @@ import { googleNotifications } from "./billing/google-rtdn";
 import { downloads, files, releases, TEAM_COOKIE } from "./releases";
 import { visits } from "./visits";
 import { usage } from "./usage";
-import { fetchAppStore, fetchPlay, fetchStore, snapshotGitHub } from "./channels";
+import { fetchAppStore, fetchAppStoreRatings, fetchPlay, fetchStore, snapshotGitHub } from "./channels";
 import { cleanupSyncObjects, sync, syncActive, syncUsage } from "./sync";
 import { syncV2 } from "./sync-v2";
 import { maintainSyncV2, reclaimObjects } from "./sync-v2/objects";
@@ -180,7 +180,7 @@ export default {
     try { await maintainSyncV2(env); } catch (error) { console.error("[sync-v2-maintenance]", error); }
     await cleanupSyncObjects(env);
     // Numbers from elsewhere never hold up the clean-up; a failure is noted for the admin page.
-    await Promise.all([snapshotGitHub(env), fetchStore(env), fetchPlay(env), fetchAppStore(env)].map((p) => p.catch((error) => console.error("[channels]", error))));
+    await Promise.all([snapshotGitHub(env), fetchStore(env), fetchPlay(env), fetchAppStore(env), fetchAppStoreRatings(env)].map((p) => p.catch((error) => console.error("[channels]", error))));
     const at = now();
     const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
     await env.DB.batch([
