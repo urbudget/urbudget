@@ -1158,19 +1158,26 @@ final class ReportsTests: XCTestCase {
 
     func testDayByDayLinesAreDrawnThroughTheirBends() {
         // Straight stretches keep only their ends; a step keeps its corners.
-        let steady = (0..<365).map { 1_000 - Double($0) * 2.5 }
+        let steady: [Double] = (0..<365).map { (day: Int) -> Double in 1_000 - Double(day) * 2.5 }
         XCTAssertEqual(ReportMath.bends(steady, tolerance: 0.5), [0, 364])
-        let steps = (0..<90).map { Double($0 / 30) * 100 }
+        let steps: [Double] = (0..<90).map { (day: Int) -> Double in Double(day / 30) * 100 }
         XCTAssertEqual(ReportMath.bends(steps, tolerance: 0.5), [0, 29, 30, 59, 60, 89])
         // Nothing drawn through the kept points strays further than the tolerance from a day.
-        let wavy = (0..<200).map { 500 + 40 * sin(Double($0) / 9) + Double($0 % 7) }
+        // Typed step by step: CI's compiler gives up on these as one expression.
+        let wavy: [Double] = (0..<200).map { (day: Int) -> Double in
+            let wave: Double = 40 * sin(Double(day) / 9)
+            let jitter: Double = Double(day % 7)
+            return 500 + wave + jitter
+        }
         let kept = ReportMath.bends(wavy, tolerance: 1)
         XCTAssertLessThan(kept.count, wavy.count)
         XCTAssertEqual(kept.first, 0)
         XCTAssertEqual(kept.last, 199)
         for (from, to) in zip(kept, kept.dropFirst()) {
             for index in from...to {
-                let line = wavy[from] + (wavy[to] - wavy[from]) * Double(index - from) / Double(max(1, to - from))
+                let rise: Double = wavy[to] - wavy[from]
+                let along: Double = Double(index - from) / Double(max(1, to - from))
+                let line: Double = wavy[from] + rise * along
                 XCTAssertLessThanOrEqual(abs(wavy[index] - line), 1)
             }
         }
