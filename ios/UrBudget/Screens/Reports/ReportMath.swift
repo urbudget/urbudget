@@ -803,6 +803,34 @@ enum ReportMath {
         open || !folds(rows.count) ? rows : Array(rows.prefix(foldAt))
     }
 
+    /// The points of one stretch of line, at evenly spaced keys, that draw it to within
+    /// `tolerance` of every value: its ends and the days it bends. Charts lays out each point it's
+    /// given, and a forecast's day-by-day line was 730 of them for a year, about 300 ms on every
+    /// tap of its pills; its bends are a few dozen. The kept indexes come in order.
+    static func bends(_ values: [Double], tolerance: Double) -> [Int] {
+        guard values.count > 2 else { return Array(values.indices) }
+        var keep = [Bool](repeating: false, count: values.count)
+        keep[0] = true
+        keep[values.count - 1] = true
+        // Douglas–Peucker: the point furthest above or below the straight line between two kept
+        // points is kept too, and each side is looked at again, until every point is near its line.
+        var spans = [(0, values.count - 1)]
+        while let (from, to) = spans.popLast() {
+            guard to - from > 1 else { continue }
+            let slope = (values[to] - values[from]) / Double(to - from)
+            var furthest = from, distance = 0.0
+            for index in (from + 1)..<to {
+                let off = abs(values[index] - (values[from] + slope * Double(index - from)))
+                if off > distance { distance = off; furthest = index }
+            }
+            guard distance > tolerance else { continue }
+            keep[furthest] = true
+            spans.append((from, furthest))
+            spans.append((furthest, to))
+        }
+        return values.indices.filter { keep[$0] }
+    }
+
     /// The line under the filter chip in Spending and Income when money moved into or out of
     /// investment accounts in the range: it counts as neither, so the line says how much is left out.
     /// Nil when nothing moved.

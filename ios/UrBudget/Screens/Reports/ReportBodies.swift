@@ -982,6 +982,9 @@ struct ReportForecastBody: View {
     var editEveryday: () -> Void
     var useSuggested: () -> Void
     var editIncome: () -> Void
+    /// The length and accounts of the forecast shown: when they change, its chart crosses over to
+    /// the new one and its headline figures roll (`ReportTileCard`).
+    @Environment(\.reportFiguresFor) private var figuresFor
 
     var body: some View {
         if let model { ReportTilesSection(tiles: model.tiles).heldStill(stale && error == nil) }
@@ -994,9 +997,14 @@ struct ReportForecastBody: View {
             .pickerStyle(.segmented)
             if let model {
                 Group {
-                    VStack(alignment: .leading, spacing: 10) {
+                    ZStack(alignment: .topLeading) {
+                        // Another length is another chart, faded over this one: its lines don't
+                        // stretch from one set of days to the other.
                         ReportLinesChart(model: model.chart, legend: model.legend, height: 260)
+                            .id(figuresFor)
+                            .transition(.opacity)
                     }
+                    .animation(.smooth(duration: 0.35), value: figuresFor)
                     .padding(.vertical, 6)
                     Button(action: editEveryday) {
                         HStack {
@@ -1078,7 +1086,9 @@ struct ReportForecastBody: View {
                 Text(model.footnote).hiddenWhileUnseen()
             }
             .disabled(stale)
-            .opacity(stale ? 0.55 : 1)
+            // Dimmed only once the new forecast takes a while, as the other reports' figures are:
+            // one that's in at once doesn't flicker.
+            .opacity(stale && slow ? 0.55 : 1)
         }
     }
 }

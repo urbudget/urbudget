@@ -1156,6 +1156,28 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(styles.filter { ReportMath.staysInView($0) }, [.total, .net, .note])
     }
 
+    func testDayByDayLinesAreDrawnThroughTheirBends() {
+        // Straight stretches keep only their ends; a step keeps its corners.
+        let steady = (0..<365).map { 1_000 - Double($0) * 2.5 }
+        XCTAssertEqual(ReportMath.bends(steady, tolerance: 0.5), [0, 364])
+        let steps = (0..<90).map { Double($0 / 30) * 100 }
+        XCTAssertEqual(ReportMath.bends(steps, tolerance: 0.5), [0, 29, 30, 59, 60, 89])
+        // Nothing drawn through the kept points strays further than the tolerance from a day.
+        let wavy = (0..<200).map { 500 + 40 * sin(Double($0) / 9) + Double($0 % 7) }
+        let kept = ReportMath.bends(wavy, tolerance: 1)
+        XCTAssertLessThan(kept.count, wavy.count)
+        XCTAssertEqual(kept.first, 0)
+        XCTAssertEqual(kept.last, 199)
+        for (from, to) in zip(kept, kept.dropFirst()) {
+            for index in from...to {
+                let line = wavy[from] + (wavy[to] - wavy[from]) * Double(index - from) / Double(max(1, to - from))
+                XCTAssertLessThanOrEqual(abs(wavy[index] - line), 1)
+            }
+        }
+        XCTAssertEqual(ReportMath.bends([3, 4], tolerance: 1), [0, 1])
+        XCTAssertEqual(ReportMath.bends([], tolerance: 1), [])
+    }
+
     func testInvestmentsFilterListsOnlyAccountsWithHoldings() {
         XCTAssertFalse(ReportInfo.hasHoldings(nil))
         XCTAssertFalse(ReportInfo.hasHoldings(budget(accounts: [account("inv", "Broker", "tracking", type: "investment")])))
