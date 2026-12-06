@@ -622,6 +622,297 @@ function weeks(rows, countingSince) {
   );
 }
 
+/* ---------- Requests ---------- */
+
+// Features people asked for and problems they (or we) found. The list comes most-asked first;
+// one opens in a dialog with its fields, Save, and who asked. scripts/requests.mjs changes the
+// same tables for Claude and other tools.
+
+const REQUEST_STATUS = { new: "New", planned: "Planned", building: "Building", shipped: "Shipped", declined: "Declined" };
+const REQUEST_STATUS_KIND = { planned: "brand", building: "warn", shipped: "success" };
+const REQUEST_KIND = { feature: "Feature", problem: "Problem" };
+const REQUEST_VIEW = { open: "Open", shipped: "Shipped", declined: "Declined", all: "All" };
+const PLATFORM_NAME = { desktop: "Desktop", android: "Android", ios: "iPhone", web: "Website" };
+const ASK_SOURCE = { email: "Email", app_store: "App Store review", google_play: "Google Play review", us: "We found it", other: "Other" };
+const requestState = { view: "open", kind: "", q: "" };
+
+const platformNames = (list) => (list ? list.split(",").map((p) => PLATFORM_NAME[p] || p).join(", ") : "");
+/** "Dec 6, 2026" in this computer's time zone: when someone asked is a moment, not a UTC day. */
+const localDate = (iso) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "");
+/** This computer's date, YYYY-MM-DD, for a date field. */
+const localDay = () => new Date().toLocaleDateString("en-CA");
+
+function setRequestView(view) {
+  requestState.view = view;
+  for (const button of $("request-views").querySelectorAll("[data-view]"))
+    button.setAttribute("aria-checked", String(button.dataset.view === view));
+  run("requests");
+}
+for (const button of $("request-views").querySelectorAll("[data-view]"))
+  button.addEventListener("click", () => setRequestView(button.dataset.view));
+$("request-search").addEventListener("submit", (event) => {
+  event.preventDefault();
+  requestState.q = $("request-q").value.trim();
+  requestState.kind = $("request-kind").value;
+  run("requests");
+});
+$("request-kind").addEventListener("change", () => $("request-search").requestSubmit());
+// Clearing the search box (its ×, or Escape) shows everything again.
+$("request-q").addEventListener("search", () => $("request-search").requestSubmit());
+
+loaders.requests = async () => {
+  const { view, kind, q } = requestState;
+  const data = await api(`/admin/requests?${new URLSearchParams({ view, kind, q })}`);
+  for (const button of $("request-views").querySelectorAll("[data-view]")) {
+    const n = data.counts[button.dataset.view];
+    button.textContent = n ? `${REQUEST_VIEW[button.dataset.view]} ${num(n)}` : REQUEST_VIEW[button.dataset.view];
+  }
+  $("request-attention").replaceChildren(
+    ...(data.toTell && view !== "shipped"
+      ? [attention(`${plural(data.toTell, "person is", "people are")} waiting to hear that what they asked for shipped.`, "info", "Show them", () => setRequestView("shipped"))]
+      : []),
+  );
+  fillTable(
+    $("request-table"),
+    data.requests.map((r) =>
+      h(
+        "tr",
+        { onclick: (event) => !event.target.closest("button") && openRequest(r.id) },
+        h("td", { class: "num mono" }, r.id),
+        h(
+          "td",
+          {},
+          h("button", { class: "row-button row-button-text", type: "button", onclick: () => openRequest(r.id) }, r.title),
+          h(
+            "div",
+            { class: "muted request-meta" },
+            [REQUEST_KIND[r.kind] || r.kind, platformNames(r.platforms), r.shippedIn && `Shipped in ${r.shippedIn}`].filter(Boolean).join(" · "),
+          ),
+        ),
+        h(
+          "td",
+          {},
+          h(
+            "span",
+            { class: "badges" },
+            badge(REQUEST_STATUS[r.status] || r.status, REQUEST_STATUS_KIND[r.status]),
+            r.status === "shipped" && r.untold ? badge(`${num(r.untold)} to tell`, "warn") : null,
+          ),
+        ),
+        h("td", { class: "num" }, num(r.asks)),
+        h("td", {}, r.lastAskedAt ? localDate(r.lastAskedAt) : h("span", { class: "muted" }, "Nobody yet")),
+      ),
+    ),
+    q || kind ? "No requests match." : view === "open" ? "Nothing open. Add a request, or ask Claude to log one from an email." : "None yet.",
+  );
+};
+
+/** Who asked: where from, when, their name and email, the app they had, their words. */
+function askFields(prefix, { optional = false } = {}) {
+  const id = (name) => `${prefix}-${name}`;
+  const field = (name, label, control) => h("div", { class: "field" }, h("label", { for: id(name) }, label), control);
+  const source = h(
+    "select",
+    { id: id("source"), class: "input select" },
+    optional ? h("option", { value: "" }, "Nobody yet") : null,
+    Object.entries(ASK_SOURCE).map(([value, label]) => h("option", { value }, label)),
+  );
+  const date = h("input", { id: id("date"), class: "input", type: "date" });
+  const name = h("input", { id: id("name"), class: "input", maxlength: 200, autocomplete: "off" });
+  const contact = h("input", { id: id("contact"), class: "input", type: "email", maxlength: 320, autocomplete: "off", spellcheck: "false", placeholder: "To tell them when it ships" });
+  const version = h("input", { id: id("version"), class: "input", maxlength: 100, autocomplete: "off", placeholder: "iOS 1.0.8" });
+  const words = h("textarea", { id: id("words"), class: "input", rows: 3, maxlength: 4000, placeholder: "What they wrote" });
+  return {
+    element: h(
+      "div",
+      { class: "ask-fields" },
+      h("div", { class: "field-row" }, field("source", "From", source), field("date", "Asked on", date)),
+      h("div", { class: "field-row" }, field("name", "Name", name), field("contact", "Email", contact)),
+      field("version", "App version", version),
+      field("words", "Their words", words),
+    ),
+    reset() {
+      source.value = optional ? "" : "email";
+      for (const input of [name, contact, version, words]) input.value = "";
+      date.value = localDay();
+    },
+    /** The ask to send, or null when it's optional and nobody is chosen. Today means now. */
+    read() {
+      if (!source.value) return null;
+      const ask = { source: source.value, name: name.value, contact: contact.value, appVersion: version.value, words: words.value };
+      if (date.value && date.value !== localDay()) ask.askedAt = date.value;
+      return ask;
+    },
+  };
+}
+
+const firstAsk = askFields("first-ask", { optional: true });
+$("request-first-ask-fields").append(firstAsk.element);
+const moreAsk = askFields("more-ask");
+$("ask-form-fields").append(moreAsk.element);
+
+const requestDialog = $("request-dialog");
+let requestId = null; // The open request, or null while adding one.
+
+requestDialog.addEventListener("click", (event) => {
+  if (event.target.closest("[data-close]")) return requestDialog.close();
+  if (event.target !== requestDialog) return;
+  const box = requestDialog.getBoundingClientRect();
+  const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+  if (!inside) requestDialog.close();
+});
+$("request-field-status").addEventListener("change", () => {
+  $("request-shipped-field").hidden = $("request-field-status").value !== "shipped";
+});
+
+function fillRequestForm(request = {}) {
+  $("request-field-title").value = request.title || "";
+  $("request-field-kind").value = request.kind || "feature";
+  $("request-field-status").value = request.status || "new";
+  $("request-field-shipped").value = request.shippedIn || "";
+  $("request-shipped-field").hidden = request.status !== "shipped";
+  $("request-field-details").value = request.details || "";
+  const chosen = new Set((request.platforms || "").split(","));
+  for (const box of requestDialog.querySelectorAll('[name="platform"]')) box.checked = chosen.has(box.value);
+  setStatus($("request-status"), "");
+}
+
+$("request-add").addEventListener("click", () => {
+  requestId = null;
+  $("request-title").textContent = "New request";
+  fillRequestForm();
+  firstAsk.reset();
+  $("request-first-ask").open = false;
+  $("request-first-ask").hidden = false;
+  $("request-status-field").hidden = true;
+  $("request-asks-section").hidden = true;
+  $("request-save").textContent = "Add request";
+  requestDialog.showModal();
+  $("request-field-title").focus();
+});
+
+async function openRequest(id) {
+  try {
+    const data = await api(`/admin/requests/${encodeURIComponent(id)}`);
+    showRequest(data);
+    if (!requestDialog.open) requestDialog.showModal();
+  } catch (error) {
+    if (requestDialog.open) return setStatus($("request-status"), error.message, "error");
+    $("load-error").textContent = error.message;
+    $("load-error").hidden = false;
+  }
+}
+
+function showRequest({ request, asks }) {
+  requestId = request.id;
+  $("request-title").textContent = `Request ${request.id}`;
+  fillRequestForm(request);
+  $("request-first-ask").hidden = true;
+  $("request-status-field").hidden = false;
+  $("request-asks-section").hidden = false;
+  $("request-save").textContent = "Save";
+  moreAsk.reset();
+  const shipped = request.status === "shipped";
+  $("request-asks").replaceChildren(
+    ...(asks.length
+      ? asks.map((ask) => {
+          const who = [ask.name, ask.contact && `<${ask.contact}>`].filter(Boolean).join(" ");
+          const told = async (value) => {
+            await changeAsk(() => api(`/admin/requests/${request.id}/asks/${ask.id}`, { method: "PATCH", body: { told: value } }));
+          };
+          return h(
+            "li",
+            { class: "ask" },
+            h("div", {}, [localDate(ask.askedAt), ASK_SOURCE[ask.source] || ask.source, who, ask.appVersion].filter(Boolean).join(" · ")),
+            // What they wrote is text, whatever it looks like.
+            ask.words ? h("blockquote", {}, ask.words) : null,
+            h(
+              "div",
+              { class: "ask-actions" },
+              ask.contact && shipped
+                ? ask.toldAt
+                  ? [h("span", { class: "muted" }, `Told ${localDate(ask.toldAt)}`), h("button", { class: "link-button", type: "button", onclick: () => told(false) }, "Undo")]
+                  : h("button", { class: "btn btn-sm", type: "button", onclick: () => told(true) }, "Mark as told")
+                : null,
+              ask.contact ? h("button", { class: "link-button", type: "button", onclick: (event) => copyText(ask.contact, event.currentTarget) }, "Copy email") : null,
+              h(
+                "button",
+                {
+                  class: "link-button link-danger",
+                  type: "button",
+                  onclick: () =>
+                    window.confirm(`Remove this ask${who ? ` from ${who}` : ""}? Their words and email go too.`) &&
+                    changeAsk(() => api(`/admin/requests/${request.id}/asks/${ask.id}`, { method: "DELETE" })),
+                },
+                "Remove",
+              ),
+            ),
+          );
+        })
+      : [h("li", { class: "muted" }, "Nobody yet.")]),
+  );
+}
+
+/** Runs a change to who asked, then shows the request and the list again. */
+async function changeAsk(change) {
+  try {
+    await change();
+    loaded.delete("log");
+    await openRequest(requestId);
+    run("requests");
+  } catch (error) {
+    setStatus($("request-status"), error.message, "error");
+  }
+}
+
+$("request-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const body = {
+    title: $("request-field-title").value,
+    kind: $("request-field-kind").value,
+    platforms: [...requestDialog.querySelectorAll('[name="platform"]:checked')].map((box) => box.value),
+    details: $("request-field-details").value,
+  };
+  if (requestId) {
+    body.status = $("request-field-status").value;
+    body.shippedIn = $("request-field-shipped").value;
+  } else {
+    const ask = firstAsk.read();
+    if (ask) body.ask = ask;
+  }
+  const save = $("request-save");
+  save.disabled = true;
+  try {
+    if (requestId) await api(`/admin/requests/${requestId}`, { method: "PATCH", body });
+    else await api("/admin/requests", { method: "POST", body });
+    loaded.delete("log");
+    requestDialog.close();
+    run("requests");
+  } catch (error) {
+    setStatus($("request-status"), error.message, "error");
+  } finally {
+    save.disabled = false;
+  }
+});
+
+$("ask-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = requestId;
+  changeAsk(() => api(`/admin/requests/${id}/asks`, { method: "POST", body: moreAsk.read() }));
+});
+
+$("request-delete").addEventListener("click", async () => {
+  if (!window.confirm(`Delete request ${requestId} and everyone who asked for it? This can't be undone.`)) return;
+  try {
+    await api(`/admin/requests/${requestId}`, { method: "DELETE" });
+    loaded.delete("log");
+    requestDialog.close();
+    run("requests");
+  } catch (error) {
+    setStatus($("request-status"), error.message, "error");
+  }
+});
+
 /* ---------- Accounts ---------- */
 
 const accountState = { q: "", filter: "all", page: 0 };
@@ -1585,7 +1876,17 @@ loaders.health = async () => {
 
 // delete_android_tester is from the email sign-up for the Android test, gone since 14 November
 // 2026; older log entries still use it.
-const ACTIONS = { delete_assistant_report: "Deleted assistant report", delete_android_tester: "Removed an Android tester" };
+const ACTIONS = {
+  delete_assistant_report: "Deleted assistant report",
+  delete_android_tester: "Removed an Android tester",
+  add_request: "Added a request",
+  update_request: "Changed a request",
+  delete_request: "Deleted a request",
+  add_request_ask: "Added someone who asked",
+  told_request_ask: "Marked someone as told",
+  untold_request_ask: "Unmarked someone as told",
+  delete_request_ask: "Removed someone who asked",
+};
 
 loaders.log = async () => {
   const { entries } = await api("/admin/log");

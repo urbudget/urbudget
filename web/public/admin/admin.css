@@ -685,3 +685,122 @@ details.fold .chart-card {
 #usage-note:empty {
   display: none;
 }
+
+/* ---------- Requests ---------- */
+
+#request-table tbody tr {
+  cursor: pointer;
+}
+#request-table tbody tr:hover td {
+  background: var(--bg-soft);
+}
+#request-table td:first-child {
+  width: 3rem;
+  color: var(--text-3);
+}
+.request-meta {
+  margin-top: 2px;
+  font-size: var(--step--2);
+}
+#panel-requests > p.muted.small {
+  font-size: var(--step--2);
+}
+.request-dialog {
+  width: min(720px, calc(100vw - 2 * var(--gutter)));
+}
+.request-dialog form,
+#request-asks-section {
+  margin-top: var(--space-4);
+}
+.request-dialog .input {
+  min-height: 40px;
+  padding: 0.45rem 0.7rem;
+  font-size: var(--step--1);
+}
+.request-dialog textarea.input {
+  resize: vertical;
+}
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+.request-dialog .field + .field-row,
+.request-dialog .field-row + .field,
+.request-dialog .field-row + .field-row,
+.ask-fields > .field + .field {
+  margin-top: var(--space-3);
+}
+.request-dialog .field + .field {
+  margin-top: var(--space-3);
+}
+/* Side by side in a row, not stacked. */
+.request-dialog .field-row > .field + .field {
+  margin-top: 0;
+}
+.platform-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-3) 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--step--1);
+}
+.platform-checks legend {
+  float: left;
+  width: 100%;
+  margin-bottom: var(--space-2);
+  font-weight: 620;
+}
+.platform-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.add-ask {
+  margin-top: var(--space-4);
+}
+.add-ask > summary {
+  cursor: pointer;
+  font-size: var(--step--1);
+  font-weight: 620;
+}
+.add-ask[open] > summary {
+  margin-bottom: var(--space-3);
+}
+.request-dialog .form-row {
+  margin-top: var(--space-4);
+}
+.asks {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--step--1);
+}
+.ask {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.ask blockquote {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+.ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+.ask-actions:empty {
+  display: none;
+}
+.link-button.link-danger {
+  color: var(--danger);
+}
