@@ -313,11 +313,11 @@ struct RootView: View {
 }
 
 /// When to ask for a rating, with the system's prompt (StoreKit's, through SwiftUI's requestReview):
-/// only once the app has really been used, on at least five different days with ten transactions
-/// saved and a week after it was first opened, once per version, and only as a saved transaction's
-/// form closes, never over something open. iOS shows the prompt at most three times a year and never
-/// where ratings are turned off, so asking may show nothing. No question of the app's own comes first:
-/// App Review doesn't allow one that sorts who gets asked.
+/// only once the app has really been used, on at least three different days with five transactions
+/// saved, at most once in four months, and only as a saved transaction's form closes, never over
+/// something open. iOS shows the prompt at most three times a year and never where ratings are turned
+/// off, so asking may show nothing. No question of the app's own comes first: App Review doesn't
+/// allow one that sorts who gets asked.
 @MainActor @Observable
 final class AppRating {
     static let shared = AppRating()
@@ -329,35 +329,44 @@ final class AppRating {
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     enum Key {
-        static let firstDay = "rating.firstDay", lastDay = "rating.lastDay", days = "rating.days"
-        static let saves = "rating.saves", askedVersion = "rating.askedVersion"
+        static let lastDay = "rating.lastDay", days = "rating.days", saves = "rating.saves"
+        /// The day it last asked.
+        static let askedDay = "rating.askedDay"
+        /// What 1.0.8 and earlier kept in its place: the version they asked in, once each.
+        static let askedVersion = "rating.askedVersion"
     }
 
-    static let minimumDays = 5, minimumSaves = 10, minimumAge = 7
+    /// Days of use and transactions saved before the first ask, and the days from one ask to the next.
+    static let minimumDays = 3, minimumSaves = 5, minimumGap = 120
 
     /// The app came to the front today.
     func opened(today: String = Dates.today) {
-        if defaults.string(forKey: Key.firstDay) == nil { defaults.set(today, forKey: Key.firstDay) }
+        // Asked by 1.0.8 or earlier, which kept no day: the wait for the next ask starts with this update.
+        if defaults.string(forKey: Key.askedDay) == nil, defaults.string(forKey: Key.askedVersion) != nil {
+            defaults.set(today, forKey: Key.askedDay)
+        }
         guard defaults.string(forKey: Key.lastDay) != today else { return }
         defaults.set(today, forKey: Key.lastDay)
         defaults.set(defaults.integer(forKey: Key.days) + 1, forKey: Key.days)
     }
 
     /// A transaction was saved by hand; `closing` when its form closes with it (not Save & add another).
-    func saved(closing: Bool, today: String = Dates.today, version: String = AppRating.version) {
+    func saved(closing: Bool, today: String = Dates.today) {
         let saves = defaults.integer(forKey: Key.saves) + 1
         defaults.set(saves, forKey: Key.saves)
-        guard closing, Self.ready(days: defaults.integer(forKey: Key.days), saves: saves, firstDay: defaults.string(forKey: Key.firstDay),
-                                  today: today, askedVersion: defaults.string(forKey: Key.askedVersion), version: version) else { return }
-        defaults.set(version, forKey: Key.askedVersion)
+        guard closing, Self.ready(days: defaults.integer(forKey: Key.days), saves: saves,
+                                  askedDay: defaults.string(forKey: Key.askedDay), today: today) else { return }
+        defaults.set(today, forKey: Key.askedDay)
         due = true
     }
 
     /// Whether it's time to ask, from what's been kept.
-    nonisolated static func ready(days: Int, saves: Int, firstDay: String?, today: String, askedVersion: String?, version: String) -> Bool {
-        guard askedVersion != version, days >= minimumDays, saves >= minimumSaves,
-              let first = firstDay.flatMap(Dates.day), let now = Dates.day(today) else { return false }
-        return (Calendar(identifier: .gregorian).dateComponents([.day], from: first, to: now).day ?? 0) >= minimumAge
+    nonisolated static func ready(days: Int, saves: Int, askedDay: String?, today: String) -> Bool {
+        guard days >= minimumDays, saves >= minimumSaves else { return false }
+        guard let askedDay else { return true }
+        // Both are midnights in UTC, so whole days apart.
+        guard let asked = Dates.day(askedDay), let now = Dates.day(today) else { return false }
+        return now.timeIntervalSince(asked) >= Double(minimumGap) * 86_400
     }
 
     nonisolated static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
