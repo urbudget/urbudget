@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.Role
 import app.urbudget.nativeapp.AccountChip
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.Words
+import androidx.compose.ui.platform.testTag
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.AgeView
 import app.urbudget.nativeapp.AllocationView
@@ -777,7 +778,7 @@ private fun ForecastRowView(row: ForecastRow, divider: Boolean) {
 /** The forecast's body: what's known ahead, the line with everyday spending, and what's coming up. */
 internal fun LazyListScope.forecastBody(
     v: ForecastView?, ahead: Int, setAhead: (Int) -> Unit, error: String?, retry: () -> Unit, editEveryday: () -> Unit, useSuggested: () -> Unit,
-    eventsOpen: Boolean, toggleEvents: () -> Unit,
+    editIncome: () -> Unit, eventsOpen: Boolean, toggleEvents: () -> Unit,
 ) {
     if (v != null) tileRows("forecast", v.tiles)
     panel("forecast:chart") {
@@ -786,16 +787,12 @@ internal fun LazyListScope.forecastBody(
         when {
             v != null -> {
                 LinesChart(v.chart, v.legend, height = 260.dp)
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(fieldFill()).clickable(onClickLabel = stringResource(R.string.reports_change_everyday), onClick = editEveryday)
-                    .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.reports_everyday_a_month), color = ur.muted, style = MaterialTheme.typography.bodySmall)
-                        Text(v.everydayText, color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular))
-                    }
-                    Text(stringResource(R.string.common_change), color = ur.accent, fontWeight = FontWeight.SemiBold)
-                }
+                AssumedAmount(stringResource(R.string.reports_everyday_a_month), v.everydayText, stringResource(R.string.reports_change_everyday), editEveryday.takeIf { v.wholeBudget }, "forecast-everyday")
                 v.suggestion?.let { TextButton(useSuggested) { Text(it, color = ur.accent, fontWeight = FontWeight.SemiBold) } }
-                HelpText(v.help)
+                if (v.help.isNotEmpty()) HelpText(v.help)
+                AssumedAmount(stringResource(R.string.reports_income_a_month), v.incomeText, stringResource(R.string.reports_change_income), editIncome.takeIf { v.wholeBudget }, "forecast-income")
+                if (v.incomeHelp.isNotEmpty()) HelpText(v.incomeHelp)
+                if (!v.wholeBudget) HelpText(stringResource(R.string.reports_whole_budget_only))
             }
             error != null -> {
                 FormError(error)
@@ -810,7 +807,21 @@ internal fun LazyListScope.forecastBody(
             EmptyText(stringResource(R.string.reports_nothing_ahead))
             HelpText(stringResource(R.string.reports_schedule_more))
         }
-    }, foot = { HelpText(stringResource(R.string.reports_known_balances)) }) { row, divider -> ForecastRowView(row, divider) }
+    }, foot = { HelpText(v.footnote) }) { row, divider -> ForecastRowView(row, divider) }
+}
+
+/** An amount the forecast assumes, with Change; without [edit] (some accounts only), shown alone. */
+@Composable
+private fun AssumedAmount(label: String, amount: String, changeLabel: String, edit: (() -> Unit)?, tag: String) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(fieldFill())
+        .then(if (edit != null) Modifier.clickable(onClickLabel = changeLabel, onClick = edit) else Modifier)
+        .testTag(tag).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = ur.muted, style = MaterialTheme.typography.bodySmall)
+            Text(amount, color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular))
+        }
+        if (edit != null) Text(stringResource(R.string.common_change), color = ur.accent, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 // ---------- Sheets ----------

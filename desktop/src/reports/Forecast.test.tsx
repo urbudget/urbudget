@@ -6,7 +6,7 @@ import { demoBudget } from "../demo";
 const read = vi.hoisted(() => vi.fn());
 vi.mock("../bridge", () => ({ read, api: {} }));
 vi.mock("../charts/Charts", () => ({ Legend: () => null, LinesChart: () => null }));
-import { Forecast, projection } from "./Forecast";
+import { Forecast, forecastLine, projection, type Ahead } from "./Forecast";
 
 afterEach(() => {
   cleanup();
@@ -14,15 +14,23 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+/** What the engine assumes ahead, with `over` changed. */
+const ahead = (over: Partial<Ahead> = {}): Ahead => ({
+  everyday: 123456, suggested: 123456, everydaySource: "history", everydayTyped: false, historyMonths: 3, historySpending: 150000,
+  covered: 26544, income: 0, incomeMonthly: 0, incomeSource: "none", payday: null, paydayTyped: false, wholeBudget: true,
+  planned: [], change: [], ...over,
+});
+
 it.each([
   { currency: "USD", decimal: "." as const, group: "," as const, symbol: "before" as const, display: "$1,234.56", edit: "1234.56", updated: "$1,244.56" },
   { currency: "SAR", decimal: "." as const, group: "," as const, symbol: "after" as const, display: "1,234.56 SAR", edit: "1234.56", updated: "1,244.56 SAR" },
   { currency: "EUR", decimal: "," as const, group: "." as const, symbol: "none" as const, display: "1.234,56", edit: "1234,56", updated: "1.244,56" },
-])("edits the forecast amount as a number with $currency / $symbol currency display", async ({ currency, decimal, group, symbol, display, edit, updated }) => {
+])("edits the forecast amount as a number with $currency / $symbol currency display, and keeps it with the budget", async ({ currency, decimal, group, symbol, display, edit, updated }) => {
   const budget = { ...demoBudget(), currency, numberFormat: { decimal, group, symbol } };
   configureFormat(budget);
-  read.mockResolvedValue({ balances: { checking: 1000000 }, events: [], recentSpending: 123456 });
-  render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} />);
+  read.mockResolvedValue({ balances: { checking: 1000000 }, events: [], recentSpending: 123456, ahead: ahead() });
+  const save = vi.fn();
+  render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} edit={save} />);
   const input = await screen.findByLabelText<HTMLInputElement>("Everyday spending a month");
   expect(input.value).toBe(display);
 
@@ -30,17 +38,22 @@ it.each([
   expect(input.value).toBe(edit);
   fireEvent.blur(input);
   expect(input.value).toBe(display);
+  expect(save).not.toHaveBeenCalled();
 
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: `${input.value} + 10` } });
   fireEvent.blur(input);
   expect(input.value).toBe(updated);
+  const kept = { ...budget };
+  save.mock.calls[0][0](kept);
+  expect(kept.forecastEveryday).toBe(124456);
+  expect(screen.getByText("Typed by you, and kept with the budget.")).toBeTruthy();
 });
 
 it("keeps keyboard commits editable and cancels a later draft without changing the saved forecast", async () => {
   const budget = { ...demoBudget(), currency: "USD" };
   configureFormat(budget);
-  read.mockResolvedValue({ balances: { checking: 1000000 }, events: [], recentSpending: 123456 });
+  read.mockResolvedValue({ balances: { checking: 1000000 }, events: [], recentSpending: 123456, ahead: ahead() });
   render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} />);
   const input = await screen.findByLabelText<HTMLInputElement>("Everyday spending a month");
 
@@ -60,30 +73,112 @@ it("keeps keyboard commits editable and cancels a later draft without changing t
   expect(input.value).toBe("$1,254.56");
 });
 
-it("leaves a scheduled move into investments out of scheduled spending, but not out of the balance", () => {
-  const event = (payee: string, amount: number, extra: object = {}) => ({
-    date: "2026-10-25", amount, payee, accountId: "b1", peerId: null, categoryId: "c1", scheduleId: "s1", spending: -amount, ...extra,
+it("goes back to the suggestion, and saves income and payday to the budget", async () => {
+  const budget = { ...demoBudget(), currency: "USD", forecastEveryday: 90000 };
+  configureFormat(budget);
+  read.mockResolvedValue({
+    balances: { checking: 1000000 }, events: [], recentSpending: 0,
+    ahead: ahead({ everyday: 90000, suggested: 63333, everydaySource: "targets", everydayTyped: true, historyMonths: 0,
+      income: 400000, incomeMonthly: 400000, incomeSource: "expected" }),
   });
-  const data = { balances: { b1: 100000 }, recentSpending: 30000, events: [event("Rent", -3000), event("Broker", -60000, { invested: true, spending: 0 })] };
-  const view = projection(data, new Set(), "2026-10-21", "2027-01-21", 3);
-  expect(view.scheduledSpending).toBe(1000);
-  expect(view.suggested).toBe(29000);
-  expect(view.balances).toEqual([97000, 37000]);
+  const save = vi.fn();
+  render(<Forecast budget={budget} accounts={new Set()} inspect={vi.fn()} edit={save} />);
+  expect(await screen.findByText("Typed by you, and kept with the budget.")).toBeTruthy();
+  expect(screen.getByText(/Your expected income, less what's already scheduled\. Spread over the month until you choose a payday\./)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Use the suggested $633.33" }));
+  const kept = { ...budget };
+  save.mock.calls[0][0](kept);
+  expect(kept.forecastEveryday).toBeUndefined();
+  expect((screen.getByLabelText("Everyday spending a month") as HTMLInputElement).value).toBe("$633.33");
+  expect(screen.getByText(/From your monthly targets, spread evenly over each day/)).toBeTruthy();
+
+  const income = screen.getByLabelText<HTMLInputElement>("Income a month");
+  expect(income.value).toBe("$4,000.00");
+  fireEvent.focus(income);
+  fireEvent.change(income, { target: { value: "4500" } });
+  fireEvent.blur(income);
+  save.mock.calls[1][0](kept);
+  expect(kept.expectedIncome).toBe(450000);
+  fireEvent.focus(income);
+  fireEvent.change(income, { target: { value: "" } });
+  fireEvent.blur(income);
+  save.mock.calls[2][0](kept);
+  expect(kept.expectedIncome).toBeUndefined();
+
+  fireEvent.change(screen.getByLabelText("Payday"), { target: { value: "25" } });
+  save.mock.calls[3][0](kept);
+  expect(kept.payday).toBe(25);
+  fireEvent.change(screen.getByLabelText("Payday"), { target: { value: "0" } });
+  save.mock.calls[4][0](kept);
+  expect(kept.payday).toBe(0);
 });
 
-it("takes scheduled spending with no category out of everyday spending, as Reports count it, and labels it", async () => {
-  // The gym has no category: Reports count it in the recent average, so it comes out here too.
-  // The salary and a payment taken from Unassigned are no one's spending.
+it("says where everyday spending comes from, and what some accounts leave out", async () => {
+  const budget = { ...demoBudget(), currency: "USD" };
+  configureFormat(budget);
+  read.mockResolvedValue({ balances: { checking: 1000000 }, events: [], recentSpending: 0,
+    ahead: ahead({ everydaySource: "both", historyMonths: 2, historySpending: 40000, wholeBudget: false, incomeSource: "history", income: 310000, incomeMonthly: 310000, payday: 14 }) });
+  render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} />);
+  expect(await screen.findByText("From your monthly targets and your last 2 months of spending ($400.00 a month). Each month you record counts for more, until three.")).toBeTruthy();
+  expect(screen.getByText("What came in over your last 2 months, less what's already scheduled. It arrives on the 14th.")).toBeTruthy();
+  expect(screen.getByText("What you type here, expected income and targets count only when the forecast shows all budget accounts.")).toBeTruthy();
+  expect((screen.getByLabelText("Everyday spending a month") as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByLabelText("Income a month") as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByLabelText("Payday") as HTMLSelectElement).value).toBe("14");
+});
+
+it("doesn't ask for amounts that can't be typed for some accounts only", async () => {
+  const budget = { ...demoBudget(), currency: "USD" };
+  configureFormat(budget);
+  read.mockResolvedValue({ balances: { checking: 1000000 }, events: [], recentSpending: 0,
+    ahead: ahead({ everydaySource: "none", wholeBudget: false, incomeSource: "none" }) });
+  render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} />);
+  expect(await screen.findByText("What you type here, expected income and targets count only when the forecast shows all budget accounts.")).toBeTruthy();
+  expect(screen.queryByText(/Type what you usually spend/)).toBeNull();
+  expect(screen.queryByText("Add the income you expect each month.")).toBeNull();
+});
+
+it("lists bills and income from the plan among the known transactions, and adds what's assumed to the line", async () => {
+  const event = (payee: string, date: string, amount: number) => ({
+    date, amount, payee, accountId: "b1", peerId: null, categoryId: "c1", scheduleId: "s1", spending: -amount,
+  });
+  const data = {
+    balances: { b1: 100000 }, recentSpending: 0,
+    events: [event("Gym", "2026-10-23", -3000), event("Broker", "2026-10-25", -60000)],
+    ahead: ahead({ everyday: 36500, planned: [{ date: "2026-10-23", amount: 50000 }, { date: "2026-10-24", amount: -20000, categoryId: "rent" }],
+      change: [0, -1200, 48800, 27600, 26400] }),
+  };
+  const view = projection(data, new Set(), "2026-10-21", "2026-10-25");
+  expect(view.rows.map((r) => [r.date, r.amount])).toEqual([["2026-10-23", 50000], ["2026-10-23", -3000], ["2026-10-24", -20000], ["2026-10-25", -60000]]);
+  expect(view.balances).toEqual([150000, 147000, 127000, 67000]);
+  expect(view.knownLine).toEqual([100000, 100000, 97000, 97000, 37000]);
+  expect(forecastLine(view)).toEqual([100000, 98800, 145800, 124600, 63400]);
+  // Typed, the difference shows at once: 365.00 more a month is 12.00 a day.
+  expect(forecastLine(view, 73000)).toEqual([100000, 97600, 143400, 121000, 58600]);
+
+  const budget = { ...demoBudget(), currency: "USD" };
+  budget.categories = [...budget.categories, { id: "rent", name: "Rent", group: "Bills", target: 20000 } as (typeof budget.categories)[number]];
+  configureFormat(budget);
+  read.mockResolvedValue(data);
+  render(<Forecast budget={budget} accounts={new Set(["b1"])} inspect={vi.fn()} />);
+  await screen.findByText("Gym");
+  const row = (text: string) => screen.getAllByRole("row").map((r) => r.textContent ?? "").find((r) => r.includes(text));
+  expect(row("Income · expected")).toContain("$1,500.00");
+  expect(row("Rent · target")).toContain("-$200.00");
+  expect(screen.getByText(/Balances here count known transactions, and bills and income from your plan/)).toBeTruthy();
+});
+
+it("labels scheduled spending with no category, and money in and out of Unassigned", async () => {
+  // The gym has no category: it needs one. The salary and a payment taken from Unassigned are Unassigned's.
   const event = (payee: string, amount: number, extra: object) => ({
     date: "2026-10-25", amount, payee, accountId: "checking", peerId: null, categoryId: null, scheduleId: "s1", spending: 0, ...extra,
   });
   const data = {
     balances: { checking: 100000 }, recentSpending: 30000,
     events: [event("Gym", -6000, { spending: 6000, needsCategory: true }), event("Employer", 90000, {}), event("Fix", -2000, {})],
+    ahead: ahead(),
   };
-  const view = projection(data, new Set(), "2026-10-21", "2027-01-21", 3);
-  expect(view.scheduledSpending).toBe(2000);
-  expect(view.suggested).toBe(28000);
   const budget = { ...demoBudget(), currency: "USD" };
   configureFormat(budget);
   read.mockResolvedValue(data);

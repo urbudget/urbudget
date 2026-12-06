@@ -981,6 +981,7 @@ struct ReportForecastBody: View {
     var retry: () -> Void
     var editEveryday: () -> Void
     var useSuggested: () -> Void
+    var editIncome: () -> Void
 
     var body: some View {
         if let model { ReportTilesSection(tiles: model.tiles).heldStill(stale && error == nil) }
@@ -1004,12 +1005,27 @@ struct ReportForecastBody: View {
                                 Text(model.everydayText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
                             }
                             Spacer()
-                            Text("Change").fontWeight(.semibold)
+                            if model.wholeBudget { Text("Change").fontWeight(.semibold) }
                         }
                     }
+                    .disabled(!model.wholeBudget)
                     .accessibilityLabel("Everyday spending a month, \(model.everydayText)")
                     .accessibilityHint("Changes the spending the forecast assumes")
                     if let suggestion = model.suggestion { Button(suggestion, action: useSuggested) }
+                    if !model.help.isEmpty { Text(model.help).font(.footnote).foregroundStyle(Color.secondary) }
+                    Button(action: editIncome) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Income a month").font(.footnote).foregroundStyle(Color.secondary)
+                                Text(model.incomeText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
+                            }
+                            Spacer()
+                            if model.wholeBudget { Text("Change").fontWeight(.semibold) }
+                        }
+                    }
+                    .disabled(!model.wholeBudget)
+                    .accessibilityLabel("Income a month, \(model.incomeText)")
+                    .accessibilityHint("Changes the income the forecast assumes, and when it comes")
                 }
                 .heldStill(stale && error == nil)
                 // Worked out again and failed: the last forecast stays, with why under it.
@@ -1029,7 +1045,11 @@ struct ReportForecastBody: View {
         } header: {
             ReportSectionHeader(title: String(localized: "Balance ahead"))
         } footer: {
-            if let model { Text(model.help).hiddenWhileUnseen() }
+            if let model {
+                Text([model.incomeHelp, model.wholeBudget ? "" : String(localized: "What you type here, expected income and targets count only when the forecast shows all budget accounts.")]
+                    .filter { !$0.isEmpty }.joined(separator: " "))
+                    .hiddenWhileUnseen()
+            }
         }
         if let model {
             Section {
@@ -1055,7 +1075,7 @@ struct ReportForecastBody: View {
             } header: {
                 ReportSectionHeader(title: String(localized: "Coming up"), aside: model.count)
             } footer: {
-                Text("Balances here count known transactions only.").hiddenWhileUnseen()
+                Text(model.footnote).hiddenWhileUnseen()
             }
             .disabled(stale)
             .opacity(stale ? 0.55 : 1)

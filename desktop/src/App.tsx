@@ -1116,6 +1116,7 @@ export default function App() {
                 setPage("transactions");
               }}
               onOpenAccount={navigateAccount}
+              edit={edit}
             />
           )}
           {page === "payees" && <Payees budgetId={budgetId} budget={budget} edit={edit} transform={model.transform} undo={model.undo} />}

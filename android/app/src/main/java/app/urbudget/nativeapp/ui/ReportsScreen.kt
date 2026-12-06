@@ -92,6 +92,7 @@ import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.MiniBarsModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.Words
+import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.DrillModel
 import app.urbudget.nativeapp.DrillTarget
@@ -210,7 +211,7 @@ private data class ReportKey(val budget: JSONObject, val from: String, val to: S
 private data class OverviewScope(val month: String, val language: Any?, val holdings: Boolean, val today: LocalDate)
 private data class ViewKey(val data: ReportKey, val id: String, val options: ReportOptions, val scope: ReportScope, val language: Any?)
 private data class ForecastKey(val budget: JSONObject, val today: LocalDate, val months: Int, val accounts: List<String>, val attempt: Int)
-private data class ForecastViewKey(val data: ForecastKey, val everyday: Long?, val language: Any?)
+private data class ForecastViewKey(val data: ForecastKey, val language: Any?)
 private data class DrillRequest(val key: ReportKey, val target: DrillTarget)
 
 /** Parses a budget for reports once per snapshot and language, from whichever worker asks first. */
@@ -664,7 +665,6 @@ private fun ReportPage(
 
     // Forecast
     var ahead by rememberSaveable(info.id) { mutableIntStateOf(6) }
-    var everyday by rememberSaveable(info.id) { mutableStateOf<Long?>(null) }
     val forecastKey = ForecastKey(budget, today, ahead, accounts.sorted(), attempt)
     var forecastData by remember { mutableStateOf<ScopedResult<ForecastData>?>(null) }
     var forecastError by remember { mutableStateOf<ScopedResult<String>?>(null) }
@@ -679,12 +679,12 @@ private fun ReportPage(
             { forecastError = ScopedResult(forecastKey, it.message ?: Words[R.string.reports_forecast_failed]) })
     }
     val forecastCurrent = forecastData?.takeIf { it.scope == forecastKey }
-    val forecastViewKey = ForecastViewKey(forecastKey, everyday, language)
+    val forecastViewKey = ForecastViewKey(forecastKey, language)
     var forecastShown by remember { mutableStateOf<ScopedResult<ForecastView>?>(null) }
     LaunchedEffect(forecastViewKey, forecastCurrent != null) {
         val figures = forecastCurrent ?: return@LaunchedEffect
         forecastShown = ScopedResult(forecastViewKey, withContext(Dispatchers.Default) {
-            forecastView(figures.value, cache.get(forecastKey.budget, today), forecastKey.accounts.toSet(), forecastKey.months, forecastViewKey.everyday, today)
+            forecastView(figures.value, cache.get(forecastKey.budget, today), forecastKey.accounts.toSet(), forecastKey.months, today)
         })
     }
     val forecastShownKey = forecastShown?.scope as? ForecastViewKey
@@ -724,6 +724,13 @@ private fun ReportPage(
     var accountsOpen by remember { mutableStateOf(false) }
     var categoriesOpen by remember { mutableStateOf(false) }
     var everydayOpen by remember { mutableStateOf(false) }
+    var incomeOpen by remember { mutableStateOf(false) }
+    // What the Forecast assumes is kept with the budget (the engine's setForecast), so every device shows the same.
+    fun setForecast(vararg values: Pair<String, Any?>) {
+        val action = JSONObject().put("type", "setForecast")
+        values.forEach { (key, value) -> action.put(key, value ?: JSONObject.NULL) }
+        vm.runCommand("workflow", JSONObject().put("action", action))
+    }
     val accountGroups = remember(context, forecast, investing) { context?.let { accountFilterGroups(it, forecast, investing) }.orEmpty() }
     val categoryGroups = remember(context) { context?.let { categoryFilterGroups(it) }.orEmpty() }
     val accountLabel = filterSummary(accountGroups, accounts, stringResource(if (forecast) R.string.reports_all_budget_accounts else R.string.reports_all_accounts)) {
@@ -853,7 +860,7 @@ private fun ReportPage(
                     }
                 }
                 exportError?.let { message -> item(key = "exportError", contentType = "error") { Box(Modifier.padding(top = 10.dp)) { FormError(message) } } }
-                if (forecast) forecastBody(forecastShown?.value, ahead, { ahead = it }, forecastFailed, { attempt++ }, { everydayOpen = true }, { everyday = null },
+                if (forecast) forecastBody(forecastShown?.value, ahead, { ahead = it }, forecastFailed, { attempt++ }, { everydayOpen = true }, { setForecast("everyday" to null) }, { incomeOpen = true },
                     "fold:forecast" in expanded) { actions.toggleExpand("fold:forecast") }
                 else if (failed == null) {
                     val body = shown?.value
@@ -884,7 +891,10 @@ private fun ReportPage(
     if (accountsOpen) MultiFilterSheet(stringResource(R.string.tab_accounts), accountGroups, accounts, setAccounts) { accountsOpen = false }
     if (categoriesOpen) MultiFilterSheet(stringResource(R.string.reports_categories_filter), categoryGroups, categories, setCategories) { categoriesOpen = false }
     if (everydayOpen) forecastShown?.value?.let { v ->
-        EverydaySheet(v.everyday, currency, { everyday = it }) { everydayOpen = false }
+        EverydaySheet(v.everyday, currency, { setForecast("everyday" to it) }) { everydayOpen = false }
+    }
+    if (incomeOpen) forecastShown?.value?.let { v ->
+        IncomeSheet(v.expected, v.payday ?: 0, currency, { setForecast(*it.toTypedArray()) }) { incomeOpen = false }
     }
     drill?.takeIf { it.key == key }?.let { request ->
         DrillSheet(request, vm, cache, today, close = { drill = null }, register = openRegister?.let { go -> registerTarget(request)?.let { target -> { drill = null; go(target) } } }) { record ->
@@ -893,16 +903,44 @@ private fun ReportPage(
     }
 }
 
-/** The everyday spending a forecast assumes, typed in. */
+/** The everyday spending a forecast assumes, typed in; left empty, the suggestion. */
 @Composable
-private fun EverydaySheet(current: Long, currency: String, onSave: (Long) -> Unit, onDismiss: () -> Unit) {
+private fun EverydaySheet(current: Long, currency: String, onSave: (Long?) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(amountText(current)) }
     var error by remember { mutableStateOf<String?>(null) }
     FormDialog(stringResource(R.string.reports_everyday), onDismiss, confirm = stringResource(R.string.common_save), onConfirm = {
-        runCatching { amountValue(text) }.onSuccess { onSave(abs(it)); onDismiss() }.onFailure { error = it.message }
+        if (text.isBlank()) { onSave(null); onDismiss() }
+        else runCatching { amountValue(text) }.onSuccess { if (abs(it) != current) onSave(abs(it)); onDismiss() }.onFailure { error = it.message }
     }) {
         HelpText(stringResource(R.string.reports_everyday_help))
         Field(text, { text = it }, stringResource(R.string.reports_everyday_field, currency), numeric = true)
+        FormError(error)
+    }
+}
+
+/**
+ * The income a forecast assumes each month, kept as the budget's expected income (left empty, it
+ * goes by what came in lately), and the day it comes, or spread over the month (0). [expected] is
+ * the budget's expected income, null while it goes by what came in; [payday] is the one shown,
+ * typed or learned. Only what was changed is saved, so a learned payday stays learned.
+ */
+@Composable
+private fun IncomeSheet(expected: Long?, payday: Int, currency: String, onSave: (List<Pair<String, Any?>>) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(expected?.let { amountText(it) }.orEmpty()) }
+    var day by remember { mutableStateOf(payday.toString()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val days = remember { listOf("0" to Words[R.string.reports_payday_spread]) + (1..31).map { it.toString() to CategoryStatuses.ordinal(it) } }
+    FormDialog(stringResource(R.string.reports_income_title), onDismiss, confirm = stringResource(R.string.common_save), onConfirm = {
+        runCatching { if (text.isBlank()) null else abs(amountValue(text)) }.onSuccess { amount ->
+            val changes = listOfNotNull(("expectedIncome" to amount).takeIf { amount != expected },
+                ("payday" to day.toInt()).takeIf { day.toInt() != payday })
+            if (changes.isNotEmpty()) onSave(changes)
+            onDismiss()
+        }.onFailure { error = it.message }
+    }) {
+        HelpText(stringResource(R.string.reports_income_help))
+        Field(text, { text = it }, stringResource(R.string.reports_income_field, currency), numeric = true)
+        Choice(stringResource(R.string.reports_payday), day, days, { day = it })
         FormError(error)
     }
 }

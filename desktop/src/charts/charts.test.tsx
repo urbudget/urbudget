@@ -259,6 +259,8 @@ it("forecasts from today's balance, known money and everyday spending", async ()
             },
           ],
           recentSpending: 60_000,
+          ahead: { everyday: 51_667, suggested: 51_667, everydaySource: "history", everydayTyped: false, historyMonths: 3, historySpending: 60_000,
+            covered: 8_333, income: 0, incomeMonthly: 0, incomeSource: "none", payday: null, paydayTyped: false, wholeBudget: true, planned: [], change: [] },
         }
       : reportData(),
   );
@@ -269,7 +271,7 @@ it("forecasts from today's balance, known money and everyday spending", async ()
   // The card payment moves money between two budget accounts, so it's left out.
   expect(screen.queryByText("Card payment")).toBeNull();
   expect(screen.getByText("Today", { selector: "dt" }).parentElement!.textContent).toContain("800.00");
-  // 600.00 a month on average, less 500.00 rent spread over six months: about 516.67 for the rest.
+  // The engine's everyday spending: 600.00 a month on average, less 500.00 rent spread over six months.
   expect((screen.getByLabelText("Everyday spending a month") as HTMLInputElement).value).toBe("516.67 SAR");
 });
 

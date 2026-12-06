@@ -46,6 +46,9 @@ class BudgetEditGuard private constructor(
                 "savePayee" -> record(budget, identity, "payees", action.optJSONObject("record")?.optString("id").orEmpty())
                 "assignAmount" -> records(budget, identity, listOf("assignments" to mapOf("month" to action.optString("month"), "categoryId" to action.optString("categoryId"))))
                 "setBudgetPlanning" -> records(budget, identity, listOf("ynabMonths" to mapOf("month" to action.optString("month"))), listOf("expectedIncome"))
+                // Each of the Forecast's assumptions it changes must be as it was.
+                "setForecast" -> records(budget, identity, emptyList(), listOf("everyday" to "forecastEveryday", "expectedIncome" to "expectedIncome", "payday" to "payday")
+                    .filter { action.has(it.first) }.map { it.second })
                 "organizeCategory" -> records(budget, identity, listOf("categories" to mapOf("id" to action.optString("id"))), listOf("categoryOrder", "groupOrder"))
                 // The engine applies a whole arrangement to the budget as it is then (a sync meanwhile included), so only the budget must be the same.
                 "arrangeCategories" -> records(budget, identity, emptyList())
