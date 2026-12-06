@@ -26,6 +26,7 @@
 		26FB573D40675D0DA40DD24E /* LibrarySupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CC82F96FC0C0E073EBA636A /* LibrarySupport.swift */; };
 		291B3BE3BBAB31FABBB7B019 /* NativeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCBC01AC237EAE7D676A6409 /* NativeCore.swift */; };
 		3062D5028F32B6133C9EEDDE /* WidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF55DFB86C21574ACDEDAA6 /* WidgetViews.swift */; };
+		AEAECB4D08FDD9CF40EC3950 /* WidgetMore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30776548C14DAF26DE3C610E /* WidgetMore.swift */; };
 		30AE06AAC89052AB02DF6DB0 /* GuideTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70BD76E36AB5C8C0087DC077 /* GuideTests.swift */; };
 		32E839638FF9209A581B78F9 /* MoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B355A258F9118B6B7BE38D0 /* MoreView.swift */; };
 		3585C0873638B49E30E7A80E /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B8D61B5169FF65FB118B4CA3 /* Localizable.xcstrings */; };
@@ -47,6 +48,8 @@
 		5768748AFCE79DFB09818D34 /* BudgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CB70081738D8673A81F8866 /* BudgetStore.swift */; };
 		57C0BE4BF9F6C2C95DB06847 /* ArrangeCategories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0889F8AB42F4BAEBCFE96E2D /* ArrangeCategories.swift */; };
 		580B537B4711384B29EF03F7 /* WidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF55DFB86C21574ACDEDAA6 /* WidgetViews.swift */; };
+		FA69130C5254FC84534F3174 /* WidgetMore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30776548C14DAF26DE3C610E /* WidgetMore.swift */; };
+		A4B4DEE2E1FBC2817E784917 /* UsualPurchases.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68963C05DDAA42FFC9894916 /* UsualPurchases.swift */; };
 		5A9CC92DC2AE2666517B83D5 /* AssistantReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE466CE45337249619FDFA75 /* AssistantReport.swift */; };
 		5BD1A051E22234CC3BB1A142 /* UnassignedSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13D5E63FF0C57FD76896A3D /* UnassignedSheet.swift */; };
 		5C426857E500ECF660613CE9 /* Money.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFD8BA88399262A191CDD9F1 /* Money.swift */; };
@@ -262,6 +265,8 @@
 		B74674DCD250F1208F2FC4EA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B8D61B5169FF65FB118B4CA3 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		BDF55DFB86C21574ACDEDAA6 /* WidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetViews.swift; sourceTree = "<group>"; };
+		30776548C14DAF26DE3C610E /* WidgetMore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetMore.swift; sourceTree = "<group>"; };
+		68963C05DDAA42FFC9894916 /* UsualPurchases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsualPurchases.swift; sourceTree = "<group>"; };
 		BFD8BA88399262A191CDD9F1 /* Money.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Money.swift; sourceTree = "<group>"; };
 		C64DCD9F66113F300833BE02 /* CategoryStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryStatus.swift; sourceTree = "<group>"; };
 		C64F66A7BC7889ECE75562D0 /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
@@ -338,6 +343,8 @@
 				31DA170F8946E2BB0B401C47 /* WidgetSettingsView.swift */,
 				A1DE723CD9A790FA74C5EAF6 /* WidgetSync.swift */,
 				BDF55DFB86C21574ACDEDAA6 /* WidgetViews.swift */,
+				30776548C14DAF26DE3C610E /* WidgetMore.swift */,
+				68963C05DDAA42FFC9894916 /* UsualPurchases.swift */,
 			);
 			path = Widgets;
 			sourceTree = "<group>";
@@ -797,6 +804,7 @@
 				1BD6BE003EB1540D2824FFA4 /* WidgetIntents.swift in Sources */,
 				4505B8D7D694AE6CC01AEC03 /* WidgetModel.swift in Sources */,
 				3062D5028F32B6133C9EEDDE /* WidgetViews.swift in Sources */,
+				AEAECB4D08FDD9CF40EC3950 /* WidgetMore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -919,6 +927,8 @@
 				099FA81FC74B74857D1BE836 /* WidgetSettingsView.swift in Sources */,
 				8EE8B947FCB3EB35664D55C4 /* WidgetSync.swift in Sources */,
 				580B537B4711384B29EF03F7 /* WidgetViews.swift in Sources */,
+				FA69130C5254FC84534F3174 /* WidgetMore.swift in Sources */,
+				A4B4DEE2E1FBC2817E784917 /* UsualPurchases.swift in Sources */,
 				51185DD61F11A230030F065A /* YnabImportView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

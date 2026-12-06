@@ -14,7 +14,8 @@ enum WidgetGroup {
 
     static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) }
 
-    /// The widgets' settings, which both sides read and only the app writes.
+    /// The widgets' settings, which both sides read. The app writes them; the keypad widget writes
+    /// its own amount as it's typed.
     static var defaults: UserDefaults { UserDefaults(suiteName: id) ?? .standard }
 
     static var fileURL: URL? { container?.appendingPathComponent("widgets.json") }
@@ -94,6 +95,17 @@ struct WidgetSnapshot: Codable, Equatable {
     /// The budget's saved number format, nil when it has none, and its date format.
     var numberFormat: NumberFormat?
     var dateFormat: String?
+    /// What the plan's section 8 adds. Nil in a file an earlier app wrote: a widget that needs
+    /// one asks for the app to be opened.
+    var accounts: [Account]? = nil
+    var cash: Int64? = nil
+    var netWorth: Int64? = nil
+    /// How many days `cash` lasts at an average day's spending; nil with none of either.
+    var runway: Int? = nil
+    var recent: [Recent]? = nil
+    var income: Income? = nil
+    var agenda: [Due]? = nil
+    var usuals: [Usual]? = nil
 
     struct NumberFormat: Codable, Equatable {
         var decimal: String?
@@ -107,6 +119,8 @@ struct WidgetSnapshot: Codable, Equatable {
         var days: [Int64]
         /// Spent on `today` alone, less its refunds. Nil in a file an earlier app wrote.
         var today: Int64? = nil
+        /// Spent a day on average over the last 30 days.
+        var average: Int64? = nil
     }
 
     struct Category: Codable, Equatable, Identifiable {
@@ -126,6 +140,61 @@ struct WidgetSnapshot: Codable, Equatable {
         var spentWeek: Int64
         var purchases: Int
         var runsOut: String?
+        var spentToday: Int64? = nil
+        /// One of the categories Safe to spend adds up when none are chosen.
+        var everyday: Bool? = nil
+        /// What its target asks for and has, like for like.
+        var targetRequired: Int64? = nil
+        var targetFunded: Int64? = nil
+    }
+
+    struct Account: Codable, Equatable, Identifiable {
+        var id: String
+        var name: String
+        /// cash, credit or tracking.
+        var kind: String
+        var onBudget: Bool
+        var balance: Int64
+    }
+
+    struct Recent: Codable, Equatable, Identifiable {
+        var id: String
+        var date: String
+        var payee: String
+        /// As its account sees it: negative out, positive in.
+        var amount: Int64
+        var accountId: String
+        var accountName: String
+        var categoryName: String?
+        /// The other account's name, when it moves money between two.
+        var transferAccount: String?
+        var split: Bool
+    }
+
+    struct Income: Codable, Equatable {
+        var date: String
+        var payee: String
+        var amount: Int64
+        var scheduleId: String?
+        /// Not scheduled: worked out from the last paydays.
+        var estimated: Bool
+    }
+
+    struct Due: Codable, Equatable {
+        var date: String
+        var payee: String
+        var amount: Int64
+        var income: Bool
+        var short: Bool
+    }
+
+    struct Usual: Codable, Equatable {
+        var payee: String
+        var amount: Int64
+        var accountId: String
+        var categoryId: String
+        var categoryName: String
+        var count: Int
     }
 
     struct Bill: Codable, Equatable {
@@ -167,6 +236,9 @@ struct WidgetSnapshot: Codable, Equatable {
     var ordinary: [Category] { categories.filter { !$0.hidden && !$0.payment } }
 
     func category(_ id: String?) -> Category? { id.flatMap { id in categories.first { $0.id == id } } }
+
+    /// Whether the app that wrote this knew of section 8's figures.
+    var hasMore: Bool { accounts != nil }
 }
 
 // MARK: - Settings
@@ -183,6 +255,10 @@ struct WidgetPrefs: Equatable {
     var waiting = false
     var hideWhileLocked = true
     var noAmounts = false
+    /// The keypad widget's amount as it's typed: digits of cents.
+    var keypad = ""
+    /// The usual just added from its widget, while Undo is offered.
+    var added: UsualAdded?
 
     enum Key {
         static let overspent = "widgets.nudge.overspent", bills = "widgets.nudge.bills", needsCategory = "widgets.nudge.needsCategory"
@@ -191,6 +267,7 @@ struct WidgetPrefs: Equatable {
         static let hideWhileLocked = "widgets.privacy.hideLocked", noAmounts = "widgets.privacy.noAmounts"
         /// The weekly note, and when one was last asked for.
         static let note = "widgets.note", noteAsked = "widgets.note.asked"
+        static let keypad = "widgets.keypad", added = "widgets.usual.added"
     }
 
     static func load(_ defaults: UserDefaults = WidgetGroup.defaults) -> WidgetPrefs {
@@ -198,8 +275,49 @@ struct WidgetPrefs: Equatable {
         return WidgetPrefs(overspent: flag(Key.overspent, true), bills: flag(Key.bills, true), needsCategory: flag(Key.needsCategory, true),
                            runningOut: flag(Key.runningOut, true), newMonth: flag(Key.newMonth, true),
                            askAboutNudge: flag(Key.askAboutNudge, false), weeklyNote: flag(Key.weeklyNote, false), waiting: flag(Key.waiting, false),
-                           hideWhileLocked: flag(Key.hideWhileLocked, true), noAmounts: flag(Key.noAmounts, false))
+                           hideWhileLocked: flag(Key.hideWhileLocked, true), noAmounts: flag(Key.noAmounts, false),
+                           keypad: KeypadText.digits(defaults.string(forKey: Key.keypad) ?? ""),
+                           added: defaults.data(forKey: Key.added).flatMap { try? JSONDecoder().decode(UsualAdded.self, from: $0) })
     }
+}
+
+/// The keypad widget's amount: digits that come in from the right as cents, as on the app's own
+/// keypad (1, 2, 5, 0 makes 12.50), nine at most.
+enum KeypadText {
+    static let most = 9
+
+    static func digits(_ text: String) -> String {
+        let plain = String(text.filter { ("0"..."9").contains($0) }.drop { $0 == "0" })
+        return String(plain.prefix(most))
+    }
+
+    /// The text after a key: a digit, "00", or "delete".
+    static func press(_ key: String, on text: String) -> String {
+        let now = digits(text)
+        if key == "delete" { return String(now.dropLast()) }
+        // A key that wouldn't fit whole does nothing, so "00" never adds half of itself.
+        let joined = String((now + key.filter { ("0"..."9").contains($0) }).drop { $0 == "0" })
+        return joined.count > most ? now : joined
+    }
+
+    static func cents(_ text: String) -> Int64 { Int64(digits(text)) ?? 0 }
+}
+
+/// A usual purchase the widget added, kept while its Undo shows; or one it couldn't add, kept
+/// while the widget offers the editor filled in instead.
+struct UsualAdded: Codable, Equatable {
+    var id: String
+    var payee: String
+    var amount: Int64
+    /// Seconds since 1970.
+    var at: Double
+    var accountId: String? = nil
+    var categoryId: String? = nil
+    /// Nothing was added: no budget open, or its account or category is gone.
+    var failed: Bool? = nil
+
+    /// How long Undo is offered.
+    static let shown: TimeInterval = 120
 }
 
 // MARK: - Words
@@ -504,6 +622,29 @@ enum WidgetDates {
 
     /// "Sun 20 Dec".
     static func dayMonth(_ iso: String, _ locale: Locale) -> String { formatted(iso, "EEEdMMM", locale) }
+    /// "20 Dec".
+    static func shortDay(_ iso: String, _ locale: Locale) -> String { formatted(iso, "dMMM", locale) }
+    /// "20 Dec 2027", for a day in another year.
+    static func shortDayYear(_ iso: String, _ locale: Locale) -> String {
+        guard let date = day(iso) else { return iso }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.setLocalizedDateFormatFromTemplate("dMMMy")
+        // Where the locale's own calendar is another one, the pattern names the era ("2027 AD"): the year alone is meant.
+        formatter.dateFormat = formatter.dateFormat.replacingOccurrences(of: "G", with: "").trimmingCharacters(in: .whitespaces)
+        return formatter.string(from: date)
+    }
+
+    /// Whole days from one day to another: 1 from today to tomorrow, whatever the hours.
+    static func days(from: Date, to: Date) -> Int {
+        calendar.dateComponents([.day], from: calendar.startOfDay(for: from), to: calendar.startOfDay(for: to)).day ?? 0
+    }
+
+    static func adding(_ days: Int, to date: Date) -> Date {
+        calendar.date(byAdding: .day, value: days, to: date) ?? date.addingTimeInterval(Double(days) * 86_400)
+    }
+
     /// "SUN" over "20", for Coming up's date tiles.
     static func weekday(_ iso: String, _ locale: Locale) -> String { formatted(iso, "EEE", locale).uppercased(with: locale) }
     static func dayNumber(_ iso: String) -> String { iso.count >= 10 ? String(Int(iso.suffix(2)) ?? 0) : "" }
@@ -545,8 +686,12 @@ enum WidgetLink {
     static func category(_ id: String) -> URL { make("category", ["id": id]) }
     static func cover(_ id: String, amount: Int64) -> URL { make("cover", ["id": id, "amount": String(amount)]) }
     static func assign(_ id: String, amount: Int64) -> URL { make("assign", ["id": id, "amount": String(amount)]) }
-    static func new(payee: String = "", category: String = "", account: String = "") -> URL {
-        make("new", ["payee": payee, "category": category, "account": account])
+    static let accounts = make("accounts")
+    static func account(_ id: String) -> URL { make("account", ["id": id]) }
+    static func transaction(_ id: String) -> URL { make("transaction", ["id": id]) }
+    /// `amount` is cents, for the editor to open with it typed.
+    static func new(payee: String = "", category: String = "", account: String = "", amount: Int64 = 0) -> URL {
+        make("new", ["payee": payee, "category": category, "account": account, "amount": amount > 0 ? String(amount) : ""])
     }
     /// `key`: this install's (`WidgetLinkKey`). It goes with a question, which the app then
     /// sends as it's tapped; a link that only opens a conversation or the camera carries none.
@@ -587,11 +732,13 @@ enum WidgetLinkKey {
 
 /// A `urbudget://open/…` link, read.
 enum WidgetRoute: Equatable {
-    case budget, unassigned, scheduled, uncategorized, reports, widgets
+    case budget, unassigned, scheduled, uncategorized, reports, widgets, accounts
     case category(String)
+    case account(String)
+    case transaction(String)
     case cover(String, amount: Int64)
     case assign(String, amount: Int64)
-    case new(payee: String, category: String, account: String)
+    case new(payee: String, category: String, account: String, amount: Int64 = 0)
     /// `key`: what the link carried as this install's key (`WidgetLinkKey`), or "".
     case assistant(ask: String, thread: String, receipt: Bool, key: String)
 
@@ -608,10 +755,13 @@ enum WidgetRoute: Equatable {
         case "uncategorized": self = .uncategorized
         case "reports": self = .reports
         case "widgets": self = .widgets
+        case "accounts": self = .accounts
+        case "account": guard !value("id").isEmpty else { return nil }; self = .account(value("id"))
+        case "transaction": guard !value("id").isEmpty else { return nil }; self = .transaction(value("id"))
         case "category": guard !value("id").isEmpty else { return nil }; self = .category(value("id"))
         case "cover": guard !value("id").isEmpty else { return nil }; self = .cover(value("id"), amount: amount)
         case "assign": guard !value("id").isEmpty else { return nil }; self = .assign(value("id"), amount: amount)
-        case "new": self = .new(payee: value("payee"), category: value("category"), account: value("account"))
+        case "new": self = .new(payee: value("payee"), category: value("category"), account: value("account"), amount: max(0, amount))
         case "assistant": self = .assistant(ask: value("ask"), thread: value("thread"), receipt: value("receipt") == "1", key: value("key"))
         default: return nil
         }
@@ -643,6 +793,11 @@ extension Color {
     static let wgBrand = widget(light: 0x6D4AE8, dark: 0xA88FFF)
     static let wgBrandSoft = widget(light: 0xEFEBFD, dark: 0x2A2150)
     static let wgAccentSoft = widget(light: 0xE8F1FE, dark: 0x1B2944)
+    /// A day spent under its share (No-spend days): a colour of its own, since the accent thinned
+    /// out was nearly the grey of the days to come in the dark.
+    static let wgAccentMid = widget(light: 0xA9CBF4, dark: 0x4064AE)
+    /// A day spent over its share: the attention yellow, deeper in the light, where a small dot of it was lost on white.
+    static let wgOverDay = widget(light: 0xF0A800, dark: 0xE2B44A)
     static let wgText = widget(light: 0x1D1D1F, dark: 0xE5E8EC)
     static let wgMuted = widget(light: 0x65656C, dark: 0x8C91A7)
 
@@ -687,34 +842,53 @@ extension WidgetNudge.Tone {
 enum WidgetSample {
     static func file(language: String = "en", today: String = "2026-12-17") -> WidgetFile {
         func category(_ id: String, _ name: String, _ group: String, assigned: Int64, available: Int64, status: String,
-                      needed: Int64 = 0, spentWeek: Int64 = 0, purchases: Int = 4, runsOut: String? = nil) -> WidgetSnapshot.Category {
+                      needed: Int64 = 0, spentWeek: Int64 = 0, purchases: Int = 4, runsOut: String? = nil,
+                      spentToday: Int64 = 0, everyday: Bool = false, target: (required: Int64, funded: Int64)? = nil) -> WidgetSnapshot.Category {
             let spent = max(0, assigned - available)
             return WidgetSnapshot.Category(id: id, name: name, group: group, hidden: false, payment: false, assigned: assigned,
-                                           activity: -spent, available: available, status: status, needed: needed, progress: nil,
+                                           activity: -spent, available: available, status: status, needed: needed,
+                                           progress: target.map { Int($0.funded * 100 / max(1, $0.required)) },
                                            daily: available > 0 ? available / 15 : nil, spent: spent, spentWeek: spentWeek,
-                                           purchases: purchases, runsOut: runsOut)
+                                           purchases: purchases, runsOut: runsOut, spentToday: spentToday, everyday: everyday,
+                                           targetRequired: target?.required ?? 0, targetFunded: target?.funded ?? 0)
         }
         let arabic = language == "ar"
         let n = { (en: String, ar: String) in arabic ? ar : en }
         let categories = [
             category("groceries", n("Groceries", "البقالة"), n("Everyday", "يومي"), assigned: 60000, available: 18765, status: "positive",
-                     spentWeek: 10235, runsOut: "2026-12-24"),
-            category("dining", n("Dining out", "المطاعم"), n("Everyday", "يومي"), assigned: 25000, available: 9600, status: "positive", spentWeek: 15400),
-            category("coffee", n("Coffee", "القهوة"), n("Everyday", "يومي"), assigned: 6000, available: -1240, status: "negative", spentWeek: 2840),
-            category("phone", n("Mobile plan", "باقة الجوال"), n("Bills", "الفواتير"), assigned: 5000, available: 5000, status: "underfunded", needed: 1500, purchases: 0),
-            category("fuel", n("Fuel", "الوقود"), n("Everyday", "يومي"), assigned: 16000, available: 3820, status: "positive", spentWeek: 4500),
-            category("gifts", n("Gifts", "الهدايا"), n("Saving", "ادخار"), assigned: 20000, available: 14000, status: "positive", purchases: 1),
+                     spentWeek: 10235, runsOut: "2026-12-24", everyday: true),
+            category("dining", n("Dining out", "المطاعم"), n("Everyday", "يومي"), assigned: 25000, available: 9600, status: "positive", spentWeek: 15400,
+                     spentToday: 725, everyday: true),
+            category("coffee", n("Coffee", "القهوة"), n("Everyday", "يومي"), assigned: 6000, available: -1240, status: "negative", spentWeek: 2840,
+                     spentToday: 475, everyday: true),
+            category("phone", n("Mobile plan", "باقة الجوال"), n("Bills", "الفواتير"), assigned: 5000, available: 5000, status: "underfunded", needed: 1500, purchases: 0,
+                     target: (6500, 5000)),
+            category("fuel", n("Fuel", "الوقود"), n("Everyday", "يومي"), assigned: 16000, available: 3820, status: "positive", spentWeek: 4500, everyday: true),
+            category("gifts", n("Gifts", "الهدايا"), n("Saving", "ادخار"), assigned: 20000, available: 14000, status: "positive", purchases: 1,
+                     spentToday: 6400, target: (20000, 20000)),
         ]
+        // Seven days with nothing spent: three in a row early on, and the last two just before today.
         var days: [Int64] = []
         var total: Int64 = 0
-        for amount in [4200, 6500, 1800, 9000, 2500, 6000, 11000, 3000, 5500, 4800, 7200, 2000, 9500, 5800, 6600, 8000, 7600] as [Int64] {
+        for amount in [4200, 1800, 6500, 0, 0, 0, 9000, 2500, 11000, 0, 5500, 4800, 0, 9500, 0, 0, 7600] as [Int64] {
             total += amount
             days.append(total)
+        }
+        let checking = n("Checking", "الحساب الجاري"), savings = n("Savings", "التوفير"), card = n("Credit card", "البطاقة الائتمانية")
+        let salary = n("Salary", "الراتب"), cafe = n("Corner Café", "مقهى الزاوية"), market = n("Fresh Market", "السوق الطازج")
+        let lunch = n("Lunch spot", "مطعم الغداء"), fuelStop = n("Fuel stop", "محطة الوقود"), phone = n("Mobile plan", "باقة الجوال")
+        func recent(_ id: String, _ date: String, _ payee: String, _ amount: Int64, _ account: String, category: String? = nil,
+                    transfer: String? = nil) -> WidgetSnapshot.Recent {
+            WidgetSnapshot.Recent(id: id, date: date, payee: payee, amount: amount, accountId: "checking", accountName: account,
+                                  categoryName: category, transferAccount: transfer, split: false)
+        }
+        func due(_ date: String, _ payee: String, _ amount: Int64, income: Bool = false, short: Bool = false) -> WidgetSnapshot.Due {
+            WidgetSnapshot.Due(date: date, payee: payee, amount: amount, income: income, short: short)
         }
         let snapshot = WidgetSnapshot(
             today: today, month: String(today.prefix(7)), daysInMonth: 31, daysLeft: 15, name: n("Home", "المنزل"), currency: "USD",
             readyToAssign: 24000, needsCategory: 3, assigned: 482000, activity: -310400, available: 171600,
-            spending: .init(assigned: 160000, spent: total, days: days, today: 7600), categories: categories,
+            spending: .init(assigned: 160000, spent: total, days: days, today: 7600, average: 4100), categories: categories,
             upcoming: [
                 .init(scheduleId: "s1", date: "2026-12-20", payee: n("Mobile plan", "باقة الجوال"), amount: 6500, categoryId: "phone",
                       categoryName: n("Mobile plan", "باقة الجوال"), status: "short", short: 1500),
@@ -736,6 +910,41 @@ enum WidgetSample {
                       payee: n("Mobile plan", "باقة الجوال"), scheduleId: "s1"),
                 .init(kind: "needsCategory", count: 3, payees: [n("Fresh Market", "السوق الطازج"), n("Fuel stop", "محطة الوقود")]),
                 .init(kind: "runningOut", categoryId: "groceries", name: n("Groceries", "البقالة"), date: "2026-12-24", pace: 2426, daily: 1251),
+            ],
+            accounts: [
+                .init(id: "checking", name: checking, kind: "cash", onBudget: true, balance: 248650),
+                .init(id: "savings", name: savings, kind: "cash", onBudget: true, balance: 560000),
+                .init(id: "card", name: card, kind: "credit", onBudget: true, balance: -38420),
+                .init(id: "invest", name: n("Investments", "الاستثمارات"), kind: "tracking", onBudget: false, balance: 1250000),
+            ],
+            cash: 770230, netWorth: 2020230, runway: 187,
+            recent: [
+                recent("r1", "2026-12-17", cafe, -475, checking, category: n("Coffee", "القهوة")),
+                recent("r2", "2026-12-17", n("Gift shop", "متجر الهدايا"), -6400, card, category: n("Gifts", "الهدايا")),
+                recent("r3", "2026-12-17", lunch, -725, checking, category: n("Dining out", "المطاعم")),
+                recent("r4", "2026-12-14", market, -8420, checking, category: n("Groceries", "البقالة")),
+                recent("r5", "2026-12-14", salary, 320000, checking),
+                recent("r6", "2026-12-12", fuelStop, -4500, card, category: n("Fuel", "الوقود")),
+                recent("r7", "2026-12-12", "", -50000, checking, transfer: savings),
+                recent("r8", "2026-12-11", n("Streaming", "البث"), -1199, card, category: n("Dining out", "المطاعم")),
+            ],
+            income: .init(date: "2026-12-31", payee: salary, amount: 320000, scheduleId: "pay", estimated: false),
+            agenda: [
+                due("2026-12-20", phone, 6500, short: true),
+                due("2026-12-21", n("Streaming", "البث"), 1199),
+                due("2026-12-28", n("Car insurance", "تأمين السيارة"), 14200),
+                due("2026-12-31", salary, 320000, income: true),
+                due("2027-01-01", n("Rent", "الإيجار"), 145000),
+                due("2027-01-05", n("Internet", "الإنترنت"), 5900),
+                due("2027-01-12", n("Gym", "النادي الرياضي"), 3500),
+                due("2027-01-15", salary, 320000, income: true),
+                due("2027-01-20", phone, 6500),
+            ],
+            usuals: [
+                .init(payee: cafe, amount: 475, accountId: "checking", categoryId: "coffee", categoryName: n("Coffee", "القهوة"), count: 9),
+                .init(payee: lunch, amount: 1250, accountId: "checking", categoryId: "dining", categoryName: n("Dining out", "المطاعم"), count: 6),
+                .init(payee: fuelStop, amount: 4500, accountId: "card", categoryId: "fuel", categoryName: n("Fuel", "الوقود"), count: 4),
+                .init(payee: n("Bakery", "المخبز"), amount: 620, accountId: "checking", categoryId: "groceries", categoryName: n("Groceries", "البقالة"), count: 3),
             ])
         return WidgetFile(writtenAt: Date().timeIntervalSince1970, language: language, format: WidgetFormat(), snapshot: snapshot,
                           assistant: WidgetAssistant(connected: true, waiting: .init(count: 2, threadId: "t1", titles: [n("Move money to Coffee", "نقل المال إلى القهوة"), n("Categorize 3 transactions", "تصنيف 3 معاملات")]),

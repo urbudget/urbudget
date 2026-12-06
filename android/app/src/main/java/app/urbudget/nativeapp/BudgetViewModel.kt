@@ -489,11 +489,7 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     fun remove(collection: String, id: String) {
         val guard = recordGuard(collection, id)
-        change { publish(repository.edit(guard) { budget ->
-            require(collection in setOf("accounts", "categories", "transactions", "schedules", "loans", "payeeRules", "payees")) { "Unsupported record collection." }
-            val identity = if (collection == "loans") "accountId" else "id"
-            budget.put(collection, JSONArray(budget.records(collection).filter { it.optString(identity) != id }))
-        }) }
+        change { publish(repository.edit(guard) { budget -> budget.removeRecord(collection, id) }) }
     }
 
     fun saveAccount(id: String? = null, name: String, kind: String, openingBalance: Long = 0, accountType: String? = null) {
@@ -586,16 +582,10 @@ class BudgetViewModel internal constructor(application: Application, private val
     }
 
     fun saveTransaction(record: JSONObject, editorGuard: BudgetEditGuard? = null, onSuccess: () -> Unit = {}) {
-        val patch = JSONObject(record.toString())
-        if (patch.optString("id").isBlank()) patch.put("id", UUID.randomUUID().toString())
-        if (!patch.has("memo")) patch.put("memo", "")
-        if (!patch.has("status")) patch.put("status", "uncleared")
-        if (!patch.has("transferAccountId")) patch.put("transferAccountId", JSONObject.NULL)
-        if (!patch.has("transferStatus")) patch.put("transferStatus", JSONObject.NULL)
-        if (!patch.has("splits")) patch.put("splits", JSONArray())
+        val patch = transactionToSave(record)
         val guard = editorGuard ?: recordGuard("transactions", patch.getString("id"))
         change(onSuccess) {
-            publish(repository.command("saveTransaction", JSONObject().put("transaction", patch).put("through", LocalDate.now().toString()), guard))
+            publish(repository.saveTransaction(patch, guard))
         }
     }
 
@@ -603,3 +593,22 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     override fun onCleared() { operations.close(); super.onCleared() }
 }
+
+/** A transaction as the engine's `saveTransaction` takes it: the editor's record, with what it may leave out filled in. */
+internal fun transactionToSave(record: JSONObject): JSONObject {
+    val patch = JSONObject(record.toString())
+    if (patch.optString("id").isBlank()) patch.put("id", UUID.randomUUID().toString())
+    if (!patch.has("memo")) patch.put("memo", "")
+    if (!patch.has("status")) patch.put("status", "uncleared")
+    if (!patch.has("transferAccountId")) patch.put("transferAccountId", JSONObject.NULL)
+    if (!patch.has("transferStatus")) patch.put("transferStatus", JSONObject.NULL)
+    if (!patch.has("splits")) patch.put("splits", JSONArray())
+    return patch
+}
+
+/**
+ * The transaction editor's save: the engine's `saveTransaction` on what's stored, entered through
+ * today. The usual's widget saves through here too (UsualPurchases), with no screen open.
+ */
+internal suspend fun BudgetRepository.saveTransaction(patch: JSONObject, guard: BudgetEditGuard? = null): BudgetSnapshot =
+    command("saveTransaction", JSONObject().put("transaction", patch).put("through", LocalDate.now().toString()), guard)

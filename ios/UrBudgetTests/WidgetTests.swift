@@ -26,6 +26,23 @@ final class WidgetModelTests: XCTestCase {
         let file = WidgetFile(language: "en", snapshot: snapshot)
         let again = try JSONDecoder().decode(WidgetFile.self, from: JSONEncoder().encode(file))
         XCTAssertEqual(again, file)
+        // What the plan's section 8 added is all there.
+        XCTAssertTrue(snapshot.hasMore)
+        XCTAssertFalse(snapshot.accounts?.isEmpty ?? true)
+        XCTAssertNotNil(snapshot.cash)
+        XCTAssertNotNil(snapshot.netWorth)
+        XCTAssertFalse(snapshot.recent?.isEmpty ?? true)
+        XCTAssertNotNil(snapshot.agenda)
+        XCTAssertNotNil(snapshot.usuals)
+        XCTAssertNotNil(snapshot.spending.average)
+        XCTAssertNotNil(snapshot.categories.first?.spentToday)
+        XCTAssertNotNil(snapshot.categories.first?.everyday)
+        // A file an earlier app wrote has none of it, and still reads.
+        var earlier = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.data()) as? [String: Any])
+        for key in ["accounts", "cash", "netWorth", "runway", "recent", "income", "agenda", "usuals"] { earlier[key] = nil }
+        let old = try JSONDecoder().decode(WidgetSnapshot.self, from: JSONSerialization.data(withJSONObject: earlier))
+        XCTAssertFalse(old.hasMore)
+        XCTAssertEqual(old.categories.count, snapshot.categories.count)
     }
 
     /// Amounts read exactly as the app's own (Money.plain) in every number format.
@@ -73,6 +90,12 @@ final class WidgetModelTests: XCTestCase {
             (WidgetLink.assistant(receipt: true), .assistant(ask: "", thread: "", receipt: true, key: "")),
             // The key goes with a question; a link with nothing to send carries none.
             (WidgetLink.assistant(thread: "t1", key: "k1"), .assistant(ask: "", thread: "t1", receipt: false, key: "")),
+            (WidgetLink.accounts, .accounts),
+            (WidgetLink.account("checking"), .account("checking")),
+            (WidgetLink.transaction("r1"), .transaction("r1")),
+            (WidgetLink.new(amount: 1250), .new(payee: "", category: "", account: "", amount: 1250)),
+            (WidgetLink.new(payee: "Corner Café", category: "coffee", account: "checking", amount: 475),
+             .new(payee: "Corner Café", category: "coffee", account: "checking", amount: 475)),
         ]
         for (url, route) in routes { XCTAssertEqual(WidgetRoute(url), route, url.absoluteString) }
         // Sync codes and anything else stay the app's to read as before.
@@ -92,6 +115,17 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertTrue(actions.open(WidgetLink.cover("coffee", amount: 1240)))
         XCTAssertEqual(actions.link?.route, .cover("coffee", amount: 1240))
         XCTAssertFalse(actions.open(URL(string: "urbudget://pair/1/0123")!))
+        // The keypad's Add: the editor gets the amount, and the keypad starts again from nothing.
+        WidgetGroup.defaults.set("1250", forKey: WidgetPrefs.Key.keypad)
+        XCTAssertTrue(actions.open(WidgetLink.new(amount: 1250)))
+        XCTAssertEqual(actions.pending, .newTransaction)
+        XCTAssertEqual(actions.newTransaction.amount, 1250)
+        XCTAssertEqual(WidgetPrefs.load().keypad, "")
+        // A row of the Recent widget: its transaction opens as it is, wherever the app is.
+        actions.link = nil
+        XCTAssertTrue(actions.open(WidgetLink.transaction("scheduled:rent:2026-12-01")))
+        XCTAssertEqual(actions.pending, .transaction("scheduled:rent:2026-12-01"))
+        XCTAssertNil(actions.link)
         actions.pending = nil
         actions.link = nil
         actions.newTransaction = .init()
@@ -255,6 +289,180 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertEqual(context.money(context.spentToday), "\u{2066}$76.00\u{2069}")
     }
 
+    // MARK: The plan's section 8
+
+    private func sample(_ day: String = "2026-12-17", change: (inout WidgetSnapshot) -> Void = { _ in }) -> WidgetContext {
+        var file = WidgetSample.file()
+        change(&file.snapshot!)
+        return WidgetContext(file: file, prefs: WidgetPrefs(), date: WidgetDates.day(day)!)
+    }
+
+    /// Today's share of what the everyday categories have, less what today has spent.
+    func testSafeToSpend() {
+        let today = sample()
+        XCTAssertEqual(today.safeCategories().map(\.id), ["groceries", "dining", "coffee", "fuel"])
+        // 187.65 + 96.00 + 38.20 left (Coffee is overspent, so nothing), 12.00 spent today, 15 days.
+        XCTAssertEqual(today.safe(today.safeCategories()), SafeToSpend(left: 1025, over: 0, share: 2225, spent: 1200, pool: 32185))
+        // A midnight later nothing has been spent yet, and there's a day fewer to share it over.
+        let tomorrow = sample("2026-12-18")
+        XCTAssertEqual(tomorrow.safe(tomorrow.safeCategories()), SafeToSpend(left: 2298, over: 0, share: 2298, spent: 0, pool: 32185))
+        // Chosen categories, and one already over today.
+        let coffee = today.safe(today.safeCategories(show: .pinned, pinned: ["coffee"]))
+        XCTAssertEqual(coffee, SafeToSpend(left: 0, over: 444, share: 31, spent: 475, pool: 0))
+        XCTAssertEqual(today.safeCategories(show: .group, group: "Bills").map(\.id), ["phone"])
+        // Nothing chosen that exists: back to the everyday ones; with none marked, those bought from; with none of those, all.
+        XCTAssertEqual(today.safeCategories(show: .pinned, pinned: ["gone"]).count, 4)
+        let unmarked = sample { for index in $0.categories.indices { $0.categories[index].everyday = false } }
+        XCTAssertEqual(unmarked.safeCategories().map(\.id), ["groceries", "dining", "coffee", "fuel", "gifts"])
+        let unbought = sample { for index in $0.categories.indices { $0.categories[index].everyday = false; $0.categories[index].purchases = 0 } }
+        XCTAssertEqual(unbought.safeCategories().count, 6)
+    }
+
+    func testPaydayCountsDown() {
+        let today = sample()
+        XCTAssertEqual(today.payday?.days, 14)
+        XCTAssertEqual(today.payday?.daily, 32185 / 14)
+        XCTAssertEqual(sample("2026-12-30").payday?.days, 1)
+        // On the day, and after it before the app has run: today.
+        XCTAssertEqual(sample("2026-12-31").payday?.days, 0)
+        // A payday after this month: the month's money only has to last the month.
+        let later = sample { $0.income?.date = "2027-01-05" }
+        XCTAssertEqual(later.payday?.days, 19)
+        XCTAssertEqual(later.payday?.daily, 32185 / 15)
+        XCTAssertNil(sample { $0.income = nil }.payday)
+    }
+
+    func testNoSpendDays() throws {
+        let days = try XCTUnwrap(sample().noSpend)
+        XCTAssertEqual(days.marks.count, 31)
+        XCTAssertEqual(days.count, 7)
+        XCTAssertEqual(days.run, 2)
+        // The 4th to the 6th: the month's longest run, longer than the one up to yesterday.
+        XCTAssertEqual(days.best, 3)
+        // 42.00 is under an even day's 51.61, 65.00 is over, nothing is none; then today and the days to come.
+        XCTAssertEqual(Array(days.marks.prefix(4)), [.under, .under, .over, .none])
+        XCTAssertEqual(days.marks[16], .today)
+        XCTAssertEqual(days.marks[17], .ahead)
+        // Two days on with no word from the app: yesterday and the day before count as nothing spent.
+        let later = try XCTUnwrap(sample("2026-12-19").noSpend)
+        XCTAssertEqual(later.marks[16], .over)
+        XCTAssertEqual(later.marks[17], .none)
+        XCTAssertEqual(later.run, 1)
+    }
+
+    func testPaceAgainstAnEvenMonth() throws {
+        let pace = try XCTUnwrap(sample().pace)
+        XCTAssertEqual(pace.even, 160000 * 17 / 31)
+        XCTAssertEqual(pace.over, 62400 - 87741)
+        XCTAssertEqual(pace.percent, 39)
+        XCTAssertEqual(pace.evenFraction, 87741.0 / 160000, accuracy: 0.0001)
+        // Nothing assigned: all of it is over, and the gauge is full.
+        let none = Pace(spent: 500, assigned: 0, even: 0)
+        XCTAssertEqual(none.fraction, 1)
+        XCTAssertEqual(none.percent, 0)
+    }
+
+    func testGoalAndAccountDefaults() {
+        let context = sample()
+        // The target nearest done that still needs money, or the chosen one.
+        XCTAssertEqual(context.goalCategory(nil)?.id, "phone")
+        XCTAssertEqual(context.goalPercent(context.goalCategory(nil)!), 76)
+        XCTAssertEqual(context.goalCategory("gifts").map(context.goalPercent), 100)
+        XCTAssertEqual(context.goalCategory("gone")?.id, "phone")
+        XCTAssertNil(sample { for index in $0.categories.indices { $0.categories[index].progress = nil; $0.categories[index].targetRequired = 0 } }.goalCategory(nil))
+        // The first cash account of the budget's own, or the chosen one.
+        XCTAssertEqual(context.account(nil)?.id, "checking")
+        XCTAssertEqual(context.account("card")?.id, "card")
+        XCTAssertEqual(context.account("gone")?.id, "checking")
+    }
+
+    func testBillCalendarStartsWithTheWeek() {
+        let context = sample()
+        // 17 December 2026 is a Thursday.
+        let sunday = context.billCalendar(firstWeekday: 1)
+        XCTAssertEqual(sunday.count, 35)
+        XCTAssertEqual([sunday.first?.iso, sunday.last?.iso], ["2026-12-13", "2027-01-16"])
+        XCTAssertEqual(sunday.filter(\.today).map(\.iso), ["2026-12-17"])
+        XCTAssertEqual(sunday.filter(\.past).count, 4)
+        XCTAssertEqual(sunday.filter(\.short).map(\.iso), ["2026-12-20"])
+        XCTAssertEqual(sunday.filter(\.income).map(\.iso), ["2026-12-31", "2027-01-15"])
+        XCTAssertEqual(sunday.filter(\.payment).count, 6)
+        XCTAssertEqual(context.billCalendar(firstWeekday: 2).first?.iso, "2026-12-14")
+        XCTAssertEqual(context.billCalendar(firstWeekday: 6).first?.iso, "2026-12-11")
+        XCTAssertEqual(context.weekdayInitials(firstWeekday: 1), ["S", "M", "T", "W", "T", "F", "S"])
+        XCTAssertEqual(context.weekdayInitials(firstWeekday: 2).first, "M")
+    }
+
+    /// Digits come in from the right as cents, as on the app's own keypad.
+    func testKeypadTypesCents() {
+        var text = ""
+        for key in ["1", "2", "5", "0"] { text = KeypadText.press(key, on: text) }
+        XCTAssertEqual(text, "1250")
+        XCTAssertEqual(KeypadText.cents(text), 1250)
+        XCTAssertEqual(sample().typed(KeypadText.cents(text)), "$12.50")
+        XCTAssertEqual(KeypadText.press("delete", on: text), "125")
+        XCTAssertEqual(KeypadText.press("00", on: "7"), "700")
+        // Nothing but zeros is still nothing, and nine digits is the most.
+        XCTAssertEqual(KeypadText.press("00", on: ""), "")
+        XCTAssertEqual(KeypadText.press("0", on: ""), "")
+        XCTAssertEqual(KeypadText.press("1", on: "123456789"), "123456789")
+        XCTAssertEqual(KeypadText.press("00", on: "12345678"), "12345678")
+        XCTAssertEqual(KeypadText.press("delete", on: ""), "")
+        XCTAssertEqual(KeypadText.digits("0012a5"), "125")
+        // Amounts hidden on widgets don't hide what's being typed.
+        var hidden = sample()
+        hidden.prefs.noAmounts = true
+        XCTAssertEqual(hidden.typed(1250), "$12.50")
+    }
+
+    /// "Added" and Undo show for two minutes after a usual is added.
+    func testUsualAddedShowsForTwoMinutes() {
+        var context = sample()
+        let now = context.date.timeIntervalSince1970
+        XCTAssertNil(context.usualAdded)
+        context.prefs.added = UsualAdded(id: "t1", payee: "Corner Café", amount: 475, at: now - 30)
+        XCTAssertEqual(context.usualAdded?.id, "t1")
+        context.prefs.added?.at = now - 121
+        XCTAssertNil(context.usualAdded)
+        // What it writes for the widget round-trips, with or without the newer fields.
+        let failed = UsualAdded(id: "t2", payee: "Bakery", amount: 620, at: now, accountId: "checking", categoryId: "groceries", failed: true)
+        XCTAssertEqual(try JSONDecoder().decode(UsualAdded.self, from: JSONEncoder().encode(failed)), failed)
+        XCTAssertNil(try JSONDecoder().decode(UsualAdded.self, from: Data(#"{"id":"a","payee":"b","amount":1,"at":2}"#.utf8)).failed)
+    }
+
+    func testWordsForDays() {
+        let context = sample()
+        XCTAssertEqual(context.dayWords("2026-12-17"), "Today")
+        XCTAssertEqual(context.dayWords("2026-12-16"), "Yesterday")
+        // Earlier than that, the day and month as the region writes them ("12 Dec", "Dec 12").
+        XCTAssertEqual(context.dayWords("2026-12-12"), WidgetDates.shortDay("2026-12-12", context.locale))
+        XCTAssertTrue(context.dayWords("2026-12-12").contains("12"))
+        XCTAssertEqual(context.dueWords("2026-12-18"), "Tomorrow")
+        XCTAssertEqual(context.dueWords("2026-12-20"), "In 3 days")
+        XCTAssertEqual(context.dueWords("2026-12-15"), "Overdue")
+        XCTAssertEqual(context.signed(320000), "+$3,200.00")
+        XCTAssertEqual(context.signed(-475), "$4.75")
+        let arabic = WidgetContext(file: WidgetSample.file(language: "ar"), prefs: WidgetPrefs(), date: WidgetSample.date)
+        XCTAssertEqual(arabic.dueWords("2026-12-20"), "بعد 3 أيام")
+        XCTAssertEqual(arabic.t("\(2)-day run"), "يومان متتاليان")
+        XCTAssertEqual(arabic.t("Safe to spend"), "الآمن للإنفاق")
+        XCTAssertEqual(arabic.percent(76), "\u{2066}76%\u{2069}")
+    }
+
+    /// A stack of widgets turns to the one that matters.
+    func testRelevanceFollowsWhatNeedsAttention() {
+        let context = sample()
+        XCTAssertEqual(WidgetRelevance.score("NeedsYou", context), 100)
+        XCTAssertEqual(WidgetRelevance.score("ComingUp", context), 90)
+        XCTAssertEqual(WidgetRelevance.score("Unassigned", context), 30)
+        XCTAssertEqual(WidgetRelevance.score("SafeToSpend", context), 25)
+        XCTAssertEqual(WidgetRelevance.score("Payday", context), 5)
+        XCTAssertEqual(WidgetRelevance.score("Payday", sample("2026-12-30")), 50)
+        XCTAssertEqual(WidgetRelevance.score("Unassigned", sample { $0.readyToAssign = -100 }), 90)
+        XCTAssertEqual(WidgetRelevance.score("ComingUp", sample { $0.upcoming = [] }), 0)
+        XCTAssertEqual(WidgetRelevance.score("NeedsYou", nil), 0)
+    }
+
     func testWeeklyNoteIsDueOnceAWeek() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
@@ -278,6 +486,65 @@ final class WidgetModelTests: XCTestCase {
         let long = String(repeating: "A sentence that runs on. ", count: 20)
         XCTAssertLessThanOrEqual(WeeklyNote.clean(long).count, 221)
         XCTAssertTrue(WeeklyNote.clean(long).hasSuffix("."))
+    }
+}
+
+/// The usual (the plan's 8.4): its button saves through the store as the editor does, and Undo
+/// takes that one transaction away again.
+@MainActor
+final class UsualPurchasesTests: XCTestCase {
+    private func settled(_ store: BudgetStore) async { await withCheckedContinuation { done in store.afterPending { done.resume() } } }
+
+    func testAUsualIsSavedAndUndone() async throws {
+        let repository = try await TestLibrary.repository()
+        let store = BudgetStore(repository: repository)
+        store.createBudget(name: "Usuals", currency: "USD", sample: true)
+        await settled(store)
+        let groceries = try XCTUnwrap(store.budget?.rows("categories").first { $0.text("name") == "Groceries" }).text("id")
+        let defaults = WidgetGroup.defaults
+        let kept = defaults.data(forKey: WidgetPrefs.Key.added)
+        defer { defaults.set(kept, forKey: WidgetPrefs.Key.added) }
+        let before = store.budget?.rows("transactions").count ?? 0
+
+        await UsualPurchases.add(payee: "Bakery", amount: 620, account: "sample-checking", category: groceries, store: store)
+        let added = try XCTUnwrap(WidgetPrefs.load().added)
+        XCTAssertNil(added.failed)
+        XCTAssertEqual([added.payee, added.accountId, added.categoryId], ["Bakery", "sample-checking", groceries])
+        let saved = try XCTUnwrap(store.budget?.row("transactions", id: added.id))
+        XCTAssertEqual([saved.text("payee"), saved.text("date"), saved.text("accountId"), saved.text("status")],
+                       ["Bakery", Dates.today, "sample-checking", "uncleared"])
+        XCTAssertEqual(saved.long("amount"), -620)
+        XCTAssertEqual(saved.rows("splits").map { $0.text("categoryId") }, [groceries])
+        XCTAssertEqual(saved.rows("splits").map { $0.long("amount") }, [-620])
+        XCTAssertEqual(store.budget?.rows("transactions").count, before + 1)
+
+        // Tapped again before the widget could say so: still the one purchase.
+        await UsualPurchases.add(payee: "Bakery", amount: 620, account: "sample-checking", category: groceries, store: store)
+        XCTAssertEqual(WidgetPrefs.load().added?.id, added.id)
+        XCTAssertEqual(store.budget?.rows("transactions").count, before + 1)
+        // A little later it's a second one, and Undo takes back that one alone.
+        var earlier = added
+        earlier.at -= UsualPurchases.again + 1
+        defaults.set(try JSONEncoder().encode(earlier), forKey: WidgetPrefs.Key.added)
+        await UsualPurchases.add(payee: "Bakery", amount: 620, account: "sample-checking", category: groceries, store: store)
+        let second = try XCTUnwrap(WidgetPrefs.load().added)
+        XCTAssertNotEqual(second.id, added.id)
+        XCTAssertEqual(store.budget?.rows("transactions").count, before + 2)
+        await UsualPurchases.undo(id: second.id, store: store)
+        XCTAssertEqual(store.budget?.rows("transactions").count, before + 1)
+
+        // Undo removes that one, and the widget stops saying it was added.
+        await UsualPurchases.undo(id: added.id, store: store)
+        XCTAssertNil(store.budget?.row("transactions", id: added.id))
+        XCTAssertEqual(store.budget?.rows("transactions").count, before)
+        XCTAssertNil(WidgetPrefs.load().added)
+
+        // A category or account that's gone: nothing is added, and the widget offers the editor.
+        await UsualPurchases.add(payee: "Bakery", amount: 620, account: "sample-checking", category: "gone", store: store)
+        XCTAssertEqual(WidgetPrefs.load().added?.failed, true)
+        await UsualPurchases.add(payee: "Bakery", amount: 620, account: "gone", category: groceries, store: store)
+        XCTAssertEqual(WidgetPrefs.load().added?.failed, true)
+        XCTAssertEqual(store.budget?.rows("transactions").count, before)
     }
 }
 
@@ -373,6 +640,77 @@ final class WidgetRenderTests: XCTestCase {
                                        : AnyShapeStyle(LinearGradient(colors: [Color(red: 0.1, green: 0.16, blue: 0.3), Color(red: 0.2, green: 0.12, blue: 0.3)], startPoint: .top, endPoint: .bottom)))
     }
 
+    /// The widgets of the plan's section 8.
+    private func more(_ c: WidgetContext, mode: WidgetRenderingMode, large: Bool) -> some View {
+        var added = c
+        added.prefs.added = UsualAdded(id: "t1", payee: c.snapshot?.usuals?.first?.payee ?? "", amount: 475, at: c.date.timeIntervalSince1970 - 20)
+        var failed = c
+        failed.prefs.added = UsualAdded(id: "", payee: c.snapshot?.usuals?.last?.payee ?? "", amount: 620, at: c.date.timeIntervalSince1970 - 20,
+                                        accountId: "checking", categoryId: "groceries", failed: true)
+        var typed = c
+        typed.prefs.keypad = "1250"
+        var earlier = c
+        earlier.file.snapshot?.accounts = nil
+        var noPay = c
+        noPay.file.snapshot?.income = nil
+        return VStack(alignment: .leading, spacing: 16) {
+            if large {
+                HStack(alignment: .top, spacing: 16) {
+                    card(KeypadWidgetView(context: typed), .systemLarge, Size.large, mode: mode)
+                    card(BillCalendarWidgetView(context: c), .systemLarge, Size.large, mode: mode)
+                    card(RecentWidgetView(context: c), .systemLarge, Size.large, mode: mode)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    card(KeypadWidgetView(context: c), .systemLarge, Size.large, mode: mode)
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .top, spacing: 16) {
+                            card(GoalWidgetView(context: c), .accessoryCircular, Size.circular, mode: mode)
+                            card(SafeToSpendWidgetView(context: c), .accessoryCircular, Size.circular, mode: mode)
+                            card(PaceWidgetView(context: c), .accessoryCircular, Size.circular, mode: mode)
+                            card(ComingUpView(context: c), .accessoryRectangular, Size.rectangular, mode: mode)
+                        }
+                        card(SafeToSpendWidgetView(context: c), .accessoryInline, Size.inline, mode: mode)
+                        card(PaydayWidgetView(context: c), .accessoryInline, Size.inline, mode: mode)
+                        HStack(alignment: .top, spacing: 16) {
+                            card(RunwayWidgetView(context: earlier), .systemSmall, Size.small, mode: mode)
+                            card(PaydayWidgetView(context: noPay), .systemSmall, Size.small, mode: mode)
+                        }
+                    }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 16) {
+                    card(SafeToSpendWidgetView(context: c), .systemSmall, Size.small, mode: mode)
+                    card(SafeToSpendWidgetView(context: c, show: .pinned, pinned: ["coffee"]), .systemSmall, Size.small, mode: mode)
+                    card(GoalWidgetView(context: c), .systemSmall, Size.small, mode: mode)
+                    card(GoalWidgetView(context: c, categoryId: "gifts"), .systemSmall, Size.small, mode: mode)
+                    card(ComingUpView(context: c), .systemSmall, Size.small, mode: mode)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    card(AccountsWidgetView(context: c), .systemSmall, Size.small, mode: mode)
+                    card(PaydayWidgetView(context: c), .systemSmall, Size.small, mode: mode)
+                    card(NoSpendWidgetView(context: c), .systemSmall, Size.small, mode: mode)
+                    card(PaceWidgetView(context: c), .systemSmall, Size.small, mode: mode)
+                    card(RunwayWidgetView(context: c), .systemSmall, Size.small, mode: mode)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    card(AccountsWidgetView(context: c), .systemMedium, Size.medium, mode: mode)
+                    card(RecentWidgetView(context: c), .systemMedium, Size.medium, mode: mode)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    card(NoSpendWidgetView(context: c), .systemMedium, Size.medium, mode: mode)
+                    card(UsualsWidgetView(context: c), .systemMedium, Size.medium, mode: mode)
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    card(UsualsWidgetView(context: added), .systemMedium, Size.medium, mode: mode)
+                    card(UsualsWidgetView(context: failed), .systemMedium, Size.medium, mode: mode)
+                }
+            }
+        }
+        .padding(24)
+        .background(mode == .fullColor ? AnyShapeStyle(LinearGradient(colors: [Color(white: 0.55), Color(red: 0.62, green: 0.55, blue: 0.48)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                       : AnyShapeStyle(LinearGradient(colors: [Color(red: 0.1, green: 0.16, blue: 0.3), Color(red: 0.2, green: 0.12, blue: 0.3)], startPoint: .top, endPoint: .bottom)))
+    }
+
     private func render(_ name: String, _ view: some View, dark: Bool) throws {
         let renderer = ImageRenderer(content: view.environment(\.colorScheme, dark ? .dark : .light))
         renderer.scale = 2
@@ -397,6 +735,8 @@ final class WidgetRenderTests: XCTestCase {
                                             ("no-amounts", hidden, false, .fullColor)] {
             try render("\(name)-small-medium", sheet(context, mode: mode, large: false), dark: dark)
             try render("\(name)-large", sheet(context, mode: mode, large: true), dark: dark)
+            try render("\(name)-more", more(context, mode: mode, large: false), dark: dark)
+            try render("\(name)-more-large", more(context, mode: mode, large: true), dark: dark)
         }
     }
 

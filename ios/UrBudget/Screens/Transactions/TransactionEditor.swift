@@ -518,7 +518,9 @@ struct TransactionEditor: View {
             // Quick add on a widget: a payee used often, with its category.
             payee = request.payee
             category = request.category
-            keypad = true
+            // The keypad widget's amount is already typed: the form opens on the rest.
+            if request.amount > 0 { pad = PadState(request.amount) }
+            keypad = request.amount <= 0
             return
         }
         account = original.text("accountId")

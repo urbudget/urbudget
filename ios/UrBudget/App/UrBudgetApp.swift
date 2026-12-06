@@ -4,7 +4,7 @@ import SwiftUI
 @main
 struct UrBudgetApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var store = BudgetStore()
+    @State private var store = BudgetStore.live
     @State private var sync = SyncCoordinator()
     @State private var appStore = AppStoreSubscription()
     /// Taps that land away from a chart let go of what's picked on it (UI/Platform.swift).
@@ -243,15 +243,24 @@ struct RootView: View {
     #endif
 
     private func takeAction() {
-        guard AppActions.shared.pending == .newTransaction, !store.loading, store.budget != nil else { return }
+        guard let action = AppActions.shared.pending, !store.loading, let budget = store.budget else { return }
         AppActions.shared.pending = nil
+        if case .transaction(let id) = action {
+            // A row of the Recent widget opens its transaction; one removed since, every transaction.
+            if let transaction = budget.row("transactions", id: id) {
+                newTransaction = TransactionEditorRequest(transaction: transaction)
+            } else {
+                AppActions.shared.link = .init(route: .transaction(id))
+            }
+            return
+        }
         // A widget's payee comes with its category and account, where they're still in the budget.
         let asked = AppActions.shared.newTransaction
         AppActions.shared.newTransaction = .init()
-        let budget = store.budget
-        newTransaction = TransactionEditorRequest(account: budget?.row("accounts", id: asked.account) != nil ? asked.account : "",
+        newTransaction = TransactionEditorRequest(account: budget.row("accounts", id: asked.account) != nil ? asked.account : "",
                                                   payee: asked.payee,
-                                                  category: budget?.row("categories", id: asked.category) != nil ? asked.category : "")
+                                                  category: budget.row("categories", id: asked.category) != nil ? asked.category : "",
+                                                  amount: asked.amount)
     }
 
     private func open(_ url: URL) {
@@ -620,6 +629,18 @@ struct MainTabs: View {
             tab = .more
         case .reports:
             tab = .reports
+        case .accounts:
+            tab = .accounts
+        case .account(let id):
+            // An account that's gone shows every transaction.
+            register = RegisterTarget(account: store.budget?.row("accounts", id: id) != nil ? id : "")
+            registerShown += 1
+            tab = .transactions
+        case .transaction:
+            // The transaction itself opens over the app (the root view's); one that's gone comes here.
+            register = RegisterTarget()
+            registerShown += 1
+            tab = .transactions
         case .assistant(let ask, let thread, let receipt, let key):
             let request = AppActions.assistantRequest(ask: ask, thread: thread, receipt: receipt, key: key)
             if !actions.openBeside(request) { actions.asking = request }
@@ -695,6 +716,8 @@ struct TransactionEditorRequest: Identifiable {
     /// A new transaction's payee and category, from a widget's Quick add.
     var payee = ""
     var category = ""
+    /// A new transaction's amount in cents, typed on the keypad widget.
+    var amount: Int64 = 0
     /// Opened by the guide (the first month's or the check-in's Add a transaction): the form's
     /// tour starts by itself the first time.
     var guided = false

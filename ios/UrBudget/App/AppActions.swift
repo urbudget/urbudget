@@ -7,7 +7,11 @@ import UserNotifications
 /// the Action button and Shortcuts through the app's shortcut. The root view carries it out.
 @MainActor @Observable
 final class AppActions {
-    enum Action: Equatable { case newTransaction }
+    enum Action: Equatable {
+        case newTransaction
+        /// A transaction to open as it is: a row of the Recent widget.
+        case transaction(String)
+    }
 
     static let shared = AppActions()
     static let newTransactionType = "app.urbudget.newTransaction"
@@ -99,6 +103,8 @@ final class AppActions {
         var payee = ""
         var category = ""
         var account = ""
+        /// Cents typed on the keypad widget, for the editor to open with.
+        var amount: Int64 = 0
     }
     var newTransaction = NewTransaction()
 
@@ -127,9 +133,13 @@ final class AppActions {
     @discardableResult
     func open(_ url: URL) -> Bool {
         guard let route = WidgetRoute(url) else { return false }
-        if case .new(let payee, let category, let account) = route {
-            newTransaction = NewTransaction(payee: payee, category: category, account: account)
+        if case .new(let payee, let category, let account, let amount) = route {
+            newTransaction = NewTransaction(payee: payee, category: category, account: account, amount: amount)
             pending = .newTransaction
+            // The keypad widget's amount has come with it: the widget starts again from nothing.
+            if amount > 0 { KeypadAmount.clear() }
+        } else if case .transaction(let id) = route {
+            pending = .transaction(id)
         } else {
             link = Link(route: route)
         }

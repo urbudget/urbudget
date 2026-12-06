@@ -2,28 +2,56 @@ package app.urbudget.nativeapp.widgets
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 
 /**
  * What the home-screen widgets draw: the file the app writes for them (WidgetRefresher), read
  * back. The engine worked out the figures (crates/urbudget-core/src/widgets.rs); this only picks
- * what each widget shows, recomputes the days left and a day's share for the day it's drawn, and
- * writes amounts the way the budget does. No Android here, so it's tested on the JVM.
+ * what each widget shows, recomputes the days left and a day's share for the day it's drawn, works
+ * out the later widgets' sums as the plan gives them (docs/plans/2026-12-02-widgets.md §8.2, the
+ * same on iPhone), and writes amounts the way the budget does. No Android here, so it's tested on
+ * the JVM.
  */
 internal data class WidgetCategory(
     val id: String, val name: String, val group: String, val hidden: Boolean, val payment: Boolean,
     val assigned: Long, val activity: Long, val available: Long, val status: String, val needed: Long,
     val progress: Int?, val spent: Long, val spentWeek: Long, val purchases: Int, val runsOut: String?,
+    /** Spent from it today, less today's refunds. */
+    val spentToday: Long = 0,
+    /** The engine's mark for everyday spending: bought from often, with no bill or saving target of its own. */
+    val everyday: Boolean = false,
+    /** What its target asks for and what it has of that, like for like (0 with no target). */
+    val targetRequired: Long = 0, val targetFunded: Long = 0,
 ) {
     /** Shown in pickers and automatic choices: not hidden, and not a card's payment. */
-    val everyday: Boolean get() = !hidden && !payment
+    val ordinary: Boolean get() = !hidden && !payment
+    val hasTarget: Boolean get() = progress != null || targetRequired > 0
 }
 
 internal data class WidgetBill(
     val scheduleId: String, val date: String, val payee: String, val amount: Long,
     val categoryId: String?, val categoryName: String?, val status: String, val short: Long,
 )
+
+/** An account that isn't archived, with the balance Accounts shows; [kind] is cash, credit or tracking. */
+internal data class WidgetAccount(val id: String, val name: String, val kind: String, val onBudget: Boolean, val balance: Long)
+
+/** One of the last transactions: [amount] as its account sees it, and the other account's name when it's a transfer. */
+internal data class WidgetRecent(val id: String, val date: String, val payee: String, val amount: Long, val accountId: String, val accountName: String,
+                                 val categoryName: String?, val transferAccount: String?, val split: Boolean)
+
+/** The next money coming in: scheduled, or ([estimated]) worked out from the last paydays. */
+internal data class WidgetIncome(val date: String, val payee: String, val amount: Long, val scheduleId: String?, val estimated: Boolean)
+
+/** Something scheduled on a day of the next five weeks: a payment ([short] when its money isn't set aside) or money coming in. */
+internal data class WidgetDue(val date: String, val payee: String, val amount: Long, val income: Boolean, val short: Boolean)
+
+/** A purchase made again and again for the same amount, to enter again in one tap. */
+internal data class WidgetUsual(val payee: String, val amount: Long, val accountId: String, val categoryId: String, val categoryName: String, val count: Int)
 
 internal data class WidgetPayee(val payee: String, val accountId: String, val categoryId: String?, val categoryName: String?, val amount: Long, val count: Int)
 
@@ -133,6 +161,54 @@ internal data class EnvelopeChoice(val mode: String = ATTENTION, val pinned: Lis
     }
 }
 
+/** How Safe to spend chooses its categories: everyday spending (the engine's mark), ones chosen, or one group. */
+internal data class SafeChoice(val mode: String = EVERYDAY, val categories: List<String> = emptyList(), val group: String = "") {
+    companion object {
+        const val EVERYDAY = "everyday"
+        const val CHOSEN = "chosen"
+        const val GROUP = "group"
+    }
+}
+
+/** Safe to spend's figures for a day: today's [share] of the [pool], what's [left] of it, or how far [over]. */
+internal data class SafeToSpend(val pool: Long, val spentToday: Long, val share: Long, val left: Long, val over: Long, val daysLeft: Int)
+
+/** The days to the next income, and what everyday categories have a day until then. */
+internal data class Payday(val income: WidgetIncome, val days: Int, val perDay: Long)
+
+/** A day of the month on No-spend days. */
+internal enum class DayMark { NONE, UNDER, OVER, TODAY, AHEAD }
+
+/** The days before today with nothing spent, the run of them up to yesterday, every day of the month's mark, and the longest run among the days before today. */
+internal data class NoSpend(val count: Int, val run: Int, val marks: List<DayMark>, val best: Int)
+
+/** Spending against assigned, with where an even pace would be today. */
+internal data class Pace(val assigned: Long, val spent: Long, val even: Long) {
+    /** Above zero: under an even pace by this much; below: over it. */
+    val under: Long get() = even - spent
+}
+
+/** A day of the bill calendar. */
+internal data class CalendarDay(val date: LocalDate, val before: Boolean, val today: Boolean, val payment: Boolean, val short: Boolean, val income: Boolean)
+
+/** The keypad widget's amount: digits that come in from the right as cents, as on the app's own keypad (1, 2, 5, 0 makes 12.50), nine at most. */
+internal object KeypadText {
+    const val MOST = 9
+    const val DELETE = "delete"
+
+    fun digits(text: String): String = text.filter { it in '0'..'9' }.trimStart('0').take(MOST)
+
+    /** The text after a key: a digit, "00" or [DELETE]. Digits past the ninth are dropped. */
+    fun press(key: String, text: String): String {
+        val now = digits(text)
+        if (key == DELETE) return now.dropLast(1)
+        val added = digits(now + key.filter { it in '0'..'9' })
+        return if (added.length >= now.length) added else now
+    }
+
+    fun cents(text: String): Long = digits(text).toLongOrNull() ?: 0L
+}
+
 internal class WidgetData(
     val month: String, val daysInMonth: Int, val name: String, val currency: String,
     val readyToAssign: Long, val needsCategory: Int, val assigned: Long, val activity: Long, val available: Long,
@@ -141,6 +217,13 @@ internal class WidgetData(
     private val engineNudges: List<WidgetNudge>,
     val format: WidgetFormat, val settings: WidgetSettings, val assistant: WidgetAssistant, val bankTexts: WidgetBankTexts,
     val writtenAt: Long, val language: String,
+    /** The day the snapshot was worked out for. */
+    val day: String = "",
+    /** Whether the file has what the later widgets need (§8.1). One an earlier app wrote hasn't, until the app runs again. */
+    val extended: Boolean = false,
+    val accounts: List<WidgetAccount> = emptyList(), val cash: Long = 0, val netWorth: Long = 0, val runway: Int? = null,
+    val recent: List<WidgetRecent> = emptyList(), val income: WidgetIncome? = null, val agenda: List<WidgetDue> = emptyList(),
+    val usuals: List<WidgetUsual> = emptyList(), private val spendingToday: Long? = null, val spendingAverage: Long = 0,
 ) {
     /** The snapshot is of another month than [today]'s: its figures would be last month's. */
     fun stale(today: LocalDate): Boolean = month != YearMonth.from(today).toString()
@@ -155,7 +238,7 @@ internal class WidgetData(
     fun category(id: String?): WidgetCategory? = id?.let { wanted -> categories.firstOrNull { it.id == wanted } }
 
     /** Groups in the budget's order, of categories a widget can show. */
-    val groups: List<String> get() = categories.filter { it.everyday }.map { it.group }.distinct()
+    val groups: List<String> get() = categories.filter { it.ordinary }.map { it.group }.distinct()
 
     /**
      * Left to spend's category: the one chosen, while it's still there and shown; else the one spent
@@ -163,7 +246,7 @@ internal class WidgetData(
      */
     fun leftToSpend(chosen: String?): WidgetCategory? {
         category(chosen)?.takeIf { !it.hidden }?.let { return it }
-        val shown = categories.filter { it.everyday }
+        val shown = categories.filter { it.ordinary }
         // One with money left first: a bill paid this week (Rent, spent to nothing) has nothing left to spend.
         val left = shown.filter { it.available > 0 }
         return left.filter { it.spentWeek > 0 }.maxWithOrNull(compareBy<WidgetCategory> { it.spentWeek }.thenBy { it.spent })
@@ -177,7 +260,7 @@ internal class WidgetData(
      * money left, and last the ones spent to nothing or never given any).
      */
     fun envelopes(choice: EnvelopeChoice, count: Int): List<WidgetCategory> {
-        val shown = categories.filter { it.everyday }
+        val shown = categories.filter { it.ordinary }
         val rows = when (choice.mode) {
             EnvelopeChoice.PINNED -> choice.pinned.mapNotNull { id -> shown.firstOrNull { it.id == id } }.ifEmpty { attention(shown) }
             EnvelopeChoice.GROUP -> shown.filter { it.group == choice.group }.ifEmpty { attention(shown) }
@@ -230,6 +313,109 @@ internal class WidgetData(
     /** The running total of spending by day (to today) and the month's assigned, for Month's chart. */
     fun pace(): Pair<List<Long>, Long> = spendingDays to spendingAssigned
 
+    // --- The later widgets' sums (§8.2), the same on both phones ---------------------------------
+
+    /** Spent on [today]: nothing yet when the file is from an earlier day (after midnight, before the app has run). */
+    fun spentToday(today: LocalDate): Long {
+        if (day != today.toString()) return 0
+        return spendingToday ?: maxOf(0L, (spendingDays.lastOrNull() ?: 0L) - (spendingDays.dropLast(1).lastOrNull() ?: 0L))
+    }
+
+    /** Safe to spend's categories: the chosen ones, else the engine's everyday ones, else those bought from this month, else every ordinary one. */
+    fun safeCategories(choice: SafeChoice = SafeChoice()): List<WidgetCategory> {
+        val shown = categories.filter { it.ordinary }
+        val chosen = when (choice.mode) {
+            SafeChoice.CHOSEN -> choice.categories.mapNotNull { id -> shown.firstOrNull { it.id == id } }
+            SafeChoice.GROUP -> shown.filter { it.group == choice.group }
+            else -> emptyList()
+        }
+        return chosen.ifEmpty { shown.filter { it.everyday } }.ifEmpty { shown.filter { it.purchases > 0 } }.ifEmpty { shown }
+    }
+
+    /** What's left to spend today across [choice]'s categories: today's share of what they have, less what's been spent today. */
+    fun safeToSpend(choice: SafeChoice, today: LocalDate): SafeToSpend {
+        val among = safeCategories(choice)
+        val pool = among.sumOf { maxOf(0L, it.available) }
+        val spent = if (day == today.toString()) among.sumOf { it.spentToday } else 0L
+        val days = daysLeft(today)
+        val share = (pool + spent) / days
+        return SafeToSpend(pool, spent, share, maxOf(0L, share - spent), maxOf(0L, spent - share), days)
+    }
+
+    /**
+     * The days from [today] to the next income, and a day's money until then: the everyday pool over
+     * those days (at least one), or over the days left in the month when the payday is after it.
+     */
+    fun payday(today: LocalDate): Payday? {
+        val next = income ?: return null
+        val date = runCatching { LocalDate.parse(next.date) }.getOrNull() ?: return null
+        val days = maxOf(0L, ChronoUnit.DAYS.between(today, date)).toInt()
+        val over = if (YearMonth.from(date) > YearMonth.from(today)) daysLeft(today) else maxOf(days, 1)
+        return Payday(next, days, safeToSpend(SafeChoice(), today).pool / over)
+    }
+
+    /**
+     * No-spend days: a day's spending is the running total's step that day (none known for a day
+     * after the file's last). Counted: the days before [today] with none. Under an even day's share
+     * (assigned over the days in the month) a day is [DayMark.UNDER], past it [DayMark.OVER].
+     */
+    fun noSpend(today: LocalDate): NoSpend {
+        val share = spendingAssigned / maxOf(daysInMonth, 1)
+        fun total(n: Int): Long = if (n <= 0) 0L else spendingDays.getOrNull(n - 1) ?: spendingDays.lastOrNull() ?: 0L
+        val marks = (1..maxOf(daysInMonth, today.dayOfMonth)).map { n ->
+            val spent = total(n) - total(n - 1)
+            when {
+                n > today.dayOfMonth -> DayMark.AHEAD
+                n == today.dayOfMonth -> DayMark.TODAY
+                spent <= 0 -> DayMark.NONE
+                spent <= share -> DayMark.UNDER
+                else -> DayMark.OVER
+            }
+        }
+        val before = marks.take(today.dayOfMonth - 1)
+        var best = 0
+        var running = 0
+        before.forEach { running = if (it == DayMark.NONE) running + 1 else 0; best = maxOf(best, running) }
+        return NoSpend(before.count { it == DayMark.NONE }, before.takeLastWhile { it == DayMark.NONE }.size, marks, best)
+    }
+
+    /** Spending against assigned, and an even pace on [today]: assigned times the day of the month over the days in it. */
+    fun paceOn(today: LocalDate): Pace = Pace(spendingAssigned, spendingSpent, spendingAssigned * today.dayOfMonth / maxOf(daysInMonth, 1))
+
+    /** How full [category]'s target is, 0–100: the engine's figure, or what it has of what it asks for. */
+    fun goalPercent(category: WidgetCategory): Int = (category.progress
+        ?: if (category.targetRequired > 0) (category.targetFunded * 100 / category.targetRequired).toInt() else 0).coerceIn(0, 100)
+
+    /** Goal's category: the one chosen, while it's there and shown; else the target nearest done that still needs money, else the first with a target. */
+    fun goal(chosen: String?): WidgetCategory? {
+        category(chosen)?.takeIf { !it.hidden }?.let { return it }
+        val targets = categories.filter { it.ordinary && it.hasTarget }
+        return targets.filter { it.needed > 0 }.maxByOrNull { goalPercent(it) } ?: targets.firstOrNull()
+    }
+
+    /** Next bill's bill, the first Coming up lists: due on [today] or later, or still short of its money. */
+    fun nextBill(today: LocalDate): WidgetBill? = upcoming.firstOrNull { it.date >= today.toString() || it.status == "short" }
+
+    /** What's scheduled from [today] on, earliest first: the bill calendar's dots and the lines under it. */
+    fun due(today: LocalDate): List<WidgetDue> = agenda.filter { it.date >= today.toString() }
+
+    /** Accounts' one account: the one chosen, while it's there; else the first cash account of the budget's own. */
+    fun account(chosen: String?): WidgetAccount? = chosen?.let { id -> accounts.firstOrNull { it.id == id } }
+        ?: accounts.firstOrNull { it.kind == "cash" && it.onBudget } ?: accounts.firstOrNull { it.onBudget } ?: accounts.firstOrNull()
+
+    /** The bill calendar: [weeks] rows of seven days from the week [today] is in, which starts on [firstDay]. */
+    fun calendar(today: LocalDate, firstDay: DayOfWeek, weeks: Int = 5): List<List<CalendarDay>> {
+        val start = today.with(TemporalAdjusters.previousOrSame(firstDay))
+        val byDay = due(today).groupBy { it.date }
+        return (0 until weeks).map { week ->
+            (0 until 7).map { index ->
+                val date = start.plusDays((week * 7 + index).toLong())
+                val due = byDay[date.toString()].orEmpty()
+                CalendarDay(date, date < today, date == today, due.any { !it.income }, due.any { !it.income && it.short }, due.any { it.income })
+            }
+        }
+    }
+
     companion object {
         /** The file the app wrote, or null when there's none or it can't be read; `empty` for a phone with no budget yet. */
         fun parse(text: String?): WidgetData? = runCatching { text?.let { parse(JSONObject(it)) } }.getOrNull()
@@ -251,7 +437,8 @@ internal class WidgetData(
                     WidgetCategory(it.optString("id"), it.optString("name"), it.optString("group"), it.optBoolean("hidden"), it.optBoolean("payment"),
                         it.optLong("assigned"), it.optLong("activity"), it.optLong("available"), it.optString("status", "zero"), it.optLong("needed"),
                         if (it.has("progress") && !it.isNull("progress")) it.optInt("progress") else null, it.optLong("spent"), it.optLong("spentWeek"),
-                        it.optInt("purchases"), it.textOrNull("runsOut"))
+                        it.optInt("purchases"), it.textOrNull("runsOut"), it.optLong("spentToday"), it.optBoolean("everyday"),
+                        it.optLong("targetRequired"), it.optLong("targetFunded"))
                 },
                 upcoming = json.optJSONArray("upcoming").objects().map {
                     WidgetBill(it.optString("scheduleId"), it.optString("date"), it.optString("payee"), it.optLong("amount"),
@@ -271,6 +458,25 @@ internal class WidgetData(
                     waiting?.optJSONArray("titles").strings(), note?.textOrNull("text"), note?.textOrNull("threadId"), note?.textOrNull("writtenAt")),
                 bankTexts = WidgetBankTexts(bank.optInt("waiting"), bank.optInt("out"), bank.optInt("in"), bank.optBoolean("reading")),
                 writtenAt = json.optLong("writtenAt"), language = json.optString("language", "en"),
+                day = json.optString("today"), extended = json.has("accounts") && json.has("agenda"),
+                accounts = json.optJSONArray("accounts").objects().map {
+                    WidgetAccount(it.optString("id"), it.optString("name"), it.optString("kind", "cash"), it.optBoolean("onBudget"), it.optLong("balance"))
+                },
+                cash = json.optLong("cash"), netWorth = json.optLong("netWorth"), runway = json.intOrNull("runway"),
+                recent = json.optJSONArray("recent").objects().map {
+                    WidgetRecent(it.optString("id"), it.optString("date"), it.optString("payee"), it.optLong("amount"), it.optString("accountId"),
+                        it.optString("accountName"), it.textOrNull("categoryName"), it.textOrNull("transferAccount"), it.optBoolean("split"))
+                },
+                income = json.optJSONObject("income")?.let {
+                    WidgetIncome(it.optString("date"), it.optString("payee"), it.optLong("amount"), it.textOrNull("scheduleId"), it.optBoolean("estimated"))
+                },
+                agenda = json.optJSONArray("agenda").objects().map {
+                    WidgetDue(it.optString("date"), it.optString("payee"), it.optLong("amount"), it.optBoolean("income"), it.optBoolean("short"))
+                },
+                usuals = json.optJSONArray("usuals").objects().map {
+                    WidgetUsual(it.optString("payee"), it.optLong("amount"), it.optString("accountId"), it.optString("categoryId"), it.optString("categoryName"), it.optInt("count"))
+                }.filter { it.payee.isNotEmpty() && it.amount > 0 && it.accountId.isNotEmpty() && it.categoryId.isNotEmpty() },
+                spendingToday = spending.longOrNull("today"), spendingAverage = spending.optLong("average"),
             )
         }
     }

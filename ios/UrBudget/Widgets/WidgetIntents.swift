@@ -2,9 +2,10 @@ import ActivityKit
 import AppIntents
 import Foundation
 
-// Shared by the app and the widget extension: the categories and groups a widget can be set to
-// show (read from the file the app writes for the widgets), the widgets' settings, the New
-// transaction control's action, and a shopping run's Live Activity.
+// Shared by the app and the widget extension: the categories, groups and accounts a widget can be
+// set to show (read from the file the app writes for the widgets), the widgets' settings, the
+// keypad's keys, The usual's buttons, the New transaction control's action, and a shopping run's
+// Live Activity.
 
 /// A category of the open budget, as a widget's settings offer it.
 struct CategoryEntity: AppEntity, Identifiable {
@@ -103,6 +104,169 @@ struct EnvelopesIntent: WidgetConfigurationIntent {
                 Summary("\(\.$show)")
             }
         }
+    }
+}
+
+/// Goal's setting: a category, or the target nearest done.
+struct GoalIntent: WidgetConfigurationIntent {
+    static var title = LocalizedStringResource("Target")
+    static var description = IntentDescription(LocalizedStringResource("Choose the category whose target to watch."))
+
+    @Parameter(title: LocalizedStringResource("Category"),
+               description: LocalizedStringResource("Leave empty for the target nearest done."))
+    var category: CategoryEntity?
+}
+
+enum SafeShowOption: String, AppEnum {
+    case everyday, pinned, group
+
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: LocalizedStringResource("Show"))
+    static var caseDisplayRepresentations: [SafeShowOption: DisplayRepresentation] = [
+        .everyday: DisplayRepresentation(title: LocalizedStringResource("Everyday spending")),
+        .pinned: DisplayRepresentation(title: LocalizedStringResource("Categories I choose")),
+        .group: DisplayRepresentation(title: LocalizedStringResource("One group")),
+    ]
+
+    var show: SafeShow { SafeShow(rawValue: rawValue) ?? .everyday }
+}
+
+/// Safe to spend's settings: the everyday categories, chosen ones, or one group.
+struct SafeToSpendIntent: WidgetConfigurationIntent {
+    static var title = LocalizedStringResource("Safe to spend")
+    static var description = IntentDescription(LocalizedStringResource("Choose which categories count."))
+
+    @Parameter(title: LocalizedStringResource("Show"), default: .everyday)
+    var show: SafeShowOption
+
+    @Parameter(title: LocalizedStringResource("Categories"))
+    var categories: [CategoryEntity]?
+
+    @Parameter(title: LocalizedStringResource("Group"))
+    var group: GroupEntity?
+
+    static var parameterSummary: some ParameterSummary {
+        When(\SafeToSpendIntent.$show, .equalTo, .pinned) {
+            Summary("\(\.$show) \(\.$categories)")
+        } otherwise: {
+            When(\SafeToSpendIntent.$show, .equalTo, .group) {
+                Summary("\(\.$show) \(\.$group)")
+            } otherwise: {
+                Summary("\(\.$show)")
+            }
+        }
+    }
+}
+
+/// An account of the open budget, as the Accounts widget's settings offer it.
+struct AccountEntity: AppEntity, Identifiable {
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: LocalizedStringResource("Account"))
+    static var defaultQuery = AccountQuery()
+
+    var id: String
+    var name: String
+
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: LocalizedStringResource(stringLiteral: name)) }
+}
+
+struct AccountQuery: EntityQuery {
+    private var accounts: [WidgetSnapshot.Account] { WidgetGroup.read()?.snapshot?.accounts ?? [] }
+
+    func entities(for identifiers: [AccountEntity.ID]) async throws -> [AccountEntity] {
+        let known = Dictionary(accounts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return identifiers.compactMap { known[$0] }.map { AccountEntity(id: $0.id, name: $0.name) }
+    }
+
+    func suggestedEntities() async throws -> [AccountEntity] {
+        accounts.map { AccountEntity(id: $0.id, name: $0.name) }
+    }
+}
+
+/// Accounts' setting: the account its small size shows.
+struct AccountsIntent: WidgetConfigurationIntent {
+    static var title = LocalizedStringResource("Accounts")
+    static var description = IntentDescription(LocalizedStringResource("Choose the account the small widget shows."))
+
+    @Parameter(title: LocalizedStringResource("Account"),
+               description: LocalizedStringResource("Leave empty for your first cash account."))
+    var account: AccountEntity?
+}
+
+/// A key of the keypad widget: adds to the amount it keeps in the widgets' settings, which the
+/// widget then draws. Nothing reaches the budget until Add opens the editor.
+struct KeypadKeyIntent: AppIntent {
+    static var title = LocalizedStringResource("Keypad key")
+    static var isDiscoverable = false
+
+    @Parameter(title: LocalizedStringResource("Key"))
+    var key: String
+
+    init() {}
+
+    init(key: String) { self.key = key }
+
+    func perform() async throws -> some IntentResult {
+        let defaults = WidgetGroup.defaults
+        defaults.set(KeypadText.press(key, on: defaults.string(forKey: WidgetPrefs.Key.keypad) ?? ""), forKey: WidgetPrefs.Key.keypad)
+        return .result()
+    }
+}
+
+/// A button of The usual: adds that purchase, dated today. A Live Activity intent runs in the
+/// app's own process, so the transaction is saved by the app as the editor saves one, never by
+/// the widget (the plan's 8.4).
+struct AddUsualIntent: LiveActivityIntent {
+    static var title = LocalizedStringResource("Add a usual purchase")
+    static var isDiscoverable = false
+
+    @Parameter(title: LocalizedStringResource("Payee"))
+    var payee: String
+
+    /// Cents.
+    @Parameter(title: LocalizedStringResource("Amount"))
+    var amount: Int
+
+    @Parameter(title: LocalizedStringResource("Account"))
+    var account: String
+
+    @Parameter(title: LocalizedStringResource("Category"))
+    var category: String
+
+    init() {}
+
+    init(_ usual: WidgetSnapshot.Usual) {
+        payee = usual.payee
+        amount = Int(usual.amount)
+        account = usual.accountId
+        category = usual.categoryId
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET_EXTENSION
+        await UsualPurchases.add(payee: payee, amount: Int64(amount), account: account, category: category)
+        #endif
+        return .result()
+    }
+}
+
+/// Undo on The usual: removes the transaction it just added, by its id.
+struct UndoUsualIntent: LiveActivityIntent {
+    static var title = LocalizedStringResource("Undo a usual purchase")
+    static var isDiscoverable = false
+
+    @Parameter(title: LocalizedStringResource("Transaction"))
+    var id: String
+
+    init() {}
+
+    init(id: String) { self.id = id }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !WIDGET_EXTENSION
+        await UsualPurchases.undo(id: id)
+        #endif
+        return .result()
     }
 }
 

@@ -63,7 +63,9 @@ android {
             // Device evaluation must use release optimizations. Keep the debug identity and
             // certificate so installing this build preserves the sideloaded app's budgets.
             initWith(getByName("release"))
-            applicationIdSuffix = ".nativeapp"
+            // -PpreviewSuffix=.widgetqa makes a test copy with release optimizations beside the others:
+            // what R8 does to the app (merged classes, renamed ones) only shows in such a build.
+            applicationIdSuffix = providers.gradleProperty("previewSuffix").orElse(".nativeapp").get()
             signingConfig = signingConfigs.getByName("debug")
             isDebuggable = false
             matchingFallbacks += "release"

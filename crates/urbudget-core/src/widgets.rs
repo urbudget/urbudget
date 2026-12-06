@@ -2,8 +2,9 @@
 //! the open budget on a day, worked out here so both phones show the same figures, the same share
 //! of a category for each day left, and the same nudges. The apps put the amounts and words in the
 //! budget's format and language; this decides what they are.
-use crate::domain::{AccountKind, Budget, CategorySummary, Transaction};
-use crate::{engine, schedules, t};
+use crate::domain::{AccountKind, Budget, CategorySummary, Summary, Transaction};
+use crate::schedules::Schedule;
+use crate::{engine, ledger, schedules, t};
 use chrono::{Datelike, Duration, Months, NaiveDate};
 use serde::Serialize;
 use serde_json::Value;
@@ -27,6 +28,24 @@ const PACE_FROM_DAY: u32 = 5;
 const PACE_FROM_COUNT: usize = 3;
 /// A new month's money to assign is a nudge for its first days.
 const NEW_MONTH_DAYS: u32 = 3;
+/// How far back an average day's spending, and an everyday category's purchases, look.
+const AVERAGE_DAYS: i64 = 30;
+/// A category bought from at least this often in those days is one for everyday spending.
+const EVERYDAY_FROM_COUNT: usize = 3;
+/// Most transactions Recent lists.
+const MOST_RECENT: usize = 8;
+/// How far ahead the bill calendar looks (five weeks, today included), and the most it marks.
+const AGENDA_DAYS: i64 = 35;
+const MOST_AGENDA: usize = 60;
+/// A purchase made at least this often for the same amount, inside this many days of Quick add's,
+/// is a usual one: a bill paid once a month isn't.
+const USUAL_FROM_COUNT: usize = 3;
+const USUAL_WITHIN_DAYS: i64 = 30;
+const MOST_USUALS: usize = 4;
+/// With no income scheduled, how far back a payday is looked for, and how near two months' days
+/// must be to be the same payday.
+const INCOME_DAYS: i64 = 100;
+const INCOME_DAY_SPREAD: i64 = 4;
 
 /// The budget on `today`, as widgets draw it.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -56,6 +75,23 @@ pub struct Snapshot {
     pub upcoming: Vec<Bill>,
     pub payees: Vec<QuickPayee>,
     pub nudges: Vec<Nudge>,
+    /// The accounts that aren't archived, in the budget's order, with the balances Accounts shows.
+    pub accounts: Vec<WidgetAccount>,
+    /// The budget's own accounts added up: its cash, less what its cards owe.
+    pub cash: i64,
+    pub net_worth: i64,
+    /// How many days `cash` lasts at an average day's spending, when there's some of each.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runway: Option<u32>,
+    /// The last transactions entered, newest first.
+    pub recent: Vec<Recent>,
+    /// The next money coming in: scheduled, or else worked out from the last paydays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub income: Option<Income>,
+    /// What's scheduled for each day of the next five weeks, for the bill calendar.
+    pub agenda: Vec<Due>,
+    /// Purchases made again and again for the same amount, for logging in one tap.
+    pub usuals: Vec<Usual>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -68,6 +104,8 @@ pub struct Spending {
     pub days: Vec<i64>,
     /// Spent today alone (positive), less today's refunds; 0 when they're more.
     pub today: i64,
+    /// Spent a day on average over the last 30 days, or since the first transaction if that's less.
+    pub average: i64,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -99,6 +137,86 @@ pub struct WidgetCategory {
     /// When it runs out at this month's pace, if that's before the month ends.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runs_out: Option<String>,
+    /// Spent from it today (positive), less today's refunds.
+    pub spent_today: i64,
+    /// Bought from several times lately, with no bill of its own and no saving target: one of the
+    /// categories Safe to spend adds up when none are chosen.
+    pub everyday: bool,
+    /// What its target asks for and what it has of that, like for like (0 with no target).
+    pub target_required: i64,
+    pub target_funded: i64,
+}
+
+/// An account and its balance.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetAccount {
+    pub id: String,
+    pub name: String,
+    /// cash, credit or tracking.
+    pub kind: String,
+    /// One of the budget's own, whose money categories hold.
+    pub on_budget: bool,
+    pub balance: i64,
+}
+
+/// A transaction as Recent lists it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Recent {
+    pub id: String,
+    pub date: String,
+    pub payee: String,
+    /// As its account sees it: negative out, positive in.
+    pub amount: i64,
+    pub account_id: String,
+    pub account_name: String,
+    /// Its one category's name; none for a split, a transfer or money left for Unassigned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_name: Option<String>,
+    /// The other account's name, when it moves money between two.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer_account: Option<String>,
+    pub split: bool,
+}
+
+/// The next money coming in.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Income {
+    pub date: String,
+    pub payee: String,
+    pub amount: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule_id: Option<String>,
+    /// Not scheduled: the same payee paid in on about this day of earlier months.
+    pub estimated: bool,
+}
+
+/// Something scheduled on a day: a payment, or money coming in.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Due {
+    pub date: String,
+    pub payee: String,
+    /// Positive either way.
+    pub amount: i64,
+    pub income: bool,
+    /// A payment whose category doesn't hold its money (as Coming up's).
+    pub short: bool,
+}
+
+/// A purchase made again and again for the same amount.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Usual {
+    pub payee: String,
+    /// What it costs (positive).
+    pub amount: i64,
+    pub account_id: String,
+    pub category_id: String,
+    pub category_name: String,
+    pub count: usize,
 }
 
 /// A scheduled payment due soon.
@@ -191,6 +309,7 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
     let week_from = (day - Duration::days(6)).to_string();
     let mut spent: HashMap<&str, i64> = HashMap::new();
     let mut spent_week: HashMap<&str, i64> = HashMap::new();
+    let mut spent_today: HashMap<&str, i64> = HashMap::new();
     let mut purchases: HashMap<&str, Vec<i64>> = HashMap::new();
     let payment: HashSet<&str> = b.categories.iter().filter(|c| text(&c.extra, "paymentAccountId").is_some()).map(|c| c.id.as_str()).collect();
     let mut by_day = vec![0i64; day.day() as usize];
@@ -204,6 +323,9 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
             if t.date >= week_from {
                 *spent_week.entry(category).or_default() -= amount;
             }
+            if t.date == today {
+                *spent_today.entry(category).or_default() -= amount;
+            }
             if amount < 0 {
                 purchases.entry(category).or_default().push(-amount);
             }
@@ -211,6 +333,35 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
     }
     let mut running = 0;
     let days: Vec<i64> = by_day.iter().map(|amount| { running += amount; running.max(0) }).collect();
+
+    // The last 30 days' spending, for an average day's, and how often each category was bought from.
+    let lately_from = (day - Duration::days(AVERAGE_DAYS - 1)).to_string();
+    let mut lately = 0i64;
+    let mut bought_lately: HashMap<&str, usize> = HashMap::new();
+    for t in b.transactions.iter().filter(|t| t.date.as_str() <= today && t.date >= lately_from) {
+        for s in &t.splits {
+            let Some(category) = s.category_id.as_deref().filter(|c| !c.is_empty() && !payment.contains(c)) else { continue };
+            let Some(amount) = sides.budget_amount(t, &s.extra, s.amount) else { continue };
+            lately -= amount;
+            if amount < 0 {
+                *bought_lately.entry(category).or_default() += 1;
+            }
+        }
+    }
+    let began = b.transactions.iter().map(|t| t.date.as_str()).filter(|d| *d <= today).min().and_then(|d| parse(d).ok());
+    let span = began.map_or(1, |first| ((day - first).num_days() + 1).clamp(1, AVERAGE_DAYS));
+    let average = lately.max(0) / span;
+
+    let scheduled = schedules::read(b)?;
+    // Categories a scheduled payment draws from: their money is spoken for, not for the day.
+    let billed: HashSet<&str> = scheduled
+        .iter()
+        .filter(|s| !s.paused && s.transaction.amount < 0)
+        .filter_map(|s| match s.transaction.splits.as_slice() {
+            [only] => only.category_id.as_deref().filter(|c| !c.is_empty()),
+            _ => None,
+        })
+        .collect();
 
     let mut categories = Vec::with_capacity(b.categories.len());
     for c in &b.categories {
@@ -222,11 +373,18 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
         let runs_out = (!payment.contains(c.id.as_str()))
             .then(|| running_out(day, days_in_month, available, spent_month, bought))
             .flatten();
+        let hidden = c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+        let saving = c.extra.get("goal").and_then(|g| g.get("goal_type")).and_then(Value::as_str).is_some_and(|kind| kind == "TB" || kind == "TBD");
+        let everyday = !hidden
+            && !payment.contains(c.id.as_str())
+            && !billed.contains(c.id.as_str())
+            && !saving
+            && bought_lately.get(c.id.as_str()).copied().unwrap_or(0) >= EVERYDAY_FROM_COUNT;
         categories.push(WidgetCategory {
             id: c.id.clone(),
             name: c.name.clone(),
             group: c.group.clone(),
-            hidden: c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false),
+            hidden,
             payment: payment.contains(c.id.as_str()),
             assigned: total.map_or(0, |s| s.assigned),
             activity: total.map_or(0, |s| s.activity),
@@ -239,11 +397,15 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
             spent_week: spent_week.get(c.id.as_str()).copied().unwrap_or(0).max(0),
             purchases: bought.len(),
             runs_out: runs_out.map(|d| d.to_string()),
+            spent_today: spent_today.get(c.id.as_str()).copied().unwrap_or(0).max(0),
+            everyday,
+            target_required: if c.target > 0 { total.map_or(0, |s| s.target_funding_required) } else { 0 },
+            target_funded: if c.target > 0 { total.map_or(0, |s| s.target_funding_funded.max(0)) } else { 0 },
         });
     }
 
     let names: HashMap<&str, &str> = b.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
-    let upcoming = bills(b, day, &month, &categories, &names)?;
+    let upcoming = bills(&scheduled, day, &month, &categories, &names)?;
     let payees = quick_payees(b, day, &sides, &names);
     let needs = sides.needs_category(b, today);
     let spending = Spending {
@@ -251,8 +413,12 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
         spent: days.last().copied().unwrap_or(0),
         days,
         today: by_day.last().copied().unwrap_or(0).max(0),
+        average,
     };
     let nudges = nudges(summary.ready_to_assign, &month, day, &categories, &upcoming, &needs);
+    let (accounts, cash) = accounts(b, &summary, &sides);
+    let income = income(b, &scheduled, day, &sides);
+    let agenda = agenda(&scheduled, day, &upcoming, income.as_ref())?;
     Ok(Snapshot {
         today: today.into(),
         month,
@@ -272,7 +438,174 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
         upcoming,
         payees,
         nudges,
+        accounts,
+        cash,
+        net_worth: summary.net_worth,
+        runway: (cash > 0 && average > 0).then(|| (cash / average).min(999) as u32),
+        recent: recent(b, today, &names),
+        income,
+        agenda,
+        usuals: usuals(b, day, &sides, &names),
     })
+}
+
+/// The accounts that aren't archived with their balances, and the budget's own added up.
+fn accounts(b: &Budget, summary: &Summary, sides: &Sides) -> (Vec<WidgetAccount>, i64) {
+    let balances: HashMap<&str, i64> = summary.accounts.iter().map(|a| (a.id.as_str(), a.balance)).collect();
+    let mut cash = 0;
+    let mut shown = Vec::new();
+    for a in &b.accounts {
+        let balance = balances.get(a.id.as_str()).copied().unwrap_or(a.opening_balance);
+        let on_budget = sides.on_budget.get(&a.id).copied().unwrap_or(false);
+        if on_budget {
+            cash += balance;
+        }
+        if a.archived {
+            continue;
+        }
+        let kind = match a.kind {
+            AccountKind::Cash => "cash",
+            AccountKind::Credit => "credit",
+            AccountKind::Tracking => "tracking",
+        };
+        shown.push(WidgetAccount { id: a.id.clone(), name: a.name.clone(), kind: kind.into(), on_budget, balance });
+    }
+    (shown, cash)
+}
+
+/// The last transactions entered up to today, newest first; of one day's, the one added last.
+fn recent(b: &Budget, today: &str, names: &HashMap<&str, &str>) -> Vec<Recent> {
+    let accounts: HashMap<&str, &str> = b.accounts.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
+    let mut found: Vec<(usize, &Transaction)> = b
+        .transactions
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.date.as_str() <= today && !ledger::starting_balance(t))
+        .collect();
+    found.sort_by(|a, b| b.1.date.cmp(&a.1.date).then(b.0.cmp(&a.0)));
+    found
+        .into_iter()
+        .take(MOST_RECENT)
+        .map(|(_, t)| {
+            let peer = t.transfer_account_id.as_deref().filter(|p| !p.is_empty());
+            let category = match t.splits.as_slice() {
+                [only] if peer.is_none() => only.category_id.as_deref().filter(|c| !c.is_empty()),
+                _ => None,
+            };
+            Recent {
+                id: t.id.clone(),
+                date: t.date.clone(),
+                payee: t.payee.trim().to_owned(),
+                amount: t.amount,
+                account_id: t.account_id.clone(),
+                account_name: accounts.get(t.account_id.as_str()).map(|n| (*n).to_owned()).unwrap_or_default(),
+                category_name: category.and_then(|c| names.get(c)).map(|n| (*n).to_owned()),
+                transfer_account: peer.and_then(|p| accounts.get(p)).map(|n| (*n).to_owned()),
+                split: t.splits.len() > 1,
+            }
+        })
+        .collect()
+}
+
+fn moves_between_accounts(t: &Transaction) -> bool {
+    t.transfer_account_id.as_deref().is_some_and(|p| !p.is_empty())
+}
+
+/// The next money coming in: the earliest scheduled income (one that's late counts from today),
+/// or else a payday worked out from the last ones.
+fn income(b: &Budget, scheduled: &[Schedule], day: NaiveDate, sides: &Sides) -> Option<Income> {
+    let today = day.to_string();
+    let next = scheduled
+        .iter()
+        .filter(|s| !s.paused && s.transaction.amount > 0 && !moves_between_accounts(&s.transaction))
+        .filter(|s| sides.on_budget.get(&s.transaction.account_id).copied().unwrap_or(false))
+        .filter_map(|s| s.next_date.clone().map(|date| (date.max(today.clone()), s)))
+        .min_by(|a, b| a.0.cmp(&b.0).then(b.1.transaction.amount.cmp(&a.1.transaction.amount)));
+    if let Some((date, s)) = next {
+        return Some(Income {
+            date,
+            payee: s.transaction.payee.trim().to_owned(),
+            amount: s.transaction.amount,
+            schedule_id: Some(s.id.clone()),
+            estimated: false,
+        });
+    }
+    estimated_income(b, day, sides)
+}
+
+/// With no income scheduled: a payee who paid money in for Unassigned on about the same day of two
+/// different months lately is expected on that day next. Of several, the one who pays most.
+fn estimated_income(b: &Budget, day: NaiveDate, sides: &Sides) -> Option<Income> {
+    let from = (day - Duration::days(INCOME_DAYS)).to_string();
+    let today = day.to_string();
+    let mut by_payee: HashMap<String, Vec<&Transaction>> = HashMap::new();
+    for t in &b.transactions {
+        if t.date < from || t.date > today || t.amount <= 0 || t.payee.trim().is_empty() || ledger::starting_balance(t) || moves_between_accounts(t) {
+            continue;
+        }
+        if !sides.on_budget.get(&t.account_id).copied().unwrap_or(false) {
+            continue;
+        }
+        // A refund goes back into its category; income has none.
+        if t.splits.iter().any(|s| s.category_id.as_deref().is_some_and(|c| !c.is_empty()) || text(&s.extra, "transferAccountId").is_some()) {
+            continue;
+        }
+        by_payee.entry(t.payee.trim().to_lowercase()).or_default().push(t);
+    }
+    let mut best: Option<(NaiveDate, &Transaction)> = None;
+    for paid in by_payee.values_mut() {
+        paid.sort_by(|a, b| a.date.cmp(&b.date));
+        let Some(last) = paid.last().copied() else { continue };
+        let Ok(last_day) = parse(&last.date) else { continue };
+        let steady = paid.iter().any(|t| {
+            t.date[..7] != last.date[..7]
+                && parse(&t.date).is_ok_and(|d| {
+                    let apart = (i64::from(d.day()) - i64::from(last_day.day())).abs();
+                    // The 30th and the 1st are a day apart.
+                    apart <= INCOME_DAY_SPREAD || apart >= 31 - INCOME_DAY_SPREAD
+                })
+        });
+        if !steady {
+            continue;
+        }
+        let Some(next) = (1..=6).filter_map(|months| last_day.checked_add_months(Months::new(months))).find(|d| *d >= day) else { continue };
+        let better = best.as_ref().map_or(true, |(_, t)| (last.amount, t.payee.as_str()) > (t.amount, last.payee.as_str()));
+        if better {
+            best = Some((next, last));
+        }
+    }
+    best.map(|(date, t)| Income { date: date.to_string(), payee: t.payee.trim().to_owned(), amount: t.amount, schedule_id: None, estimated: true })
+}
+
+/// What's scheduled for each of the next 35 days, earliest first: payments and money coming in
+/// (a payday worked out from earlier ones too), with the payments Coming up found short marked.
+fn agenda(scheduled: &[Schedule], day: NaiveDate, bills: &[Bill], income: Option<&Income>) -> Result<Vec<Due>, String> {
+    let today = day.to_string();
+    let through = (day + Duration::days(AGENDA_DAYS - 1)).to_string();
+    let mut found = Vec::new();
+    for s in scheduled {
+        if s.paused || s.transaction.amount == 0 || moves_between_accounts(&s.transaction) {
+            continue;
+        }
+        let Some(mut date) = s.next_date.clone() else { continue };
+        let mut guard = 0;
+        while date.as_str() <= through.as_str() && guard < AGENDA_DAYS {
+            let on = date.clone().max(today.clone());
+            let short = s.transaction.amount < 0 && bills.iter().any(|b| b.schedule_id == s.id && b.date == on && b.status == "short");
+            found.push(Due { date: on, payee: s.transaction.payee.trim().to_owned(), amount: s.transaction.amount.abs(), income: s.transaction.amount > 0, short });
+            guard += 1;
+            match schedules::next(&date, &s.anchor_date, &s.frequency)? {
+                Some(next) => date = next,
+                None => break,
+            }
+        }
+    }
+    if let Some(expected) = income.filter(|i| i.estimated && i.date <= through) {
+        found.push(Due { date: expected.date.clone(), payee: expected.payee.clone(), amount: expected.amount, income: true, short: false });
+    }
+    found.sort_by(|a, b| a.date.cmp(&b.date).then(b.income.cmp(&a.income)).then(b.amount.cmp(&a.amount)).then(a.payee.cmp(&b.payee)));
+    found.truncate(MOST_AGENDA);
+    Ok(found)
 }
 
 /// When `available` runs out at the pace spent so far this month, if that's at least two days
@@ -418,12 +751,12 @@ impl Sides {
 
 /// Scheduled payments due in the next two weeks, earliest first, and whether each one's category
 /// holds its money. Bills share their category's Available in date order.
-fn bills(b: &Budget, day: NaiveDate, month: &str, categories: &[WidgetCategory], names: &HashMap<&str, &str>) -> Result<Vec<Bill>, String> {
+fn bills(scheduled: &[Schedule], day: NaiveDate, month: &str, categories: &[WidgetCategory], names: &HashMap<&str, &str>) -> Result<Vec<Bill>, String> {
     let through = (day + Duration::days(UPCOMING_DAYS)).to_string();
     let today = day.to_string();
     let mut found = Vec::new();
-    for s in schedules::read(b)? {
-        if s.paused || s.transaction.amount >= 0 || s.transaction.transfer_account_id.as_deref().is_some_and(|p| !p.is_empty()) {
+    for s in scheduled {
+        if s.paused || s.transaction.amount >= 0 || moves_between_accounts(&s.transaction) {
             continue;
         }
         let Some(mut date) = s.next_date.clone() else { continue };
@@ -475,18 +808,71 @@ fn bills(b: &Budget, day: NaiveDate, month: &str, categories: &[WidgetCategory],
 
 /// The payees bought from most in the last 90 days, with the last purchase's account, category
 /// and amount, for Quick add to fill in.
-fn quick_payees(b: &Budget, day: NaiveDate, sides: &Sides, names: &HashMap<&str, &str>) -> Vec<QuickPayee> {
+/// Purchases from the budget's accounts in the last 90 days: money out to a named payee.
+fn bought<'a>(b: &'a Budget, day: NaiveDate, sides: &Sides) -> Vec<&'a Transaction> {
     let from = (day - Duration::days(PAYEE_DAYS)).to_string();
     let today = day.to_string();
     let skip = ["Starting Balance", "Starting balance", "Reconciliation adjustment"];
+    b.transactions
+        .iter()
+        .filter(|t| t.date >= from && t.date <= today && t.amount < 0 && !t.payee.trim().is_empty() && !skip.contains(&t.payee.as_str()))
+        .filter(|t| !moves_between_accounts(t) && sides.on_budget.get(&t.account_id).copied().unwrap_or(false))
+        .collect()
+}
+
+/// Purchases entered by hand for the same amount three times inside 30 days, in those days: most
+/// often first, one for a payee, each with the account and the one category it was last entered
+/// with, so it can be entered again as it is. What a schedule entered isn't one (the schedule
+/// enters the next), nor is a bill paid once a month; an archived account's, or one with no
+/// category, isn't offered.
+fn usuals(b: &Budget, day: NaiveDate, sides: &Sides, names: &HashMap<&str, &str>) -> Vec<Usual> {
+    let open: HashSet<&str> = b.accounts.iter().filter(|a| !a.archived).map(|a| a.id.as_str()).collect();
+    let mut by_purchase: HashMap<(String, i64), (Vec<NaiveDate>, &Transaction)> = HashMap::new();
+    for t in bought(b, day, sides) {
+        let (false, Ok(date)) = (t.id.starts_with("scheduled:"), parse(&t.date)) else { continue };
+        let entry = by_purchase.entry((t.payee.trim().to_lowercase(), t.amount)).or_insert((Vec::new(), t));
+        entry.0.push(date);
+        if t.date > entry.1.date {
+            entry.1 = t;
+        }
+    }
+    let often = |dates: &mut Vec<NaiveDate>| {
+        dates.sort();
+        dates.windows(USUAL_FROM_COUNT).any(|run| (run[USUAL_FROM_COUNT - 1] - run[0]).num_days() <= USUAL_WITHIN_DAYS)
+    };
+    let mut ranked: Vec<(usize, &Transaction)> =
+        by_purchase.into_values().filter_map(|(mut dates, last)| often(&mut dates).then_some((dates.len(), last))).collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.date.cmp(&a.1.date)).then(a.1.payee.cmp(&b.1.payee)).then(a.1.amount.cmp(&b.1.amount)));
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut found = Vec::new();
+    for (count, t) in ranked {
+        let category = match t.splits.as_slice() {
+            [only] => only.category_id.as_deref().filter(|c| !c.is_empty() && !sides.placeholders.contains(*c)),
+            _ => None,
+        };
+        let (Some(category), true) = (category, open.contains(t.account_id.as_str())) else { continue };
+        let Some(name) = names.get(category) else { continue };
+        if !seen.insert(t.payee.trim().to_lowercase()) {
+            continue;
+        }
+        found.push(Usual {
+            payee: t.payee.trim().to_owned(),
+            amount: -t.amount,
+            account_id: t.account_id.clone(),
+            category_id: category.to_owned(),
+            category_name: (*name).to_owned(),
+            count,
+        });
+        if found.len() == MOST_USUALS {
+            break;
+        }
+    }
+    found
+}
+
+fn quick_payees(b: &Budget, day: NaiveDate, sides: &Sides, names: &HashMap<&str, &str>) -> Vec<QuickPayee> {
     let mut by_payee: HashMap<String, (usize, &Transaction)> = HashMap::new();
-    for t in &b.transactions {
-        if t.date < from || t.date > today || t.amount >= 0 || t.payee.trim().is_empty() || skip.contains(&t.payee.as_str()) {
-            continue;
-        }
-        if t.transfer_account_id.as_deref().is_some_and(|p| !p.is_empty()) || !sides.on_budget.get(&t.account_id).copied().unwrap_or(false) {
-            continue;
-        }
+    for t in bought(b, day, sides) {
         let key = t.payee.trim().to_lowercase();
         let entry = by_payee.entry(key).or_insert((0, t));
         entry.0 += 1;
@@ -808,5 +1194,159 @@ mod tests {
         unsnoozed["schedules"] = json!([]);
         let s = snapshot(&budget(unsnoozed), "2026-12-17").unwrap();
         assert_eq!(category(&s, "phone").status, "underfunded");
+    }
+
+    #[test]
+    fn accounts_come_with_the_balances_accounts_shows() {
+        let mut value = base();
+        value["accounts"].as_array_mut().unwrap().push(json!({"id":"old","name":"Old","kind":"cash","openingBalance":700,"archived":true}));
+        let b = budget(value);
+        let s = snapshot(&b, "2026-12-17").unwrap();
+        let shown: Vec<(&str, &str, bool)> = s.accounts.iter().map(|a| (a.name.as_str(), a.kind.as_str(), a.on_budget)).collect();
+        // The archived one isn't listed, but its money is still the budget's.
+        assert_eq!(shown, vec![("Checking", "cash", true), ("Card", "credit", true), ("House", "tracking", false)]);
+        let summary = engine::calculate_at(&b, "2026-12", "2026-12").unwrap();
+        let balance = |id: &str| summary.accounts.iter().find(|a| a.id == id).unwrap().balance;
+        assert_eq!(s.accounts[0].balance, balance("checking"));
+        assert_eq!(s.accounts[1].balance, -2000);
+        assert_eq!(s.cash, balance("checking") + balance("card") + 700);
+        assert_eq!(s.net_worth, summary.net_worth);
+    }
+
+    #[test]
+    fn recent_lists_the_last_entered_newest_first() {
+        let s = snapshot(&budget(base()), "2026-12-17").unwrap();
+        assert_eq!(s.recent.len(), 8);
+        let ids: Vec<&str> = s.recent.iter().map(|r| r.id.as_str()).collect();
+        // Of the 16th's two, the one added last; nothing dated after today.
+        assert_eq!(ids[..4], ["u1", "c4", "c3", "g4"]);
+        assert!(!ids.contains(&"f1"));
+        let cafe = &s.recent[1];
+        assert_eq!((cafe.payee.as_str(), cafe.amount, cafe.account_name.as_str(), cafe.category_name.as_deref()), ("Corner Café", -1000, "Checking", Some("Coffee")));
+        assert_eq!(s.recent[0].category_name, None);
+    }
+
+    #[test]
+    fn a_transfer_in_recent_names_the_other_account() {
+        let mut value = base();
+        let mut moved = tx("m1", "2026-12-17", "checking", "", -30000, None);
+        moved["transferAccountId"] = json!("card");
+        moved["transferStatus"] = json!("cleared");
+        value["transactions"].as_array_mut().unwrap().push(moved);
+        let s = snapshot(&budget(value), "2026-12-17").unwrap();
+        assert_eq!((s.recent[0].id.as_str(), s.recent[0].transfer_account.as_deref(), s.recent[0].category_name.as_deref()), ("m1", Some("Card"), None));
+    }
+
+    #[test]
+    fn the_next_income_is_the_scheduled_one() {
+        let mut value = base();
+        value["schedules"].as_array_mut().unwrap().push(json!({"id":"s-pay","nextDate":"2026-12-27","anchorDate":"2026-01-27",
+            "frequency":"monthly","paused":false,"transaction": tx("st5", "2026-12-27", "checking", "Employer", 300000, None)}));
+        let s = snapshot(&budget(value.clone()), "2026-12-17").unwrap();
+        let income = s.income.unwrap();
+        assert_eq!((income.date.as_str(), income.payee.as_str(), income.amount, income.estimated), ("2026-12-27", "Employer", 300000, false));
+        assert_eq!(income.schedule_id.as_deref(), Some("s-pay"));
+        // One that's late is still expected: from today.
+        assert_eq!(snapshot(&budget(value), "2026-12-29").unwrap().income.unwrap().date, "2026-12-29");
+    }
+
+    #[test]
+    fn a_payday_is_worked_out_from_the_last_ones() {
+        // One payment alone says nothing of the next.
+        assert_eq!(snapshot(&budget(base()), "2026-12-17").unwrap().income, None);
+        let mut value = base();
+        let transactions = value["transactions"].as_array_mut().unwrap();
+        transactions.push(tx("i0", "2026-10-30", "checking", "Employer", 290000, None));
+        transactions.push(tx("i2", "2026-11-02", "checking", "employer ", 295000, None));
+        // A refund into a category, and money moved in from another account, aren't income.
+        transactions.push(tx("r0", "2026-11-01", "checking", "Fresh Market", 900000, Some("groceries")));
+        let s = snapshot(&budget(value.clone()), "2026-12-17").unwrap();
+        let income = s.income.unwrap();
+        assert_eq!((income.date.as_str(), income.payee.as_str(), income.amount, income.estimated), ("2027-01-01", "Employer", 300000, true));
+        assert_eq!(income.schedule_id, None);
+        // The calendar marks it too.
+        assert!(s.agenda.iter().any(|d| d.income && d.date == "2027-01-01" && d.amount == 300000));
+        // A scheduled income comes before a guess.
+        value["schedules"].as_array_mut().unwrap().push(json!({"id":"s-pay","nextDate":"2026-12-27","anchorDate":"2026-01-27",
+            "frequency":"monthly","paused":false,"transaction": tx("st5", "2026-12-27", "checking", "Side job", 5000, None)}));
+        assert_eq!(snapshot(&budget(value), "2026-12-17").unwrap().income.unwrap().payee, "Side job");
+    }
+
+    #[test]
+    fn the_agenda_covers_five_weeks_of_what_is_scheduled() {
+        let mut value = base();
+        value["schedules"].as_array_mut().unwrap().push(json!({"id":"s-pay","nextDate":"2026-12-27","anchorDate":"2026-01-27",
+            "frequency":"monthly","paused":false,"transaction": tx("st5", "2026-12-27", "checking", "Employer", 300000, None)}));
+        let s = snapshot(&budget(value), "2026-12-17").unwrap();
+        let days: Vec<(&str, &str, bool, bool)> = s.agenda.iter().map(|d| (d.date.as_str(), d.payee.as_str(), d.income, d.short)).collect();
+        // Through 20 January: the phone bill twice, the paused gym never, the 21 January streaming not yet.
+        assert_eq!(days, vec![
+            ("2026-12-20", "Mobile plan", false, true),
+            ("2026-12-21", "Streaming", false, false),
+            ("2026-12-27", "Employer", true, false),
+            ("2027-01-20", "Mobile plan", false, false),
+        ]);
+        assert_eq!(s.agenda[0].amount, 6500);
+    }
+
+    #[test]
+    fn a_usual_is_bought_three_times_for_the_same_amount() {
+        let mut value = base();
+        let transactions = value["transactions"].as_array_mut().unwrap();
+        for (id, date) in [("b1", "2026-12-01"), ("b2", "2026-12-08"), ("b3", "2026-12-15")] {
+            transactions.push(tx(id, date, "card", "Bus pass", -400, Some("dining")));
+        }
+        // The same amount three times, but with no category to enter it under.
+        for (id, date) in [("k1", "2026-12-01"), ("k2", "2026-12-08"), ("k3", "2026-12-15")] {
+            transactions.push(tx(id, date, "checking", "Kiosk", -150, None));
+        }
+        // A bill paid by hand once a month, and a weekly one its schedule enters.
+        for (id, date) in [("y1", "2026-10-05"), ("y2", "2026-11-05"), ("y3", "2026-12-05")] {
+            transactions.push(tx(id, date, "checking", "Gym", -3000, Some("dining")));
+        }
+        for date in ["2026-12-01", "2026-12-08", "2026-12-15"] {
+            transactions.push(tx(&format!("scheduled:cleaner:{date}"), date, "checking", "Cleaner", -5000, Some("dining")));
+        }
+        let s = snapshot(&budget(value), "2026-12-17").unwrap();
+        // The café's four purchases were four amounts.
+        assert_eq!(s.usuals.len(), 1);
+        let bus = &s.usuals[0];
+        assert_eq!((bus.payee.as_str(), bus.amount, bus.count), ("Bus pass", 400, 3));
+        assert_eq!((bus.account_id.as_str(), bus.category_id.as_str(), bus.category_name.as_str()), ("card", "dining", "Dining out"));
+    }
+
+    #[test]
+    fn everyday_categories_are_bought_from_often_and_have_no_bill() {
+        let s = snapshot(&budget(base()), "2026-12-16").unwrap();
+        let everyday: Vec<&str> = s.categories.iter().filter(|c| c.everyday).map(|c| c.id.as_str()).collect();
+        // Dining out was bought from once and pays for the streaming; the phone plan is a bill.
+        assert_eq!(everyday, vec!["groceries", "coffee"]);
+        assert_eq!(category(&s, "coffee").spent_today, 1000);
+        assert_eq!(category(&s, "groceries").spent_today, 0);
+        // A saving target's category isn't for the day, however often it's bought from.
+        let mut value = base();
+        value["categories"][2]["goal"] = json!({"goal_type":"TB"});
+        assert!(!category(&snapshot(&budget(value), "2026-12-16").unwrap(), "coffee").everyday);
+    }
+
+    #[test]
+    fn an_average_day_and_how_long_the_cash_lasts() {
+        let s = snapshot(&budget(base()), "2026-12-17").unwrap();
+        // 17 days since the first transaction: the month's spending over them.
+        assert_eq!(s.spending.average, s.spending.spent / 17);
+        assert_eq!(s.runway, Some((s.cash / s.spending.average) as u32));
+        // With nothing spent there's no pace to tell by.
+        let mut value = base();
+        value["transactions"] = json!([tx("i1", "2026-12-01", "checking", "Employer", 300000, None)]);
+        let quiet = snapshot(&budget(value), "2026-12-17").unwrap();
+        assert_eq!((quiet.spending.average, quiet.runway), (0, None));
+    }
+
+    #[test]
+    fn a_target_comes_with_what_it_asks_for() {
+        let s = snapshot(&budget(base()), "2026-12-17").unwrap();
+        let phone = category(&s, "phone");
+        assert_eq!((phone.target_required, phone.target_funded, phone.progress), (6500, 5000, Some(76)));
+        assert_eq!((category(&s, "gifts").target_required, category(&s, "gifts").progress), (0, None));
     }
 }
