@@ -568,6 +568,10 @@ export type Budget = {
   /** The income expected each month (minor units), set beside the month's targets in the budget
    * page. YNAB's API doesn't export its expected income, so imports leave it unset. */
   expectedIncome?: number;
+  /** Everyday spending a month the Forecast assumes, when typed there (the engine's ahead.rs). */
+  forecastEveryday?: number;
+  /** The day of the month income arrives, chosen on the Forecast. */
+  payday?: number;
   /** This budget's names for the flag colors ("red": "Reimburse"); a color without one goes by its color. */
   flagNames?: Record<string, string>;
   /** Short notes the assistant keeps for this budget and is sent with every message; absent when there are none. */

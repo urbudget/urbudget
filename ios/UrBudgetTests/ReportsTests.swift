@@ -379,31 +379,48 @@ final class ReportsTests: XCTestCase {
         XCTAssertTrue(view.help.hasSuffix("whatever their type."))
     }
 
-    func testAScheduledMoveIntoInvestmentsIsNotScheduledSpending() {
-        let forecast = ReportForecastData(balances: ReportAmounts(["b1": 100_000]), events: [
-            ReportForecastEvent(date: "2026-10-22", amount: -3000, payee: "Rent", accountId: "b1", peerId: nil, categoryId: "c1", scheduleId: "s1", spending: 3000),
-            ReportForecastEvent(date: "2026-10-25", amount: -60000, payee: "Broker", accountId: "b1", peerId: nil, categoryId: "c9", scheduleId: "s9", invested: true),
-        ], recentSpending: 30000)
-        let plan = ReportMath.forecastPlan(forecast, accounts: [], months: 3, start: today, through: ReportMath.addMonths(day: today, 3))
-        XCTAssertEqual(plan.scheduledSpending, 1000.0, accuracy: 0)
-        XCTAssertEqual(plan.suggested, 29000)
-        // It still moves the balance.
-        XCTAssertEqual(plan.balances, [97_000, 37_000])
+    func testTheForecastListsTheBillsAndIncomeItPlansAndAddsWhatItAssumesToTheLine() {
+        let forecast = ReportMath.parseForecast(try! JSON.parse("""
+            {"balances":{"b1":100000},"recentSpending":30000,"events":[
+            {"date":"2026-10-22","amount":-3000,"payee":"Gym","accountId":"b1","categoryId":"c1","scheduleId":"s1","spending":3000},
+            {"date":"2026-10-25","amount":-60000,"payee":"Broker","accountId":"b1","categoryId":"c9","scheduleId":"s9","invested":true,"spending":0}],
+            "ahead":{"everyday":36500,"suggested":36500,"everydaySource":"both","everydayTyped":false,"historyMonths":2,"historySpending":40000,"covered":0,
+              "income":400000,"incomeMonthly":400000,"incomeSource":"expected","payday":22,"paydayTyped":true,"wholeBudget":true,
+              "planned":[{"date":"2026-10-22","amount":400000},{"date":"2026-10-24","amount":-20000,"categoryId":"c1"}],
+              "change":[0,398800,397600,376400,375200]}}
+            """))
+        XCTAssertEqual(forecast.events.map(\.invested), [false, true])
+        XCTAssertEqual(forecast.ahead.payday, 22)
+        let plan = ReportMath.forecastPlan(forecast, accounts: [], start: today, through: "2026-10-25")
+        // Known and planned in date order, money in first on a day.
+        XCTAssertEqual(plan.items.map(\.amount), [400_000, -3000, -20000, -60000])
+        XCTAssertEqual(plan.balances, [500_000, 497_000, 477_000, 417_000])
+        XCTAssertEqual(plan.knownLine, [100_000, 97000, 97000, 97000, 37000])
+        XCTAssertEqual(ReportMath.forecastLine(plan), [100_000, 495_800, 494_600, 473_400, 412_200])
+        // Typed, the difference shows at once: 365.00 more a month is 12.00 a day.
+        XCTAssertEqual(ReportMath.forecastLine(plan, monthly: 73000), [100_000, 494_600, 492_200, 469_800, 407_400])
+        let view = ReportMath.forecastView(forecast, ReportMath.parseBudget(budget([("c1", "Rent", "Bills")]), today: today), accounts: [], months: 3, start: today)
+        XCTAssertEqual(view.rows.prefix(4).map(\.title), ["Income · expected", "Gym", "Rent · target", "Broker"])
+        XCTAssertTrue(view.rows[2].detail.hasSuffix("From your target"))
+        XCTAssertEqual(view.everydayText, "365.00")
+        XCTAssertEqual(view.help, "From your monthly targets and your last 2 months of spending (400.00 a month). Each month you record counts for more, until three.")
+        XCTAssertEqual(view.incomeText, "4,000.00")
+        XCTAssertEqual(view.incomeHelp, "Your expected income, less what's already scheduled. It arrives on the 22nd.")
+        // The income sheet starts from the budget's expected income, the one it would change.
+        XCTAssertEqual(view.expected, 400_000)
+        XCTAssertEqual(view.footnote, "Balances here count known transactions, and bills and income from your plan; not everyday spending.")
+        XCTAssertTrue(view.wholeBudget)
     }
 
-    func testScheduledSpendingWithNoCategoryComesOutOfEverydaySpendingAsReportsCountIt() {
-        // The gym has no category: Reports count it in the recent average, so it comes out here too.
-        // The salary and a payment taken from Unassigned are no one's spending.
+    func testScheduledSpendingWithNoCategoryNeedsOneAndMoneyInAndOutOfUnassignedIsItsOwn() {
+        // The gym has no category: it needs one. The salary and a payment taken from Unassigned are Unassigned's.
         let forecast = ReportMath.parseForecast(try! JSON.parse("""
             {"balances":{"b1":100000},"recentSpending":30000,"events":[
             {"date":"2026-10-22","amount":-6000,"payee":"Gym","accountId":"b1","scheduleId":"s1","spending":6000,"needsCategory":true},
             {"date":"2026-10-23","amount":90000,"payee":"Employer","accountId":"b1","scheduleId":"s2","spending":0},
             {"date":"2026-10-24","amount":-2000,"payee":"Fix","accountId":"b1","scheduleId":"s3","spending":0}]}
             """))
-        let plan = ReportMath.forecastPlan(forecast, accounts: [], months: 3, start: today, through: ReportMath.addMonths(day: today, 3))
-        XCTAssertEqual(plan.scheduledSpending, 2000.0, accuracy: 0)
-        XCTAssertEqual(plan.suggested, 28000)
-        let rows = ReportMath.forecastView(forecast, ReportMath.parseBudget(budget(), today: today), accounts: [], months: 3, everyday: nil, start: today).rows
+        let rows = ReportMath.forecastView(forecast, ReportMath.parseBudget(budget(), today: today), accounts: [], months: 3, start: today).rows
         XCTAssertEqual(rows.map { $0.detail.hasSuffix("Needs a category") }, [true, false, false])
         XCTAssertEqual(rows.map { $0.detail.hasSuffix("Unassigned") }, [false, true, true])
     }
@@ -415,31 +432,38 @@ final class ReportsTests: XCTestCase {
             ReportForecastEvent(date: "2026-10-25", amount: -5000, payee: "Move", accountId: "b1", peerId: "b2", categoryId: nil, scheduleId: "s2"),
             ReportForecastEvent(date: "2026-10-25", amount: 5000, payee: "Move", accountId: "b2", peerId: "b1", categoryId: nil, scheduleId: "s2"),
             ReportForecastEvent(date: "2026-11-01", amount: 200_000, payee: "Salary", accountId: "b1", peerId: nil, categoryId: nil, scheduleId: "s3"),
-        ], recentSpending: 30000)
+        ], recentSpending: 30000, ahead: ReportForecastAhead(everyday: 29000, suggested: 29000, everydaySource: "history", historyMonths: 3))
         let through = ReportMath.addMonths(day: today, 3)
         XCTAssertEqual(through, "2027-01-21")
-        let plan = ReportMath.forecastPlan(forecast, accounts: ["b1", "b2"], months: 3, start: today, through: through)
+        let plan = ReportMath.forecastPlan(forecast, accounts: ["b1", "b2"], start: today, through: through)
         XCTAssertEqual(plan.events.map(\.payee), ["Rent", "Salary"])
         XCTAssertEqual(plan.opening, 150_000)
-        XCTAssertEqual(plan.scheduledSpending, 1000.0, accuracy: 0)
-        XCTAssertEqual(plan.suggested, 29000)
         XCTAssertEqual(plan.days.count, 93)
         XCTAssertEqual(Array(plan.knownLine.prefix(2)), [150_000, 147_000])
         XCTAssertEqual(plan.knownLine.last, 347_000)
         XCTAssertEqual(plan.balances, [147_000, 347_000])
-        let line = ReportMath.forecastLine(plan.knownLine, monthly: 36500)
+        // With nothing else assumed, everyday spending is taken off evenly: 365.00 a month is 12.00 a day.
+        var bare = plan
+        bare.ahead = ReportForecastAhead()
+        let line = ReportMath.forecastLine(bare, monthly: 36500)
         XCTAssertEqual(Array(line.prefix(2)), [150_000, 145_800])
         XCTAssertEqual(line.last, 236_600)
-        let all = ReportMath.forecastPlan(forecast, accounts: [], months: 3, start: today, through: through)
+        let all = ReportMath.forecastPlan(forecast, accounts: [], start: today, through: through)
         XCTAssertEqual(all.events.map(\.payee), ["Rent", "Shop", "Salary"])
         let ctx = ReportMath.parseBudget(budget(), today: today)
-        let view = ReportMath.forecastView(forecast, ctx, accounts: ["b1", "b2"], months: 3, everyday: nil, start: today)
+        let view = ReportMath.forecastView(forecast, ctx, accounts: ["b1", "b2"], months: 3, start: today)
         XCTAssertEqual(view.tiles[0].value, "1,500.00")
         XCTAssertEqual(view.tiles[0].note, "in 2 budget accounts")
         XCTAssertEqual(view.everydayText, "290.00")
         XCTAssertNil(view.suggestion)
-        XCTAssertEqual(ReportMath.forecastView(forecast, ctx, accounts: ["b1", "b2"], months: 3, everyday: 100, start: today).suggestion,
-                       "Use the suggested 290.00")
+        XCTAssertEqual(view.footnote, "Balances here count known transactions only.")
+        XCTAssertNil(view.expected, "it goes by what came in: nothing typed to change")
+        var typed = forecast
+        typed.ahead.everyday = 100
+        typed.ahead.everydayTyped = true
+        let edited = ReportMath.forecastView(typed, ctx, accounts: ["b1", "b2"], months: 3, start: today)
+        XCTAssertEqual(edited.suggestion, "Use the suggested 290.00")
+        XCTAssertEqual(edited.help, "Typed by you, and kept with the budget.")
     }
 
     func testIncomeAgainstExpenseMatchesTheDesktopTiles() {

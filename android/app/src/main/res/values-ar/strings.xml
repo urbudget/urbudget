@@ -1219,7 +1219,41 @@
     <string name="report_known_money_out">الصادر المعروف</string>
     <string name="report_scheduled_or_entered">مجدول أو مُدخل</string>
     <string name="report_use_suggested">استخدام المبلغ المقترح \u2068%1$s\u2069</string>
-    <string name="report_forecast_help">الإنفاق غير المجدول موزَّعًا بالتساوي على الأيام. بلغ متوسط أشهرك الثلاثة الأخيرة \u2068%1$s\u2069 شهريًا؛ ويغطي الإنفاق المجدول نحو \u2068%2$s\u2069 شهريًا، ما يقترح \u2068%3$s\u2069 للباقي.</string>
+    <string name="report_forecast_typed">كتبته أنت، ويُحفظ مع الميزانية.</string>
+    <string name="report_forecast_from_targets">من أهدافك الشهرية، موزَّعًا بالتساوي على الأيام. والفواتير التي لها يوم استحقاق تأتي في يومها.</string>
+    <plurals name="report_forecast_from_both">
+        <item quantity="zero">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 شهر (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
+        <item quantity="one">من أهدافك الشهرية وإنفاق الشهر الماضي (\u2068%2$s\u2069). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
+        <item quantity="two">من أهدافك الشهرية وإنفاق آخر شهرين (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
+        <item quantity="few">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 أشهر (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
+        <item quantity="many">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 شهر (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
+        <item quantity="other">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 شهر (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
+    </plurals>
+    <plurals name="report_forecast_from_history">
+        <item quantity="zero">بلغ متوسط آخر \u2068%1$s\u2069 شهر \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
+        <item quantity="one">بلغ إنفاق الشهر الماضي \u2068%2$s\u2069. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
+        <item quantity="two">بلغ متوسط آخر شهرين \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
+        <item quantity="few">بلغ متوسط آخر \u2068%1$s\u2069 أشهر \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
+        <item quantity="many">بلغ متوسط آخر \u2068%1$s\u2069 شهر \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
+        <item quantity="other">بلغ متوسط آخر \u2068%1$s\u2069 شهر \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
+    </plurals>
+    <string name="report_forecast_from_nothing">اكتب ما تنفقه عادةً في الشهر، أو حدِّد أهدافًا شهرية، لترى إلى أين يتجه مالك.</string>
+    <string name="report_income_expected">دخلك المتوقع، مطروحًا منه ما هو مجدول.</string>
+    <plurals name="report_income_history">
+        <item quantity="zero">ما دخل في آخر \u2068%1$s\u2069 شهر، مطروحًا منه ما هو مجدول.</item>
+        <item quantity="one">ما دخل في الشهر الماضي، مطروحًا منه ما هو مجدول.</item>
+        <item quantity="two">ما دخل في آخر شهرين، مطروحًا منه ما هو مجدول.</item>
+        <item quantity="few">ما دخل في آخر \u2068%1$s\u2069 أشهر، مطروحًا منه ما هو مجدول.</item>
+        <item quantity="many">ما دخل في آخر \u2068%1$s\u2069 شهر، مطروحًا منه ما هو مجدول.</item>
+        <item quantity="other">ما دخل في آخر \u2068%1$s\u2069 شهر، مطروحًا منه ما هو مجدول.</item>
+    </plurals>
+    <string name="report_income_none">أضف الدخل الذي تتوقعه كل شهر.</string>
+    <string name="report_income_scheduled">يغطيه دخلك المجدول.</string>
+    <string name="report_income_arrives">يصل في يوم \u2068%1$s\u2069.</string>
+    <string name="report_income_spread">موزَّعًا على الشهر حتى تختار يوم الراتب.</string>
+    <string name="report_target_suffix">\u2068%1$s\u2069 · هدف</string>
+    <string name="report_expected_suffix">\u2068%1$s\u2069 · متوقع</string>
+    <string name="report_from_target">من هدفك</string>
     <string name="report_chosen_accounts_suffix">\u2068%1$s\u2069 · الحسابات المختارة</string>
 
     <!-- Reports: the overview, report pages and their sheets -->
@@ -1258,7 +1292,7 @@
     <string name="reports_empty_detail">اختر فترة أخرى أو امسح عوامل التصفية.</string>
     <string name="reports_categories_filter">الفئات</string>
     <string name="reports_everyday">الإنفاق اليومي</string>
-    <string name="reports_everyday_help">الإنفاق غير المجدول موزَّعًا بالتساوي على الأيام.</string>
+    <string name="reports_everyday_help">الإنفاق غير المجدول موزَّعًا بالتساوي على الأيام. اتركه فارغًا لاستخدام المبلغ المقترح.</string>
     <string name="reports_everyday_field">الإنفاق اليومي شهريًا (\u2068%1$s\u2069)</string>
     <string name="reports_everyday_a_month">الإنفاق اليومي شهريًا</string>
     <string name="reports_change_everyday">تغيير الإنفاق اليومي</string>
@@ -1325,6 +1359,15 @@
     <string name="reports_nothing_ahead">لا توجد معاملات مجدولة أو مُدخَلة لتواريخ لاحقة.</string>
     <string name="reports_schedule_more">جدوِل دخلك وفواتيرك لتصبح هذه التوقعات أدق.</string>
     <string name="reports_known_balances">تحتسب الأرصدة هنا المعاملات المعروفة فقط.</string>
+    <string name="reports_planned_balances">تحتسب الأرصدة هنا المعاملات المعروفة، والفواتير والدخل من خطتك؛ لا الإنفاق اليومي.</string>
+    <string name="reports_income_a_month">الدخل شهريًا</string>
+    <string name="reports_change_income">تغيير الدخل ويوم الراتب</string>
+    <string name="reports_income_title">الدخل</string>
+    <string name="reports_income_help">الدخل الذي تتوقعه كل شهر. اتركه فارغًا ليُحتسب مما دخل مؤخرًا.</string>
+    <string name="reports_income_field">الدخل شهريًا (\u2068%1$s\u2069)</string>
+    <string name="reports_payday">يوم الراتب</string>
+    <string name="reports_payday_spread">موزَّع على الشهر</string>
+    <string name="reports_whole_budget_only">ما تكتبه هنا والدخل المتوقع والأهداف لا تُحتسب إلا عندما يعرض التوقع جميع حسابات الميزانية.</string>
     <string name="reports_range_help">يستخدم «تطبيق» الأشهر المخصّصة، أما الفترة الجاهزة فتُطبَّق فور اختيارها.</string>
     <string name="search_named">بحث في \u2068%1$s\u2069</string>
     <string name="nothing_matches">لا شيء يطابق.</string>

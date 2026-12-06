@@ -75,10 +75,14 @@ it("keeps exact income/payee, multi-category and budget-side transfer semantics"
 
 it("requests the selected accounts' spending history again when forecast account selection changes", async () => {
   const b = budget();
-  read.mockImplementation(async (_b, _command, args) => ({
-    balances: { checking: 1000000, savings: 1000000 }, events: [],
-    recentSpending: args.accountIds.includes("savings") ? 0 : 300000,
-  }));
+  read.mockImplementation(async (_b, _command, args) => {
+    const everyday = args.accountIds.includes("savings") ? 0 : 300000;
+    return {
+      balances: { checking: 1000000, savings: 1000000 }, events: [], recentSpending: everyday,
+      ahead: { everyday, suggested: everyday, everydaySource: "history", everydayTyped: false, historyMonths: 3, historySpending: everyday, covered: 0,
+        income: 0, incomeMonthly: 0, incomeSource: "none", payday: null, paydayTyped: false, wholeBudget: false, planned: [], change: [] },
+    };
+  });
   const view = render(<Forecast budget={b} accounts={new Set(["checking"])} inspect={vi.fn()} />);
   await waitFor(() => expect(screen.getByLabelText("Everyday spending a month")).toHaveProperty("value", "$3,000.00"));
   const previousRead = read.mock.calls.at(-1)![3] as AbortSignal;

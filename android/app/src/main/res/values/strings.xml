@@ -1098,7 +1098,29 @@
     <string name="report_known_money_out">Known money out</string>
     <string name="report_scheduled_or_entered">scheduled or entered</string>
     <string name="report_use_suggested">Use the suggested %1$s</string>
-    <string name="report_forecast_help">Spending that isn\'t scheduled, spread evenly over each day. Your last three months averaged %1$s a month; scheduled spending covers about %2$s a month, which suggests %3$s for the rest.</string>
+    <string name="report_forecast_typed">Typed by you, and kept with the budget.</string>
+    <string name="report_forecast_from_targets">From your monthly targets, spread evenly over each day. Bills with a due day come on that day.</string>
+    <plurals name="report_forecast_from_both">
+        <item quantity="one">From your monthly targets and last month\'s spending (%2$s). Each month you record counts for more, until three.</item>
+        <item quantity="other">From your monthly targets and your last %1$s months of spending (%2$s a month). Each month you record counts for more, until three.</item>
+    </plurals>
+    <plurals name="report_forecast_from_history">
+        <item quantity="one">Last month\'s spending came to %2$s. Scheduled spending and bills from targets cover about %3$s of it, which leaves %4$s.</item>
+        <item quantity="other">Your last %1$s months averaged %2$s a month. Scheduled spending and bills from targets cover about %3$s of it, which leaves %4$s.</item>
+    </plurals>
+    <string name="report_forecast_from_nothing">Type what you usually spend in a month, or set monthly targets, to see where your money is heading.</string>
+    <string name="report_income_expected">Your expected income, less what\'s already scheduled.</string>
+    <plurals name="report_income_history">
+        <item quantity="one">What came in last month, less what\'s already scheduled.</item>
+        <item quantity="other">What came in over your last %1$s months, less what\'s already scheduled.</item>
+    </plurals>
+    <string name="report_income_none">Add the income you expect each month.</string>
+    <string name="report_income_scheduled">Your scheduled income covers it.</string>
+    <string name="report_income_arrives">It arrives on the %1$s.</string>
+    <string name="report_income_spread">Spread over the month until you choose a payday.</string>
+    <string name="report_target_suffix">%1$s · target</string>
+    <string name="report_expected_suffix">%1$s · expected</string>
+    <string name="report_from_target">From your target</string>
     <string name="report_chosen_accounts_suffix">%1$s · chosen accounts</string>
 
     <!-- Reports: the overview, report pages and their sheets -->
@@ -1129,7 +1151,7 @@
     <string name="reports_empty_detail">Choose another range or clear the filters.</string>
     <string name="reports_categories_filter">Categories</string>
     <string name="reports_everyday">Everyday spending</string>
-    <string name="reports_everyday_help">Spending that isn\'t scheduled, spread evenly over each day.</string>
+    <string name="reports_everyday_help">Spending that isn\'t scheduled, spread evenly over each day. Leave it empty to use the suggestion.</string>
     <string name="reports_everyday_field">Everyday spending a month (%1$s)</string>
     <string name="reports_everyday_a_month">Everyday spending a month</string>
     <string name="reports_change_everyday">Change everyday spending</string>
@@ -1192,6 +1214,15 @@
     <string name="reports_nothing_ahead">Nothing is scheduled or entered for later dates.</string>
     <string name="reports_schedule_more">Schedule your income and bills to make this forecast more exact.</string>
     <string name="reports_known_balances">Balances here count known transactions only.</string>
+    <string name="reports_planned_balances">Balances here count known transactions, and bills and income from your plan; not everyday spending.</string>
+    <string name="reports_income_a_month">Income a month</string>
+    <string name="reports_change_income">Change income and payday</string>
+    <string name="reports_income_title">Income</string>
+    <string name="reports_income_help">The income you expect each month. Leave it empty to go by what came in lately.</string>
+    <string name="reports_income_field">Income a month (%1$s)</string>
+    <string name="reports_payday">Payday</string>
+    <string name="reports_payday_spread">Spread over the month</string>
+    <string name="reports_whole_budget_only">What you type here, expected income and targets count only when the forecast shows all budget accounts.</string>
     <string name="reports_range_help">Apply uses the custom months. A preset applies as soon as you choose it.</string>
     <string name="search_named">Search %1$s</string>
     <string name="nothing_matches">Nothing matches.</string>

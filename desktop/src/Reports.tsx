@@ -504,6 +504,7 @@ export function Reports({
   month,
   onInspect,
   onOpenAccount,
+  edit,
 }: {
   budget: Budget;
   /** Keys what the reports leave out, which each budget remembers. */
@@ -513,6 +514,8 @@ export function Reports({
   onInspect: (filter: RegisterFilter) => void;
   /** Opens an account's own page: its Holdings view, for one with holdings. */
   onOpenAccount?: (accountId: string) => void;
+  /** Changes the budget: what the Forecast assumes is kept with it. */
+  edit?: (fn: (b: Budget) => void) => void;
 }) {
   const toast = useToast();
   const language = useLanguage();
@@ -846,7 +849,7 @@ export function Reports({
           />
         )}
         {forecasting ? (
-            <Forecast budget={budget} accounts={accounts} inspect={inspect} />
+            <Forecast budget={budget} accounts={accounts} inspect={inspect} edit={edit} />
           ) : investing ? (
             <Investing
               report={view.id as InvestmentsReport}

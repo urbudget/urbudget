@@ -381,6 +381,17 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             else { notes.push(json!({"month":format!("{month}-01"),"note":note})); }
             if action.get("expectedIncome").is_some() { b.extra.insert("expectedIncome".into(), action["expectedIncome"].clone()); }
         }
+        // What the Forecast assumes: everyday spending a month, the income expected each month and
+        // the day it comes. Only the ones given change; null clears one.
+        "setForecast" => {
+            for (key, field) in [("everyday", "forecastEveryday"), ("expectedIncome", "expectedIncome"), ("payday", "payday")] {
+                match action.get(key) {
+                    None => {}
+                    Some(Value::Null) => { b.extra.remove(field); }
+                    Some(value) => { b.extra.insert(field.into(), value.clone()); }
+                }
+            }
+        }
         "organizeCategory" => {
             let id = strarg(action, "id")?;
             let group = strarg(action, "group")?.trim();

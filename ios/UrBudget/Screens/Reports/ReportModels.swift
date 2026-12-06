@@ -456,21 +456,60 @@ struct ReportForecastEvent: Equatable, Sendable {
     var needsCategory = false
 }
 
+/// A bill from a target on its due date (with its category), or income on payday.
+struct ReportPlannedEvent: Equatable, Sendable {
+    var date: String
+    var amount: Int64
+    var categoryId: String?
+}
+
+/// What the forecast assumes beyond the known transactions (the engine's ahead.rs): everyday
+/// spending a month spread over each day, what it would be untyped (`suggested`) and where that
+/// comes from, the income it adds and on what payday, and the bills and income it plans.
+/// `change` is what all this adds to the known balance by the end of each day from today.
+struct ReportForecastAhead: Equatable, Sendable {
+    var everyday: Int64 = 0
+    var suggested: Int64 = 0
+    var everydaySource = "none"
+    var everydayTyped = false
+    var historyMonths = 0
+    var historySpending: Int64 = 0
+    var covered: Int64 = 0
+    var income: Int64 = 0
+    var incomeMonthly: Int64 = 0
+    var incomeSource = "none"
+    var payday: Int?
+    var paydayTyped = false
+    var wholeBudget = false
+    var planned: [ReportPlannedEvent] = []
+    var change: [Int64] = []
+}
+
 struct ReportForecastData: Sendable {
     var balances: ReportAmounts
     var events: [ReportForecastEvent]
     var recentSpending: Int64
+    var ahead = ReportForecastAhead()
 }
 
-/// The known part of a forecast: chosen accounts, their events and the balance at the end of each day.
+/// A line of Coming up: a known transaction, or a bill or income from the plan.
+struct ReportForecastItem: Sendable {
+    var date: String
+    var amount: Int64
+    var event: ReportForecastEvent?
+    var planned: ReportPlannedEvent?
+}
+
+/// The known part of a forecast and what it assumes: chosen accounts, their events, the balance at
+/// the end of each day, and Coming up's lines with the balance after each.
 struct ReportForecastPlan: Sendable {
     var ids: [String]
     var events: [ReportForecastEvent]
     var opening: Int64
-    var scheduledSpending: Double
-    var suggested: Int64
+    var ahead: ReportForecastAhead
     var days: [String]
     var knownLine: [Int64]
+    var items: [ReportForecastItem]
     var balances: [Int64]
 }
 
@@ -495,6 +534,16 @@ struct ReportForecastModel: Hashable, Sendable {
     var help: String
     var count: String
     var rows: [ReportForecastRow]
+    /// The income it assumes a month (before what's scheduled is taken off), what that is, and when it comes.
+    var income: Int64 = 0
+    var incomeText = ""
+    var incomeHelp = ""
+    var payday: Int?
+    /// Expected income and targets count only when the forecast is of every open budget account.
+    var wholeBudget = true
+    var footnote = ""
+    /// The budget's expected income when that's what it goes by; nil when it goes by what came in.
+    var expected: Int64?
 }
 
 struct ReportDrillLine: Identifiable, Hashable, Sendable {
@@ -2060,13 +2109,13 @@ extension ReportMath {
     /// ahead and when, over the forecast's line, with the everyday spending the report suggests.
     static func forecastCard(_ data: ReportForecastData, _ ctx: ReportBudget, today: String) -> ReportOverviewCard {
         let months = overviewMonthsAhead
-        let plan = forecastPlan(data, accounts: [], months: months, start: today, through: addMonths(day: today, months))
-        let line = forecastLine(plan.knownLine, monthly: plan.suggested)
+        let plan = forecastPlan(data, accounts: [], start: today, through: addMonths(day: today, months))
+        let line = forecastLine(plan)
         var low = 0
         for (index, value) in line.enumerated() where value < line[low] { low = index }
         let lowest = line.indices.contains(low) ? line[low] : plan.opening
         let when = low == 0 ? String(localized: "today") : Money.date(plan.days[low])
-        let chart = forecastView(data, ctx, accounts: [], months: months, everyday: nil, start: today).chart
+        let chart = forecastView(data, ctx, accounts: [], months: months, start: today).chart
         return ReportOverviewCard(id: "forecast", figure: ctx.money(lowest), negative: lowest < 0,
                                   note: String(localized: "Lowest balance ahead") + " · " + when,
                                   line: chart.without([String(localized: "Known transactions only")]))
@@ -2139,6 +2188,15 @@ extension ReportMath {
             let text = value.text(key)
             return text.isEmpty ? nil : text
         }
+        let a = json["ahead"]
+        let payday = a["payday"].isNull ? nil : Int(a.long("payday"))
+        let ahead = ReportForecastAhead(
+            everyday: a.long("everyday"), suggested: a.long("suggested"), everydaySource: optional(a, "everydaySource") ?? "none",
+            everydayTyped: a["everydayTyped"] == .bool(true), historyMonths: Int(a.long("historyMonths")), historySpending: a.long("historySpending"),
+            covered: a.long("covered"), income: a.long("income"), incomeMonthly: a.long("incomeMonthly"), incomeSource: optional(a, "incomeSource") ?? "none",
+            payday: payday.flatMap { (1...31).contains($0) ? $0 : nil }, paydayTyped: a["paydayTyped"] == .bool(true), wholeBudget: a["wholeBudget"] == .bool(true),
+            planned: a.rows("planned").map { ReportPlannedEvent(date: $0.text("date"), amount: $0.long("amount"), categoryId: optional($0, "categoryId")) },
+            change: a["change"].array.map(\.int))
         return ReportForecastData(
             balances: ReportAmounts(json: json["balances"]),
             events: json.rows("events").map { e in
@@ -2147,19 +2205,16 @@ extension ReportMath {
                                     invested: e["invested"] == .bool(true), spending: e.long("spending"),
                                     needsCategory: e["needsCategory"] == .bool(true))
             },
-            recentSpending: json.long("recentSpending"))
+            recentSpending: json.long("recentSpending"),
+            ahead: ahead)
     }
 
-    static func forecastPlan(_ data: ReportForecastData, accounts: Set<String>, months: Int, start: String, through: String) -> ReportForecastPlan {
+    static func forecastPlan(_ data: ReportForecastData, accounts: Set<String>, start: String, through: String) -> ReportForecastPlan {
         let ids = data.balances.keys.filter { chosen(accounts, $0) }
         let idSet = Set(ids)
         // Moves between two of the chosen accounts don't change their total.
         let events = data.events.filter { idSet.contains($0.accountId) && !($0.peerId.map(idSet.contains) ?? false) }
         let opening = ids.map { data.balances[$0] ?? 0 }.reportSum
-        // What the recent average already holds of the scheduled events, counted as Reports count it,
-        // so spending with no category yet isn't counted again as everyday spending.
-        let scheduled = Double(events.filter { $0.scheduleId != nil }.map(\.spending).reportSum) / Double(Swift.max(1, months))
-        let suggested = Swift.max(0, jround(Double(data.recentSpending) - scheduled))
         let days = days(from: start, through: through, limit: 2000)
         var byDay: [String: Int64] = [:]
         for event in events { byDay[event.date] = (byDay[event.date] ?? 0) &+ event.amount }
@@ -2168,25 +2223,80 @@ extension ReportMath {
             known = known &+ (byDay[day] ?? 0)
             return known
         }
+        // Known and planned in date order, money in first on a day, as the engine orders each.
+        let knownItems: [ReportForecastItem] = events.map { ReportForecastItem(date: $0.date, amount: $0.amount, event: $0) }
+        let plannedItems: [ReportForecastItem] = data.ahead.planned.map { ReportForecastItem(date: $0.date, amount: $0.amount, planned: $0) }
+        func before(_ a: (offset: Int, element: ReportForecastItem), _ b: (offset: Int, element: ReportForecastItem)) -> Bool {
+            if a.element.date != b.element.date { return a.element.date < b.element.date }
+            if a.element.amount != b.element.amount { return a.element.amount > b.element.amount }
+            return a.offset < b.offset
+        }
+        let items = (knownItems + plannedItems).enumerated().sorted(by: before).map(\.element)
         var running = opening
-        let balances = events.map { event -> Int64 in
-            running = running &+ event.amount
+        let balances = items.map { item -> Int64 in
+            running = running &+ item.amount
             return running
         }
-        return ReportForecastPlan(ids: ids, events: events, opening: opening, scheduledSpending: scheduled, suggested: suggested,
-                                  days: days, knownLine: knownLine, balances: balances)
+        return ReportForecastPlan(ids: ids, events: events, opening: opening, ahead: data.ahead, days: days, knownLine: knownLine,
+                                  items: items, balances: balances)
     }
 
-    /// The known balance less an even amount of everyday spending each day.
-    static func forecastLine(_ knownLine: [Int64], monthly: Int64) -> [Int64] {
-        let perDay = Double(monthly) * 12 / 365
-        return knownLine.enumerated().map { i, value in jround(Double(value) - perDay * Double(i)) }
+    /// The balance each day: the known one with what the forecast assumes added. With `monthly` of
+    /// everyday spending other than the figures', the difference is spread over the days.
+    static func forecastLine(_ plan: ReportForecastPlan, monthly: Int64? = nil) -> [Int64] {
+        let change = plan.ahead.change
+        let extra = Double((monthly ?? plan.ahead.everyday) &- plan.ahead.everyday) * 12 / 365
+        return plan.knownLine.enumerated().map { i, value in
+            value &+ (i < change.count ? change[i] : change.last ?? 0) &- jround(extra * Double(i))
+        }
     }
 
-    static func forecastView(_ data: ReportForecastData, _ ctx: ReportBudget, accounts: Set<String>, months: Int, everyday: Int64?, start: String) -> ReportForecastModel {
-        let plan = forecastPlan(data, accounts: accounts, months: months, start: start, through: addMonths(day: start, months))
-        let monthly = everyday ?? plan.suggested
-        let line = forecastLine(plan.knownLine, monthly: monthly)
+    /// Where everyday spending comes from, in a sentence.
+    static func everydayHelp(_ a: ReportForecastAhead, _ ctx: ReportBudget) -> String {
+        let recent = ctx.money(a.historySpending)
+        let covered = ctx.money(a.covered)
+        let suggested = ctx.money(a.suggested)
+        if a.everydayTyped { return String(localized: "Typed by you, and kept with the budget.") }
+        switch (a.everydaySource, a.historyMonths) {
+        case ("targets", _):
+            return String(localized: "From your monthly targets, spread evenly over each day. Bills with a due day come on that day.")
+        case ("both", 1):
+            return String(localized: "From your monthly targets and last month's spending (\(recent)). Each month you record counts for more, until three.")
+        case ("both", _):
+            return String(localized: "From your monthly targets and your last 2 months of spending (\(recent) a month). Each month you record counts for more, until three.")
+        case ("history", 1):
+            return String(localized: "Last month's spending came to \(recent). Scheduled spending and bills from targets cover about \(covered) of it, which leaves \(suggested).")
+        case ("history", 2):
+            return String(localized: "Your last 2 months averaged \(recent) a month. Scheduled spending and bills from targets cover about \(covered) of it, which leaves \(suggested).")
+        case ("history", _):
+            return String(localized: "Your last 3 months averaged \(recent) a month. Scheduled spending and bills from targets cover about \(covered) of it, which leaves \(suggested).")
+        default:
+            // Some accounts only: nothing to type there, as the note under it says.
+            return a.wholeBudget ? String(localized: "Type what you usually spend in a month, or set monthly targets, to see where your money is heading.") : ""
+        }
+    }
+
+    /// Where the income comes from, and when it arrives.
+    static func incomeHelp(_ a: ReportForecastAhead) -> String {
+        let from = switch (a.incomeSource, a.historyMonths) {
+        case ("expected", _): String(localized: "Your expected income, less what's already scheduled.")
+        case ("history", 1): String(localized: "What came in last month, less what's already scheduled.")
+        case ("history", 2): String(localized: "What came in over your last 2 months, less what's already scheduled.")
+        case ("history", _): String(localized: "What came in over your last 3 months, less what's already scheduled.")
+        default: a.wholeBudget ? String(localized: "Add the income you expect each month.") : ""
+        }
+        if a.incomeMonthly > 0 && a.income == 0 { return String(localized: "Your scheduled income covers it.") }
+        if a.income == 0 { return from }
+        let when = a.payday.map { String(localized: "It arrives on the \(Dates.ordinal($0)).") }
+            ?? String(localized: "Spread over the month until you choose a payday.")
+        return from + " " + when
+    }
+
+    static func forecastView(_ data: ReportForecastData, _ ctx: ReportBudget, accounts: Set<String>, months: Int, start: String) -> ReportForecastModel {
+        let plan = forecastPlan(data, accounts: accounts, start: start, through: addMonths(day: start, months))
+        let a = plan.ahead
+        let monthly = a.everyday
+        let line = forecastLine(plan)
         var low = 0
         for (index, value) in line.enumerated() where value < line[low] { low = index }
         let lowest = line.indices.contains(low) ? line[low] : plan.opening
@@ -2206,20 +2316,29 @@ extension ReportMath {
            title: { Money.date($0) })
         let noPayee = String(localized: "No payee")
         let entered = " · " + String(localized: "entered")
-        let rows = plan.events.enumerated().map { i, e -> ReportForecastRow in
-            let peer = ctx.accountName(e.peerId)
-            let other = e.peerId != nil ? String(localized: "Transfer: \(peer)")
-                : e.categoryId.map { categoryName[$0] ?? "" } ?? (e.needsCategory ? ReportMath.needsCategory : String(localized: "Unassigned"))
-            return ReportForecastRow(key: "\(i):\(e.date):\(e.scheduleId ?? "null"):\(e.accountId)",
-                                     title: (e.payee.isEmpty ? noPayee : e.payee) + (e.scheduleId == nil ? entered : ""),
-                                     detail: [Money.date(e.date), ctx.accountName(e.accountId), other].filter { !$0.isEmpty }.joined(separator: " · "),
-                                     amount: ctx.money(e.amount), amountPositive: e.amount >= 0, balance: ctx.money(plan.balances[i]),
+        let rows = plan.items.enumerated().map { i, item -> ReportForecastRow in
+            let title: String
+            let other: String
+            if let e = item.event {
+                let peer = ctx.accountName(e.peerId)
+                title = (e.payee.isEmpty ? noPayee : e.payee) + (e.scheduleId == nil ? entered : "")
+                other = [ctx.accountName(e.accountId), e.peerId != nil ? String(localized: "Transfer: \(peer)")
+                    : e.categoryId.map { categoryName[$0] ?? "" } ?? (e.needsCategory ? ReportMath.needsCategory : String(localized: "Unassigned"))]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+            } else if let category = item.planned?.categoryId {
+                title = (categoryName[category] ?? "") + " · " + String(localized: "target")
+                other = String(localized: "From your target")
+            } else {
+                title = String(localized: "Income") + " · " + String(localized: "expected")
+                other = String(localized: "Unassigned")
+            }
+            let key = item.event.map { "\($0.scheduleId ?? "null"):\($0.accountId)" } ?? (item.planned?.categoryId ?? "income")
+            return ReportForecastRow(key: "\(i):\(item.date):\(key)", title: title,
+                                     detail: [Money.date(item.date), other].filter { !$0.isEmpty }.joined(separator: " · "),
+                                     amount: ctx.money(item.amount), amountPositive: item.amount >= 0, balance: ctx.money(plan.balances[i]),
                                      balanceNegative: plan.balances[i] < 0)
         }
         let fromToday = ctx.signed(end &- plan.opening)
-        let suggested = ctx.money(plan.suggested)
-        let recent = ctx.money(data.recentSpending)
-        let scheduled = ctx.money(rounding: plan.scheduledSpending)
         let scheduledOrEntered = String(localized: "scheduled or entered")
         return ReportForecastModel(tiles: [
             ReportTile(label: today, value: ctx.money(plan.opening), note: String(localized: "in \(plan.ids.count) budget accounts", locale: .app)),
@@ -2232,9 +2351,13 @@ extension ReportMath {
         ], chart: chart, legend: [ReportLegendItem(label: forecast, color: 0, line: true),
                                   ReportLegendItem(label: knownOnly, color: 1, line: true, dashed: true)],
            everyday: monthly, everydayText: ctx.money(monthly),
-           suggestion: everyday != nil && everyday != plan.suggested ? String(localized: "Use the suggested \(suggested)") : nil,
-           help: String(localized: "Spending that isn't scheduled, spread evenly over each day. Your last three months averaged \(recent) a month; scheduled spending covers about \(scheduled) a month, which suggests \(suggested) for the rest."),
-           count: String(localized: "\(plan.events.count) transactions", locale: .app), rows: rows)
+           suggestion: a.everydayTyped && monthly != a.suggested ? String(localized: "Use the suggested \(ctx.money(a.suggested))") : nil,
+           help: everydayHelp(a, ctx),
+           count: String(localized: "\(plan.items.count) transactions", locale: .app), rows: rows,
+           income: a.incomeMonthly, incomeText: ctx.money(a.incomeMonthly), incomeHelp: incomeHelp(a), payday: a.payday, wholeBudget: a.wholeBudget,
+           footnote: a.planned.isEmpty ? String(localized: "Balances here count known transactions only.")
+               : String(localized: "Balances here count known transactions, and bills and income from your plan; not everyday spending."),
+           expected: a.incomeSource == "expected" ? a.incomeMonthly : nil)
     }
 
     // MARK: The transactions behind a figure

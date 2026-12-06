@@ -608,7 +608,6 @@ private struct ReportForecastKey: Hashable {
 
 private struct ReportForecastViewKey: Hashable {
     var data: ReportForecastKey
-    var everyday: Int64?
 }
 
 private struct ReportTaskKey<Key: Hashable>: Hashable {
@@ -711,7 +710,6 @@ private struct ReportPage: View {
     @State private var chartAccounts: [String: Int]?
     @State private var payeeQuery = ""
     @State private var ahead = 6
-    @State private var everyday: Int64?
     @State private var forecastData: ReportScoped<ReportForecastKey, ReportForecastData>?
     @State private var forecastFailure: ReportScoped<ReportForecastKey, String>?
     @State private var forecastShown: ReportScoped<ReportForecastViewKey, ReportForecastModel>?
@@ -721,6 +719,7 @@ private struct ReportPage: View {
     /// Export CSV was chosen in the filters' sheet: the file is asked for once the sheet has closed.
     @State private var exportAsked = false
     @State private var editingEveryday = false
+    @State private var editingIncome = false
     @State private var exportFile: TextFile?
     @State private var exportName = "urbudget-report.csv"
     @State private var exporting = false
@@ -830,7 +829,7 @@ private struct ReportPage: View {
     var body: some View {
         let key = currentKey()
         let viewKey = ReportViewKey(data: key, id: id, options: options, scope: scope(key))
-        let forecastViewKey = ReportForecastViewKey(data: forecastKey, everyday: everyday)
+        let forecastViewKey = ReportForecastViewKey(data: forecastKey)
         ScrollViewReader { proxy in
             content(key: key, viewKey: viewKey, proxy: proxy)
         }
@@ -863,7 +862,6 @@ private struct ReportPage: View {
             chartAccounts = nil
             payeeQuery = ""
             ahead = 6
-            everyday = nil
             exportError = nil
             // The report opens on this view the next time, this session.
             if group == nil { filters.views[info.report] = id }
@@ -879,7 +877,10 @@ private struct ReportPage: View {
                               earliest: context?.earliestMonth ?? Dates.currentMonth)
         }
         .sheet(isPresented: $editingEveryday) {
-            ReportEverydaySheet(current: forecastShown?.value.everyday ?? 0) { everyday = $0 }
+            ReportEverydaySheet(current: forecastShown?.value.everyday ?? 0) { try await setForecast(["everyday": $0.map(JSON.int) ?? .null]) }
+        }
+        .sheet(isPresented: $editingIncome) {
+            ReportIncomeSheet(expected: forecastShown?.value.expected, payday: forecastShown?.value.payday ?? 0) { try await setForecast($0) }
         }
         .fileExporter(isPresented: $exporting, document: exportFile, contentType: .commaSeparatedText, defaultFilename: exportName) { result in
             if case .failure(let error) = result { exportError = error.localizedDescription }
@@ -1042,11 +1043,11 @@ private struct ReportPage: View {
         // Only this forecast's months, accounts and spending stand in while it's worked out again.
         let same = forecastShown.map { held in
             held.scope.data.today == key.today && held.scope.data.months == key.months && held.scope.data.accounts == key.accounts
-                && held.scope.everyday == everyday
         } ?? false
         let stale = same && forecastShown?.scope.data != key
         return ReportForecastBody(model: same ? forecastShown?.value : nil, stale: stale, slow: slow, error: failed, ahead: $ahead,
-                                  retry: { attempt += 1 }, editEveryday: { editingEveryday = true }, useSuggested: { everyday = nil })
+                                  retry: { attempt += 1 }, editEveryday: { editingEveryday = true },
+                                  useSuggested: { Task { try? await setForecast(["everyday": .null]) } }, editIncome: { editingIncome = true })
     }
 
     private func drillRequest(_ key: ReportKey, _ target: ReportDrillTarget) -> ReportDrillRequest {
@@ -1265,6 +1266,13 @@ private struct ReportPage: View {
         }
     }
 
+    /// What the Forecast assumes is kept with the budget (the engine's setForecast), so every device shows the same.
+    private func setForecast(_ values: [String: JSON]) async throws {
+        var action: [String: JSON] = ["type": "setForecast"]
+        action.merge(values) { _, new in new }
+        try await store.committingWorkflow(.object(action))
+    }
+
     private func buildForecast(_ viewKey: ReportForecastViewKey) async {
         guard let figures = forecastData?.forScope(viewKey.data), forecastShown?.scope != viewKey, viewKey.data.version == store.version else { return }
         let budget = store.budget
@@ -1272,7 +1280,7 @@ private struct ReportPage: View {
         let key = viewKey.data
         let model = await Task.detached(priority: .userInitiated) {
             ReportMath.forecastView(figures, cache.get(version: key.version, budget: budget), accounts: Set(key.accounts), months: key.months,
-                                    everyday: viewKey.everyday, start: key.today)
+                                    start: key.today)
         }.value
         guard !Task.isCancelled else { return }
         forecastShown = ReportScoped(scope: viewKey, value: model)
@@ -1605,14 +1613,16 @@ private struct ReportFilterSheet: View {
     }
 }
 
-/// The everyday spending a forecast assumes, typed in.
+/// The everyday spending a forecast assumes, typed in; left empty, the suggestion.
 private struct ReportEverydaySheet: View {
-    var onSave: (Int64) -> Void
+    var current: Int64
+    var onSave: (Int64?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @State private var error: String?
 
-    init(current: Int64, onSave: @escaping (Int64) -> Void) {
+    init(current: Int64, onSave: @escaping (Int64?) async throws -> Void) {
+        self.current = current
         self.onSave = onSave
         _text = State(initialValue: Money.editable(current))
     }
@@ -1624,7 +1634,7 @@ private struct ReportEverydaySheet: View {
                     AmountField(title: String(localized: "Everyday spending a month"), text: $text)
                     FormErrorView(message: error)
                 } footer: {
-                    Text("Spending that isn't scheduled, spread evenly over each day.")
+                    Text("Spending that isn't scheduled, spread evenly over each day. Leave it empty to use the suggestion.")
                 }
             }
             .navigationTitle("Everyday spending")
@@ -1633,11 +1643,78 @@ private struct ReportEverydaySheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        do {
-                            onSave(abs(try Money.parse(text)))
-                            dismiss()
-                        } catch {
-                            self.error = BudgetStore.readable(error)
+                        Task {
+                            do {
+                                let blank = text.trimmingCharacters(in: .whitespaces).isEmpty
+                                let amount: Int64? = blank ? nil : abs(try Money.parse(text))
+                                if amount != current { try await onSave(amount) }
+                                dismiss()
+                            } catch {
+                                self.error = BudgetStore.readable(error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .sheetDetents([.medium])
+    }
+}
+
+/// The income a forecast assumes each month, kept as the budget's expected income (left empty, it
+/// goes by what came in lately), and the day it comes, or spread over the month.
+private struct ReportIncomeSheet: View {
+    /// The budget's expected income, nil while it goes by what came in, and the payday shown
+    /// (typed or learned; 0 spread over the month). Only what's changed is saved, so a learned
+    /// payday stays learned.
+    var expected: Int64?
+    var shownPayday: Int
+    var onSave: ([String: JSON]) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @State private var payday: Int
+    @State private var error: String?
+
+    init(expected: Int64?, payday: Int, onSave: @escaping ([String: JSON]) async throws -> Void) {
+        self.expected = expected
+        self.shownPayday = payday
+        self.onSave = onSave
+        _text = State(initialValue: expected.map { Money.editable($0) } ?? "")
+        _payday = State(initialValue: payday)
+    }
+
+    var body: some View {
+        NavigationStack {
+            CompactForm {
+                Section {
+                    AmountField(title: String(localized: "Income a month"), text: $text)
+                    Picker("Payday", selection: $payday) {
+                        Text("Spread over the month").tag(0)
+                        ForEach(1...31, id: \.self) { Text(verbatim: Dates.ordinal($0)).tag($0) }
+                    }
+                    FormErrorView(message: error)
+                } footer: {
+                    Text("The income you expect each month. Leave it empty to go by what came in lately.")
+                }
+            }
+            .navigationTitle("Income")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Task {
+                            do {
+                                let blank = text.trimmingCharacters(in: .whitespaces).isEmpty
+                                let amount = blank ? nil : abs(try Money.parse(text))
+                                var changes: [String: JSON] = [:]
+                                if amount != expected { changes["expectedIncome"] = amount.map(JSON.int) ?? .null }
+                                if payday != shownPayday { changes["payday"] = .int(Int64(payday)) }
+                                if !changes.isEmpty { try await onSave(changes) }
+                                dismiss()
+                            } catch {
+                                self.error = BudgetStore.readable(error)
+                            }
                         }
                     }
                 }

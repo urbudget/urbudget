@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { read } from "../bridge";
 import { Legend, LinesChart } from "../charts/Charts";
-import { editableAmount, evaluateAmount, formatDate, money, shiftDate } from "../format";
+import { editableAmount, evaluateAmount, formatDate, money, ordinal, shiftDate } from "../format";
 import { Held, PageProgress, Placeholder, Tabs, useKeptRoom, usePageData, useVirtualRows, warmPage, type WarmOptions } from "../ui";
 import { today, type Budget } from "../types";
 import type { RegisterFilter } from "../Register";
 import { Panel, SERIES, Tiles, fmt, signed, sum, useReportColumns } from "./shared";
-import { monthNames, t, tn } from "../i18n";
+import { getLanguage, monthNames, t, tn } from "../i18n";
 import { NEEDS_CATEGORY } from "../uncategorized";
 
 type Event = {
@@ -24,7 +24,42 @@ type Event = {
   /** Money out with no category, not taken from Unassigned on purpose. */
   needsCategory?: boolean;
 };
-type ForecastData = { balances: Record<string, number>; events: Event[]; recentSpending: number };
+/** A bill from a target on its due date (with its category), or income on payday. */
+type Planned = { date: string; amount: number; categoryId?: string };
+/** What the forecast assumes beyond the known transactions (the engine's ahead.rs). */
+export type Ahead = {
+  /** Everyday spending a month, spread evenly over each day. */
+  everyday: number;
+  /** What it would be without a typed amount. */
+  suggested: number;
+  /** Where the suggestion comes from. */
+  everydaySource: "targets" | "history" | "both" | "none";
+  /** Whether `everyday` was typed rather than suggested. */
+  everydayTyped: boolean;
+  /** Full months of spending behind it, 0 to 3. */
+  historyMonths: number;
+  historySpending: number;
+  /** What scheduled spending and bills from targets cover a month. */
+  covered: number;
+  /** Income a month added to scheduled income, and the monthly figure it's from. */
+  income: number;
+  incomeMonthly: number;
+  incomeSource: "expected" | "history" | "none";
+  payday: number | null;
+  paydayTyped: boolean;
+  /** Targets and expected income count only when the forecast is of every open budget account. */
+  wholeBudget: boolean;
+  planned: Planned[];
+  /** What all this adds to the known balance by the end of each day from today. */
+  change: number[];
+};
+const NO_AHEAD: Ahead = {
+  everyday: 0, suggested: 0, everydaySource: "none", everydayTyped: false, historyMonths: 0, historySpending: 0, covered: 0, income: 0,
+  incomeMonthly: 0, incomeSource: "none", payday: null, paydayTyped: false, wholeBudget: false, planned: [], change: [],
+};
+type ForecastData = { balances: Record<string, number>; events: Event[]; recentSpending: number; ahead?: Ahead };
+/** A line of Coming up: a known transaction, or a planned bill or income. */
+type Row = { date: string; amount: number; event?: Event; planned?: Planned };
 const ROW = 37;
 
 const FORECAST = "forecast";
@@ -52,53 +87,150 @@ export const warmForecast = (budget: Budget, accounts: Set<string>, start: strin
 };
 
 /**
- * What the figures say of the chosen accounts over `months` months: where they stand today, what
- * is known to be coming, the everyday spending that suggests, and the balance day by day from
- * the known transactions alone.
+ * What the figures say of the chosen accounts: where they stand today, what is known to be
+ * coming and what's planned (bills from targets, income on payday), the balance day by day from
+ * the known transactions alone, and the running balance down the list of both.
  */
-export function projection(data: ForecastData, accounts: Set<string>, start: string, through: string, months: number) {
+export function projection(data: ForecastData, accounts: Set<string>, start: string, through: string) {
+  const ahead = data.ahead ?? NO_AHEAD;
   const ids = new Set(Object.keys(data.balances).filter((id) => !accounts.size || accounts.has(id)));
   // Moves between two of the chosen accounts don't change their total.
   const events = data.events.filter((e) => ids.has(e.accountId) && !(e.peerId && ids.has(e.peerId)));
   const opening = sum([...ids].map((id) => data.balances[id] ?? 0));
-  // What the recent average already holds of the scheduled events, counted as Reports count it,
-  // so spending with no category yet isn't counted again as everyday spending.
-  const scheduledSpending = sum(events.filter((e) => e.scheduleId).map((e) => e.spending ?? 0)) / months;
-  const suggested = Math.max(0, Math.round(data.recentSpending - scheduledSpending));
   const days: string[] = [];
   for (let d = start; d <= through; d = shiftDate(d, 1)) days.push(d);
   const byDay = new Map<string, number>();
   for (const e of events) byDay.set(e.date, (byDay.get(e.date) ?? 0) + e.amount);
   let known = opening;
   const knownLine = days.map((d) => (known += byDay.get(d) ?? 0));
+  // Known and planned in date order, money in first on a day, as the engine orders each.
+  const rows: Row[] = [
+    ...events.map((event) => ({ date: event.date, amount: event.amount, event })),
+    ...ahead.planned.map((planned) => ({ date: planned.date, amount: planned.amount, planned })),
+  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.amount - a.amount));
   let running = opening;
-  const balances = events.map((e) => (running += e.amount));
-  return { ids, events, opening, suggested, scheduledSpending, days, knownLine, balances };
+  const balances = rows.map((r) => (running += r.amount));
+  return { ids, events, rows, opening, ahead, days, knownLine, balances };
 }
-/** The balance each day once `monthly` of everyday spending is spread evenly over the days. */
-export const forecastLine = (view: { knownLine: number[] }, monthly: number) =>
-  view.knownLine.map((v, i) => Math.round(v - ((monthly * 12) / 365) * i));
+/**
+ * The balance each day: the known one with what the forecast assumes added. With `monthly` of
+ * everyday spending other than the figures', the difference is spread over the days, so a typed
+ * amount shows at once.
+ */
+export const forecastLine = (view: { knownLine: number[]; ahead: Ahead }, monthly = view.ahead.everyday) => {
+  const change = view.ahead.change;
+  const extra = ((monthly - view.ahead.everyday) * 12) / 365;
+  return view.knownLine.map((v, i) => v + (change[i] ?? change[change.length - 1] ?? 0) - Math.round(extra * i));
+};
+
+/** An amount the forecast assumes, typed in place: shown formatted, edited as a number, saved on Enter or leaving. */
+function AssumedAmount({ label, amount, disabled, onSave }: { label: string; amount: number; disabled?: boolean; onSave: (amount: number | null) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
+  const commit = () => {
+    if (draft === null) return;
+    // Left as it was, nothing is saved: the suggestion stays a suggestion.
+    if (!draft.trim()) onSave(null);
+    else {
+      try {
+        const value = Math.max(0, Math.abs(evaluateAmount(draft)));
+        if (value !== amount) onSave(value);
+      } catch {
+        // Keep the last good amount.
+      }
+    }
+    setDraft(null);
+  };
+  return (
+    <label className="field inline">
+      <span>{label}</span>
+      <input
+        inputMode="decimal"
+        disabled={disabled}
+        value={draft ?? (focused ? editableAmount(amount) : money(amount))}
+        onFocus={(e) => {
+          setFocused(true);
+          setDraft(editableAmount(amount));
+          e.currentTarget.select();
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          commit();
+          setFocused(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") setDraft(null);
+        }}
+      />
+    </label>
+  );
+}
+
+/** Where the everyday spending comes from, in a sentence. */
+function everydayHelp(a: Ahead) {
+  const figures = { recent: fmt(a.historySpending), covered: fmt(a.covered), suggested: fmt(a.suggested), count: a.historyMonths };
+  switch (a.everydaySource) {
+    case "targets":
+      return t("From your monthly targets, spread evenly over each day. Bills with a due day come on that day.");
+    case "both":
+      return tn(
+        a.historyMonths,
+        "From your monthly targets and last month's spending ({recent}). Each month you record counts for more, until three.",
+        "From your monthly targets and your last {count} months of spending ({recent} a month). Each month you record counts for more, until three.",
+        figures,
+      );
+    case "history":
+      return tn(
+        a.historyMonths,
+        "Last month's spending came to {recent}. Scheduled spending and bills from targets cover about {covered} of it, which leaves {suggested}.",
+        "Your last {count} months averaged {recent} a month. Scheduled spending and bills from targets cover about {covered} of it, which leaves {suggested}.",
+        figures,
+      );
+    default:
+      // Some accounts only: nothing to type here, as the note below says.
+      return a.wholeBudget ? t("Type what you usually spend in a month, or set monthly targets, to see where your money is heading.") : "";
+  }
+}
+
+/** Where the income comes from, and when it arrives. */
+function incomeHelp(a: Ahead) {
+  const from =
+    a.incomeSource === "expected"
+      ? t("Your expected income, less what's already scheduled.")
+      : a.incomeSource === "history"
+        ? tn(a.historyMonths, "What came in last month, less what's already scheduled.", "What came in over your last {count} months, less what's already scheduled.", { count: a.historyMonths })
+        : a.wholeBudget ? t("Add the income you expect each month.") : "";
+  if (a.incomeMonthly > 0 && a.income === 0) return t("Your scheduled income covers it.");
+  if (a.income === 0) return from;
+  return `${from} ${a.payday ? t("It arrives on the {day}.", { day: dayName(a.payday) }) : t("Spread over the month until you choose a payday.")}`;
+}
+const dayName = (day: number) => (getLanguage() === "en" ? ordinal(day) : String(day));
 
 /**
  * Where the money in budget accounts is heading: today's balance, every transaction already
- * entered for a later date and every scheduled one, plus an even amount of everyday spending.
+ * entered for a later date and every scheduled one, bills from targets and income on payday,
+ * plus an even amount of everyday spending. What it assumes can be typed, and is kept with the
+ * budget (`edit`).
  */
 export function Forecast({
   budget,
   accounts,
   inspect,
+  edit,
 }: {
   budget: Budget;
   accounts: Set<string>;
   inspect: (filter: RegisterFilter) => void;
+  edit?: (fn: (b: Budget) => void) => void;
 }) {
   const [ahead, setAhead] = useState<"3" | "6" | "12">("6");
-  const [everyday, setEveryday] = useState<number | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [focused, setFocused] = useState(false);
+  // What was typed, shown until the forecast is worked out again with it.
+  const [pending, setPending] = useState<{ everyday?: number; typed?: boolean; income?: number | null }>({});
   const start = today();
   const through = shiftDate(start, 0, Number(ahead));
   const { data, current, slow, error, retry } = useForecast(budget, accounts, start, through);
+  useEffect(() => setPending({}), [data]);
   // Once this span is in, the others are worked out ahead, so switching between them doesn't wait.
   const accountKey = [...accounts].sort().join();
   useEffect(() => {
@@ -111,12 +243,12 @@ export function Forecast({
   // Another span's figures can't stand in while these are read: their room is kept.
   const room = useKeptRoom<HTMLDivElement>(!data && !error);
   const view = useMemo(
-    () => (data ? projection(data, accounts, start, through, Number(ahead)) : null),
-    [data, accounts, ahead, start, through],
+    () => (data ? projection(data, accounts, start, through) : null),
+    [data, accounts, start, through],
   );
 
   const scroller = useRef<HTMLDivElement>(null);
-  const rows = useVirtualRows(scroller, view?.events.length ?? 0, ROW);
+  const rows = useVirtualRows(scroller, view?.rows.length ?? 0, ROW);
   const table = useReportColumns("forecast", 5, 130);
   const rangeControl = <Tabs<"3" | "6" | "12">
     label={t("How far ahead")} value={ahead} onChange={setAhead}
@@ -135,24 +267,36 @@ export function Forecast({
         </Panel>
       </div>
     );
-  const monthly = everyday ?? view.suggested;
+  const assumed = view.ahead;
+  const monthly = pending.everyday ?? assumed.everyday;
+  const typed = pending.typed ?? assumed.everydayTyped;
   const forecast = forecastLine(view, monthly);
   const low = forecast.reduce((m, v, i) => (v < forecast[m] ? i : m), 0);
   const end = forecast[forecast.length - 1];
   const name = (id: string) => budget.accounts.find((a) => a.id === id)?.name ?? "";
-  const category = (id: string | null) => (id ? (budget.categories.find((c) => c.id === id)?.name ?? "") : "");
+  const category = (id: string | null | undefined) => (id ? (budget.categories.find((c) => c.id === id)?.name ?? "") : "");
   const knownIn = sum(view.events.filter((e) => e.amount > 0).map((e) => e.amount));
   const knownOut = sum(view.events.filter((e) => e.amount < 0).map((e) => -e.amount));
-  const commit = () => {
-    if (draft === null) return;
-    try {
-      const v = evaluateAmount(draft);
-      setEveryday(Math.max(0, Math.abs(v)));
-    } catch {
-      // Keep the last good amount.
-    }
-    setDraft(null);
+  const saveEveryday = (amount: number | null) => {
+    setPending((p) => ({ ...p, everyday: amount ?? assumed.suggested, typed: amount !== null }));
+    edit?.((b) => {
+      if (amount === null) delete b.forecastEveryday;
+      else b.forecastEveryday = amount;
+    });
   };
+  const saveIncome = (amount: number | null) => {
+    setPending((p) => ({ ...p, income: amount }));
+    edit?.((b) => {
+      if (amount === null) delete b.expectedIncome;
+      else b.expectedIncome = amount;
+    });
+  };
+  // 1 to 31, or 0 for spread over the month: chosen, it stays so even with a payday to learn.
+  const savePayday = (day: number) =>
+    edit?.((b) => {
+      b.payday = day;
+    });
+  const incomeShown = pending.income !== undefined ? (pending.income ?? 0) : assumed.incomeMonthly;
   // Figures of the budget before an edit can't be used until they're worked out again; how far
   // ahead to look can always be chosen. Reading them again failed: they stay, and it says so.
   const held = !current;
@@ -224,51 +368,39 @@ export function Forecast({
           ]}
         />
         <div className="forecast-assumption">
-          <label className="field inline">
-            <span>{t("Everyday spending a month")}</span>
-            <input
-              inputMode="decimal"
-              value={draft ?? (focused ? editableAmount(monthly) : money(monthly))}
-              onFocus={(e) => {
-                setFocused(true);
-                setDraft(editableAmount(monthly));
-                e.currentTarget.select();
-              }}
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={() => {
-                commit();
-                setFocused(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commit();
-                if (e.key === "Escape") setDraft(null);
-              }}
-            />
-          </label>
-          {everyday !== null && everyday !== view.suggested && (
-            <button className="link-button" onClick={() => setEveryday(null)}>
-              {t("Use the suggested {amount}", { amount: money(view.suggested) })}
-            </button>
-          )}
-          <p className="help">
-            {t(
-              "Spending that isn't scheduled, spread evenly over each day. Your last three months averaged {recent} a month; scheduled spending covers about {scheduled} a month, which suggests {suggested} for the rest.",
-              {
-                recent: fmt(data.recentSpending),
-                scheduled: fmt(Math.round(view.scheduledSpending)),
-                suggested: fmt(view.suggested),
-              },
+          <div className="forecast-assumed">
+            <AssumedAmount label={t("Everyday spending a month")} amount={monthly} disabled={!assumed.wholeBudget} onSave={saveEveryday} />
+            {typed && monthly !== assumed.suggested && (
+              <button className="link-button" onClick={() => saveEveryday(null)}>
+                {t("Use the suggested {amount}", { amount: money(assumed.suggested) })}
+              </button>
             )}
-          </p>
+          </div>
+          {(typed || everydayHelp(assumed)) && <p className="help">{typed ? t("Typed by you, and kept with the budget.") : everydayHelp(assumed)}</p>}
+          <div className="forecast-assumed">
+            <AssumedAmount label={t("Income a month")} amount={incomeShown} disabled={!assumed.wholeBudget} onSave={saveIncome} />
+            <label className="field inline">
+              <span>{t("Payday")}</span>
+              <select aria-label={t("Payday")} value={assumed.payday ?? 0} disabled={!assumed.wholeBudget}
+                onChange={(e) => savePayday(Number(e.target.value))}>
+                <option value={0}>{t("Spread over the month")}</option>
+                {Array.from({ length: 31 }, (_, i) => <option key={i} value={i + 1}>{dayName(i + 1)}</option>)}
+              </select>
+            </label>
+          </div>
+          {incomeHelp(assumed) && <p className="help">{incomeHelp(assumed)}</p>}
+          {!assumed.wholeBudget && (
+            <p className="help">{t("What you type here, expected income and targets count only when the forecast shows all budget accounts.")}</p>
+          )}
         </div>
         </Held>
       </Panel>
       <Panel
         title={t("Coming up")}
-        aside={<span className="muted">{tn(view.events.length, "{count} transactions", "{count} transactions")}</span>}
+        aside={<span className="muted">{tn(view.rows.length, "{count} transactions", "{count} transactions")}</span>}
       >
         <Held when={held}>
-        {view.events.length ? (
+        {view.rows.length ? (
           <div className="report-table scrolls forecast-table" ref={scroller}>
             <table className="fixed" style={table.style}>
               {table.cols}
@@ -289,19 +421,22 @@ export function Forecast({
                     <td colSpan={7} />
                   </tr>
                 )}
-                {view.events.slice(rows.start, rows.end).map((e, i) => {
+                {view.rows.slice(rows.start, rows.end).map((r, i) => {
                   const index = rows.start + i;
+                  const e = r.event;
+                  const p = r.planned;
                   return (
-                    <tr key={`${e.date}-${e.scheduleId}-${e.accountId}-${index}`}>
-                      <td>{formatDate(e.date)}</td>
+                    <tr key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
+                      <td>{formatDate(r.date)}</td>
                       <td>
-                        {e.payee || t("No payee")}
-                        {!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>}
+                        {e ? (e.payee || t("No payee")) : p?.categoryId ? category(p.categoryId) : t("Income")}
+                        {e ? (!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>)
+                          : <span className="muted">{` · ${p?.categoryId ? t("target") : t("expected")}`}</span>}
                       </td>
-                      <td>{name(e.accountId)}</td>
-                      <td>{e.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : e.categoryId ? category(e.categoryId)
-                        : e.needsCategory ? t(NEEDS_CATEGORY) : t("Unassigned")}</td>
-                      <td className={`num${e.amount < 0 ? "" : " positive"}`}>{money(e.amount)}</td>
+                      <td>{e ? name(e.accountId) : ""}</td>
+                      <td>{e ? (e.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : e.categoryId ? category(e.categoryId)
+                        : e.needsCategory ? t(NEEDS_CATEGORY) : t("Unassigned")) : p?.categoryId ? category(p.categoryId) : t("Unassigned")}</td>
+                      <td className={`num${r.amount < 0 ? "" : " positive"}`}>{money(r.amount)}</td>
                       <td className={`num${view.balances[index] < 0 ? " negative" : ""}`}>
                         {money(view.balances[index])}
                       </td>
@@ -326,7 +461,8 @@ export function Forecast({
           </div>
         )}
         <p className="help">
-          {t("Balances here count known transactions only.")}{" "}
+          {assumed.planned.length ? t("Balances here count known transactions, and bills and income from your plan; not everyday spending.")
+            : t("Balances here count known transactions only.")}{" "}
           <button className="link-button" onClick={() => inspect({ accountIds: [...accounts], from: shiftDate(start, 1), to: through })}>
             {t("See entered ones in the register")}
           </button>
