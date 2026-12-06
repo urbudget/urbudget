@@ -52,6 +52,8 @@ struct CategoryPicker: View {
 
     var body: some View {
         let currency = store.currency
+        // Worked out once for the list and for what follows it.
+        let groups = groups
         AppList {
             if search.isEmpty && (onSplit != nil || includeUnassigned || includeUncategorized) {
                 Section {
@@ -100,7 +102,7 @@ struct CategoryPicker: View {
             created = nil
             onPick(id)
         }) { item in
-            NewCategoryForm(presetName: item.value) { id in created = id }
+            NewCategoryForm(presetName: item.value, groups: store.budget.map { spendingGroupNames($0) } ?? []) { id in created = id }
         }
     }
 

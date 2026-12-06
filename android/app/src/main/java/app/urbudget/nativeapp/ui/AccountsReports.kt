@@ -320,9 +320,13 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
                 val record = original.copyJson().put("name", name.trim()).put("accountType", type).put("note", note).put("openingBalance", opening)
                     .put("archived", archived).put("netWorth", counted)
                 creditLimit?.let { record.put("creditLimit", it) }
-                if (changeLoan) vm.saveAccountLoan(record, terms) else vm.upsert("accounts", record)
-                // A limit cleared on a card: the record's merge keeps keys, so it's taken away on its own.
-                if (kind == "credit" && creditLimit == null && original.has("creditLimit")) vm.setCreditLimit(accountId, null)
+                // A limit cleared on a card: the record's merge keeps keys, so it's taken away, in the same change as the rest.
+                val clearLimit = kind == "credit" && creditLimit == null && original.has("creditLimit")
+                when {
+                    changeLoan -> vm.saveAccountLoan(record, terms, clearLimit)
+                    clearLimit -> vm.saveAccountWithoutLimit(record)
+                    else -> vm.upsert("accounts", record)
+                }
             }
         }.onSuccess { close() }.onFailure { error = it.message }
     }, tour = formTour) {

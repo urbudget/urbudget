@@ -841,10 +841,14 @@ extension ReportMath {
         ], chart: chart, legend: byGroup ? shown.map { ReportLegendItem(label: $0.label, color: $0.color) } : [], rows: rows)
     }
 
-    /// Every day of the range up to today, at most 3,700 of them.
+    /// Every day of the range up to today. Of more than 3,700 (about ten years) it is the latest
+    /// that are kept: the calendar opens on the last month, and the days nearest today are the
+    /// ones looked at.
     static func calendarDays(from: String, to: String, today: String) -> [String] {
         guard dayParts(firstDay(from)) != nil, dayParts(lastDay(to)) != nil else { return [] }
-        return days(from: firstDay(from), through: Swift.min(lastDay(to), today), limit: 3700)
+        let limit = 3700
+        let end = Swift.min(lastDay(to), today)
+        return days(from: Swift.max(firstDay(from), day(end, back: limit - 1)), through: end, limit: limit)
     }
 
     /// Average spending on each weekday, starting from the week's first day.

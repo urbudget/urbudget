@@ -24,7 +24,6 @@ import androidx.compose.ui.res.stringResource
 import java.util.Locale
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import org.json.JSONArray
 import org.json.JSONObject
 import java.time.YearMonth
 import java.util.UUID
@@ -209,13 +208,21 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
 
 @Composable
 internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
-    val openedBudget = remember { budget }
+    // The budget the editor stands on: the one it opened on, or the one a move of its own rule has left.
+    var openedBudget by remember { mutableStateOf(budget) }
     val id = remember { original?.text("id")?.ifBlank { null } ?: UUID.randomUUID().toString() }
     var match by remember { mutableStateOf(original?.text("match") ?: "") }
     var payee by remember { mutableStateOf(original?.text("payee") ?: "") }
     var category by remember { mutableStateOf(original?.text("categoryId") ?: "") }
     val categories = remember(budget, languageKey()) { listOf("" to Words[R.string.rule_keep_category], Unassigned to Words[R.string.category_unassigned]) + budget.rows("categories").filter { it.text("paymentAccountId").isBlank() }.map { it.text("id") to it.text("name") } }
     val ready = match.isNotBlank() && (payee.isNotBlank() || category.isNotBlank())
+    // The rule as typed, keeping any fields this editor doesn't show.
+    fun record() = (original?.copyJson() ?: JSONObject().put("id", id)).put("match", match.trim()).put("payee", payee.trim())
+        .put("categoryId", category.ifBlank { null } ?: JSONObject.NULL)
+    // Where the saved rule stands among the rules, and whether a move of it is still on its way.
+    val saved = remember(budget) { budget.rows("payeeRules").map { it.text("id") } }
+    val place = saved.indexOf(id)
+    var moving by remember { mutableStateOf(false) }
     // What this rule, as typed, would change in the transactions you already have.
     val changes = rememberPrepared(openedBudget, match, payee, category) {
         if (match.isBlank()) 0 else {
@@ -226,11 +233,8 @@ internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVie
     }
     retainEditorDraft(vm, "payeeRule", openedBudget, JSONObject().put("match", match).put("payee", payee).put("category", category))
     FormDialog(if (original == null) stringResource(R.string.rule_add) else stringResource(R.string.rule_title), close, onConfirm = {
-        withCurrentBudget(openedBudget, vm) {
-            vm.upsert("payeeRules", (original?.copyJson() ?: JSONObject().put("id", id)).put("match", match.trim()).put("payee", payee.trim())
-                .put("categoryId", category.ifBlank { null } ?: JSONObject.NULL)); close()
-        }
-    }, enabled = ready) {
+        withCurrentBudget(openedBudget, vm) { vm.upsert("payeeRules", record()); close() }
+    }, enabled = ready && !moving) {
         Field(match, { match = it }, stringResource(R.string.rule_match_field))
         Field(payee, { payee = it }, stringResource(R.string.rule_rename_to))
         Choice(stringResource(R.string.category_label), category, categories, { category = it })
@@ -242,18 +246,31 @@ internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVie
         }
         Text(stringResource(R.string.rule_how_it_matches),
             style = MaterialTheme.typography.bodySmall, color = ur.muted)
+        // Saves the rule as typed and applies it to the transactions already here, as one change, for a
+        // new rule as for a saved one: offered when it would change some.
+        if (ready && !moving && (changes ?: 0) > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ withCurrentBudget(openedBudget, vm) { vm.saveRuleAndApply(record()); close() } }) {
+                Text(stringResource(R.string.rule_apply_existing), color = ur.accent, fontWeight = FontWeight.SemiBold)
+            }
+        }
         if (original != null) {
+            // A move changes only where the saved rule stands. The editor stays open on what's typed,
+            // and from then on stands on the budget the move left, so it can still be saved.
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf("up" to stringResource(R.string.rule_move_earlier), "down" to stringResource(R.string.rule_move_later)).forEach { (direction, label) ->
-                    SecondaryButton(label, { withCurrentBudget(openedBudget, vm) { vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "reorderPayeeRule").put("id", id).put("direction", direction))); close() } }, Modifier.weight(1f))
+                    SecondaryButton(label, {
+                        withCurrentBudget(openedBudget, vm) {
+                            moving = true
+                            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "reorderPayeeRule").put("id", id).put("direction", direction))) {
+                                vm.state.value.budget?.let { openedBudget = it }
+                            }
+                            // Moved or not, the buttons come back once the move has had its turn.
+                            vm.afterPending { moving = false }
+                        }
+                    }, Modifier.weight(1f), enabled = !moving && (if (direction == "up") place > 0 else place in 0 until saved.lastIndex))
                 }
             }
             Text(stringResource(R.string.rule_order_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ withCurrentBudget(openedBudget, vm) { vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules").put("ruleIds", JSONArray().put(id)))); close() } }) {
-                    Text(stringResource(R.string.rule_apply_existing), color = ur.accent, fontWeight = FontWeight.SemiBold)
-                }
-            }
             TextButton({ withCurrentBudget(openedBudget, vm) { vm.remove("payeeRules", id); close() } }) { Text(stringResource(R.string.rule_delete), color = ur.negative) }
         }
     }

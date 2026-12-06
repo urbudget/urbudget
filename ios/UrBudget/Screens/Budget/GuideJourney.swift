@@ -195,7 +195,7 @@ struct GuideCheckinSheet: View {
                 UnassignedSheet(assignTo: {
                     self.flow = .move(MoveRequest(category: Unassigned, direction: (store.summary?.long("readyToAssign") ?? 0) < 0 ? "from" : "to"))
                 }, editIncome: { self.flow = .planning })
-            case .move(let request): MoveMoneySheet(request: request)
+            case .move(let request): MoveMoneySheet(request: request, summary: store.summary)
             case .planning: BudgetPlanningForm(month: store.month)
             case .reconcile(let account): ReconcileSheet(account: account)
             case .importFile: BankFileImportView()

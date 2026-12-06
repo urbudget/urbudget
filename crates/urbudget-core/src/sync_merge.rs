@@ -2321,8 +2321,8 @@ mod tests {
             json!([{ "id": "s1", "nextDate": "2026-10-01", "anchorDate": "2026-10-01", "frequency": "monthly", "transaction": template }]),
         );
         let (mut local, mut remote) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut local, "2026-10-01", None, false).unwrap();
-        crate::schedules::apply(&mut remote, "2026-10-01", None, false).unwrap();
+        crate::schedules::apply(&mut local, "2026-10-01", None, None, false).unwrap();
+        crate::schedules::apply(&mut remote, "2026-10-01", None, None, false).unwrap();
         remote
             .transactions
             .last_mut()
@@ -2376,9 +2376,9 @@ mod tests {
         // The desktop entered October's rent and the person deleted it there; the phone, offline,
         // entered the same occurrence as it opened.
         let (mut desktop, mut phone) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut desktop, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut desktop, "2026-10-02", None, None, false).unwrap();
         desktop.transactions.retain(|t| t.id != RENT);
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         assert!(phone.transactions.iter().any(|t| t.id == RENT));
         for merged in [
             clean(&base, &phone, &desktop),
@@ -2398,8 +2398,8 @@ mod tests {
     fn a_scheduled_transaction_skipped_on_the_other_side_isnt_entered_by_this_one() {
         let base = with_rent_schedule();
         let (mut desktop, mut phone) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut desktop, "2026-10-02", Some("s1"), true).unwrap();
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut desktop, "2026-10-02", Some("s1"), None, true).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         assert!(!desktop.transactions.iter().any(|t| t.id == RENT));
         assert!(!clean(&base, &phone, &desktop)
             .transactions
@@ -2411,9 +2411,9 @@ mod tests {
     fn a_scheduled_transaction_edited_after_it_was_entered_asks_when_the_other_side_deleted_it() {
         let base = with_rent_schedule();
         let (mut desktop, mut phone) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut desktop, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut desktop, "2026-10-02", None, None, false).unwrap();
         desktop.transactions.retain(|t| t.id != RENT);
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         phone
             .transactions
             .iter_mut()
@@ -2457,10 +2457,10 @@ mod tests {
         // Entering a one-time schedule removes it from the list, so the desktop has neither the
         // schedule nor, once the person deleted it, the transaction.
         let (mut desktop, mut phone) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut desktop, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut desktop, "2026-10-02", None, None, false).unwrap();
         desktop.transactions.retain(|t| t.id != RENT);
         assert!(crate::schedules::read(&desktop).unwrap().is_empty());
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         assert!(phone.transactions.iter().any(|t| t.id == RENT));
         for merged in [
             clean(&base, &phone, &desktop),
@@ -2475,8 +2475,8 @@ mod tests {
     fn a_one_time_scheduled_transaction_skipped_on_the_other_side_isnt_entered_by_this_one() {
         let base = with_one_time_schedule();
         let (mut desktop, mut phone) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut desktop, "2026-10-02", Some("s1"), true).unwrap();
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut desktop, "2026-10-02", Some("s1"), None, true).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         for merged in [
             clean(&base, &phone, &desktop),
             clean(&base, &desktop, &phone),
@@ -2490,9 +2490,9 @@ mod tests {
     ) {
         let base = with_one_time_schedule();
         let (mut desktop, mut phone) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut desktop, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut desktop, "2026-10-02", None, None, false).unwrap();
         desktop.transactions.retain(|t| t.id != RENT);
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         phone
             .transactions
             .iter_mut()
@@ -2508,8 +2508,8 @@ mod tests {
     fn a_one_time_scheduled_transaction_both_sides_entered_is_kept_once() {
         let base = with_one_time_schedule();
         let (mut desktop, mut phone) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut desktop, "2026-10-02", None, false).unwrap();
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut desktop, "2026-10-02", None, None, false).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         let merged = clean(&base, &phone, &desktop);
         assert_eq!(merged.transactions.iter().filter(|t| t.id == RENT).count(), 1);
     }
@@ -2519,7 +2519,7 @@ mod tests {
         let base = with_rent_schedule();
         let (mut desktop, mut phone) = (base.clone(), base.clone());
         desktop.extra.insert("schedules".into(), json!([]));
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         let merged = merge(Some(&base), &phone, &desktop, &answer(&[("*", "local")]))
             .unwrap()
             .budget;
@@ -2531,7 +2531,7 @@ mod tests {
     ) {
         let base = with_rent_schedule();
         let (mut phone, desktop) = (base.clone(), base.clone());
-        crate::schedules::apply(&mut phone, "2026-10-02", None, false).unwrap();
+        crate::schedules::apply(&mut phone, "2026-10-02", None, None, false).unwrap();
         let merged = clean(&base, &phone, &desktop);
         assert!(merged.transactions.iter().any(|t| t.id == RENT));
         assert!(clean(&base, &desktop, &phone)

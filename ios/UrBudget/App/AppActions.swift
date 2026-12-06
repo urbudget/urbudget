@@ -114,6 +114,15 @@ final class AppActions {
     /// or the Unassigned sheet. Budget clears it once it has.
     var budgetRequest: Link?
 
+    /// What the assistant opens with for a link to it. A question is sent as it's tapped only
+    /// when the link carries this install's key, as this app's own widgets' do (`WidgetLinkKey`).
+    /// Any other app or a web page can open such a link too: its words then wait in the field,
+    /// for the person to send or not.
+    static func assistantRequest(ask: String, thread: String, receipt: Bool, key: String,
+                                 defaults: UserDefaults = WidgetGroup.defaults) -> AssistantRequest {
+        AssistantRequest(text: ask, send: !ask.isEmpty && WidgetLinkKey.matches(key, defaults), thread: thread, receipt: receipt)
+    }
+
     /// Takes a widget's link; false for any other (a sync code's).
     @discardableResult
     func open(_ url: URL) -> Bool {

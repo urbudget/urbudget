@@ -1,7 +1,10 @@
 package app.urbudget.nativeapp.widgets
 
+import android.content.Context
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 /**
  * Where a widget, the Quick Settings tile or a shortcut opens the app: `urbudget://open/<place>`
@@ -18,7 +21,8 @@ internal sealed class AppLink {
     data object Scheduled : AppLink()
     data object Uncategorized : AppLink()
     data object Reports : AppLink()
-    data class Assistant(val ask: String? = null, val thread: String? = null, val receipt: Boolean = false) : AppLink()
+    /** [key] says a question to send ([ask]) is from one of this app's own widgets ([WidgetLinkKey]). */
+    data class Assistant(val ask: String? = null, val thread: String? = null, val receipt: Boolean = false, val key: String? = null) : AppLink()
     data object BankTexts : AppLink()
     data object WidgetSettings : AppLink()
     /** Shopping run's + Add: the editor on its category, and End: the run stops. */
@@ -35,11 +39,15 @@ internal sealed class AppLink {
         Scheduled -> "$BASE/scheduled"
         Uncategorized -> "$BASE/uncategorized"
         Reports -> "$BASE/reports"
-        is Assistant -> "$BASE/assistant${query("ask" to ask, "thread" to thread, "receipt" to if (receipt) "1" else null)}"
+        is Assistant -> "$BASE/assistant${query("ask" to ask, "thread" to thread, "receipt" to if (receipt) "1" else null, "key" to key)}"
         BankTexts -> "$BASE/banktexts"
         WidgetSettings -> "$BASE/widgets"
         is ShoppingRun -> "$BASE/shopping${query("end" to if (end) "1" else null)}"
     }
+
+    /** The link as one of this app's own widgets opens it: a question to send carries the key that says so. */
+    fun keyed(context: Context): AppLink =
+        if (this is Assistant && !ask.isNullOrEmpty()) copy(key = WidgetLinkKey.current(context)) else this
 
     companion object {
         private const val BASE = "urbudget://open"
@@ -72,7 +80,7 @@ internal sealed class AppLink {
                 "scheduled" -> Scheduled
                 "uncategorized" -> Uncategorized
                 "reports" -> Reports
-                "assistant" -> Assistant(text("ask"), text("thread"), text("receipt") == "1")
+                "assistant" -> Assistant(text("ask"), text("thread"), text("receipt") == "1", text("key"))
                 "banktexts" -> BankTexts
                 "widgets" -> WidgetSettings
                 "shopping" -> ShoppingRun(text("end") == "1")
@@ -80,4 +88,31 @@ internal sealed class AppLink {
             }
         }
     }
+}
+
+/**
+ * What tells a widget's own question from a link made anywhere else. Any app on the phone can open
+ * `urbudget://open/assistant?ask=…`, and the words of one would go to the assistant as the person's
+ * own message. Only this app knows the key, kept in its own storage and made the first time a widget
+ * needs it: a question that comes with it is sent, as the widget's button says; one without it
+ * waits in the field, unsent, for the person to send or clear.
+ */
+internal object WidgetLinkKey {
+    private const val STORE = "widget-links"
+    private const val NAME = "key"
+
+    /** The key, made the first time it's asked for. */
+    fun current(context: Context): String = synchronized(this) {
+        val store = context.applicationContext.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+        store.getString(NAME, null)?.takeIf { it.isNotEmpty() }
+            ?: ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+                .also { store.edit().putString(NAME, it).apply() }
+    }
+
+    /** Whether [given] is this app's key. */
+    fun matches(context: Context, given: String?): Boolean = !given.isNullOrEmpty() && same(current(context), given)
+
+    /** Compared whole, taking as long whatever the two share. Nothing matches no key. */
+    fun same(kept: String?, given: String?): Boolean =
+        !kept.isNullOrEmpty() && !given.isNullOrEmpty() && MessageDigest.isEqual(kept.toByteArray(), given.toByteArray())
 }

@@ -25,8 +25,15 @@ internal data class CategoryRowModel(
     val needs: Boolean = false,
 )
 
+/**
+ * A group as the budget list draws it. [hidden] is the hidden categories' place at the list's end,
+ * which is no group of the budget's: a group the person has given the same name is another one.
+ */
 @Immutable
-internal data class GroupModel(val name: String, val rows: List<CategoryRowModel>)
+internal data class GroupModel(val name: String, val rows: List<CategoryRowModel>, val hidden: Boolean = false) {
+    /** What the list knows the group by (its band, whether it's folded): never the same for the hidden categories as for a named group. */
+    val key: String get() = if (hidden) HiddenGroup else "group:$name"
+}
 
 @Immutable
 internal data class BudgetModel(
@@ -52,6 +59,12 @@ internal fun groupNames(budget: JSONObject): List<String> {
     budget.rows("categories").forEach { if (!it.optBoolean("hidden")) names.add(it.text("group", "Everyday")) }
     return names.toList()
 }
+
+/**
+ * Whether [name] is the one the lists keep for the hidden categories' heading ([HiddenGroup]). No group
+ * is given it: the desktop and iPhone apps would list a group so named under that heading.
+ */
+internal fun reservedGroupName(name: String): Boolean = name.trim() == HiddenGroup
 
 /** Groups a new spending category can go in: every group but the credit card payments one
  *  (desktop's spendingGroups). A group asked for by name is kept even so. */
@@ -105,7 +118,7 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
     }
     val byGroup = rows.filterNot { it.hidden }.groupBy { it.group }
     val groups = groupNames(budget).map { GroupModel(it, byGroup[it].orEmpty()) } +
-        rows.filter { it.hidden }.takeIf { it.isNotEmpty() }.let { hidden -> if (hidden == null) emptyList() else listOf(GroupModel(HiddenGroup, hidden)) }
+        rows.filter { it.hidden }.takeIf { it.isNotEmpty() }.let { hidden -> if (hidden == null) emptyList() else listOf(GroupModel(HiddenGroup, hidden, hidden = true)) }
     val groupTotals = groups.flatMap { g -> listOf(money(g.rows.sumOf { it.assigned }, currency) to money(g.rows.sumOf { it.available }, currency)) }
     fun widest(values: List<String>) = values.sortedByDescending { it.length }.take(2)
     val note = budget.rows("ynabMonths").firstOrNull { it.text("month").startsWith(month) }?.text("note")?.takeIf { it.isNotBlank() }

@@ -93,6 +93,14 @@ struct BankFileImportView: View {
     /// A change being applied (by hand or from an assistant's card), an import saving, or the
     /// lines not yet read for the import as it is: one change at a time, each on the one before.
     private var busy: Bool { loading || saving || applyingFix || (session != nil && current == nil) }
+    /// The review last asked for, until its reply is in.
+    @State private var checking: BankReviewRequest?
+    /// The review of the import as it is now is on its way. One asked for before a later one, or
+    /// of a file, a reading of it or an account since replaced, holds nothing up: its reply is dropped.
+    private var previewing: Bool { checking == request }
+    /// What the screen waits for: a change (`busy`), and on the review, the review itself. Until
+    /// it's in there is nothing to go on to, so Continue waits too rather than ask for it again.
+    private var working: Bool { busy || (stage == .review && previewing) }
     /// Most changes take a moment: the screen only looks busy (greyed, a spinner) for one that
     /// lasts, so a quick one doesn't flash it.
     @State private var slow = false
@@ -143,7 +151,7 @@ struct BankFileImportView: View {
             "sheet": sheet.map(JSON.string) ?? .null, "session": session ?? .null,
             "decisions": .object(Dictionary(uniqueKeysWithValues: decisions.map { (String($0.key), JSON.string($0.value)) }))])
         .onAppear(perform: begin)
-        .whenSlow(busy, $slow)
+        .whenSlow(working, $slow)
         .onChange(of: store.revision) { _, now in
             // Sync, Undo or another screen changed the budget: read the file and check the rows again against it.
             guard session != nil, !saving else { return }
@@ -173,9 +181,15 @@ struct BankFileImportView: View {
                     .disabled(busy || counts.undecided > 0 || counts.importing == 0 || preview.revision != store.revision)
             } else if let current {
                 // Nothing goes on to the review on a guess the file leaves open.
-                Button("Continue") { stage = .review; runPreview() }
+                Button("Continue") {
+                    stage = .review
+                    // The review in hand still says what this file adds to the budget as it is: it
+                    // stays, with the choices made on it. Asked for again, every choice was undone.
+                    // One the budget has changed under is asked for again, and says so.
+                    if shownPreview?.revision != store.revision { runPreview(notice: shownPreview == nil ? nil : changedAgain) }
+                }
                     .fontWeight(.semibold)
-                    .disabled(busy || !current.canContinue)
+                    .disabled(working || !current.canContinue)
             }
         }
     }
@@ -573,9 +587,12 @@ struct BankFileImportView: View {
         guard let session, let content else { return }
         reviews += 1
         let asked = request
+        checking = asked
         let params: JSON = ["accountId": .string(asked.account), "content": .string(content), "session": session, "problemsOnly": true]
         error = nil
         Task {
+            // Answered, failed or dropped, this one is no longer on its way; a later one still is.
+            defer { if checking == asked { checking = nil } }
             let revision = store.revision
             let budget = store.budget ?? [:]
             do {
@@ -745,7 +762,17 @@ private struct LineFixSheet: View {
     var ready: Bool
     var save: ([String: String]) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var values: [String: String] = [:]
+    @Environment(\.layoutDirection) private var direction
+    @State private var values: [String: String]
+
+    init(line: StatementLine, ready: Bool, save: @escaping ([String: String]) -> Void) {
+        self.line = line
+        self.ready = ready
+        self.save = save
+        // On the line's parts from the first frame. Filled in as the sheet appeared, the form
+        // was drawn empty and then again with them, while it rose.
+        _values = State(initialValue: line.formValues)
+    }
 
     /// The line's cells as the file writes them.
     private var written: String { ImportsText.line(line.cells.filter { !$0.isEmpty }) }
@@ -763,6 +790,9 @@ private struct LineFixSheet: View {
                     ForEach(BankStatementText.fields, id: \.id) { field in
                         TextField(field.label, text: Binding(get: { values[field.id] ?? "" }, set: { values[field.id] = $0 }))
                             .keyboardType(field.id == "amount" ? .numbersAndPunctuation : .default)
+                            // An amount is typed left to right also in Arabic ("-12.00", never "12.00-"), at the row's start.
+                            .multilineTextAlignment(field.id == "amount" && AppLanguage.isRightToLeft ? .trailing : .leading)
+                            .environment(\.layoutDirection, field.id == "amount" ? .leftToRight : direction)
                             .textInputAutocapitalization(field.id == "payee" || field.id == "memo" ? .sentences : .never)
                             .autocorrectionDisabled(field.id != "memo")
                     }
@@ -783,7 +813,6 @@ private struct LineFixSheet: View {
                 }
             }
         }
-        .onAppear { for (id, _) in BankStatementText.fields { values[id] = line.fields[id] ?? "" } }
         .retainingEditorDraft("importLine", values: .object(values.mapValues(JSON.string)))
     }
 }

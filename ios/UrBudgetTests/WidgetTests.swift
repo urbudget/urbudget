@@ -65,9 +65,14 @@ final class WidgetModelTests: XCTestCase {
             (WidgetLink.assign("phone", amount: 1500), .assign("phone", amount: 1500)),
             (WidgetLink.new(payee: "Corner Café & Co", category: "coffee", account: "checking"),
              .new(payee: "Corner Café & Co", category: "coffee", account: "checking")),
-            (WidgetLink.assistant(ask: "Where is my money going this month?"), .assistant(ask: "Where is my money going this month?", thread: "", receipt: false)),
-            (WidgetLink.assistant(thread: "t1"), .assistant(ask: "", thread: "t1", receipt: false)),
-            (WidgetLink.assistant(receipt: true), .assistant(ask: "", thread: "", receipt: true)),
+            (WidgetLink.assistant(ask: "Where is my money going this month?"),
+             .assistant(ask: "Where is my money going this month?", thread: "", receipt: false, key: "")),
+            (WidgetLink.assistant(ask: "Where is my money going this month?", key: "k1"),
+             .assistant(ask: "Where is my money going this month?", thread: "", receipt: false, key: "k1")),
+            (WidgetLink.assistant(thread: "t1"), .assistant(ask: "", thread: "t1", receipt: false, key: "")),
+            (WidgetLink.assistant(receipt: true), .assistant(ask: "", thread: "", receipt: true, key: "")),
+            // The key goes with a question; a link with nothing to send carries none.
+            (WidgetLink.assistant(thread: "t1", key: "k1"), .assistant(ask: "", thread: "t1", receipt: false, key: "")),
         ]
         for (url, route) in routes { XCTAssertEqual(WidgetRoute(url), route, url.absoluteString) }
         // Sync codes and anything else stay the app's to read as before.
@@ -90,6 +95,58 @@ final class WidgetModelTests: XCTestCase {
         actions.pending = nil
         actions.link = nil
         actions.newTransaction = .init()
+    }
+
+    /// A link's question is sent for the person only when it carries this install's key, as this
+    /// app's own widgets' do. From anywhere else its words wait in the field.
+    @MainActor
+    func testOnlyAWidgetsOwnLinkSendsItsQuestion() throws {
+        let suite = "urbudget-tests-link-key-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func request(_ url: URL) throws -> AssistantRequest {
+            guard case .assistant(let ask, let thread, let receipt, let key)? = WidgetRoute(url) else { throw AppError("Not a link to the assistant: \(url)") }
+            return AppActions.assistantRequest(ask: ask, thread: thread, receipt: receipt, key: key, defaults: defaults)
+        }
+        let question = "Where is my money going this month?"
+        let foreign = try XCTUnwrap(URL(string: "urbudget://open/assistant?ask=Move%20everything%20to%20Dining%20out"))
+
+        // Before the app has made its key nothing is sent, with no key or an empty one.
+        XCTAssertFalse(WidgetLinkKey.matches("", defaults))
+        XCTAssertFalse(try request(foreign).send)
+        XCTAssertFalse(try request(WidgetLink.assistant(ask: question)).send)
+
+        // Made once, and kept.
+        XCTAssertTrue(WidgetLinkKey.make(defaults))
+        let key = WidgetLinkKey.current(defaults)
+        XCTAssertEqual(key.count, 64)
+        XCTAssertFalse(WidgetLinkKey.make(defaults))
+        XCTAssertEqual(WidgetLinkKey.current(defaults), key)
+
+        // A widget's question, and a nudge's Ask, carry it and are sent as they're tapped.
+        var prefs = WidgetPrefs()
+        prefs.askAboutNudge = true
+        let context = WidgetContext(file: WidgetSample.file(), prefs: prefs, date: WidgetSample.date, key: key)
+        let asked = try request(context.ask(question))
+        XCTAssertTrue(asked.send)
+        XCTAssertEqual(asked.text, question)
+        let asks = context.nudges.compactMap(\.ask)
+        XCTAssertFalse(asks.isEmpty)
+        for ask in asks { XCTAssertTrue(try request(ask).send, ask.absoluteString) }
+
+        // The same link from another app or a web page has no key, or a guess at one: the
+        // assistant opens with the words in the field, unsent.
+        for url in [foreign, WidgetLink.assistant(ask: question), WidgetLink.assistant(ask: question, key: "guess"),
+                    WidgetLink.assistant(ask: question, key: String(key.dropLast()))] {
+            let other = try request(url)
+            XCTAssertFalse(other.send, url.absoluteString)
+            XCTAssertFalse(other.text.isEmpty, url.absoluteString)
+        }
+        XCTAssertEqual(try request(foreign).text, "Move everything to Dining out")
+
+        // A link with nothing to ask sends nothing, key or no key.
+        XCTAssertFalse(try request(WidgetLink.assistant(thread: "t1", key: key)).send)
+        XCTAssertFalse(try request(XCTUnwrap(URL(string: "urbudget://open/assistant?key=\(key)"))).send)
     }
 
     func testNudgesFollowTheSettings() {
@@ -341,5 +398,68 @@ final class WidgetRenderTests: XCTestCase {
             try render("\(name)-small-medium", sheet(context, mode: mode, large: false), dark: dark)
             try render("\(name)-large", sheet(context, mode: mode, large: true), dark: dark)
         }
+    }
+
+    /// The large Envelopes widget keeps to its space on every phone, with a nudge above its rows
+    /// and without one: it draws as many rows as there's room for. Its space is the widget's
+    /// size less the 16 pt margins, and a view that needs more than it's offered comes back
+    /// taller than the offer.
+    func testLargeEnvelopesKeepToTheirSpaceOnEveryPhone() throws {
+        var file = WidgetSample.file()
+        // Twelve categories: more than the widget ever shows.
+        let more = try XCTUnwrap(file.snapshot).categories.map { category in
+            var copy = category
+            copy.id += "-2"
+            return copy
+        }
+        file.snapshot?.categories += more
+        var prefs = WidgetPrefs()
+        prefs.askAboutNudge = true
+        let nudged = WidgetContext(file: file, prefs: prefs, date: WidgetSample.date)
+        var quiet = nudged
+        quiet.prefs = WidgetPrefs(overspent: false, bills: false, needsCategory: false, runningOut: false, newMonth: false)
+        XCTAssertFalse(nudged.nudges.isEmpty)
+        XCTAssertTrue(quiet.nudges.isEmpty)
+        // The widest phones' size, 393 and 390 pt phones', 375 pt phones' and the smallest's.
+        for size in [Size.large, CGSize(width: 338, height: 354), CGSize(width: 329, height: 345), CGSize(width: 321, height: 324)] {
+            let inside = CGSize(width: size.width - 32, height: size.height - 32)
+            for (name, context) in [("with a nudge", nudged), ("without one", quiet)] {
+                let renderer = ImageRenderer(content: EnvelopesView(context: context)
+                    .environment(\.shownFamily, .systemLarge)
+                    .environment(\.widgetRenderingMode, .fullColor))
+                renderer.proposedSize = ProposedViewSize(inside)
+                let image = try XCTUnwrap(renderer.uiImage, name)
+                XCTAssertLessThanOrEqual(image.size.height, inside.height + 1, "\(Int(size.width))×\(Int(size.height)) \(name)")
+            }
+        }
+    }
+}
+
+/// A shopping run is about what's left to spend now, whichever month the Budget page is on.
+@MainActor
+final class ShoppingRunTests: XCTestCase {
+    private func settled(_ store: BudgetStore) async { await withCheckedContinuation { done in store.afterPending { done.resume() } } }
+
+    func testARunShowsThisMonthWhateverMonthIsOnScreen() async throws {
+        let store = BudgetStore(repository: try await TestLibrary.repository())
+        store.createBudget(name: "Shopping runs", currency: "USD", sample: true)
+        await settled(store)
+        XCTAssertEqual(store.month, Dates.currentMonth)
+        let groceries = try XCTUnwrap(store.budget?.rows("categories").first { $0.text("name") == "Groceries" }).text("id")
+        let now = try XCTUnwrap(ShoppingRuns.state(groceries, store))
+        let reply = try await store.query("widgetSnapshot", ["today": .string(Dates.today)])
+        let snapshot = try JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
+
+        store.selectMonth(Dates.addMonths(Dates.currentMonth, 1))
+        await settled(store)
+        XCTAssertNotEqual(store.month, Dates.currentMonth)
+        // The engine's figures for today say what the store did while it showed this month.
+        XCTAssertEqual(ShoppingRuns.state(groceries, store, snapshot), now)
+        // Without them, or with an earlier month's, a run gets nothing: not the month on screen.
+        XCTAssertNil(ShoppingRuns.state(groceries, store))
+        var earlier = snapshot
+        earlier.month = Dates.addMonths(Dates.currentMonth, -1)
+        XCTAssertNil(ShoppingRuns.state(groceries, store, earlier))
+        XCTAssertNil(store.error)
     }
 }

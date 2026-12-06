@@ -552,9 +552,13 @@ private fun ReportPage(
     val strips = showsStrip(info.id)
     val range = chosenRange ?: defaultRange(month, YearMonth.from(today), single = strips)
     var attempt by remember { mutableIntStateOf(0) }
-    // Reports that don't split by category ignore the Categories filter.
-    val key = ReportKey(budget, range.from.ifEmpty { context?.earliestMonth ?: thisMonth }, range.to.ifEmpty { thisMonth }, accounts.sorted(),
-        if (info.categories) categories.sorted() else emptyList(), attempt)
+    // The figures one of the report's views asks for. Reports that don't split by category ignore the Categories filter.
+    fun keyFor(view: String): ReportKey {
+        val months = chosenRange ?: defaultRange(month, YearMonth.from(today), single = showsStrip(view))
+        return ReportKey(budget, months.from.ifEmpty { context?.earliestMonth ?: thisMonth }, months.to.ifEmpty { thisMonth }, accounts.sorted(),
+            if (categoriesApply(view)) categories.sorted() else emptyList(), attempt)
+    }
+    val key = keyFor(info.id)
     val latestKey by rememberUpdatedState(key)
     var data by remember { mutableStateOf<ScopedResult<ReportData>?>(null) }
     var error by remember { mutableStateOf<ScopedResult<String>?>(null) }
@@ -576,6 +580,16 @@ private fun ReportPage(
         val earliest = context?.earliestMonth ?: thisMonth
         for (delta in listOf(-1, 1)) {
             val next = stepPeriod(shown, delta, thisMonth, earliest)?.let { key.copy(from = it.from, to = it.to) } ?: continue
+            if (figures[next] == null) vm.await("reports", next.filter()).onSuccess { json -> figures[next] = withContext(Dispatchers.Default) { parseReport(json) } }
+        }
+    }
+    // The report's other views, where they ask for other figures (Spending's Over time shows twelve months where its other
+    // views show one; the forecast itself reads none, and Cash age beside it does): fetched too, once this view's are in, so the switch
+    // between views has the next one's in hand and the page shows it in the frame the switch moves in.
+    val otherKeys = if (investing) emptyList() else reportOfView(info.id)?.views.orEmpty().filter { it != info.id && it != "forecast" }.map(::keyFor).filter { forecast || it != key }.distinct()
+    LaunchedEffect(otherKeys, forecast || current != null) {
+        if (!forecast && current == null) return@LaunchedEffect
+        for (next in otherKeys) {
             if (figures[next] == null) vm.await("reports", next.filter()).onSuccess { json -> figures[next] = withContext(Dispatchers.Default) { parseReport(json) } }
         }
     }
@@ -613,7 +627,22 @@ private fun ReportPage(
     val language = languageKey()
     val viewKey = ViewKey(key, info.id, options, scope, language)
     var view by remember { mutableStateOf<ScopedResult<ReportView?>?>(null) }
+    // Another view of the report, chosen on its switch, with its figures in hand: built here, as the page is composed, so
+    // the frame the switch moves in already shows it. Left to the effect below, the page stood for a frame or more with a
+    // placeholder where the report goes: shorter than the report, so a list scrolled a little fell back to its top, and
+    // the page was drawn twice. The same view's next period or choice is still built on a worker, its last report staying.
+    val switched = remember(viewKey, current != null, held != null) {
+        val last = view
+        val owned = held?.value
+        val another = last != null && last.scope != viewKey && (last.scope as? ViewKey)?.id != info.id
+        when {
+            !another || forecast || (needsPortfolio && owned == null) -> null
+            investing -> ScopedResult<ReportView?>(viewKey, owned?.let { investmentsView(info.id, it, cache.get(key.budget, today), scope, options) })
+            else -> current?.let { ScopedResult<ReportView?>(viewKey, reportView(info.id, it.value, cache.get(key.budget, today), scope, options, owned)) }
+        }
+    }
     LaunchedEffect(viewKey, current != null, held != null) {
+        switched?.let { view = it; return@LaunchedEffect }
         val owned = held?.value
         if (needsPortfolio && owned == null) return@LaunchedEffect
         if (investing) view = ScopedResult(viewKey, withContext(Dispatchers.Default) { owned?.let { investmentsView(info.id, it, cache.get(key.budget, today), scope, options) } })
@@ -622,8 +651,10 @@ private fun ReportPage(
             view = ScopedResult(viewKey, withContext(Dispatchers.Default) { reportView(info.id, figures.value, cache.get(key.budget, today), scope, options, owned) })
         }
     }
+    // The report asked for where it's in hand (the page's own, or the one just built for a switch); else what the page last showed.
+    val latest = view?.takeIf { it.scope == viewKey } ?: switched ?: view
     // The last report of this kind stays on screen, dimmed, while the next range or snapshot loads.
-    val shown = view?.takeIf { it.value?.id == info.id }
+    val shown = latest?.takeIf { it.value?.id == info.id }
     val shownKey = shown?.scope as? ViewKey
     val stale = shownKey != null && shownKey.data != key
     val failed = error?.forScope(key)
@@ -637,8 +668,10 @@ private fun ReportPage(
     val forecastKey = ForecastKey(budget, today, ahead, accounts.sorted(), attempt)
     var forecastData by remember { mutableStateOf<ScopedResult<ForecastData>?>(null) }
     var forecastError by remember { mutableStateOf<ScopedResult<String>?>(null) }
-    LaunchedEffect(forecastKey, forecast) {
-        if (!forecast) return@LaunchedEffect
+    // Asked for on the Forecast report's other view too (Cash age), so the switch to the forecast finds it in hand.
+    val forecastReport = place.id == "forecast"
+    LaunchedEffect(forecastKey, forecastReport) {
+        if (!forecastReport) return@LaunchedEffect
         val params = JSONObject().put("today", today.toString()).put("through", today.plusMonths(forecastKey.months.toLong()).toString())
             .put("accountIds", JSONArray(forecastKey.accounts))
         vm.await("forecast", params).fold(
@@ -665,11 +698,15 @@ private fun ReportPage(
     val listState = rememberLazyListState()
     val coroutines = rememberCoroutineScope()
     val payeeView = shown?.value as? PayeeView
-    val filteredPayees = rememberPrepared(payeeView, payeeQuery) {
-        val rows = payeeView?.rows.orEmpty()
-        val q = payeeQuery.trim().lowercase()
-        if (q.isEmpty()) rows else rows.filter { it.name.lowercase().contains(q) }
+    // The payees a search finds, found on a worker. With nothing typed the list is the report's own rows, there in the
+    // frame the report is; and a search's answer shows only over the rows it searched. The last answer, whatever it was
+    // for, used to stand in while the next was found: coming to this view from another, that was an empty list ("No
+    // payees match") for a frame or two before the rows came.
+    val payeeSearch = payeeQuery.trim().lowercase()
+    val foundPayees = rememberPrepared(payeeView, payeeSearch) {
+        if (payeeView == null || payeeSearch.isEmpty()) null else payeeView to payeeView.rows.filter { it.name.lowercase().contains(payeeSearch) }
     }
+    val filteredPayees = if (payeeSearch.isEmpty()) null else foundPayees?.takeIf { it.first === payeeView }?.second
     val currency = budget.text("currency")
     val uncategorized = if (info.categories) current?.value?.categories?.get(UNCATEGORIZED_BUCKET) ?: 0L else 0L
     val notice = remember(uncategorized, currency, language) {
@@ -760,6 +797,8 @@ private fun ReportPage(
     val pick = remember(key, info.id, shown?.value) { ChartPick() }
     OnTapAway { pick.key = null }
     val views = reportOfView(info.id)?.views.orEmpty()
+    // Another view's report is what the page last showed: this one's is still to come.
+    val switching = view != null && shown == null
     val stripOn = ranged && strips
     val chromeItems = (if (views.size > 1) 3 else 2) + (if (ranged) 1 else 0) + (if (stripOn) 1 else 0) + (if (investedText != null) 1 else 0) + (if (notice != null) 1 else 0) + (if (failed != null && !forecast) 1 else 0) + (if (exportError != null) 1 else 0)
     val jumpToPayees: () -> Unit = { payeeView?.let { v -> coroutines.launch { listState.animateScrollToItem(chromeItems + payeeListOffset(v)) } } }
@@ -819,8 +858,12 @@ private fun ReportPage(
                 else if (failed == null) {
                     val body = shown?.value
                     if (body != null) reportBody(body, bodyActions, expanded, payeeQuery, { payeeQuery = it }, filteredPayees ?: payeeView?.rows.orEmpty(), pick)
-                    else if (view?.scope == viewKey) item(key = "empty", contentType = "empty") { EmptyState(stringResource(R.string.reports_empty_title), stringResource(R.string.reports_empty_detail)) }
-                    else item(key = "loading", contentType = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(320.dp)) }
+                    else if (latest?.scope == viewKey) item(key = "empty", contentType = "empty") { EmptyState(stringResource(R.string.reports_empty_title), stringResource(R.string.reports_empty_detail)) }
+                    // Where another view was on the page a moment ago, the room kept is the page's height: a list scrolled
+                    // a little stays where it is while this view's figures are fetched, rather than falling back to its top.
+                    else item(key = "loading", contentType = "loading") {
+                        Box(if (switching) Modifier.fillParentMaxHeight() else Modifier, contentAlignment = Alignment.TopCenter) { DelayedSpinner(Modifier.fillMaxWidth().height(320.dp)) }
+                    }
                 }
             }
         }

@@ -80,9 +80,12 @@ struct ReimburseSheet: View {
         }
         .sheetDetents([.large])
         .interactiveDismissDisabled(saving)
-        .retainingEditorDraft("reimburse", values: ["expenseId": .string(expenseId), "partial": .bool(partial), "amountExpression": .string(pad.text),
+        // The amount is on the keypad, which only the draft and what shows the amount read
+        // (`PadReader`): a key leaves the rest of the form as it's drawn.
+        .retainingEditorDraft("reimburse", values: ["expenseId": .string(expenseId), "partial": .bool(partial),
                                                     "existing": .bool(existing), "account": .string(account), "date": .string(date),
-                                                    "from": .string(from), "memo": .string(memo), "candidate": .string(candidate)])
+                                                    "from": .string(from), "memo": .string(memo), "candidate": .string(candidate)],
+                              amount: "amountExpression", on: pad)
         .task(id: store.version) { await load() }
         .task(id: store.version) {
             guard let budget = store.budget else { return }
@@ -160,7 +163,8 @@ struct ReimburseSheet: View {
             } else {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.lockedWhileSaving(saving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    SaveButton(title: String(localized: "Record"), saving: saving, action: record).disabled(!valid)
+                    // Whether a part can be recorded follows the keypad.
+                    PadReader { SaveButton(title: String(localized: "Record"), saving: saving, action: record).disabled(!valid) }
                 }
             }
         }
@@ -277,19 +281,22 @@ struct ReimburseSheet: View {
         }
         Section {
             if partial {
-                Button {
-                    keypad = true
-                    pad.fresh = true
-                } label: {
-                    VStack(spacing: 4) {
-                        PadAmount(pad: pad, currency: currency, color: .urPositive, sign: "+")
-                        Text(keypad ? "Type the amount" : "Tap to change").font(.footnote).foregroundStyle(Color.secondary)
+                // What VoiceOver says of the amount follows the keypad, a key at a time.
+                PadReader {
+                    Button {
+                        keypad = true
+                        pad.fresh = true
+                    } label: {
+                        VStack(spacing: 4) {
+                            PadAmount(pad: pad, currency: currency, color: .urPositive, sign: "+")
+                            Text(keypad ? "Type the amount" : "Tap to change").font(.footnote).foregroundStyle(Color.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
                 }
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
-                .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
             } else {
                 Text(AppLanguage.leftToRight("+" + Money.plain(remaining, currency: currency)))
                     .font(.system(size: 42, weight: .heavy)).monospacedDigit()
@@ -299,10 +306,14 @@ struct ReimburseSheet: View {
                     .padding(.vertical, 8)
             }
         } footer: {
-            if partial, let typed = pad.cents, typed > remaining {
-                Text("That's more than the \(money(remaining, currency)) left to reimburse.").foregroundStyle(Color.urNegative)
-            } else if partial, let typed = pad.cents, typed > 0, typed < remaining {
-                Text("\(money(remaining - typed, currency)) left to reimburse after this")
+            if partial {
+                PadReader {
+                    if let typed = pad.cents, typed > remaining {
+                        Text("That's more than the \(money(remaining, currency)) left to reimburse.").foregroundStyle(Color.urNegative)
+                    } else if let typed = pad.cents, typed > 0, typed < remaining {
+                        Text("\(money(remaining - typed, currency)) left to reimburse after this")
+                    }
+                }
             }
         }
     }
@@ -326,8 +337,13 @@ struct ReimburseSheet: View {
                 ForEach(candidates, id: \.reimbursedBy) { candidateRow($0, currency) }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    if let chosen, chosen.long("free") < amount {
-                        Text("This deposit covers \(money(chosen.long("free"), currency)) of it.").foregroundStyle(Color.urWarning)
+                    if let chosen {
+                        // How much of a part it covers follows the keypad.
+                        PadReader {
+                            if chosen.long("free") < amount {
+                                Text("This deposit covers \(money(chosen.long("free"), currency)) of it.").foregroundStyle(Color.urWarning)
+                            }
+                        }
                     }
                     help
                 }

@@ -65,6 +65,9 @@ struct WidgetSettingsView: View {
         .inlineTitle()
         .task { controller.connect(store); controller.refreshStatus() }
         .onChange(of: snapshot) { _, _ in
+            // The switches aren't in the widgets' file, so writing it again changes nothing and asks
+            // for no redraw: the widgets are told here, and read the switches as they draw.
+            WidgetCenter.shared.reloadAllTimelines()
             WidgetSync.schedule(store, after: .milliseconds(300))
             if weeklyNote { WeeklyNote.runIfDue(store) }
         }

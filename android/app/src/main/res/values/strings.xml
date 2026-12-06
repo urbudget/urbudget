@@ -112,6 +112,11 @@
     <string name="budget_template">Categories</string>
     <string name="sample_exit_next">Next, add the accounts your money is in.</string>
     <string name="sample_exit_next_delete">Next, add the accounts your money is in. The sample budget is deleted once yours opens.</string>
+    <!-- The banner over a sample budget: its first sentence in bold, then the second, and its two buttons. -->
+    <string name="sample_banner_title">This is a sample budget.</string>
+    <string name="sample_banner_detail">Try anything here; your own budget is separate.</string>
+    <string name="sample_go_to_mine">Go to my budget</string>
+    <string name="sample_delete">Delete sample</string>
     <string name="welcome_sample">Explore with sample money</string>
     <string name="welcome_sample_detail">A filled-in budget to try things on</string>
     <string name="welcome_import">Import UrBudget backup</string>
@@ -685,6 +690,9 @@
     <string name="target_interval_years">Every how many years</string>
     <string name="target_interval_months">Every how many months</string>
     <string name="target_day_of_week">Day of week</string>
+    <string name="target_due_day">Due day</string>
+    <string name="target_due_last_day">Last day of the month</string>
+    <string name="target_due_day_short_months">In shorter months, it’s due on the last day.</string>
     <string name="target_needed_by">Needed by</string>
     <string name="target_first_due">First due date</string>
     <string name="target_reach_by">Reach it by</string>
@@ -712,6 +720,8 @@
     <string name="group_new_ellipsis">New group…</string>
     <string name="group_new_name">New group name</string>
     <string name="group_name_taken">There is already a group called %1$s.</string>
+    <!-- %1$s is the name typed for a group: the one the lists keep for the hidden categories' heading. -->
+    <string name="group_name_reserved">The name %1$s is kept for the list of hidden categories. Choose another name.</string>
     <string name="group_rename_merges">An existing group\'s name merges the two groups.</string>
     <string name="group_deleted_moved">Deleted %1$s; its categories moved to %2$s.</string>
     <string name="group_empty">The group is empty.</string>
@@ -2556,6 +2566,8 @@
     <string name="sms_check_category">Check the category</string>
     <string name="sms_already_added">Already added</string>
     <!-- A text that may be a transaction the budget already has: on its row, and heading the choice. -->
+    <string name="sms_add_new">Add as new</string>
+    <string name="sms_match_existing">Match…</string>
     <string name="sms_decide_title">Already in your budget?</string>
     <string name="sms_decide_detail">This looks like a transaction you already have. Match it so it isn’t counted twice, or add it as new.</string>
     <string name="sms_show_message">Show message</string>

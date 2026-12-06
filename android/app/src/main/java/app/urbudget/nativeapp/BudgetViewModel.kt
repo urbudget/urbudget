@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -45,6 +46,38 @@ data class BudgetUiState(
     val exportFailure: String? = null,
 )
 
+/**
+ * Numbers the changes sent to the engine. Undo takes back whichever change came last, so a message's
+ * Undo is good only while the change it speaks of is still that one.
+ */
+internal class EditCount {
+    /** The last change sent, and whether it stands: one that didn't save left nothing of its own to take back. */
+    data class Last(val edit: Long = 0, val stands: Boolean = true)
+
+    private val sent = MutableStateFlow(Last())
+    val last: StateFlow<Last> = sent.asStateFlow()
+
+    /** The change whose own callback is running now, on the main thread: a message shown from it is about this change. */
+    var reporting: Long? = null
+        private set
+
+    /** A change is being sent: its number. Every earlier one is no longer the last. */
+    fun sending(): Long = sent.updateAndGet { Last(it.edit + 1) }.edit
+
+    /** A change that was sent didn't save. */
+    fun failed(edit: Long) = sent.update { if (it.edit == edit) it.copy(stands = false) else it }
+
+    /** Whether Undo would take back this change: none has been sent since, and it wasn't one that didn't save. */
+    fun isLast(edit: Long): Boolean = sent.value.let { it.stands && it.edit == edit }
+
+    /** Runs a change's own callback, so that a message it shows knows which change it is about. */
+    fun report(edit: Long, callback: () -> Unit) {
+        val outer = reporting
+        reporting = edit
+        try { callback() } finally { reporting = outer }
+    }
+}
+
 class BudgetViewModel internal constructor(application: Application, private val repository: BudgetRepository) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, BudgetRepository(SqliteBudgetStorage(application)))
     private val mutableState = MutableStateFlow(BudgetUiState())
@@ -65,6 +98,8 @@ class BudgetViewModel internal constructor(application: Application, private val
         private set
     /** A replacement (a restored backup, a sync reset) has been made: the next snapshot published is of new content. */
     private val replacing = AtomicBoolean(false)
+    /** The changes sent to the engine, numbered, for a message's Undo to know whether its change is still the last ([EditCount]). */
+    internal val edits = EditCount()
 
     init {
         viewModelScope.launch {
@@ -96,6 +131,27 @@ class BudgetViewModel internal constructor(application: Application, private val
         operations.trySend(showBusy to operation)
     }
 
+    /**
+     * Queues a change to the budget that Undo would take back, numbered in [edits] as it's sent.
+     * [onSuccess] runs on the main thread once it's saved and shown, as that change's own callback.
+     * Not a month change, a reload or a query: those leave what Undo takes back as it was.
+     */
+    private fun change(onSuccess: (() -> Unit)? = null, operation: suspend () -> Unit) {
+        val edit = edits.sending()
+        enqueue {
+            try {
+                operation()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Throwable) {
+                // Saved is saved, shown or not: Undo still takes it back.
+                if (failure !is SavedNotShown) edits.failed(edit)
+                throw failure
+            }
+            if (onSuccess != null) withContext(Dispatchers.Main) { edits.report(edit, onSuccess) }
+        }
+    }
+
     fun afterPending(action: () -> Unit) { enqueue(showBusy = false) { withContext(Dispatchers.Main) { action() } } }
 
     private suspend fun publish(snapshot: BudgetSnapshot, replaced: Boolean = false) = withContext(Dispatchers.Main.immediate) {
@@ -111,6 +167,8 @@ class BudgetViewModel internal constructor(application: Application, private val
             if (snapshot.identity != mutableState.value.budgetIdentity || replacement) {
                 if (replacement) replacements++
                 pages.forget(); warmer.forget()
+                // Whatever a message's Undo spoke of isn't what Undo takes back in this content.
+                edits.sending()
             }
             retryOperation = null
             // The home-screen widgets are written again once changes settle (widgets/WidgetRefresher.kt).
@@ -123,8 +181,11 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun notifyError(message: String) { mutableState.update { it.copy(error = message) } }
     /** A service called outside this model (Account & sync's own calls) has replaced the budget's content whole: what's published next is new. */
     fun replacedElsewhere() { replacing.set(true); refresh() }
+    /** A service called outside this model (an assistant's card applied or taken back) has changed the budget, as a change made here does. */
+    fun editedElsewhere() { edits.sending(); refresh() }
     fun dismissError() { mutableState.update { it.copy(error = null, exportFailure = null) } }
-    fun retry() { retryOperation?.let { enqueue(operation = it) } ?: refresh() }
+    // What's tried again saves after whatever was sent since it failed: it becomes the change Undo takes back.
+    fun retry() { retryOperation?.let { edits.sending(); enqueue(operation = it) } ?: refresh() }
     fun createBudget(name: String, currency: String, sample: Boolean = false, localOnly: Boolean = sample, template: String? = null, onSuccess: () -> Unit = {}) = enqueue {
         publish(repository.create(name, currency, sample, localOnly, template)); withContext(Dispatchers.Main) { onSuccess() }
     }
@@ -220,8 +281,9 @@ class BudgetViewModel internal constructor(application: Application, private val
             publish(repository.load())
         }
     }
-    fun undo() = enqueue { publish(repository.undo()) }
-    fun redo() = enqueue { publish(repository.redo()) }
+    // Each moves what Undo would take back next, as a change does.
+    fun undo() = change { publish(repository.undo()) }
+    fun redo() = change { publish(repository.redo()) }
     fun restorePreviousBudget() {
         val shown = state.value
         val guard = repository.replacementGuard(shown.budget, shown.budgetIdentity)
@@ -230,7 +292,7 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun editBudget(transform: (JSONObject) -> Unit) {
         val shown = state.value
         val guard = BudgetEditGuard.whole(shown.budget, shown.budgetIdentity)
-        enqueue { publish(repository.edit(guard, transform)) }
+        change { publish(repository.edit(guard, transform)) }
     }
 
     private fun recordGuard(collection: String, id: String): BudgetEditGuard {
@@ -242,6 +304,8 @@ class BudgetViewModel internal constructor(application: Application, private val
         val shown = state.value
         val guard = if (method in setOf("simplefin_import", "simplefin_holdings", "ibkr_apply", "ibkr_import", "sync_ynab", "accept_ynab_import", "resolve_ynab", "assistant_apply") && shown.budget != null) BudgetEditGuard.whole(shown.budget, shown.budgetIdentity) else null
         val independent = NativeServicePolicy.independent(method)
+        // One that commits to the budget is a change Undo takes back, as an edit is.
+        val edit = if (guard != null) edits.sending() else null
         suspend fun perform(active: () -> Boolean, canInvoke: () -> Boolean = active) {
             var invoked = false
             var syncReport: JSONObject? = null
@@ -265,12 +329,14 @@ class BudgetViewModel internal constructor(application: Application, private val
                     if (active()) {
                         if (NativeServicePolicy.budgetRead(method) && (state.value.budget !== shown.budget || state.value.budgetIdentity != shown.budgetIdentity || state.value.budgetRevision != shown.budgetRevision)) {
                             onError(Words[if (NativeServicePolicy.review(method)) R.string.model_changed_while_downloading else R.string.model_changed_refresh])
-                        } else callback(result)
+                        } else if (edit != null) edits.report(edit) { callback(result) }
+                        else callback(result)
                     }
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
+                edit?.let(edits::failed)
                 withContext(Dispatchers.Main) { if (active()) onError(error.message ?: Words[R.string.model_service_failed]) }
                 if (!independent) throw error
             } finally {
@@ -304,10 +370,10 @@ class BudgetViewModel internal constructor(application: Application, private val
         val shown = state.value
         // Command parameters are read-only after submission; guards are built from the captured
         // snapshot on the worker so large bulk selections cannot stall Compose input handling.
-        enqueue {
+        change(onSuccess) {
             val request = JSONObject(params.toString())
             val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, method, request)
-            publish(repository.command(method, request, guard)); withContext(Dispatchers.Main) { onSuccess() }
+            publish(repository.command(method, request, guard))
         }
     }
 
@@ -354,17 +420,46 @@ class BudgetViewModel internal constructor(application: Application, private val
     /** A credit account's limit in cents, or none: an upsert can't take a key away, so this edits the account itself. */
     fun setCreditLimit(id: String, limit: Long?) {
         val guard = recordGuard("accounts", id)
-        enqueue { publish(repository.edit(guard) { budget ->
+        change { publish(repository.edit(guard) { budget ->
             val rows = budget.records("accounts").map { JSONObject(it.toString()) }
             rows.firstOrNull { it.optString("id") == id }?.let { if (limit != null && limit > 0) it.put("creditLimit", limit) else it.remove("creditLimit") }
             budget.put("accounts", JSONArray(rows))
         }) }
     }
 
+    /** An account's edited record saved with its credit limit taken away, as one change: an upsert can't take a key away. */
+    fun saveAccountWithoutLimit(account: JSONObject) {
+        val frozen = account.toString()
+        val id = account.optString("id")
+        val guard = recordGuard("accounts", id)
+        change { publish(repository.edit(guard) { budget ->
+            budget.upsertRecord("accounts", JSONObject(frozen))
+            withoutCreditLimit(budget, id)
+        }) }
+    }
+
+    /** Takes an account's credit limit away in the budget being edited, in a copy of its record: the one there may be the published one. */
+    private fun withoutCreditLimit(budget: JSONObject, id: String) {
+        budget.put("accounts", JSONArray(budget.records("accounts").map { if (it.optString("id") == id) JSONObject(it.toString()).apply { remove("creditLimit") } else it }))
+    }
+
     fun upsert(collection: String, record: JSONObject) {
         val frozen = record.toString()
         val guard = recordGuard(collection, record.optString(if (collection == "loans") "accountId" else "id"))
-        enqueue { publish(repository.edit(guard) { it.upsertRecord(collection, JSONObject(frozen)) }) }
+        change { publish(repository.edit(guard) { it.upsertRecord(collection, JSONObject(frozen)) }) }
+    }
+
+    /**
+     * An import rule saved as typed and applied to the transactions already here that it matches, as
+     * one change: what one Undo takes back, as the desktop and the iPhone save and apply one.
+     */
+    fun saveRuleAndApply(rule: JSONObject) {
+        val frozen = rule.toString()
+        val shown = state.value
+        // The whole budget, as applying a rule alone asks: what it changes is worked out from all of it.
+        val guard = BudgetEditGuard.whole(shown.budget, shown.budgetIdentity)
+        val reapply = JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules").put("ruleIds", JSONArray().put(rule.optString("id"))))
+        change { publish(repository.editThenCommands(guard, { it.upsertRecord("payeeRules", JSONObject(frozen)) }, listOf("workflow" to reapply))) }
     }
 
     /**
@@ -382,19 +477,19 @@ class BudgetViewModel internal constructor(application: Application, private val
             listOf("saveTransaction" to JSONObject().put("transaction", JSONObject(t.toString())).put("through", today),
                 "applySchedules" to JSONObject().put("through", date).put("selected", id).put("skip", true))
         }.orEmpty()
-        enqueue { publish(repository.editThenCommands(guard, { it.upsertRecord("schedules", JSONObject(frozen)) }, commands)); withContext(Dispatchers.Main) { onSuccess() } }
+        change(onSuccess) { publish(repository.editThenCommands(guard, { it.upsertRecord("schedules", JSONObject(frozen)) }, commands)) }
     }
 
     fun upsertMany(collection: String, records: List<JSONObject>) {
         val frozen = records.map(JSONObject::toString)
         val shown = state.value
         val guard = BudgetEditGuard.recordSet(shown.budget, shown.budgetIdentity, collection, records.map { it.optString(if (collection == "loans") "accountId" else "id") })
-        enqueue { publish(repository.edit(guard) { budget -> frozen.forEach { budget.upsertRecord(collection, JSONObject(it)) } }) }
+        change { publish(repository.edit(guard) { budget -> frozen.forEach { budget.upsertRecord(collection, JSONObject(it)) } }) }
     }
 
     fun remove(collection: String, id: String) {
         val guard = recordGuard(collection, id)
-        enqueue { publish(repository.edit(guard) { budget ->
+        change { publish(repository.edit(guard) { budget ->
             require(collection in setOf("accounts", "categories", "transactions", "schedules", "loans", "payeeRules", "payees")) { "Unsupported record collection." }
             val identity = if (collection == "loans") "accountId" else "id"
             budget.put(collection, JSONArray(budget.records(collection).filter { it.optString(identity) != id }))
@@ -404,7 +499,7 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun saveAccount(id: String? = null, name: String, kind: String, openingBalance: Long = 0, accountType: String? = null) {
         val recordId = id ?: UUID.randomUUID().toString()
         val guard = recordGuard("accounts", recordId)
-        enqueue { publish(repository.edit(guard) { budget ->
+        change { publish(repository.edit(guard) { budget ->
             val existing = budget.records("accounts").firstOrNull { it.optString("id") == recordId }
             val record = JSONObject().put("id", recordId).put("name", name.trim()).put("kind", kind)
                 .put("openingBalance", openingBalance).put("archived", existing?.optBoolean("archived") ?: false)
@@ -414,15 +509,19 @@ class BudgetViewModel internal constructor(application: Application, private val
         }) }
     }
 
-    /** An account and its loan details as one change, which one Undo takes back; a null `loan` removes them. */
-    fun saveAccountLoan(account: JSONObject, loan: JSONObject?) {
+    /**
+     * An account and its loan details as one change, which one Undo takes back; a null `loan` removes them.
+     * `clearCreditLimit` takes the account's credit limit away in the same change.
+     */
+    fun saveAccountLoan(account: JSONObject, loan: JSONObject?, clearCreditLimit: Boolean = false) {
         val frozen = account.toString()
         val terms = loan?.toString()
         val id = account.optString("id")
         val shown = state.value
         val guard = BudgetEditGuard.rows(shown.budget, shown.budgetIdentity, "accounts" to id, "loans" to id)
-        enqueue { publish(repository.edit(guard) { budget ->
+        change { publish(repository.edit(guard) { budget ->
             budget.upsertRecord("accounts", JSONObject(frozen))
+            if (clearCreditLimit) withoutCreditLimit(budget, id)
             if (terms != null) budget.upsertRecord("loans", JSONObject(terms))
             else if (budget.records("loans").any { it.optString("accountId") == id })
                 budget.put("loans", JSONArray(budget.records("loans").filter { it.optString("accountId") != id }))
@@ -441,12 +540,11 @@ class BudgetViewModel internal constructor(application: Application, private val
         val accountId = terms.optString("accountId")
         val category = terms.optString("categoryId")
         val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, "loanRecord", request)
-        enqueue {
+        change(onSuccess) {
             publish(repository.editThenCommands(guard, { budget ->
                 if (budget.records("loans").any { it.optString("accountId") == accountId })
                     budget.upsertRecord("loans", JSONObject().put("accountId", accountId).put("categoryId", category))
             }, listOf("loanRecord" to request)))
-            withContext(Dispatchers.Main) { onSuccess() }
         }
     }
 
@@ -455,7 +553,7 @@ class BudgetViewModel internal constructor(application: Application, private val
         val frozen = records.map(JSONObject::toString)
         val shown = state.value
         val guard = BudgetEditGuard.recordSet(shown.budget, shown.budgetIdentity, "accounts", records.map { it.optString("id") })
-        enqueue { publish(repository.edit(guard) { budget ->
+        change { publish(repository.edit(guard) { budget ->
             frozen.map(::JSONObject).forEach { record -> budget.upsertRecord("accounts", record.put("archived", false)); paymentCategory(budget, record) }
         }) }
     }
@@ -477,7 +575,7 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun saveTarget(category: String, target: JSONObject?) {
         val guard = recordGuard("categories", category)
         val frozen = target?.toString()
-        enqueue { publish(repository.edit(guard) { budget ->
+        change { publish(repository.edit(guard) { budget ->
             val record = budget.records("categories").firstOrNull { it.optString("id") == category } ?: error(Words[R.string.model_category_not_found])
             // A copy, and not `upsertRecord`: that merges, and so can't remove `goal`.
             val next = JSONObject(record.toString())
@@ -496,9 +594,8 @@ class BudgetViewModel internal constructor(application: Application, private val
         if (!patch.has("transferStatus")) patch.put("transferStatus", JSONObject.NULL)
         if (!patch.has("splits")) patch.put("splits", JSONArray())
         val guard = editorGuard ?: recordGuard("transactions", patch.getString("id"))
-        enqueue {
+        change(onSuccess) {
             publish(repository.command("saveTransaction", JSONObject().put("transaction", patch).put("through", LocalDate.now().toString()), guard))
-            withContext(Dispatchers.Main) { onSuccess() }
         }
     }
 

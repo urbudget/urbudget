@@ -125,8 +125,38 @@ func orderedGroups(_ budget: JSON, include: (JSON) -> Bool = { _ in true }) -> [
         .map { ($0.element, groups[$0.element] ?? []) }
 }
 
+/// What needs a category in the whole budget, kept for the budget as it stands. Every month's
+/// list shows the same count, and counting it reads every transaction: kept, it's counted once
+/// for a snapshot rather than again with each month's list, so a month opened for the first time
+/// works out only its own categories. An edit is another snapshot, counted afresh; so is the next
+/// day, when a transaction dated ahead comes due.
+@MainActor enum NeedsCategoryKeep {
+    /// What a count is for: the open budget, its snapshot and the day.
+    struct Key: Equatable {
+        var owner: String?
+        var version: DayVersion
+    }
+
+    private static let name = "budget.needsCategory"
+
+    static func key(_ store: BudgetStore) -> Key { Key(owner: store.pageOwner, version: DayVersion(store.version)) }
+
+    /// The count kept for exactly this snapshot and day, if it has been made.
+    static func counts(_ key: Key, keep pages: PageKeep? = nil) -> Uncategorized.Counts? {
+        let kept = (pages ?? .shared).kept(name, scope: "", owner: key.owner, as: Uncategorized.Counts.self)
+        return kept?.version == AnyHashable(key.version) ? kept?.value : nil
+    }
+
+    static func keep(_ counts: Uncategorized.Counts, for key: Key, in pages: PageKeep? = nil) {
+        (pages ?? .shared).keep(name, scope: "", version: key.version, owner: key.owner, counts)
+    }
+}
+
 /// Builds the list's model off the main thread, once per budget snapshot and month.
-func buildBudgetModel(budget: JSON, summary: JSON, month: String) -> BudgetModel {
+/// `needsCategory`: what needs a category in the whole budget, where it has already been counted
+/// for this snapshot (`NeedsCategoryKeep`). Counting it reads every transaction, which nothing
+/// else in a month's list does.
+func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory: Uncategorized.Counts? = nil) -> BudgetModel {
     let currency = budget.text("currency")
     let monthFirst = budget.text("dateFormat") == "mdy"
     var totals: [String: JSON] = [:]
@@ -183,7 +213,7 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String) -> BudgetModel
     return BudgetModel(
         readyToAssign: summary.long("readyToAssign"), groups: groups,
         uncategorized: summary.long("uncategorized"), uncategorizedCredit: summary.long("uncategorizedCredit"),
-        needsCategory: Uncategorized(budget: budget).counts(budget),
+        needsCategory: needsCategory ?? Uncategorized(budget: budget).counts(budget),
         shortfalls: summary.rows("futureShortfalls").map { ($0.text("month"), $0.long("amount")) },
         futureAssigned: summary.long("futureAssigned"), futureReadyToAssign: summary.long("futureReadyToAssign"),
         monthNote: note?.isEmpty == false ? note : nil,

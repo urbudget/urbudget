@@ -151,6 +151,16 @@
         }
       }
     },
+    "Due day" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يوم الاستحقاق"
+          }
+        }
+      }
+    },
     "Finishing sign-in with ChatGPT…" : {
       "localizations" : {
         "ar" : {
@@ -191,6 +201,16 @@
         }
       }
     },
+    "In shorter months, it’s due on the last day." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في الأشهر الأقصر، يُستحق في آخر يوم منها."
+          }
+        }
+      }
+    },
     "Kept copy" : {
       "localizations" : {
         "ar" : {
@@ -217,6 +237,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "محفوظة على هذا الجهاز كنسخة. استعدها كميزانية جديدة من مكتبة الميزانيات."
+          }
+        }
+      }
+    },
+    "Last day of the month" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "آخر يوم في الشهر"
           }
         }
       }

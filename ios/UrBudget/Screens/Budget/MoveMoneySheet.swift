@@ -20,6 +20,51 @@ func moveStartAmount(fromUnassigned: Bool, start: Int64, cover: Int64?) -> Int64
     return fromUnassigned ? nil : start
 }
 
+/// How the Move money sheet opens for a request: its two ends, its amount and what it's called,
+/// from the month's figures. Worked out before the sheet is made, so the sheet rises as it will
+/// stay.
+struct MoveStart: Equatable {
+    /// What the sheet is called.
+    enum Title: Equatable {
+        case move, assign, cover
+
+        var text: String {
+            switch self {
+            case .move: return String(localized: "Move money")
+            case .assign: return String(localized: "Assign money")
+            case .cover: return String(localized: "Fix overspending")
+            }
+        }
+    }
+
+    var from = ""
+    var to = ""
+    /// The amount on the keypad. With none, the keypad is up and waiting for one.
+    var amount: Int64?
+    /// The overspending the sheet covers, or 0 when it isn't covering one.
+    var overspent: Int64 = 0
+    var title = Title.move
+
+    /// What a category (or Unassigned) has, in a month's figures.
+    static func available(_ id: String, _ summary: JSON?) -> Int64 {
+        if id == Unassigned { return summary?.long("readyToAssign") ?? 0 }
+        return summary?.rows("categories").first { $0.text("id") == id }?.long("available") ?? 0
+    }
+
+    init(_ request: MoveRequest, summary: JSON?) {
+        let start = Self.available(request.category, summary)
+        let rta = summary?.long("readyToAssign") ?? 0
+        from = request.from ?? (request.direction == "to" ? request.category : start < 0 && rta > 0 && request.category != Unassigned ? Unassigned : "")
+        if request.direction == "from" { to = request.category }
+        // Covering this category's overspending: the amount is what the source can give of it.
+        overspent = start < 0 && request.direction != "to" && request.category != Unassigned ? -start : 0
+        amount = request.amount ?? moveStartAmount(fromUnassigned: request.category == Unassigned, start: start,
+                                                   cover: overspent > 0 ? coverAmount(overspent, has: from.isEmpty ? nil : Self.available(from, summary)) : nil)
+        if (request.category == Unassigned && start >= 0) || (request.from == Unassigned && overspent == 0) { title = .assign }
+        else if start < 0 && request.category != Unassigned { title = .cover }
+    }
+}
+
 /// Moving money, as a sheet: from one category (or Unassigned) to another, the amount on the keypad.
 /// Assigning from Unassigned opens with no amount (`moveStartAmount`) and the keypad up.
 /// Covering overspending takes from Unassigned when it has money, and opens with as much of the
@@ -30,24 +75,37 @@ struct MoveMoneySheet: View {
     @Environment(\.dismiss) private var dismiss
     var request: MoveRequest
 
-    @State private var from = ""
-    @State private var to = ""
-    @State private var pad = PadState(nil)
-    @State private var keypad = false
+    @State private var from: String
+    @State private var to: String
+    @State private var pad: PadState
+    @State private var keypad: Bool
     @State private var route: [MoveEnd] = []
     @State private var error: String?
-    @State private var title = String(localized: "Move money")
-    @State private var started = false
+    @State private var title: String
     @State private var saving = false
     /// The overspending this sheet covers, or 0 when it isn't covering one.
-    @State private var overspent: Int64 = 0
+    @State private var overspent: Int64
     /// The amount the sheet last put in: while it's still there, a new source puts in its own.
     @State private var suggested: Int64?
 
-    private func available(_ id: String) -> Int64 {
-        if id == Unassigned { return store.summary?.long("readyToAssign") ?? 0 }
-        return store.summary?.rows("categories").first { $0.text("id") == id }?.long("available") ?? 0
+    /// `summary`: the month's figures, as whoever presents the sheet has them. Its ends, amount,
+    /// keypad and title are in place from the first frame (`MoveStart`). Set as it appeared, the
+    /// sheet was built twice over: it rose as "Move money" with nothing chosen, then changed, its
+    /// keypad sliding in on the way up.
+    init(request: MoveRequest, summary: JSON?) {
+        self.request = request
+        let start = MoveStart(request, summary: summary)
+        _from = State(initialValue: start.from)
+        _to = State(initialValue: start.to)
+        _pad = State(initialValue: PadState(start.amount))
+        // With no amount to start from, the keypad is up and waiting for one.
+        _keypad = State(initialValue: start.amount == nil)
+        _title = State(initialValue: start.title.text)
+        _overspent = State(initialValue: start.overspent)
+        _suggested = State(initialValue: start.amount)
     }
+
+    private func available(_ id: String) -> Int64 { MoveStart.available(id, store.summary) }
 
     private func name(_ id: String) -> String {
         if id == Unassigned { return String(localized: "Unassigned") }
@@ -99,6 +157,9 @@ struct MoveMoneySheet: View {
                 CategoryPicker(title: end == .from ? String(localized: "Move from") : String(localized: "Move to"), month: store.month,
                                selected: end == .from ? from : to,
                                includeUnassigned: true, includePayment: false) { id in
+                    // A pick from the search reports a moment later; one that arrives after the
+                    // picker has gone is nothing to act on (and there is no page left to close).
+                    guard route.last == end else { return }
                     if end == .from { from = id } else { to = id }
                     route.removeLast()
                 }
@@ -109,8 +170,9 @@ struct MoveMoneySheet: View {
             .animation(.snappy(duration: 0.25), value: keypad)
         }
         .sheetDetents([.large])
-        .retainingEditorDraft("moveMoney", values: ["from": .string(from), "to": .string(to), "amountExpression": .string(pad.text), "month": .string(store.month)])
-        .onAppear(perform: start)
+        // The amount is the draft's own to read: read here, every key would work the sheet out again.
+        .retainingEditorDraft("moveMoney", values: ["from": .string(from), "to": .string(to), "month": .string(store.month)],
+                              amount: "amountExpression", on: pad)
         .onChange(of: from) { _, source in
             guard overspent > 0, pad.cents == suggested else { return }
             let next = covered(source)
@@ -124,27 +186,6 @@ struct MoveMoneySheet: View {
     /// What covering takes from `source`, as much of the overspending as it can give.
     private func covered(_ source: String) -> Int64 {
         coverAmount(overspent, has: source.isEmpty ? nil : available(source))
-    }
-
-    private func start() {
-        guard !started else { return }
-        started = true
-        let start = available(request.category)
-        let rta = store.summary?.long("readyToAssign") ?? 0
-        let source = request.from ?? (request.direction == "to" ? request.category : start < 0 && rta > 0 && request.category != Unassigned ? Unassigned : "")
-        from = source
-        if request.direction == "from" { to = request.category }
-        // Covering this category's overspending: the amount is what the source can give of it.
-        let over: Int64 = start < 0 && request.direction != "to" && request.category != Unassigned ? -start : 0
-        overspent = over
-        let opening = request.amount ?? moveStartAmount(fromUnassigned: request.category == Unassigned, start: start,
-                                                        cover: over > 0 ? coverAmount(over, has: source.isEmpty ? nil : available(source)) : nil)
-        pad = PadState(opening)
-        suggested = opening
-        // With no amount to start from, the keypad is up and waiting for one.
-        keypad = opening == nil
-        if (request.category == Unassigned && start >= 0) || (request.from == Unassigned && over == 0) { title = String(localized: "Assign money") }
-        else if start < 0 && request.category != Unassigned { title = String(localized: "Fix overspending") }
     }
 
     private func end(_ label: LocalizedStringKey, _ id: String, _ currency: String) -> some View {
@@ -171,10 +212,22 @@ struct MoveMoneySheet: View {
             // Money moved from one category to another: the first month's "The plan bent". Kept
             // before the move lands, so Budget reads it with the move.
             // Practice has no first month to tick.
+            var ticked: String?
             if from != Unassigned, to != Unassigned, !GuidePractice.isPractice(store.budget), let key = store.budgetKey {
-                Guide.mark("moved", in: Guide.ticksKey(key))
+                let ticks = Guide.ticksKey(key)
+                if !Guide.seen(UserDefaults.standard.string(forKey: ticks)).contains("moved") {
+                    Guide.mark("moved", in: ticks)
+                    ticked = ticks
+                }
             }
-            try await store.committingWorkflow(["type": "moveMoney", "month": .string(store.month), "from": .string(from), "to": .string(to), "amount": .int(amount)])
+            do {
+                try await store.committingWorkflow(["type": "moveMoney", "month": .string(store.month), "from": .string(from), "to": .string(to), "amount": .int(amount)])
+            } catch {
+                // The move wasn't made: a tick this was the first to make is taken back. (Had it
+                // been saved after all, Budget ticks it again from the budget's own moves.)
+                if let ticked { Guide.unmark("moved", in: ticked) }
+                throw error
+            }
             store.showToast(String(localized: "Moved \(money(amount, store.currency)) from \(name(from)) to \(name(to))."), undo: true)
             dismiss()
         }

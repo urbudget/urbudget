@@ -357,11 +357,20 @@ struct EnvelopesView: View {
                     Text(c.t("No categories to show.")).font(.footnote).foregroundStyle(Color.wgMuted)
                     Spacer()
                 } else if large {
-                    VStack(spacing: 7) {
-                        ForEach(rows.prefix(nudge == nil ? 7 : 5)) { row in largeRow(row, c) }
+                    // As many rows as there's room for, seven at most (five under a nudge). A large
+                    // widget is 382 pt high on the widest phones and 324 on the narrowest, and a
+                    // nudge's words can take a line or two: a fixed count ran into the margin, and
+                    // off the foot, on most phones. The rows are what's left to stretch here, so
+                    // they're offered all the height the header and the nudge leave.
+                    let most = nudge == nil ? 7 : 5
+                    ViewThatFits(in: .vertical) {
+                        ForEach(Array(stride(from: most, through: 1, by: -1)), id: \.self) { count in
+                            VStack(spacing: 7) {
+                                ForEach(rows.prefix(count)) { row in largeRow(row, c) }
+                            }
+                        }
                     }
                     .padding(.top, 10)
-                    Spacer(minLength: 0)
                 } else {
                     VStack(spacing: 6) {
                         ForEach(rows.prefix(4)) { row in mediumRow(row, c) }
@@ -499,10 +508,14 @@ struct UnassignedView: View {
     var context: WidgetContext?
     @ShownFamily private var family
     @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.showsWidgetContainerBackground) private var backed
 
     var body: some View {
         let ready = context?.snapshot?.readyToAssign ?? 0
-        let solid = ready > 0 && mode == .fullColor
+        // The green is the widget's background, which StandBy and an iPad's Lock Screen take
+        // away. The ink that reads on green is near-black in the dark, so without the green
+        // the words are drawn as they are when there's nothing to assign.
+        let solid = ready > 0 && mode == .fullColor && backed
         WidgetFrame(context: context, background: ready > 0 ? .wgPositive : .wgSurface) { c in
             if family == .accessoryInline {
                 Text(c.t("Unassigned \(c.money(ready))")).privacySensitive(c.prefs.hideWhileLocked)
@@ -933,7 +946,7 @@ struct AskView: View {
                     HStack(spacing: 7) {
                         VStack(spacing: 7) {
                             ForEach(assistantQuestions(c), id: \.self) { question in
-                                Link(destination: WidgetLink.assistant(ask: question)) {
+                                Link(destination: c.ask(question)) {
                                     Text(question).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.wgText)
                                         .multilineTextAlignment(.leading)
                                         .lineLimit(2).minimumScaleFactor(0.85)
@@ -1001,7 +1014,7 @@ struct AssistantSmallView: View {
                         .lineLimit(4).padding(.top, 8)
                     Spacer(minLength: 4)
                     WidgetButton(text: c.t("Ask"), style: .ask, sparkles: true, full: true)
-                        .widgetURL(WidgetLink.assistant(ask: c.t("Where is my money going this month?")))
+                        .widgetURL(c.ask(c.t("Where is my money going this month?")))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

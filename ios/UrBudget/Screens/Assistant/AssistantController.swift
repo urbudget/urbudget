@@ -11,14 +11,24 @@ extension Notification.Name {
 }
 
 /// What the person has done with the open conversation's cards that the service doesn't keep:
-/// the page of rows each shows, and the finished ones opened to read. It lives with the
-/// controller, so a card scrolled away and back is as it was left (a lazy stack drops a row's
-/// own state when it leaves the screen). A class of its own, so turning a card's page redraws
-/// the cards and not the conversation.
+/// the page of rows each shows, and the finished ones opened to read. The conversation's other
+/// rows keep theirs here too, under names of their own (`replyPage`, `tablePage`, `replyTools`,
+/// `steps`). It lives with the controller, so a card scrolled away and back is as it was left
+/// (a lazy stack drops a row's own state when it leaves the screen). A class of its own, so
+/// turning a card's page redraws the cards and not the conversation.
 @MainActor @Observable
 final class AssistantCards {
     private var pages: [String: Int] = [:]
     private var open: Set<String> = []
+
+    /// The names the rows that aren't cards keep their state under, by their entry's place in
+    /// the conversation: the page a long reply is on, the page of the table that is a reply's
+    /// block `block`, a reply's buttons brought out from behind their one button, and a row of
+    /// lookups unfolded. A card's name is its proposal's id, which has no colon in it.
+    nonisolated static func replyPage(_ entry: Int) -> String { "reply:\(entry)" }
+    nonisolated static func tablePage(_ entry: Int, block: Int) -> String { "table:\(entry):\(block)" }
+    nonisolated static func replyTools(_ entry: Int) -> String { "tools:\(entry)" }
+    nonisolated static func steps(_ row: Int) -> String { "steps:\(row)" }
 
     /// The page of its rows the card `proposal` shows, from 0.
     func page(_ proposal: String) -> Int { pages[proposal] ?? 0 }
@@ -84,6 +94,9 @@ final class AssistantReveal {
     /// The characters read once into `settledBlocks`: whole paragraphs, which can't change.
     @ObservationIgnored private var settled = 0
     @ObservationIgnored private var settledBlocks: [AssistantMarkdownBlock] = []
+    /// The blocks the part after them was last read into. One that reads the same at the next
+    /// frame keeps the words read for it then: only the block being written is read again.
+    @ObservationIgnored private var tailBlocks: [AssistantMarkdownBlock] = []
     /// How many characters showed at each recent frame, for the fade.
     @ObservationIgnored private var recent: [(time: CFTimeInterval, shown: Double)] = []
     @ObservationIgnored private var last: CFTimeInterval?
@@ -92,6 +105,9 @@ final class AssistantReveal {
     /// Told each frame the reply is shown at: the conversation gliding after its end. It returns
     /// whether it still has some way to go, which keeps the frames coming.
     @ObservationIgnored var follow: ((CFTimeInterval) -> Bool)?
+    /// Whose `follow` that is: a conversation going off screen takes away only its own, not the
+    /// one another conversation's view has put there since.
+    @ObservationIgnored var follower: UUID?
 
     /// Characters that have come and aren't shown yet.
     var behind: Int { max(0, characters.count - Int(shown)) }
@@ -118,6 +134,7 @@ final class AssistantReveal {
             shown = Double(characters.count)
             settled = 0
             settledBlocks = []
+            tailBlocks = []
             draw(characters.count)
         }
         last = nil
@@ -143,6 +160,7 @@ final class AssistantReveal {
         drawn = 0
         settled = 0
         settledBlocks = []
+        tailBlocks = []
         recent = []
         last = nil
         if !blocks.isEmpty { blocks = [] }
@@ -189,11 +207,15 @@ final class AssistantReveal {
     private func draw(_ count: Int) {
         let cut = AssistantMarkdown.settledEnd(characters, from: settled, to: count)
         if cut > settled {
-            settledBlocks += AssistantMarkdown.blocks(String(characters[settled..<cut]))
+            // What has just become whole was the start of the part being written.
+            let whole = AssistantMarkdown.blocks(String(characters[settled..<cut]), reusing: tailBlocks)
+            settledBlocks += whole
+            tailBlocks.removeFirst(min(whole.count, tailBlocks.count))
             settled = cut
         }
         let tail = String(characters[settled..<count])
-        let next = tail.isEmpty ? settledBlocks : settledBlocks + AssistantMarkdown.blocks(AssistantMarkdown.live(tail))
+        tailBlocks = tail.isEmpty ? [] : AssistantMarkdown.blocks(AssistantMarkdown.live(tail), reusing: tailBlocks)
+        let next = settledBlocks + tailBlocks
         if next != blocks { blocks = next }
         drawn = count
         if !writing && !blocks.isEmpty { writing = true }
@@ -269,6 +291,12 @@ final class AssistantController {
     /// reply: each is a button's words (`text`) and the message it sends (`prompt`).
     var next: [JSON] { thread?.rows("next") ?? [] }
     var ready: Bool { status?.flag("ready") == true }
+    /// The message being written can go: the assistant is ready, nothing is being sent or
+    /// attached, and there are words or a file to send.
+    var canSend: Bool {
+        ready && !busy.contains("send") && !busy.contains("attach")
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+    }
     var provider: String { status?.text("provider", "chatgpt") ?? "chatgpt" }
     var signingIn: Bool { busy.contains("signIn") || status?.flag("signingIn") == true }
     /// The notice of what gets sent hasn't been read for the chosen service yet.
@@ -301,9 +329,9 @@ final class AssistantController {
     /// The messages being written in the conversations that aren't open, by conversation id
     /// ("" is a new conversation).
     @ObservationIgnored private var drafts: [String: AssistantDraft] = [:]
-    /// The last request taken from another screen, and its files already uploaded for the
-    /// message being written.
-    @ObservationIgnored private var takenRequest: UUID?
+    /// The requests from other screens that have been carried out (`begin`), and the files of
+    /// one already uploaded for the message being written.
+    @ObservationIgnored private var carriedOut: Set<UUID> = []
     @ObservationIgnored private var requestFiles: Set<URL> = []
     /// How many of the assistant's sheets are on screen.
     @ObservationIgnored private var presented = 0
@@ -446,7 +474,8 @@ final class AssistantController {
         // A finished reply takes the place of the one being shown once that shows whole, so its
         // last words don't jump in. One far behind (the app was away) shows at once instead.
         if (replyPending || !running) && reveal.writing {
-            if reveal.behind > 600 { reveal.finish() } else { await reveal.caughtUp() }
+            // Off screen no frames come to show the rest, so there is nothing to wait for.
+            if inBackground || reveal.behind > 600 { reveal.finish() } else { await reveal.caughtUp() }
             guard threadId == id, generation == self.generation, request == loadRequest else { return }
         }
         presentation = prepared
@@ -706,6 +735,23 @@ final class AssistantController {
         operation("open") { [self] in try await open(id, aside: true) }
     }
 
+    /// Opens the conversation `id` with `words` added to the message being written in it,
+    /// unsent: a link from outside the app that names a conversation and brings words for it.
+    /// They're kept with that conversation, as a message left unsent in it is, so they're in
+    /// its field once it's the open one, however long it takes to open.
+    func openThread(_ id: String, adding words: String) {
+        if !words.isEmpty {
+            if threadId == id {
+                addToDraft(words)
+            } else {
+                var kept = drafts[id] ?? AssistantDraft()
+                kept.text = AssistantDraft.adding(words, to: kept.text)
+                drafts[id] = kept
+            }
+        }
+        openThread(id)
+    }
+
     /// Opens the conversation `id`. With `aside`, the one being left keeps its unsent message
     /// and this one's is brought back; otherwise what's typed comes along.
     private func open(_ id: String, aside: Bool) async throws {
@@ -792,14 +838,20 @@ final class AssistantController {
         select([])
     }
 
+    /// Whether `request` is still to be carried out: true the first time it's asked about, and
+    /// never again. A view is made with the same request each time its sheet comes back (the
+    /// sheet closes while the window has room for the assistant beside the app, and returns when
+    /// it hasn't), and each of them would otherwise send a widget's question again, open its
+    /// conversation again, or put the request's words in the field again.
+    func begin(_ request: AssistantRequest) -> Bool { carriedOut.insert(request.id).inserted }
+
     /// What another screen asks about (its words, its selected transactions, its file) goes to
     /// the message being written, in a conversation of its own unless the open one has nothing
     /// in it yet. A selection over 200 is cut to its first 200 here, with the count kept for the
     /// sentence by the field. The same request is taken once, and a file already uploaded for the
     /// message being written isn't uploaded again.
     func take(_ request: AssistantRequest) {
-        guard takenRequest != request.id else { return }
-        takenRequest = request.id
+        guard begin(request) else { return }
         // A request that only says where it's asked from (a bar's Assistant button) keeps the open
         // conversation, as Android's does; one that hands something over starts its own.
         let handsOver = !request.text.isEmpty || !request.selected.isEmpty || !request.files.isEmpty || request.importing != nil
@@ -988,8 +1040,10 @@ final class AssistantController {
 
     /// Pages scanned with the camera, each sent as a photo is: JPEG, at most 2,400 pixels.
     func attach(scans: [UIImage]) {
-        // Made JPEG here, where the scan's images are, before anything else is done with them.
-        let pages = scans.compactMap { $0.jpegData(compressionQuality: 0.9) }
+        // Made JPEG here, where the scan's images are, before anything else is done with them:
+        // only the pages there is room for, and one more so the rest are said to be left out.
+        let room = max(0, AssistantAttachments.limit - attachments.count)
+        let pages = scans.prefix(room + 1).compactMap { $0.jpegData(compressionQuality: 0.9) }
         operation("attach") { [self] in
             let drafting = drafting
             for page in pages {

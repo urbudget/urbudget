@@ -284,7 +284,7 @@ fn preview_schedules(
     skip: bool,
 ) -> Result<Patch, String> {
     db.change(patch, |mut b| {
-        schedules::apply(&mut b, &through, selected.as_deref(), skip)?;
+        schedules::apply(&mut b, &through, selected.as_deref(), None, skip)?;
         Ok(b)
     })
 }

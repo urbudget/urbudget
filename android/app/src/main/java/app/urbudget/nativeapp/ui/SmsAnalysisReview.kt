@@ -777,24 +777,39 @@ private fun SmsSplitChips(index: Int, lines: List<JSONObject>, names: SmsRowName
 
 /**
  * Add as new, or which existing transaction it is. Unanswered, this holds back the page's Add
- * button, so it's a bar with a button in it rather than a tag among the row's tags. Answered, it
- * says what was chosen and can be changed.
+ * button, so it's a bar with buttons in it rather than a tag among the row's tags: nearly every text
+ * is new, so adding it is one tap, and Match opens the transactions it could be. Answered, it says
+ * what was chosen and can be changed.
  */
 @Composable
 private fun SmsDecision(row: BankReviewRow, decision: String, enabled: Boolean, decide: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val asking = decision == "review"
     val shape = RoundedCornerShape(12.dp)
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 48.dp).clip(shape).background(if (asking) ur.warningSoft else ur.surface2)
-        .then(if (asking) Modifier.border(1.dp, ur.warning.copy(alpha = .45f), shape) else Modifier)
+    // Its own stop for a screen reader (the question, then each button), not part of the row's.
+    if (asking) Column(Modifier.fillMaxWidth().padding(top = 4.dp).clip(shape).background(ur.warningSoft).border(1.dp, ur.warning.copy(alpha = .45f), shape)
+        .semantics(mergeDescendants = true) {}.testTag("sms-decision").padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.sms_decide_title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = ur.warning,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val pill = RoundedCornerShape(20.dp)
+            if (row.options.any { it.first == "new" }) Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(pill).background(if (enabled) ur.accent else ur.zeroSoft)
+                .clickable(enabled, role = Role.Button) { decide("new") }.testTag("sms-decision-new").padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.sms_add_new), color = if (!enabled) ur.muted else if (ur.dark) ur.bg else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(pill).background(ur.surface).border(1.dp, ur.borderStrong, pill)
+                .clickable(enabled, role = Role.Button) { open = true }.testTag("sms-decision-choose").padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.sms_match_existing), color = if (enabled) ur.text else ur.muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    } else Row(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 48.dp).clip(shape).background(ur.surface2)
         .clickable(enabled, role = Role.Button) { open = true }.testTag("sms-decision").padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (asking) stringResource(R.string.sms_decide_title) else Money.own(row.options.firstOrNull { it.first == decision }?.second.orEmpty()), Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium, fontWeight = if (asking) FontWeight.SemiBold else FontWeight.Normal, color = if (asking) ur.warning else ur.text,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (asking) Box(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(17.dp)).background(ur.accent).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.common_choose), color = if (ur.dark) ur.bg else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        } else Text(stringResource(R.string.common_change), Modifier.padding(end = 4.dp), color = ur.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(Money.own(row.options.firstOrNull { it.first == decision }?.second.orEmpty()), Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(stringResource(R.string.common_change), Modifier.padding(end = 4.dp), color = ur.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
     if (open) SmsDecisionSheet(row, decision, { open = false }) { decide(it); open = false }
 }

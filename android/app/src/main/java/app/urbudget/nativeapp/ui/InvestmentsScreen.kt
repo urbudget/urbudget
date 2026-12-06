@@ -596,14 +596,38 @@ internal fun IbkrDepositsReview(review: JSONObject, accountName: String, reviewe
 }
 
 /**
+ * A holdings card's Sync, held by the register above its list: the card comes and goes as the list
+ * is scrolled, and a sync started from it carries on without it, its outcome kept here for the card
+ * to show when it's back.
+ */
+@Stable
+internal class HoldingsSync(internal val jobs: PreviewJobs) {
+    var busy by mutableStateOf(false)
+    var message by mutableStateOf<String?>(null)
+    /** What the last sync brought back, until the card has taken it. */
+    var answer by mutableStateOf<HoldingsAnswer?>(null)
+}
+
+/** What a sync brought back for an account: the connection, what the statement says of the account, and the budget that was read against. */
+internal class HoldingsAnswer(val status: JSONObject?, val review: JSONObject?, val budget: JSONObject?)
+
+/** An account's [HoldingsSync], for as long as its register stays open. */
+@Composable
+internal fun rememberHoldingsSync(accountId: String): HoldingsSync {
+    val jobs = rememberPreviewJobs(accountId)
+    return remember(jobs) { HoldingsSync(jobs) }
+}
+
+/**
  * An investment account's card, over its register: its value as the broker reported it, the
  * gain beyond the money put in, its deposits to review and Sync. The whole picture (the period's
  * return and chart, each holding, income and costs) is a page of its own that opens from here in
  * the register's place (HoldingsScreen.kt); the app holds it, so it stays open as the phone folds
- * and unfolds. Without holdings there is nothing to show.
+ * and unfolds. Without holdings there is nothing to show. [syncState] is the register's, so a Sync
+ * outlasts the card.
  */
 @Composable
-internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetViewModel, visit: Any, modifier: Modifier = Modifier) {
+internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetViewModel, visit: Any, syncState: HoldingsSync, modifier: Modifier = Modifier) {
     val accountId = account.text("id")
     val held = remember(budget, accountId) { Investments.of(budget, accountId) } ?: return
     val actions = LocalInvestmentActions.current
@@ -612,8 +636,8 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
     val gain = rememberPrepared(budget, accountId) { Investments.gain(budget, accountId) }
     val since = remember(held) { Investments.since(held) }
     val positions = remember(held) { held.rows("positions") }
-    var busy by remember(accountId) { mutableStateOf(false) }
-    var message by remember(accountId) { mutableStateOf<String?>(null) }
+    val busy = syncState.busy
+    val message = syncState.message
     var reviewing by remember(accountId) { mutableStateOf(false) }
     val requests = rememberPreviewJobs(accountId)
     // Only Interactive Brokers has a connection to ask about and deposits to review: an account kept
@@ -641,15 +665,24 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
     fun keep(next: JSONObject) = keep { it.copy(review = next.rows("accounts").firstOrNull { row -> row.text("accountId") == accountId }, reviewBudget = vm.state.value.budget) }
     fun check() { requests.track(vm.service("ibkr_review_compact", onError = {}) { (it as? JSONObject)?.let(::keep) }) }
     LaunchedEffect(budget, page.current) { if (page.current && review != null && reviewBudget !== budget && !busy) check() }
+    // What a sync brought back takes the broker's answer's place on the card: as it ends, or once the card is back on screen.
+    val answer = syncState.answer
+    LaunchedEffect(answer) {
+        if (answer != null) {
+            keep { it.copy(status = answer.status ?: it.status, review = answer.review, reviewBudget = answer.budget) }
+            syncState.answer = null
+        }
+    }
+    // The sync is the register's to finish ([syncState]): nothing in it waits on this card still being on screen.
     fun sync() {
-        busy = true; message = null
-        bringStatement(vm, requests, true, JSONArray(), { message = it; busy = false }) { fetched, next ->
-            if (fetched != null) keep { it.copy(status = fetched) }
-            keep(next); busy = false
-            val mine = review
+        syncState.busy = true; syncState.message = null
+        bringStatement(vm, syncState.jobs, true, JSONArray(), { syncState.message = it; syncState.busy = false }) { fetched, next ->
+            // What this sync's statement says of the account, not what the card showed when it started.
+            val mine = next.rows("accounts").firstOrNull { it.text("accountId") == accountId }
+            syncState.answer = HoldingsAnswer(fetched, mine, vm.state.value.budget); syncState.busy = false
             when {
-                mine?.text("error")?.isNotEmpty() == true -> message = mine.text("error")
-                mine?.optJSONArray("needsRate") != null -> message = Words[R.string.ibkr_needs_rate]
+                mine?.text("error")?.isNotEmpty() == true -> syncState.message = mine.text("error")
+                mine?.optJSONArray("needsRate") != null -> syncState.message = Words[R.string.ibkr_needs_rate]
                 else -> toast(Words[R.string.ibkr_account_synced, account.text("name")], false)
             }
         }

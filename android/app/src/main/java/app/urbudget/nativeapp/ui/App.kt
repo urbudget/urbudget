@@ -66,6 +66,7 @@ import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.fixImportText
 import app.urbudget.nativeapp.widgets.AppLink
 import app.urbudget.nativeapp.widgets.ShoppingRun
+import app.urbudget.nativeapp.widgets.WidgetLinkKey
 import app.urbudget.nativeapp.fixOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -130,6 +131,9 @@ internal val LocalImportSaid = staticCompositionLocalOf<(before: JSONObject?, af
 /** Where an assistant card's "Show in the budget" last led, for the page it led to: [key] tells one request from the next. */
 internal class Showing(val key: Int, val what: AssistantShow)
 
+/** The change a message's Undo takes back, by its number among the changes sent (EditCount). */
+private class UndoMark(var edit: Long)
+
 /** A page's title in the interface's language, from its key. */
 @Composable
 internal fun pageTitle(page: String): String = morePages.firstOrNull { it.key == page }?.let { stringResource(it.title) }
@@ -168,6 +172,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     // Where a card's "Show in the budget" led: the page it led to takes it from here.
     var showing by remember { mutableStateOf<Showing?>(null) }
+    // Its requests are counted on when the activity is made again, as the pages keep the number they last took.
+    var showingKey by rememberSaveable { mutableIntStateOf(0) }
     // The tour of a page (GuideViews.kt): Budget's asked for from Help or Budget, another page's from its help, shown over that page.
     val tour = remember { Tour() }
     // What the guide has open over the app (LearnViews.kt): Learn, the weekly check-in, a page's help.
@@ -354,7 +360,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 target.page == "reports" -> tab = 3
                 else -> { target.month?.takeIf { it != state.month }?.let(vm::selectMonth); tab = 0 }
             }
-            showing = Showing((showing?.key ?: 0) + 1, target)
+            showing = Showing(++showingKey, target)
             if (!assistantBeside) assistant = false
         }
     }
@@ -428,7 +434,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     // A widget's, the Quick Settings tile's or a shortcut's place in the app (widgets/WidgetLinks.kt), taken once
     // loading is over, as a notification's page is. Money-changing places open their sheet filled in, to confirm there.
     val linked by PageRequests.link.collectAsStateWithLifecycle()
-    var requestKey by remember { mutableIntStateOf(0) }
+    // Counted on when the activity is made again, as Budget keeps the number it last took.
+    var requestKey by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(linked, state.loading) {
         val link = linked ?: return@LaunchedEffect
         if (state.loading) return@LaunchedEffect
@@ -455,7 +462,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             is AppLink.Assistant -> {
                 when {
                     link.thread != null -> assistantController.openThread(link.thread)
-                    link.ask != null -> { assistantController.newChat(); assistantController.send(link.ask) }
+                    // A question is sent for the person only when one of this app's own widgets asked
+                    // it (WidgetLinkKey). Any app can open such a link: its words wait in the field.
+                    link.ask != null && WidgetLinkKey.matches(context, link.key) -> { assistantController.newChat(); assistantController.send(link.ask) }
+                    link.ask != null -> assistantController.handOver(link.ask)
                     link.receipt -> { assistantController.handOver(context.getString(R.string.widget_receipt_prompt)); assistantController.pickFile() }
                 }
                 assistant = true
@@ -613,22 +623,59 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     val besideList = remember(paneForm) { FormHost.Beside(paneForm) }
     val undoLabel = stringResource(R.string.common_undo)
-    val undoLast = remember(vm, undoLabel) { ToastAction(undoLabel, undo = true) { vm.undo() } }
-    // A message above the tab bar, with Undo for the last change when asked.
-    val toast = remember(toasts, undoLast) { { message: String, undo: Boolean -> toasts.show(message, if (undo) undoLast else null, lastChange = undo) } }
+    // Undo takes back whichever change came last, so a message's Undo is good only while the change it
+    // speaks of is still that one. Each message's Undo is kept here with its change's number
+    // (BudgetViewModel.edits).
+    val undoMarks = remember { java.util.WeakHashMap<ToastAction, UndoMark>() }
+    // Undo comes off the messages showing whose change is no longer the last; a tap on one asks again.
+    val dropStaleUndo = remember(toasts, vm) {
+        {
+            for (index in toasts.shown.indices) {
+                val shown = toasts.shown[index]
+                val mark = shown.action?.let { undoMarks[it] }
+                if (mark != null && !vm.edits.isLast(mark.edit)) toasts.shown[index] = shown.copy(action = null, lastChange = false)
+            }
+        }
+    }
+    LaunchedEffect(vm, dropStaleUndo) { vm.edits.last.collect { dropStaleUndo() } }
+    // A message's Undo, or none when its change is already not the last. The change is [edit], or the
+    // one whose own callback is showing the message. Otherwise a page has sent its change and said so
+    // in one go, in either order: the last one sent by the end of this turn.
+    val undoOf = remember(vm, undoLabel, scope, dropStaleUndo) {
+        { edit: Long? ->
+            val known = edit ?: vm.edits.reporting
+            if (known != null && !vm.edits.isLast(known)) null
+            else {
+                val mark = UndoMark(known ?: vm.edits.last.value.edit)
+                if (known == null) scope.launch { mark.edit = vm.edits.last.value.edit; dropStaleUndo() }
+                ToastAction(undoLabel, undo = true) { if (vm.edits.isLast(mark.edit)) vm.undo() }.also { undoMarks[it] = mark }
+            }
+        }
+    }
+    // A message above the tab bar, with Undo for the change it's about when asked.
+    val toast = remember(toasts, undoOf) {
+        { message: String, undo: Boolean ->
+            val action = if (undo) undoOf(null) else null
+            toasts.show(message, action, lastChange = action != null)
+        }
+    }
     LaunchedEffect(state.exported) { if (state.exported) { vm.exportSaid(); toast(context.getString(R.string.backup_exported), false) } }
     // An import added transactions: said with Undo, and with those still without a category offered to the assistant.
     val categorizeLabel = stringResource(R.string.assistant_categorize)
-    val importSaid = remember(toasts, scope, toast, askAssistant, categorizeLabel) {
+    val importSaid = remember(toasts, scope, undoOf, vm, askAssistant, categorizeLabel) {
         { before: JSONObject?, after: JSONObject?, fromBank: Boolean ->
+            // The import is the change whose callback this is called from. The message comes later, once
+            // the budgets are compared, and its Undo is still about the import.
+            val edit = vm.edits.reporting ?: vm.edits.last.value.edit
             if (before != null && after != null) scope.launch {
                 // Two budgets are compared, off the main thread.
                 val imported = withContext(Dispatchers.Default) { AssistantStart.uncategorized(before, after) }
                 if (imported.added > 0) {
                     val message = Words.count(if (fromBank) R.plurals.bank_sync_imported_review else R.plurals.bank_imported_review, imported.added.toLong())
-                    if (imported.ids.isEmpty()) toast(message, true)
+                    val undo = undoOf(edit)
+                    if (imported.ids.isEmpty()) toasts.show(message, undo, lastChange = undo != null)
                     // With Undo beside the words and the offer on a line of its own.
-                    else toasts.show(message, undoLast, ToastAction(categorizeLabel) { askAssistant.request(AssistantStart.categorize(imported), imported.ids) }, lastChange = true)
+                    else toasts.show(message, undo, ToastAction(categorizeLabel) { askAssistant.request(AssistantStart.categorize(imported), imported.ids) }, lastChange = undo != null)
                 }
             }
             Unit
@@ -750,7 +797,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                         accountFilter.isNotEmpty() -> ({ leaveForm { accountFilter = ""; tab = 2 } })
                         categoryFilter.isNotEmpty() -> ({ leaveForm { categoryFilter = ""; tab = 0 } })
                         else -> null
-                    }, initialFrom = rangeFrom, initialThrough = rangeThrough, initialSearch = rangeSearch, payCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, setCategory = { categoryFilter = it }, edit = { openEditor("transaction", it) }, add = { openEditor("transaction") }, addAccount = { openEditor("account") },
+                    }, initialFrom = rangeFrom, initialThrough = rangeThrough, initialSearch = rangeSearch, payCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, edit = { openEditor("transaction", it) }, add = { openEditor("transaction") }, addAccount = { openEditor("account") },
                     editAccount = { openEditor("account", it) }, reconcile = { openEditor("reconcile", it) },
                     editSchedule = { openEditor("schedule", it) }, vm = vm, bar = common, setDockHidden = { dockHidden = it },
                     openAccount = { id -> accountFilter = id; categoryFilter = ""; rangeFrom = ""; rangeThrough = "" },
@@ -929,7 +976,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         text = { Text(error) }, confirmButton = { TextButton({ vm.dismissError(); fileError = null }) { Text(stringResource(R.string.common_ok)) } }, containerColor = ur.surface)
     if (pendingImport != null) AlertDialog(onDismissRequest = { pendingImport = null }, title = { Text(stringResource(R.string.import_replace_title)) },
         text = { Text(stringResource(R.string.import_replace_message)) },
-        confirmButton = { TextButton({ vm.importBudget(pendingImport!!); pendingImport = null }) { Text(stringResource(R.string.import_backup_action)) } },
+        confirmButton = { TextButton({ pendingImport?.let { vm.importBudget(it) }; pendingImport = null }) { Text(stringResource(R.string.import_backup_action)) } },
         dismissButton = { TextButton({ pendingImport = null }) { Text(stringResource(R.string.common_cancel)) } }, containerColor = ur.surface)
     if (confirmRestore) AlertDialog(onDismissRequest = { confirmRestore = false }, title = { Text(stringResource(R.string.restore_previous_title)) },
         text = { Text(stringResource(R.string.restore_previous_message)) },
@@ -1064,7 +1111,7 @@ private fun OverflowMenu(vm: BudgetViewModel, sync: Int?, openSync: () -> Unit, 
             UrMenuItem(text = { Text(stringResource(R.string.common_redo)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) }, enabled = redoAvailable && !busy,
                 onClick = { vm.redo(); open = false })
             MenuDivider()
-            UrMenuItem(text = { Text("Budgets") }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, onClick = { library(); open = false })
+            UrMenuItem(text = { Text(stringResource(R.string.library_budgets)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, onClick = { library(); open = false })
             UrMenuItem(text = { Text(stringResource(R.string.page_settings)) }, leadingIcon = { Icon(Icons.Outlined.Settings, null) }, onClick = { settings(); open = false })
         }
     }

@@ -84,6 +84,9 @@ private enum AccountsPage: Hashable { case netWorth }
 struct AccountFormRequest: Identifiable {
     let id = UUID()
     var account: JSON?
+    /// The balance the account to edit has now, as the page opening the form shows it: one with
+    /// no type saved is read by it, as the accounts list reads it. Without it, its opening balance.
+    var balance: Int64?
     /// The kind a new account starts as: a loan, from the Loan planner.
     var type: String?
     /// Opened by the guide (the first month's Add an account): the form's tour starts by itself
@@ -209,7 +212,7 @@ struct AccountsView: View {
                 case "loanRegister": launchPage = (store.budget?.rows("accounts").first { $0.text("kind") == "tracking" && $0.text("name").localizedCaseInsensitiveContains("loan") }?.text("id")).map { .register($0) }
                 case "cardRegister": launchPage = (store.budget?.rows("accounts").first { $0.text("kind") == "credit" }?.text("id")).map { .register($0) }
                 case "addAccount": form = AccountFormRequest()
-                case "editAccount": form = (sections.first?.lines.first?.account).map { AccountFormRequest(account: $0) }
+                case "editAccount": form = sections.first?.lines.first.map { AccountFormRequest(account: $0.account, balance: $0.balance) }
                 case "reconcile": reconciling = sections.first?.lines.first?.account
                 case "pay": paying = store.budget?.rows("accounts").first { $0.text("kind") == "credit" }?.text("id")
                 case "loanDetails": loanFor = store.budget?.rows("accounts").first { $0.text("kind") == "tracking" }?.text("id")
@@ -221,7 +224,7 @@ struct AccountsView: View {
             .startPaneContent()
             .sheet(item: $form) { AccountForm(request: $0) }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
             .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
             // Folds kept per budget while the app runs: the page made again (a wider window, a budget
             // opened and back) shows them as they were left.
@@ -288,7 +291,7 @@ struct AccountsView: View {
     }
 
     @ViewBuilder private func menu(_ line: AccountLine, _ section: AccountSection) -> some View {
-        Button { form = AccountFormRequest(account: line.account) } label: { Label("Edit account", systemImage: "pencil") }
+        Button { form = AccountFormRequest(account: line.account, balance: line.balance) } label: { Label("Edit account", systemImage: "pencil") }
         Button { reconciling = line.account } label: { Label("Reconcile", systemImage: "lock") }.disabled(line.archived)
         if line.account.text("kind") == "credit" && !line.archived {
             Button { paying = line.id } label: { Label("Make a payment", systemImage: "creditcard") }
@@ -331,18 +334,34 @@ struct AccountsView: View {
 struct AccountForm: View {
     @Environment(BudgetStore.self) private var store
     var request: AccountFormRequest
-    @State private var name = ""
-    @State private var type = "checking"
+    @State private var name: String
+    @State private var type: String
     /// Empty for a new account (the field shows 0.00), so typing doesn't start by deleting it.
-    @State private var balance = ""
+    @State private var balance: String
     /// A credit account's limit; empty for none.
-    @State private var creditLimit = ""
-    @State private var note = ""
-    @State private var archived = false
-    @State private var netWorth = true
+    @State private var creditLimit: String
+    @State private var note: String
+    @State private var archived: Bool
+    @State private var netWorth: Bool
     @State private var loaded = false
     /// What each field is for, from the ? or by itself the first time the guide opens the form.
     @State private var tour = GuideFormTour("account")
+
+    /// The form starts on the account as it is, so the sheet is laid out once as it rises: filled
+    /// in once it was up, it was laid out empty first and then again.
+    init(request: AccountFormRequest) {
+        self.request = request
+        let original = request.account
+        _name = State(initialValue: original?.text("name") ?? "")
+        // An untyped account is read as the accounts list reads it: an imported debt stays a debt.
+        _type = State(initialValue: original.map { AccountTypes.forEditing($0, balance: request.balance ?? $0.long("openingBalance")) }
+                      ?? request.type ?? "checking")
+        _balance = State(initialValue: original.map { Money.editable($0.long("openingBalance")) } ?? "")
+        _creditLimit = State(initialValue: original.flatMap { AccountTypes.creditLimit($0) }.map { Money.editable($0) } ?? "")
+        _note = State(initialValue: original?.text("note") ?? "")
+        _archived = State(initialValue: original?.flag("archived") ?? false)
+        _netWorth = State(initialValue: original.map { AccountTypes.inNetWorth($0) } ?? true)
+    }
 
     /// Starts the form's tour; by itself, once the sheet is up and settled.
     private func startTour(auto: Bool = false) {
@@ -436,19 +455,6 @@ struct AccountForm: View {
             if Guide.formTourStartsItself("account", guided: request.guided, practice: GuidePractice.isPractice(store.budget)) {
                 startTour(auto: true)
             }
-            guard let original else {
-                if let preset = request.type { type = preset }
-                return
-            }
-            // An untyped account is read as the accounts list reads it: an imported debt stays a debt.
-            let current = store.summary?.rows("accounts").first { $0.text("id") == original.text("id") }?.long("balance") ?? original.long("openingBalance")
-            name = original.text("name")
-            type = AccountTypes.forEditing(original, balance: current)
-            balance = Money.editable(original.long("openingBalance"))
-            creditLimit = AccountTypes.creditLimit(original).map { Money.editable($0) } ?? ""
-            note = original.text("note")
-            archived = original.flag("archived")
-            netWorth = AccountTypes.inNetWorth(original)
         }
     }
 
@@ -560,11 +566,15 @@ struct ReconcileSheet: View {
     private func review() {
         attempt($error) {
             let params = try params()
+            let version = store.version
             loading = true
             Task {
                 defer { loading = false }
                 do {
                     let candidate = try await store.query("reconcile", params)
+                    // Only for what Finish would now do: a balance or date changed since, or a
+                    // budget that has, is reviewed again.
+                    guard (try? self.params()) == params, version == store.version else { return }
                     // What it would do takes the place of Yes and No, rather than swapping in a frame.
                     withAnimation(.snappy) { preview = candidate.row("transactions", id: adjustmentId)?.long("amount") ?? 0 }
                 } catch {

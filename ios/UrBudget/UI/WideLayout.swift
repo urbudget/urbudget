@@ -169,6 +169,26 @@ private struct MeasuringSpan: ViewModifier {
     }
 }
 
+/// A transaction form as it stands, left with its pane (`EditorPane.carry`) each time it changes.
+/// When a wide window's split goes or comes back, the form moves between the far side and a cover
+/// over the screen. Those are two places, so the form is made anew, and it takes this up rather
+/// than starting again from the transaction as it's stored.
+struct EditorCarry {
+    /// The request of the form that left it: another request's form starts from its own.
+    let request: UUID
+    /// The form's fields, as its draft checkpoint has them.
+    var draft: JSON
+    /// Each split line's stored record, in the draft's order: what a line keeps that the form
+    /// doesn't show (the expense it reimburses).
+    var lines: [JSON] = []
+    /// The form as it opened, which says whether anything has been typed since.
+    var opening: JSON?
+    /// Whether the cleared switch was set by hand.
+    var statusTouched = false
+    /// The form's one draft checkpoint, which the form made in its place goes on saving to.
+    var checkpoint: EditorDraftCheckpoint?
+}
+
 /// The transaction open beside a register on a wide window. A row tapped while a form with
 /// unsaved changes is open waits for an answer, so nothing typed is lost without a word.
 @MainActor @Observable
@@ -178,9 +198,23 @@ final class EditorPane {
     var dirty = false
     /// What was asked for while the open form had unsaved changes.
     var waiting: TransactionEditorRequest?
+    /// The open form as it stands, for the form made in its place when the split goes or comes
+    /// back. Not observed: it changes at every key, and only a form being made reads it.
+    @ObservationIgnored private var handover: EditorCarry?
 
     /// The transaction the open form is editing, for the register to mark its row.
     var openId: String? { request?.transaction?.text("id") }
+
+    /// The open form leaves what it holds. A form whose place another has taken leaves nothing.
+    func carry(_ form: EditorCarry) {
+        if form.request == request?.id { handover = form }
+    }
+
+    /// What the form for this request held where it was last shown, if it's the one still open.
+    func carried(for request: UUID) -> EditorCarry? {
+        guard let handover, handover.request == request, request == self.request?.id else { return nil }
+        return handover
+    }
 
     func open(_ next: TransactionEditorRequest) {
         // The row that's already open stays as it is.
@@ -197,12 +231,14 @@ final class EditorPane {
         request = nil
         dirty = false
         waiting = nil
+        handover = nil
     }
 
     private func show(_ next: TransactionEditorRequest) {
         request = next
         dirty = false
         waiting = nil
+        handover = nil
     }
 }
 
@@ -348,6 +384,9 @@ private struct AssistantPresenter: ViewModifier {
                 guard id != nil, let asked = request, AppActions.shared.openBeside(asked) else { return }
                 request = nil
             }
+            // The window widened (or the phone unfolded) with the sheet up: it closes, as the
+            // panel does when the window narrows, and doesn't come back when it narrows again.
+            .onChange(of: AppActions.shared.besideFits) { _, fits in if fits { request = nil } }
             .sheet(item: Binding(get: { AppActions.shared.besideFits ? nil : request }, set: { request = $0 })) { AssistantView(request: $0).scrollIndicators(.hidden) }
     }
 }
@@ -393,7 +432,7 @@ struct FarSide<Resting: View>: View {
     var body: some View {
         Group {
             if let request = pane.request {
-                TransactionEditor(request: request).id(request.id)
+                TransactionEditor(request: request, in: pane).id(request.id)
             } else {
                 resting
             }
@@ -404,12 +443,13 @@ struct FarSide<Resting: View>: View {
 
 private struct EditorPaneGuard: ViewModifier {
     var pane: EditorPane
-    /// Whether the pane is on screen; with none, a form it was showing carries on over the screen.
+    /// Whether the pane is on screen; with none, a form it was showing carries on over the screen,
+    /// with what was typed in it (`EditorCarry`).
     var shown: Bool
 
     func body(content: Content) -> some View {
         content
-            .cover(item: Binding(get: { shown ? nil : pane.request }, set: { if $0 == nil { pane.close() } })) { TransactionEditor(request: $0) }
+            .cover(item: Binding(get: { shown ? nil : pane.request }, set: { if $0 == nil { pane.close() } })) { TransactionEditor(request: $0, in: pane) }
             .confirmationDialog("Discard your changes?", isPresented: Binding(get: { pane.waiting != nil }, set: { if !$0 { pane.waiting = nil } }),
                                 titleVisibility: .visible) {
                 Button("Discard", role: .destructive) { pane.discard() }

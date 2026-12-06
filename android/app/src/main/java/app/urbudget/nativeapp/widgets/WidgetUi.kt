@@ -150,7 +150,7 @@ internal enum class Tone { NEGATIVE, WARNING, ATTENTION, ACCENT, BRAND, POSITIVE
 
 /** Opens the app at [link] (WidgetLinks.kt), on top of whatever it has open. */
 internal fun openAction(context: Context, link: AppLink): Action = actionStartActivity(
-    Intent(Intent.ACTION_VIEW, Uri.parse(link.uri()), context, MainActivity::class.java)
+    Intent(Intent.ACTION_VIEW, Uri.parse(link.keyed(context).uri()), context, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP))
 
 /** A widget's card: its fill, rounded corners and padding; a tap anywhere opens [action]. */

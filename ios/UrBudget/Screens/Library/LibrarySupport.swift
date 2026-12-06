@@ -339,4 +339,8 @@ enum LibraryTrash {
     /// A budget in Trash that lives only on this device, or a copy kept after a reset or a deletion
     /// elsewhere: it can be deleted permanently. One in the account stays until its deletion has synced.
     static func onDeviceOnly(_ entry: JSON) -> Bool { ["trashed", "recovery"].contains(entry.text("lifecycle")) && entry.text("scope") != "account" }
+
+    /// What Empty Trash deletes: the budgets put in Trash on this device. A copy kept after a
+    /// reset or a deletion elsewhere is deleted on its own, by its row.
+    static func emptied(_ entry: JSON) -> Bool { entry.text("lifecycle") == "trashed" && entry.text("scope") != "account" }
 }

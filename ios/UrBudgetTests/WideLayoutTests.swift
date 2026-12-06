@@ -114,6 +114,48 @@ final class WideLayoutTests: XCTestCase {
         pane.discard()
         XCTAssertNil(pane.request, "Nothing was waiting")
     }
+
+    /// The window's split goes or comes back with a form open: the form made in the other place
+    /// takes up what the pane was left, and no other form does.
+    @MainActor func testTheEditorPaneCarriesTheOpenFormAcrossAMove() {
+        let pane = EditorPane()
+        let first = TransactionEditorRequest(transaction: ["id": "t1"], account: "cash")
+        let second = TransactionEditorRequest(transaction: ["id": "t2"], account: "cash")
+
+        // With nothing open there's nothing to carry.
+        pane.carry(EditorCarry(request: first.id, draft: ["payee": "Cafe"]))
+        XCTAssertNil(pane.carried(for: first.id))
+
+        pane.open(first)
+        XCTAssertNil(pane.carried(for: first.id), "A form just opened starts from its transaction")
+        pane.carry(EditorCarry(request: first.id, draft: ["payee": "Cafe"], statusTouched: true))
+        // Each change replaces what was left before.
+        pane.carry(EditorCarry(request: first.id, draft: ["payee": "Cafe Roma", "amountExpression": "12.50"],
+                               lines: [["reimburses": "t9"]], opening: ["payee": "Cafe"], statusTouched: true))
+        let carried = pane.carried(for: first.id)
+        XCTAssertEqual(carried?.draft.text("payee"), "Cafe Roma")
+        XCTAssertEqual(carried?.draft.text("amountExpression"), "12.50")
+        XCTAssertEqual(carried?.lines.first?.text("reimburses"), "t9")
+        XCTAssertEqual(carried?.opening?.text("payee"), "Cafe")
+        XCTAssertEqual(carried?.statusTouched, true)
+        XCTAssertNil(pane.carried(for: second.id), "Another row's form starts from its own transaction")
+
+        // A form another row took the place of leaves nothing for that row's.
+        pane.open(second)
+        XCTAssertNil(pane.carried(for: first.id))
+        XCTAssertNil(pane.carried(for: second.id))
+        pane.carry(EditorCarry(request: first.id, draft: ["payee": "Cafe Roma"]))
+        XCTAssertNil(pane.carried(for: second.id))
+        XCTAssertNil(pane.carried(for: first.id))
+
+        // Cancel, Save and Delete close the form, and what it left goes with it.
+        pane.carry(EditorCarry(request: second.id, draft: ["payee": "Grocer"]))
+        XCTAssertEqual(pane.carried(for: second.id)?.draft.text("payee"), "Grocer")
+        pane.close()
+        XCTAssertNil(pane.carried(for: second.id))
+        pane.open(second)
+        XCTAssertNil(pane.carried(for: second.id), "Opened again, it starts from its transaction")
+    }
 }
 
 final class PolishTests: XCTestCase {

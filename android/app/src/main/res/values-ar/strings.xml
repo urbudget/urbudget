@@ -106,6 +106,10 @@
     <string name="budget_template">الفئات</string>
     <string name="sample_exit_next">بعد ذلك، أضف الحسابات التي فيها مالك.</string>
     <string name="sample_exit_next_delete">بعد ذلك، أضف الحسابات التي فيها مالك. تُحذف الميزانية التجريبية بمجرد فتح ميزانيتك.</string>
+    <string name="sample_banner_title">هذه ميزانية تجريبية.</string>
+    <string name="sample_banner_detail">جرّب ما تشاء هنا؛ فميزانيتك الخاصة منفصلة.</string>
+    <string name="sample_go_to_mine">الانتقال إلى ميزانيتي</string>
+    <string name="sample_delete">حذف الميزانية التجريبية</string>
     <string name="welcome_sample">الاستكشاف بأموال تجريبية</string>
     <string name="welcome_sample_detail">ميزانية جاهزة لتجربة الميزات</string>
     <string name="welcome_import">استيراد نسخة احتياطية من UrBudget</string>
@@ -718,6 +722,9 @@
     <string name="target_interval_years">كل كم سنة</string>
     <string name="target_interval_months">كل كم شهرًا</string>
     <string name="target_day_of_week">يوم الأسبوع</string>
+    <string name="target_due_day">يوم الاستحقاق</string>
+    <string name="target_due_last_day">آخر يوم في الشهر</string>
+    <string name="target_due_day_short_months">في الأشهر الأقصر، يُستحق في آخر يوم منها.</string>
     <string name="target_needed_by">مطلوب بحلول</string>
     <string name="target_first_due">أول تاريخ استحقاق</string>
     <string name="target_reach_by">بلوغه بحلول</string>
@@ -745,6 +752,7 @@
     <string name="group_new_ellipsis">مجموعة جديدة…</string>
     <string name="group_new_name">اسم المجموعة الجديدة</string>
     <string name="group_name_taken">توجد مجموعة باسم \u2068%1$s\u2069 بالفعل.</string>
+    <string name="group_name_reserved">الاسم \u2068%1$s\u2069 مخصّص لقائمة الفئات المخفية. اختر اسمًا آخر.</string>
     <string name="group_rename_merges">اختيار اسم مجموعة موجودة يدمج المجموعتين.</string>
     <string name="group_deleted_moved">حُذفت \u2068%1$s\u2069، ونُقلت فئاتها إلى \u2068%2$s\u2069.</string>
     <string name="group_empty">المجموعة فارغة.</string>
@@ -2938,6 +2946,8 @@
     <string name="sms_check_kind">راجع اتجاه المبلغ</string>
     <string name="sms_check_category">راجع الفئة</string>
     <string name="sms_already_added">مضافة من قبل</string>
+    <string name="sms_add_new">أضفها كجديدة</string>
+    <string name="sms_match_existing">طابِقها…</string>
     <string name="sms_decide_title">هل هي في ميزانيتك مسبقًا؟</string>
     <string name="sms_decide_detail">تبدو هذه معاملة لديك مسبقًا. طابقها حتى لا تُحتسب مرتين، أو أضفها معاملةً جديدة.</string>
     <string name="sms_show_message">إظهار الرسالة</string>

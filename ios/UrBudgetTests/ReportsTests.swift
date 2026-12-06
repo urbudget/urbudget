@@ -147,6 +147,37 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(ReportInfo.all.map(\.id).filter(ReportMath.showsStrip), ["categories", "payees", "calendar"])
     }
 
+    /// All dates is kept without months of its own: they are read each time its figures are asked
+    /// for, so it covers the budget as it stands, not as it stood when the period was chosen.
+    func testAllDatesCoversTheBudgetAsItStands() {
+        let all = ReportMath.allDates
+        XCTAssertEqual(ReportMath.periodKind(all), .all)
+        XCTAssertEqual(ReportMath.periodLabel(all), "All dates")
+        var months = ReportMath.months(of: all, earliest: "2024-03", today: "2026-10")
+        XCTAssertEqual(months.from, "2024-03")
+        XCTAssertEqual(months.to, "2026-10")
+        // A transaction entered before the first one, and a new month begun, are covered.
+        months = ReportMath.months(of: all, earliest: "2023-11-20", today: "2026-11")
+        XCTAssertEqual(months.from, "2023-11")
+        XCTAssertEqual(months.to, "2026-11")
+        // So are they by all dates that came with months of its own.
+        months = ReportMath.months(of: ReportMath.rangeFor(.all, today: "2026-10", earliest: "2024-03-15"), earliest: "2023-11", today: "2026-11")
+        XCTAssertEqual(months.from, "2023-11")
+        XCTAssertEqual(months.to, "2026-11")
+        // Any other period keeps its months; an end left open is read as all dates' ends are.
+        months = ReportMath.months(of: ReportMath.customRange(from: "2025-04", to: "2026-03"), earliest: "2023-11", today: "2026-11")
+        XCTAssertEqual(months.from, "2025-04")
+        XCTAssertEqual(months.to, "2026-03")
+        months = ReportMath.months(of: ReportMath.customRange(from: "", to: "2026-03"), earliest: "2023-11", today: "2026-11")
+        XCTAssertEqual(months.from, "2023-11")
+        XCTAssertEqual(months.to, "2026-03")
+        // With its months read, it is still all dates by name, with no period before or after.
+        let shown = ReportRange(preset: all.preset, from: "2024-03", to: "2026-10")
+        XCTAssertEqual(ReportMath.periodLabel(shown), "All dates")
+        XCTAssertNil(ReportMath.stepPeriod(shown, by: -1, today: "2026-10", earliest: "2024-03"))
+        XCTAssertNil(ReportMath.stepPeriod(shown, by: 1, today: "2026-10", earliest: "2024-03"))
+    }
+
     func testTheStripShowsTwelveMonthsAndMarksTheReportsOwn() {
         let now = "2026-11"
         // Pages of twelve counted back from this month: every month of a page shows the same twelve.
@@ -834,6 +865,36 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(ReportMath.addMonths(day: "2026-11-15", 3), "2027-02-15")
         XCTAssertEqual(ReportMath.days(from: "2024-02-28", through: "2024-03-01", limit: 10), ["2024-02-28", "2024-02-29", "2024-03-01"])
         XCTAssertEqual(ReportMath.lastDay("2026-02"), "2026-02-28")
+    }
+
+    /// A range with more days than the calendar takes keeps its latest: the ones it opens on.
+    func testALongRangesCalendarKeepsItsLatestDays() {
+        XCTAssertEqual(ReportMath.day("2024-03-01", back: 1), "2024-02-29")
+        XCTAssertEqual(ReportMath.day("2026-01-01", back: 1), "2025-12-31")
+        XCTAssertEqual(ReportMath.day("2026-03-31", back: 31), "2026-02-28")
+        XCTAssertEqual(ReportMath.day("2026-10-05", back: 0), "2026-10-05")
+        XCTAssertEqual(ReportMath.day("not a day", back: 3), "not a day")
+        // January 2010 to 5 October 2026 is 6,122 days: the last 3,700 of them are kept, ending today.
+        let days = ReportMath.calendarDays(from: "2010-01", to: "2026-10", today: "2026-10-05")
+        XCTAssertEqual(days.count, 3700)
+        XCTAssertEqual(days.first, "2016-08-19")
+        XCTAssertEqual(days.last, "2026-10-05")
+        // A range that fits is whole, from its first day; one that hasn't begun has no days.
+        XCTAssertEqual(ReportMath.calendarDays(from: "2026-01", to: "2026-10", today: "2026-10-05").first, "2026-01-01")
+        XCTAssertEqual(ReportMath.calendarDays(from: "2026-11", to: "2026-12", today: "2026-10-05"), [])
+    }
+
+    /// A slice picked on a ring is picked on those figures alone: another period's, or the same
+    /// ones split another way, are drawn with nothing picked.
+    func testAPickOnARingLastsOnlyForItsFigures() {
+        let october = [ReportSlice(key: "food", label: "Food", value: 300, valueText: "3.00", color: 0),
+                       ReportSlice(key: "home", label: "Home", value: 700, valueText: "7.00", color: 1)]
+        let pick = ReportRingPick(key: "food", among: october)
+        XCTAssertEqual(pick.slice(on: october), "food")
+        var november = october
+        november[0].value = 500
+        XCTAssertNil(pick.slice(on: november))
+        XCTAssertNil(pick.slice(on: []))
     }
 
     // MARK: Investments

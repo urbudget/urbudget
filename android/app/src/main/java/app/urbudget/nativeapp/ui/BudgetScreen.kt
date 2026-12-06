@@ -87,15 +87,23 @@ internal const val Unassigned = "__rta"
 @Composable
 internal fun groupTitle(name: String): String = if (name == HiddenGroup) stringResource(R.string.group_hidden) else name
 
-/** The budget's groups in their saved order, each with its categories in order. */
-internal fun orderedGroups(budget: JSONObject, include: (JSONObject) -> Boolean = { true }): List<Pair<String, List<JSONObject>>> {
+/**
+ * A group with its categories, as a list of all of them has it (the category picker). [hidden] is the
+ * hidden categories' place at the list's end, named [HiddenGroup], which is no group of the budget's:
+ * a group the person has given the same name is another one.
+ */
+internal data class OrderedGroup(val name: String, val categories: List<JSONObject>, val hidden: Boolean = false)
+
+/** The budget's groups in their saved order, each with its shown categories in order, then the hidden categories. */
+internal fun orderedGroups(budget: JSONObject, include: (JSONObject) -> Boolean = { true }): List<OrderedGroup> {
     val order = budget.optJSONArray("categoryOrder") ?: JSONArray()
     val ranks = (0 until order.length()).associate { order.optString(it) to it }
     val groupOrder = budget.optJSONArray("groupOrder") ?: JSONArray()
     val groupRanks = (0 until groupOrder.length()).associate { groupOrder.optString(it) to it }
-    return budget.rows("categories").filter(include).sortedBy { ranks[it.text("id")] ?: Int.MAX_VALUE }
-        .groupBy { if (it.optBoolean("hidden")) HiddenGroup else it.text("group", "Everyday") }.toList()
-        .sortedBy { if (it.first == HiddenGroup) Int.MAX_VALUE else groupRanks[it.first] ?: (Int.MAX_VALUE - 1) }
+    val (hidden, shown) = budget.rows("categories").filter(include).sortedBy { ranks[it.text("id")] ?: Int.MAX_VALUE }.partition { it.optBoolean("hidden") }
+    val groups = shown.groupBy { it.text("group", "Everyday") }.map { (name, categories) -> OrderedGroup(name, categories) }
+        .sortedBy { groupRanks[it.name] ?: Int.MAX_VALUE }
+    return if (hidden.isEmpty()) groups else groups + OrderedGroup(HiddenGroup, hidden, hidden = true)
 }
 
 /** Where a budget figure leads in the register: a category or an account, optionally for a month. */
@@ -123,7 +131,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val askAssistant = LocalAssistantAsk.current
     val coverPrompt = stringResource(R.string.assistant_cover_prompt)
     var showHidden by rememberSaveable { mutableStateOf(false) }
-    // Hidden categories start folded, as on the desktop.
+    // The groups folded, each by its key (GroupModel.key). Hidden categories start folded, as on the desktop.
     var collapsed by rememberSaveable { mutableStateOf(listOf(HiddenGroup)) }
     var viewsOpen by remember { mutableStateOf(false) }
     var openCategory by remember { mutableStateOf<String?>(null) }
@@ -147,6 +155,14 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val guideAct = LocalGuideAct.current
     var categoryStart by remember { mutableStateOf("main") }
     var practiceTasks by remember { mutableStateOf(false) }
+    // Opens a category's details: on its keypad to assign, or at one of its editors. Each time is counted,
+    // so a category already docked beside the budget goes where it's asked to (CategorySheet starts again
+    // from the count). Only a plain tap on the one already open leaves it as it is, with whatever is typed there.
+    var categoryAsk by remember { mutableIntStateOf(0) }
+    fun showCategory(id: String, assign: Boolean = false, start: String = "main") {
+        if (id == openCategory && !assign && start == "main") return
+        categoryStart = start; assignOnOpen = assign; openCategory = id; categoryAsk++
+    }
     BackHandler(filter != "all") { filter = "all" }
     // A widget's tap (App.kt): this month's category, Cover or Assign filled in, or the Unassigned sheet.
     var requestDone by rememberSaveable { mutableIntStateOf(0) }
@@ -158,7 +174,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         requestDone = asked.key
         val known = asked.id?.takeIf { budget.row("categories", it) != null }
         when (asked.kind) {
-            "category" -> openCategory = known
+            "category" -> if (known != null) showCategory(known) else openCategory = null
             "cover" -> known?.let { moving = MoveRequest(it, "from") }
             "assign" -> known?.let { moving = MoveRequest(it, "from", from = Unassigned, amount = asked.amount) }
             "unassigned" -> assigning = true
@@ -184,11 +200,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val leaving = shownMonth != month
     val model = page.value
     val visibleGroups = remember(model, filter, showHidden) {
-        model?.groups.orEmpty().filter { showHidden || it.name != HiddenGroup }.map { g -> g to g.rows.filter { it.inView(filter) } }
-            .filter { (g, rows) -> rows.isNotEmpty() || filter == "all" && g.name != HiddenGroup }
+        model?.groups.orEmpty().filter { showHidden || !it.hidden }.map { g -> g to g.rows.filter { it.inView(filter) } }
+            .filter { (g, rows) -> rows.isNotEmpty() || filter == "all" && !g.hidden }
     }
     val counts = remember(model, showHidden) {
-        val rows = model?.groups.orEmpty().filter { showHidden || it.name != HiddenGroup }.flatMap { it.rows }
+        val rows = model?.groups.orEmpty().filter { showHidden || !it.hidden }.flatMap { it.rows }
         BudgetViews.associate { (id, _) -> id to rows.count { it.inView(id) } }
     }
     // Columns as wide as the widest figure: with tabular digits only the longest strings matter.
@@ -229,8 +245,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         when (kind) {
             "cover" -> if (category != null) moving = MoveRequest(category, "from") else filter = "overspent"
             "assign" -> if (summary != null) assigning = true
-            "fund" -> category?.let { categoryStart = "main"; assignOnOpen = true; openCategory = it }
-            "target" -> category?.let { categoryStart = "target"; assignOnOpen = false; openCategory = it }
+            "fund" -> category?.let { showCategory(it, assign = true) }
+            "target" -> category?.let { showCategory(it, start = "target") }
         }
     }
     // The check-in's Cover it or Assign: once the sheet it opened closes (moving on from Unassigned's sheet to
@@ -242,12 +258,14 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         flowWasOpen = flowOpen
     }
     // The same, asked for from elsewhere (the check-in, How it adds up in Learn): in today's month, where they're about.
+    // The ask stays until its flow has opened: it's what keeps this waiting while Budget steps to today's month.
     val shownMonthNow by rememberUpdatedState(month)
     LaunchedEffect(guide?.budgetAsk) {
         val ask = guide?.budgetAsk ?: return@LaunchedEffect
-        guide.budgetAsk = null
         if (shownMonthNow != current) { onMonth(current); snapshotFlow { shownMonthNow }.first { it == current } }
         budgetFlow(ask.kind, ask.categoryId)
+        // Another one asked for meanwhile is still to be taken.
+        if (guide.budgetAsk == ask) guide.budgetAsk = null
     }
     // A tip's button, or its close: either way it's been seen, on this device, and goes.
     fun tipDone(shown: GuideTip, action: TipAction?) {
@@ -295,19 +313,50 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // its top showing every category, and the tour starts on the stops on screen then.
     // Spending categories first, as on desktop and iPhone: a card's payment category fills itself as the
     // card is used, so it's the stop only when no other category is on screen.
-    val tourRows by rememberUpdatedState(visibleGroups.filter { it.first.name !in collapsed }.flatMap { (_, rows) -> rows }
+    val tourRows by rememberUpdatedState(visibleGroups.filter { it.first.key !in collapsed }.flatMap { (_, rows) -> rows }
         .sortedBy { it.payment }.map { it.id })
+    // Whether the month has a model to draw yet, as the tour sees it while it waits for one.
+    val modelReady by rememberUpdatedState(model != null)
     LaunchedEffect(tour, tour?.requested) {
         val asked = tour ?: return@LaunchedEffect
         if (asked.requested <= asked.handled || asked.page != PageHelp.BUDGET) return@LaunchedEffect
         asked.handled = asked.requested
         filter = "all"
-        snapshotFlow { page.value != null }.first { it }
+        snapshotFlow { modelReady }.first { it }
         budgetList.scrollToItem(0)
         // Laid out at its top, with a card leaving it (the tip that asked) gone.
         asked.settle()
         val info = budgetList.layoutInfo
         asked.begin(tourRows, info.beforeContentPadding.toFloat(), info.afterContentPadding.toFloat())
+    }
+    // "Show in the budget" on an assistant's card: its categories are marked, with whatever hid them
+    // out of the way (a view, a folded group, Hidden), and the first of them comes into view. Each
+    // request is taken once, so coming back to the tab doesn't mark them again. The month it names is
+    // asked for as the tab opens (App.kt) and drawn a little later, so this waits for that month's rows:
+    // out here, where the list being drawn afresh for the new month (PageContent) doesn't end the wait.
+    val drawnModel by rememberUpdatedState(model)
+    val drawnMonth by rememberUpdatedState(shownMonth)
+    // The table's rows in the list's order, as last drawn (kept up where the list is built).
+    var tableRows by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(showing?.key) {
+        val target = showing?.takeIf { it.key != shownKey && it.what.transactions.isEmpty() } ?: return@LaunchedEffect
+        shownKey = target.key
+        val wanted = target.what.categories.toSet()
+        if (wanted.isEmpty()) return@LaunchedEffect
+        // A month the budget can't go to is never drawn, so it isn't waited for: the rows are marked in the month shown.
+        val named = target.what.month?.takeIf { runCatching { YearMonth.parse(it).toString() == it }.getOrDefault(false) }
+        val shown = snapshotFlow { drawnModel?.takeIf { named == null || drawnMonth == named } }.first { it != null } ?: return@LaunchedEffect
+        val groups = shown.groups.filter { group -> group.rows.any { it.id in wanted } }
+        if (groups.isEmpty()) return@LaunchedEffect
+        filter = "all"
+        if (groups.any { it.hidden }) showHidden = true
+        collapsed = collapsed - groups.map { it.key }.toSet()
+        marked = wanted
+        // A frame for the list to have the rows (the view, a fold or Hidden may just have changed), and one for it to be laid out.
+        repeat(2) { withFrameNanos { } }
+        // The table is the list's last items, so a row's place in the list is its place in the table after whatever stands above it.
+        val row = tableRows.indexOfFirst { it in wanted }
+        if (row >= 0) budgetList.animateScrollToItem((budgetList.layoutInfo.totalItemsCount - tableRows.size + row).coerceAtLeast(0))
     }
     // What the list draws for the month. Stepping to a month whose list has all of these, the list stays
     // and its figures move to the new month's (the banner's figure rolls, the pills' colours fade) in the
@@ -321,7 +370,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             if ((counts["overspent"] ?: 0) > 0 && filter == "all") add("overspent")
             if (m.monthNote != null && filter == "all") add("note")
             if (m.uncategorized < 0 && (filter == "all" || filter == "overspent")) add("uncategorized")
-            visibleGroups.forEach { (group, rows) -> add("group:${group.name}"); rows.forEach { add(it.id) } }
+            visibleGroups.forEach { (group, rows) -> add(group.key); rows.forEach { add(it.id) } }
         }
     }
     // On a large screen an open category docks beside the budget rather than floating over it, so the
@@ -339,7 +388,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             move = { direction -> moving = MoveRequest(id, direction) },
             transactions = { target -> openCategory = null; onTransactions(target) },
             payCard = { account -> openCategory = null; onPayCard(account) },
-            arrange = { openCategory = null; arranging = ArrangeStart("categories", "category:$id") }, startPage = categoryStart)
+            arrange = { openCategory = null; arranging = ArrangeStart("categories", "category:$id") }, startPage = categoryStart, ask = categoryAsk)
     }
     Row(Modifier.fillMaxSize()) {
     Box(if (docked) Modifier.width(split!!.list).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
@@ -349,11 +398,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             Box {
                 RoundIconButton(Icons.Outlined.FilterList, stringResource(R.string.budget_views), { viewsOpen = true }, tint = if (filter != "all") ur.accent else ur.text, dot = filter != "all")
                 ViewsMenu(viewsOpen, { viewsOpen = false }, filter, { filter = it }, counts, showHidden, { showHidden = it },
-                    allCollapsed = visibleGroups.isNotEmpty() && visibleGroups.all { it.first.name in collapsed },
+                    allCollapsed = visibleGroups.isNotEmpty() && visibleGroups.all { it.first.key in collapsed },
                     toggleAll = {
-                        val names = visibleGroups.map { it.first.name }
+                        val keys = visibleGroups.map { it.first.key }
                         // Expanding keeps Hidden folded; folding folds it too.
-                        collapsed = if (names.all { it in collapsed }) listOf(HiddenGroup) else (names + HiddenGroup).distinct()
+                        collapsed = if (keys.all { it in collapsed }) listOf(HiddenGroup) else (keys + HiddenGroup).distinct()
                     },
                     addCategory = { adding = "" }, addGroup = { addingGroup = true }, arrange = { arranging = ArrangeStart() }, planMonth = { planning = true },
                     checkin = guide?.let { { it.checkin = true } }, help = if (helpInBar) null else guide?.let { { it.help = PageHelp.BUDGET } })
@@ -385,10 +434,10 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         val tableKeys = buildList {
             if (uncategorizedShown) add("uncategorized")
             visibleGroups.forEach { (group, rows) ->
-                add("group:${group.name}")
-                if (group.name !in collapsed) {
+                add(group.key)
+                if (group.key !in collapsed) {
                     rows.forEach { add(it.id) }
-                    if (rows.isEmpty() && group.name != HiddenGroup) add("add:${group.name}")
+                    if (rows.isEmpty() && !group.hidden) add("add:${group.name}")
                 }
             }
         }
@@ -398,32 +447,14 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             key == tableKeys.lastOrNull() -> Modifier.clip(PaneListFoot)
             else -> Modifier
         }
-        // "Show in the budget" on an assistant's card: its categories are marked, with whatever hid them
-        // out of the way (a view, a folded group, Hidden), and the first of them comes into view. Each
-        // request is taken once, so coming back to the tab doesn't mark them again.
-        val tableRows by rememberUpdatedState(tableKeys)
+        // The table as the list has it now, for bringing one of its rows into view ("Show in the budget").
+        SideEffect { tableRows = tableKeys }
         // Today's month only, and not under a view of some of the categories.
         // One guide card at a time at the top of Budget (guideCard): closing or acting on a tip brings the first month back.
         val tipDue = tip != null && shownMonth == current && month == current && filter == "all" && prefs.guideTips
         val card = guideCard(practicing, tipDue, journey != null && shownMonth == current && filter == "all")
         val shownTip = tip?.takeIf { card == GuideCard.Tip }
         val shownJourney = journey?.takeIf { card == GuideCard.FirstMonth }
-        LaunchedEffect(showing?.key) {
-            val target = showing?.takeIf { it.key != shownKey && it.what.transactions.isEmpty() } ?: return@LaunchedEffect
-            shownKey = target.key
-            val wanted = target.what.categories.toSet()
-            val groups = shown.groups.filter { group -> group.rows.any { it.id in wanted } }.map { it.name }
-            if (groups.isEmpty()) return@LaunchedEffect
-            filter = "all"
-            if (HiddenGroup in groups) showHidden = true
-            collapsed = collapsed - groups.toSet()
-            marked = wanted
-            // A frame for the list to have the rows (the view, a fold or Hidden may just have changed), and one for it to be laid out.
-            repeat(2) { withFrameNanos { } }
-            // The table is the list's last items, so a row's place in the list is its place in the table after whatever stands above it.
-            val row = tableRows.indexOfFirst { it in wanted }
-            if (row >= 0) budgetList.animateScrollToItem((budgetList.layoutInfo.totalItemsCount - tableRows.size + row).coerceAtLeast(0))
-        }
         // A notice, or the way back to this month, coming or going while the list is at its top shows
         // there, rather than landing above the screen's edge as the list holds its first row in place.
         // What's assigned to later months, as a note under Unassigned. While the "Assigned ahead" tip says the same
@@ -523,13 +554,13 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                 EmptyState(stringResource(R.string.view_empty_title), stringResource(R.string.view_empty_detail), stringResource(R.string.view_show_all)) { filter = "all" }
             }
             visibleGroups.forEach { (group, rows) ->
-                val open = group.name !in collapsed
-                item(key = "group:${group.name}", contentType = "group") {
+                val open = group.key !in collapsed
+                item(key = group.key, contentType = "group") {
                     val hiddenToast = stringResource(R.string.group_hid_categories, group.name)
                     // The rows act on the figures drawn, so they take no taps while those are being replaced.
-                    Box(pageItem().then(edge("group:${group.name}")).heldBack(page)) { GroupBand(groupTitle(group.name), open, rows, currency, assignedWidth, availableWidth,
-                        toggle = { collapsed = if (open) collapsed + group.name else collapsed - group.name },
-                        menu = if (group.name == HiddenGroup) null else ({ action ->
+                    Box(pageItem().then(edge(group.key)).heldBack(page)) { GroupBand(if (group.hidden) groupTitle(HiddenGroup) else group.name, open, rows, currency, assignedWidth, availableWidth,
+                        toggle = { collapsed = if (open) collapsed + group.key else collapsed - group.key },
+                        menu = if (group.hidden) null else ({ action ->
                             when (action) {
                                 "add" -> adding = group.name
                                 "rename" -> renaming = group.name
@@ -549,13 +580,13 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                     items(rows, key = { it.id }, contentType = { "category" }) { row ->
                         Box(pageItem().then(edge(row.id)).heldBack(page)) {
                             CategoryLine(row, assignedWidth, availableWidth,
-                                open = { assignOnOpen = false; openCategory = row.id },
-                                assign = { assignOnOpen = true; openCategory = row.id },
+                                open = { showCategory(row.id) },
+                                assign = { showCategory(row.id, assign = true) },
                                 move = { moving = MoveRequest(row.id, if (row.available < 0) "from" else "to") },
                                 last = row === rows.last(), chosen = docked && row.id == openCategory || row.id in marked)
                         }
                     }
-                    if (rows.isEmpty() && group.name != HiddenGroup) item(key = "add:${group.name}", contentType = "add") {
+                    if (rows.isEmpty() && !group.hidden) item(key = "add:${group.name}", contentType = "add") {
                         Column(pageItem().then(edge("add:${group.name}")).background(ur.surface)) {
                             ListRow(stringResource(R.string.category_add_a), icon = Icons.Outlined.Add, titleColor = ur.accent, onClick = { adding = group.name }, chevron = false)
                         }
@@ -575,7 +606,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     }
     }
     if (!docked) openCategory?.let { id -> categorySheet(id) }
-    moving?.let { request -> MoveMoneySheet(request, budget, summary, month, vm) { moving = null } }
+    // Each request has a sheet of its own: one made while another's is open starts from its own category and amount.
+    moving?.let { request -> key(request) { MoveMoneySheet(request, budget, summary, month, vm) { moving = null } } }
     if (practiceTasks) PracticeTasksSheet(practiceWords, tasksDone, task, pick = { picked -> prefs.practiceTask = picked; practiceTasks = false },
         startOver = { practiceTasks = false; startPracticeOver() }) { practiceTasks = false }
     if (assigning && summary != null) UnassignedSheet(budget, summary, month, vm, close = { assigning = false },
@@ -744,20 +776,23 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
                 }
                 if (sample != null) creating = sample to delete
                 working = false
-            }.onFailure { working = false; vm.notifyError(it.message ?: "Could not load budgets.") }
+            }.onFailure { working = false; vm.notifyError(it.message ?: Words[R.string.library_load_failed]) }
         }
     }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.accentSoft).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row {
             Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(20.dp), tint = ur.accent)
+            val title = stringResource(R.string.sample_banner_title)
+            val detail = stringResource(R.string.sample_banner_detail)
             Text(buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("This is a sample budget.") }
-                append(" Try anything here; your own budget is separate.")
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(title) }
+                append(" ")
+                append(detail)
             }, Modifier.padding(start = 10.dp), color = ur.text, style = MaterialTheme.typography.bodyMedium)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(if (sampleExit(budget, library) != null) "Go to my budget" else "Create my budget", { leave(false) }, enabled = !working)
-            SecondaryButton("Delete sample", { leave(true) }, enabled = !working)
+            PrimaryButton(stringResource(if (sampleExit(budget, library) != null) R.string.sample_go_to_mine else R.string.welcome_create), { leave(false) }, enabled = !working)
+            SecondaryButton(stringResource(R.string.sample_delete), { leave(true) }, enabled = !working)
         }
     }
     creating?.let { (sample, delete) ->

@@ -1,6 +1,7 @@
 import { today } from "./types";
 import { DateInput } from "./ui";
-import { msg, t, tn } from "./i18n";
+import { ordinal } from "./format";
+import { getLanguage, msg, t, tn } from "./i18n";
 
 const WEEKDAYS = [msg("Sunday"), msg("Monday"), msg("Tuesday"), msg("Wednesday"), msg("Thursday"), msg("Friday"), msg("Saturday")];
 
@@ -29,6 +30,9 @@ export function updateTarget(goal: Record<string, unknown>, values: Record<strin
   const monthly = (g: Record<string, unknown>) =>
     Number(g.goal_cadence ?? 1) === 1 && Number(g.goal_cadence_frequency ?? 1) === 1;
   if (next.goal_type === "NEED" && monthly(next) && !monthly(goal)) clearDates();
+  // Its day of the month goes with it when it stops being plain monthly: the date takes over.
+  if (values.goal_cadence_frequency !== undefined && next.goal_type === "NEED" && Number(next.goal_cadence ?? 1) !== 2 && !monthly(next))
+    delete next.goal_day;
   return next;
 }
 export function TargetFields({
@@ -46,6 +50,9 @@ export function TargetFields({
     onChange(updateTarget(goal, values));
   const type = String(goal.goal_type ?? "NEED");
   const cadence = Number(goal.goal_cadence ?? 1);
+  // Due on a day of every month: a plain monthly target. Without one it's due on the last day.
+  const monthly = type === "NEED" && cadence === 1 && Number(goal.goal_cadence_frequency ?? 1) === 1;
+  const day = goal.goal_day == null ? 0 : Math.min(31, Math.max(1, Number(goal.goal_day)));
   const behavior =
     type === "NEED"
       ? goal.goal_needs_whole_amount === false
@@ -113,6 +120,24 @@ export function TargetFields({
             </label>
           )}
         </div>
+      )}
+      {monthly && (
+        <label data-form-stop="due">
+          {t("Due day")}
+          <select
+            aria-label={t("Target due day")}
+            value={day}
+            onChange={(e) => change({ goal_day: Number(e.target.value) || null })}
+          >
+            <option value={0}>{t("Last day of the month")}</option>
+            {Array.from({ length: 31 }, (_, i) => (
+              <option key={i} value={i + 1}>
+                {getLanguage() === "en" ? ordinal(i + 1) : String(i + 1)}
+              </option>
+            ))}
+          </select>
+          {day > 28 && <span className="help">{t("In shorter months, it's due on the last day.")}</span>}
+        </label>
       )}
       {type === "NEED" && cadence === 2 ? (
         <label data-form-stop="due">

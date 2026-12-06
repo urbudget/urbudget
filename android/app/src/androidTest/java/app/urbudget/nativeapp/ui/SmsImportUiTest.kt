@@ -852,8 +852,10 @@ class SmsImportUiTest {
         fun assertAsksFirst() = assertTrue(compose.onNodeWithTag("sms-row:0").fetchSemanticsNode().boundsInRoot.top < compose.onNodeWithTag("sms-row:1").fetchSemanticsNode().boundsInRoot.top)
         waitFor("sms-row:1")
         assertAsksFirst()
-        // It asks, with a button, and says why the page's own button is waiting.
-        compose.onNodeWithTag("sms-decision").assert(hasText(context.getString(R.string.sms_decide_title))).assert(hasText(context.getString(R.string.common_choose)))
+        // It asks, with a button to add it as new and one to match it, and says why the page's own button is waiting.
+        compose.onNodeWithText(context.getString(R.string.sms_decide_title)).assertExists()
+        compose.onNodeWithTag("sms-decision-new").assert(hasText(context.getString(R.string.sms_add_new)))
+        compose.onNodeWithTag("sms-decision-choose").assert(hasText(context.getString(R.string.sms_match_existing)))
         compose.onNodeWithText(context.resources.getQuantityString(R.plurals.sms_undecided, 1, "1")).assertExists()
         compose.onNodeWithTag("sms-add").assertIsNotEnabled()
         // Unticked it won't be added either way, so nothing is asked.
@@ -863,7 +865,7 @@ class SmsImportUiTest {
         waitFor("sms-decision")
         val matches = SemanticsMatcher("a match to choose") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("sms-decision-option:match:") == true }
         // The sheet asks too, and nothing is picked for the user.
-        compose.onNodeWithTag("sms-decision").performClick()
+        compose.onNodeWithTag("sms-decision-choose").performClick()
         waitFor("sms-decision-sheet")
         compose.onNodeWithText(context.getString(R.string.sms_decide_detail)).assertExists()
         compose.onNodeWithTag("sms-decision-option:new").assertIsNotSelected()
@@ -872,8 +874,14 @@ class SmsImportUiTest {
         compose.onNodeWithTag("sms-decision-later").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("sms-decision-sheet").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("sms-add").assertIsNotEnabled()
+        // Add as new answers it in one tap, and can be changed.
+        compose.onNodeWithTag("sms-decision-new").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("sms-decision-new").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("sms-decision").assert(hasText(context.getString(R.string.bank_option_add_new))).assert(hasText(context.getString(R.string.common_change)))
+        compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("sms-add").assertIsEnabled() }.isSuccess }
         compose.onNodeWithTag("sms-decision").performClick()
         waitFor("sms-decision-sheet")
+        compose.onNodeWithTag("sms-decision-option:new").assertIsSelected()
         compose.onAllNodes(matches)[0].performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("sms-decision-sheet").fetchSemanticsNodes().isEmpty() }
         // Answered, it says what was chosen and offers to change it, and the page can go on.

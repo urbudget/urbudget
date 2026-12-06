@@ -187,6 +187,26 @@ final class GuideTests: XCTestCase {
         defaults.removePersistentDomain(forName: "GuideTests.lists")
     }
 
+    /// A tick made for a move that then wasn't saved is taken back, and only that tick.
+    func testATickCanBeTakenBack() {
+        let defaults = UserDefaults(suiteName: "GuideTests.unmark")!
+        defaults.removePersistentDomain(forName: "GuideTests.unmark")
+        let ticks = Guide.ticksKey("abc")
+        // Nothing kept: nothing to take back, and nothing written.
+        Guide.unmark("moved", in: ticks, defaults: defaults)
+        XCTAssertNil(defaults.string(forKey: ticks))
+        Guide.mark("accounts", in: ticks, defaults: defaults)
+        Guide.mark("moved", in: ticks, defaults: defaults)
+        Guide.unmark("moved", in: ticks, defaults: defaults)
+        XCTAssertEqual(Guide.seen(defaults.string(forKey: ticks)), ["accounts"])
+        // One that isn't there leaves the rest as they were.
+        Guide.unmark("moved", in: ticks, defaults: defaults)
+        XCTAssertEqual(defaults.string(forKey: ticks), "accounts")
+        Guide.unmark("accounts", in: ticks, defaults: defaults)
+        XCTAssertEqual(Guide.seen(defaults.string(forKey: ticks)), [])
+        defaults.removePersistentDomain(forName: "GuideTests.unmark")
+    }
+
     private func milestones(_ done: [Bool]) -> GuideJourney {
         let ids = ["accounts", "assigned", "spending", "bent", "second"]
         return GuideJourney(milestones: zip(ids, done).map { GuideMilestone(id: $0, title: $0, text: "", done: $1) })
@@ -408,7 +428,7 @@ final class GuideTests: XCTestCase {
         XCTAssertEqual(Guide.accountStops(tracking: true), ["type", "balance", "netWorth"])
 
         // A new target (set aside each month) has no due date; the amount is at the form's top.
-        XCTAssertEqual(Guide.targetStops(behaviour: "set", cadence: 1, interval: 1), ["amount", "behavior", "repeat"])
+        XCTAssertEqual(Guide.targetStops(behaviour: "set", cadence: 1, interval: 1), ["amount", "behavior", "repeat", "due"])
         // Yearly, every few months, weekly (its day) and once by a date each ask when.
         XCTAssertEqual(Guide.targetStops(behaviour: "refill", cadence: 13, interval: 1), ["amount", "behavior", "repeat", "due"])
         XCTAssertEqual(Guide.targetStops(behaviour: "set", cadence: 1, interval: 3), ["amount", "behavior", "repeat", "due"])
@@ -565,7 +585,7 @@ final class GuideTests: XCTestCase {
         // The form's order, not the engine's: the target's amount is at the top of its form.
         XCTAssertEqual(learn.forms["target"]?.stops.first?.id, "behavior")
         XCTAssertEqual(learn.formStops("target", order: Guide.targetStops(behaviour: "set", cadence: 1, interval: 1)).map(\.id),
-                       ["amount", "behavior", "repeat"])
+                       ["amount", "behavior", "repeat", "due"])
         XCTAssertEqual(learn.formStops("account", order: ["type", "colour", "balance"]).map(\.id), ["type", "balance"])
         XCTAssertTrue(learn.formStops("loan", order: ["amount"]).isEmpty)
         // The Transactions page's help has payee and memo among its words.

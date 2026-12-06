@@ -112,7 +112,7 @@ struct PayeesView: View {
             guard listed.current, let budget = store.budget else { throw CancellationError() }
             return await Task.detached(priority: .utility) { try? PayeeRulePreview.changes(budget: budget) }.value
         }
-        .sheet(item: $editingPayee) { PayeeEditor(name: $0.name) }
+        .sheet(item: $editingPayee) { PayeeEditor(name: $0.name, category: defaultCategory($0.name)) }
         .sheet(item: $editingRule) { PayeeRuleEditor(rule: $0.rule, payee: $0.payee) }
         .confirmationDialog("Delete this rule?", isPresented: Binding(get: { deletingRule != nil }, set: { if !$0 { deletingRule = nil } }),
                             titleVisibility: .visible, presenting: deletingRule) { line in
@@ -207,6 +207,11 @@ struct PayeesView: View {
         }
     }
 
+    /// A payee's saved default category, which its editor opens on; none for a new payee.
+    private func defaultCategory(_ name: String?) -> String {
+        name.flatMap { name in store.budget.flatMap { planningPayeeRecord($0, name: name) } }?.text("categoryId") ?? ""
+    }
+
     private func reapply(_ count: Int?) {
         store.workflow(["type": "reapplyPayeeRules"]) {
             store.showToast(count.map { String(localized: "Updated \(transactionCount($0)).") } ?? String(localized: "Applied the rules."), undo: true)
@@ -236,15 +241,23 @@ private struct PayeeEditor: View {
     @Environment(\.dismiss) private var dismiss
     var original: String?
 
-    init(name: String?) { original = name }
+    /// `category` is the payee's saved default category, which whoever opens the editor reads
+    /// from the budget: the name and it are there from the form's first frame.
+    init(name: String?, category: String) {
+        original = name
+        _name = State(initialValue: name ?? "")
+        _category = State(initialValue: category)
+    }
 
-    @State private var loaded = false
-    @State private var name = ""
-    @State private var category = ""
+    @State private var name: String
+    @State private var category: String
     @State private var info: PayeeInfo?
     @State private var names: [String] = []
     @State private var detail: PayeeDetail?
     @State private var usage: PayeeUsage?
+    /// Bank text on this payee's transactions that could be one of its bank names, read with
+    /// the figures above.
+    @State private var seen: [BankNames.Seen] = []
     @State private var error: String?
     @State private var saving = false
     @State private var route: [PayeeRoute] = []
@@ -290,7 +303,7 @@ private struct PayeeEditor: View {
                 } footer: {
                     Text("Filled in when you enter a transaction for this payee. Without one, the category you used last time is suggested.")
                 }
-                if let original { PayeeBankNames(payee: original) }
+                if let original { PayeeBankNames(payee: original, seen: seen) }
                 if original != nil && names.count > 1 {
                     Section {
                         NavigationLink(value: PayeeRoute.merge) { Label("Merge into another payee", systemImage: "arrow.triangle.merge") }
@@ -320,12 +333,14 @@ private struct PayeeEditor: View {
         }
         .interactiveDismissDisabled(saving)
         .retainingEditorDraft("payee", values: ["name": .string(name), "category": .string(category)])
-        .onAppear(perform: load)
         .task(id: store.version) {
             guard let budget = store.budget else { return }
             let original = original
-            let prepared = await Task.detached(priority: .userInitiated) { () -> ([PayeeInfo], PayeeDetail?, PayeeUsage?) in
-                (payeeIndex(budget), original.map { PayeeDetail(budget: budget, name: $0) }, original.map { PayeeUsage(budget: budget, name: $0) })
+            // The bank text its transactions carry is read here with the rest, once for each
+            // state of the budget and off the main thread: it goes through every transaction.
+            let prepared = await Task.detached(priority: .userInitiated) { () -> ([PayeeInfo], PayeeDetail?, PayeeUsage?, [BankNames.Seen]) in
+                (payeeIndex(budget), original.map { PayeeDetail(budget: budget, name: $0) }, original.map { PayeeUsage(budget: budget, name: $0) },
+                 original.map { BankNames.seen(budget, payee: $0) } ?? [])
             }.value
             guard !Task.isCancelled else { return }
             // After an edit (a transaction changed from the list below) the payee's figures and
@@ -335,6 +350,7 @@ private struct PayeeEditor: View {
                 info = prepared.0.first { $0.name == original }
                 detail = prepared.1
                 usage = prepared.2
+                seen = prepared.3
             }
         }
         .cover(item: $editing) { TransactionEditor(request: $0) }
@@ -359,13 +375,6 @@ private struct PayeeEditor: View {
             return Text("\(trimmed) already exists, so saving merges the two (\(described)).")
         }
         return Text("\(trimmed) already exists, so saving merges the two.")
-    }
-
-    private func load() {
-        guard !loaded else { return }
-        loaded = true
-        name = original ?? ""
-        category = stored?.text("categoryId") ?? ""
     }
 
     private func recentRow(_ line: PayeeRecent, _ currency: String) -> some View {
@@ -437,15 +446,19 @@ private struct PayeeEditor: View {
 private struct PayeeBankNames: View {
     @Environment(BudgetStore.self) private var store
     var payee: String
+    /// Bank text on this payee's transactions that the rules would name something else, up to
+    /// five (`BankNames.seen`). The payee's editor reads it with its other figures, so typing a
+    /// bank name here doesn't go through every transaction again.
+    var seen: [BankNames.Seen]
     @State private var text = ""
     @State private var error: String?
     @State private var pending = 0
 
-    private struct Seen: Hashable { var raw: String; var match: String }
-
     var body: some View {
         let budget = store.budget ?? [:]
         let rules = budget.rows("payeeRules").filter { $0.text("payee") == payee }
+        // One just added as a bank name goes at once, before the transactions are read again.
+        let offered = seen.filter { item in !rules.contains { $0.text("match") == item.match } }
         Section {
             ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in
                 HStack {
@@ -470,7 +483,7 @@ private struct PayeeBankNames: View {
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             if let error { FormErrorView(message: error) }
-            ForEach(seen(budget), id: \.self) { item in
+            ForEach(offered, id: \.self) { item in
                 Button { add(item.match) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Add “\(item.match)”")
@@ -492,21 +505,6 @@ private struct PayeeBankNames: View {
             guard !ids.isEmpty, let budget = store.budget else { pending = 0; return }
             pending = await Task.detached(priority: .userInitiated) { (try? PayeeRulePreview.changes(budget: budget, only: ids)) ?? 0 }.value
         }
-    }
-
-    /// Bank text on this payee's transactions that the rules would name something else, up to five.
-    private func seen(_ budget: JSON) -> [Seen] {
-        let rules = budget.rows("payeeRules")
-        var found: [String: Seen] = [:]
-        var order: [String] = []
-        for t in budget.rows("transactions") where t.text("payee") == payee && order.count < 5 {
-            let raw = t.text("importedPayee").trimmingCharacters(in: .whitespaces)
-            let key = BankNames.normalize(raw)
-            guard !raw.isEmpty, found[key] == nil, let rule = BankNames.ruleFor(rules, raw: raw, payee: payee) else { continue }
-            found[key] = Seen(raw: raw, match: rule.text("match"))
-            order.append(key)
-        }
-        return order.compactMap { found[$0] }
     }
 
     private func add(_ typed: String) {
@@ -600,18 +598,22 @@ private struct PayeeRuleEditor: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var original: JSON?
-    var preset: String
 
+    /// The form starts on the rule's own fields, so its first frame has them. A new rule gets an
+    /// id of its own, and `payee` as the name to rename to.
     init(rule: JSON?, payee: String = "") {
         original = rule
-        preset = payee
+        let saved = rule?.text("id") ?? ""
+        _id = State(initialValue: saved.isEmpty ? UUID().uuidString.lowercased() : saved)
+        _match = State(initialValue: rule?.text("match") ?? "")
+        _payee = State(initialValue: rule?.text("payee") ?? payee)
+        _category = State(initialValue: rule?.text("categoryId") ?? "")
     }
 
-    @State private var loaded = false
-    @State private var id = UUID().uuidString.lowercased()
-    @State private var match = ""
-    @State private var payee = ""
-    @State private var category = ""
+    @State private var id: String
+    @State private var match: String
+    @State private var payee: String
+    @State private var category: String
     /// The preview for the rule as typed; a nil count when the engine couldn't work it out.
     @State private var changes: (key: PayeeRuleKey, count: Int?)?
     @State private var names: [String] = []
@@ -696,7 +698,6 @@ private struct PayeeRuleEditor: View {
         .sheetDetents([.medium, .large])
         .interactiveDismissDisabled(saving)
         .retainingEditorDraft("payeeRule", values: ["match": .string(match), "payee": .string(payee), "category": .string(category)])
-        .onAppear(perform: load)
         .task(id: key) { await preview() }
         .whenSlow(ready && !previewed, $checkingSlow)
         .task(id: store.version) {
@@ -729,19 +730,6 @@ private struct PayeeRuleEditor: View {
             }
             Text("A rule matches when the bank's payee contains its text from the start of a word, ignoring case and punctuation; the longest match wins. It renames the payee and fills in the category if there's none.")
         }
-    }
-
-    private func load() {
-        guard !loaded else { return }
-        loaded = true
-        guard let original else {
-            payee = preset
-            return
-        }
-        if !original.text("id").isEmpty { id = original.text("id") }
-        match = original.text("match")
-        payee = original.text("payee")
-        category = original.text("categoryId")
     }
 
     /// The rule as typed, keeping any fields this editor doesn't show.

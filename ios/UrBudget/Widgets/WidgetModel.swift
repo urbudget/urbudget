@@ -68,6 +68,8 @@ struct WidgetAssistant: Codable, Equatable {
         var threadId: String
         /// Seconds since 1970.
         var writtenAt: Double
+        /// The budget it was written about; nil on a note from before that was kept.
+        var budget: String?
     }
 }
 
@@ -230,6 +232,12 @@ struct WidgetContext {
     var file: WidgetFile
     var prefs: WidgetPrefs
     var date: Date
+    /// This install's key, which a question's link carries (`WidgetLinkKey`); none in the
+    /// gallery's preview or a test, which nothing is sent from.
+    var key = ""
+
+    /// The link that asks the assistant `question`, sent as it's tapped.
+    func ask(_ question: String) -> URL { WidgetLink.assistant(ask: question, key: key) }
 
     var language: String { file.language }
     var rightToLeft: Bool { language == "ar" }
@@ -290,15 +298,26 @@ struct WidgetContext {
     /// The nudges that are switched on, most pressing first, with the assistant's last.
     var nudges: [WidgetNudge] {
         guard let snapshot else { return [] }
+        var seen: Set<String> = []
         var out: [WidgetNudge] = snapshot.nudges.compactMap { nudge in
+            let on: Bool
             switch nudge.kind {
-            case "overAssigned", "overspent": return prefs.overspent ? WidgetNudge(nudge, self) : nil
-            case "billShort": return prefs.bills ? WidgetNudge(nudge, self) : nil
-            case "needsCategory": return prefs.needsCategory ? WidgetNudge(nudge, self) : nil
-            case "runningOut": return prefs.runningOut ? WidgetNudge(nudge, self) : nil
-            case "newMonth": return prefs.newMonth ? WidgetNudge(nudge, self) : nil
-            default: return nil
+            case "overAssigned", "overspent": on = prefs.overspent
+            case "billShort": on = prefs.bills
+            case "needsCategory": on = prefs.needsCategory
+            case "runningOut": on = prefs.runningOut
+            case "newMonth": on = prefs.newMonth
+            default: on = false
             }
+            guard on else { return nil }
+            var made = WidgetNudge(nudge, self)
+            // Two bills short in one category, or one bill due twice in the week, are nudges of
+            // their own: the later one's id says which bill and day, so no two rows share one.
+            if !seen.insert(made.id).inserted {
+                made.id += ":\(nudge.scheduleId ?? ""):\(nudge.date ?? "")"
+                seen.insert(made.id)
+            }
+            return made
         }
         if prefs.waiting, file.assistant.connected, let waiting = file.assistant.waiting, waiting.count > 0 {
             out.append(WidgetNudge(waiting: waiting, self))
@@ -347,7 +366,7 @@ struct WidgetNudge: Identifiable {
             detail = n.coverable == true ? c.t("Unassigned has enough for it.") : c.t("Move money to it from another category.")
             fix = c.t("Move money")
             link = WidgetLink.cover(n.categoryId ?? "", amount: n.amount ?? 0)
-            if askOn { ask = WidgetLink.assistant(ask: c.t("Help me fix the overspending in \(name)")) }
+            if askOn { ask = c.ask(c.t("Help me fix the overspending in \(name)")) }
         case "billShort":
             let payee = n.payee ?? name
             let day = WidgetDates.dayMonth(n.date ?? "", c.locale)
@@ -357,7 +376,7 @@ struct WidgetNudge: Identifiable {
             detail = c.t("\(amount) short of what's due.")
             fix = c.t("Assign \(amount)")
             link = WidgetLink.assign(n.categoryId ?? "", amount: n.amount ?? 0)
-            if askOn { ask = WidgetLink.assistant(ask: c.t("Help me set money aside for \(payee) before \(day)")) }
+            if askOn { ask = c.ask(c.t("Help me set money aside for \(payee) before \(day)")) }
         case "needsCategory":
             let count = n.count ?? 0
             (tone, symbol) = (.attention, "tag")
@@ -379,7 +398,7 @@ struct WidgetNudge: Identifiable {
             detail = c.t("Spending \(c.money(n.pace ?? 0)) a day; \(c.money(n.daily ?? 0)) a day lasts the month.")
             fix = c.t("See \(name)")
             link = WidgetLink.category(n.categoryId ?? "")
-            if askOn { ask = WidgetLink.assistant(ask: c.t("How can I make \(name) last the month?")) }
+            if askOn { ask = c.ask(c.t("How can I make \(name) last the month?")) }
         default: // newMonth
             (tone, symbol) = (.positive, "sparkle")
             let month = WidgetDates.monthName(n.date ?? "", c.locale)
@@ -529,8 +548,40 @@ enum WidgetLink {
     static func new(payee: String = "", category: String = "", account: String = "") -> URL {
         make("new", ["payee": payee, "category": category, "account": account])
     }
-    static func assistant(ask: String = "", thread: String? = nil, receipt: Bool = false) -> URL {
-        make("assistant", ["ask": ask, "thread": thread ?? "", "receipt": receipt ? "1" : ""])
+    /// `key`: this install's (`WidgetLinkKey`). It goes with a question, which the app then
+    /// sends as it's tapped; a link that only opens a conversation or the camera carries none.
+    static func assistant(ask: String = "", thread: String? = nil, receipt: Bool = false, key: String = "") -> URL {
+        make("assistant", ["ask": ask, "thread": thread ?? "", "receipt": receipt ? "1" : "", "key": ask.isEmpty ? "" : key])
+    }
+}
+
+/// What marks a question for the assistant as asked from one of this app's own widgets. Any app
+/// or web page can open `urbudget://open/assistant?ask=…`, so the app sends a link's question for
+/// the person only when the link carries this key; without it the words wait in the field for
+/// them to send or not. A random token, made once per install and kept in the App Group's
+/// defaults, which only the app and its widgets can read.
+enum WidgetLinkKey {
+    static let name = "widgets.link.key"
+
+    /// The key, or "" until the app has made one.
+    static func current(_ defaults: UserDefaults = WidgetGroup.defaults) -> String {
+        defaults.string(forKey: name) ?? ""
+    }
+
+    /// Makes the key if there's none yet, and says whether it did. Only the app makes it: a
+    /// widget drawn before then has links without one, so the app has the widgets drawn again.
+    @discardableResult
+    static func make(_ defaults: UserDefaults = WidgetGroup.defaults) -> Bool {
+        guard current(defaults).isEmpty else { return false }
+        let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max) }
+        defaults.set(bytes.map { String(format: "%02x", $0) }.joined(), forKey: name)
+        return true
+    }
+
+    /// Whether `key`, as a link carried it, is this install's.
+    static func matches(_ key: String, _ defaults: UserDefaults = WidgetGroup.defaults) -> Bool {
+        let own = current(defaults)
+        return !own.isEmpty && key == own
     }
 }
 
@@ -541,7 +592,8 @@ enum WidgetRoute: Equatable {
     case cover(String, amount: Int64)
     case assign(String, amount: Int64)
     case new(payee: String, category: String, account: String)
-    case assistant(ask: String, thread: String, receipt: Bool)
+    /// `key`: what the link carried as this install's key (`WidgetLinkKey`), or "".
+    case assistant(ask: String, thread: String, receipt: Bool, key: String)
 
     init?(_ url: URL) {
         guard url.scheme?.lowercased() == "urbudget", url.host?.lowercased() == "open" else { return nil }
@@ -560,7 +612,7 @@ enum WidgetRoute: Equatable {
         case "cover": guard !value("id").isEmpty else { return nil }; self = .cover(value("id"), amount: amount)
         case "assign": guard !value("id").isEmpty else { return nil }; self = .assign(value("id"), amount: amount)
         case "new": self = .new(payee: value("payee"), category: value("category"), account: value("account"))
-        case "assistant": self = .assistant(ask: value("ask"), thread: value("thread"), receipt: value("receipt") == "1")
+        case "assistant": self = .assistant(ask: value("ask"), thread: value("thread"), receipt: value("receipt") == "1", key: value("key"))
         default: return nil
         }
     }

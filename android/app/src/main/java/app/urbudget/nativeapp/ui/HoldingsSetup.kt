@@ -39,13 +39,13 @@ import java.time.LocalDate
  * account's card, its prompt and the Investments page all open the same sheets.
  */
 @Stable
-internal class HoldingsSetup {
+internal class HoldingsSetup(pickingFor: MutableState<String?> = mutableStateOf(null)) {
     var choosing by mutableStateOf<String?>(null)
         private set
     var file by mutableStateOf<Pair<String, Uri>?>(null)
     var typing by mutableStateOf<String?>(null)
-    /** The account a file is being picked for. */
-    internal var picking: String? = null
+    /** The account a file is being picked for, held where it outlasts this object (rememberHoldingsSetup). */
+    internal var picking by pickingFor
     internal var launch: () -> Unit = {}
 
     /** Offers the ways `accountId` can be kept up to date, or what can be done with the way it is. */
@@ -59,7 +59,10 @@ internal class HoldingsSetup {
 
 @Composable
 internal fun rememberHoldingsSetup(): HoldingsSetup {
-    val setup = remember { HoldingsSetup() }
+    // Which account a file is being picked for is kept in saved state: Android may put the app away
+    // while its picker is open, and the file chosen comes back to the app started again.
+    val pickingFor = rememberSaveable { mutableStateOf<String?>(null) }
+    val setup = remember { HoldingsSetup(pickingFor) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val account = setup.picking
         setup.picking = null

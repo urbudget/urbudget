@@ -290,13 +290,10 @@ private struct SheetDetents: ViewModifier {
     @Environment(\.fold) private var fold
 
     func body(content: Content) -> some View {
-        Group {
-            if let height = FoldState.sheetHeight(flatHalf: fold.flatHalf, bottomInset: FoldWindow.bottomInset) {
-                content.presentationDetents([.height(height)])
-            } else {
-                content.presentationDetents(detents)
-            }
-        }
+        // One sheet either way: said as two, what was typed or opened in it would be lost each
+        // time the phone was stood up or laid flat.
+        content
+            .presentationDetents(FoldState.sheetHeight(flatHalf: fold.flatHalf, bottomInset: FoldWindow.bottomInset).map { [.height($0)] } ?? detents)
         // A sheet at part height is glass on iOS 26 and later, and the screen under it shows
         // through as smears of colour behind its figures. A sheet here is a solid page.
         .presentationBackground(Color.groupedBackground)

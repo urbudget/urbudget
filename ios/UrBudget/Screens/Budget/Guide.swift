@@ -52,6 +52,12 @@ enum Guide {
         if next != defaults.string(forKey: key) { defaults.set(next, forKey: key) }
     }
 
+    /// Takes `id` back out of the list kept under `key`: what it was marked for didn't happen.
+    static func unmark(_ id: String, in key: String, defaults: UserDefaults = .standard) {
+        let ids = seen(defaults.string(forKey: key))
+        if ids.contains(id) { defaults.set(ids.filter { $0 != id }.joined(separator: ","), forKey: key) }
+    }
+
     /// Whether tips show: on unless the switch says "off".
     static func tipsOn(_ stored: String?) -> Bool { stored != "off" }
 
@@ -343,7 +349,8 @@ enum Guide {
         let need = behaviour == "set" || behaviour == "refill"
         var stops = ["amount", "behavior"]
         if need { stops.append("repeat") }
-        if need && (cadence != 1 || interval != 1) || behaviour == "TBD" { stops.append("due") }
+        // Every repeating target has a due day or date (a monthly one, its day of the month).
+        if need || behaviour == "TBD" { stops.append("due") }
         return stops
     }
 

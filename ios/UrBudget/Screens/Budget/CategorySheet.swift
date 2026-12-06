@@ -30,7 +30,19 @@ private struct CategorySheetOpens: ViewModifier {
             .sheet(isPresented: $noting) { NoteEditor(categoryId: categoryId) }
             .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { LoanEditor(accountId: $0.value) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
+    }
+}
+
+/// Assigned as it's typed on the keypad. Only this reads the keypad's text, so a key draws this
+/// figure again and not the sheet around it.
+private struct AssignedBeingTyped: View {
+    var pad: PadState
+    var currency: String
+
+    var body: some View {
+        Text(pad.isSum ? AppLanguage.leftToRight(pad.display) : money(pad.cents ?? 0, currency))
+            .font(.title3.weight(.heavy)).monospacedDigit().foregroundStyle(Color.urAccent)
     }
 }
 
@@ -109,7 +121,11 @@ struct CategorySheet: View {
     var body: some View {
         NavigationStack(path: $route) {
             Group {
-                if let category { details(category) } else { ContentUnavailableView("This category was deleted", systemImage: "trash") }
+                if let category { details(category) } else {
+                    ContentUnavailableView("This category was deleted", systemImage: "trash")
+                        // The way out, as the details have it: beside the budget there's no sheet to swipe away.
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { leave() } } }
+                }
             }
             .navigationDestination(for: CategoryRoute.self) { route in
                 switch route {
@@ -141,7 +157,9 @@ struct CategorySheet: View {
         .assistant($asking)
         .sensoryFeedback(.selection, trigger: categoryId)
         .onChange(of: categoryId) { _, id in shows?(id) }
-        .retainingEditorDraft("assignment", values: ["categoryId": .string(categoryId), "month": .string(store.month), "expression": .string(pad.text)], enabled: editingAssigned)
+        // The amount is the draft's own to read: read here, every key would work the sheet out again.
+        .retainingEditorDraft("assignment", values: ["categoryId": .string(categoryId), "month": .string(store.month)],
+                              amount: "expression", on: pad, enabled: editingAssigned)
     }
 
     /// The categories before and after this one, in Budget's order.
@@ -275,8 +293,7 @@ struct CategorySheet: View {
                         Text("Assigned in \(Dates.shortMonthLabel(month))").foregroundStyle(Color.primary)
                         Spacer()
                         if editingAssigned {
-                            Text(pad.isSum ? AppLanguage.leftToRight(pad.display) : money(pad.cents ?? 0, currency))
-                                .font(.title3.weight(.heavy)).monospacedDigit().foregroundStyle(Color.urAccent)
+                            AssignedBeingTyped(pad: pad, currency: currency)
                         } else {
                             Text(money(assigned, currency)).monospacedDigit().foregroundStyle(Color.urAccent)
                                 .contentTransition(.numericText(value: Double(assigned)))
@@ -389,8 +406,14 @@ struct CategorySheet: View {
             if editingAssigned {
                 AmountKeypad(pad: pad, doneLabel: String(localized: "Assign")) {
                     guard let cents = pad.cents else { error = String(localized: "Finish the sum before saving."); return }
-                    // The sheet stays open on the new figures, as the desktop's inspector does.
-                    store.assign(category: categoryId, amount: cents) { editingAssigned = false; error = nil }
+                    // The sheet stays open on the new figures, as the desktop's inspector does. By
+                    // the time the assignment is saved the sheet may be on another category, with
+                    // that one's keypad open: only the keypad this came from is closed.
+                    let assigning = categoryId
+                    store.assign(category: assigning, amount: cents) {
+                        guard categoryId == assigning else { return }
+                        editingAssigned = false; error = nil
+                    }
                 }
                 .transition(.move(edge: .bottom))
             }
@@ -596,6 +619,8 @@ private struct TargetEditor: View {
     @State private var cadence = 1
     @State private var interval = 1
     @State private var weekday = 0
+    /// A plain monthly target's day of the month; 0 for none, when it's due on the last day.
+    @State private var monthDay = 0
     @State private var start = Dates.currentMonth
     @State private var snoozed = false
     @State private var error: String?
@@ -693,6 +718,16 @@ private struct TargetEditor: View {
                     } else if cadence != 1 || interval != 1 {
                         DayPicker(title: cadence == 0 ? String(localized: "Needed by") : String(localized: "First due date"), iso: $due)
                             .guideField("due")
+                    } else {
+                        // A monthly one is due on a day of every month, the last unless one is chosen.
+                        Picker("Due day", selection: $monthDay.animation(.snappy)) {
+                            Text("Last day of the month").tag(0)
+                            ForEach(1...31, id: \.self) { Text(verbatim: Dates.ordinal($0)).tag($0) }
+                        }
+                        .guideField("due")
+                        if monthDay > 28 {
+                            Text("In shorter months, it’s due on the last day.").font(.footnote).foregroundStyle(Color.secondary)
+                        }
                     }
                 }
                 if behaviour == "TBD" { DayPicker(title: String(localized: "Reach it by"), iso: $due).guideField("due") }
@@ -735,7 +770,9 @@ private struct TargetEditor: View {
         }
         .animation(.snappy(duration: 0.25), value: keypad)
         .onChange(of: tour?.active == true) { _, active in touring(active) }
-        .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "behaviour": .string(behaviour), "amountExpression": .string(pad.text), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "start": .string(start), "snoozed": .bool(snoozed)])
+        // The amount is the draft's own to read: read here, every key would work the form out again.
+        .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "behaviour": .string(behaviour), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "start": .string(start), "snoozed": .bool(snoozed)],
+                              amount: "amountExpression", on: pad)
         .onAppear {
             let first = !loaded
             load()
@@ -769,6 +806,7 @@ private struct TargetEditor: View {
         cadence = existing.has("goal_cadence") ? Int(existing.long("goal_cadence")) : 1
         interval = max(1, Int(existing.long("goal_cadence_frequency")))
         weekday = min(6, max(0, Int(existing.long("goal_day"))))
+        monthDay = cadence == 1 && existing.has("goal_day") && !existing["goal_day"].isNull ? min(31, max(1, Int(existing.long("goal_day")))) : 0
         let created = String(existing.text("goal_creation_month").prefix(7))
         start = Dates.isMonth(created) ? created : store.month
         snoozed = existing.text("goal_snoozed_at").hasPrefix(store.month)
@@ -804,7 +842,8 @@ private struct TargetEditor: View {
                     goal["goal_target_date"] = .string(due)
                     goal.remove("goal_target_month"); goal.remove("goal_day")
                 } else {
-                    goal.remove("goal_target_date"); goal.remove("goal_target_month"); goal.remove("goal_day")
+                    goal.remove("goal_target_date"); goal.remove("goal_target_month")
+                    if monthDay == 0 { goal.remove("goal_day") } else { goal["goal_day"] = .int(Int64(monthDay)) }
                 }
             } else if type == "TBD" {
                 guard Dates.day(due) != nil else { throw AppError(String(localized: "Choose a date to reach it by.")) }

@@ -135,11 +135,14 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
             )?;
         }
         "applyPatch" => required::<Patch>(p, "patch")?.apply(&mut budget),
+        // Every schedule due up to `through`; with `only`, that schedule's due occurrences alone;
+        // with `selected`, that schedule's next occurrence, dated `through` (`schedules::apply`).
         "applySchedules" => {
             count = Some(schedules::apply(
                 &mut budget,
                 &required::<String>(p, "through")?,
                 optional::<String>(p, "selected")?.as_deref(),
+                optional::<String>(p, "only")?.as_deref(),
                 optional(p, "skip")?.unwrap_or(false),
             )?);
         }
@@ -427,6 +430,20 @@ mod tests {
     fn apply_ends_by_validating_what_a_method_left() {
         let params = json!({"patch":{"assignments":{"upsert":[{"month":"2026-99","categoryId":"food","amount":1}]}}});
         assert!(apply(sample(), "applyPatch", &params).is_err());
+    }
+
+    #[test]
+    fn apply_schedules_reads_only_as_the_one_schedule_to_enter() {
+        let schedule = |id: &str| json!({"id": id, "nextDate": "2026-10-01", "anchorDate": "2026-10-01", "frequency": "weekly",
+            "paused": false, "transaction": crate::test_support::purchase()});
+        let mut budget = sample();
+        budget.extra.insert("schedules".into(), json!([schedule("rent"), schedule("gym")]));
+        let only = apply(budget.clone(), "applySchedules", &json!({"through": "2026-10-08", "only": "gym"})).unwrap();
+        assert_eq!(only.count, Some(2));
+        let entered: Vec<_> = only.budget.transactions.iter().map(|t| (t.id.as_str(), t.date.as_str())).collect();
+        assert_eq!(entered, [("scheduled:gym:2026-10-01", "2026-10-01"), ("scheduled:gym:2026-10-08", "2026-10-08")]);
+        // Without it, everything due is entered.
+        assert_eq!(apply(budget, "applySchedules", &json!({"through": "2026-10-08"})).unwrap().count, Some(4));
     }
 
     #[test]

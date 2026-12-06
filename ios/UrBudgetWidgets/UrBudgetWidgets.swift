@@ -39,7 +39,7 @@ struct BudgetEntry: TimelineEntry {
 private func entry(_ date: Date, sample: Bool = false) -> BudgetEntry {
     if sample { return BudgetEntry(date: WidgetSample.date, context: WidgetContext(file: WidgetSample.file(), prefs: WidgetPrefs(), date: WidgetSample.date)) }
     guard let file = WidgetGroup.read() else { return BudgetEntry(date: date, context: nil) }
-    return BudgetEntry(date: date, context: WidgetContext(file: file, prefs: .load(), date: date))
+    return BudgetEntry(date: date, context: WidgetContext(file: file, prefs: .load(), date: date, key: WidgetLinkKey.current()))
 }
 
 /// Now, then each of the next midnights: a day's share and the days left move on by themselves.

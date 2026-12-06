@@ -49,7 +49,7 @@ class PageLoadingGuardTest {
         "ReportsScreen.kt: LaunchedEffect(stripKey, strips, stripKey == key) {" to "The same report page's strip of months.",
         "ReportsScreen.kt: LaunchedEffect(key, needsPortfolio) {" to "The same report page's portfolio.",
         "ReportsScreen.kt: LaunchedEffect(viewKey, current != null, held != null) {" to "The same report page's view, built from its figures.",
-        "ReportsScreen.kt: LaunchedEffect(forecastKey, forecast) {" to "The same report page's forecast.",
+        "ReportsScreen.kt: LaunchedEffect(forecastKey, forecastReport) {" to "The same report page's forecast.",
         "ReportsScreen.kt: LaunchedEffect(forecastViewKey, forecastCurrent != null) {" to "The same report page's forecast view.",
         "ReportsScreen.kt: LaunchedEffect(request) {" to
             "The transactions behind a figure, in a sheet opened for that one figure; its room is held while they're found (DelayedSpinner).",

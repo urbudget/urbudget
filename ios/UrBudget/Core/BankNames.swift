@@ -23,11 +23,19 @@ enum BankNames {
     /// The rule for some bank text: of the rules whose text it contains (ignoring case and
     /// punctuation, from the start of a word), the longest. Rules of the same length go in list order.
     static func rule(_ rules: [JSON], for text: String) -> JSON? {
+        rule(rules, patterns: patterns(rules), for: text)
+    }
+
+    /// The rules' texts as they're matched, one per rule in the rules' order: worked out once
+    /// when many bank texts are tried against the same rules.
+    static func patterns(_ rules: [JSON]) -> [String] { rules.map { normalize($0.text("match")) } }
+
+    /// `rule(_:for:)`, with the rules' texts already as `patterns` gives them.
+    static func rule(_ rules: [JSON], patterns: [String], for text: String) -> JSON? {
         let padded = " " + normalize(text)
         var found: JSON?
         var length = 0
-        for rule in rules {
-            let pattern = normalize(rule.text("match"))
+        for (rule, pattern) in zip(rules, patterns) {
             let size = pattern.unicodeScalars.count
             if !pattern.isEmpty && size > length && padded.contains(" " + pattern) {
                 found = rule
@@ -66,19 +74,49 @@ enum BankNames {
     /// A rule that makes `raw` come out as `payee` from now on, or nil if the rules already do:
     /// the suggested text, or the bank's whole text when an existing rule would win over that.
     static func ruleFor(_ rules: [JSON], raw: String, payee: String) -> JSON? {
+        ruleFor(rules, patterns: patterns(rules), raw: raw, payee: payee)
+    }
+
+    /// `ruleFor(_:raw:payee:)`, with the rules' texts already as `patterns` gives them.
+    static func ruleFor(_ rules: [JSON], patterns: [String], raw: String, payee: String) -> JSON? {
         let name = payee.trimmingCharacters(in: .whitespaces)
         guard !raw.trimmingCharacters(in: .whitespaces).isEmpty, !name.isEmpty,
-              rule(rules, for: raw)?.text("payee").trimmingCharacters(in: .whitespaces) != name else { return nil }
+              rule(rules, patterns: patterns, for: raw)?.text("payee").trimmingCharacters(in: .whitespaces) != name else { return nil }
         let marker = "candidate:\(UUID().uuidString)"
         for match in [suggestMatch(raw, payee: name), normalize(raw)] where !match.isEmpty {
             var candidate: JSON = ["id": .string(marker), "match": .string(match), "payee": .string(name), "categoryId": .null]
             // It has to be the rule that wins for this text, over every rule already there.
-            if rule(rules + [candidate], for: raw)?.text("id") == marker {
+            if rule(rules + [candidate], patterns: patterns + [normalize(match)], for: raw)?.text("id") == marker {
                 candidate["id"] = ""
                 return candidate
             }
         }
         return nil
+    }
+
+    /// Bank text seen on a payee's transactions, with the rule text that would name it that payee.
+    struct Seen: Hashable, Sendable {
+        var raw: String
+        var match: String
+    }
+
+    /// Bank text on `payee`'s transactions that the rules name something else, or don't name:
+    /// the first `limit` of them in the transactions' order, each with the text `ruleFor` would
+    /// match it by. A bank text is tried once however many transactions carry it, found or not,
+    /// and the reading stops at the last one wanted.
+    static func seen(_ budget: JSON, payee: String, limit: Int = 5) -> [Seen] {
+        let rules = budget.rows("payeeRules")
+        let texts = patterns(rules)
+        var tried: Set<String> = []
+        var found: [Seen] = []
+        for t in budget.rows("transactions") where found.count < limit && t.text("payee") == payee {
+            let raw = t.text("importedPayee").trimmingCharacters(in: .whitespaces)
+            guard !raw.isEmpty, tried.insert(normalize(raw)).inserted,
+                  let rule = ruleFor(rules, patterns: texts, raw: raw, payee: payee) else { continue }
+            found.append(Seen(raw: raw, match: rule.text("match")))
+            if found.count >= limit { break }
+        }
+        return found
     }
 
     /// After a transaction from a bank file is saved under a new payee, the rule that would

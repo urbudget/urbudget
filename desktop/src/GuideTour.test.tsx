@@ -156,10 +156,10 @@ it("the target editor's tour follows what the target is", async () => {
   const groceries: Category = { id: "groceries", name: "Groceries", group: "Essentials", target: 0 };
   const editor = (goal?: Record<string, unknown>) =>
     withActions(<TargetEditor category={{ ...groceries, goal }} edit={vi.fn()} open onOpenChange={vi.fn()} onSaved={vi.fn()} />);
-  // A new one sets aside each month: no due date.
+  // A new one sets aside each month, due on a day of it.
   const view = render(editor());
   await startTour(TITLES.target);
-  expect(walk(TITLES.target)).toEqual(["amount", "behavior", "repeat"].map((id) => text("target", id)));
+  expect(walk(TITLES.target)).toEqual(["amount", "behavior", "repeat", "due"].map((id) => text("target", id)));
   view.unmount();
   render(editor({ goal_type: "NEED", goal_cadence: 13, goal_cadence_frequency: 1, goal_target_date: "2027-06-01" }));
   await startTour(TITLES.target);

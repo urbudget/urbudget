@@ -87,7 +87,7 @@ struct LibraryView: View {
             }
         }
         .refreshable { reads += 1 }
-        .sheet(isPresented: $creating) { NewBudgetForm() }
+        .sheet(isPresented: $creating) { NewBudgetForm(currency: store.budget?.text("currency")) }
         .sheet(isPresented: $freshStarting) {
             FreshStartForm(defaultName: String(localized: "\(name ?? "") · Fresh start")) { freshStart(name: $0, asOf: $1) }
         }
@@ -105,7 +105,7 @@ struct LibraryView: View {
         .confirmationDialog("Empty Trash?", isPresented: $emptying, titleVisibility: .visible) {
             Button("Empty Trash", role: .destructive) { emptyTrash() }
         } message: {
-            Text("\(budgets.count(where: LibraryTrash.onDeviceOnly)) budgets are deleted from this device with their backups and assistant chats. This can't be undone.")
+            Text("\(budgets.count(where: LibraryTrash.emptied)) budgets are deleted from this device with their backups and assistant chats. This can't be undone.")
         }
         .confirmationDialog("Restore this backup?", isPresented: present($restoring), titleVisibility: .visible, presenting: restoring) { backup in
             Button("Restore", role: .destructive) { restore(backup) }
@@ -179,7 +179,7 @@ struct LibraryView: View {
 
     /// Budgets in Trash, apart from the others: restore one, or delete it for good.
     private func trashSection(busy: Bool) -> some View {
-        let onDevice = budgets.count(where: LibraryTrash.onDeviceOnly)
+        let onDevice = budgets.count(where: LibraryTrash.emptied)
         return Section {
             if onDevice > 0 {
                 Button(role: .destructive) { emptying = true } label: {
@@ -604,11 +604,16 @@ private struct NewBudgetForm: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(BudgetStore.self) private var store
     @State private var name = String(localized: "My budget")
-    @State private var currency = Locale.current.currency?.identifier ?? "SAR"
+    @State private var currency: String
     @State private var sample = false
     @State private var localOnly = false
     @State private var template = BudgetTemplate.defaultID
-    @State private var started = false
+
+    /// `currency` is the open budget's, which a new budget starts on from the sheet's first
+    /// frame; with no budget open, it's the device's.
+    init(currency: String?) {
+        _currency = State(initialValue: currency ?? Locale.current.currency?.identifier ?? "SAR")
+    }
 
     var body: some View {
         FormSheet(title: String(localized: "New budget"), confirm: String(localized: "Create"),
@@ -630,20 +635,19 @@ private struct NewBudgetForm: View {
             }
         }
         .sheetDetents([.medium, .large])
-        .onAppear {
-            guard !started else { return }
-            started = true
-            if store.budget != nil { currency = store.currency }
-        }
     }
 }
 
 private struct FreshStartForm: View {
-    var defaultName: String
     var onCreate: (String, String) -> Void
-    @State private var name = ""
+    @State private var name: String
     @State private var asOf = Dates.today
-    @State private var started = false
+
+    /// The name starts on the one suggested, so the sheet's first frame has it.
+    init(defaultName: String, onCreate: @escaping (String, String) -> Void) {
+        self.onCreate = onCreate
+        _name = State(initialValue: defaultName)
+    }
 
     var body: some View {
         FormSheet(title: String(localized: "Make a fresh start"), confirm: String(localized: "Create"), enabled: LibrarySettings.validName(name)) {
@@ -657,10 +661,5 @@ private struct FreshStartForm: View {
             }
         }
         .sheetDetents([.medium, .large])
-        .onAppear {
-            guard !started else { return }
-            started = true
-            name = defaultName
-        }
     }
 }

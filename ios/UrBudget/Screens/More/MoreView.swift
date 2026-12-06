@@ -43,18 +43,14 @@ private struct MorePageBar: ViewModifier {
     }
 }
 
-/// More: the pages the tabs don't cover, in Android's order. On a phone they're on a sheet over the
-/// page (`MoreDrawer`), as Android's drawer has them, and the page picked there opens on this tab
-/// with a way back to the tab it was picked over. Elsewhere this tab lists them.
+/// More: the pages the tabs don't cover, in Android's order, each opening on this tab. On a phone
+/// the tab lists what Android's drawer has (`phoneList`): the budget, those pages and the
+/// assistant, the imports, then Settings & data.
 struct MoreView: View {
-    /// Back from a page picked on the phone's sheet, to the tab it was picked over.
-    var leave: () -> Void = {}
     @Environment(BudgetStore.self) private var store
     @Environment(SyncCoordinator.self) private var sync
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var path: [MoreRoute] = []
-    /// On a phone, the page picked on More's sheet, which this tab shows.
-    @State private var root: MoreRoute?
     @State private var sheet: MoreSheet?
 
     enum MoreSheet: String, Identifiable {
@@ -67,23 +63,11 @@ struct MoreView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if phone, let root {
-                    page(root).toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button(action: leave) { Image(systemName: "chevron.backward") }
-                                .accessibilityLabel("Back")
-                        }
-                    }
-                } else {
-                    list
-                }
+                if phone { phoneList } else { list }
             }
             .navigationDestination(for: MoreRoute.self) { page($0) }
             // The page open, for the assistant beside the app.
             .onChange(of: path) { _, _ in notePlace() }
-            .onChange(of: root) { _, _ in notePlace() }
-            .onAppear(perform: notePlace)
-            .onDisappear { AppActions.shared.morePlace = nil }
             .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
             .sheet(item: $sheet) { sheet in
                 switch sheet {
@@ -97,6 +81,10 @@ struct MoreView: View {
             .onAppear(perform: openRequested)
             .onChange(of: AppActions.shared.moreRequest) { _, _ in openRequested() }
         }
+        // The tab coming and going. Said of its first page, the place was forgotten as soon as a
+        // page opened over it, which is when it is wanted.
+        .onAppear(perform: notePlace)
+        .onDisappear { AppActions.shared.morePlace = nil }
     }
 
     private var list: some View {
@@ -138,22 +126,84 @@ struct MoreView: View {
         .modifier(MorePageBar(place: route.place, ownButton: route == .schedules || route == .payees))
     }
 
-    private func notePlace() {
-        AppActions.shared.morePlace = (path.last ?? (phone ? root : nil))?.place
-    }
-
-    /// Opens pages, the first under the rest: on a phone the first is the one this tab shows.
-    private func show(_ routes: [MoreRoute]) {
-        if phone, let first = routes.first {
-            root = first
-            path = Array(routes.dropFirst())
-        } else {
-            path = routes
+    /// More on a phone, as Android's drawer has it: the budget (to switch or manage budgets), the
+    /// pages the tabs don't cover and the assistant, the imports, then Settings & data.
+    private var phoneList: some View {
+        AppList {
+            Section { budgetCard }
+            Section {
+                row(.learn, String(localized: "Learn"), String(localized: "Lessons, practice, the weekly check-in and tours"), "graduationcap")
+                row(.schedules, String(localized: "Scheduled"), String(localized: "Bills, income and repeating transactions"), "calendar.badge.clock")
+                row(.payees, String(localized: "Payees & rules"), String(localized: "Default categories and import rules"), "person.2")
+                row(.banks, String(localized: "Bank connections"), String(localized: "Link accounts and review downloads"), "building.columns")
+                row(.brokers, String(localized: "Investments"), String(localized: "What your investments hold and what they're worth"), "chart.pie")
+                row(.sync, String(localized: "Account & sync"), moreSyncDetail(sync), "arrow.triangle.2.circlepath.icloud", badge: sync.conflicts)
+                act(String(localized: "Assistant"), String(localized: "Ask about your budget and review its changes"), "sparkles") {
+                    if !AppActions.shared.openBeside(nil) { AppActions.shared.asking = AssistantRequest() }
+                }
+            }
+            Section {
+                act(String(localized: "Import bank file"), String(localized: "CSV, Excel, OFX, QIF and more, reviewed first"), "doc.badge.arrow.up") { sheet = .bankImport }
+                act(String(localized: "Import from YNAB"), String(localized: "From YNAB's API or its export files"), "square.and.arrow.down.on.square") { sheet = .ynabImport }
+            }
+            Section {
+                row(.settings, String(localized: "Settings & data"), nil, "gearshape", tint: .secondary)
+            }
         }
+        .groupedList()
+        .barTitle(Text("More"))
     }
 
-    /// Opens the page asked for (on More's sheet, or by a card of the assistant), in place of
-    /// whatever page was open.
+    /// The budget open: its initials, name and currency; it leads to the budget library.
+    private var budgetCard: some View {
+        let name = store.budget?.text("name") ?? ""
+        return Button { path = [.library] } label: {
+            HStack(spacing: 12) {
+                Text(Self.initials(name))
+                    .font(.headline).foregroundStyle(Color.urOnSolid)
+                    .frame(width: 44, height: 44)
+                    .background(Color.urAccent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.headline).foregroundStyle(Color(uiColor: .label))
+                    Text("\(store.currency) · Switch or manage budgets").font(.footnote).foregroundStyle(Color.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A page of More, as a row of the phone's list.
+    private func row(_ route: MoreRoute, _ title: String, _ detail: String?, _ symbol: String, badge: Int = 0, tint: Color = .urAccent) -> some View {
+        act(title, detail, symbol, badge: badge, tint: tint) { path = [route] }
+    }
+
+    /// A row of the phone's list that opens something: a page of this tab, or a sheet over it.
+    private func act(_ title: String, _ detail: String?, _ symbol: String, badge: Int = 0, tint: Color = .urAccent,
+                     _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { MoreRow(title: title, detail: detail, symbol: symbol, badge: badge, tint: tint, chevron: true) }
+    }
+
+    /// A budget's first two letters or digits, as Android's card has them.
+    static func initials(_ name: String) -> String {
+        let letters = String(name.filter { $0.isLetter || $0.isNumber }.prefix(2)).uppercased()
+        return letters.isEmpty ? "UB" : letters
+    }
+
+    private func notePlace() {
+        AppActions.shared.morePlace = path.last?.place
+    }
+
+    /// Opens pages on this tab, the first under the rest, in place of whatever was open.
+    private func show(_ routes: [MoreRoute]) {
+        path = routes
+    }
+
+    /// Opens the page asked for (by a card of the assistant or a widget), in place of whatever
+    /// page was open.
     private func openRequested() {
         guard let request = AppActions.shared.moreRequest else { return }
         AppActions.shared.moreRequest = nil
@@ -179,7 +229,7 @@ struct MoreView: View {
 
     /// Debug builds can open a page at launch (`-open sync`), for screenshots on a device.
     private func openLaunchRoute() {
-        guard path.isEmpty, root == nil, sheet == nil, let route = LaunchRoute.open else { return }
+        guard path.isEmpty, sheet == nil, let route = LaunchRoute.open else { return }
         LaunchRoute.open = nil
         switch route {
         case "library": show([.library])
@@ -206,79 +256,6 @@ struct MoreView: View {
     guard sync.signedIn else { return String(localized: "Sign in to sync with your other devices") }
     if sync.conflicts > 0 { return String(localized: "\(sync.conflicts) budgets need review", locale: .app) }
     return sync.unlocked ? String(localized: "Encrypted sync is on") : String(localized: "Signed in · sync is locked")
-}
-
-/// More on a phone, as Android's drawer: the budget (to switch or manage budgets), the pages the
-/// tabs don't cover and the assistant, the imports, then Settings & data, on a sheet over the page.
-struct MoreDrawer: View {
-    enum Pick: Equatable {
-        /// A page under More, by the name `AppActions.MoreRequest` knows it by.
-        case page(String)
-        case assistant, bankImport, ynabImport
-    }
-
-    var pick: (Pick) -> Void
-    @Environment(BudgetStore.self) private var store
-    @Environment(SyncCoordinator.self) private var sync
-
-    var body: some View {
-        AppList {
-            Section { budgetCard }
-            Section {
-                row(.page("learn"), String(localized: "Learn"), String(localized: "Lessons, practice, the weekly check-in and tours"), "graduationcap")
-                row(.page("schedules"), String(localized: "Scheduled"), String(localized: "Bills, income and repeating transactions"), "calendar.badge.clock")
-                row(.page("payees"), String(localized: "Payees & rules"), String(localized: "Default categories and import rules"), "person.2")
-                row(.page("banks"), String(localized: "Bank connections"), String(localized: "Link accounts and review downloads"), "building.columns")
-                row(.page("brokers"), String(localized: "Investments"), String(localized: "What your investments hold and what they're worth"), "chart.pie")
-                row(.page("sync"), String(localized: "Account & sync"), moreSyncDetail(sync), "arrow.triangle.2.circlepath.icloud", badge: sync.conflicts)
-                row(.assistant, String(localized: "Assistant"), String(localized: "Ask about your budget and review its changes"), "sparkles")
-            }
-            Section {
-                row(.bankImport, String(localized: "Import bank file"), String(localized: "CSV, Excel, OFX, QIF and more, reviewed first"), "doc.badge.arrow.up")
-                row(.ynabImport, String(localized: "Import from YNAB"), String(localized: "From YNAB's API or its export files"), "square.and.arrow.down.on.square")
-            }
-            Section {
-                row(.page("settings"), String(localized: "Settings & data"), nil, "gearshape", tint: .secondary)
-            }
-        }
-        .groupedList()
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-    }
-
-    /// The budget open: its initials, name and currency; it leads to the budget library.
-    private var budgetCard: some View {
-        let name = store.budget?.text("name") ?? ""
-        return Button { pick(.page("library")) } label: {
-            HStack(spacing: 12) {
-                Text(Self.initials(name))
-                    .font(.headline).foregroundStyle(Color.urOnSolid)
-                    .frame(width: 44, height: 44)
-                    .background(Color.urAccent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.headline).foregroundStyle(Color(uiColor: .label))
-                    Text("\(store.currency) · Switch or manage budgets").font(.footnote).foregroundStyle(Color.secondary)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
-            }
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func row(_ choice: Pick, _ title: String, _ detail: String?, _ symbol: String, badge: Int = 0, tint: Color = .urAccent) -> some View {
-        Button { pick(choice) } label: {
-            MoreRow(title: title, detail: detail, symbol: symbol, badge: badge, tint: tint, chevron: true)
-        }
-    }
-
-    /// A budget's first two letters or digits, as Android's card has them.
-    static func initials(_ name: String) -> String {
-        let letters = String(name.filter { $0.isLetter || $0.isNumber }.prefix(2)).uppercased()
-        return letters.isEmpty ? "UB" : letters
-    }
 }
 
 /// A row of More, as Android's: the page's symbol in a soft circle of its colour, its name over

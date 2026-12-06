@@ -118,7 +118,7 @@ struct UnassignedSheet: View {
                 ForEach(quickAssignGroups, id: \.self) { group in
                     Section(groupTitle(group)) {
                         ForEach(quickAssignModes.filter { $0.group == group }) { mode in
-                            QuickModeRow(mode: mode, outcome: outcomes.value?[mode.id], currency: currency)
+                            QuickModeRow(mode: mode, outcome: outcomes.value?[mode.id], changes: outcomes.value?[quickAssignChanges(mode.id)], currency: currency)
                         }
                     }
                     .heldStill(outcomes.held)
@@ -224,42 +224,58 @@ struct UnassignedSheet: View {
     guard let budget = store.budget, let summary = store.summary else { throw CancellationError() }
     let month = store.month
     let before = summary.long("assigned")
+    var assigned: [String: Int64] = [:]
+    for row in summary.rows("categories") { assigned[row.text("id")] = row.long("assigned") }
     var found: [String: Int64] = [:]
     for mode in quickAssignModes {
         var params = quickAssignParams(budget, month: month, mode: mode.id, categories: categories)
         params["previewMonth"] = .string(month)
         let result = try? await store.query("workflow", params)
         try Task.checkCancellation()
-        if let result { found[mode.id] = result["summary"].long("assigned") - before }
+        if let result {
+            found[mode.id] = result["summary"].long("assigned") - before
+            // How many categories it would change: an option can take from some what it gives
+            // to others and leave the month's total as it was.
+            found[quickAssignChanges(mode.id)] = Int64(result["summary"].rows("categories").filter { $0.long("assigned") != assigned[$0.text("id")] ?? 0 }.count)
+        }
     }
     return found
 }
+
+/// Where the outcomes keep how many categories an option would change, beside its total.
+func quickAssignChanges(_ mode: String) -> String { mode + ".changes" }
 
 /// A Quick assign option with what it would change; it opens its preview unless it changes nothing.
 private struct QuickModeRow: View {
     var mode: QuickMode
     var outcome: Int64?
+    /// How many categories it would change; with none it changes nothing.
+    var changes: Int64?
     var currency: String
+
+    /// It would change nothing: no category's amount, so not the total either.
+    private var idle: Bool { outcome == 0 && (changes ?? 0) == 0 }
 
     var body: some View {
         let label = VStack(alignment: .leading, spacing: 2) {
-            Text(mode.label).foregroundStyle(outcome == 0 ? Color.secondary : Color.primary)
+            Text(mode.label).foregroundStyle(idle ? Color.secondary : Color.primary)
             Text(mode.hint).font(.footnote).foregroundStyle(Color.secondary)
         }
+        // The figures of all the options arrive together: set plainly, not rolled digit by digit.
         let value = Text(outcomeText)
             .monospacedDigit()
             .foregroundStyle(outcome == nil || outcome == 0 ? Color.secondary : outcome! > 0 ? Color.urPositive : Color.urNegative)
-            .contentTransition(.numericText())
         // Always a link, turned off when it would change nothing, so the row keeps its shape (and
         // its figure its place) as what it would do is worked out.
         NavigationLink(value: mode) { HStack { label; Spacer(); value } }
-            .disabled(outcome == 0)
+            .disabled(idle)
     }
 
-    /// "+45.00", "No change", or "…" while it's worked out.
+    /// "+45.00", "No change", or "…" while it's worked out. An option that moves money between
+    /// categories and leaves the total as it was shows that total's change, nothing.
     private var outcomeText: String {
         guard let outcome else { return "…" }
-        if outcome == 0 { return String(localized: "No change") }
+        if idle { return String(localized: "No change") }
         return AppLanguage.leftToRight((outcome > 0 ? "+" : "") + money(outcome, currency))
     }
 }
@@ -287,7 +303,7 @@ struct GroupQuickAssignSheet: View {
                 ForEach(quickAssignGroups, id: \.self) { section in
                     Section(quickAssignGroupName(section)) {
                         ForEach(quickAssignModes.filter { $0.group == section }) { mode in
-                            QuickModeRow(mode: mode, outcome: outcomes.value?[mode.id], currency: store.currency)
+                            QuickModeRow(mode: mode, outcome: outcomes.value?[mode.id], changes: outcomes.value?[quickAssignChanges(mode.id)], currency: store.currency)
                         }
                     }
                     .heldStill(outcomes.held)

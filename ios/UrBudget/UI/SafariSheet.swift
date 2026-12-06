@@ -20,8 +20,11 @@ enum WebPresenter {
     private static let delegate = SafariDelegate()
 
     static func open(_ url: URL) {
-        guard let top = topmost() else { return }
+        // A page already showing goes first, so this one is put over what was under it; put over
+        // the page being taken away, it would never show.
         page?.dismiss(animated: false)
+        page = nil
+        guard let top = topmost() else { return }
         let configuration = SFSafariViewController.Configuration()
         configuration.entersReaderIfAvailable = false
         let controller = SFSafariViewController(url: url, configuration: configuration)

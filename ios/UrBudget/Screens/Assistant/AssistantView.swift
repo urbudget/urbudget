@@ -316,7 +316,6 @@ struct AssistantView: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let controller = AssistantController.shared
 
     @State private var settingsShown = false
@@ -349,13 +348,13 @@ struct AssistantView: View {
     @State private var arrivals = AssistantArrivals()
     /// Going to the conversation's end, again until it's there (`toEnd`).
     @State private var settling: Task<Void, Never>?
+    /// This view, to the reveal it tells how to follow a reply.
+    @State private var follower = UUID()
     /// Loading has taken a moment: only then does the bar's spinner show.
     /// The assistant's status, or a file being attached, has taken a moment: only then does it say so.
     @State private var slowStatus = false
     @State private var slowAttach = false
     @FocusState private var composing: Bool
-    /// Send's round button.
-    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 40
 
     private let request: AssistantRequest?
     /// Open beside the app on a wide window, not as a sheet over it: Done closes the panel, and
@@ -623,8 +622,15 @@ struct AssistantView: View {
             .id(controller.conversation)
             .coordinateSpace(.named("assistantScroll"))
             // Each frame a reply is shown at, the conversation glides a little nearer its end.
-            .onAppear { controller.reveal.follow = { time in scroll.glide(at: time, still: UIAccessibility.isReduceMotionEnabled) } }
-            .onDisappear { controller.reveal.follow = nil }
+            .onAppear {
+                controller.reveal.follow = { time in scroll.glide(at: time, still: UIAccessibility.isReduceMotionEnabled) }
+                controller.reveal.follower = follower
+            }
+            .onDisappear {
+                guard controller.reveal.follower == follower else { return }
+                controller.reveal.follow = nil
+                controller.reveal.follower = nil
+            }
             // A conversation stands on its latest line; before there is one, what the assistant is
             // for starts at the top of the page, as on Android, where it's all in view.
             .assistantScrollAnchor(startScreen ? .top : .bottom)
@@ -651,11 +657,13 @@ struct AssistantView: View {
                 scroll.follow()
                 arrivals.reset()
             }
-            .onChange(of: controller.entries.count) { _, count in
+            .onChange(of: controller.entries.count) { before, count in
                 // A reply that was under way when the conversation was opened: what comes of it
                 // comes while it's watched.
                 if controller.running { arrivals.begin(at: count) }
-                if scroll.following || count < 4 { toEnd(proxy) }
+                // A conversation's first entries are gone to as well (the list is only then put
+                // in place of the start screen); after them, someone who scrolled up stays put.
+                if AssistantFollow.goesToEnd(following: scroll.following, before: before) { toEnd(proxy) }
             }
             .onChange(of: controller.running) { _, running in
                 if running { arrivals.begin(at: controller.entries.count) }
@@ -794,9 +802,9 @@ struct AssistantView: View {
     @ViewBuilder
     private func rowView(_ row: AssistantRow, marks: (user: Int, assistant: Int), proxy: ScrollViewProxy) -> some View {
         if row.kind == AssistantRows.live {
-            AssistantLiveReply(controller: controller, scroll: scroll, proxy: proxy)
+            AssistantLiveReply(controller: controller, scroll: scroll, proxy: proxy, id: row.id)
         } else if row.kind == "step" {
-            AssistantSteps(steps: row.entries).assistantArrival(rise: 4, row: row.id, arrivals)
+            AssistantSteps(steps: row.entries, cards: controller.cards, id: row.id).assistantArrival(rise: 4, row: row.id, arrivals)
         } else if let entry = row.entries.first {
             entryView(entry, marks: marks)
         }
@@ -863,7 +871,7 @@ struct AssistantView: View {
             let text = entry.json.text("text")
             // A reply just written has no entrance (it takes the live reply's place as it was);
             // only its buttons fade in, once.
-            AssistantReply(text: text, blocks: entry.blocks, whole: controller.wasWritten(text),
+            AssistantReply(text: text, blocks: entry.blocks, cards: controller.cards, id: entry.id, whole: controller.wasWritten(text),
                            tools: AssistantReplyTools.of(entry.id, marks: marks, running: controller.running),
                            rating: entry.json.text("rating"), rate: rating(entry.json),
                            toolsArrive: arrivals.rises(entry.id), toolsArrived: { arrivals.rose(entry.id) }) { excerpt in
@@ -952,15 +960,28 @@ struct AssistantView: View {
     /// asked for again.
     private var canSay: Bool { controller.ready && !controller.running && !controller.busy.contains("send") }
 
-    /// What a widget asked for: a conversation opened, a question sent once the assistant is
-    /// ready (a moment after opening), or the camera, photos or files for a receipt.
+    /// What a widget or a link asked for: a conversation opened, a question sent once the
+    /// assistant is ready (a moment after opening), or the camera, photos or files for a receipt.
+    /// Each request is carried out once: this view is made again with the same one when its
+    /// sheet comes back, and would send the question, or offer the receipt, a second time.
     private func fromWidget(_ request: AssistantRequest) async {
-        if !request.thread.isEmpty { controller.openThread(request.thread) }
+        guard controller.begin(request) else { return }
+        // Words that aren't to be sent for the person go to the field, to finish, send or
+        // clear: the field of the conversation asked for, or a new conversation's.
+        let unsent = request.send ? "" : request.text
+        if !request.thread.isEmpty { controller.openThread(request.thread, adding: unsent) }
         if request.receipt {
             if !controller.entries.isEmpty || controller.running { controller.newChat() }
             choosingReceipt = true
         }
-        guard request.send, !request.text.isEmpty else { return }
+        guard !request.text.isEmpty else { return }
+        guard request.send else {
+            if request.thread.isEmpty { controller.take(AssistantRequest(text: request.text)) }
+            // The keyboard comes up for them, as for words handed over from a page; not over
+            // the choice of where a receipt comes from.
+            if !request.receipt { composing = true }
+            return
+        }
         if !controller.entries.isEmpty || controller.running { controller.newChat() }
         for _ in 0..<40 where !canSay {
             try? await Task.sleep(for: .milliseconds(150))
@@ -1130,11 +1151,6 @@ struct AssistantView: View {
         }
     }
 
-    private var canSend: Bool {
-        controller.ready && !controller.busy.contains("send") && !controller.busy.contains("attach")
-            && (!controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !controller.attachments.isEmpty)
-    }
-
     /// Runs `action` at once, or once the person has read the notice of what gets sent when it's due
     /// for the chosen service (the first message to it, or a reply asked for again after another
     /// was chosen): nothing goes to a service before that. Not now there leaves `action` undone.
@@ -1147,7 +1163,7 @@ struct AssistantView: View {
     }
 
     private func send() {
-        guard canSend else { return }
+        guard controller.canSend else { return }
         whenTold {
             sent += 1
             arrivals.expect(from: controller.entries.count)
@@ -1286,15 +1302,7 @@ struct AssistantView: View {
             // grey, and Send. The buttons keep to the field's foot as it grows.
             HStack(alignment: .bottom, spacing: 6) {
                 addMenu
-                TextField(controller.ready || controller.status == nil ? "Ask about your budget" : "Set up the assistant",
-                          text: Binding(get: { controller.draft }, set: { controller.draft = $0.count > 20_000 ? String($0.prefix(20_000)) : $0 }),
-                          axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused($composing)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(Color.insetBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                sendButton.padding(.bottom, 2)
+                AssistantMessageField(controller: controller, composing: $composing, send: { send() })
             }
             .padding(.leading, 4)
             .padding(.trailing, 12)
@@ -1353,12 +1361,42 @@ struct AssistantView: View {
         .disabled(controller.running)
         .accessibilityLabel("Add a file or transactions")
     }
+}
+
+/// The field the message is written in, and Send. A view of their own: what's typed is read
+/// only here, so a character typed draws these two again and not the conversation above them
+/// with every card and reply in it.
+private struct AssistantMessageField: View {
+    var controller: AssistantController
+    /// Whether the field has the keyboard, which the assistant's view gives and takes away.
+    var composing: FocusState<Bool>.Binding
+    /// Sends the message being written, as the assistant's view does it.
+    var send: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Send's round button.
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 40
+
+    var body: some View {
+        // The field in the panel's grey, and Send, which keeps to the field's foot as it grows.
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField(controller.ready || controller.status == nil ? "Ask about your budget" : "Set up the assistant",
+                      text: Binding(get: { controller.draft }, set: { controller.draft = $0.count > 20_000 ? String($0.prefix(20_000)) : $0 }),
+                      axis: .vertical)
+                .lineLimit(1...6)
+                .focused(composing)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(Color.insetBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            sendButton.padding(.bottom, 2)
+        }
+    }
 
     /// Send, which becomes Stop while a reply is written: one round button, as Android's, filled
     /// with the accent while it can do something and the panel's grey while it can't. Only the
     /// sign in it changes as a reply starts and ends, one shrinking away as the other grows in.
     private var sendButton: some View {
         let stopping = controller.running
+        let canSend = controller.canSend
         let live = stopping || canSend
         let shrunk: CGFloat = reduceMotion ? 1 : 0.5
         return Button {
@@ -1512,9 +1550,15 @@ private struct AssistantJumpButton: View {
 /// up is a note beside the conversation: smaller and quieter than a reply's words or a card's title.
 private struct AssistantSteps: View {
     var steps: [AssistantEntry]
-    @State private var open = false
+    /// Where it's kept that the row is unfolded (`AssistantCards`), by the row's place in the
+    /// conversation: kept in the view, it was lost when the row scrolled away, and the row was
+    /// folded again, a different height, on coming back.
+    var cards: AssistantCards
+    var id: Int
 
     var body: some View {
+        let name = AssistantCards.steps(id)
+        let open = cards.opened(name)
         let shown = AssistantRows.shown(steps, open: open)
         let more = steps.count - shown.count
         VStack(alignment: .leading, spacing: 2) {
@@ -1522,7 +1566,7 @@ private struct AssistantSteps: View {
                 // The latest line says how many more there are, and is the button that shows
                 // them: tall enough to tap, though its words are small.
                 if more > 0 && index == shown.count - 1 {
-                    Button { withAnimation(.easeOut(duration: 0.2)) { open = true } } label: {
+                    Button { withAnimation(.easeOut(duration: 0.2)) { cards.open(name, true) } } label: {
                         line(step, more: more).frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1531,7 +1575,7 @@ private struct AssistantSteps: View {
                 }
             }
             if open && steps.count > AssistantRows.shown(steps, open: false).count {
-                Button("Show fewer") { withAnimation(.easeOut(duration: 0.2)) { open = false } }
+                Button("Show fewer") { withAnimation(.easeOut(duration: 0.2)) { cards.open(name, false) } }
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.borderless)
                     .padding(.leading, 20)
@@ -1679,6 +1723,12 @@ private struct AssistantUserBubble: View {
 private struct AssistantReply: View {
     var text: String
     var blocks: [AssistantMarkdownBlock]
+    /// Where what the person did with it is kept (`AssistantCards`), by its place in the
+    /// conversation (`id`): the page a long reply is on, the page of each of its tables, and
+    /// that its buttons were asked for. Kept in the view, they were lost when its row scrolled
+    /// away, and it came back another height.
+    var cards: AssistantCards
+    var id: Int
     /// It was written live while the assistant was open: it's shown whole, as it was then.
     var whole = false
     var tools = AssistantReplyTools.shown
@@ -1691,15 +1741,16 @@ private struct AssistantReply: View {
     var toolsArrive = false
     var toolsArrived: (() -> Void)?
     var report: (String) -> Void
-    /// An earlier reply's buttons were asked for.
-    @State private var unfolded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let folded = tools == .folded && !unfolded
+        // An earlier reply's buttons were asked for: asked only of a reply that folds them, so
+        // bringing one reply's out draws no other reply again.
+        let unfolded = AssistantCards.replyTools(id)
+        let folded = tools == .folded && !cards.opened(unfolded)
         let waiting = tools == .waiting
         VStack(alignment: .leading, spacing: 8) {
-            AssistantMarkdownView(blocks: blocks, whole: whole)
+            AssistantMarkdownView(blocks: blocks, whole: whole, cards: cards, reply: id)
             // The buttons and the button that unfolds them take the same room, one over the
             // other, so the reply's height never changes with them: when a newer reply folds
             // them, this one is often above the screen, and a row there changing its height
@@ -1714,7 +1765,7 @@ private struct AssistantReply: View {
                     .accessibilityHidden(waiting || folded)
                     .animation(.easeOut(duration: reduceMotion ? 0.15 : 0.3), value: waiting)
                 Self.unfold {
-                    withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.2)) { unfolded = true }
+                    withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.2)) { cards.open(unfolded, true) }
                 }
                 .opacity(folded ? 1 : 0)
                 .allowsHitTesting(folded)
@@ -1834,6 +1885,9 @@ private struct AssistantLiveReply: View {
     var controller: AssistantController
     var scroll: AssistantScroll
     var proxy: ScrollViewProxy
+    /// Its row's place in the conversation, which its finished reply takes: the page a long
+    /// table of it was turned to is kept under it, and is the finished reply's table's too.
+    var id: Int
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1847,7 +1901,8 @@ private struct AssistantLiveReply: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(blocks.indices), id: \.self) { index in
                         let last = index == blocks.count - 1
-                        AssistantMarkdownBlockView(block: blocks[index], writing: last, fading: last && !reduceMotion ? reveal.fading : 0)
+                        AssistantMarkdownBlockView(block: blocks[index], writing: last, fading: last && !reduceMotion ? reveal.fading : 0,
+                                                   cards: controller.cards, reply: id, index: index)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
