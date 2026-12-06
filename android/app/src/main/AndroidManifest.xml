@@ -125,6 +125,62 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_bank_messages" />
         </receiver>
+        <receiver android:name=".widgets.SpendingReceiver" android:exported="true" android:label="@string/widget_spending_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_spending" />
+        </receiver>
+        <receiver android:name=".widgets.ThisWeekReceiver" android:exported="true" android:label="@string/widget_this_week">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_this_week" />
+        </receiver>
+        <receiver android:name=".widgets.GoalReceiver" android:exported="true" android:label="@string/widget_target_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_goal" />
+        </receiver>
+        <receiver android:name=".widgets.NextBillReceiver" android:exported="true" android:label="@string/widget_next_bill">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_next_bill" />
+        </receiver>
+        <receiver android:name=".widgets.SafeToSpendReceiver" android:exported="true" android:label="@string/widget_safe_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_safe_to_spend" />
+        </receiver>
+        <receiver android:name=".widgets.AccountsReceiver" android:exported="true" android:label="@string/tab_accounts">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_accounts" />
+        </receiver>
+        <receiver android:name=".widgets.RecentReceiver" android:exported="true" android:label="@string/widget_recent_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_recent" />
+        </receiver>
+        <receiver android:name=".widgets.PaydayReceiver" android:exported="true" android:label="@string/widget_payday_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_payday" />
+        </receiver>
+        <receiver android:name=".widgets.NoSpendReceiver" android:exported="true" android:label="@string/widget_no_spend_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_no_spend" />
+        </receiver>
+        <receiver android:name=".widgets.PaceReceiver" android:exported="true" android:label="@string/widget_pace_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pace" />
+        </receiver>
+        <receiver android:name=".widgets.KeypadReceiver" android:exported="true" android:label="@string/widget_keypad_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_keypad" />
+        </receiver>
+        <receiver android:name=".widgets.TheUsualReceiver" android:exported="true" android:label="@string/widget_usual_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_usual" />
+        </receiver>
+        <receiver android:name=".widgets.RunwayReceiver" android:exported="true" android:label="@string/widget_runway_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_runway" />
+        </receiver>
+        <receiver android:name=".widgets.BillCalendarReceiver" android:exported="true" android:label="@string/widget_calendar_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_bill_calendar" />
+        </receiver>
         <!-- Left to spend's category and Envelopes' rows, chosen as the widget is placed or later from its menu. -->
         <activity android:name=".widgets.WidgetConfigActivity" android:exported="true" android:theme="@style/Theme.UrBudget">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>

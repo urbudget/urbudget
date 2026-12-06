@@ -149,9 +149,16 @@ class WidgetDataTest {
         val links = listOf(AppLink.Budget, AppLink.Category("dining"), AppLink.Cover("coffee", 2240), AppLink.Assign("phone", 1500), AppLink.Unassigned,
             AppLink.NewTransaction("Corner Café & Co", "coffee", "checking"), AppLink.NewTransaction(), AppLink.Scheduled, AppLink.Uncategorized,
             AppLink.Reports, AppLink.Assistant(ask = "Where is my money going this month?"), AppLink.Assistant(thread = "t1"), AppLink.Assistant(receipt = true),
-            AppLink.BankTexts, AppLink.WidgetSettings, AppLink.ShoppingRun(end = true), AppLink.ShoppingRun(end = false))
+            AppLink.BankTexts, AppLink.WidgetSettings, AppLink.ShoppingRun(end = true), AppLink.ShoppingRun(end = false),
+            // The later widgets' places: the keypad's amount, a usual purchase filled in, Accounts, one account, one transaction.
+            AppLink.NewTransaction(amount = 1250), AppLink.NewTransaction("Corner Café", "coffee", "checking", 475), AppLink.Accounts,
+            AppLink.Account("checking"), AppLink.Transaction("t1"))
         links.forEach { assertEquals(it, AppLink.parse(it.uri())) }
         assertEquals("urbudget://open/cover?id=coffee&amount=2240", AppLink.Cover("coffee", 2240).uri())
+        assertEquals("urbudget://open/new?amount=1250", AppLink.NewTransaction(amount = 1250).uri())
+        assertEquals(AppLink.NewTransaction(), AppLink.parse("urbudget://open/new?amount=0"))
+        assertNull(AppLink.parse("urbudget://open/account"))
+        assertNull(AppLink.parse("urbudget://open/transaction?id="))
         // Sync codes and other places aren't widget links.
         assertNull(AppLink.parse("urbudget://pair?code=ABC"))
         assertNull(AppLink.parse("urbudget://open/nowhere"))
@@ -198,5 +205,240 @@ class WidgetDataTest {
         assertEquals(17, sample.spendingDays.size)
         assertFalse(sample.stale(today))
         assertEquals("ar", WidgetData.parse(WidgetSamples.json("ar", today))!!.language)
+        // The pickers' previews draw every widget from it, the later ones too.
+        assertTrue(sample.extended)
+        assertEquals(4, sample.accounts.size)
+        assertEquals(8, sample.recent.size)
+        assertEquals(4, sample.usuals.size)
+        assertEquals(sample.spendingDays.last() - sample.spendingDays[sample.spendingDays.size - 2], sample.spentToday(today))
+        assertTrue(sample.safeToSpend(SafeChoice(), today).left > 0)
+        assertEquals("phone", sample.goal(null)!!.id)
+        assertEquals(9, sample.payday(today)!!.days)
+    }
+
+    // --- The later widgets (docs/plans/2026-12-02-widgets.md §8) ---------------------------------
+
+    /** The file with what §8.1 adds, for the 17th of a 31-day month (15 days left, today included). */
+    private fun more(day: String = "2026-12-17", change: (JSONObject) -> Unit = {}): WidgetData {
+        val json = file().put("today", day)
+        json.getJSONObject("spending").put("assigned", 93000).put("days", JSONArray(listOf(1000, 1000, 5000, 5000, 5500))).put("today", 500).put("average", 2500)
+        val categories = json.getJSONArray("categories")
+        fun mark(id: String, change: JSONObject.() -> Unit) = (0 until categories.length()).map(categories::getJSONObject).first { it.getString("id") == id }.change()
+        mark("groceries") { put("everyday", true).put("spentToday", 1500) }
+        mark("dining") { put("everyday", true) }
+        mark("coffee") { put("everyday", true).put("spentToday", 500) }
+        mark("phone") { put("targetRequired", 6500).put("targetFunded", 5000).put("progress", 76) }
+        mark("rent") { put("targetRequired", 145000).put("targetFunded", 145000).put("progress", 100) }
+        json.put("accounts", JSONArray()
+            .put(JSONObject().put("id", "card").put("name", "Card").put("kind", "credit").put("onBudget", true).put("balance", -45210))
+            .put(JSONObject().put("id", "fund").put("name", "Fund").put("kind", "tracking").put("onBudget", false).put("balance", 2310000))
+            .put(JSONObject().put("id", "checking").put("name", "Checking").put("kind", "cash").put("onBudget", true).put("balance", 384250)))
+            .put("cash", 339040).put("netWorth", 2649040).put("runway", 135)
+            .put("recent", JSONArray()
+                .put(JSONObject().put("id", "t1").put("date", "2026-12-17").put("payee", "Corner Café").put("amount", -475).put("accountId", "checking")
+                    .put("accountName", "Checking").put("categoryName", "Coffee").put("split", false))
+                .put(JSONObject().put("id", "t2").put("date", "2026-12-16").put("payee", "").put("amount", -50000).put("accountId", "checking")
+                    .put("accountName", "Checking").put("transferAccount", "Savings").put("split", false)))
+            .put("income", JSONObject().put("date", "2026-12-25").put("payee", "Salary").put("amount", 420000).put("scheduleId", "s1").put("estimated", false))
+            .put("agenda", JSONArray()
+                .put(JSONObject().put("date", "2026-12-16").put("payee", "Gym").put("amount", 3000).put("income", false).put("short", true))
+                .put(JSONObject().put("date", "2026-12-17").put("payee", "Mobile plan").put("amount", 6500).put("income", false).put("short", true))
+                .put(JSONObject().put("date", "2026-12-25").put("payee", "Salary").put("amount", 420000).put("income", true).put("short", false))
+                .put(JSONObject().put("date", "2026-12-25").put("payee", "Rent").put("amount", 145000).put("income", false).put("short", false)))
+            .put("usuals", JSONArray()
+                .put(JSONObject().put("payee", "Corner Café").put("amount", 475).put("accountId", "checking").put("categoryId", "coffee").put("categoryName", "Coffee").put("count", 9))
+                .put(JSONObject().put("payee", "Nothing").put("amount", 0).put("accountId", "checking").put("categoryId", "coffee").put("categoryName", "Coffee").put("count", 3))
+                .put(JSONObject().put("payee", "Nowhere").put("amount", 100).put("accountId", "").put("categoryId", "coffee").put("categoryName", "Coffee").put("count", 3)))
+        change(json)
+        return WidgetData.parse(json)!!
+    }
+
+    @Test fun aFileFromAnEarlierAppLacksWhatTheLaterWidgetsNeed() {
+        val earlier = data()
+        assertFalse(earlier.extended)
+        assertTrue(earlier.accounts.isEmpty() && earlier.recent.isEmpty() && earlier.usuals.isEmpty() && earlier.agenda.isEmpty())
+        assertNull(earlier.income)
+        assertNull(earlier.runway)
+        // Spending, No-spend days, Pace and Next bill draw from what it always had.
+        assertEquals(1000, earlier.spentToday(today))
+        assertEquals(31, earlier.noSpend(today).marks.size)
+        assertTrue(more().extended)
+    }
+
+    @Test fun theLaterFiguresAreReadBack() {
+        val d = more()
+        assertEquals(listOf("card", "fund", "checking"), d.accounts.map { it.id })
+        assertEquals(WidgetAccount("fund", "Fund", "tracking", false, 2310000), d.accounts[1])
+        assertEquals(339040, d.cash)
+        assertEquals(2649040, d.netWorth)
+        assertEquals(135, d.runway)
+        assertEquals(2500, d.spendingAverage)
+        assertEquals(WidgetRecent("t1", "2026-12-17", "Corner Café", -475, "checking", "Checking", "Coffee", null, false), d.recent[0])
+        assertEquals("Savings", d.recent[1].transferAccount)
+        assertNull(d.recent[1].categoryName)
+        assertEquals(WidgetIncome("2026-12-25", "Salary", 420000, "s1", false), d.income)
+        assertEquals(4, d.agenda.size)
+        // A usual with no amount or no account can't be added in one tap: it isn't offered.
+        assertEquals(listOf(WidgetUsual("Corner Café", 475, "checking", "coffee", "Coffee", 9)), d.usuals)
+        val groceries = d.category("groceries")!!
+        assertTrue(groceries.everyday)
+        assertEquals(1500, groceries.spentToday)
+        assertEquals(6500, d.category("phone")!!.targetRequired)
+        assertEquals(5000, d.category("phone")!!.targetFunded)
+        assertTrue(d.category("phone")!!.hasTarget)
+        assertFalse(groceries.hasTarget)
+    }
+
+    @Test fun spentTodayIsTodaysOnly() {
+        assertEquals(500, more().spentToday(today))
+        // After midnight, before the app has run: the file's "today" was yesterday.
+        assertEquals(0, more().spentToday(today.plusDays(1)))
+        // Without the engine's figure, the last day's step of the running total.
+        assertEquals(500, more { it.getJSONObject("spending").remove("today") }.spentToday(today))
+    }
+
+    @Test fun safeToSpendIsTodaysShareLessWhatTodaySpent() {
+        val d = more()
+        // Everyday: groceries 187.65, dining 96.00 and coffee (overspent, so nothing) hold 283.65; 20.00 spent today; 15 days left.
+        assertEquals(listOf("groceries", "dining", "coffee"), d.safeCategories().map { it.id })
+        assertEquals(SafeToSpend(pool = 28365, spentToday = 2000, share = 2024, left = 24, over = 0, daysLeft = 15), d.safeToSpend(SafeChoice(), today))
+        // Chosen categories, in the order chosen; ones that are gone or hidden are left out.
+        assertEquals(SafeToSpend(0, 500, 33, 0, 467, 15), d.safeToSpend(SafeChoice(SafeChoice.CHOSEN, listOf("coffee", "gifts", "gone")), today))
+        assertEquals(SafeToSpend(5000, 0, 333, 333, 0, 15), d.safeToSpend(SafeChoice(SafeChoice.GROUP, group = "Bills"), today))
+        // A choice that names nothing still there falls back to everyday spending.
+        assertEquals(28365, d.safeToSpend(SafeChoice(SafeChoice.GROUP, group = "Gone"), today).pool)
+        assertEquals(28365, d.safeToSpend(SafeChoice(SafeChoice.CHOSEN, listOf("gone")), today).pool)
+        // The file is yesterday's: nothing is known of today's spending yet.
+        assertEquals(SafeToSpend(28365, 0, 2026, 2026, 0, 14), d.safeToSpend(SafeChoice(), today.plusDays(1)))
+        // No category marked everyday: those bought from this month, then every ordinary one.
+        val bought = data()
+        assertEquals(listOf("groceries", "dining", "coffee", "phone", "rent"), bought.safeCategories().map { it.id })
+        assertEquals(33365, bought.safeToSpend(SafeChoice(), today).pool)
+        val none = more { json ->
+            val categories = json.getJSONArray("categories")
+            (0 until categories.length()).forEach { categories.getJSONObject(it).put("everyday", false).put("purchases", 0) }
+        }
+        assertEquals(listOf("groceries", "dining", "coffee", "phone", "rent"), none.safeCategories().map { it.id })
+    }
+
+    @Test fun paydayCountsTheDaysAndADaysMoneyUntilThen() {
+        val d = more()
+        val payday = d.payday(today)!!
+        assertEquals(8, payday.days)
+        assertEquals(28365L / 8, payday.perDay)
+        // On the day, and once it's late: no days left, and the pool isn't shared over none.
+        assertEquals(Payday(d.income!!, 0, 28365), d.payday(LocalDate.parse("2026-12-25")))
+        assertEquals(0, d.payday(LocalDate.parse("2026-12-28"))!!.days)
+        // A payday after this month: the month's money only has to last the month.
+        val later = more { it.getJSONObject("income").put("date", "2027-01-05") }.payday(today)!!
+        assertEquals(19, later.days)
+        assertEquals(28365L / 15, later.perDay)
+        assertNull(data().payday(today))
+    }
+
+    @Test fun noSpendDaysCountTheDaysBeforeTodayWithNothingSpent() {
+        // Spent by day: 10.00, 0, 40.00, 0, 5.00, then nothing entered; an even day's share is 930.00 / 31 = 30.00.
+        val days = more().noSpend(today)
+        assertEquals(31, days.marks.size)
+        assertEquals(listOf(DayMark.UNDER, DayMark.NONE, DayMark.OVER, DayMark.NONE, DayMark.UNDER), days.marks.take(5))
+        assertTrue(days.marks.subList(5, 16).all { it == DayMark.NONE })
+        assertEquals(DayMark.TODAY, days.marks[16])
+        assertTrue(days.marks.drop(17).all { it == DayMark.AHEAD })
+        assertEquals(13, days.count)
+        assertEquals(11, days.run)
+        assertEquals(11, days.best)
+        // On the 4th the run is broken by the 3rd, and the best run so far is the 2nd alone; on the 1st there's nothing before today.
+        assertEquals(NoSpend(1, 0, days.marks.take(3) + DayMark.TODAY + List(27) { DayMark.AHEAD }, 1), more().noSpend(LocalDate.parse("2026-12-04")))
+        assertEquals(Triple(0, 0, 0), more().noSpend(LocalDate.parse("2026-12-01")).let { Triple(it.count, it.run, it.best) })
+        // A run that ended earlier in the month is still the best one: on the 6th the 4th's is over (the 5th spent), and it's one day against the 2nd's one.
+        assertEquals(1 to 0, more().noSpend(LocalDate.parse("2026-12-06")).let { it.best to it.run })
+    }
+
+    @Test fun paceIsSpendingAgainstAnEvenShareOfTheMonth() {
+        val pace = more().paceOn(today)
+        assertEquals(Pace(assigned = 93000, spent = 50000, even = 51000), pace)
+        assertEquals(1000, pace.under)
+        assertEquals(93000, more().paceOn(LocalDate.parse("2026-12-31")).even)
+    }
+
+    @Test fun targetPicksTheOneNearestDoneThatStillNeedsMoney() {
+        val d = more()
+        assertEquals("phone", d.goal(null)!!.id)
+        assertEquals("dining", d.goal("dining")!!.id)
+        // A hidden or missing choice goes back to Automatic; with every target met, the first of them.
+        assertEquals("phone", d.goal("gifts")!!.id)
+        assertEquals("phone", more { json -> json.getJSONArray("categories").getJSONObject(3).put("needed", 0) }.goal(null)!!.id)
+        assertNull(data().goal(null))
+        assertEquals(76, d.goalPercent(d.category("phone")!!))
+        assertEquals(100, d.goalPercent(d.category("rent")!!))
+        assertEquals(0, d.goalPercent(d.category("dining")!!))
+        // Without the engine's percentage, what the target has of what it asks for.
+        assertEquals(25, d.goalPercent(d.category("dining")!!.copy(targetRequired = 20000, targetFunded = 5000)))
+    }
+
+    @Test fun accountsPicksTheFirstCashAccountOfTheBudgetsOwn() {
+        val d = more()
+        assertEquals("checking", d.account(null)!!.id)
+        assertEquals("fund", d.account("fund")!!.id)
+        assertEquals("checking", d.account("gone")!!.id)
+        assertEquals("card", more { it.getJSONArray("accounts").remove(2) }.account(null)!!.id)
+        assertNull(data().account(null))
+    }
+
+    @Test fun nextBillIsTheFirstDueOrStillShort() {
+        fun bill(date: String, status: String) = JSONObject().put("scheduleId", date).put("date", date).put("payee", "Bill").put("amount", 1000).put("status", status).put("short", 0)
+        val d = more { it.put("upcoming", JSONArray().put(bill("2026-12-10", "funded")).put(bill("2026-12-12", "short")).put(bill("2026-12-20", "funded"))) }
+        assertEquals("2026-12-12", d.nextBill(today)!!.date)
+        // One that's past and has its money isn't waited for.
+        val funded = more { it.put("upcoming", JSONArray().put(bill("2026-12-10", "funded")).put(bill("2026-12-20", "funded"))) }
+        assertEquals("2026-12-20", funded.nextBill(today)!!.date)
+        assertNull(more().nextBill(today))
+    }
+
+    @Test fun theBillCalendarIsFiveWeeksFromThisWeeksFirstDay() {
+        // The 17th is a Thursday.
+        val weeks = more().calendar(today, java.time.DayOfWeek.MONDAY)
+        assertEquals(5, weeks.size)
+        assertTrue(weeks.all { it.size == 7 })
+        assertEquals(LocalDate.parse("2026-12-14"), weeks[0][0].date)
+        assertEquals(LocalDate.parse("2027-01-17"), weeks[4][6].date)
+        assertTrue(weeks[0][0].before)
+        // The 16th's payment is past: only what's due from today on is marked.
+        assertEquals(CalendarDay(LocalDate.parse("2026-12-16"), before = true, today = false, payment = false, short = false, income = false), weeks[0][2])
+        assertEquals(CalendarDay(today, before = false, today = true, payment = true, short = true, income = false), weeks[0][3])
+        assertEquals(CalendarDay(LocalDate.parse("2026-12-25"), before = false, today = false, payment = true, short = false, income = true), weeks[1][4])
+        assertEquals(LocalDate.parse("2026-12-13"), more().calendar(today, java.time.DayOfWeek.SUNDAY)[0][0].date)
+        assertEquals(LocalDate.parse("2026-12-17"), more().calendar(today, java.time.DayOfWeek.THURSDAY)[0][0].date)
+        assertEquals(listOf("Mobile plan", "Salary", "Rent"), more().due(today).map { it.payee })
+    }
+
+    @Test fun theKeypadsDigitsComeInFromTheRightAsCents() {
+        var text = ""
+        listOf("1", "2", "5", "0").forEach { text = KeypadText.press(it, text) }
+        assertEquals("1250", text)
+        assertEquals(1250, KeypadText.cents(text))
+        assertEquals("125", KeypadText.press(KeypadText.DELETE, text))
+        assertEquals("125000", KeypadText.press("00", text))
+        // Nothing typed stays nothing: a zero first, or delete on an empty amount.
+        assertEquals("", KeypadText.press("0", ""))
+        assertEquals("", KeypadText.press("00", ""))
+        assertEquals("", KeypadText.press(KeypadText.DELETE, ""))
+        assertEquals(0, KeypadText.cents(""))
+        // Nine digits at most: a tenth is dropped, and 00 on eight adds the one that fits.
+        assertEquals("123456789", KeypadText.press("5", "123456789"))
+        assertEquals("123456780", KeypadText.press("00", "12345678"))
+        // What's kept is only ever digits.
+        assertEquals("12", KeypadText.digits("0a1b2"))
+        assertEquals("", KeypadText.press("x", ""))
+    }
+
+    @Test fun theUsualJustAddedIsSaidForTwoMinutes() {
+        val added = UsualAdded("t9", "Corner Café", 475, at = 1_000_000)
+        assertTrue(added.shown(1_000_000))
+        assertTrue(added.shown(1_000_000 + UsualAdded.SHOWN - 1))
+        assertFalse(added.shown(1_000_000 + UsualAdded.SHOWN))
+        // A clock put back a little still shows it; a long way back doesn't.
+        assertTrue(added.shown(1_000_000 - 30_000))
+        assertFalse(added.shown(1_000_000 - 120_000))
     }
 }

@@ -105,6 +105,8 @@ class MainActivity : AppCompatActivity() {
                 launch(Dispatchers.IO) { NativeServices.saved.debounce { if (NativeServices.syncStatus.value?.optJSONObject("sync")?.optInt("protocol") == 2) 2_000L else 8_000L }.collect { syncIfReady() } }
                 // WorkManager can finish while the Activity is visible. Consume that exact report.
                 launch(Dispatchers.IO) { NativeServices.syncCompleted.collect { report -> runCatching { model.refreshAfterSync(report) } } }
+                // The usual's widget added or took back a purchase while the app is on screen (split screen): the budget is loaded again.
+                launch { UsualPurchases.changed.collect { model.refresh() } }
             }
         }
     }

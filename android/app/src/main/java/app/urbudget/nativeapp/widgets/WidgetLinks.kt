@@ -14,10 +14,16 @@ internal sealed class AppLink {
     data class Cover(val id: String, val amount: Long?) : AppLink()
     data class Assign(val id: String, val amount: Long?) : AppLink()
     data object Unassigned : AppLink()
-    data class NewTransaction(val payee: String? = null, val category: String? = null, val account: String? = null) : AppLink()
+    /** The editor on a new transaction, filled in; [amount] in cents (the keypad widget's, or a usual purchase's). */
+    data class NewTransaction(val payee: String? = null, val category: String? = null, val account: String? = null, val amount: Long? = null) : AppLink()
     data object Scheduled : AppLink()
     data object Uncategorized : AppLink()
     data object Reports : AppLink()
+    data object Accounts : AppLink()
+    /** An account's transactions. */
+    data class Account(val id: String) : AppLink()
+    /** One transaction, in Transactions. */
+    data class Transaction(val id: String) : AppLink()
     data class Assistant(val ask: String? = null, val thread: String? = null, val receipt: Boolean = false) : AppLink()
     data object BankTexts : AppLink()
     data object WidgetSettings : AppLink()
@@ -31,10 +37,13 @@ internal sealed class AppLink {
         is Cover -> "$BASE/cover${query("id" to id, "amount" to amount?.toString())}"
         is Assign -> "$BASE/assign${query("id" to id, "amount" to amount?.toString())}"
         Unassigned -> "$BASE/unassigned"
-        is NewTransaction -> "$BASE/new${query("payee" to payee, "category" to category, "account" to account)}"
+        is NewTransaction -> "$BASE/new${query("payee" to payee, "category" to category, "account" to account, "amount" to amount?.toString())}"
         Scheduled -> "$BASE/scheduled"
         Uncategorized -> "$BASE/uncategorized"
         Reports -> "$BASE/reports"
+        Accounts -> "$BASE/accounts"
+        is Account -> "$BASE/account${query("id" to id)}"
+        is Transaction -> "$BASE/transaction${query("id" to id)}"
         is Assistant -> "$BASE/assistant${query("ask" to ask, "thread" to thread, "receipt" to if (receipt) "1" else null)}"
         BankTexts -> "$BASE/banktexts"
         WidgetSettings -> "$BASE/widgets"
@@ -68,10 +77,13 @@ internal sealed class AppLink {
                 "cover" -> text("id")?.let { Cover(it, cents("amount")) }
                 "assign" -> text("id")?.let { Assign(it, cents("amount")) }
                 "unassigned" -> Unassigned
-                "new" -> NewTransaction(text("payee"), text("category"), text("account"))
+                "new" -> NewTransaction(text("payee"), text("category"), text("account"), cents("amount"))
                 "scheduled" -> Scheduled
                 "uncategorized" -> Uncategorized
                 "reports" -> Reports
+                "accounts" -> Accounts
+                "account" -> text("id")?.let(::Account)
+                "transaction" -> text("id")?.let(::Transaction)
                 "assistant" -> Assistant(text("ask"), text("thread"), text("receipt") == "1")
                 "banktexts" -> BankTexts
                 "widgets" -> WidgetSettings

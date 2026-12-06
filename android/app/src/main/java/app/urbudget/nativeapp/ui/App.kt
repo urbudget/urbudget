@@ -65,6 +65,7 @@ import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.fixImportText
 import app.urbudget.nativeapp.widgets.AppLink
+import app.urbudget.nativeapp.widgets.KeypadWidget
 import app.urbudget.nativeapp.widgets.ShoppingRun
 import app.urbudget.nativeapp.fixOutcome
 import kotlinx.coroutines.Dispatchers
@@ -446,12 +447,30 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             AppLink.Unassigned -> budget("unassigned")
             is AppLink.NewTransaction -> {
                 assistant = false
-                val fill = JSONObject().apply { link.payee?.let { put("payee", it) }; link.category?.let { put("categoryId", it) }; link.account?.let { put("accountId", it) } }
+                val fill = JSONObject().apply {
+                    link.payee?.let { put("payee", it) }; link.category?.let { put("categoryId", it) }; link.account?.let { put("accountId", it) }
+                    link.amount?.let { put("amount", it) }
+                }
+                // The keypad widget's Add: what was typed there is in the editor now, so the widget starts over.
+                if (link.amount != null && link.payee == null) KeypadWidget.clear(context)
                 openEditor("transaction", fill = fill.takeIf { it.length() > 0 })
             }
             AppLink.Scheduled -> { assistant = false; openPage("Scheduled") }
             AppLink.Uncategorized -> { assistant = false; leaveForm { morePage = ""; parentPage = ""; accountFilter = ""; openRegister(RegisterTarget(category = "__none"), 0) } }
             AppLink.Reports -> { assistant = false; openTab(3) }
+            AppLink.Accounts -> { assistant = false; openTab(2) }
+            // An account's own transactions, as tapping it on Accounts opens them; one that's gone opens Accounts.
+            is AppLink.Account -> {
+                assistant = false
+                if (state.budget?.row("accounts", link.id) != null) show(AssistantShow(null, emptyList(), emptyList(), page = "transactions", account = link.id))
+                else openTab(2)
+            }
+            // One transaction: itself in the editor, over wherever the app is; one that's gone opens Transactions, showing them all.
+            is AppLink.Transaction -> {
+                assistant = false
+                val found = state.budget?.row("transactions", link.id)
+                if (found != null) openEditor("transaction", found) else openTab(1)
+            }
             is AppLink.Assistant -> {
                 when {
                     link.thread != null -> assistantController.openThread(link.thread)

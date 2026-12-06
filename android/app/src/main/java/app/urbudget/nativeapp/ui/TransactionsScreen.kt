@@ -893,7 +893,7 @@ private fun balanced(rows: List<SplitDraft>, total: Long): List<SplitDraft> {
 @Composable
 internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initialAccount: String, vm: BudgetViewModel, close: () -> Unit, saveOverride: ((JSONObject) -> Unit)? = null, dialogTitle: String? = null, extraFields: (@Composable () -> Unit)? = null,
                                summary: JSONObject? = null, host: FormHost? = null, categorizeTransfers: Boolean = true, fromGuide: Boolean = false,
-                               /** A new transaction's payee, category and account, filled in by a widget's Quick add or a shopping run. */
+                               /** A new transaction's payee, category, account and amount (cents), filled in by a widget (Quick add, the keypad) or a shopping run. */
                                prefill: JSONObject? = null) {
     val placed = host ?: if (wideWindow()) FormHost.SideWindow else FormHost.Screen
     val formTour = rememberFormTour(FormTours.TRANSACTION, fromGuide, isPracticeBudget(budget))
@@ -919,8 +919,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     var payee by remember { mutableStateOf(original?.text("payee") ?: filled?.text("payee") ?: "") }
     var date by remember { mutableStateOf(original?.text("date") ?: LocalDate.now().toString()) }
     var memo by remember { mutableStateOf(original?.text("memo") ?: "") }
-    val pad = rememberPad(original?.optLong("amount")?.let { abs(it) })
-    var keypad by remember { mutableStateOf(original == null) }
+    // The keypad widget's amount is already typed: the form opens on its other fields, with the keypad put away.
+    val filledAmount = filled?.optLong("amount")?.takeIf { it > 0 }
+    val pad = rememberPad(original?.optLong("amount")?.let { abs(it) } ?: filledAmount)
+    var keypad by remember { mutableStateOf(original == null && filledAmount == null) }
     var direction by remember { mutableStateOf(if ((original?.optLong("amount") ?: -1) >= 0) "in" else "out") }
     val startCleared = LocalPreferences.current.newCleared
     var status by remember { mutableStateOf(original?.text("status") ?: if (startCleared) "cleared" else "uncleared") }

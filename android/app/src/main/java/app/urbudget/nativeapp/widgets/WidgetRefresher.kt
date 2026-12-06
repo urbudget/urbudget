@@ -52,6 +52,22 @@ internal object WidgetRefresher {
         }
     }
 
+    /** Whether the file as this process last wrote it says the assistant is connected (null before the first, or with no budget). */
+    @Volatile private var connected: Boolean? = null
+
+    /**
+     * The app read the assistant's status ([ready]: an AI service is connected). Connecting one, or
+     * signing out, changes no budget, so nothing else would write the file again, and the assistant's
+     * widgets went on asking to connect one until the next edit. When the file says otherwise,
+     * it's written again.
+     */
+    @Synchronized fun assistantSeen(context: Context, ready: Boolean) {
+        val said = connected ?: return // Nothing written yet: the first write reads the status itself.
+        if (said == ready) return
+        connected = ready
+        request(context)
+    }
+
     /** Writes the file again after [wait] ms; a later request in the meantime replaces this one. */
     @Synchronized fun request(context: Context, wait: Long = 1_000) {
         val app = context.applicationContext
@@ -66,12 +82,14 @@ internal object WidgetRefresher {
             runCatching {
                 val prefs = WidgetPrefs(app)
                 NativeServices.initialize(app)
-                val text = runCatching { compose(app, prefs).toString() }.getOrElse { failure ->
+                var assistant: Boolean? = null
+                val text = runCatching { compose(app, prefs).also { assistant = it.optJSONObject("assistant")?.optBoolean("connected") }.toString() }.getOrElse { failure ->
                     // No budget open yet (a new phone), or it couldn't be read: the widgets ask to open the app.
                     Log.i("UrBudgetWidgets", "No snapshot: ${failure.javaClass.simpleName}")
                     JSONObject().put("empty", true).put("writtenAt", System.currentTimeMillis()).put("language", language(app)).toString()
                 }
                 write(file(app), text)
+                connected = assistant
                 written.value = System.currentTimeMillis()
             }.onFailure { Log.w("UrBudgetWidgets", "Widget file not written: ${it.javaClass.simpleName}") }
             UrWidgets.updateAll(app)
