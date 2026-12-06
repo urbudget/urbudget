@@ -34,6 +34,7 @@
 
     <div class="tabs-list" role="tablist" aria-label="Sections">
       <button class="tab" type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true">Overview</button>
+      <button class="tab" type="button" role="tab" id="tab-requests" aria-controls="panel-requests" aria-selected="false" tabindex="-1">Requests</button>
       <button class="tab" type="button" role="tab" id="tab-accounts" aria-controls="panel-accounts" aria-selected="false" tabindex="-1">Accounts</button>
       <button class="tab" type="button" role="tab" id="tab-downloads" aria-controls="panel-downloads" aria-selected="false" tabindex="-1">Downloads</button>
       <button class="tab" type="button" role="tab" id="tab-usage" aria-controls="panel-usage" aria-selected="false" tabindex="-1">Usage</button>
@@ -82,6 +83,46 @@
           </table>
         </div>
       </section>
+    </section>
+
+    <!-- Requests: features people asked for and problems they (or we) found, most-asked first.
+         One opens in a dialog to change it, see who asked and, once it ships, who to tell. -->
+    <section id="panel-requests" class="tab-panel" role="tabpanel" aria-labelledby="tab-requests" tabindex="0" hidden>
+      <div class="toolbar">
+        <div id="request-views" class="segmented" role="radiogroup" aria-label="Show">
+          <button type="button" role="radio" data-view="open" aria-checked="true">Open</button>
+          <button type="button" role="radio" data-view="shipped" aria-checked="false">Shipped</button>
+          <button type="button" role="radio" data-view="declined" aria-checked="false">Declined</button>
+          <button type="button" role="radio" data-view="all" aria-checked="false">All</button>
+        </div>
+        <form id="request-search" class="toolbar-form" role="search">
+          <label class="visually-hidden" for="request-q">Search requests</label>
+          <input id="request-q" class="input input-sm" type="search" placeholder="Words from a title, its details or what someone wrote" autocomplete="off">
+          <label class="visually-hidden" for="request-kind">Kind</label>
+          <select id="request-kind" class="input input-sm select">
+            <option value="">Features and problems</option>
+            <option value="feature">Features</option>
+            <option value="problem">Problems</option>
+          </select>
+        </form>
+        <button id="request-add" class="btn btn-sm btn-primary" type="button">Add request</button>
+      </div>
+      <div id="request-attention" class="attention"></div>
+      <div class="table-wrap">
+        <table class="data-table" id="request-table">
+          <thead>
+            <tr>
+              <th scope="col" class="num">#</th>
+              <th scope="col">Request</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="num">Asked</th>
+              <th scope="col">Last asked</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted small">Claude and other tools read and change this list with <code>npm run requests</code> in <code>web/</code>.</p>
     </section>
 
     <!-- Accounts -->
@@ -300,6 +341,76 @@
     <h3 class="history-title small">Synced budgets</h3>
     <p class="muted small">Encrypted on their computers: only sizes and dates are known here.</p>
     <div class="table-wrap"><table class="data-table" id="account-budgets"><thead><tr><th scope="col">Budget</th><th scope="col" class="num">Size</th><th scope="col" class="num">Revision</th><th scope="col">From</th><th scope="col">Updated</th></tr></thead><tbody></tbody></table></div>
+  </dialog>
+
+  <!-- One request, or a new one: its fields and Save; then who asked. -->
+  <dialog id="request-dialog" class="admin-dialog request-dialog" aria-labelledby="request-title">
+    <div class="dialog-head">
+      <h2 id="request-title" class="h3">Request</h2>
+      <button class="btn btn-sm btn-ghost dialog-close" type="button" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <form id="request-form" novalidate>
+      <div class="field">
+        <label for="request-field-title">Title</label>
+        <input id="request-field-title" class="input" maxlength="200" autocomplete="off" required>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="request-field-kind">Kind</label>
+          <select id="request-field-kind" class="input select">
+            <option value="feature">Feature</option>
+            <option value="problem">Problem</option>
+          </select>
+        </div>
+        <div class="field" id="request-status-field">
+          <label for="request-field-status">Status</label>
+          <select id="request-field-status" class="input select">
+            <option value="new">New</option>
+            <option value="planned">Planned</option>
+            <option value="building">Building</option>
+            <option value="shipped">Shipped</option>
+            <option value="declined">Declined</option>
+          </select>
+        </div>
+      </div>
+      <div class="field" id="request-shipped-field" hidden>
+        <label for="request-field-shipped">Shipped in</label>
+        <input id="request-field-shipped" class="input" maxlength="200" autocomplete="off" placeholder="iOS 1.0.9, Android 1.0.10">
+      </div>
+      <fieldset class="platform-checks">
+        <legend>Platforms</legend>
+        <label><input type="checkbox" name="platform" value="desktop"> Desktop</label>
+        <label><input type="checkbox" name="platform" value="android"> Android</label>
+        <label><input type="checkbox" name="platform" value="ios"> iPhone</label>
+        <label><input type="checkbox" name="platform" value="web"> Website</label>
+      </fieldset>
+      <div class="field">
+        <label for="request-field-details">Details</label>
+        <textarea id="request-field-details" class="input" rows="3" maxlength="4000" placeholder="What it is, what we found, links to the PR"></textarea>
+      </div>
+      <details id="request-first-ask" class="add-ask">
+        <summary>Who asked</summary>
+        <div id="request-first-ask-fields"></div>
+      </details>
+      <div class="form-row">
+        <button id="request-save" class="btn btn-primary" type="submit">Save</button>
+      </div>
+      <p id="request-status" class="status" role="status" aria-live="polite"></p>
+    </form>
+    <section id="request-asks-section">
+      <h3 class="history-title small">Who asked</h3>
+      <ul id="request-asks" class="asks"></ul>
+      <details class="add-ask">
+        <summary>Add someone else who asked</summary>
+        <form id="ask-form" novalidate>
+          <div id="ask-form-fields"></div>
+          <div class="form-row"><button class="btn btn-sm" type="submit">Add</button></div>
+        </form>
+      </details>
+      <div class="form-row"><button id="request-delete" class="link-button link-danger" type="button">Delete this request</button></div>
+    </section>
   </dialog>
 
 </body>

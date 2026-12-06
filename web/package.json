@@ -11,6 +11,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply urbudget --remote",
     "check": "tsc --noEmit && vitest run",
     "test": "vitest run",
+    "requests": "node scripts/requests.mjs",
     "images": "node scripts/images.mjs",
     "sitemap": "node scripts/sitemap.mjs",
     "release": "node scripts/publish-release.mjs",

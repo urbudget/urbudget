@@ -25,7 +25,7 @@ workflow applies pending migrations before publishing the Worker.
 | **The app** | Free and open source, with every feature. Nothing online is needed to use it. |
 | **Accounts** | Optional and passwordless: an emailed six-digit code signs in a browser (cookie) or the app (token in the app's encrypted vault; its key is protected by the platform). Needed only for Sync. |
 | **Sync ($3/month)** | A Polar subscription bought signed in on `/account/`, or a Google Play or App Store one bought in the Android or iOS app. Each device encrypts whole budgets (Argon2id key from a sync passphrase, XChaCha20-Poly1305) before upload; the server keeps ciphertext and a revision per budget in R2 and never sees a key. Independent edits merge automatically; competing edits to the same field are shown in the app to settle. |
-| **Admin** | `/admin/`, behind Cloudflare Access: look up an account for support, and see Sync subscribers and revenue, user download totals from urbudget.app and the Microsoft Store, with unfiltered GitHub file activity shown separately, the phone apps' installs from Google Play and the App Store, also apart, copies of the app in use and how many come back, page views, link tags, the funnel from a visit to a Sync checkout, each week's numbers for the weekly log, and problems (failed emails and webhooks, rate limits). Everything counted is a daily total, nothing about who: downloads per installer and linking page, GitHub's and Partner Center's download totals (migration 0011), Google Play's and the App Store's installs of the phone apps (migration 0015), page views, update checks, the app's anonymous usage counts (`app_usage`, migration 0011), and sign-ins, emails, checkouts and sync uploads (`events`, migration 0006). |
+| **Admin** | `/admin/`, behind Cloudflare Access: keep the list of feature requests and problems people report (below), look up an account for support, and see Sync subscribers and revenue, user download totals from urbudget.app and the Microsoft Store, with unfiltered GitHub file activity shown separately, the phone apps' installs from Google Play and the App Store, also apart, copies of the app in use and how many come back, page views, link tags, the funnel from a visit to a Sync checkout, each week's numbers for the weekly log, and problems (failed emails and webhooks, rate limits). Everything counted is a daily total, nothing about who: downloads per installer and linking page, GitHub's and Partner Center's download totals (migration 0011), Google Play's and the App Store's installs of the phone apps (migration 0015), page views, update checks, the app's anonymous usage counts (`app_usage`, migration 0011), and sign-ins, emails, checkouts and sync uploads (`events`, migration 0006). |
 | **Payments** | Polar is the merchant of record for Sync: checkout, tax and VAT, receipts, refunds, cancellations (its customer portal). The website loads no payment scripts; checkout happens on Polar's site. In the Android and iOS apps, Google Play and the App Store sell it instead. |
 
 The `licenses` table and its columns (migrations 0001–0006) are no longer read or written; they
@@ -49,6 +49,22 @@ under **Health → Assistant reports**; no email is sent automatically. Daily sc
 removes reports older than 90 days. A report reference lets support locate a deletion request
 without collecting the reporter's account or conversation. Review this inbox as part of
 normal support, investigate harmful output, and remove text when it is no longer needed.
+
+## Requests
+
+One list of feature requests and problems, with who asked for each (migration `0020_requests.sql`):
+`requests` holds the idea, its status (new, planned, building, shipped, declined) and the release
+it shipped in; `request_asks` holds each time someone asked, with where from (an email, a store
+review, or us), their words, the app version and, if they wrote in, their email address, so they
+can be told when it ships. Nothing is linked to an account. The admin page's **Requests** tab
+lists them most-asked first; open one to change it, see who asked, and once it ships, mark each
+person told after replying. When someone asks to be forgotten, **Remove** their ask.
+
+`npm run requests` reads and changes the same tables from a terminal, through wrangler, so Claude
+and other tools can keep the list with you (`npx wrangler login` first; `--local` for `npm run
+dev`'s database). `list`, `show <id>`, `add`, `ask <id>`, `set <id>`, `told <id> <ask id>`; the top
+of `scripts/requests.mjs` lists every option, and the repository's `CLAUDE.md` says how Claude
+uses it. The admin log records every change by request number, never anyone's words or address.
 
 ## Google Play purchases
 
@@ -325,6 +341,7 @@ results in local evidence; [release status](../docs/RELEASE-STATUS.md) tracks pu
 - Logs: `npx wrangler tail`
 - Look at data: `npx wrangler d1 execute urbudget --remote --command "SELECT id, status, current_period_end FROM subscriptions ORDER BY updated_at DESC LIMIT 20"`
 - Something not arriving (a sign-in email, a webhook)? `/admin/` → Health lists what failed in the last 90 days, and how many emails went out against Resend's free plan (100 a day, 3,000 a month).
+- Someone writes in with an idea or a problem: add it, or another ask to the request it matches, under `/admin/` → Requests or with `npm run requests`.
 - Someone writes in about their account or sync: `/admin/` → Accounts shows their sync plan, signed-in devices and synced budgets (sizes only).
 - The weekly numbers: `/admin/` → Overview → Week by week, **Copy** on last week's row, and paste it into the weekly log, which is kept with the private marketing files (not in this repository); add the search and Store columns there.
 - New screenshots after UI changes: follow the screenshot guide, kept with the private marketing files (not in this repository). `scripts/screenshots/shoot.mjs` fails on missing navigation instead of saving the wrong screen.

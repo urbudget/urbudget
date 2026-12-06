@@ -1,5 +1,5 @@
-// The admin page's API, under /api/v1/admin: accounts, the assistant reports inbox, and the
-// numbers worth watching. Every route needs an admin signed in through Cloudflare Access
+// The admin page's API, under /api/v1/admin: accounts, the assistant reports inbox, requests
+// (./requests.ts), and the numbers worth watching. Every route needs an admin signed in through Cloudflare Access
 // (./access.ts), and every change is written to admin_log with who made it.
 import { Hono } from "hono";
 import { requireAdmin } from "./access";
@@ -7,6 +7,7 @@ import { provider, SYNC_STATUSES } from "./billing";
 import { appStoreConfigured, fetchStatus, githubDaily, githubReleases, playReportsConfigured, storeConfigured, type Store } from "./channels";
 import type { AppEnv, Env } from "./env";
 import type { Release } from "./releases";
+import { requests } from "./requests";
 import { ApiError, mondayOf, now } from "./util";
 import { syncUsage } from "./sync";
 
@@ -42,6 +43,7 @@ const text = (value: unknown, max: number) => (typeof value === "string" ? value
 
 export const admin = new Hono<AppEnv>();
 admin.use("*", requireAdmin);
+admin.route("/requests", requests);
 
 /** User-submitted AI reports are private to support. No payload is copied into the admin log. */
 admin.get("/assistant-reports", async (c) => {
