@@ -1,14 +1,27 @@
-// Google Play's and the App Store's install numbers for the admin page. The report files in
-// test/fixtures/stores/ are made up in the shape of the real ones: Play Console's monthly installs
-// reports (an overview with a row a day, a country report with a row a day and country), stored
-// here as UTF-8 and served as UTF-16LE with a byte-order mark like Play's; and an App Store Summary
-// Sales Report (tab-separated), served gzipped like Apple's.
+// Google Play's and the App Store's install numbers for the admin page, the App Store's Sync sales
+// for its Revenue tab, and both stores' star ratings. The report files in test/fixtures/stores/ are
+// made up in the shape of the real ones: Play Console's monthly installs reports (an overview with a
+// row a day, a country report with a row a day and country), stored here as UTF-8 and served as
+// UTF-16LE with a byte-order mark like Play's; and an App Store Summary Sales Report
+// (tab-separated), served gzipped like Apple's.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { app } from "../src/index";
-import { appStoreUnits, playBucket, playInstalls, playMonths, reportText } from "../src/channels";
+import {
+  APP_STORE_COUNTRIES,
+  appStoreSales,
+  appStoreUnits,
+  paidUnits,
+  playBucket,
+  playInstalls,
+  playMonths,
+  playRating,
+  reportText,
+  usdCents,
+  usdRates,
+} from "../src/channels";
 import { base64url, fromBase64url } from "../src/util";
 import { testEnv, type TestEnv } from "./fakes";
 
@@ -36,6 +49,10 @@ let env: TestEnv;
 let requests: { url: string; headers: Headers; body: string }[];
 let google: { token: number; storage: number; files: Map<string, Uint8Array> };
 let apple: { status: number; reports: Map<string, Uint8Array>; notOut: Set<string> };
+/** Apple's public lookup: each country's rating, "invalid" for a code that isn't a storefront. */
+let lookup: { status: number; ratings: Map<string, { average: number; count: number } | "invalid"> };
+/** Frankfurter: units of each currency per dollar, the same every day it has; `days` are the days it has rates for. */
+let rates: { status: number; perDollar: Record<string, number>; days: string[] };
 let rsaKey: string;
 let ecKeys: CryptoKeyPair;
 let ecPem: string;
@@ -61,6 +78,8 @@ beforeEach(async () => {
   requests = [];
   google = { token: 200, storage: 200, files: new Map() };
   apple = { status: 200, reports: new Map(), notOut: new Set() };
+  lookup = { status: 200, ratings: new Map() };
+  rates = { status: 200, perDollar: { EUR: 0.8, SAR: 3.75, JPY: 150 }, days: ["2026-11-13", "2026-11-14", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"] };
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     const url = String(input);
@@ -90,6 +109,26 @@ beforeEach(async () => {
         ? new Response(report, { headers: { "Content-Type": "application/a-gzip" } })
         : Response.json({ errors: [{ status: "404", code: "NOT_FOUND", title: "The specified resource does not exist", detail: "There were no sales for the date specified." }] }, { status: 404 });
     }
+    if (url.startsWith("https://itunes.apple.com/lookup?")) {
+      const query = new URL(url).searchParams;
+      const rating = lookup.ratings.get(query.get("country")!);
+      if (rating === "invalid") return Response.json({ errorMessage: "Invalid value(s) for key(s): [country]" }, { status: 400 });
+      if (lookup.status !== 200) return new Response("", { status: lookup.status });
+      // Apple's lookup has an app's rating fields even when nobody has rated it there.
+      return Response.json({ resultCount: 1, results: [{ trackId: Number(query.get("id")), averageUserRating: rating?.average ?? 0, userRatingCount: rating?.count ?? 0 }] });
+    }
+    if (url.startsWith("https://api.frankfurter.dev/v2/rates?")) {
+      if (rates.status !== 200) return Response.json({ status: rates.status, message: "unavailable" }, { status: rates.status });
+      const query = new URL(url).searchParams;
+      const quotes = query.get("quotes")!.split(",");
+      const unknown = quotes.find((q) => !(q in rates.perDollar));
+      if (unknown) return Response.json({ status: 422, message: `invalid currency: ${unknown}` }, { status: 422 });
+      return Response.json(
+        rates.days
+          .filter((day) => day >= query.get("from")! && day <= query.get("to")!)
+          .flatMap((date) => quotes.map((quote) => ({ date, base: "USD", quote, rate: rates.perDollar[quote] }))),
+      );
+    }
     return new Response("unexpected", { status: 500 });
   });
 });
@@ -103,6 +142,8 @@ const call = (path: string) => app.request(path, {}, env);
 const read = async <T>(response: Response | Promise<Response>) => (await (await response).json()) as T;
 const cron = () => worker.scheduled({} as ScheduledController, env);
 const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
+/** The requests to the stores' reports: the ratings lookup runs every hour beside them. */
+const reportAsks = () => requests.filter((r) => !r.url.startsWith("https://itunes.apple.com/"));
 /** Moves the clock on, and the last attempt back past the three hours a failure waits. */
 const later = (hours: number) => {
   vi.setSystemTime(new Date(Date.now() + hours * 3_600_000));
@@ -233,6 +274,9 @@ describe("phone installs on the admin page", () => {
       "stats/installs/installs_app.urbudget_202610_overview.csv",
       OCTOBER_COUNTRIES,
       NOVEMBER,
+      // Then the ratings reports, newest first: there are none until the app has a rating.
+      "stats/ratings/ratings_app.urbudget_202611_overview.csv",
+      "stats/ratings/ratings_app.urbudget_202610_overview.csv",
     ]);
     expect(files.every((r) => r.headers.get("Authorization") === "Bearer storage-token")).toBe(true);
 
@@ -257,9 +301,9 @@ describe("phone installs on the admin page", () => {
     expect(o.weeks.reduce((n, w) => n + w.android, 0)).toBe(11);
 
     // Once a day is enough.
-    const asked = requests.length;
+    const asked = reportAsks().length;
     await cron();
-    expect(requests.length).toBe(asked);
+    expect(reportAsks().length).toBe(asked);
 
     // The next day, a late day has filled in: the new count replaces the old one.
     google.files.set(NOVEMBER, utf16le(fixture("installs_app.urbudget_202611_overview.csv").replace("2026-11-17,app.urbudget,2,0,0,46,2,", "2026-11-17,app.urbudget,6,0,0,49,5,")));
@@ -278,9 +322,9 @@ describe("phone installs on the admin page", () => {
     expect(d.android.fetched).toMatchObject({ okAt: null, error: expect.stringMatching(/answered 403.*View app information and download bulk reports/) });
 
     // Not asked again for a few hours.
-    const asked = requests.length;
+    const asked = reportAsks().length;
     await cron();
-    expect(requests.length).toBe(asked);
+    expect(reportAsks().length).toBe(asked);
 
     google.storage = 200;
     later(4);
@@ -379,26 +423,26 @@ describe("phone installs on the admin page", () => {
     expect(o.weeks.reduce((n, w) => n + w.ios, 0)).toBe(8);
 
     // Asked again within three hours: nothing.
-    let before = requests.length;
+    let before = reportAsks().length;
     await cron();
-    expect(requests.length).toBe(before);
+    expect(reportAsks().length).toBe(before);
 
     // Three hours after each try (later() puts the last try four hours back), ten more of the 90
     // days, until they're all there; then nothing until tomorrow.
     const caughtUp: string[] = [];
     for (let run = 0; run < 8; run++) {
-      before = requests.length;
+      before = reportAsks().length;
       later(0.1);
       await cron();
-      caughtUp.push(...requests.slice(before).map((r) => new URL(r.url).searchParams.get("filter[reportDate]")!));
+      caughtUp.push(...reportAsks().slice(before).map((r) => new URL(r.url).searchParams.get("filter[reportDate]")!));
     }
     expect(caughtUp.slice(0, 2)).toEqual(["2026-11-04", "2026-11-03"]);
     expect(new Set(caughtUp).size).toBe(73);
     expect(caughtUp.at(-1)).toBe("2026-08-24");
-    before = requests.length;
+    before = reportAsks().length;
     later(0.1);
     await cron();
-    expect(requests.length).toBe(before);
+    expect(reportAsks().length).toBe(before);
   });
 
   it("asks again for a day the App Store hasn't published, instead of counting it as none", async () => {
@@ -480,4 +524,256 @@ it("keeps the Microsoft Store's numbers when store_counts gains its store column
   } finally {
     db.close();
   }
+});
+
+/* ---------- Sync's App Store sales, for the Revenue tab ---------- */
+
+const SALES_HEAD =
+  "Provider\tProvider Country\tSKU\tDeveloper\tTitle\tVersion\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tBegin Date\tEnd Date\tCustomer Currency\tCountry Code\tCurrency of Proceeds\tApple Identifier\tCustomer Price\tPromo Code\tParent Identifier\tSubscription\tPeriod\tCategory\tCMB\tDevice\tSupported Platforms\tProceeds Reason\tPreserved Pricing\tClient\tOrder Type\n";
+/** A Summary Sales Report row; Sync's unless another SKU is given. */
+function salesRow(o: { country: string; currency: string; units: number; price: number; proceeds: number; subscription?: string; sku?: string; type?: string; device?: string }) {
+  const day = "11/20/2026";
+  return [
+    "APPLE", "US", o.sku ?? "app.urbudget.sync.monthly", "UrBudget", "UrBudget Sync", " ", o.type ?? "IAY", o.units, o.proceeds, day, day,
+    o.currency, o.country, o.currency, "6825535999", o.price, "", "app.urbudget", o.subscription ?? "New", "1 Month", "Finance", "",
+    o.device ?? "iPhone", "iOS", "", "", "", "",
+  ].join("\t") + "\n";
+}
+
+interface Revenue {
+  interval: string;
+  start: string;
+  polar: { error?: string; message?: string };
+  appStore: {
+    configured: boolean;
+    since: string | null;
+    through: string | null;
+    totals: Record<string, number>;
+    periods: ({ start: string } & Record<string, number>)[];
+    unconverted: { currency: string; sales: number; proceeds: number }[];
+  };
+}
+
+describe("the App Store's Sync sales", () => {
+  it("adds up the subscription's rows by country and kind, refunds taken off", () => {
+    const report =
+      SALES_HEAD +
+      salesRow({ country: "US", currency: "USD", units: 2, price: 2.99, proceeds: 2.09 }) +
+      salesRow({ country: "US", currency: "USD", units: 1, price: 2.99, proceeds: 2.09, subscription: "Renewal" }) +
+      salesRow({ country: "US", currency: "USD", units: -1, price: 2.99, proceeds: 2.09 }) +
+      salesRow({ country: "DE", currency: "EUR", units: 1, price: 2.99, proceeds: 2.08 }) +
+      salesRow({ country: "DE", currency: "EUR", units: 1, price: 2.99, proceeds: 2.08, device: "iPad" }) +
+      salesRow({ country: "SA", currency: "SAR", units: 1, price: 0, proceeds: 0 }) +
+      salesRow({ country: "JP", currency: "JPY", units: 1, price: 450, proceeds: 315, subscription: "Renewal" }) +
+      // Another product, and the app's own downloads, aren't Sync.
+      salesRow({ country: "US", currency: "USD", units: 4, price: 0.99, proceeds: 0.69, sku: "app.other.monthly" }) +
+      salesRow({ country: "US", currency: "USD", units: 3, price: 0, proceeds: 0, sku: "app.urbudget", type: "1", subscription: "" });
+    const sales = appStoreSales(report);
+    expect(sales).toEqual([
+      { country: "US", kind: "new", customerCurrency: "USD", proceedsCurrency: "USD", units: 2, sales: 5.98, proceeds: 4.18 },
+      { country: "US", kind: "renewal", customerCurrency: "USD", proceedsCurrency: "USD", units: 1, sales: 2.99, proceeds: 2.09 },
+      { country: "US", kind: "refund", customerCurrency: "USD", proceedsCurrency: "USD", units: 1, sales: -2.99, proceeds: -2.09 },
+      { country: "DE", kind: "new", customerCurrency: "EUR", proceedsCurrency: "EUR", units: 2, sales: 5.98, proceeds: 4.16 },
+      { country: "SA", kind: "free", customerCurrency: "SAR", proceedsCurrency: "SAR", units: 1, sales: 0, proceeds: 0 },
+      { country: "JP", kind: "renewal", customerCurrency: "JPY", proceedsCurrency: "JPY", units: 1, sales: 450, proceeds: 315 },
+    ]);
+    // Paid months less refunds; the free month isn't one.
+    expect(paidUnits(sales)).toBe(5);
+    expect(appStoreSales("")).toEqual([]);
+    expect(() => appStoreSales("Provider\tSKU\tUnits\nAPPLE\tapp.urbudget.sync.monthly\t1\n")).toThrow(/no "Developer Proceeds" column/);
+    // An auto-renewable subscription of this app is Sync whatever its SKU, since it's the only one:
+    // the app's rows give its SKU, the subscription's Parent Identifier names it.
+    const app = salesRow({ country: "US", currency: "USD", units: 1, price: 0, proceeds: 0, sku: "urbudget-ios", type: "1", subscription: "" }).replace("6825535999", "6825535486");
+    const other = salesRow({ country: "GB", currency: "GBP", units: 1, price: 2.99, proceeds: 2.09, sku: "sync-monthly", subscription: "Renewal" });
+    expect(appStoreSales(SALES_HEAD + app + other.replace("\tapp.urbudget\t", "\turbudget-ios\t"))).toEqual([
+      { country: "GB", kind: "renewal", customerCurrency: "GBP", proceedsCurrency: "GBP", units: 1, sales: 2.99, proceeds: 2.09 },
+    ]);
+    // Another app's subscription isn't, and neither is one of this app that isn't auto-renewable.
+    expect(appStoreSales(SALES_HEAD + app + other)).toEqual([]);
+    expect(appStoreSales(SALES_HEAD + app + other.replace("\tapp.urbudget\t", "\turbudget-ios\t").replace("\tIAY\t", "\tIA1\t"))).toEqual([]);
+    // The made-up fixture's Sync row: one first month in the US.
+    expect(appStoreSales(fixture("sales-summary-2026-11-20.tsv"))).toEqual([
+      { country: "US", kind: "new", customerCurrency: "USD", proceedsCurrency: "USD", units: 1, sales: 2.99, proceeds: 2.09 },
+    ]);
+  });
+
+  it("turns other currencies into US cents at the day's rate, leaving out a currency without one", async () => {
+    const asked = await usdRates(["EUR", "USD", "TWD", "EUR"], "2026-11-15", "2026-11-20");
+    const frankfurter = requests.filter((r) => r.url.startsWith("https://api.frankfurter.dev/"));
+    // Frankfurter doesn't know TWD here, so it's asked again without it; a week early for weekends.
+    expect(frankfurter.map((r) => Object.fromEntries(new URL(r.url).searchParams))).toEqual([
+      { base: "USD", from: "2026-11-08", to: "2026-11-20", quotes: "EUR,TWD" },
+      { base: "USD", from: "2026-11-08", to: "2026-11-20", quotes: "EUR" },
+    ]);
+    expect([...asked.keys()]).toEqual(["EUR"]);
+    expect(usdCents(asked, "EUR", "2026-11-16", 2.99)).toBe(374);
+    expect(usdCents(asked, "USD", "2026-11-16", 2.99)).toBe(299);
+    expect(usdCents(asked, "TWD", "2026-11-16", 100)).toBeNull();
+
+    // The latest rate on or before the day; before the first, the first.
+    const byDay = new Map([["EUR", [{ day: "2026-11-13", rate: 0.8 }, { day: "2026-11-17", rate: 0.5 }]]]);
+    expect([usdCents(byDay, "EUR", "2026-11-16", 1), usdCents(byDay, "EUR", "2026-11-17", 1), usdCents(byDay, "EUR", "2026-11-01", 1)]).toEqual([125, 200, 125]);
+
+    rates.status = 503;
+    await expect(usdRates(["EUR"], "2026-11-15", "2026-11-20")).rejects.toThrow(/Frankfurter answered 503/);
+    // Only dollars: nothing to ask.
+    const before = requests.length;
+    expect((await usdRates(["USD"], "2026-11-15", "2026-11-20")).size).toBe(0);
+    expect(requests.length).toBe(before);
+  });
+
+  it("keeps the sales from the daily reports and shows them on the Revenue tab beside Polar's", async () => {
+    setUpAppStore();
+    const app = fixture("sales-summary-2026-11-20.tsv").split("\n")[1] + "\n";
+    apple.reports.set(
+      "2026-11-20",
+      await gzip(
+        SALES_HEAD +
+          app +
+          salesRow({ country: "US", currency: "USD", units: 1, price: 2.99, proceeds: 2.09 }) +
+          salesRow({ country: "DE", currency: "EUR", units: 1, price: 2.99, proceeds: 2.08 }) +
+          salesRow({ country: "TW", currency: "TWD", units: 1, price: 100, proceeds: 70, subscription: "Renewal" }),
+      ),
+    );
+    apple.reports.set("2026-11-19", await gzip(SALES_HEAD + salesRow({ country: "US", currency: "USD", units: -1, price: 2.99, proceeds: 2.09 })));
+    await cron();
+
+    const saved = env.DB.sqlite
+      .prepare("SELECT day, country, kind, units, sales, proceeds, sales_usd, proceeds_usd FROM store_sales WHERE store = 'appstore' ORDER BY day, country")
+      .all();
+    expect(saved).toEqual([
+      { day: "2026-11-19", country: "US", kind: "refund", units: 1, sales: -2.99, proceeds: -2.09, sales_usd: -299, proceeds_usd: -209 },
+      { day: "2026-11-20", country: "DE", kind: "new", units: 1, sales: 2.99, proceeds: 2.08, sales_usd: 374, proceeds_usd: 260 },
+      { day: "2026-11-20", country: "TW", kind: "renewal", units: 1, sales: 100, proceeds: 70, sales_usd: null, proceeds_usd: null },
+      { day: "2026-11-20", country: "US", kind: "new", units: 1, sales: 2.99, proceeds: 2.09, sales_usd: 299, proceeds_usd: 209 },
+    ]);
+    const sync = (day: string) =>
+      (env.DB.sqlite.prepare("SELECT count FROM store_counts WHERE store = 'appstore' AND kind = 'sync' AND day = ?").get(day) as { count: number }).count;
+    expect([sync("2026-11-18"), sync("2026-11-19"), sync("2026-11-20")]).toEqual([0, -1, 3]);
+
+    const r = await read<Revenue>(call("/api/v1/admin/revenue?days=30"));
+    // Polar isn't answering in this test: its numbers are missing, the App Store's aren't.
+    expect(r.polar).toMatchObject({ error: "billing_unavailable" });
+    expect(r.appStore).toMatchObject({
+      configured: true,
+      since: "2026-11-05",
+      through: "2026-11-21",
+      totals: { sales: 374, proceeds: 260, new: 2, renewals: 1, refunds: 1, free: 0 },
+      unconverted: [{ currency: "TWD", sales: 100, proceeds: 70 }],
+    });
+    expect(r.appStore.periods).toHaveLength(30);
+    expect(r.appStore.periods[0].start).toBe(r.start);
+    expect(r.appStore.periods.find((p) => p.start === "2026-11-20")).toMatchObject({ sales: 673, proceeds: 469, new: 2, renewals: 1 });
+    expect(r.appStore.periods.find((p) => p.start === "2026-11-19")).toMatchObject({ sales: -299, refunds: 1 });
+
+    // By week and by month, the same money in fewer periods.
+    const weeks = await read<Revenue>(call("/api/v1/admin/revenue?days=90"));
+    expect(weeks.interval).toBe("week");
+    expect(weeks.appStore.periods).toHaveLength(13);
+    expect(weeks.appStore.totals.sales).toBe(374);
+    const months = await read<Revenue>(call("/api/v1/admin/revenue?days=365"));
+    expect(months.appStore.periods.map((p) => p.start).slice(-2)).toEqual(["2026-10-01", "2026-11-01"]);
+    expect(months.appStore.periods.at(-1)).toMatchObject({ sales: 374, proceeds: 260 });
+
+    // A day Apple corrects is replaced, not added to.
+    apple.reports.set("2026-11-19", await gzip(SALES_HEAD));
+    vi.setSystemTime(new Date("2026-11-23T06:00:00Z"));
+    await cron();
+    expect((await read<Revenue>(call("/api/v1/admin/revenue?days=30"))).appStore.totals).toMatchObject({ sales: 673, refunds: 0 });
+  });
+
+  it("saves nothing while there's no exchange rate to be had, and tries again later", async () => {
+    setUpAppStore();
+    rates.status = 503;
+    apple.reports.set("2026-11-20", await gzip(SALES_HEAD + salesRow({ country: "DE", currency: "EUR", units: 1, price: 2.99, proceeds: 2.08 })));
+    await cron();
+    let d = await read<Downloads>(call("/api/v1/admin/downloads"));
+    expect(d.ios.fetched).toMatchObject({ okAt: null, error: expect.stringMatching(/Frankfurter answered 503/) });
+    expect(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM store_sales").get()).toEqual({ n: 0 });
+
+    rates.status = 200;
+    later(4);
+    await cron();
+    d = await read<Downloads>(call("/api/v1/admin/downloads"));
+    expect(d.ios.fetched).toMatchObject({ error: "" });
+    expect((await read<Revenue>(call("/api/v1/admin/revenue?days=30"))).appStore.totals).toMatchObject({ sales: 374, proceeds: 260, new: 1 });
+  });
+
+  it("says the App Store isn't set up on the Revenue tab", async () => {
+    const r = await read<Revenue>(call("/api/v1/admin/revenue?days=30"));
+    expect(r.appStore).toMatchObject({ configured: false, since: null, totals: { sales: 0, proceeds: 0 } });
+    expect(r.appStore.periods).toHaveLength(30);
+  });
+});
+
+/* ---------- Star ratings ---------- */
+
+interface Ratings {
+  appStore: { average: number | null; count: number; countries: { country: string; average: number; count: number }[]; checked: number; of: number };
+  play: { average: number; asOf: string } | null;
+  fetched: Fetched | null;
+}
+const lookups = () => requests.filter((r) => r.url.startsWith("https://itunes.apple.com/lookup?"));
+
+describe("the stores' star ratings", () => {
+  it("adds up the App Store's ratings from every country, a few countries an hour", async () => {
+    lookup.ratings.set("us", { average: 4.5, count: 4 }).set("sa", { average: 5, count: 1 }).set("xk", "invalid");
+    const runs = Math.ceil(APP_STORE_COUNTRIES.length / 8);
+    // Half an hour apart here, so the first countries aren't a day old before the last are asked.
+    for (let run = 0; run < runs; run++) {
+      await cron();
+      vi.setSystemTime(new Date(Date.now() + 1_800_000));
+    }
+    const asked = lookups().map((r) => new URL(r.url).searchParams);
+    expect(asked.map((q) => q.get("id"))).toEqual(APP_STORE_COUNTRIES.map(() => "6825535486"));
+    expect(new Set(asked.map((q) => q.get("country")))).toEqual(new Set(APP_STORE_COUNTRIES));
+    // Every country asked; none again until it's a day old.
+    await cron();
+    expect(lookups()).toHaveLength(APP_STORE_COUNTRIES.length);
+
+    let o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings).toMatchObject({
+      appStore: {
+        average: 4.6,
+        count: 5,
+        countries: [{ country: "US", average: 4.5, count: 4 }, { country: "SA", average: 5, count: 1 }],
+        checked: APP_STORE_COUNTRIES.length,
+        of: APP_STORE_COUNTRIES.length,
+      },
+      play: null,
+      fetched: { error: "" },
+    });
+
+    // A day on, Apple refuses: the next try is three hours later.
+    lookup.status = 503;
+    vi.setSystemTime(new Date(Date.now() + 21 * 3_600_000));
+    await cron();
+    expect(lookups()).toHaveLength(APP_STORE_COUNTRIES.length + 1);
+    await cron();
+    expect(lookups()).toHaveLength(APP_STORE_COUNTRIES.length + 1);
+    o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.fetched!.error).toMatch(/lookup answered 503/);
+    expect(o.ratings.appStore.count).toBe(5);
+    lookup.status = 200;
+    later(4);
+    await cron();
+    expect(lookups()).toHaveLength(APP_STORE_COUNTRIES.length + 9);
+  });
+
+  it("reads Google Play's average from Play Console's ratings report", async () => {
+    expect(playRating("")).toBeNull();
+    expect(() => playRating("Date,Package Name,Daily Average Rating\n2026-11-20,app.urbudget,5\n")).toThrow(/no "Total Average Rating" column/);
+    const report =
+      "Date,Package Name,Daily Average Rating,Total Average Rating\n2026-11-19,app.urbudget,5,4.33\n2026-11-21,app.urbudget,NA,4.25\n2026-11-22,app.other,3,3.1\n2026-11-20,app.urbudget,4,4.3\n";
+    expect(playRating(report)).toEqual({ day: "2026-11-21", average: 4.25 });
+
+    setUpPlay();
+    google.files.set(NOVEMBER, utf16le(fixture("installs_app.urbudget_202611_overview.csv")));
+    google.files.set("stats/ratings/ratings_app.urbudget_202611_overview.csv", utf16le(report));
+    await cron();
+    const o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.play).toEqual({ average: 4.25, asOf: "2026-11-21" });
+    const d = await read<Downloads>(call("/api/v1/admin/downloads"));
+    expect(d.android.fetched).toMatchObject({ error: "" });
+  });
 });

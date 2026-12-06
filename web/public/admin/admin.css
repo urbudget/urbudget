@@ -804,3 +804,8 @@ details.fold .chart-card {
 .link-button.link-danger {
   color: var(--danger);
 }
+
+/* The Revenue table has a column per number of both stores: the period stays on one line. */
+#revenue-table td:first-child {
+  white-space: nowrap;
+}

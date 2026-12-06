@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { requireAdmin } from "./access";
 import { provider, SYNC_STATUSES } from "./billing";
-import { appStoreConfigured, fetchStatus, githubDaily, githubReleases, playReportsConfigured, storeConfigured, type Store } from "./channels";
+import { APP_STORE_COUNTRIES, appStoreConfigured, fetchStatus, githubDaily, githubReleases, playReportsConfigured, storeConfigured, type Store } from "./channels";
 import type { AppEnv, Env } from "./env";
 import type { Release } from "./releases";
 import { requests } from "./requests";
@@ -179,6 +179,33 @@ const phoneStores = (env: Env, status: Awaited<ReturnType<typeof channelSeries>>
   ios: { configured: appStoreConfigured(env), fetched: status.appstore ?? null },
 });
 
+/**
+ * The apps' star ratings as the stores show them. App Store: every country's average and count from
+ * Apple's lookup, added up (an average weighted by count); the store itself shows each country's
+ * own. Google Play: the average in Play Console's ratings report, which has no count.
+ */
+async function storeRatings(db: D1Database) {
+  const rows = await db
+    .prepare("SELECT store, country, average, count, as_of, checked_at FROM store_ratings")
+    .all<{ store: string; country: string; average: number | null; count: number | null; as_of: string | null; checked_at: string }>();
+  const apple = rows.results.filter((r) => r.store === "appstore");
+  const rated = apple.filter((r) => r.count && r.average !== null).sort((a, b) => b.count! - a.count! || a.country.localeCompare(b.country));
+  const count = rated.reduce((n, r) => n + r.count!, 0);
+  const play = rows.results.find((r) => r.store === "play");
+  return {
+    appStore: {
+      average: count ? Math.round((rated.reduce((n, r) => n + r.average! * r.count!, 0) / count) * 100) / 100 : null,
+      count,
+      countries: rated.map((r) => ({ country: r.country.toUpperCase(), average: r.average, count: r.count })),
+      // How many of the App Store's countries have been asked yet, and when the last was.
+      checked: apple.length,
+      of: APP_STORE_COUNTRIES.length,
+      checkedAt: apple.reduce<string | null>((latest, r) => (!latest || r.checked_at > latest ? r.checked_at : latest), null),
+    },
+    play: play && play.average !== null ? { average: play.average, asOf: play.as_of } : null,
+  };
+}
+
 /** Copies used each day, and each week of `weekStarts` (Mondays), as the app reports them. */
 async function activeSeries(db: D1Database, days: string[], weekStarts: string[]) {
   const [daily, weekly, since] = await Promise.all([
@@ -242,6 +269,7 @@ admin.get("/overview", async (c) => {
     tags,
     emails,
     counted,
+    ratings,
   ] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS total FROM users").first<{ total: number }>(),
     db
@@ -297,6 +325,7 @@ admin.get("/overview", async (c) => {
       .all<{ week: string; tag: string; n: number }>(),
     emailsSent(db),
     eventDays(db),
+    storeRatings(db),
   ]);
 
   const sum = <T>(rows: T[], pick: (row: T) => number, where: (row: T) => boolean = () => true) =>
@@ -385,6 +414,8 @@ admin.get("/overview", async (c) => {
       team: sum(downloads.results, (r) => r.n, (r) => r.kind === "team"),
       bots: sum(downloads.results, (r) => r.n, (r) => r.kind === "bot"),
     },
+    // The apps' star ratings in the App Store (every country's, added up) and on Google Play.
+    ratings: { ...ratings, fetched: channels.status.ratings ?? null },
     // Whether Google Play and the App Store are set up and answering, with their first-time installs,
     // last 30 days and the 30 before (also in `downloads`).
     phones: {
@@ -807,11 +838,109 @@ const RANGES: Record<string, { days: number; interval: "day" | "week" | "month" 
   "365": { days: 365, interval: "month" },
 };
 
+/** The first day of each period from `start` to `end`: every day, every 7 days, or each month's first. */
+function periodStarts(start: string, end: string, interval: "day" | "week" | "month") {
+  const starts: string[] = [];
+  for (let d = new Date(`${start}T00:00:00Z`); d.toISOString().slice(0, 10) <= end; ) {
+    starts.push(d.toISOString().slice(0, 10));
+    if (interval === "month") d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
+    else d.setUTCDate(d.getUTCDate() + (interval === "week" ? 7 : 1));
+  }
+  return starts;
+}
+
+/** What the App Store's reports say about Sync, per period or in all: money in US cents, and periods sold. */
+interface AppStoreMoney {
+  sales: number;
+  proceeds: number;
+  new: number;
+  renewals: number;
+  refunds: number;
+  free: number;
+}
+const noMoney = (): AppStoreMoney => ({ sales: 0, proceeds: 0, new: 0, renewals: 0, refunds: 0, free: 0 });
+
+/**
+ * The Sync subscription's App Store sales from `starts[0]` on, per period of `starts` (each running
+ * to the next), from the daily sales summaries in store_sales. Amounts with no exchange rate are
+ * left out of the dollars and listed in their own currency.
+ */
+async function appStoreRevenue(env: Env, starts: string[]) {
+  const db = env.DB;
+  const first = starts[0];
+  const [rows, unconverted, span, status] = await Promise.all([
+    db
+      .prepare(
+        `SELECT day, kind, SUM(units) AS units, SUM(COALESCE(sales_usd, 0)) AS sales, SUM(COALESCE(proceeds_usd, 0)) AS proceeds
+         FROM store_sales WHERE store = 'appstore' AND day >= ?1 GROUP BY day, kind`,
+      )
+      .bind(first)
+      .all<{ day: string; kind: string; units: number; sales: number; proceeds: number }>(),
+    db
+      .prepare(
+        `SELECT currency, ROUND(SUM(sales), 2) AS sales, ROUND(SUM(proceeds), 2) AS proceeds FROM (
+           SELECT customer_currency AS currency, sales, 0 AS proceeds FROM store_sales WHERE store = 'appstore' AND day >= ?1 AND sales_usd IS NULL
+           UNION ALL
+           SELECT proceeds_currency, 0, proceeds FROM store_sales WHERE store = 'appstore' AND day >= ?1 AND proceeds_usd IS NULL
+         ) GROUP BY currency ORDER BY currency`,
+      )
+      .bind(first)
+      .all<{ currency: string; sales: number; proceeds: number }>(),
+    db
+      .prepare("SELECT MIN(day) AS since, MAX(day) AS through FROM store_counts WHERE store = 'appstore' AND kind = 'sync'")
+      .first<{ since: string | null; through: string | null }>(),
+    fetchStatus(db),
+  ]);
+  const periods = starts.map((start) => ({ start, ...noMoney() }));
+  const totals = noMoney();
+  for (const row of rows.results) {
+    let i = 0;
+    while (i + 1 < starts.length && starts[i + 1] <= row.day) i++;
+    for (const into of [periods[i], totals]) {
+      into.sales += row.sales;
+      into.proceeds += row.proceeds;
+      if (row.kind === "new") into.new += row.units;
+      else if (row.kind === "renewal") into.renewals += row.units;
+      else if (row.kind === "refund") into.refunds += row.units;
+      else if (row.kind === "free") into.free += row.units;
+    }
+  }
+  return {
+    configured: appStoreConfigured(env),
+    fetched: status.appstore ?? null,
+    // The days read for sales so far: the reports run a day behind, and history fills in over a day.
+    since: span?.since ?? null,
+    through: span?.through ?? null,
+    totals,
+    periods,
+    unconverted: unconverted.results,
+  };
+}
+
 admin.get("/revenue", async (c) => {
   const range = RANGES[c.req.query("days") ?? "30"] ?? RANGES["30"];
   const start = day(range.days - 1);
-  const metrics = await provider.metrics(c.env, { start, end: day(), interval: range.interval }, METRICS);
-  return c.json({ environment: c.env.BILLING_ENV, interval: range.interval, start, ...metrics });
+  const end = day();
+  // Polar (the website and the desktop app); a failure there doesn't hide the App Store's numbers.
+  let polar: Awaited<ReturnType<typeof provider.metrics>> | { error: string; message: string };
+  try {
+    polar = await provider.metrics(c.env, { start, end, interval: range.interval }, METRICS);
+  } catch (error) {
+    polar = error instanceof ApiError
+      ? { error: error.code, message: error.message }
+      : { error: "billing_unavailable", message: "Polar couldn't be reached. Try again in a minute." };
+  }
+  // The App Store's numbers go into Polar's periods, so both line up; without Polar, the same kind.
+  const starts = "periods" in polar && polar.periods.length
+    ? polar.periods.map((p) => p.start.slice(0, 10))
+    : periodStarts(start, end, range.interval);
+  return c.json({
+    environment: c.env.BILLING_ENV,
+    interval: range.interval,
+    start,
+    polar,
+    appStore: await appStoreRevenue(c.env, starts),
+  });
 });
 
 /* ---------- Health ---------- */

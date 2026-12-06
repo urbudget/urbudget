@@ -269,8 +269,19 @@
         <span id="revenue-source" class="muted small"></span>
       </div>
       <p id="revenue-error" class="notice notice-warn" hidden></p>
+      <p id="revenue-appstore-error" class="notice notice-warn" hidden></p>
       <div id="revenue-tiles" class="tiles"></div>
       <figure class="chart-card chart-wide" id="chart-revenue"></figure>
+      <section class="panel" aria-labelledby="revenue-polar-title">
+        <h2 id="revenue-polar-title" class="h3">Website and desktop app: Polar</h2>
+        <p class="muted small">Polar's own numbers for Sync bought on urbudget.app, from the website or the desktop app.</p>
+        <div id="revenue-polar-tiles" class="tiles"></div>
+      </section>
+      <section class="panel" aria-labelledby="revenue-appstore-title">
+        <h2 id="revenue-appstore-title" class="h3">iPhone: App Store</h2>
+        <p id="revenue-appstore-about" class="muted small">From App Store Connect's daily sales reports (the same ones the Downloads tab reads, with its key): every paid month of Sync, first ones and renewals, and every refund, in every country. They run a day behind: Apple publishes a day by about 13:00 UTC. <b>Sales</b> are what people paid, tax included where Apple collects it; <b>proceeds</b> are what Apple pays after its commission and those taxes. Both are in each country's currency, turned into dollars at that day's reference rate (Frankfurter), so they differ a little from Apple's payments, which convert at payout. Months at no charge, such as an offer code's, cost nothing and are counted apart.</p>
+        <div id="revenue-appstore-tiles" class="tiles"></div>
+      </section>
       <section class="panel">
         <h2 class="h3">Every number, by period</h2>
         <div class="table-wrap"><table class="data-table" id="revenue-table"><thead></thead><tbody></tbody></table></div>
