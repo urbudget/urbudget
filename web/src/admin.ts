@@ -181,7 +181,7 @@ const phoneStores = (env: Env, status: Awaited<ReturnType<typeof channelSeries>>
 
 /**
  * The apps' star ratings as the stores show them. App Store: every country's average and count from
- * Apple's lookup, added up (an average weighted by count); the store itself shows each country's
+ * its App Store page, added up (an average weighted by count); the store itself shows each country's
  * own. Google Play: the average in Play Console's ratings report, which has no count.
  */
 async function storeRatings(db: D1Database) {
