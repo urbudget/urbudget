@@ -4,7 +4,7 @@
 // Partner Center's analytics API; and the phone apps' installs from Google Play's monthly installs
 // reports and the App Store's daily sales summaries. All are totals; none says anything about who.
 // The same App Store summaries carry the Sync subscription's sales, kept for the Revenue tab, and
-// the stores' star ratings are read here too: Apple's public lookup, and Play Console's ratings report.
+// the stores' star ratings are read here too: the App Store's own pages, and Play Console's ratings report.
 import { APP_STORE_APP_ID, APP_STORE_SYNC } from "./billing/apple";
 import { PLAY_PACKAGE, serviceAccountToken } from "./billing/google";
 import type { Env } from "./env";
@@ -756,8 +756,8 @@ export async function fetchAppStore(env: Env) {
 /* ---------- Star ratings ---------- */
 
 /**
- * The App Store's countries (storefronts), as the lookup takes them. Ratings are per country: the
- * lookup gives one country's average and count, and the App Store has no worldwide figure.
+ * The App Store's countries (storefronts), as its pages' addresses name them. Ratings are per
+ * country: each country's page shows that country's average and count, and there's no worldwide figure.
  */
 export const APP_STORE_COUNTRIES = (
   "ae ag ai al am ao ar at au az ba bb be bf bg bh bj bm bn bo br bs bt bw by bz ca cd cg ch ci cl cm cn co cr cv cy cz " +
@@ -767,29 +767,69 @@ export const APP_STORE_COUNTRIES = (
   "tw tz ua ug us uy uz vc ve vg vn vu xk ye za zm zw"
 ).split(" ");
 /**
- * Countries asked each hour, so each is asked about once a day (the 173 take 22 runs). Apple's lookup allows about
- * 20 requests a minute, and a cron run keeps well under the Workers Free plan's 50 fetches.
+ * Countries asked each hour, so each is asked about once a day (the 173 take 22 runs). A cron run keeps
+ * well under the Workers Free plan's 50 fetches.
  */
 const RATINGS_PER_RUN = 8;
-/** How old a country's rating may get before it's asked again (Apple's answers are cached about 16 hours anyway). */
+/** How old a country's rating may get before it's asked again. */
 const RATINGS_EVERY_HOURS = 20;
+/** How much of an App Store page is read for its app details, which come in its first 10 KB or so (of over 500). */
+const PAGE_READ_LIMIT = 256 * 1024;
 
-/** One country's rating from Apple's public lookup: its average and count, 0 where there are none or the app isn't sold. */
-async function appStoreRating(country: string) {
-  const response = await fetch(`https://itunes.apple.com/lookup?id=${APP_STORE_APP_ID}&country=${country}`, {
-    headers: { Accept: "application/json" },
-  });
-  // A country that isn't a storefront is answered 400 ("Invalid value(s) for key(s): [country]").
-  if (response.status === 400) return { average: null, count: 0 };
-  if (!response.ok) throw new Error(`Apple's lookup answered ${response.status} for the App Store's ratings in ${country.toUpperCase()}.`);
-  const body = (await response.json()) as { results?: { averageUserRating?: number; userRatingCount?: number }[] };
-  const app = body.results?.[0];
-  const count = Number(app?.userRatingCount) || 0;
-  return { average: count && typeof app?.averageUserRating === "number" ? app.averageUserRating : null, count };
+/**
+ * The schema.org SoftwareApplication block near the top of an App Store page (`<script
+ * id=software-application type="application/ld+json">`), read without the rest of the page; null
+ * when the page has none.
+ */
+async function pageApp(body: ReadableStream<Uint8Array> | null) {
+  if (!body) return null;
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (text.length < PAGE_READ_LIMIT) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+      const block = /<script\b[^>]*\bid=["']?software-application\b[^>]*>([\s\S]*?)<\/script>/.exec(text);
+      if (block) return JSON.parse(block[1]) as { aggregateRating?: { ratingValue?: unknown; reviewCount?: unknown } };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
 }
 
 /**
- * Asks Apple's public lookup for the App Store countries whose rating is oldest (or never asked),
+ * One country's rating from its App Store page: its average and count, 0 where there are none or the
+ * app isn't sold. Apple's public lookup (itunes.apple.com/lookup) has the same figures but answers
+ * Cloudflare's servers 403. The page's average is rounded to a tenth (4.5 where the lookup says
+ * 4.53); its count is the number of ratings (`reviewCount`, the lookup's userRatingCount).
+ */
+async function appStoreRating(country: string) {
+  const response = await fetch(`https://apps.apple.com/${country}/app/id${APP_STORE_APP_ID}`, { headers: { Accept: "text/html" } });
+  // Where the app isn't sold the page is a 404, and a code that isn't a storefront is sent on to
+  // the US store's page (redirects are followed, and `url` is where they ended).
+  const shown = response.url ? new URL(response.url).pathname.split("/")[1] : country;
+  if (response.status === 404 || shown !== country) {
+    await response.body?.cancel();
+    return { average: null, count: 0 };
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`The App Store's page answered ${response.status} for the ratings in ${country.toUpperCase()}.`);
+  }
+  const app = await pageApp(response.body);
+  if (!app) throw new Error(`The App Store's page in ${country.toUpperCase()} has no app details to read the rating from.`);
+  const count = Number(app.aggregateRating?.reviewCount) || 0;
+  const average = Number(app.aggregateRating?.ratingValue);
+  return { average: count && Number.isFinite(average) ? average : null, count };
+}
+
+/**
+ * Reads the App Store pages of the countries whose rating is oldest (or never asked),
  * a few each hour, so every country is asked about once a day. Needs no key. A failure stops the
  * run and is shown, and the next try is three hours later.
  */

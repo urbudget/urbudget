@@ -49,8 +49,17 @@ let env: TestEnv;
 let requests: { url: string; headers: Headers; body: string }[];
 let google: { token: number; storage: number; files: Map<string, Uint8Array> };
 let apple: { status: number; reports: Map<string, Uint8Array>; notOut: Set<string> };
-/** Apple's public lookup: each country's rating, "invalid" for a code that isn't a storefront. */
-let lookup: { status: number; ratings: Map<string, { average: number; count: number } | "invalid"> };
+/**
+ * The App Store's pages: each country's rating, "invalid" for a code that isn't a storefront (sent
+ * on to the US page), "unsold" where the app isn't sold (a 404). `changed` serves pages without the
+ * app details block; `sent` counts the bytes of pages read.
+ */
+let pages: {
+  status: number;
+  ratings: Map<string, { average: number; count: number } | "invalid" | "unsold">;
+  changed: boolean;
+  sent: number;
+};
 /** Frankfurter: units of each currency per dollar, the same every day it has; `days` are the days it has rates for. */
 let rates: { status: number; perDollar: Record<string, number>; days: string[] };
 let rsaKey: string;
@@ -78,7 +87,7 @@ beforeEach(async () => {
   requests = [];
   google = { token: 200, storage: 200, files: new Map() };
   apple = { status: 200, reports: new Map(), notOut: new Set() };
-  lookup = { status: 200, ratings: new Map() };
+  pages = { status: 200, ratings: new Map(), changed: false, sent: 0 };
   rates = { status: 200, perDollar: { EUR: 0.8, SAR: 3.75, JPY: 150 }, days: ["2026-11-13", "2026-11-14", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"] };
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -109,13 +118,20 @@ beforeEach(async () => {
         ? new Response(report, { headers: { "Content-Type": "application/a-gzip" } })
         : Response.json({ errors: [{ status: "404", code: "NOT_FOUND", title: "The specified resource does not exist", detail: "There were no sales for the date specified." }] }, { status: 404 });
     }
-    if (url.startsWith("https://itunes.apple.com/lookup?")) {
-      const query = new URL(url).searchParams;
-      const rating = lookup.ratings.get(query.get("country")!);
-      if (rating === "invalid") return Response.json({ errorMessage: "Invalid value(s) for key(s): [country]" }, { status: 400 });
-      if (lookup.status !== 200) return new Response("", { status: lookup.status });
-      // Apple's lookup has an app's rating fields even when nobody has rated it there.
-      return Response.json({ resultCount: 1, results: [{ trackId: Number(query.get("id")), averageUserRating: rating?.average ?? 0, userRatingCount: rating?.count ?? 0 }] });
+    const page = /^https:\/\/apps\.apple\.com\/([a-z]{2})\/app\/id(\d+)$/.exec(url);
+    if (page) {
+      const [, country, id] = page;
+      const rating = pages.ratings.get(country);
+      if (rating === "unsold") return new Response("Not Found", { status: 404 });
+      if (pages.status !== 200) return new Response("", { status: pages.status });
+      const shown = rating === "invalid" ? "us" : country;
+      const response = new Response(appStorePage(pages.ratings.get(shown) as { average: number; count: number } | undefined), {
+        headers: { "Content-Type": "text/html" },
+      });
+      // Apple sends the app's address on to its address with the app's name in it (and a code
+      // that isn't a storefront to the US store's); fetch follows, and `url` is where it ended.
+      Object.defineProperty(response, "url", { value: `https://apps.apple.com/${shown}/app/urbudget-envelope-planner/id${id}` });
+      return response;
     }
     if (url.startsWith("https://api.frankfurter.dev/v2/rates?")) {
       if (rates.status !== 200) return Response.json({ status: rates.status, message: "unavailable" }, { status: rates.status });
@@ -138,12 +154,46 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/**
+ * An App Store page in the shape of Apple's: over half a megabyte, the app's schema.org details
+ * near the top (with an aggregateRating only once someone has rated it), handed out a kilobyte at a
+ * time as they're read.
+ */
+function appStorePage(rating?: { average: number; count: number }) {
+  const details = {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "UrBudget: Envelope Planner",
+    description: "UrBudget is an envelope budgeting app for iPhone and iPad.\n\nBudget the money you have.",
+    applicationCategory: "Finance",
+    ...(rating?.count && { aggregateRating: { "@type": "AggregateRating", ratingValue: rating.average, reviewCount: rating.count, bestRating: "5", worstRating: "1" } }),
+    offers: { "@type": "Offer", price: 0, priceCurrency: "USD", category: "free" },
+  };
+  const html =
+    `<!DOCTYPE html><html lang="en-US"><head><meta charset="utf-8"><title>UrBudget: Envelope Planner App - App Store</title>` +
+    `<script id="organization" type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"App Store"}</script>` +
+    `<link rel="stylesheet" href="/assets/index.css">`.repeat(80) +
+    (pages.changed ? "" : `<script id=software-application type="application/ld+json">\n                     ${JSON.stringify(details)}\n</script>`) +
+    `</head><body>${"<div class=\"shelf\"></div>".repeat(25_000)}</body></html>`;
+  const bytes = new TextEncoder().encode(html);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (at >= bytes.length) return controller.close();
+      const chunk = bytes.slice(at, at + 1024);
+      at += chunk.length;
+      pages.sent += chunk.length;
+      controller.enqueue(chunk);
+    },
+  });
+}
+
 const call = (path: string) => app.request(path, {}, env);
 const read = async <T>(response: Response | Promise<Response>) => (await (await response).json()) as T;
 const cron = () => worker.scheduled({} as ScheduledController, env);
 const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
-/** The requests to the stores' reports: the ratings lookup runs every hour beside them. */
-const reportAsks = () => requests.filter((r) => !r.url.startsWith("https://itunes.apple.com/"));
+/** The requests to the stores' reports: the App Store's pages are read for ratings every hour beside them. */
+const reportAsks = () => requests.filter((r) => !r.url.startsWith("https://apps.apple.com/"));
 /** Moves the clock on, and the last attempt back past the three hours a failure waits. */
 const later = (hours: number) => {
   vi.setSystemTime(new Date(Date.now() + hours * 3_600_000));
@@ -713,24 +763,27 @@ interface Ratings {
   play: { average: number; asOf: string } | null;
   fetched: Fetched | null;
 }
-const lookups = () => requests.filter((r) => r.url.startsWith("https://itunes.apple.com/lookup?"));
+const pageAsks = () => requests.filter((r) => r.url.startsWith("https://apps.apple.com/"));
 
 describe("the stores' star ratings", () => {
-  it("adds up the App Store's ratings from every country, a few countries an hour", async () => {
-    lookup.ratings.set("us", { average: 4.5, count: 4 }).set("sa", { average: 5, count: 1 }).set("xk", "invalid");
+  it("adds up the App Store's ratings from every country's page, a few countries an hour", async () => {
+    pages.ratings.set("us", { average: 4.5, count: 4 }).set("sa", { average: 5, count: 1 }).set("xk", "invalid").set("cn", "unsold");
     const runs = Math.ceil(APP_STORE_COUNTRIES.length / 8);
     // Half an hour apart here, so the first countries aren't a day old before the last are asked.
     for (let run = 0; run < runs; run++) {
       await cron();
       vi.setSystemTime(new Date(Date.now() + 1_800_000));
     }
-    const asked = lookups().map((r) => new URL(r.url).searchParams);
-    expect(asked.map((q) => q.get("id"))).toEqual(APP_STORE_COUNTRIES.map(() => "6825535486"));
-    expect(new Set(asked.map((q) => q.get("country")))).toEqual(new Set(APP_STORE_COUNTRIES));
+    const asked = pageAsks().map((r) => new URL(r.url).pathname.split("/"));
+    expect(asked.map((path) => path.slice(2).join("/"))).toEqual(APP_STORE_COUNTRIES.map(() => "app/id6825535486"));
+    expect(new Set(asked.map((path) => path[1]))).toEqual(new Set(APP_STORE_COUNTRIES));
+    // Only the top of each page was read, not the half a megabyte under it.
+    expect(pages.sent / APP_STORE_COUNTRIES.length).toBeLessThan(16 * 1024);
     // Every country asked; none again until it's a day old.
     await cron();
-    expect(lookups()).toHaveLength(APP_STORE_COUNTRIES.length);
+    expect(pageAsks()).toHaveLength(APP_STORE_COUNTRIES.length);
 
+    // XK, which isn't a storefront, is sent on to the US page: it isn't counted twice.
     let o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
     expect(o.ratings).toMatchObject({
       appStore: {
@@ -745,19 +798,32 @@ describe("the stores' star ratings", () => {
     });
 
     // A day on, Apple refuses: the next try is three hours later.
-    lookup.status = 503;
+    pages.status = 503;
     vi.setSystemTime(new Date(Date.now() + 21 * 3_600_000));
     await cron();
-    expect(lookups()).toHaveLength(APP_STORE_COUNTRIES.length + 1);
+    expect(pageAsks()).toHaveLength(APP_STORE_COUNTRIES.length + 1);
     await cron();
-    expect(lookups()).toHaveLength(APP_STORE_COUNTRIES.length + 1);
+    expect(pageAsks()).toHaveLength(APP_STORE_COUNTRIES.length + 1);
     o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
-    expect(o.ratings.fetched!.error).toMatch(/lookup answered 503/);
+    expect(o.ratings.fetched!.error).toMatch(/page answered 503 for the ratings in AE/);
     expect(o.ratings.appStore.count).toBe(5);
-    lookup.status = 200;
+
+    // A page that no longer has the app's details is shown as a failure, not taken for no ratings.
+    pages.status = 200;
+    pages.changed = true;
     later(4);
     await cron();
-    expect(lookups()).toHaveLength(APP_STORE_COUNTRIES.length + 9);
+    expect(pageAsks()).toHaveLength(APP_STORE_COUNTRIES.length + 2);
+    o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.fetched!.error).toMatch(/page in AE has no app details/);
+    expect(o.ratings.appStore.count).toBe(5);
+
+    pages.changed = false;
+    later(4);
+    await cron();
+    expect(pageAsks()).toHaveLength(APP_STORE_COUNTRIES.length + 10);
+    o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.fetched).toMatchObject({ error: "" });
   });
 
   it("reads Google Play's average from Play Console's ratings report", async () => {
