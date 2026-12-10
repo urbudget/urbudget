@@ -3332,6 +3332,8 @@
     <string name="widget_bank_texts_split">%1$s out · %2$s in</string>
     <string name="widget_texts_none">Nothing to review</string>
     <string name="widget_texts_none_detail">Bank texts are read as they arrive.</string>
+    <string name="widget_texts_none_later_detail">New texts wait for you in Bank messages.</string>
+    <string name="widget_texts_new_detail">Open Bank messages to read them.</string>
     <string name="widget_nudge_over_assigned">More is assigned than you have</string>
     <string name="widget_nudge_over_assigned_detail">%1$s too much</string>
     <string name="widget_fix_it">Fix it</string>
@@ -3377,6 +3379,9 @@
     <string name="widget_shopping_end">End</string>
     <string name="widget_spending_name">Spending</string>
     <string name="widget_spending_description">What you\'ve spent today and this month, and a button to add a transaction.</string>
+    <string name="widget_spending_texts_name">Spending and bank texts</string>
+    <string name="widget_spending_texts_description">What you\'ve spent today and this month, and the bank texts waiting for you.</string>
+    <string name="widget_texts_set_up">Set up bank texts</string>
     <string name="widget_week_description">Two sentences from the assistant about your week.</string>
     <string name="widget_target_name">Target</string>
     <string name="widget_target_description">A target filling up, and what it still needs.</string>
@@ -3474,6 +3479,14 @@
     <plurals name="widget_texts_read">
         <item quantity="one">%1$s text read</item>
         <item quantity="other">%1$s texts read</item>
+    </plurals>
+    <plurals name="widget_texts_new">
+        <item quantity="one">%1$s new text</item>
+        <item quantity="other">%1$s new texts</item>
+    </plurals>
+    <plurals name="widget_texts_review">
+        <item quantity="one">Review %1$s text</item>
+        <item quantity="other">Review %1$s texts</item>
     </plurals>
     <plurals name="widget_nudge_needs_category">
         <item quantity="one">%1$s transaction needs a category</item>

@@ -176,6 +176,63 @@ internal class SpendingWidget : MoreWidget(needsMore = false) {
     }
 }
 
+// --- Spending and bank texts ---------------------------------------------------------------------
+
+/**
+ * Spending's two figures with Bank messages under them in place of Add: for someone whose bank texts
+ * bring the transactions in, the button is the texts waiting for review (or new ones not read yet).
+ * Small, the whole widget opens Bank messages; wide, the figures open Reports as Spending's do.
+ */
+internal class SpendingTextsWidget : MoreWidget(needsMore = false) {
+    @Composable
+    override fun More(scope: WidgetScope): Unit = with(scope) {
+        val spentToday = figure(data.spentToday(today))
+        val month = figure(data.spendingSpent)
+        val tall = tallWidget
+        if (!wide) {
+            Card(colors, open(AppLink.BankTexts)) {
+                Column(GlanceModifier.fillMaxSize()) {
+                    Header(colors, w[R.string.widget_spent_today])
+                    Spacer(GlanceModifier.height(figureGap(tall)))
+                    Words(spentToday, colors.text, fitSize(spentToday, bigFigure(tall)), FontWeight.Bold)
+                    Spacer(GlanceModifier.height(3.dp))
+                    Words(w[R.string.widget_spent_month], colors.muted, 12.sp, FontWeight.Medium)
+                    Words(month, colors.text, 15.sp, FontWeight.Bold)
+                    Spacer(GlanceModifier.defaultWeight())
+                    TextsButton(scope, null, GlanceModifier.fillMaxWidth())
+                }
+            }
+            return
+        }
+        Card(colors, null) {
+            Column(GlanceModifier.fillMaxSize()) {
+                Header(colors, w[R.string.widget_spending_name], w.day(today.toString()), action = open(AppLink.Reports))
+                Spacer(GlanceModifier.height(8.dp))
+                Row(GlanceModifier.fillMaxWidth().defaultWeight().clickable(open(AppLink.Reports))) {
+                    Panel(scope, w[R.string.widget_spent_today], spentToday, GlanceModifier.defaultWeight())
+                    Spacer(GlanceModifier.width(7.dp))
+                    Panel(scope, w[R.string.widget_spent_month], month, GlanceModifier.defaultWeight())
+                }
+                Spacer(GlanceModifier.height(8.dp))
+                TextsButton(scope, open(AppLink.BankTexts), GlanceModifier.fillMaxWidth().height(34.dp))
+            }
+        }
+    }
+}
+
+/** Bank messages as one button: what waits for review first, then new texts; quieter when nothing does. */
+@Composable
+private fun TextsButton(s: WidgetScope, action: Action?, modifier: GlanceModifier) {
+    val b = s.data.bankTexts
+    when (b.state) {
+        TextsState.REVIEW -> Button(s.colors, s.w.count(R.plurals.widget_texts_review, b.waiting), action, modifier = modifier, icon = R.drawable.widget_ic_message)
+        TextsState.NEW -> Button(s.colors, s.w.count(R.plurals.widget_texts_new, b.unread), action, modifier = modifier, icon = R.drawable.widget_ic_message)
+        TextsState.NONE -> Button(s.colors, s.w[R.string.widget_texts_none], action, kind = "soft", modifier = modifier, icon = R.drawable.widget_ic_check)
+        TextsState.SET_UP -> Button(s.colors, s.w[R.string.widget_texts_set_up], action, kind = "soft", modifier = modifier, icon = R.drawable.widget_ic_message)
+        TextsState.UNKNOWN -> Button(s.colors, s.w[R.string.sms_title], action, kind = "soft", modifier = modifier, icon = R.drawable.widget_ic_message)
+    }
+}
+
 // --- This week -----------------------------------------------------------------------------------
 
 /** The assistant's weekly note, or how to switch it on. */
@@ -907,6 +964,7 @@ internal class BillCalendarWidget : MoreWidget() {
 // --- Receivers -----------------------------------------------------------------------------------
 
 class SpendingReceiver : UrReceiver() { override val glanceAppWidget: androidx.glance.appwidget.GlanceAppWidget = SpendingWidget() }
+class SpendingTextsReceiver : UrReceiver() { override val glanceAppWidget: androidx.glance.appwidget.GlanceAppWidget = SpendingTextsWidget() }
 class ThisWeekReceiver : UrReceiver() { override val glanceAppWidget: androidx.glance.appwidget.GlanceAppWidget = ThisWeekWidget() }
 class GoalReceiver : UrReceiver() { override val glanceAppWidget: androidx.glance.appwidget.GlanceAppWidget = GoalWidget() }
 class NextBillReceiver : UrReceiver() { override val glanceAppWidget: androidx.glance.appwidget.GlanceAppWidget = NextBillWidget() }

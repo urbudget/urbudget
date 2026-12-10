@@ -144,7 +144,7 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     fun command(method: String, params: JSONObject, done: () -> Unit) {
         error = null
         val failures = vm.operationFailureEpoch
-        vm.runCommand(method, params, done)
+        vm.runCommand(method, params, onSuccess = done)
         vm.afterPending { if (vm.operationFailureEpoch != failures) { saving = false; error = vm.state.value.error ?: Words[R.string.model_action_not_saved] } }
     }
     val record = record@{

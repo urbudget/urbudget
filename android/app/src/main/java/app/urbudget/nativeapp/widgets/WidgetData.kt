@@ -148,9 +148,28 @@ internal data class WidgetAssistant(val connected: Boolean = false, val waiting:
 
 /**
  * Bank texts read and waiting in Bank messages' review: how many, and how many take money and bring
- * it in; and whether the budget reads texts as they arrive at all.
+ * it in. [setUp] is Bank messages set up on this phone (senders chosen, with SMS access), [reading]
+ * whether it also reads texts as they arrive, a choice inside that, and [unread] the texts that came
+ * and aren't read yet. [known] is false when the phone couldn't tell, so the widget doesn't ask to
+ * set up what may well be set up.
  */
-internal data class WidgetBankTexts(val waiting: Int = 0, val out: Int = 0, val inward: Int = 0, val reading: Boolean = false)
+internal data class WidgetBankTexts(val waiting: Int = 0, val out: Int = 0, val inward: Int = 0, val reading: Boolean = false,
+                                    val setUp: Boolean = reading, val unread: Int = 0, val known: Boolean = true) {
+    /** What a widget offers for them, the most pressing first. */
+    val state: TextsState get() = when {
+        waiting > 0 -> TextsState.REVIEW
+        !known -> TextsState.UNKNOWN
+        !setUp -> TextsState.SET_UP
+        unread > 0 -> TextsState.NEW
+        else -> TextsState.NONE
+    }
+}
+
+/**
+ * Bank texts as a widget shows them: read and waiting for review; come and not read yet; set up with
+ * nothing waiting; not set up; or the phone couldn't tell, when it only opens Bank messages.
+ */
+internal enum class TextsState { REVIEW, NEW, NONE, SET_UP, UNKNOWN }
 
 /** How Envelopes chooses its rows: the ones that need attention first, ones pinned, or one group. */
 internal data class EnvelopeChoice(val mode: String = ATTENTION, val pinned: List<String> = emptyList(), val group: String = "") {
@@ -426,7 +445,7 @@ internal class WidgetData(
             val assistant = json.optJSONObject("assistant") ?: JSONObject()
             val note = assistant.optJSONObject("note")
             val waiting = assistant.optJSONObject("waiting")
-            val bank = json.optJSONObject("bankTexts") ?: JSONObject()
+            val bank = json.optJSONObject("bankTexts")
             return WidgetData(
                 month = json.getString("month"), daysInMonth = json.optInt("daysInMonth", 30), name = json.optString("name"),
                 currency = json.optString("currency", "SAR"), readyToAssign = json.optLong("readyToAssign"), needsCategory = json.optInt("needsCategory"),
@@ -456,7 +475,11 @@ internal class WidgetData(
                 settings = WidgetSettings.from(json.optJSONObject("prefs")),
                 assistant = WidgetAssistant(assistant.optBoolean("connected"), waiting?.optInt("count") ?: 0, waiting?.textOrNull("threadId"),
                     waiting?.optJSONArray("titles").strings(), note?.textOrNull("text"), note?.textOrNull("threadId"), note?.textOrNull("writtenAt")),
-                bankTexts = WidgetBankTexts(bank.optInt("waiting"), bank.optInt("out"), bank.optInt("in"), bank.optBoolean("reading")),
+                // A file from before "setUp" was written counted reading as set up.
+                bankTexts = bank?.let {
+                    WidgetBankTexts(it.optInt("waiting"), it.optInt("out"), it.optInt("in"), it.optBoolean("reading"),
+                        it.optBoolean("setUp", it.optBoolean("reading")), it.optInt("unread"))
+                } ?: WidgetBankTexts(known = false),
                 writtenAt = json.optLong("writtenAt"), language = json.optString("language", "en"),
                 day = json.optString("today"), extended = json.has("accounts") && json.has("agenda"),
                 accounts = json.optJSONArray("accounts").objects().map {

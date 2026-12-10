@@ -133,10 +133,11 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     /**
      * Queues a change to the budget that Undo would take back, numbered in [edits] as it's sent.
-     * [onSuccess] runs on the main thread once it's saved and shown, as that change's own callback.
+     * [onSuccess] runs on the main thread once it's saved and shown, as that change's own callback;
+     * [onFailure] once it isn't saved, for a page that showed it ahead to take that back.
      * Not a month change, a reload or a query: those leave what Undo takes back as it was.
      */
-    private fun change(onSuccess: (() -> Unit)? = null, operation: suspend () -> Unit) {
+    private fun change(onSuccess: (() -> Unit)? = null, onFailure: (() -> Unit)? = null, operation: suspend () -> Unit) {
         val edit = edits.sending()
         enqueue {
             try {
@@ -145,7 +146,10 @@ class BudgetViewModel internal constructor(application: Application, private val
                 throw cancel
             } catch (failure: Throwable) {
                 // Saved is saved, shown or not: Undo still takes it back.
-                if (failure !is SavedNotShown) edits.failed(edit)
+                if (failure !is SavedNotShown) {
+                    edits.failed(edit)
+                    if (onFailure != null) withContext(Dispatchers.Main) { onFailure() }
+                }
                 throw failure
             }
             if (onSuccess != null) withContext(Dispatchers.Main) { edits.report(edit, onSuccess) }
@@ -366,11 +370,11 @@ class BudgetViewModel internal constructor(application: Application, private val
         return completion
     }
 
-    fun runCommand(method: String, params: JSONObject = JSONObject(), onSuccess: () -> Unit = {}) {
+    fun runCommand(method: String, params: JSONObject = JSONObject(), onFailure: (() -> Unit)? = null, onSuccess: () -> Unit = {}) {
         val shown = state.value
         // Command parameters are read-only after submission; guards are built from the captured
         // snapshot on the worker so large bulk selections cannot stall Compose input handling.
-        change(onSuccess) {
+        change(onSuccess, onFailure) {
             val request = JSONObject(params.toString())
             val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, method, request)
             publish(repository.command(method, request, guard))

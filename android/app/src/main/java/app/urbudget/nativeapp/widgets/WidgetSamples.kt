@@ -103,7 +103,7 @@ internal object WidgetSamples {
             .put("prefs", WidgetSettings().json())
             .put("assistant", JSONObject().put("connected", true)
                 .put("waiting", JSONObject().put("count", 2).put("titles", JSONArray().put(name("Cover Coffee", "تغطية القهوة")))))
-            .put("bankTexts", JSONObject().put("waiting", 3).put("out", 2).put("in", 1))
+            .put("bankTexts", JSONObject().put("waiting", 3).put("out", 2).put("in", 1).put("setUp", true).put("reading", true))
             .put("writtenAt", System.currentTimeMillis()).put("language", language)
     }
 }

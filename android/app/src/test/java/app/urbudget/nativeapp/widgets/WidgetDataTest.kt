@@ -182,6 +182,54 @@ class WidgetDataTest {
         assertNull(bankTextCounts("{}"))
     }
 
+    @Test fun bankMessagesIsSetUpBySendersAndAccessNotByReadingAsTheyArrive() {
+        // Senders chosen, with SMS access, reading as they arrive off: set up, and what came since waits unread.
+        val byHand = bankTextsState(null, canRead = true, senders = true, auto = false, unread = 4)
+        assertTrue(byHand.getBoolean("setUp"))
+        assertFalse(byHand.getBoolean("reading"))
+        assertEquals(4, byHand.getInt("unread"))
+        assertEquals(0, byHand.getInt("waiting"))
+        assertTrue(bankTextsState(null, canRead = true, senders = true, auto = true, unread = 0).getBoolean("reading"))
+        // No senders, or SMS access taken back: not set up, and nothing counted as new.
+        assertFalse(bankTextsState(null, canRead = true, senders = false, auto = true, unread = 3).getBoolean("setUp"))
+        val revoked = bankTextsState(null, canRead = false, senders = true, auto = true, unread = 3)
+        assertFalse(revoked.getBoolean("setUp"))
+        assertFalse(revoked.getBoolean("reading"))
+        assertEquals(0, revoked.getInt("unread"))
+        assertEquals(0, bankTextsState(null, canRead = true, senders = true, auto = false, unread = -2).getInt("unread"))
+        assertEquals(listOf("a", "b"), reviewIds(JSONObject().put("v", 2).put("ids", JSONArray().put("a").put("b")).toString()))
+        assertEquals(emptyList<String>(), reviewIds(null))
+        assertEquals(emptyList<String>(), reviewIds("not json"))
+    }
+
+    @Test fun bankTextsOfferWhatsMostPressingFirst() {
+        // Read and waiting for review comes before anything else, even with new ones behind it.
+        assertEquals(TextsState.REVIEW, WidgetBankTexts(waiting = 2, setUp = true, unread = 5).state)
+        assertEquals(TextsState.NEW, WidgetBankTexts(setUp = true, unread = 5).state)
+        assertEquals(TextsState.NONE, WidgetBankTexts(setUp = true).state)
+        assertEquals(TextsState.SET_UP, WidgetBankTexts(setUp = false, unread = 5).state)
+        assertEquals(TextsState.UNKNOWN, WidgetBankTexts(known = false).state)
+        // Without SMS access Bank messages shows no review, so a saved one isn't counted either.
+        val draft = JSONObject().put("v", 2).put("analysis", JSONObject().put("items", JSONArray()
+            .put(JSONObject().put("disposition", "transaction").put("transaction", JSONObject().put("amount", "-12.50"))))).toString()
+        assertEquals(1, bankTextsState(draft, canRead = true, senders = true, auto = false, unread = 0).getInt("waiting"))
+        assertEquals(TextsState.SET_UP, data(bank = bankTextsState(draft, canRead = false, senders = true, auto = false, unread = 0)).bankTexts.state)
+    }
+
+    @Test fun theBankMessagesWidgetOnlyAsksToSetUpWhenItKnowsItIsnt() {
+        val byHand = data(bank = bankTextsState(null, canRead = true, senders = true, auto = false, unread = 2)).bankTexts
+        assertTrue(byHand.setUp)
+        assertFalse(byHand.reading)
+        assertEquals(2, byHand.unread)
+        assertTrue(byHand.known)
+        assertFalse(data(bank = bankTextsState(null, canRead = true, senders = false, auto = false, unread = 0)).bankTexts.setUp)
+        // Couldn't be told (no bankTexts in the file): not known, so not "not set up".
+        assertFalse(data(bank = null).bankTexts.known)
+        // A file written before "setUp": reading as they arrive was what counted.
+        assertTrue(data(bank = JSONObject().put("waiting", 0).put("reading", true)).bankTexts.setUp)
+        assertFalse(data(bank = JSONObject().put("waiting", 0).put("reading", false)).bankTexts.setUp)
+    }
+
     @Test fun theWeeklyNoteIsDueFromSundayEvening() {
         val zone = ZoneId.of("Asia/Riyadh")
         val thursday = ZonedDateTime.of(2026, 12, 17, 9, 0, 0, 0, zone)
