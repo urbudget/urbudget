@@ -139,6 +139,8 @@ async function channelSeries(env: Env, days: string[]) {
     // The phone apps, from the stores' own reports. Never part of the desktop numbers below.
     playUserInstalls: perDay(days, counted("play", "user_installs")),
     playDeviceInstalls: perDay(days, counted("play", "device_installs")),
+    playUpdates: perDay(days, counted("play", "updates")),
+    playUninstalls: perDay(days, counted("play", "user_uninstalls")),
     appStoreDownloads: perDay(days, counted("appstore", "downloads")),
     appStoreRedownloads: perDay(days, counted("appstore", "redownloads")),
     appStoreUpdates: perDay(days, counted("appstore", "updates")),
@@ -182,7 +184,9 @@ const phoneStores = (env: Env, status: Awaited<ReturnType<typeof channelSeries>>
 /**
  * The apps' star ratings as the stores show them. App Store: every country's average and count from
  * its App Store page, added up (an average weighted by count); the store itself shows each country's
- * own. Google Play: the average in Play Console's ratings report, which has no count.
+ * own. Google Play: the count from Play's page (every country's together), and the average from Play
+ * Console's ratings report (all of them, `asOf` its latest day), or else the one Play's page shows in
+ * the US. Play's page has no rating until Play has enough to show one; the report has one from the first.
  */
 async function storeRatings(db: D1Database) {
   const rows = await db
@@ -191,7 +195,8 @@ async function storeRatings(db: D1Database) {
   const apple = rows.results.filter((r) => r.store === "appstore");
   const rated = apple.filter((r) => r.count && r.average !== null).sort((a, b) => b.count! - a.count! || a.country.localeCompare(b.country));
   const count = rated.reduce((n, r) => n + r.count!, 0);
-  const play = rows.results.find((r) => r.store === "play");
+  const report = rows.results.find((r) => r.store === "play" && r.country === "" && r.average !== null);
+  const page = rows.results.find((r) => r.store === "play" && r.country === "us");
   return {
     appStore: {
       average: count ? Math.round((rated.reduce((n, r) => n + r.average! * r.count!, 0) / count) * 100) / 100 : null,
@@ -202,7 +207,18 @@ async function storeRatings(db: D1Database) {
       of: APP_STORE_COUNTRIES.length,
       checkedAt: apple.reduce<string | null>((latest, r) => (!latest || r.checked_at > latest ? r.checked_at : latest), null),
     },
-    play: play && play.average !== null ? { average: play.average, asOf: play.as_of } : null,
+    // Null until there's a rating to show, from either.
+    play:
+      report || (page && (page.count || page.average !== null))
+        ? {
+            average: report?.average ?? page?.average ?? null,
+            // Where the average is from: Play Console's report on that day, or Play's page (null).
+            asOf: report?.as_of ?? null,
+            // Null until Play's page has been read.
+            count: page ? (page.count ?? 0) : null,
+            checkedAt: page?.checked_at ?? null,
+          }
+        : null,
   };
 }
 
@@ -415,7 +431,8 @@ admin.get("/overview", async (c) => {
       bots: sum(downloads.results, (r) => r.n, (r) => r.kind === "bot"),
     },
     // The apps' star ratings in the App Store (every country's, added up) and on Google Play.
-    ratings: { ...ratings, fetched: channels.status.ratings ?? null },
+    // How the App Store's pages last answered, and Google Play's.
+    ratings: { ...ratings, fetched: channels.status.ratings ?? null, playFetched: channels.status.playpage ?? null },
     // Whether Google Play and the App Store are set up and answering, with their first-time installs,
     // last 30 days and the 30 before (also in `downloads`).
     phones: {
@@ -652,11 +669,14 @@ admin.get("/downloads", async (c) => {
     },
     // The phone apps, from the stores' own reports; their first-time installs are in `total`, not `desktop`. Android: Play Console's
     // monthly installs reports ("Daily User Installs" are first-time installs by a person, on any
-    // device). iOS: the App Store's daily sales summaries (first-time downloads, re-downloads, updates).
+    // device; then device installs, updates and people's uninstalls). iOS: the App Store's daily
+    // sales summaries (first-time downloads, re-downloads, updates).
     android: {
       ...phones.android,
       userInstalls: channels.playUserInstalls,
       deviceInstalls: channels.playDeviceInstalls,
+      updates: channels.playUpdates,
+      uninstalls: channels.playUninstalls,
       since: storeSince.play ?? null,
     },
     ios: {

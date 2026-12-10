@@ -378,12 +378,14 @@ const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const stars = (average) => `★ ${Number(average).toFixed(1)}`;
 
 /**
- * The stores' star ratings: the App Store's, every country's added up (the store shows each
- * country's own), with the countries that have any; and Google Play's average, which comes without
- * a count.
+ * The stores' star ratings, both stores' together: the App Store's, every country's added up (the
+ * store shows each country's own), with the countries that have any; and Google Play's, its count
+ * from Play's page (every country's) and its average from Play Console's report, or else the one
+ * Play's page shows in the US. Play's page shows no rating until Play has a few; its report does.
  */
 function ratingsTile(r) {
   const a = r.appStore;
+  const p = r.play;
   const countries = a.countries.slice(0, 3).map((c) => `${regionNames.of(c.country) ?? c.country} ${stars(c.average)} (${num(c.count)})`);
   if (a.countries.length > 3) countries.push(`${num(a.countries.length - 3)} more`);
   const appStore = a.count
@@ -391,12 +393,24 @@ function ratingsTile(r) {
     : a.checked
       ? `App Store: none yet in ${num(a.checked)} of ${num(a.of)} countries`
       : "App Store: not asked yet";
-  const play = r.play ? `Google Play ${stars(r.play.average)}, no count in Play's report` : "Google Play: none yet";
-  const failed = r.fetched?.error ? ` · Last check failed: ${r.fetched.error}` : "";
+  const play = !p
+    ? r.playFetched?.okAt ? "Google Play: none yet" : "Google Play: not asked yet"
+    : p.count
+      ? `Google Play: ${plural(p.count, "rating")}, ${stars(p.average)}${p.asOf ? "" : " in the US"}`
+      : p.average !== null
+        ? `Google Play: ${stars(p.average)} in Play Console, too few for Play to show yet`
+        : "Google Play: none yet";
+  // An average over both stores where each has a count; Play's alone where it has none.
+  const counted = [a.count ? [a.average, a.count] : null, p?.count && p.average !== null ? [p.average, p.count] : null].filter(Boolean);
+  const ratings = counted.reduce((n, [, count]) => n + count, 0);
+  const failed = [
+    r.fetched?.error ? ` · App Store's last check failed: ${r.fetched.error}` : "",
+    r.playFetched?.error ? ` · Google Play's last check failed: ${r.playFetched.error}` : "",
+  ].join("");
   return {
     label: "Store ratings",
-    value: a.count ? stars(a.average) : r.play ? stars(r.play.average) : "—",
-    sub: `${appStore} · ${play}${failed}`,
+    value: ratings ? stars(counted.reduce((n, [average, count]) => n + average * count, 0) / ratings) : p?.average != null ? stars(p.average) : "—",
+    sub: `${ratings ? `${plural(ratings, "rating")} · ` : ""}${appStore} · ${play}${failed}`,
   };
 }
 
@@ -1219,7 +1233,7 @@ function downloadSources(d, opens) {
           "Google Play",
           d.android.fetched,
           "the Worker reads Play Console's installs reports once a day.",
-          "first-time installs from Play Console's monthly installs reports, read daily for this month and last. Days land 3 to 7 days late, and testers' installs count too.",
+          "first-time installs, device installs, updates and uninstalls from Play Console's monthly installs reports, read daily for this month and last. Days land 3 to 7 days late, and testers' installs count too.",
         )
       : statusItem(
           "Not set up",
@@ -1293,7 +1307,12 @@ loaders.downloads = async () => {
       sub: d.store.partnerCenter ? `Acquisitions · ${num(in30(d.store.installs))} installs` : "Clicks on the site's Store button",
       trend: [in30(store), before30(store)],
     },
-    phoneStoreTile("android", d.android, android, `First-time installs · ${num(in30(d.android.deviceInstalls))} device installs`),
+    phoneStoreTile(
+      "android",
+      d.android,
+      android,
+      `First-time installs · ${num(in30(d.android.deviceInstalls))} device installs · ${num(in30(d.android.updates))} updates · ${num(in30(d.android.uninstalls))} uninstalls`,
+    ),
     phoneStoreTile("ios", d.ios, ios, `First-time downloads · ${num(in30(d.ios.redownloads))} re-downloads · ${num(in30(d.ios.updates))} updates`),
     {
       label: "First opens, 30 days",
@@ -1376,7 +1395,7 @@ loaders.downloads = async () => {
         "Google Play",
         phoneMissing(d.android)
           ? "First-time installs, from Play Console's installs reports"
-          : `First-time installs, from Play Console · ${num(in30(d.android.deviceInstalls))} device installs, 30 days`,
+          : `First-time installs, from Play Console · ${num(in30(d.android.deviceInstalls))} device installs · ${num(in30(d.android.updates))} updates · ${num(in30(d.android.uninstalls))} uninstalls, 30 days`,
         android,
         opens.android,
         phoneMissing(d.android),
