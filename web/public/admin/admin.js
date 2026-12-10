@@ -378,39 +378,43 @@ const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const stars = (average) => `★ ${Number(average).toFixed(1)}`;
 
 /**
- * The stores' star ratings, both stores' together: the App Store's, every country's added up (the
- * store shows each country's own), with the countries that have any; and Google Play's, its count
- * from Play's page (every country's) and its average from Play Console's report, or else the one
- * Play's page shows in the US. Play's page shows no rating until Play has a few; its report does.
+ * The App Store's star ratings: every country's added up (the store shows each country's own), with
+ * the countries that have any.
  */
-function ratingsTile(r) {
+function appStoreRatingsTile(r) {
   const a = r.appStore;
-  const p = r.play;
   const countries = a.countries.slice(0, 3).map((c) => `${regionNames.of(c.country) ?? c.country} ${stars(c.average)} (${num(c.count)})`);
   if (a.countries.length > 3) countries.push(`${num(a.countries.length - 3)} more`);
-  const appStore = a.count
-    ? `App Store: ${plural(a.count, "rating")}, ${countries.join(", ")}`
+  const sub = a.count
+    ? `${plural(a.count, "rating")} · ${countries.join(", ")}`
     : a.checked
-      ? `App Store: none yet in ${num(a.checked)} of ${num(a.of)} countries`
-      : "App Store: not asked yet";
-  const play = !p
-    ? r.playFetched?.okAt ? "Google Play: none yet" : "Google Play: not asked yet"
-    : p.count
-      ? `Google Play: ${plural(p.count, "rating")}, ${stars(p.average)}${p.asOf ? "" : " in the US"}`
-      : p.average !== null
-        ? `Google Play: ${stars(p.average)} in Play Console, too few for Play to show yet`
-        : "Google Play: none yet";
-  // An average over both stores where each has a count; Play's alone where it has none.
-  const counted = [a.count ? [a.average, a.count] : null, p?.count && p.average !== null ? [p.average, p.count] : null].filter(Boolean);
-  const ratings = counted.reduce((n, [, count]) => n + count, 0);
-  const failed = [
-    r.fetched?.error ? ` · App Store's last check failed: ${r.fetched.error}` : "",
-    r.playFetched?.error ? ` · Google Play's last check failed: ${r.playFetched.error}` : "",
-  ].join("");
+      ? `None yet in ${num(a.checked)} of ${num(a.of)} countries`
+      : "Not asked yet";
   return {
-    label: "Store ratings",
-    value: ratings ? stars(counted.reduce((n, [average, count]) => n + average * count, 0) / ratings) : p?.average != null ? stars(p.average) : "—",
-    sub: `${ratings ? `${plural(ratings, "rating")} · ` : ""}${appStore} · ${play}${failed}`,
+    label: "App Store ratings",
+    value: a.count ? stars(a.average) : "—",
+    sub: `${sub}${r.fetched?.error ? ` · Last check failed: ${r.fetched.error}` : ""}`,
+  };
+}
+
+/**
+ * Google Play's star ratings: the count from Play's page (every country's together), and the average
+ * from Play Console's report, or else the one Play's page shows in the US. Play's page shows no
+ * rating until Play has a few; its report has one from the first.
+ */
+function playRatingsTile(r) {
+  const p = r.play;
+  const sub = !p
+    ? r.playFetched?.okAt ? "None yet" : "Not asked yet"
+    : p.count
+      ? `${plural(p.count, "rating")}, every country's${p.asOf ? "" : " · the average Play shows in the US"}`
+      : p.average !== null
+        ? "From Play Console: too few for Play to show yet"
+        : "None yet";
+  return {
+    label: "Google Play ratings",
+    value: p?.average != null ? stars(p.average) : "—",
+    sub: `${sub}${r.playFetched?.error ? ` · Last check failed: ${r.playFetched.error}` : ""}`,
   };
 }
 
@@ -466,7 +470,8 @@ loaders.overview = async () => {
       sub: "Opened at Polar, paid or not",
       trend: [o.funnel.checkouts, p.checkouts],
     },
-    ratingsTile(o.ratings),
+    playRatingsTile(o.ratings),
+    appStoreRatingsTile(o.ratings),
   ]);
 
   const notes = [];
