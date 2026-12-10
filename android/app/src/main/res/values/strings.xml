@@ -3332,6 +3332,8 @@
     <string name="widget_bank_texts_split">%1$s out · %2$s in</string>
     <string name="widget_texts_none">Nothing to review</string>
     <string name="widget_texts_none_detail">Bank texts are read as they arrive.</string>
+    <string name="widget_texts_none_later_detail">New texts wait for you in Bank messages.</string>
+    <string name="widget_texts_new_detail">Open Bank messages to read them.</string>
     <string name="widget_nudge_over_assigned">More is assigned than you have</string>
     <string name="widget_nudge_over_assigned_detail">%1$s too much</string>
     <string name="widget_fix_it">Fix it</string>
@@ -3474,6 +3476,10 @@
     <plurals name="widget_texts_read">
         <item quantity="one">%1$s text read</item>
         <item quantity="other">%1$s texts read</item>
+    </plurals>
+    <plurals name="widget_texts_new">
+        <item quantity="one">%1$s new text</item>
+        <item quantity="other">%1$s new texts</item>
     </plurals>
     <plurals name="widget_nudge_needs_category">
         <item quantity="one">%1$s transaction needs a category</item>

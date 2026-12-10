@@ -690,18 +690,27 @@ internal class BankMessagesWidget : UrWidget() {
                     Words(w[R.string.widget_bank_texts_split, b.out.toString(), b.inward.toString()], colors.muted, 12.sp)
                     Spacer(GlanceModifier.defaultWeight())
                     Button(colors, w[R.string.common_review], null, modifier = GlanceModifier.fillMaxWidth())
-                } else if (b.reading) {
+                } else if (b.setUp && b.unread > 0) {
+                    // Set up, and texts came that aren't read: opening Bank messages reads them.
+                    Badge(colors, R.drawable.widget_ic_message, Tone.ACCENT, 32.dp)
+                    Spacer(GlanceModifier.height(6.dp))
+                    Words(w.count(R.plurals.widget_texts_new, b.unread), colors.text, 15.sp, FontWeight.Bold)
+                    Words(w[R.string.widget_texts_new_detail], colors.muted, 12.sp, lines = 2)
+                    Spacer(GlanceModifier.defaultWeight())
+                    Button(colors, w[R.string.common_open], null, modifier = GlanceModifier.fillMaxWidth())
+                } else if (b.setUp) {
                     Badge(colors, R.drawable.widget_ic_check, Tone.POSITIVE, 32.dp)
                     Spacer(GlanceModifier.height(6.dp))
                     Words(w[R.string.widget_texts_none], colors.text, 14.sp, FontWeight.Bold, lines = 2)
-                    Words(w[R.string.widget_texts_none_detail], colors.muted, 12.sp, lines = 3)
+                    Words(w[if (b.reading) R.string.widget_texts_none_detail else R.string.widget_texts_none_later_detail], colors.muted, 12.sp, lines = 3)
                 } else {
-                    // Not reading texts (never set up, or the permission was taken back): say what it does.
+                    // Not set up (no senders, or the permission was taken back): say what it does. When
+                    // the phone couldn't tell, the button only opens the page.
                     Badge(colors, R.drawable.widget_ic_message, Tone.ACCENT, 32.dp)
                     Spacer(GlanceModifier.height(6.dp))
                     Words(w[R.string.sms_detail], colors.text, 14.sp, FontWeight.Bold, lines = 2)
                     Spacer(GlanceModifier.defaultWeight())
-                    Button(colors, w[R.string.widget_set_up], null, kind = "soft", modifier = GlanceModifier.fillMaxWidth())
+                    Button(colors, w[if (b.known) R.string.widget_set_up else R.string.common_open], null, kind = "soft", modifier = GlanceModifier.fillMaxWidth())
                 }
             }
         }

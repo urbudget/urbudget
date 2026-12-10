@@ -116,18 +116,21 @@ internal object WidgetRefresher {
     }
 
     /**
-     * Bank messages for the open budget: whether it reads texts as they arrive (switched on, with
-     * the permission), and its review: how many wait, and which way their money goes.
+     * Bank messages for the open budget ([bankTextsState]): whether it's set up and reads texts as
+     * they arrive, its review (how many wait, and which way their money goes) and the texts not read
+     * yet. Null when it can't be told, which the widget doesn't take for "not set up".
      */
     private fun bankTexts(context: Context): JSONObject? = runCatching {
         val identity = (NativeServices.call("native_budget_status") as JSONObject).optString("databasePath").takeIf { it.isNotEmpty() } ?: return null
-        val (draft, reading) = kotlinx.coroutines.runBlocking(smsStorageLane) {
+        val canRead = app.urbudget.nativeapp.SmsReader.canRead(context)
+        kotlinx.coroutines.runBlocking(smsStorageLane) {
             val inbox = SmsInbox.get(context)
-            inbox.state(identity, "draft") to (identity in inbox.reading())
+            val draft = inbox.state(identity, "draft")
+            // The review's texts are read; the rest of what waits isn't.
+            val inReview = inbox.waiting(identity, reviewIds(draft)).size
+            bankTextsState(draft, canRead, inbox.sources(identity).isNotEmpty(), inbox.state(identity, "auto") == "on", inbox.pendingCount(identity) - inReview)
         }
-        (bankTextCounts(draft) ?: JSONObject().put("waiting", 0).put("out", 0).put("in", 0))
-            .put("reading", reading && app.urbudget.nativeapp.SmsReader.canRead(context))
-    }.getOrNull()
+    }.onFailure { Log.w("UrBudgetWidgets", "Bank messages not read for the widgets: ${it.javaClass.simpleName}") }.getOrNull()
 
     private fun language(context: Context): String = runCatching { app.urbudget.nativeapp.Words[R.string.language_code] }
         .getOrElse { context.getString(R.string.language_code) }
@@ -163,6 +166,24 @@ internal fun composeFile(snapshot: JSONObject, format: WidgetFormat, settings: W
     file.put("format", format.json()).put("prefs", settings.json()).put("assistant", assistant)
     if (bank != null) file.put("bankTexts", bank)
     return file.put("writtenAt", writtenAt).put("language", language)
+}
+
+/**
+ * What the Bank messages widget is told about a budget: the review's counts ([bankTextCounts]);
+ * whether it's set up, which is senders chosen with SMS access, as Bank messages and the assistant
+ * count it; whether it reads texts as they arrive ("auto"), a choice made inside that set-up, not
+ * the set-up itself; and how many texts came that aren't read yet.
+ */
+internal fun bankTextsState(draft: String?, canRead: Boolean, senders: Boolean, auto: Boolean, unread: Int): JSONObject {
+    val setUp = canRead && senders
+    return (bankTextCounts(draft) ?: JSONObject().put("waiting", 0).put("out", 0).put("in", 0))
+        .put("setUp", setUp).put("reading", setUp && auto).put("unread", if (setUp) unread.coerceAtLeast(0) else 0)
+}
+
+/** The texts in Bank messages' review draft (SmsBatch.saved), by id. */
+internal fun reviewIds(draft: String?): List<String> {
+    val ids = draft?.let { runCatching { JSONObject(it) }.getOrNull() }?.optJSONArray("ids") ?: return emptyList()
+    return (0 until ids.length()).map(ids::optString).filter(String::isNotEmpty)
 }
 
 /**
