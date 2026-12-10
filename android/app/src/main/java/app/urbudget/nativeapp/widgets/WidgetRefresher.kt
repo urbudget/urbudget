@@ -176,7 +176,8 @@ internal fun composeFile(snapshot: JSONObject, format: WidgetFormat, settings: W
  */
 internal fun bankTextsState(draft: String?, canRead: Boolean, senders: Boolean, auto: Boolean, unread: Int): JSONObject {
     val setUp = canRead && senders
-    return (bankTextCounts(draft) ?: JSONObject().put("waiting", 0).put("out", 0).put("in", 0))
+    // Without SMS access Bank messages shows no review, so the widgets don't offer one.
+    return ((if (canRead) bankTextCounts(draft) else null) ?: JSONObject().put("waiting", 0).put("out", 0).put("in", 0))
         .put("setUp", setUp).put("reading", setUp && auto).put("unread", if (setUp) unread.coerceAtLeast(0) else 0)
 }
 

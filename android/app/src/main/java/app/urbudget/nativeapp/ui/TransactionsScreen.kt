@@ -8,6 +8,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -156,6 +158,48 @@ private class ApprovalWatch {
         val before = if (account == this.account) count else -1
         approvedIn = if (content.awaiting == 0 && (before > 0 || approvedIn != null && before == 0)) content else null
         seen = content; this.account = account; count = content.awaiting
+    }
+}
+
+/** Of [approving], the ones [lines] still show waiting for approval: approved here, ahead of the save. */
+private fun approvedAhead(lines: List<RegisterLine>?, approving: Set<String>): Set<String> =
+    if (approving.isEmpty() || lines == null) emptySet() else lines.mapNotNullTo(HashSet()) { line -> (line as? TxLine)?.takeIf { !it.approved && it.id in approving }?.id }
+
+/** [lines] without the transactions in [gone], and without a day's band that's left with none under it. */
+private fun withoutApproved(lines: List<RegisterLine>?, gone: Set<String>): List<RegisterLine>? {
+    if (lines == null || gone.isEmpty()) return lines
+    val kept = lines.filterNot { it is TxLine && it.id in gone }
+    return kept.filterIndexed { index, line -> line !is DayLine || kept.getOrNull(index + 1) is TxLine }
+}
+
+/**
+ * The notice counting transactions to approve. The card stays put as they're approved, so it never
+ * blinks: its words roll with the count (up as it falls, down as it rises), and once none are left it
+ * turns green with a tick and lets its Review go, before the list folds it away.
+ */
+@Composable
+private fun ApprovalNotice(count: Int, review: () -> Unit, modifier: Modifier) {
+    val done = count == 0
+    val fill by animateColorAsState(if (done) ur.positiveSoft else ur.accentSoft, tween(280), label = "to approve fill")
+    val ink by animateColorAsState(if (done) ur.positive else ur.accent, tween(280), label = "to approve ink")
+    // As tall with its Review as without, so turning to the tick doesn't move what's under it.
+    Row(modifier.fillMaxWidth().defaultMinSize(minHeight = 60.dp).clip(RoundedCornerShape(18.dp)).background(fill)
+        .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Crossfade(done, animationSpec = tween(220), label = "to approve icon") { finished ->
+            Icon(if (finished) Icons.Outlined.CheckCircle else Icons.Outlined.NewReleases, null, Modifier.size(20.dp), tint = ink)
+        }
+        Spacer(Modifier.width(10.dp))
+        AnimatedContent(count, Modifier.weight(1f), transitionSpec = {
+            val falling = targetState < initialState
+            ((slideInVertically(tween(240)) { if (falling) it / 2 else -it / 2 } + fadeIn(tween(200))) togetherWith
+                (slideOutVertically(tween(240)) { if (falling) -it / 2 else it / 2 } + fadeOut(tween(140)))).using(SizeTransform(clip = false))
+        }, contentAlignment = Alignment.CenterStart, label = "to approve count") { shown ->
+            Text(if (shown > 0) countText(R.plurals.transactions_to_approve, shown) else stringResource(R.string.transactions_all_approved),
+                Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = ur.text)
+        }
+        AnimatedVisibility(!done, enter = fadeIn(tween(180)) + expandHorizontally(tween(220)), exit = fadeOut(tween(120)) + shrinkHorizontally(tween(220))) {
+            TextButton(review) { Text(stringResource(R.string.common_review), color = ink, fontWeight = FontWeight.Bold) }
+        }
     }
 }
 @Immutable private data class DayLine(val date: String, val label: String) : RegisterLine
@@ -287,6 +331,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     var filtersOpen by remember { mutableStateOf(false) }
     var datesOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
+    // Transactions approved here that the lines don't show approved yet. They're shown approved from the
+    // tap (the row, the count and the notice change with it, not a save later); a save that fails puts them back.
+    var approving by remember { mutableStateOf(setOf<String>()) }
     var bulk by remember { mutableStateOf<String?>(null) }
     var bulkCategory by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -338,7 +385,13 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         budget, filter, scopes = RegisterScopes) {
         registerContent(vm, budget, filter, today)
     }
-    val lines = page.value?.lines
+    val worked = page.value?.lines
+    // The ones approved here that the lines still show waiting: ahead of the save. Once current lines show
+    // them approved (or don't show them), they're let go.
+    val ahead = remember(worked, approving) { approvedAhead(worked, approving) }
+    LaunchedEffect(worked, page.current) { if (page.current && approving.isNotEmpty()) approving = approving intersect ahead }
+    // Reviewing what waits, an approved one leaves the list at once, its day's band with it when it was the day's last.
+    val lines = remember(worked, ahead, status) { if (status == "approval") withoutApproved(worked, ahead) else worked }
     // How many wait for approval, counted with the lines so the notice and the rows change in the same frame;
     // once the last of them is approved here, the notice says so for a moment, then folds away.
     val approvals = remember { ApprovalWatch() }
@@ -400,8 +453,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val allSelected = selecting && selected.size >= visibleIds.size && selected.containsAll(visibleIds)
     val selectedTotal = remember(selected, lines) { lines.orEmpty().sumOf { if (it is TxLine && it.id in selected) it.amount else 0L } }
     val anyUnapproved = remember(selected, lines) { lines.orEmpty().any { it is TxLine && it.id in selected && !it.approved } }
-    val toApprove = page.value?.awaiting ?: 0
-    val approvedHere = approvedIn != null && said !== approvedIn && lines != null
+    val toApprove = ((page.value?.awaiting ?: 0) - ahead.size).coerceAtLeast(0)
+    // Approving the last one here shows the tick from the tap; the lines' own count then holds it a moment.
+    val approvedHere = (approvedIn != null && said !== approvedIn || ahead.isNotEmpty()) && lines != null
     // The notice (or the bands a selection put away) coming back while the list is at its top shows there,
     // rather than landing above the screen's edge as the list holds its first line in place.
     val noticeShown = (toApprove > 0 || approvedHere) && status != "approval" && selected.isEmpty()
@@ -506,14 +560,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     IbkrPrompt(accountFilter, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
                 if ((toApprove > 0 || approvedHere) && status != "approval" && !selecting) item(key = "approve", contentType = "notice") {
-                    // The count rolls as transactions are approved; the last one turns the notice to a tick before it goes.
-                    AnimatedContent(toApprove, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp), transitionSpec = {
-                        (fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
-                    }, contentAlignment = Alignment.TopStart, label = "to approve") { count ->
-                        if (count > 0) Notice(countText(R.plurals.transactions_to_approve, count), tone = "info", action = stringResource(R.string.common_review),
-                            onAction = { status = "approval"; searching = true }, icon = Icons.Outlined.NewReleases)
-                        else Notice(stringResource(R.string.transactions_all_approved), tone = "positive", icon = Icons.Outlined.CheckCircle)
-                    }
+                    // The card stays put while its count rolls; the last one turns it to a tick before it goes.
+                    ApprovalNotice(toApprove, { status = "approval"; searching = true }, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp))
                 }
                 if (scheduledShown) {
                     item(key = "scheduled", contentType = "band") {
@@ -597,8 +645,14 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                                     vm.runCommand("workflow", bulkAction(setOf(line.id), "status", if (line.cleared == "cleared") "uncleared" else "cleared", accountFilter))
                                 }
                             },
-                            approve = { withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(setOf(line.id), "approve", "", accountFilter)) } },
-                            jump = { if (line.otherAccount.isNotBlank()) openAccount(line.otherAccount) })
+                            approve = {
+                                withCurrentBudget(budget, vm) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    approving = approving + line.id
+                                    vm.runCommand("workflow", bulkAction(setOf(line.id), "approve", "", accountFilter), onFailure = { approving = approving - line.id })
+                                }
+                            },
+                            jump = { if (line.otherAccount.isNotBlank()) openAccount(line.otherAccount) }, ahead = line.id in ahead)
                     } }
                 }
             }
@@ -606,7 +660,14 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             // Acts on the selection among the lines as they are: not while they're being replaced.
             SelectionDock(
-                approve = if (anyUnapproved) ({ withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "approve", "", accountFilter)); selected = emptySet() } }) else null,
+                approve = if (anyUnapproved) ({
+                    withCurrentBudget(budget, vm) {
+                        val ids = chosen()
+                        approving = approving + ids
+                        vm.runCommand("workflow", bulkAction(ids, "approve", "", accountFilter), onFailure = { approving = approving - ids })
+                        selected = emptySet()
+                    }
+                }) else null,
                 category = { bulkCategory = true },
                 cleared = { withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "status", "cleared", accountFilter)); selected = emptySet() } },
                 flag = { value -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "flag", value, accountFilter)); selected = emptySet() } },
@@ -672,7 +733,9 @@ internal fun Band(text: String, trailing: String? = null, open: Boolean? = null,
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean, open: () -> Unit, select: () -> Unit, toggleCleared: () -> Unit,
-                            approve: () -> Unit, jump: () -> Unit) {
+                            approve: () -> Unit, jump: () -> Unit, ahead: Boolean = false) {
+    // Approved here and not saved yet ([ahead]) looks approved already.
+    val approved = line.approved || ahead
     // Starting a selection opens a column for the checks: the lines ease over to make room rather than jumping.
     val start by animateDpAsState(if (selecting) 12.dp else Gutter, tween(220), label = "selection inset")
     Column(Modifier.chosenWash(selected, ur.accentSoft, ur.surface).then(if (line.future) Modifier.alpha(.6f) else Modifier)) {
@@ -692,7 +755,7 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
                         Icon(if (line.card) Icons.Outlined.CreditCard else Icons.Outlined.SwapHoriz, null, Modifier.size(16.dp), tint = ur.accent)
                     }
                     if (line.flag.isNotBlank()) FlagDot(line.flag, Modifier.padding(end = 6.dp), 10.dp)
-                    val payeeInk by animateColorAsState(if (!line.approved) ur.accent else ur.text, tween(260), label = "payee")
+                    val payeeInk by animateColorAsState(if (!approved) ur.accent else ur.text, tween(260), label = "payee")
                     Text(Money.own(line.payee), Modifier.weight(1f), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = payeeInk)
                     Text(line.amountText, Modifier.padding(start = 8.dp), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
@@ -711,15 +774,19 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
                     }
                     if (line.accountName.isNotBlank()) Text(Money.own(line.accountName), Modifier.padding(start = 8.dp), color = ur.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
-                    // Once approved it shrinks away rather than vanishing.
+                    // Tapped, it turns green with its tick for a beat, then shrinks away rather than vanishing.
                     // It comes back a beat after a selection ends, by when the rows that selection approved have gone.
-                    AnimatedVisibility(!line.approved && !selecting, enter = fadeIn(tween(180, delayMillis = 200)) + expandHorizontally(tween(220, delayMillis = 200)),
-                        exit = fadeOut(tween(140)) + shrinkHorizontally(tween(240))) {
-                        Row(Modifier.padding(start = 8.dp).height(26.dp).clip(RoundedCornerShape(13.dp)).background(ur.accentSoft).testTag("tx-approve:${line.id}")
-                            .clickable(role = Role.Button, onClick = approve).padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                    AnimatedVisibility(!approved && !selecting, enter = fadeIn(tween(180, delayMillis = 200)) + expandHorizontally(tween(220, delayMillis = 200)),
+                        exit = if (approved && !selecting) fadeOut(tween(140, delayMillis = 180)) + shrinkHorizontally(tween(240, delayMillis = 180))
+                        else fadeOut(tween(140)) + shrinkHorizontally(tween(240))) {
+                        val fill by animateColorAsState(if (approved) ur.positiveSoft else ur.accentSoft, tween(160), label = "approve fill")
+                        val ink by animateColorAsState(if (approved) ur.positive else ur.accent, tween(160), label = "approve ink")
+                        val tick by animateFloatAsState(if (approved) 1.25f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium), label = "approve tick")
+                        Row(Modifier.padding(start = 8.dp).height(26.dp).clip(RoundedCornerShape(13.dp)).background(fill).testTag("tx-approve:${line.id}")
+                            .clickable(enabled = !approved, role = Role.Button, onClick = approve).padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Outlined.Check, null, Modifier.size(15.dp), tint = ur.accent)
-                            Text(stringResource(R.string.common_approve), color = ur.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Icon(Icons.Outlined.Check, null, Modifier.size(15.dp).graphicsLayer { scaleX = tick; scaleY = tick }, tint = ink)
+                            Text(stringResource(R.string.common_approve), color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                     Spacer(Modifier.width(ClearedColumn))

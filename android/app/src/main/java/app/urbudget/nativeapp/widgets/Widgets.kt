@@ -140,7 +140,7 @@ internal object UrWidgets {
         NextBillReceiver::class to NextBillWidget(), SafeToSpendReceiver::class to SafeToSpendWidget(), AccountsReceiver::class to AccountsWidget(),
         RecentReceiver::class to RecentWidget(), PaydayReceiver::class to PaydayWidget(), NoSpendReceiver::class to NoSpendWidget(),
         PaceReceiver::class to PaceWidget(), KeypadReceiver::class to KeypadWidget(), TheUsualReceiver::class to TheUsualWidget(),
-        RunwayReceiver::class to RunwayWidget(), BillCalendarReceiver::class to BillCalendarWidget())
+        RunwayReceiver::class to RunwayWidget(), BillCalendarReceiver::class to BillCalendarWidget(), SpendingTextsReceiver::class to SpendingTextsWidget())
     val receivers = kinds.map { it.first }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -683,34 +683,39 @@ internal class BankMessagesWidget : UrWidget() {
             Column(GlanceModifier.fillMaxSize()) {
                 Header(colors, w[R.string.sms_title])
                 Spacer(GlanceModifier.height(8.dp))
-                if (b.waiting > 0) {
-                    Badge(colors, R.drawable.widget_ic_message, Tone.ACCENT, 32.dp)
-                    Spacer(GlanceModifier.height(6.dp))
-                    Words(w.count(R.plurals.widget_texts_read, b.waiting), colors.text, 15.sp, FontWeight.Bold)
-                    Words(w[R.string.widget_bank_texts_split, b.out.toString(), b.inward.toString()], colors.muted, 12.sp)
-                    Spacer(GlanceModifier.defaultWeight())
-                    Button(colors, w[R.string.common_review], null, modifier = GlanceModifier.fillMaxWidth())
-                } else if (b.setUp && b.unread > 0) {
-                    // Set up, and texts came that aren't read: opening Bank messages reads them.
-                    Badge(colors, R.drawable.widget_ic_message, Tone.ACCENT, 32.dp)
-                    Spacer(GlanceModifier.height(6.dp))
-                    Words(w.count(R.plurals.widget_texts_new, b.unread), colors.text, 15.sp, FontWeight.Bold)
-                    Words(w[R.string.widget_texts_new_detail], colors.muted, 12.sp, lines = 2)
-                    Spacer(GlanceModifier.defaultWeight())
-                    Button(colors, w[R.string.common_open], null, modifier = GlanceModifier.fillMaxWidth())
-                } else if (b.setUp) {
-                    Badge(colors, R.drawable.widget_ic_check, Tone.POSITIVE, 32.dp)
-                    Spacer(GlanceModifier.height(6.dp))
-                    Words(w[R.string.widget_texts_none], colors.text, 14.sp, FontWeight.Bold, lines = 2)
-                    Words(w[if (b.reading) R.string.widget_texts_none_detail else R.string.widget_texts_none_later_detail], colors.muted, 12.sp, lines = 3)
-                } else {
-                    // Not set up (no senders, or the permission was taken back): say what it does. When
-                    // the phone couldn't tell, the button only opens the page.
-                    Badge(colors, R.drawable.widget_ic_message, Tone.ACCENT, 32.dp)
-                    Spacer(GlanceModifier.height(6.dp))
-                    Words(w[R.string.sms_detail], colors.text, 14.sp, FontWeight.Bold, lines = 2)
-                    Spacer(GlanceModifier.defaultWeight())
-                    Button(colors, w[if (b.known) R.string.widget_set_up else R.string.common_open], null, kind = "soft", modifier = GlanceModifier.fillMaxWidth())
+                when (b.state) {
+                    TextsState.REVIEW -> {
+                        Badge(colors, R.drawable.widget_ic_message, Tone.ACCENT, 32.dp)
+                        Spacer(GlanceModifier.height(6.dp))
+                        Words(w.count(R.plurals.widget_texts_read, b.waiting), colors.text, 15.sp, FontWeight.Bold)
+                        Words(w[R.string.widget_bank_texts_split, b.out.toString(), b.inward.toString()], colors.muted, 12.sp)
+                        Spacer(GlanceModifier.defaultWeight())
+                        Button(colors, w[R.string.common_review], null, modifier = GlanceModifier.fillMaxWidth())
+                    }
+                    TextsState.NEW -> {
+                        // Set up, and texts came that aren't read: opening Bank messages reads them.
+                        Badge(colors, R.drawable.widget_ic_message, Tone.ACCENT, 32.dp)
+                        Spacer(GlanceModifier.height(6.dp))
+                        Words(w.count(R.plurals.widget_texts_new, b.unread), colors.text, 15.sp, FontWeight.Bold)
+                        Words(w[R.string.widget_texts_new_detail], colors.muted, 12.sp, lines = 2)
+                        Spacer(GlanceModifier.defaultWeight())
+                        Button(colors, w[R.string.common_open], null, modifier = GlanceModifier.fillMaxWidth())
+                    }
+                    TextsState.NONE -> {
+                        Badge(colors, R.drawable.widget_ic_check, Tone.POSITIVE, 32.dp)
+                        Spacer(GlanceModifier.height(6.dp))
+                        Words(w[R.string.widget_texts_none], colors.text, 14.sp, FontWeight.Bold, lines = 2)
+                        Words(w[if (b.reading) R.string.widget_texts_none_detail else R.string.widget_texts_none_later_detail], colors.muted, 12.sp, lines = 3)
+                    }
+                    TextsState.SET_UP, TextsState.UNKNOWN -> {
+                        // Not set up (no senders, or the permission was taken back): say what it does. When
+                        // the phone couldn't tell, the button only opens the page.
+                        Badge(colors, R.drawable.widget_ic_message, Tone.ACCENT, 32.dp)
+                        Spacer(GlanceModifier.height(6.dp))
+                        Words(w[R.string.sms_detail], colors.text, 14.sp, FontWeight.Bold, lines = 2)
+                        Spacer(GlanceModifier.defaultWeight())
+                        Button(colors, w[if (b.state == TextsState.SET_UP) R.string.widget_set_up else R.string.common_open], null, kind = "soft", modifier = GlanceModifier.fillMaxWidth())
+                    }
                 }
             }
         }

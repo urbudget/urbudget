@@ -57,6 +57,7 @@ internal fun WidgetSettingsScreen() {
         Triple(R.string.widget_assistant_name, R.string.widget_assistant_description, AssistantReceiver::class.java) to Icons.Outlined.AutoAwesome,
         Triple(R.string.sms_title, R.string.widget_bank_description, BankMessagesReceiver::class.java) to Icons.Outlined.Sms,
         Triple(R.string.widget_spending_name, R.string.widget_spending_description, SpendingReceiver::class.java) to Icons.Outlined.Payments,
+        Triple(R.string.widget_spending_texts_name, R.string.widget_spending_texts_description, SpendingTextsReceiver::class.java) to Icons.Outlined.Sms,
         Triple(R.string.widget_safe_name, R.string.widget_safe_description, SafeToSpendReceiver::class.java) to Icons.Outlined.Shield,
         Triple(R.string.widget_next_bill, R.string.widget_next_bill_description, NextBillReceiver::class.java) to Icons.AutoMirrored.Outlined.ReceiptLong,
         Triple(R.string.widget_calendar_name, R.string.widget_calendar_description, BillCalendarReceiver::class.java) to Icons.Outlined.CalendarMonth,

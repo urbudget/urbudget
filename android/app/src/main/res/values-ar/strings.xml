@@ -3910,6 +3910,9 @@
     <string name="widget_shopping_end">إنهاء</string>
     <string name="widget_spending_name">الإنفاق</string>
     <string name="widget_spending_description">ما أنفقته اليوم وهذا الشهر، وزرّ لإضافة معاملة.</string>
+    <string name="widget_spending_texts_name">الإنفاق ورسائل البنك</string>
+    <string name="widget_spending_texts_description">ما أنفقته اليوم وهذا الشهر، ورسائل البنك التي تنتظرك.</string>
+    <string name="widget_texts_set_up">إعداد رسائل البنك</string>
     <string name="widget_week_description">جملتان من المساعد عن أسبوعك.</string>
     <string name="widget_target_name">الهدف</string>
     <string name="widget_target_description">هدف يمتلئ، وما ينقصه بعد.</string>
@@ -4035,6 +4038,14 @@
         <item quantity="few">\u2068%1$s\u2069 رسائل جديدة</item>
         <item quantity="many">\u2068%1$s\u2069 رسالة جديدة</item>
         <item quantity="other">\u2068%1$s\u2069 رسالة جديدة</item>
+    </plurals>
+    <plurals name="widget_texts_review">
+        <item quantity="zero">لا رسائل للمراجعة</item>
+        <item quantity="one">راجع رسالة واحدة</item>
+        <item quantity="two">راجع رسالتين</item>
+        <item quantity="few">راجع \u2068%1$s\u2069 رسائل</item>
+        <item quantity="many">راجع \u2068%1$s\u2069 رسالة</item>
+        <item quantity="other">راجع \u2068%1$s\u2069 رسالة</item>
     </plurals>
     <plurals name="widget_nudge_needs_category">
         <item quantity="zero">لا معاملات تحتاج إلى فئة</item>

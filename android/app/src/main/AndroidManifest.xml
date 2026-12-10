@@ -129,6 +129,10 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_spending" />
         </receiver>
+        <receiver android:name=".widgets.SpendingTextsReceiver" android:exported="true" android:label="@string/widget_spending_texts_name">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_spending_texts" />
+        </receiver>
         <receiver android:name=".widgets.ThisWeekReceiver" android:exported="true" android:label="@string/widget_this_week">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_this_week" />

@@ -154,7 +154,22 @@ internal data class WidgetAssistant(val connected: Boolean = false, val waiting:
  * set up what may well be set up.
  */
 internal data class WidgetBankTexts(val waiting: Int = 0, val out: Int = 0, val inward: Int = 0, val reading: Boolean = false,
-                                    val setUp: Boolean = reading, val unread: Int = 0, val known: Boolean = true)
+                                    val setUp: Boolean = reading, val unread: Int = 0, val known: Boolean = true) {
+    /** What a widget offers for them, the most pressing first. */
+    val state: TextsState get() = when {
+        waiting > 0 -> TextsState.REVIEW
+        !known -> TextsState.UNKNOWN
+        !setUp -> TextsState.SET_UP
+        unread > 0 -> TextsState.NEW
+        else -> TextsState.NONE
+    }
+}
+
+/**
+ * Bank texts as a widget shows them: read and waiting for review; come and not read yet; set up with
+ * nothing waiting; not set up; or the phone couldn't tell, when it only opens Bank messages.
+ */
+internal enum class TextsState { REVIEW, NEW, NONE, SET_UP, UNKNOWN }
 
 /** How Envelopes chooses its rows: the ones that need attention first, ones pinned, or one group. */
 internal data class EnvelopeChoice(val mode: String = ATTENTION, val pinned: List<String> = emptyList(), val group: String = "") {

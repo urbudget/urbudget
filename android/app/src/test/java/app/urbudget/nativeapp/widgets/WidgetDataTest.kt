@@ -202,6 +202,20 @@ class WidgetDataTest {
         assertEquals(emptyList<String>(), reviewIds("not json"))
     }
 
+    @Test fun bankTextsOfferWhatsMostPressingFirst() {
+        // Read and waiting for review comes before anything else, even with new ones behind it.
+        assertEquals(TextsState.REVIEW, WidgetBankTexts(waiting = 2, setUp = true, unread = 5).state)
+        assertEquals(TextsState.NEW, WidgetBankTexts(setUp = true, unread = 5).state)
+        assertEquals(TextsState.NONE, WidgetBankTexts(setUp = true).state)
+        assertEquals(TextsState.SET_UP, WidgetBankTexts(setUp = false, unread = 5).state)
+        assertEquals(TextsState.UNKNOWN, WidgetBankTexts(known = false).state)
+        // Without SMS access Bank messages shows no review, so a saved one isn't counted either.
+        val draft = JSONObject().put("v", 2).put("analysis", JSONObject().put("items", JSONArray()
+            .put(JSONObject().put("disposition", "transaction").put("transaction", JSONObject().put("amount", "-12.50"))))).toString()
+        assertEquals(1, bankTextsState(draft, canRead = true, senders = true, auto = false, unread = 0).getInt("waiting"))
+        assertEquals(TextsState.SET_UP, data(bank = bankTextsState(draft, canRead = false, senders = true, auto = false, unread = 0)).bankTexts.state)
+    }
+
     @Test fun theBankMessagesWidgetOnlyAsksToSetUpWhenItKnowsItIsnt() {
         val byHand = data(bank = bankTextsState(null, canRead = true, senders = true, auto = false, unread = 2)).bankTexts
         assertTrue(byHand.setUp)
