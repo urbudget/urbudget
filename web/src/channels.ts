@@ -4,14 +4,16 @@
 // Partner Center's analytics API; and the phone apps' installs from Google Play's monthly installs
 // reports and the App Store's daily sales summaries. All are totals; none says anything about who.
 // The same App Store summaries carry the Sync subscription's sales, kept for the Revenue tab, and
-// the stores' star ratings are read here too: the App Store's own pages, and Play Console's ratings report.
+// the stores' star ratings are read here too: the App Store's own pages, Play Console's ratings
+// report, and Google Play's page for the count of ratings that report doesn't have.
 import { APP_STORE_APP_ID, APP_STORE_SYNC } from "./billing/apple";
 import { PLAY_PACKAGE, serviceAccountToken } from "./billing/google";
 import type { Env } from "./env";
 import { STORE_ID } from "./releases";
 import { base64url, fromBase64url, now, utf8 } from "./util";
 
-export type Source = "github" | "store" | "play" | "appstore" | "ratings";
+/** `ratings` is the App Store's pages; `playpage`, Google Play's page. */
+export type Source = "github" | "store" | "play" | "appstore" | "ratings" | "playpage";
 /** Which store a row of store_counts is from (migration 0015). */
 export type Store = "microsoft" | "play" | "appstore";
 
@@ -344,23 +346,33 @@ export function playMonths(at = new Date()) {
 
 /**
  * Installs per day from one of Play Console's monthly installs reports: "Daily User Installs" (people
- * installing the app for the first time on any device: the downloads) and "Daily Device Installs".
- * The overview report has a row a day; the country report a row a day and country, added up here.
+ * installing the app for the first time on any device: the downloads) and "Daily Device Installs";
+ * and, where the report has them, "Daily Device Upgrades" (updates, as the App Store's) and "Daily
+ * User Uninstalls" (people removing it from their last device). The overview report has a row a
+ * day; the country report a row a day and country, added up here.
  */
 export function playInstalls(csv: string) {
   const { header, rows } = reportRows(csv, "csv");
   const users = new Map<string, number>();
   const devices = new Map<string, number>();
-  if (!rows.length) return { users, devices };
+  const updates = new Map<string, number>();
+  const uninstalls = new Map<string, number>();
+  if (!rows.length) return { users, devices, updates, uninstalls };
   for (const column of ["Date", "Daily User Installs", "Daily Device Installs"])
     if (!header.includes(column))
       throw new Error(`Play's installs report has no "${column}" column; its columns are ${header.join(", ")}.`);
+  // Not needed for the downloads: a report without them still counts those.
+  const more = [
+    [updates, "Daily Device Upgrades"],
+    [uninstalls, "Daily User Uninstalls"],
+  ] as const;
   for (const row of rows) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(row["Date"]) || (row["Package Name"] && row["Package Name"] !== PLAY_PACKAGE)) continue;
     tally(users, row["Date"], Number(row["Daily User Installs"]) || 0);
     tally(devices, row["Date"], Number(row["Daily Device Installs"]) || 0);
+    for (const [days, column] of more) if (header.includes(column)) tally(days, row["Date"], Number(row[column]) || 0);
   }
-  return { users, devices };
+  return { users, devices, updates, uninstalls };
 }
 
 /** A report file from Play's bucket, or null when there's no such file. */
@@ -399,6 +411,8 @@ export async function fetchPlay(env: Env) {
     }
     const users = new Map<string, number>();
     const devices = new Map<string, number>();
+    const updates = new Map<string, number>();
+    const uninstalls = new Map<string, number>();
     const months = playMonths();
     let found = 0;
     for (const month of months) {
@@ -411,12 +425,14 @@ export async function fetchPlay(env: Env) {
       const report = playInstalls(reportText(file));
       for (const [day, n] of report.users) users.set(day, n);
       for (const [day, n] of report.devices) devices.set(day, n);
+      for (const [day, n] of report.updates) updates.set(day, n);
+      for (const [day, n] of report.uninstalls) uninstalls.set(day, n);
     }
     if (!found)
       throw new Error(
         `gs://${bucket} has no installs report for ${PLAY_PACKAGE} for ${months.join(" or ")}. Check PLAY_REPORTS_BUCKET; a new app's first report can take a few days.`,
       );
-    await saveStoreCounts(env.DB, "play", { user_installs: users, device_installs: devices });
+    await saveStoreCounts(env.DB, "play", { user_installs: users, device_installs: devices, updates, user_uninstalls: uninstalls });
     // The same bucket has the ratings reports; until the app has a rating there's no file.
     await savePlayRating(env.DB, token, bucket, months);
     await noteFetch(env.DB, "play");
@@ -895,5 +911,90 @@ async function savePlayRating(db: D1Database, token: string, bucket: string, mon
       .bind(rating.average, rating.day, now())
       .run();
     return;
+  }
+}
+
+/** The app's page on Google Play, in English for the US. */
+export const PLAY_PAGE = `https://play.google.com/store/apps/details?id=${PLAY_PACKAGE}&hl=en&gl=US`;
+/** How much of Play's page is read at most: its app details come near the end of about 1.2 MB. */
+const PLAY_PAGE_LIMIT = 4 * 1024 * 1024;
+/** A schema.org block, and the start of one that's still coming in. */
+const LD_JSON = /<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g;
+const LD_JSON_START = /<script\b[^>]*application\/ld\+json/;
+
+/**
+ * The schema.org SoftwareApplication block on Play's page (`<script type="application/ld+json">`),
+ * read as the page comes in, keeping only what could still hold it; null when the page has none.
+ */
+export async function playPageApp(body: ReadableStream<Uint8Array> | null) {
+  if (!body) return null;
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let read = 0;
+  try {
+    while (read < PLAY_PAGE_LIMIT) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      read += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+      let end = 0;
+      for (const block of text.matchAll(LD_JSON)) {
+        end = block.index + block[0].length;
+        let app: { "@type"?: unknown; aggregateRating?: { ratingValue?: unknown; ratingCount?: unknown } } | null = null;
+        try {
+          app = JSON.parse(block[1]);
+        } catch {
+          continue;
+        }
+        if (app?.["@type"] === "SoftwareApplication") return app;
+      }
+      // A block that has begun stays; otherwise only enough for a tag cut in two.
+      const rest = text.slice(end);
+      const open = rest.search(LD_JSON_START);
+      text = open >= 0 ? rest.slice(open) : rest.slice(-200);
+    }
+    return null;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+/**
+ * The app's ratings as Google Play's page shows them: `ratingCount`, every rating on Play (the same
+ * in every country), and `ratingValue`, the average Play shows people in the US. Until Play has
+ * enough ratings to show one, the page has no rating: 0 and null.
+ */
+export async function playPageRating() {
+  const response = await fetch(PLAY_PAGE, { headers: { Accept: "text/html", "Accept-Language": "en-US" } });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Google Play's page answered ${response.status} for the app's ratings.`);
+  }
+  const app = await playPageApp(response.body);
+  if (!app) throw new Error("Google Play's page has no app details to read the ratings from.");
+  const count = Number(app.aggregateRating?.ratingCount) || 0;
+  const average = Number(app.aggregateRating?.ratingValue);
+  return { average: count && Number.isFinite(average) ? Math.round(average * 100) / 100 : null, count };
+}
+
+/**
+ * Reads the count of ratings (and the US average) from Google Play's page once a day, the count
+ * Play Console's ratings report doesn't have. Needs no key. Kept as the 'play' row for country 'us';
+ * the report's own average stays in the row for country ''.
+ */
+export async function fetchPlayPageRating(env: Env) {
+  if (!(await dailyDue(env.DB, "playpage"))) return;
+  try {
+    const rating = await playPageRating();
+    await env.DB.prepare(
+      `INSERT INTO store_ratings (store, country, average, count, as_of, checked_at) VALUES ('play', 'us', ?1, ?2, NULL, ?3)
+       ON CONFLICT(store, country) DO UPDATE SET average = ?1, count = ?2, checked_at = ?3`,
+    )
+      .bind(rating.average, rating.count, now())
+      .run();
+    await noteFetch(env.DB, "playpage");
+  } catch (error) {
+    await noteFetch(env.DB, "playpage", message(error));
   }
 }

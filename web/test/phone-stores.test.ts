@@ -60,6 +60,11 @@ let pages: {
   changed: boolean;
   sent: number;
 };
+/**
+ * Google Play's page for the app: its rating (none until set), `changed` serves it without the app
+ * details block; `asked` counts the pages asked for and `sent` the bytes read.
+ */
+let playPage: { status: number; rating?: { average: number; count: number }; changed: boolean; asked: number; sent: number };
 /** Frankfurter: units of each currency per dollar, the same every day it has; `days` are the days it has rates for. */
 let rates: { status: number; perDollar: Record<string, number>; days: string[] };
 let rsaKey: string;
@@ -88,6 +93,7 @@ beforeEach(async () => {
   google = { token: 200, storage: 200, files: new Map() };
   apple = { status: 200, reports: new Map(), notOut: new Set() };
   pages = { status: 200, ratings: new Map(), changed: false, sent: 0 };
+  playPage = { status: 200, changed: false, asked: 0, sent: 0 };
   rates = { status: 200, perDollar: { EUR: 0.8, SAR: 3.75, JPY: 150 }, days: ["2026-11-13", "2026-11-14", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"] };
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -132,6 +138,11 @@ beforeEach(async () => {
       // that isn't a storefront to the US store's); fetch follows, and `url` is where it ended.
       Object.defineProperty(response, "url", { value: `https://apps.apple.com/${shown}/app/urbudget-envelope-planner/id${id}` });
       return response;
+    }
+    if (url === "https://play.google.com/store/apps/details?id=app.urbudget&hl=en&gl=US") {
+      playPage.asked++;
+      if (playPage.status !== 200) return new Response("", { status: playPage.status });
+      return new Response(googlePlayPage(), { headers: { "Content-Type": "text/html" } });
     }
     if (url.startsWith("https://api.frankfurter.dev/v2/rates?")) {
       if (rates.status !== 200) return Response.json({ status: rates.status, message: "unavailable" }, { status: rates.status });
@@ -188,12 +199,49 @@ function appStorePage(rating?: { average: number; count: number }) {
   });
 }
 
+/**
+ * Google Play's page in the shape of Play's: about 1.2 MB, its schema.org details near the end (with an
+ * aggregateRating only once Play shows a rating), after another schema.org block, in 16 KB pieces.
+ */
+function googlePlayPage() {
+  const details = {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "UrBudget: Envelope Planner",
+    url: "https://play.google.com/store/apps/details/UrBudget_Envelope_Planner?id=app.urbudget&hl=en",
+    operatingSystem: "ANDROID",
+    applicationCategory: "FINANCE",
+    ...(playPage.rating && {
+      aggregateRating: { "@type": "AggregateRating", ratingValue: String(playPage.rating.average), ratingCount: String(playPage.rating.count) },
+    }),
+    offers: [{ "@type": "Offer", price: "0", priceCurrency: "USD", availability: "https://schema.org/InStock" }],
+  };
+  const html =
+    `<!doctype html><html lang="en-US"><head><title>UrBudget: Envelope Planner - Apps on Google Play</title>` +
+    `<script type="application/ld+json" nonce="n0nce">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[]}</script>` +
+    `<script nonce="n0nce">AF_initDataCallback({key: 'ds:0', data:[${"[null,1],".repeat(40_000)}0]});</script></head><body>` +
+    `<div class="VfPpkd"></div>`.repeat(20_000) +
+    (playPage.changed ? "" : `<script type="application/ld+json" nonce="n0nce">${JSON.stringify(details)}</script>`) +
+    `<footer></footer></body></html>`;
+  const bytes = new TextEncoder().encode(html);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (at >= bytes.length) return controller.close();
+      const chunk = bytes.slice(at, at + 16 * 1024);
+      at += chunk.length;
+      playPage.sent += chunk.length;
+      controller.enqueue(chunk);
+    },
+  });
+}
+
 const call = (path: string) => app.request(path, {}, env);
 const read = async <T>(response: Response | Promise<Response>) => (await (await response).json()) as T;
 const cron = () => worker.scheduled({} as ScheduledController, env);
 const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
-/** The requests to the stores' reports: the App Store's pages are read for ratings every hour beside them. */
-const reportAsks = () => requests.filter((r) => !r.url.startsWith("https://apps.apple.com/"));
+/** The requests to the stores' reports: the stores' pages are read for ratings beside them. */
+const reportAsks = () => requests.filter((r) => !r.url.startsWith("https://apps.apple.com/") && !r.url.startsWith("https://play.google.com/"));
 /** Moves the clock on, and the last attempt back past the three hours a failure waits. */
 const later = (hours: number) => {
   vi.setSystemTime(new Date(Date.now() + hours * 3_600_000));
@@ -210,7 +258,15 @@ interface Downloads {
   total: number[];
   desktop: number[];
   store: { installs: number[]; since: string | null };
-  android: { configured: boolean; fetched: Fetched | null; userInstalls: number[]; deviceInstalls: number[]; since: string | null };
+  android: {
+    configured: boolean;
+    fetched: Fetched | null;
+    userInstalls: number[];
+    deviceInstalls: number[];
+    updates: number[];
+    uninstalls: number[];
+    since: string | null;
+  };
   ios: { configured: boolean; fetched: Fetched | null; downloads: number[]; redownloads: number[]; updates: number[]; since: string | null };
 }
 interface Phone {
@@ -260,6 +316,11 @@ describe("reading the stores' report files", () => {
     expect(overview.users.size).toBe(17);
     expect([overview.users.get("2026-11-14"), overview.users.get("2026-11-15"), overview.users.get("2026-11-17")]).toEqual([3, 1, 2]);
     expect(overview.devices.get("2026-11-14")).toBe(4);
+    // Updates and people's uninstalls, where the report has them.
+    expect(total([...overview.updates.values()])).toBe(2);
+    expect(overview.updates.get("2026-11-10")).toBe(2);
+    expect(total([...overview.uninstalls.values()])).toBe(1);
+    expect(overview.uninstalls.get("2026-11-16")).toBe(1);
     const countries = playInstalls(fixture("installs_app.urbudget_202610_country.csv"));
     expect(Object.fromEntries(countries.users)).toEqual({ "2026-10-30": 3, "2026-10-31": 2 });
     expect(Object.fromEntries(countries.devices)).toEqual({ "2026-10-30": 4, "2026-10-31": 2 });
@@ -267,6 +328,8 @@ describe("reading the stores' report files", () => {
     // Quoted fields, another app's rows and anything that isn't a day are left out.
     const quoted = playInstalls('Date,Package Name,Daily Device Installs,Daily User Installs\n2026-11-01,"app.urbudget",2,1\n2026-11-01,app.other,5,5\n"Total, all days",,7,6\n');
     expect(Object.fromEntries(quoted.users)).toEqual({ "2026-11-01": 1 });
+    // A report without updates or uninstalls still counts the installs.
+    expect([quoted.updates.size, quoted.uninstalls.size]).toEqual([0, 0]);
     expect(() => playInstalls("Date,Package Name,Installs\n2026-11-01,app.urbudget,3\n")).toThrow(/no "Daily User Installs" column/);
     expect(playInstalls("").users.size).toBe(0);
   });
@@ -334,6 +397,9 @@ describe("phone installs on the admin page", () => {
     expect(d.android).toMatchObject({ configured: true, since: "2026-10-30", fetched: { okAt: NOW, error: "" } });
     expect(total(d.android.userInstalls)).toBe(11);
     expect(total(d.android.deviceInstalls)).toBe(13);
+    expect(total(d.android.updates)).toBe(2);
+    expect(total(d.android.uninstalls)).toBe(1);
+    expect(on(d, d.android.uninstalls, "2026-11-16")).toBe(1);
     expect(["2026-10-30", "2026-10-31", "2026-11-14", "2026-11-17"].map((day) => on(d, d.android.userInstalls, day))).toEqual([3, 2, 3, 2]);
     // The Microsoft Store's numbers are its own, and the desktop total has no phones in it; all
     // downloads add Android's first-time installs to it.
@@ -760,8 +826,9 @@ describe("the App Store's Sync sales", () => {
 
 interface Ratings {
   appStore: { average: number | null; count: number; countries: { country: string; average: number; count: number }[]; checked: number; of: number };
-  play: { average: number; asOf: string } | null;
+  play: { average: number | null; asOf: string | null; count: number | null; checkedAt: string | null } | null;
   fetched: Fetched | null;
+  playFetched: Fetched | null;
 }
 const pageAsks = () => requests.filter((r) => r.url.startsWith("https://apps.apple.com/"));
 
@@ -838,8 +905,56 @@ describe("the stores' star ratings", () => {
     google.files.set("stats/ratings/ratings_app.urbudget_202611_overview.csv", utf16le(report));
     await cron();
     const o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
-    expect(o.ratings.play).toEqual({ average: 4.25, asOf: "2026-11-21" });
+    // Play's page shows no rating yet, with too few: none counted there.
+    expect(o.ratings.play).toEqual({ average: 4.25, asOf: "2026-11-21", count: 0, checkedAt: NOW });
     const d = await read<Downloads>(call("/api/v1/admin/downloads"));
     expect(d.android.fetched).toMatchObject({ error: "" });
+  });
+
+  it("counts Google Play's ratings from its page once a day, beside the report's average", async () => {
+    // Too few ratings for Play to show one yet: nothing to show, and the page is asked once a day.
+    await cron();
+    expect(playPage.asked).toBe(1);
+    let o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.play).toBeNull();
+    expect(o.ratings.playFetched).toMatchObject({ okAt: NOW, error: "" });
+    await cron();
+    expect(playPage.asked).toBe(1);
+    // The details come near the end of the page; it's read through, not held whole.
+    expect(playPage.sent).toBeGreaterThan(800_000);
+
+    // The next day Play shows a rating: every country's count, and the US average, to two places.
+    playPage.rating = { average: 4.333333, count: 12 };
+    vi.setSystemTime(new Date("2026-11-23T06:00:00Z"));
+    await cron();
+    expect(playPage.asked).toBe(2);
+    o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.play).toEqual({ average: 4.33, asOf: null, count: 12, checkedAt: "2026-11-23T06:00:00.000Z" });
+
+    // Play Console's report has every rating's average: it stands, with the page's count.
+    setUpPlay();
+    google.files.set(NOVEMBER, utf16le(fixture("installs_app.urbudget_202611_overview.csv")));
+    google.files.set(
+      "stats/ratings/ratings_app.urbudget_202611_overview.csv",
+      utf16le("Date,Package Name,Daily Average Rating,Total Average Rating\n2026-11-21,app.urbudget,4,4.25\n"),
+    );
+    await cron();
+    o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.play).toMatchObject({ average: 4.25, asOf: "2026-11-21", count: 12 });
+
+    // A page without the app's details, or one Play refuses, is a failure shown, not taken for no ratings.
+    playPage.changed = true;
+    vi.setSystemTime(new Date("2026-11-24T06:00:00Z"));
+    await cron();
+    o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.playFetched!.error).toMatch(/Google Play's page has no app details/);
+    expect(o.ratings.play!.count).toBe(12);
+    playPage.changed = false;
+    playPage.status = 503;
+    later(4);
+    await cron();
+    o = await read<{ ratings: Ratings }>(call("/api/v1/admin/overview"));
+    expect(o.ratings.playFetched!.error).toMatch(/Google Play's page answered 503/);
+    expect(o.ratings.play!.count).toBe(12);
   });
 });
