@@ -151,24 +151,24 @@ The name matches the App Store's. `UrBudget` alone also works and matches the ph
 Zero-based envelope budget & expense tracker — turn bank SMS into transactions.
 ```
 
-**Full description** (4,000 characters). It leads with bank texts on purpose: Google requires a
+**Full description** (4,000 characters; this one is 3,971). It leads with bank texts on purpose: Google requires a
 feature that uses SMS to be core to the app and prominently promoted in the description.
 
 ```text
-Take control of your money with UrBudget — a private, zero-based envelope budget and expense tracker that works offline, has no ads, and never asks for your bank login. Plan every paycheck into clear categories, track spending effortlessly, and adjust your plan whenever life changes.
+Take control of your money with UrBudget — a private, zero-based envelope budget and expense tracker that works offline, has no ads, and never asks for your bank login. Plan every paycheck into clear categories, track spending, and adjust whenever life changes.
 
 Turn your bank's SMS alerts into transactions
-If your bank texts you when money moves, UrBudget turns those messages into ready-to-review transactions — keeping your budget up to date without linking your bank or typing every purchase by hand.
+If your bank texts you when money moves, UrBudget turns those messages into ready-to-review transactions — keeping your budget up to date without linking your bank or typing every purchase.
 • Pick exactly which bank senders to read and how far back to start
-• Your connected AI assistant parses each alert, and your phone learns each bank's format automatically
+• Your connected AI assistant reads each alert, and your phone learns each bank's format
 • Cards and accounts map cleanly to your budget — choose once and every future text follows
 • Review every transaction before it enters your budget, with one-tap batch undo
-• Optional real-time detection reads new bank texts as they arrive with a helpful notification
+• Optionally read new bank texts as they arrive, with a notification
 
 Bank texts are optional and use an AI provider you connect yourself (your ChatGPT Plus/Pro plan, or your own OpenAI or Anthropic API key, billed by that provider). Because Android's SMS permission covers all messages, UrBudget reads only the senders you choose. Selected texts — along with your account names, categories, payees, and recent transfers — go straight from your phone to your chosen provider and never touch UrBudget's servers. You approve each assistant once; results depend on your bank's text format, so always review before adding.
 
 Budget the money you actually have
-Start with the real cash in your accounts and assign it across bills, groceries, savings goals, and annual expenses like car insurance. Spend confidently from each category, move money cleanly if plans shift, and let leftover funds roll over into next month.
+Start with the real cash in your accounts and assign it across bills, groceries, savings goals, and annual expenses like car insurance. Spend from each category, move money when plans shift, and let leftover funds roll over into next month.
 • Flexible targets for weekly, monthly, yearly, or date-based savings goals
 • Automatic credit card payment envelopes — funded card spending moves straight into your payment category
 • Quick Assign fills underfunded categories or repeats last month's plan, previewing every change first
@@ -177,7 +177,7 @@ Track spending, bills, and paydays in seconds
 • Smart calculator keypad and payees that remember their default category
 • Split transactions, transfers, color flags, reimbursements, and instant search
 • Bulk approve or clear transactions with full undo and redo
-• Scheduled bills, paychecks, and recurring subscriptions arrive automatically on their due date for approval
+• Scheduled bills, paychecks, and subscriptions arrive on their due date for your approval
 
 Import your bank history & move smoothly
 • Review and import CSV, Excel, OFX, QFX, QIF, CAMT.053, and MT940 bank statements with duplicate detection
@@ -185,10 +185,10 @@ Import your bank history & move smoothly
 • Switching from YNAB? Bring your full history using YNAB export files (UrBudget is not affiliated with YNAB)
 
 12 clear reports & a loan payoff planner
-See exactly where your money goes with spending by category and payee, income vs. expense, net worth, cash-flow forecast, age of money, balance sheet, and investment tracking. Model extra loan payments to see how much interest and time you save.
+See where your money goes: spending by category and payee, income vs. expense, net worth, cash-flow forecast, age of money, balance sheet, and investment tracking. Model extra loan payments to see how much interest and time you save.
 
 Optional AI budget assistant
-Connect your own ChatGPT Plus/Pro plan or OpenAI/Anthropic API key to ask questions about your spending, parse PDF statements, or review proposed budget adjustments you apply yourself. AI replies are not financial advice. Only bank texts and PDF parsing require AI.
+Connect your own ChatGPT Plus/Pro plan or OpenAI/Anthropic API key to ask about your spending, read PDF statements, or review proposed budget changes you apply yourself. AI replies are not financial advice. Only bank texts and PDF parsing require AI.
 
 Optional end-to-end encrypted sync
 Keep your budget synced across Android, iPhone, iPad, Mac, Windows, and Linux. Data is encrypted on-device with your passphrase so our servers never see your finances. Sync is an optional monthly subscription in Google Play — every core budgeting feature is completely free.
