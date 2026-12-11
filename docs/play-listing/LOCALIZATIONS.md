@@ -17,6 +17,68 @@ Localized Google Play listing copy for `app.urbudget`, aligned with the English 
 
 ---
 
+## Release notes: Android 1.0.11
+
+1.0.11 adds the twelve new languages and nothing else, so each language's notes say that. Paste the
+whole block into the release's notes box: Play files each language under its tag. Each is under
+500 characters.
+
+```text
+<en-US>
+UrBudget now speaks 14 languages: Spanish, German, French, Portuguese (Brazil), Japanese, Korean, Italian, Turkish, Polish, Russian, and Simplified and Traditional Chinese join English and Arabic, each with its own dates and numbers. It follows your phone's language, or choose another in UrBudget's Settings.
+</en-US>
+<ar>
+يدعم UrBudget الآن 14 لغة: انضمت الإسبانية والألمانية والفرنسية والبرتغالية (البرازيل) واليابانية والكورية والإيطالية والتركية والبولندية والروسية والصينية المبسّطة والتقليدية إلى العربية والإنجليزية، ولكل لغة تنسيق تواريخها وأرقامها. يتبع التطبيق لغة هاتفك، أو اختر لغة أخرى من إعدادات UrBudget.
+</ar>
+<es-419>
+UrBudget ya habla 14 idiomas: español, alemán, francés, portugués (Brasil), japonés, coreano, italiano, turco, polaco, ruso y chino simplificado y tradicional se suman al inglés y al árabe, cada uno con sus fechas y números. Sigue el idioma de tu teléfono, o elige otro en los ajustes de UrBudget.
+</es-419>
+<es-ES>
+UrBudget ya habla 14 idiomas: español, alemán, francés, portugués (Brasil), japonés, coreano, italiano, turco, polaco, ruso y chino simplificado y tradicional se suman al inglés y al árabe, cada uno con sus fechas y números. Sigue el idioma de tu teléfono, o elige otro en los ajustes de UrBudget.
+</es-ES>
+<de-DE>
+UrBudget spricht jetzt 14 Sprachen: Spanisch, Deutsch, Französisch, Portugiesisch (Brasilien), Japanisch, Koreanisch, Italienisch, Türkisch, Polnisch, Russisch sowie vereinfachtes und traditionelles Chinesisch kommen zu Englisch und Arabisch hinzu, jeweils mit eigenen Datums- und Zahlenformaten. Die App folgt der Sprache deines Telefons; eine andere wählst du in den Einstellungen von UrBudget.
+</de-DE>
+<fr-FR>
+UrBudget parle désormais 14 langues : l'espagnol, l'allemand, le français, le portugais (Brésil), le japonais, le coréen, l'italien, le turc, le polonais, le russe et le chinois simplifié et traditionnel rejoignent l'anglais et l'arabe, chacun avec ses dates et ses nombres. L'app suit la langue de votre téléphone ; vous pouvez en choisir une autre dans les paramètres d'UrBudget.
+</fr-FR>
+<fr-CA>
+UrBudget parle désormais 14 langues : l'espagnol, l'allemand, le français, le portugais (Brésil), le japonais, le coréen, l'italien, le turc, le polonais, le russe et le chinois simplifié et traditionnel rejoignent l'anglais et l'arabe, chacun avec ses dates et ses nombres. L'app suit la langue de votre téléphone ; vous pouvez en choisir une autre dans les paramètres d'UrBudget.
+</fr-CA>
+<pt-BR>
+O UrBudget agora fala 14 idiomas: espanhol, alemão, francês, português (Brasil), japonês, coreano, italiano, turco, polonês, russo e chinês simplificado e tradicional se juntam ao inglês e ao árabe, cada um com suas datas e números. O app segue o idioma do seu celular, ou escolha outro nas configurações do UrBudget.
+</pt-BR>
+<ja-JP>
+UrBudgetが14言語に対応しました。スペイン語、ドイツ語、フランス語、ポルトガル語（ブラジル）、日本語、韓国語、イタリア語、トルコ語、ポーランド語、ロシア語、簡体字・繁体字中国語が英語とアラビア語に加わり、日付と数値も各言語の表記になります。 端末の言語に従います。別の言語はUrBudgetの設定で選べます。
+</ja-JP>
+<ko-KR>
+UrBudget이 이제 14개 언어를 지원합니다. 스페인어, 독일어, 프랑스어, 포르투갈어(브라질), 일본어, 한국어, 이탈리아어, 튀르키예어, 폴란드어, 러시아어, 간체·번체 중국어가 영어와 아랍어에 더해졌으며, 날짜와 숫자도 각 언어에 맞게 표시됩니다. 휴대전화의 언어를 따르며, UrBudget 설정에서 다른 언어를 고를 수 있습니다.
+</ko-KR>
+<it-IT>
+UrBudget ora parla 14 lingue: spagnolo, tedesco, francese, portoghese (Brasile), giapponese, coreano, italiano, turco, polacco, russo e cinese semplificato e tradizionale si aggiungono a inglese e arabo, ognuna con le sue date e i suoi numeri. Segue la lingua del telefono, oppure scegline un'altra nelle impostazioni di UrBudget.
+</it-IT>
+<tr-TR>
+UrBudget artık 14 dil konuşuyor: İspanyolca, Almanca, Fransızca, Portekizce (Brezilya), Japonca, Korece, İtalyanca, Türkçe, Lehçe, Rusça ile Basitleştirilmiş ve Geleneksel Çince, İngilizce ve Arapçaya katıldı; her biri kendi tarih ve sayı biçimiyle. Uygulama telefonunuzun dilini kullanır; başka bir dili UrBudget ayarlarından seçebilirsiniz.
+</tr-TR>
+<pl-PL>
+UrBudget mówi teraz w 14 językach: do angielskiego i arabskiego dołączyły hiszpański, niemiecki, francuski, portugalski (Brazylia), japoński, koreański, włoski, turecki, polski, rosyjski oraz chiński uproszczony i tradycyjny, każdy z własnym formatem dat i liczb. Aplikacja używa języka telefonu; inny wybierzesz w ustawieniach UrBudget.
+</pl-PL>
+<ru-RU>
+UrBudget теперь говорит на 14 языках: к английскому и арабскому добавились испанский, немецкий, французский, португальский (Бразилия), японский, корейский, итальянский, турецкий, польский, русский, а также упрощённый и традиционный китайский — с привычными для каждого языка датами и числами. Приложение следует языку телефона; другой можно выбрать в настройках UrBudget.
+</ru-RU>
+<zh-TW>
+UrBudget 現已支援 14 種語言：西班牙文、德文、法文、葡萄牙文（巴西）、日文、韓文、義大利文、土耳其文、波蘭文、俄文，以及簡體與繁體中文加入英文和阿拉伯文的行列，日期與數字也會依各語言顯示。 App 會跟隨手機的語言，也可在 UrBudget 的設定中選擇其他語言。
+</zh-TW>
+<zh-HK>
+UrBudget 現已支援 14 種語言：西班牙文、德文、法文、葡萄牙文（巴西）、日文、韓文、義大利文、土耳其文、波蘭文、俄文，以及簡體與繁體中文加入英文和阿拉伯文的行列，日期與數字也會依各語言顯示。 App 會跟隨手機的語言，也可在 UrBudget 的設定中選擇其他語言。
+</zh-HK>
+<zh-CN>
+UrBudget 现已支持 14 种语言：西班牙语、德语、法语、葡萄牙语（巴西）、日语、韩语、意大利语、土耳其语、波兰语、俄语，以及简体与繁体中文加入英语和阿拉伯语的行列，日期与数字也会按各语言显示。 App 会跟随手机的语言，也可在 UrBudget 的设置中选择其他语言。
+</zh-CN>
+```
+
+---
+
 ## Regional English (`en-GB`, `en-AU`, `en-CA`)
 
 Use the same structure as `en-US` in [README.md](README.md), adjusting spelling, banking phrasing,
@@ -101,11 +163,6 @@ UrBudget تطبيق للميزانية بالأظرف على هاتفك. خصّ�
 لا يستطيع UrBudget تحريك أموالك، ولا يطلب بيانات تسجيل الدخول إلى بنكك أبدًا.
 ```
 
-**Release notes** (97/500):
-```text
-تحديث UrBudget لنظام Android: دعم 14 لغة وتحسينات في الميزانية ورسائل البنك والتقارير والأدوات.
-```
-
 **Screenshot alt texts (max 140 chars):**
 1. `شاشة الميزانية للشهر، مع مبلغ غير مخصّص في الأعلى وفئات تعرض المخصَّص والمتاح.`
 2. `مراجعة رسائل البنك المحوَّلة إلى معاملات مع الأرصدة قبل الإضافة وبعدها.`
@@ -169,11 +226,6 @@ Además en UrBudget
 • Varios presupuestos y copias de seguridad completas
 
 UrBudget no puede mover tu dinero y nunca te pide las claves de tu banco.
-```
-
-**Release notes** (122/500):
-```text
-UrBudget ahora está disponible en 14 idiomas, con mejoras en presupuesto, mensajes bancarios, informes y diseño adaptable.
 ```
 
 **Screenshot alt texts (max 140 chars):**
@@ -252,11 +304,6 @@ Außerdem in UrBudget
 UrBudget bewegt kein Geld und fragt nie nach Online-Banking-Zugangsdaten.
 ```
 
-**Release notes** (118/500):
-```text
-UrBudget unterstützt jetzt 14 Sprachen – mit Verbesserungen bei Budget, Bank-SMS, Berichten und Großbildschirm-Layout.
-```
-
 **Screenshot alt texts (max 140 chars):**
 1. `Monatsbudget mit nicht zugewiesenem Betrag oben und Kategorien samt zugewiesenem und verfügbarem Saldo.`
 2. `Prüfansicht von Bank-SMS als Buchungen mit Kontoständen vor und nach dem Hinzufügen.`
@@ -320,11 +367,6 @@ Gardez le même budget sur téléphone et ordinateur. Chiffré de bout en bout a
 • Plusieurs budgets et sauvegardes complètes
 
 UrBudget ne déplace pas votre argent et ne demande jamais vos identifiants bancaires.
-```
-
-**Release notes** (121/500):
-```text
-UrBudget est désormais disponible en 14 langues, avec des améliorations du budget, des SMS bancaires et des grands écrans.
 ```
 
 **Screenshot alt texts (max 140 chars):**
@@ -403,11 +445,6 @@ E mais no UrBudget
 O UrBudget não movimenta seu dinheiro e nunca pede a senha do seu banco.
 ```
 
-**Release notes** (120/500):
-```text
-O UrBudget agora está disponível em 14 idiomas, com melhorias em orçamento, SMS bancários, relatórios e telas grandes.
-```
-
 **Screenshot alt texts (max 140 chars):**
 1. `Orçamento do mês com saldo não alocado no topo e categorias mostrando o alocado e disponível.`
 2. `Revisão de SMS bancários transformados em transações, com saldos antes e depois de adicionar.`
@@ -471,11 +508,6 @@ UrBudgetは、手元のお金をカテゴリごとに割り当てて管理する
 • 複数予算の作成、完全バックアップの保存と復元
 
 UrBudgetがお金を動かすことはなく、銀行のログイン情報を求めることも一切ありません。
-```
-
-**Release notes** (69/500):
-```text
-日本語を含む全14言語に対応しました。予算管理、銀行SMS取り込み、レポート、タブレット・折りたたみ画面レイアウトを改善しています。
 ```
 
 **Screenshot alt texts (max 140 chars):**
@@ -544,11 +576,6 @@ UrBudget은 내 스마트폰에서 쓰는 제로베이스 봉투 예산 가계�
 UrBudget은 돈을 이체할 수 없으며 은행 로그인 정보를 절대 요구하지 않습니다.
 ```
 
-**Release notes** (79/500):
-```text
-한국어, 이탈리아어, 튀르키예어, 폴란드어, 러시아어, 번체·간체 중국어를 포함해 총 14개 언어를 지원합니다.
-```
-
 **Screenshot alt texts (max 140 chars):**
 1. `이번 달 예산 화면. 상단에 미배정 금액이 표시되고 각 카테고리의 배정됨과 사용 가능 잔액이 보입니다.`
 2. `은행 문자를 거래로 변환한 검토 화면. 추가 전후 잔액과 선택된 항목이 표시됩니다.`
@@ -612,11 +639,6 @@ Inoltre in UrBudget
 • Più budget e backup completi da salvare e ripristinare
 
 UrBudget non può spostare i tuoi soldi e non chiede mai le credenziali della tua banca.
-```
-
-**Release notes** (127/500):
-```text
-UrBudget ora parla 14 lingue, tra cui italiano, coreano, turco, polacco, russo, cinese tradizionale e cinese semplificato.
 ```
 
 **Screenshot alt texts (max 140 chars):**
@@ -684,11 +706,6 @@ Ayrıca UrBudget'ta
 UrBudget paranızı hareket ettiremez ve banka giriş bilgilerinizi asla istemez.
 ```
 
-**Release notes** (122/500):
-```text
-UrBudget artık Türkçe, Korece, İtalyanca, Lehçe, Rusça, Geleneksel ve Basitleştirilmiş Çince dâhil 14 dilde kullanılabilir.
-```
-
 **Screenshot alt texts (max 140 chars):**
 1. `Aylık bütçe ekranı; üstte ayrılmamış tutar ve kategorilerde ayrılan ile kullanılabilir bakiye.`
 2. `İşleme dönüştürülen banka SMS'lerinin inceleme ekranı; ekleme öncesi ve sonrası bakiyelerle.`
@@ -752,11 +769,6 @@ Ponadto w UrBudget
 • Wiele budżetów i pełne kopie zapasowe
 
 UrBudget nie może przelewać pieniędzy i nigdy nie prosi o dane logowania do banku.
-```
-
-**Release notes** (117/500):
-```text
-UrBudget obsługuje teraz 14 języków, w tym polski, koreański, włoski, turecki, rosyjski oraz chiński tradycyjny i uproszczony.
 ```
 
 **Screenshot alt texts (max 140 chars):**
@@ -824,11 +836,6 @@ UrBudget — приложение для ведения конвертного �
 UrBudget не может переводить деньги и никогда не запрашивает логины от банка.
 ```
 
-**Release notes** (122/500):
-```text
-UrBudget теперь поддерживает 14 языков, включая русский, корейский, итальянский, турецкий, польский, традиционный и упрощённый китайский.
-```
-
 **Screenshot alt texts (max 140 chars):**
 1. `Бюджет на месяц с нераспределённой суммой сверху и категориями с графами распределено и доступно.`
 2. `Проверка банковских SMS, преобразованных в транзакции, с балансами до и после добавления.`
@@ -894,11 +901,6 @@ UrBudget 是一款專為手機打造的零基信封預算記帳 App。將手邊�
 UrBudget 無法動用您的資金，也絕不會索取您的網路銀行登入帳號密碼。
 ```
 
-**Release notes** (69/500):
-```text
-新增支援繁體中文、簡體中文、韓文、義大利文、土耳其文、波蘭文與俄文，現共支援 14 種語言。
-```
-
 **Screenshot alt texts (max 140 chars):**
 1. `本月預算畫面，上方顯示未分配金額，下方各類別列出已分配與可用餘額。`
 2. `銀行簡訊轉成的交易審核畫面，顯示新增前後的帳戶餘額。`
@@ -962,11 +964,6 @@ UrBudget 是一款专为手机打造的零基信封预算记账 App。将手头�
 • 支持管理多份预算及完整本地备份导出／还原
 
 UrBudget 无法动用您的资金，也绝不会索取您的网银登录账号和密码。
-```
-
-**Release notes** (53/500):
-```text
-新增简体中文支持，现已覆盖全球 14 种语言，并同步优化多语言界面与本地化展示。
 ```
 
 **Screenshot alt texts (max 140 chars):**

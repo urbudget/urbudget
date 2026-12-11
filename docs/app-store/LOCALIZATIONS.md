@@ -19,6 +19,97 @@ aligned with [../LOCALIZATION.md](../LOCALIZATION.md) and
 
 ---
 
+## What's New: iOS 1.0.10
+
+1.0.10 adds the twelve new languages and nothing else. Every localization added to the version needs its
+own What's New; names no other platform.
+
+**English (U.S.)**
+
+```text
+UrBudget now speaks 14 languages: Spanish, German, French, Portuguese (Brazil), Japanese, Korean, Italian, Turkish, Polish, Russian, and Simplified and Traditional Chinese join English and Arabic, each with its own dates and numbers. It follows your iPhone's language, or choose another in Settings › Apps › UrBudget.
+```
+
+**Arabic**
+
+```text
+يدعم UrBudget الآن 14 لغة: انضمت الإسبانية والألمانية والفرنسية والبرتغالية (البرازيل) واليابانية والكورية والإيطالية والتركية والبولندية والروسية والصينية المبسّطة والتقليدية إلى العربية والإنجليزية، ولكل لغة تنسيق تواريخها وأرقامها. يتبع التطبيق لغة جهازك، أو اختر لغة أخرى من الإعدادات › التطبيقات › UrBudget.
+```
+
+**Spanish (Mexico), Spanish (Spain)**
+
+```text
+UrBudget ya habla 14 idiomas: español, alemán, francés, portugués (Brasil), japonés, coreano, italiano, turco, polaco, ruso y chino simplificado y tradicional se suman al inglés y al árabe, cada uno con sus fechas y números. Sigue el idioma de tu iPhone, o elige otro en Ajustes › Apps › UrBudget.
+```
+
+**German**
+
+```text
+UrBudget spricht jetzt 14 Sprachen: Spanisch, Deutsch, Französisch, Portugiesisch (Brasilien), Japanisch, Koreanisch, Italienisch, Türkisch, Polnisch, Russisch sowie vereinfachtes und traditionelles Chinesisch kommen zu Englisch und Arabisch hinzu, jeweils mit eigenen Datums- und Zahlenformaten. Die App folgt der Sprache deines iPhone; eine andere wählst du unter Einstellungen › Apps › UrBudget.
+```
+
+**French, French (Canada)**
+
+```text
+UrBudget parle désormais 14 langues : l'espagnol, l'allemand, le français, le portugais (Brésil), le japonais, le coréen, l'italien, le turc, le polonais, le russe et le chinois simplifié et traditionnel rejoignent l'anglais et l'arabe, chacun avec ses dates et ses nombres. L'app suit la langue de votre iPhone ; pour en choisir une autre : Réglages › Apps › UrBudget.
+```
+
+**Portuguese (Brazil)**
+
+```text
+O UrBudget agora fala 14 idiomas: espanhol, alemão, francês, português (Brasil), japonês, coreano, italiano, turco, polonês, russo e chinês simplificado e tradicional se juntam ao inglês e ao árabe, cada um com suas datas e números. O app segue o idioma do seu iPhone, ou escolha outro em Ajustes › Apps › UrBudget.
+```
+
+**Japanese**
+
+```text
+UrBudgetが14言語に対応しました。スペイン語、ドイツ語、フランス語、ポルトガル語（ブラジル）、日本語、韓国語、イタリア語、トルコ語、ポーランド語、ロシア語、簡体字・繁体字中国語が英語とアラビア語に加わり、日付と数値も各言語の表記になります。 iPhoneの言語に従います。別の言語は「設定」›「アプリ」›「UrBudget」で選べます。
+```
+
+**Korean**
+
+```text
+UrBudget이 이제 14개 언어를 지원합니다. 스페인어, 독일어, 프랑스어, 포르투갈어(브라질), 일본어, 한국어, 이탈리아어, 튀르키예어, 폴란드어, 러시아어, 간체·번체 중국어가 영어와 아랍어에 더해졌으며, 날짜와 숫자도 각 언어에 맞게 표시됩니다. iPhone의 언어를 따르며, 설정 › 앱 › UrBudget에서 다른 언어를 고를 수 있습니다.
+```
+
+**Italian**
+
+```text
+UrBudget ora parla 14 lingue: spagnolo, tedesco, francese, portoghese (Brasile), giapponese, coreano, italiano, turco, polacco, russo e cinese semplificato e tradizionale si aggiungono a inglese e arabo, ognuna con le sue date e i suoi numeri. Segue la lingua dell'iPhone, oppure scegline un'altra in Impostazioni › App › UrBudget.
+```
+
+**Turkish**
+
+```text
+UrBudget artık 14 dil konuşuyor: İspanyolca, Almanca, Fransızca, Portekizce (Brezilya), Japonca, Korece, İtalyanca, Türkçe, Lehçe, Rusça ile Basitleştirilmiş ve Geleneksel Çince, İngilizce ve Arapçaya katıldı; her biri kendi tarih ve sayı biçimiyle. Uygulama iPhone'unuzun dilini kullanır; başka bir dil için Ayarlar › Uygulamalar › UrBudget.
+```
+
+**Polish**
+
+```text
+UrBudget mówi teraz w 14 językach: do angielskiego i arabskiego dołączyły hiszpański, niemiecki, francuski, portugalski (Brazylia), japoński, koreański, włoski, turecki, polski, rosyjski oraz chiński uproszczony i tradycyjny, każdy z własnym formatem dat i liczb. Aplikacja używa języka iPhone'a; inny wybierzesz w Ustawienia › Aplikacje › UrBudget.
+```
+
+**Russian**
+
+```text
+UrBudget теперь говорит на 14 языках: к английскому и арабскому добавились испанский, немецкий, французский, португальский (Бразилия), японский, корейский, итальянский, турецкий, польский, русский, а также упрощённый и традиционный китайский — с привычными для каждого языка датами и числами. Приложение следует языку iPhone; другой можно выбрать в Настройки › Приложения › UrBudget.
+```
+
+**Chinese (Traditional)**
+
+```text
+UrBudget 現已支援 14 種語言：西班牙文、德文、法文、葡萄牙文（巴西）、日文、韓文、義大利文、土耳其文、波蘭文、俄文，以及簡體與繁體中文加入英文和阿拉伯文的行列，日期與數字也會依各語言顯示。 App 會跟隨 iPhone 的語言，也可在「設定」›「App」›「UrBudget」中選擇其他語言。
+```
+
+**Chinese (Simplified)**
+
+```text
+UrBudget 现已支持 14 种语言：西班牙语、德语、法语、葡萄牙语（巴西）、日语、韩语、意大利语、土耳其语、波兰语、俄语，以及简体与繁体中文加入英语和阿拉伯语的行列，日期与数字也会按各语言显示。 App 会跟随 iPhone 的语言，也可在“设置”›“App”›“UrBudget”中选择其他语言。
+```
+
+---
+
 ## English (`en-US`, `en-GB`, `en-AU`, `en-CA`)
 
 ### `en-US` (English — United States)

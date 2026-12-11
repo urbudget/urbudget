@@ -66,13 +66,15 @@ const TARGET_SPECS = {
     patterns: ['iPhone Duo', 'iPhone Fold', 'Duo'],
     orientation: 'portrait',
     fold: 'open',
-    wideDualPane: true,
+    // The Duo shows a category's details as a sheet over the budget, not beside it.
+    wideDualPane: false,
   },
   'ios-iphone-duo-inner-landscape': {
     patterns: ['iPhone Duo', 'iPhone Fold', 'Duo'],
     orientation: 'landscape',
     fold: 'open',
-    wideDualPane: true,
+    // The Duo shows a category's details as a sheet over the budget, not beside it.
+    wideDualPane: false,
   },
   'ios-ipad-13': {
     patterns: ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad Pro 13-inch', 'iPad Pro (12.9-inch)'],
