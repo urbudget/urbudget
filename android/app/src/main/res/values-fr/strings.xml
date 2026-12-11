@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- French (fr) translations, following docs/LOCALIZATION.md and docs/LOCALIZATION-GLOSSARY.md. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="language_code">fr</string>
     <string name="money_invalid_amount">Saisissez un montant avec deux décimales au maximum. Séparateur décimal : %1$s</string>
     <string name="money_too_large">Le montant est trop élevé.</string>
@@ -2627,7 +2627,8 @@
         <item quantity="one">Déplacer %1$s catégorie vers</item>
         <item quantity="other">Déplacer %1$s catégories vers</item>
     </plurals>
-    <plurals name="overspent_categories">
+    <!-- The count stands in a badge beside these words, so "one" needs no number. -->
+    <plurals name="overspent_categories" tools:ignore="ImpliedQuantity">
         <item quantity="one">Catégorie dépassée</item>
         <item quantity="other">Catégories dépassées</item>
     </plurals>

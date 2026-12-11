@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Russian (ru) translations, following docs/LOCALIZATION.md and docs/LOCALIZATION-GLOSSARY.md. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="language_code">ru</string>
     <string name="money_invalid_amount">Введите сумму с не более чем двумя знаками после запятой. Десятичный разделитель: %1$s</string>
     <string name="money_too_large">Сумма слишком велика.</string>
@@ -2645,7 +2645,8 @@
         <item quantity="many">Перенести %1$s категорий в</item>
         <item quantity="other">Перенести %1$s категории в</item>
     </plurals>
-    <plurals name="overspent_categories">
+    <!-- The count stands in a badge beside these words, so "one" needs no number. -->
+    <plurals name="overspent_categories" tools:ignore="ImpliedQuantity">
         <item quantity="one">Категория с перерасходом</item>
         <item quantity="few">Категории с перерасходом</item>
         <item quantity="many">Категории с перерасходом</item>
