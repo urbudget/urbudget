@@ -27,8 +27,8 @@
     <string name="common_choose">اختر…</string>
     <string name="common_no_matching_options">لا توجد خيارات مطابقة</string>
     <string name="common_date">التاريخ</string>
-    <string name="cleared_toggle">تبديل حالة المقاصّة</string>
-    <string name="status_cleared">مُقاصّة</string>
+    <string name="cleared_toggle">تبديل حالة القيد</string>
+    <string name="status_cleared">مُقيَّدة</string>
     <string name="status_reconciled">مُسوّاة</string>
     <string name="flag_red">أحمر</string>
     <string name="flag_orange">برتقالي</string>
@@ -150,7 +150,7 @@
     <string name="schedules_due_soon">مستحقة خلال 30 يومًا</string>
     <string name="schedules_going_out">الصادر</string>
     <string name="schedules_coming_in">الوارد</string>
-    <string name="schedules_help">تنتظر هنا المعاملة ذات التاريخ اللاحق، وتُدخَل في تاريخها غير مُقاصّة وبانتظار الاعتماد؛ أما المعاملة المتكررة فتستمر من هناك.</string>
+    <string name="schedules_help">تنتظر هنا المعاملة ذات التاريخ اللاحق، وتُدخَل في تاريخها غير مُقيَّدة وبانتظار الاعتماد؛ أما المعاملة المتكررة فتستمر من هناك.</string>
     <string name="schedule_delete_title">حذف هذه المعاملة المجدولة؟</string>
     <string name="schedule_delete_message">لن تُدخَل «\u2068%1$s\u2069» مرة أخرى، وتبقى المعاملات التي أُدخلت منها من قبل. يمكنك التراجع عن ذلك.</string>
     <string name="schedule_enter_now">إدخال الآن</string>
@@ -177,7 +177,7 @@
     <string name="settings_preferences_detail">تنطبق على هذا الهاتف وعلى كل الميزانيات.</string>
     <string name="settings_show_needed">إظهار ما تحتاجه الأهداف</string>
     <string name="settings_show_needed_detail">المبلغ تحت اسم كل فئة، مثل «120.00 مطلوب»</string>
-    <string name="settings_new_cleared">المعاملات الجديدة مُقاصّة من البداية</string>
+    <string name="settings_new_cleared">المعاملات الجديدة مُقيَّدة من البداية</string>
     <string name="settings_new_cleared_detail">مفيد إن كنت تُدخل المعاملات بعد وصولها إلى بنكك</string>
     <string name="settings_open_scheduled">فتح المعاملات المجدولة</string>
     <string name="settings_open_scheduled_detail">ما إذا كانت المعاملات المجدولة أعلى كل سجل معاملات تظهر مفتوحة</string>
@@ -197,7 +197,7 @@
     <string name="settings_privacy_detail">ما يبقى على هذا الهاتف، وما تشاركه المزامنة وربط البنوك والمساعد</string>
     <string name="settings_privacy_data">الخصوصية والبيانات</string>
     <string name="help_how_this_works">طريقة العمل</string>
-    <string name="help_how_this_works_detail">دليل قصير: الميزانية بالمظاريف في خمس خطوات وروتين أسبوعي</string>
+    <string name="help_how_this_works_detail">دليل قصير: الميزانية بالأظرف في خمس خطوات وروتين أسبوعي</string>
     <string name="common_next">التالي</string>
     <string name="guide_lesson">كيف تعمل الميزانية</string>
     <string name="guide_lesson_detail">الطريقة في خمس بطاقات، في نحو دقيقة.</string>
@@ -265,7 +265,7 @@
     <string name="rate_detail">كتابة مراجعة في Google Play</string>
     <string name="settings_usage_counts">إحصاء استخدام هذه النسخة</string>
     <string name="settings_usage_counts_detail">مرة واحدة في اليوم، يُبلغ urbudget.app بأن نسخة من UrBudget فُتحت، وبما إذا كانت هذه أول مرة تُفتح فيها، أو أول مرة هذا الأسبوع أو هذا الشهر، مع إصدارها ونظام التشغيل ومصدر تثبيتها والأسبوع الذي فُتحت فيه أول مرة. لا شيء من ذلك يدل عليك أو على هذا الهاتف أو على ميزانياتك.</string>
-    <string name="settings_footer">\u2068%1$s\u2069 · محفوظة على هذا الجهاز. يعتمد احتساب المظاريف والأهداف والتقارير والاستيراد على المحرّك نفسه الذي يستخدمه تطبيق سطح المكتب.</string>
+    <string name="settings_footer">\u2068%1$s\u2069 · محفوظة على هذا الجهاز. يعتمد احتساب الأظرف والأهداف والتقارير والاستيراد على المحرّك نفسه الذي يستخدمه تطبيق سطح المكتب.</string>
 
     <!-- Transactions: register, filters, transaction editor -->
     <string name="date_pattern_weekday_month_first">EEEE، MMMM d، yyyy</string>
@@ -339,7 +339,7 @@
     <string name="date_scheduled_suffix">\u2068%1$s\u2069 · مجدولة</string>
     <string name="status_label">الحالة</string>
     <string name="status_any">أي حالة</string>
-    <string name="status_uncleared">غير مُقاصّة</string>
+    <string name="status_uncleared">غير مُقيَّدة</string>
     <string name="status_not_reconciled">غير مُسوّاة</string>
     <string name="status_needs_approval">بانتظار الاعتماد</string>
     <string name="flag_label">العلامة</string>
@@ -421,8 +421,8 @@
     <string name="schedule_skip">تخطي</string>
     <string name="schedule_actions">إجراءات المعاملة المجدولة</string>
     <string name="repeat_none">بلا تكرار</string>
-    <string name="balance_cleared">المُقاصّة</string>
-    <string name="balance_uncleared">غير المُقاصّة</string>
+    <string name="balance_cleared">المُقيَّدة</string>
+    <string name="balance_uncleared">غير المُقيَّدة</string>
     <string name="card_make_payment">سداد دفعة</string>
     <string name="reconcile_action">تسوية</string>
     <string name="amount_label">المبلغ</string>
@@ -437,7 +437,7 @@
     <string name="direction_outflow">صادر</string>
     <string name="direction_inflow">وارد</string>
     <string name="memo_label">البيان</string>
-    <string name="cleared_in">مُقاصّة في \u2068%1$s\u2069</string>
+    <string name="cleared_in">مُقيَّدة في \u2068%1$s\u2069</string>
     <string name="reconciled_in">مُسوّاة في \u2068%1$s\u2069</string>
     <string name="reconciled_locked">مقفلة بالتسوية</string>
     <string name="choose_field">اختيار \u2068%1$s\u2069</string>
@@ -462,7 +462,7 @@
         <item quantity="other">تعديل \u2068%1$s\u2069 معاملة</item>
     </plurals>
     <string name="bulk_change">التغيير</string>
-    <string name="bulk_cleared_status">حالة المقاصّة</string>
+    <string name="bulk_cleared_status">حالة القيد</string>
     <string name="bulk_duplicate">إنشاء نسخة</string>
     <string name="bulk_duplicate_help">ينشئ نسخة من كل معاملة محددة.</string>
     <string name="bulk_delete_confirm">حذف المعاملات المحددة وطرفي كل تحويل</string>
@@ -490,9 +490,9 @@
     <string name="category_snoozed">مؤجَّلة</string>
     <string name="view_all">الكل</string>
     <string name="view_underfunded">ناقص التمويل</string>
-    <string name="view_overfunded">زائدة التمويل</string>
+    <string name="view_overfunded">زائد التمويل</string>
     <string name="view_available">مال متاح</string>
-    <string name="view_overspent">تجاوزت الإنفاق</string>
+    <string name="view_overspent">تجاوز الإنفاق</string>
     <string name="view_snoozed">مؤجَّلة</string>
     <string name="view_show_all">عرض الكل</string>
     <string name="view_empty_title">لا شيء لعرضه</string>
@@ -699,7 +699,7 @@
     <string name="target_label">الهدف</string>
     <string name="target_edit">تعديل الهدف</string>
     <string name="target_create">إنشاء هدف</string>
-    <string name="target_remove">حذف الهدف</string>
+    <string name="target_remove">إزالة الهدف</string>
     <string name="target_behaviour_set">تجنيب مبلغ كل فترة</string>
     <string name="target_behaviour_set_hint">خصِّص المبلغ كاملًا في كل فترة، أيًّا كان المتبقي.</string>
     <string name="target_behaviour_refill">إعادة التعبئة حتى المبلغ كل فترة</string>
@@ -910,8 +910,8 @@
     <string name="reconcile_question_end">هو ما يُظهره بنكك؟</string>
     <string name="reconcile_bank_balance">رصيد البنك</string>
     <string name="reconcile_statement_date">تاريخ الكشف</string>
-    <string name="reconcile_help">علِّم المعاملات الواردة في كشف حسابك كمُقاصّة أولًا؛ وأي فرق يتبقى يصبح تعديلًا.</string>
-    <string name="reconcile_match">الرصيدان متطابقان. ستُقفل المعاملات المُقاصّة بوصفها مُسوّاة.</string>
+    <string name="reconcile_help">علِّم المعاملات الواردة في كشف حسابك كمُقيَّدة أولًا؛ وأي فرق يتبقى يصبح تعديلًا.</string>
+    <string name="reconcile_match">الرصيدان متطابقان. ستُقفل المعاملات المُقيَّدة بوصفها مُسوّاة.</string>
     <string name="reconcile_adjustment">سيُسجَّل تعديل بمقدار \u2068%1$s\u2069. ابحث أولًا عن معاملات ناقصة أو خاطئة.</string>
 
     <!-- Reports: figures, tiles, charts and their words -->
@@ -1007,7 +1007,7 @@
         <item quantity="many">لدى \u2068%1$s\u2069 مستفيدًا</item>
         <item quantity="other">لدى \u2068%1$s\u2069 مستفيد</item>
     </plurals>
-    <string name="report_top_payee">أكبر مستفيد</string>
+    <string name="report_top_payee">أبرز مستفيد</string>
     <string name="report_amount_share_shown">\u2068%1$s\u2069 · \u2068%2$s\u2069 من الإنفاق المعروض</string>
     <string name="report_average_per_transaction">المتوسط لكل معاملة</string>
     <!-- English says "transactions" for every count here, as it always has. -->
@@ -1027,7 +1027,7 @@
         <item quantity="many">\u2068%1$s\u2069 معاملة</item>
         <item quantity="other">\u2068%1$s\u2069 معاملة</item>
     </plurals>
-    <string name="report_top_5_payees">أكبر 5 مستفيدين</string>
+    <string name="report_top_5_payees">أبرز 5 مستفيدين</string>
     <string name="report_of_spending_shown">من الإنفاق المعروض</string>
     <string name="report_share_of_spending_shown">\u2068%1$s\u2069 من الإنفاق المعروض</string>
     <plurals name="report_top_payees">
@@ -1098,7 +1098,7 @@
         <item quantity="other">من \u2068%1$s\u2069 يوم · \u2068%2$s\u2069</item>
     </plurals>
     <string name="report_biggest_day">أكبر يوم إنفاقًا</string>
-    <string name="report_busiest_weekday">أكثر الأيام إنفاقًا</string>
+    <string name="report_busiest_weekday">أكثر أيام الأسبوع إنفاقًا</string>
     <string name="report_on_average">\u2068%1$s\u2069 في المتوسط</string>
     <string name="report_chart_weekdays">متوسط الإنفاق في كل يوم من أيام الأسبوع</string>
     <string name="report_income">الدخل</string>
@@ -1273,8 +1273,8 @@
     <string name="reports_forecast_failed">تعذّر احتساب التوقعات.</string>
     <string name="reports_drill_failed">تعذّر عرض هذه المعاملات.</string>
     <string name="reports_retry_all">إعادة محاولة التقارير</string>
-    <string name="reports_retry">إعادة محاولة التقرير</string>
-    <string name="reports_retry_forecast">إعادة محاولة التوقعات</string>
+    <string name="reports_retry">إعادة تحميل التقرير</string>
+    <string name="reports_retry_forecast">إعادة تحميل التوقعات</string>
     <string name="reports_overview">نظرة عامة</string>
     <string name="reports_uncategorized_notice">ما زال \u2068%1$s\u2069 من الإنفاق يحتاج إلى فئة، وهو مُضمَّن في هذه الإجماليات.</string>
     <string name="reports_all_budget_accounts">كل حسابات الميزانية</string>
@@ -1568,7 +1568,7 @@
     <string name="payee_merge">الدمج في مستفيد آخر</string>
     <string name="payee_merge_exists">\u2068%1$s\u2069 موجود بالفعل، لذا يدمج الحفظ الاثنين.</string>
     <string name="payee_rename_help">تُحدِّث إعادة التسمية أو الدمج المعاملات المحفوظة ومستفيدي التقسيم والمعاملات المجدولة وقواعد الاستيراد.</string>
-    <string name="payee_recent">آخر المعاملات</string>
+    <string name="payee_recent">أحدث المعاملات</string>
     <string name="rule_keep_category">الإبقاء على الفئة</string>
     <string name="rule_title">قاعدة استيراد</string>
     <string name="rule_match_field">اسم المستفيد لدى البنك يحتوي على</string>
@@ -1711,10 +1711,10 @@
     <string name="cloud_plan_renews">يتجدد في \u2068%1$s\u2069</string>
     <string name="cloud_plan_ends">ينتهي في \u2068%1$s\u2069</string>
     <string name="cloud_sync_title">المزامنة</string>
-    <string name="cloud_line_on">المزامنة تعمل.</string>
+    <string name="cloud_line_on">المزامنة مفعّلة.</string>
     <!-- %1$s is when: "Last synced 2 minutes ago". -->
     <string name="cloud_line_on_last">المزامنة تعمل. \u2068%1$s\u2069.</string>
-    <string name="cloud_line_waiting">المزامنة تعمل. هناك تغييرات بانتظار المزامنة.</string>
+    <string name="cloud_line_waiting">المزامنة مفعّلة. هناك تغييرات بانتظار المزامنة.</string>
     <string name="cloud_line_review">تغيّرت ميزانية على جهازين. راجع الاختلافات أدناه.</string>
     <string name="cloud_line_attention">ميزانية تحتاج تدخلك. انظر «الميزانيات» أدناه.</string>
     <string name="cloud_line_update">حدِّث UrBudget لتستمر المزامنة.</string>
@@ -1771,7 +1771,7 @@
     <string name="cloud_turn_on_sync">تشغيل المزامنة</string>
     <string name="cloud_more">المزيد</string>
     <string name="cloud_new_recovery_code">رمز استرداد جديد</string>
-    <string name="cloud_reset_sync">إعادة تعيين المزامنة</string>
+    <string name="cloud_reset_sync">إعادة ضبط المزامنة</string>
     <string name="cloud_locked_title">افتح قفل المزامنة على هذا الجهاز</string>
     <string name="cloud_locked_reset">أُعيد تعيين المزامنة على جهاز آخر. أضِف هذا الجهاز من جديد لتستمر المزامنة.</string>
     <string name="cloud_locked_detail">على جهاز تعمل عليه المزامنة، افتح «الحساب والمزامنة» واختر «إضافة جهاز»، ثم امسح الرمز الذي يعرضه.</string>
@@ -1782,8 +1782,8 @@
     <string name="cloud_hide_typed">إخفاء المكتوب</string>
     <string name="cloud_unlock">فتح القفل</string>
     <string name="cloud_cant_unlock">تعذّر فتح القفل؟</string>
-    <string name="cloud_reset_title">إعادة تعيين المزامنة؟</string>
-    <string name="cloud_reset_message">تحصل المزامنة على مفتاح جديد ورمز استرداد جديد، وتُحذف النسخ السحابية المنشأة بالمفتاح القديم.</string>
+    <string name="cloud_reset_title">هل تريد إعادة ضبط المزامنة؟</string>
+    <string name="cloud_reset_message">تتجدد المزامنة بمفتاح جديد ورمز استرداد جديد، وتُحذف النسخ السحابية المنشأة بالمفتاح القديم.</string>
     <string name="cloud_reset_resyncs">يرفع هذا الجهاز من جديد الميزانيات التي كان يزامنها، وتستمر مزامنتها.</string>
     <string name="cloud_reset_copies">ثم يستقبل كلٌّ منها تلك الميزانيات ويحتفظ بنسخته في مكتبة الميزانيات. تُعيد «استعادة كميزانية جديدة» ما كان على ذلك الجهاز وحده.</string>
     <string name="cloud_reset_keeps_upload">تبقى الميزانيات المحلية على أجهزتك، ويرفع هذا الجهاز نسخه من جديد.</string>
@@ -1996,7 +1996,7 @@
         <item quantity="many">مبلغ مسترد محتمل · تطابقه \u2068%1$s\u2069 عملية شراء من \u2068%2$s\u2069</item>
         <item quantity="other">مبلغ مسترد محتمل · تطابقه \u2068%1$s\u2069 عملية شراء من \u2068%2$s\u2069</item>
     </plurals>
-    <string name="bank_matching_note">تحتفظ المطابقة بالفئة والبيان وتجعل المعاملة مُقاصّة. وتبقى المعاملات المستورَدة بانتظار اعتمادك.</string>
+    <string name="bank_matching_note">تحتفظ المطابقة بالفئة والبيان وتجعل المعاملة مُقيَّدة. وتبقى المعاملات المستورَدة بانتظار اعتمادك.</string>
     <string name="bank_idless_note">لا يحتوي هذا الملف على معرّفات البنك للمعاملات، فقد يكون أحد الصفوف مستورَدًا من قبل؛ قارن بيانه ومبلغه. تخطَّه إن كان الدفعة نفسها، أو أضِفه منفصلًا إن كان دفعة أخرى.</string>
     <plurals name="bank_rows_need_choice">
         <item quantity="zero">لا صفوف تحتاج إلى اختيار قبل الاستيراد.</item>
@@ -2506,9 +2506,9 @@
     <string name="conflict_whole_budget">نسخة الميزانية الكاملة</string>
     <string name="conflict_whole_budget_help">يستبدل هذا الاختيار جميع تغييرات الميزانية بالنسخة المحددة.</string>
     <string name="conflict_budget_counts">الحسابات: %1$s؛ الفئات: %2$s؛ المعاملات: %3$s</string>
-    <string name="editor_checkpoint_failed">تعذر حفظ التعديلات غير المكتملة</string>
+    <string name="editor_checkpoint_failed">تعذّر حفظ التعديلات غير المكتملة</string>
     <string name="editor_budget_missing">ميزانية هذا المحرر لم تعد موجودة في المكتبة.</string>
-    <string name="conflict_transfer_account">تحويل: %1$s</string>
+    <string name="conflict_transfer_account">تحويل: \u2068%1$s\u2069</string>
     <string name="conflict_transfer_status">حالة التحويل: %1$s</string>
     <string name="conflict_ready_to_assign">غير المخصَّص</string>
     <string name="sms_title">رسائل البنك</string>
@@ -2521,7 +2521,7 @@
     <string name="sms_not_now">ليس الآن</string>
     <string name="sms_permission_needed">الوصول إلى الرسائل متوقف. اسمح به في إعدادات التطبيق لاختيار المرسلين وقراءة رسائلهم.</string>
     <string name="sms_receive_needed">لا يمكن جمع الرسائل الجديدة في الخلفية بعد. اسمح بالوصول إلى الرسائل، أو افتح هذه الصفحة لجلب ما فاتك.</string>
-    <string name="sms_read_failed">تعذرت قراءة الرسائل. تحقق من إذن الرسائل وحاول مجددًا.</string>
+    <string name="sms_read_failed">تعذّرت قراءة الرسائل. تحقق من إذن الرسائل وحاول مجددًا.</string>
     <string name="sms_connect_assistant">مساعدك هو من يقرأ هذه الرسائل. اربط مساعدًا من المزيد ← المساعد أولًا.</string>
     <string name="sms_open_assistant">فتح المساعد</string>
     <string name="sms_assistant_unknown">تعذّر التحقق من اتصال مساعدك.</string>
@@ -2547,7 +2547,7 @@
         <item quantity="many">\u2068%1$s\u2069 رسالة بانتظارك منذ \u2068%2$s\u2069</item>
         <item quantity="other">\u2068%1$s\u2069 رسالة بانتظارك منذ \u2068%2$s\u2069</item>
     </plurals>
-    <string name="sms_since">منذ %1$s</string>
+    <string name="sms_since">منذ \u2068%1$s\u2069</string>
     <string name="sms_since_time">منذ %1$s، %2$s</string>
     <string name="sms_collect_help">يُحتسب اليوم من بدايته، وتستمر الرسائل الجديدة في الوصول. أرصدة حساباتك تشمل ما حدث قبل أن تُدخلها، فاجمع منذ ذلك الحين: الرسائل الجديدة فقط إن كنت أدخلت أرصدتك للتو. إذا أخّرت البداية تُزال الرسائل الأقدم منها من الرسائل المنتظرة ومن مراجعتك.</string>
     <string name="sms_collect_now">الآن: %1$s</string>
@@ -2629,7 +2629,7 @@
         <item quantity="many">\u2068%1$s\u2069 رسالة بانتظار المراجعة</item>
         <item quantity="other">\u2068%1$s\u2069 رسالة بانتظار المراجعة</item>
     </plurals>
-    <string name="sms_from">من %1$s</string>
+    <string name="sms_from">من \u2068%1$s\u2069</string>
     <plurals name="sms_reading_progress">
         <item quantity="zero">قُرئت ⁨%2$s⁩ من ⁨%1$s⁩</item>
         <item quantity="one">قُرئت ⁨%2$s⁩ من ⁨%1$s⁩</item>
@@ -3782,7 +3782,7 @@
     <string name="widget_coming_up_description">الفواتير المستحقة في الأسبوعين القادمين، وهل جُنِّب لكل منها مالها.</string>
     <string name="widget_month_name">الشهر</string>
     <string name="widget_month_description">مجاميع الشهر، والإنفاق مقارنةً بوتيرة منتظمة، وما يحتاج إليك.</string>
-    <string name="widget_needs_you">يحتاج إليك</string>
+    <string name="widget_needs_you">يحتاج انتباهك</string>
     <string name="widget_needs_you_description">يظهر حين يحتاج شيء إليك، ومعه الزر الذي يعالجه.</string>
     <string name="widget_ask_name">اسأل المساعد</string>
     <string name="widget_ask_description">أسئلة للمساعد، وإيصال ليقرأه.</string>
@@ -3839,12 +3839,12 @@
     <string name="widget_quick_last">الأخيرة: \u2068%1$s\u2069</string>
     <string name="widget_quick_title">إضافة معاملة</string>
     <string name="widget_quick_new">+ جديدة</string>
-    <string name="widget_quick_any_payee">أي جهة</string>
+    <string name="widget_quick_any_payee">أي مستفيد</string>
     <string name="widget_next_14_days">خلال 14 يومًا</string>
     <string name="widget_nothing_due">لا شيء مستحق في الأسبوعين القادمين</string>
     <string name="widget_short">ينقصه \u2068%1$s\u2069</string>
     <string name="widget_funded">مُجنَّب</string>
-    <string name="widget_next_month">الشهر القادم</string>
+    <string name="widget_next_month">الشهر التالي</string>
     <string name="widget_assigned">المخصَّص</string>
     <string name="widget_spent">المُنفَق</string>
     <string name="widget_available_short">المتاح</string>

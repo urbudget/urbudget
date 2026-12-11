@@ -50,7 +50,7 @@ import java.util.concurrent.TimeUnit
 /** The app's resources in the language the widget file was written in (the app's own, which may not be the phone's). */
 internal fun localized(context: Context): Resources {
     val language = WidgetData.parse(WidgetRefresher.read(context))?.language ?: context.getString(R.string.language_code)
-    val locale = if (language == "ar") Locale.forLanguageTag("ar-u-nu-latn") else Locale.ENGLISH
+    val locale = app.urbudget.nativeapp.AppLanguage.localeFor(language)
     return context.createConfigurationContext(Configuration(context.resources.configuration).apply { setLocale(locale) }).resources
 }
 

@@ -20,31 +20,31 @@ enum Dates {
         return formatter
     }
 
-    /// Month and weekday names for people: English as written here, or in Arabic the names and
-    /// order of the person's Arabic region, on the Gregorian calendar with Western digits.
-    private static func names(_ english: String, arabic template: String) -> DateFormatter {
-        guard AppLanguage.isRightToLeft else { return formatter(english) }
-        let arabic = DateFormatter()
-        arabic.locale = .app
-        arabic.calendar = Calendar(identifier: .gregorian)
-        arabic.timeZone = TimeZone(identifier: "UTC")
-        arabic.setLocalizedDateFormatFromTemplate(template)
+    /// Month and weekday names for people: English as written here, or in non-English languages
+    /// the localized names and order on the Gregorian calendar with Western digits.
+    private static func names(_ english: String, localized template: String) -> DateFormatter {
+        guard AppLanguage.code != "en" else { return formatter(english) }
+        let df = DateFormatter()
+        df.locale = .app
+        df.calendar = Calendar(identifier: .gregorian)
+        df.timeZone = TimeZone(identifier: "UTC")
+        df.setLocalizedDateFormatFromTemplate(template)
         // Some Arabic regions add the era ("م") after the year; a budget's dates don't need it,
         // and Android's don't carry it.
-        arabic.dateFormat = arabic.dateFormat.replacingOccurrences(of: " G", with: "").replacingOccurrences(of: "G", with: "")
-        return arabic
+        df.dateFormat = df.dateFormat.replacingOccurrences(of: " G", with: "").replacingOccurrences(of: "G", with: "")
+        return df
     }
 
     private static let isoDay = formatter("yyyy-MM-dd")
     private static let localDay = formatter("yyyy-MM-dd", utc: false)
-    private static let monthYear = names("MMMM yyyy", arabic: "MMMMy")
-    private static let shortMonthYear = names("MMM yyyy", arabic: "MMMy")
-    private static let shortMonth = names("MMM", arabic: "MMM")
-    private static let monthName = names("MMMM", arabic: "MMMM")
-    private static let dayMonthFirst = names("EEEE, MMMM d, yyyy", arabic: "EEEEdMMMMy")
-    private static let dayFirst = names("EEEE, d MMMM yyyy", arabic: "EEEEdMMMMy")
-    private static let dayShort = names("d MMM yyyy", arabic: "dMMMy")
-    private static let dayMonth = names("d MMM", arabic: "dMMM")
+    private static let monthYear = names("MMMM yyyy", localized: "MMMMy")
+    private static let shortMonthYear = names("MMM yyyy", localized: "MMMy")
+    private static let shortMonth = names("MMM", localized: "MMM")
+    private static let monthName = names("MMMM", localized: "MMMM")
+    private static let dayMonthFirst = names("EEEE, MMMM d, yyyy", localized: "EEEEdMMMMy")
+    private static let dayFirst = names("EEEE, d MMMM yyyy", localized: "EEEEdMMMMy")
+    private static let dayShort = names("d MMM yyyy", localized: "dMMMy")
+    private static let dayMonth = names("d MMM", localized: "dMMM")
 
     /// Today on this device, as the budget's day.
     static var today: String { localDay.string(from: Date()) }
@@ -201,9 +201,9 @@ enum Dates {
         return Dates.day(localDay.string(from: moment))
     }
 
-    /// "1st", "22nd"; Arabic writes the day's number alone ("يوم 22").
+    /// "1st", "22nd" in English; other languages write the day's number directly.
     static func ordinal(_ n: Int) -> String {
-        if AppLanguage.isRightToLeft { return String(n) }
+        if AppLanguage.code != "en" { return String(n) }
         let suffix: String
         if (11...13).contains(n % 100) { suffix = "th" } else {
             switch n % 10 { case 1: suffix = "st"; case 2: suffix = "nd"; case 3: suffix = "rd"; default: suffix = "th" }
@@ -216,7 +216,13 @@ enum Dates {
         guard let date = day(iso) else { return iso }
         let name = monthName.string(from: date)
         let dayNumber = utc.component(.day, from: date)
-        // Arabic puts the day first whatever the budget's order: "1 أكتوبر".
-        return monthFirst && !AppLanguage.isRightToLeft ? "\(name) \(ordinal(dayNumber))" : "\(dayNumber) \(name)"
+        switch AppLanguage.code {
+        case "ja", "zh-Hans", "zh-Hant": return "\(name)\(dayNumber)日"
+        case "ko": return "\(name) \(dayNumber)일"
+        case "de": return "\(dayNumber). \(name)"
+        case "es", "pt-BR": return "\(dayNumber) de \(name)"
+        case "ar", "fr", "it", "tr", "pl", "ru": return "\(dayNumber) \(name)"
+        default: return monthFirst ? "\(name) \(ordinal(dayNumber))" : "\(dayNumber) \(name)"
+        }
     }
 }

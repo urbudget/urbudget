@@ -1,14 +1,28 @@
 #!/usr/bin/env node
-// Checks the app's String Catalogs: valid JSON, and every string translated into Arabic with the
-// same placeholders as the English, all six Arabic plural forms, and names and amounts isolated
-// (U+2068 … U+2069) inside Arabic text. Run from anywhere: node ios/scripts/check-translations.mjs
+// Checks the app's String Catalogs: valid JSON, and every string translated into all supported
+// languages with matching placeholders, required plural forms, and Arabic bidi isolation.
+// Run from anywhere: node ios/scripts/check-translations.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const folder = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'UrBudget');
 const catalogs = fs.readdirSync(folder).filter(name => name.endsWith('.xcstrings'));
-const arabicForms = ['zero', 'one', 'two', 'few', 'many', 'other'];
+const LANGUAGES = [
+  { code: 'ar', forms: ['zero', 'one', 'two', 'few', 'many', 'other'], rtl: true },
+  { code: 'es', forms: ['one', 'other'] },
+  { code: 'de', forms: ['one', 'other'] },
+  { code: 'fr', forms: ['one', 'other'], zeroUsesOne: true },
+  { code: 'pt-BR', forms: ['one', 'other'], zeroUsesOne: true },
+  { code: 'ja', forms: ['other'] },
+  { code: 'ko', forms: ['other'] },
+  { code: 'it', forms: ['one', 'other'] },
+  { code: 'tr', forms: ['one', 'other'] },
+  { code: 'pl', forms: ['one', 'few', 'many', 'other'] },
+  { code: 'ru', forms: ['one', 'few', 'many', 'other'], oneNeedsCount: true },
+  { code: 'zh-Hans', forms: ['other'] },
+  { code: 'zh-Hant', forms: ['other'] },
+];
 const problems = [];
 let total = 0;
 let plurals = 0;
@@ -28,17 +42,17 @@ function argumentsOf(text, substitutions = {}) {
 }
 
 // Each text of a localization: [label, text, substitutions], plural forms included.
-function texts(localization, forms) {
+function texts(localization, forms, where) {
   if (!localization) return [];
   if (localization.variations?.plural) {
     const plural = localization.variations.plural;
-    for (const form of forms) if (!plural[form]) problems.push(`missing plural form "${form}"`);
+    for (const form of forms) if (!plural[form]) problems.push(`${where}: missing plural form "${form}"`);
     return Object.entries(plural).map(([form, unit]) => [form, unit.stringUnit, {}]);
   }
   const out = [['', localization.stringUnit, localization.substitutions ?? {}]];
   for (const [name, substitution] of Object.entries(localization.substitutions ?? {})) {
     const plural = substitution.variations?.plural ?? {};
-    for (const form of forms) if (!plural[form]) problems.push(`substitution "${name}" is missing plural form "${form}"`);
+    for (const form of forms) if (!plural[form]) problems.push(`${where}: substitution "${name}" is missing plural form "${form}"`);
   }
   return out;
 }
@@ -55,43 +69,49 @@ for (const name of catalogs) {
   for (const [key, entry] of Object.entries(catalog.strings ?? {})) {
     total++;
     const where = `${name} ${JSON.stringify(key)}`;
-    const before = problems.length;
-    const arabic = entry.localizations?.ar;
-    if (!arabic) { problems.push(`${where}: no Arabic`); continue; }
-    if (arabic.variations?.plural || arabic.substitutions) plurals++;
     const english = entry.localizations?.en;
     const source = english?.stringUnit?.value ?? english?.variations?.plural?.other?.stringUnit?.value ?? key;
     const expected = argumentsOf(source, english?.substitutions);
-    for (const [label, unit, substitutions] of texts(arabic, arabicForms)) {
-      const at = label ? `${where} (${label})` : where;
-      if (!unit || unit.state !== 'translated') { problems.push(`${at}: Arabic not marked translated`); continue; }
-      const value = unit.value ?? '';
-      if (!value.trim()) problems.push(`${at}: empty Arabic`);
-      if (/[٠-٩]/.test(value)) problems.push(`${at}: Arabic-Indic digits; budgets write 0-9`);
-      const given = argumentsOf(value, substitutions);
-      for (const [position, kind] of given) {
-        if (expected.get(position) !== kind) problems.push(`${at}: argument ${position} (${kind}) doesn't match the English`);
-      }
-      // Plural forms may leave the count out ("معاملة واحدة"); everything else keeps every argument.
-      for (const [position, kind] of expected) {
-        if (!given.has(position) && !(label && kind !== 'object')) problems.push(`${at}: argument ${position} is missing`);
-      }
-      for (const match of value.matchAll(/%(\d+\$)?@/g)) {
-        if (value[match.index - 1] !== '⁨' || value[match.index + match[0].length] !== '⁩') {
-          problems.push(`${at}: wrap ${match[0]} in U+2068 … U+2069`);
-          break;
+    if (entry.localizations?.ar?.variations?.plural || entry.localizations?.ar?.substitutions) plurals++;
+
+    for (const lang of LANGUAGES) {
+      const before = problems.length;
+      const loc = entry.localizations?.[lang.code];
+      if (!loc) { problems.push(`${where} [${lang.code}]: missing`); continue; }
+      for (const [label, unit, substitutions] of texts(loc, lang.forms, `${where} [${lang.code}]`)) {
+        const at = label ? `${where} [${lang.code}] (${label})` : `${where} [${lang.code}]`;
+        if (!unit || unit.state !== 'translated') { problems.push(`${at}: not marked translated`); continue; }
+        const value = unit.value ?? '';
+        if (!value.trim()) problems.push(`${at}: empty translation`);
+        if (lang.rtl && /[٠-٩]/.test(value)) problems.push(`${at}: Arabic-Indic digits; budgets write 0-9`);
+        const given = argumentsOf(value, substitutions);
+        for (const [position, kind] of given) {
+          if (expected.get(position) !== kind) problems.push(`${at}: argument ${position} (${kind}) doesn't match the English`);
+        }
+        const canDropCount = lang.rtl ? Boolean(label) : (!lang.zeroUsesOne && !lang.oneNeedsCount && label === 'one');
+        for (const [position, kind] of expected) {
+          if (!given.has(position) && !(canDropCount && kind !== 'object')) problems.push(`${at}: argument ${position} is missing`);
+        }
+        if (lang.rtl) {
+          for (const match of value.matchAll(/%(\d+\$)?@/g)) {
+            if (value[match.index - 1] !== '⁨' || value[match.index + match[0].length] !== '⁩') {
+              problems.push(`${at}: wrap ${match[0]} in U+2068 … U+2069`);
+              break;
+            }
+          }
         }
       }
+      if (problems.length > before && problems.length - before > 20) problems.length = before + 20;
     }
     if (english) {
-      for (const [label, unit] of texts(english, ['one', 'other'])) {
+      for (const [label, unit] of texts(english, ['one', 'other'], `${where} [en]`)) {
         if (!unit?.value) problems.push(`${where} (${label || 'English'}): empty English`);
       }
     }
-    if (problems.length > before && problems.length - before > 20) problems.length = before + 20;
   }
 }
 
-for (const problem of problems) console.error(problem);
-console.log(`${catalogs.length} catalogs, ${total} strings (${plurals} with plural forms): ${problems.length ? problems.length + ' problems' : 'every one translated into Arabic'}`);
+for (const problem of problems.slice(0, 60)) console.error(problem);
+if (problems.length > 60) console.error(`... and ${problems.length - 60} more`);
+console.log(`${catalogs.length} catalogs, ${total} strings (${plurals} with plural forms) across ${LANGUAGES.length} languages: ${problems.length ? problems.length + ' problems' : 'every one translated'}`);
 process.exit(problems.length ? 1 : 0);

@@ -1,16 +1,21 @@
 # Languages
 
-The apps (desktop, Android and iOS) speak **English** and **Arabic**. English is the source:
-every string is written in English first, and Arabic follows this guide and glossary so the three
-apps use the same words for the same things.
+The apps (desktop, Android and iOS) speak **English**, **Arabic**, **Spanish**, **German**,
+**French**, **Portuguese (Brazil)**, **Japanese**, **Korean**, **Italian**, **Turkish**,
+**Polish**, **Russian**, **Traditional Chinese** and **Simplified Chinese**. English is the source: every string is written
+in English first, and each translation follows this guide and its glossary
+([LOCALIZATION-GLOSSARY.md](LOCALIZATION-GLOSSARY.md) for Tier 1 and Tier 2 languages, and the
+Arabic glossary below) so the three apps and shared engine use the same words for the same things.
 
 ## The language setting
 
-Each app offers **System** (the default), **English** and **العربية**. System follows the
-device: Arabic when the operating system's first preferred language is Arabic (`ar`, `ar-SA`,
-`ar-EG`…), English otherwise. Language names are always shown in their own language ("English",
-"العربية"), whatever the app's language is. Changing the language takes effect without losing
-anything open; a restart is acceptable only where the platform requires one.
+Each app offers **System** (the default), **English**, **العربية**, **Español**, **Deutsch**,
+**Français**, **Português (Brasil)**, **日本語**, **한국어**, **Italiano**, **Türkçe**,
+**Polski**, **Русский**, **繁體中文** and **简体中文**. System follows the device's first preferred language
+(`ar`, `es`, `de`, `fr`, `pt-BR`/`pt`, `ja`, `ko`, `it`, `tr`, `pl`, `ru`, `zh-Hant`/`zh-TW`/`zh-HK`/`zh-MO`, `zh-Hans`/`zh-CN`/`zh-SG`/`zh`),
+falling back to English otherwise. Language names are always shown in their own language, whatever
+the app's language is. Changing the language takes effect without losing anything open; a restart
+is acceptable only where the platform requires one.
 
 - **Desktop** keeps the choice with its other app settings and switches in place.
 - **Android** uses per-app languages (`locales_config.xml`, `AppCompatDelegate` /
@@ -38,22 +43,26 @@ or `john@example.com` never come out scrambled. The three apps also agree on the
 
 Where the catalogs are:
 
-- desktop: `desktop/src/i18n/ar.ts`, with `t()` and `tn()` in `desktop/src/i18n/index.ts`;
-- Android: `android/app/src/main/res/values-ar/strings.xml`;
+- desktop: `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts`, with `t()` and `tn()` in `desktop/src/i18n/index.ts`;
+- Android: `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml`;
 - iOS: `ios/UrBudget/Localizable.xcstrings`, `InfoPlist.xcstrings` and `AppShortcuts.xcstrings`,
   checked by `ios/scripts/check-translations.mjs`;
-- engine: `crates/urbudget-core/src/i18n/arabic.rs`, which also covers `desktop/src-tauri`.
+- engine: `crates/urbudget-core/src/i18n/{arabic,spanish,german,french,portuguese_br,japanese,korean,italian,turkish,polish,russian,chinese_hant,chinese_hans}.rs`,
+  which also covers `desktop/src-tauri`.
 
-Each has a test that fails when an English string lacks its Arabic, placeholders differ, or a
-plural misses one of Arabic's forms.
+Each has a test that fails when an English string lacks a translation, placeholders differ, or a
+plural misses one of that language's forms.
 
 ## The shared engine
 
 The Rust engine (`crates/`) writes some messages people see: errors, sync and import status.
 It has its own copy of the strings and a process-wide language:
 
-- `urbudget_services::i18n::set_language(code)` with `"ar"` or `"en"` (anything else is English);
-- mobile apps call the service method `set_language` with `{ "language": "ar" | "en" }`, and the
+- `urbudget_services::i18n::set_language(code)` with `"en"`, `"ar"`, `"es"`, `"de"`, `"fr"`,
+  `"pt-BR"`, `"ja"`, `"ko"`, `"it"`, `"tr"`, `"pl"`, `"ru"`, `"zh-Hant"` or `"zh-Hans"` (anything else is
+  English; `"pt"`/`"pt_BR"` map to `"pt-BR"`, `"zh-TW"`/`"zh-HK"`/`"zh-MO"`/`"zh-Hant"` map to
+  `"zh-Hant"`, and `"zh-CN"`/`"zh-SG"`/`"zh-Hans"`/`"zh"` map to `"zh-Hans"`);
+- mobile apps call the service method `set_language` with `{ "language": code }`, and the
   desktop app the Tauri command `set_language` with `{ language }`;
 - each app calls it at startup and whenever its resolved language changes, with the resolved
   code (never `"system"`), and ignores a failure.
@@ -99,7 +108,7 @@ Use these everywhere. If a term you need isn't here, choose one, use it consiste
 | --- | --- | --- |
 | budget | الميزانية | budgets: الميزانيات |
 | budget library | مكتبة الميزانيات | |
-| envelope budgeting | الميزانية بالمظاريف | |
+| envelope budgeting | الميزانية بالأظرف | |
 | category | الفئة | categories: الفئات |
 | group, category group | المجموعة، مجموعة الفئات | |
 | assign (money) | تخصيص؛ خصِّص | |
@@ -145,7 +154,7 @@ Use these everywhere. If a term you need isn't here, choose one, use it consiste
 | flag | علامة | |
 | approve; needs approval | اعتماد؛ بانتظار الاعتماد | |
 | needs a category; uncategorized | تحتاج إلى فئة؛ بلا فئة | |
-| cleared; uncleared | مُقاصّة؛ غير مُقاصّة | the bank has (not yet) processed it |
+| cleared; uncleared | مُقيَّدة؛ غير مُقيَّدة | the bank has (not yet) processed it |
 | reconcile; reconciled | تسوية؛ مُسوّاة | |
 | split | تقسيم | split transaction: معاملة مقسَّمة |
 | transfer | تحويل | |

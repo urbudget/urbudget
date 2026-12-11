@@ -63,11 +63,11 @@ import java.util.Locale
  * and these resources follow it. Amounts are kept left to right as a whole inside Arabic.
  */
 internal class WidgetWords(context: Context, val language: String, private val format: WidgetFormat) {
-    val locale: Locale = if (language == "ar") Locale.forLanguageTag("ar-u-nu-latn") else Locale.ENGLISH
+    val locale: Locale = app.urbudget.nativeapp.AppLanguage.localeFor(language)
     private val resources = context.createConfigurationContext(Configuration(context.resources.configuration).apply { setLocale(locale); setLayoutDirection(locale) }).resources
     val rtl = language == "ar"
-    /** What goes between names in a list: Arabic's own comma there. */
-    val comma = if (rtl) "، " else ", "
+    /** What goes between names in a list. */
+    val comma = when (language) { "ar" -> "، "; "ja", "zh-Hans", "zh-Hant" -> "、"; else -> ", " }
 
     operator fun get(@StringRes id: Int, vararg args: Any): String = if (args.isEmpty()) resources.getString(id) else resources.getString(id, *args)
     /** A counted phrase; the count is written in Western digits, as everywhere in the app. */

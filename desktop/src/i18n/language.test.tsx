@@ -20,7 +20,7 @@ import type { Cloud } from "../cloud";
 import type { Updates } from "../updates";
 
 const LRI = "⁦", FSI = "⁨", PDI = "⁩";
-const language = (value: "system" | "en" | "ar") => act(() => setPref("language", value));
+const language = (value: "system" | "en" | "ar" | "es" | "de" | "fr" | "pt-BR" | "ja" | "ko" | "it" | "tr" | "pl" | "ru" | "zh-Hans" | "zh-Hant") => act(() => setPref("language", value));
 
 afterEach(() => {
   cleanup();
@@ -34,11 +34,32 @@ describe("System", () => {
     expect(resolveLanguage("system", ["ar"])).toBe("ar");
     expect(resolveLanguage("system", ["ar-SA", "en-US"])).toBe("ar");
     expect(resolveLanguage("system", ["AR-eg"])).toBe("ar");
+    expect(resolveLanguage("system", ["es-MX"])).toBe("es");
+    expect(resolveLanguage("system", ["de-DE"])).toBe("de");
+    expect(resolveLanguage("system", ["fr-FR"])).toBe("fr");
+    expect(resolveLanguage("system", ["pt-BR"])).toBe("pt-BR");
+    expect(resolveLanguage("system", ["pt-PT"])).toBe("pt-BR");
+    expect(resolveLanguage("system", ["ja-JP"])).toBe("ja");
+    expect(resolveLanguage("system", ["ko-KR"])).toBe("ko");
+    expect(resolveLanguage("system", ["it-IT"])).toBe("it");
+    expect(resolveLanguage("system", ["tr-TR"])).toBe("tr");
+    expect(resolveLanguage("system", ["pl-PL"])).toBe("pl");
+    expect(resolveLanguage("system", ["ru-RU"])).toBe("ru");
+    expect(resolveLanguage("system", ["zh-TW"])).toBe("zh-Hant");
+    expect(resolveLanguage("system", ["zh-HK"])).toBe("zh-Hant");
+    expect(resolveLanguage("system", ["zh-MO"])).toBe("zh-Hant");
+    expect(resolveLanguage("system", ["zh-Hant"])).toBe("zh-Hant");
+    expect(resolveLanguage("system", ["zh-CN"])).toBe("zh-Hans");
+    expect(resolveLanguage("system", ["zh-SG"])).toBe("zh-Hans");
+    expect(resolveLanguage("system", ["zh-MY"])).toBe("zh-Hans");
+    expect(resolveLanguage("system", ["zh-Hans"])).toBe("zh-Hans");
+    expect(resolveLanguage("system", ["zh"])).toBe("zh-Hans");
     expect(resolveLanguage("system", ["en-US", "ar-SA"])).toBe("en");
-    expect(resolveLanguage("system", ["fr-FR"])).toBe("en");
+    expect(resolveLanguage("system", ["sv-SE"])).toBe("en");
     expect(resolveLanguage("system", [])).toBe("en");
-    // Arabic chosen, or English, whatever the system says.
+    // Explicit choices win over the system language.
     expect(resolveLanguage("ar", ["en-US"])).toBe("ar");
+    expect(resolveLanguage("de", ["en-US"])).toBe("de");
     expect(resolveLanguage("en", ["ar-SA"])).toBe("en");
   });
 
@@ -87,6 +108,15 @@ describe("translation", () => {
     expect(evaluateAmount(money(-123456, { symbol: false }))).toBe(-123456);
     expect(parseDate(formatDate("2026-10-15"), "2026-01-01")).toBe("2026-10-15");
     expect(list(["أ", "ب"])).toBe("أ، ب");
+  });
+
+  it("writes the month, day and list formatting in Simplified Chinese", () => {
+    language("zh-Hans");
+    expect(t("Save")).toBe("保存");
+    expect(tn(3, "{count} transaction", "{count} transactions")).toBe("3 笔交易");
+    expect(list(["餐饮", "交通"])).toBe("餐饮、交通");
+    expect(monthName("2026-10")).toBe("2026年10月");
+    expect(deadline("2026-12-01")).toBe("12月1日");
   });
 
   it("writes the month and day words the window shows in Arabic", () => {
@@ -150,6 +180,18 @@ describe("Settings › General › Language", () => {
       ["system", "System"],
       ["en", "English"],
       ["ar", "العربية"],
+      ["es", "Español"],
+      ["de", "Deutsch"],
+      ["fr", "Français"],
+      ["pt-BR", "Português (Brasil)"],
+      ["ja", "日本語"],
+      ["ko", "한국어"],
+      ["it", "Italiano"],
+      ["tr", "Türkçe"],
+      ["pl", "Polski"],
+      ["ru", "Русский"],
+      ["zh-Hans", "简体中文"],
+      ["zh-Hant", "繁體中文"],
     ]);
     expect(select.value).toBe("system");
     fireEvent.change(select, { target: { value: "ar" } });
@@ -157,7 +199,23 @@ describe("Settings › General › Language", () => {
     expect(JSON.parse(localStorage.getItem("lb:prefs")!).language).toBe("ar");
     // Shown in Arabic, the language names stay as they are.
     const arabic = screen.getByRole("combobox", { name: "اللغة" }) as HTMLSelectElement;
-    expect([...arabic.options].map((o) => o.textContent)).toEqual(["لغة النظام", "English", "العربية"]);
+    expect([...arabic.options].map((o) => o.textContent)).toEqual([
+      "لغة النظام",
+      "English",
+      "العربية",
+      "Español",
+      "Deutsch",
+      "Français",
+      "Português (Brasil)",
+      "日本語",
+      "한국어",
+      "Italiano",
+      "Türkçe",
+      "Polski",
+      "Русский",
+      "简体中文",
+      "繁體中文",
+    ]);
   });
 
   it("switches the open page to Arabic, right to left, without losing what's being typed", () => {

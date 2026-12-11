@@ -303,9 +303,22 @@ Examples, each for a budget in the text's own currency unless it says otherwise;
 - Text 11, "482193 is your one-time PIN for a purchase of $59.99 at BESTBUY. Never share it.", and text 12, "رمز التحقق 4821 لعملية شراء من AMAZON بمبلغ 120 ريال", are skipped as code; text 13, "Transaction of €230.00 at ELECTRO WORLD declined", as declined; text 14, "تمت إضافة 350 ميل إلى رصيدك", as rewards: "skipped": {"code": [11, 12], "security": [], "balance": [], "declined": [13], "rewards": [14], "marketing": [], "other": []}."#;
 
 fn language() -> &'static str {
+    use crate::i18n::Language;
     match crate::i18n::language() {
-        crate::i18n::Language::English => "English",
-        crate::i18n::Language::Arabic => "Modern Standard Arabic",
+        Language::English => "English",
+        Language::Arabic => "Modern Standard Arabic",
+        Language::Spanish => "Spanish",
+        Language::German => "German",
+        Language::French => "French",
+        Language::PortugueseBr => "Brazilian Portuguese",
+        Language::Japanese => "Japanese",
+        Language::Korean => "Korean",
+        Language::Italian => "Italian",
+        Language::Turkish => "Turkish",
+        Language::Polish => "Polish",
+        Language::Russian => "Russian",
+        Language::ChineseHant => "Traditional Chinese",
+        Language::ChineseHans => "Simplified Chinese",
     }
 }
 

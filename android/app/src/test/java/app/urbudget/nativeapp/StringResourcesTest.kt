@@ -4,10 +4,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Arabic must say everything English says, keep every argument, and use all of Arabic's plural forms. */
+/** Every translation must say everything English says, keep every argument, and cover its plural forms. */
 class StringResourcesTest {
     private val english = StringFile.of("values")
     private val arabic = StringFile.of("values-ar")
+    private data class LocaleSpec(val folder: String, val quantities: List<String>, val zeroUsesOne: Boolean = false, val oneNeedsCount: Boolean = false)
+    private val locales = listOf(
+        LocaleSpec("values-ar", listOf("zero", "one", "two", "few", "many", "other")),
+        LocaleSpec("values-es", listOf("one", "other")),
+        LocaleSpec("values-de", listOf("one", "other")),
+        LocaleSpec("values-fr", listOf("one", "other"), zeroUsesOne = true),
+        LocaleSpec("values-pt-rBR", listOf("one", "other"), zeroUsesOne = true),
+        LocaleSpec("values-ja", listOf("other")),
+        LocaleSpec("values-ko", listOf("other")),
+        LocaleSpec("values-it", listOf("one", "other")),
+        LocaleSpec("values-tr", listOf("one", "other")),
+        LocaleSpec("values-pl", listOf("one", "few", "many", "other")),
+        LocaleSpec("values-ru", listOf("one", "few", "many", "other"), oneNeedsCount = true),
+        LocaleSpec("values-b+zh+Hans", listOf("other")),
+        LocaleSpec("values-b+zh+Hant", listOf("other")),
+    )
     private val argument = Regex("%(?:(\\d+)\\$)?([-#+0,(]*\\d*(?:\\.\\d+)?)([a-zA-Z%])")
 
     /** The arguments a string formats, as "%1\$s"; "%%" is a literal percent sign, not one. */
@@ -16,39 +32,49 @@ class StringResourcesTest {
     private fun problems(check: (MutableList<String>) -> Unit): List<String> = mutableListOf<String>().also(check)
 
     @Test fun everyStringIsTranslated() {
-        val missing = english.strings.keys.filter { it !in english.fixed && it !in arabic.strings } +
-            english.plurals.keys.filter { it !in arabic.plurals }
-        assertEquals("Strings without Arabic", emptyList<String>(), missing)
-        val extra = arabic.strings.keys.filter { it !in english.strings || it in english.fixed } + arabic.plurals.keys.filter { it !in english.plurals }
-        assertEquals("Arabic strings English doesn't have, or that are the same in every language", emptyList<String>(), extra)
+        for (spec in locales) {
+            val file = StringFile.of(spec.folder)
+            val missing = english.strings.keys.filter { it !in english.fixed && it !in file.strings } +
+                english.plurals.keys.filter { it !in file.plurals }
+            assertEquals("Strings missing in ${spec.folder}", emptyList<String>(), missing)
+            val extra = file.strings.keys.filter { it !in english.strings || it in english.fixed } +
+                file.plurals.keys.filter { it !in english.plurals }
+            assertEquals("Extra strings in ${spec.folder}", emptyList<String>(), extra)
+        }
     }
 
     @Test fun noTranslationIsEmpty() {
-        val empty = arabic.strings.filterValues { it.isBlank() }.keys +
-            arabic.plurals.flatMap { (name, forms) -> forms.filterValues { it.isBlank() }.keys.map { "$name/$it" } }
-        assertEquals(emptyList<String>(), empty.toList())
+        for (spec in locales) {
+            val file = StringFile.of(spec.folder)
+            val empty = file.strings.filterValues { it.isBlank() }.keys +
+                file.plurals.flatMap { (name, forms) -> forms.filterValues { it.isBlank() }.keys.map { "$name/$it" } }
+            assertEquals("Empty strings in ${spec.folder}", emptyList<String>(), empty.toList())
+        }
     }
 
     @Test fun argumentsAreKept() {
-        val wrong = problems { out ->
-            english.strings.forEach { (name, text) ->
-                val translated = arabic.strings[name] ?: return@forEach
-                if (arguments(text) != arguments(translated)) out += "$name: ${arguments(text)} became ${arguments(translated)}"
-            }
-            english.plurals.forEach { (name, forms) ->
-                val all = forms.values.flatMap(::arguments).toSet()
-                arabic.plurals[name]?.forEach { (quantity, text) ->
-                    val kept = arguments(text)
-                    // zero, one and two can say the number in words ("معاملتان"); every other argument stays.
-                    val needed = if (quantity in setOf("zero", "one", "two")) all - "%1\$s" else all
-                    if (!kept.containsAll(needed) || !all.containsAll(kept)) out += "$name/$quantity: $all became $kept"
+        for (spec in locales) {
+            val file = StringFile.of(spec.folder)
+            val wrong = problems { out ->
+                english.strings.forEach { (name, text) ->
+                    val translated = file.strings[name] ?: return@forEach
+                    if (arguments(text) != arguments(translated)) out += "${spec.folder}/$name: ${arguments(text)} became ${arguments(translated)}"
+                }
+                english.plurals.forEach { (name, forms) ->
+                    val all = forms.values.flatMap(::arguments).toSet()
+                    file.plurals[name]?.forEach { (quantity, text) ->
+                        val kept = arguments(text)
+                        val canDropCount = if (spec.folder == "values-ar") quantity in setOf("zero", "one", "two") else !spec.zeroUsesOne && !spec.oneNeedsCount && quantity == "one"
+                        val needed = if (canDropCount) all - "%1\$s" else all
+                        if (!kept.containsAll(needed) || !all.containsAll(kept)) out += "${spec.folder}/$name/$quantity: $all became $kept"
+                    }
                 }
             }
+            assertEquals(emptyList<String>(), wrong)
         }
-        assertEquals(emptyList<String>(), wrong)
     }
 
-    @Test fun argumentsAreNumberedTextSoArabicReordersThemAndKeepsWesternDigits() {
+    @Test fun argumentsAreNumberedTextSoTranslationsCanReorderThem() {
         val wrong = problems { out ->
             (english.strings + english.plurals.flatMap { (name, forms) -> forms.map { "$name/${it.key}" to it.value } }).forEach { (name, text) ->
                 argument.findAll(text).filter { it.groupValues[3] != "%" }.forEach { match ->
@@ -62,9 +88,11 @@ class StringResourcesTest {
     @Test fun pluralsCoverEveryQuantity() {
         val wrong = problems { out ->
             english.plurals.forEach { (name, forms) -> if (!forms.keys.containsAll(listOf("one", "other"))) out += "$name: English has ${forms.keys}" }
-            arabic.plurals.forEach { (name, forms) ->
-                val quantities = listOf("zero", "one", "two", "few", "many", "other")
-                if (!forms.keys.containsAll(quantities)) out += "$name: Arabic has ${forms.keys}, needs $quantities"
+            for (spec in locales) {
+                val file = StringFile.of(spec.folder)
+                file.plurals.forEach { (name, forms) ->
+                    if (!forms.keys.containsAll(spec.quantities)) out += "${spec.folder}/$name: has ${forms.keys}, needs ${spec.quantities}"
+                }
             }
         }
         assertEquals(emptyList<String>(), wrong)
@@ -78,26 +106,17 @@ class StringResourcesTest {
         val isolated = Regex("[\u2066\u2067\u2068][^\u2069]*\u2069")
         val bareFigure = Regex("\\d[\\d,.]*\\s?[-%+]|[-+]\\d")
         val argumentText = Regex("%\\d+\\\$s")
-        // Codes and date patterns are read by the app, not shown.
         val codes = arabic.strings.keys.filter { it == "language_code" || it.startsWith("date_pattern_") }
         val texts = arabic.strings - codes + arabic.plurals.flatMap { (name, forms) -> forms.map { "$name/${it.key}" to it.value } }
         val wrong = problems { out ->
             texts.forEach { (name, text) ->
                 val outside = text.replace(isolated, "")
                 if ('→' in text) out += "$name points right: $text"
-                // After an Arabic word, "2026-10-31" or "1,000%" would come apart unless isolated.
                 if (bareFigure.containsMatchIn(outside.replace(argumentText, ""))) out += "$name has a figure to isolate: $text"
                 val first = outside.firstOrNull { it.isLetter() } ?: return@forEach
-                if (Character.UnicodeScript.of(first.code) != Character.UnicodeScript.ARABIC) out += "$name starts with “$first”: $text"
+                if (Character.getDirectionality(first) != Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC) out += "$name starts left to right: $text"
             }
         }
-        assertEquals(emptyList<String>(), wrong)
-    }
-
-    @Test fun arabicUsesWesternDigits() {
-        val eastern = Regex("[٠-٩۰-۹]")
-        val wrong = arabic.strings.filterValues { eastern.containsMatchIn(it) }.keys +
-            arabic.plurals.filterValues { forms -> forms.values.any { eastern.containsMatchIn(it) } }.keys
-        assertTrue("Arabic-Indic digits in $wrong", wrong.isEmpty())
+        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
 }

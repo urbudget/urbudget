@@ -133,7 +133,7 @@ What the recording found, both fixed in 1.0.1 ([#26](https://github.com/urbudget
 
 | Field | Limit | Value |
 | --- | --- | --- |
-| App name | 30 | `UrBudget: Envelope Planner` |
+| App name | 30 | `UrBudget: Envelope Budget` |
 | Default language | | English (United States) |
 | App or game | | App |
 | Category | | Finance |
@@ -148,57 +148,56 @@ The name matches the App Store's. `UrBudget` alone also works and matches the ph
 **Short description** (80 characters):
 
 ```text
-Envelope budgeting that turns your bank's texts into transactions you review
+Zero-based envelope budget & expense tracker — turn bank SMS into transactions.
 ```
 
 **Full description** (4,000 characters). It leads with bank texts on purpose: Google requires a
 feature that uses SMS to be core to the app and prominently promoted in the description.
 
 ```text
-UrBudget is an envelope budget for your phone. You give all your money a category, spend from those categories, and move money when plans change. It works offline, has no ads, and budgeting needs no account.
+Take control of your money with UrBudget — a private, zero-based envelope budget and expense tracker that works offline, has no ads, and never asks for your bank login. Plan every paycheck into clear categories, track spending effortlessly, and adjust your plan whenever life changes.
 
-Turn your bank's texts into transactions
-If your bank texts you when money moves, UrBudget can turn those texts into transactions, so your budget keeps up without linking your bank or typing each purchase.
-• Choose which senders to read and how far back to start
-• The assistant you connect reads the texts, and the phone learns each sender's format as it goes
-• Cards and accounts are matched to your budget, and one choice answers every text that names that card
-• Review every transaction before it's added, then undo the whole batch in one step if you need to
-• Optionally read new texts as they arrive, with a notification
+Turn your bank's SMS alerts into transactions
+If your bank texts you when money moves, UrBudget turns those messages into ready-to-review transactions — keeping your budget up to date without linking your bank or typing every purchase by hand.
+• Pick exactly which bank senders to read and how far back to start
+• Your connected AI assistant parses each alert, and your phone learns each bank's format automatically
+• Cards and accounts map cleanly to your budget — choose once and every future text follows
+• Review every transaction before it enters your budget, with one-tap batch undo
+• Optional real-time detection reads new bank texts as they arrive with a helpful notification
 
-Bank texts are optional, and need an AI assistant you pay for and connect: a ChatGPT Plus or Pro plan, or your own OpenAI or Anthropic API key, billed by that provider. Android's permission covers all your text messages, so UrBudget keeps only texts from the senders you pick. Those texts, along with your account names, categories, payees and recent transfers, go from your phone straight to that provider, and never to UrBudget's server. You're asked once for each assistant, then texts are sent without asking until you stop. Results depend on your bank's texts, so check them.
+Bank texts are optional and use an AI provider you connect yourself (your ChatGPT Plus/Pro plan, or your own OpenAI or Anthropic API key, billed by that provider). Because Android's SMS permission covers all messages, UrBudget reads only the senders you choose. Selected texts — along with your account names, categories, payees, and recent transfers — go straight from your phone to your chosen provider and never touch UrBudget's servers. You approve each assistant once; results depend on your bank's text format, so always review before adding.
 
-Budget the money you have
-Start with what's in your accounts and give all of it a category: rent, groceries, the car insurance that's due in March. Spending comes out of its category. If you overspend, cover it from another category, and whatever is left carries into next month.
-• Targets for weekly, monthly and yearly costs, or for an amount by a date
-• Card spending from funded categories moves into the card's payment category, ready for the bill
-• Quick assign fills underfunded categories or repeats last month, and shows the changes first
+Budget the money you actually have
+Start with the real cash in your accounts and assign it across bills, groceries, savings goals, and annual expenses like car insurance. Spend confidently from each category, move money cleanly if plans shift, and let leftover funds roll over into next month.
+• Flexible targets for weekly, monthly, yearly, or date-based savings goals
+• Automatic credit card payment envelopes — funded card spending moves straight into your payment category
+• Quick Assign fills underfunded categories or repeats last month's plan, previewing every change first
 
-Track every transaction
-• A keypad that does sums, and payees that remember their category
-• Splits, transfers, flags and search
-• Approve or clear many rows at once, with undo and redo
-• Scheduled pay, rent and subscriptions are added when you open the app once they're due, for you to approve
+Track spending, bills, and paydays in seconds
+• Smart calculator keypad and payees that remember their default category
+• Split transactions, transfers, color flags, reimbursements, and instant search
+• Bulk approve or clear transactions with full undo and redo
+• Scheduled bills, paychecks, and recurring subscriptions arrive automatically on their due date for approval
 
-Bring in your history
-• Bank files: CSV, Excel, OFX, QFX, QIF, CAMT.053 and MT940, each reviewed before anything is added, with duplicates flagged
-• Supported US and Canadian banks through SimpleFIN, which charges its own fee
-• Moving from YNAB: bring your budget with its export files. UrBudget isn't affiliated with YNAB
+Import your bank history & move smoothly
+• Review and import CSV, Excel, OFX, QFX, QIF, CAMT.053, and MT940 bank statements with duplicate detection
+• Optional US and Canadian bank sync via SimpleFIN (billed separately by SimpleFIN)
+• Switching from YNAB? Bring your full history using YNAB export files (UrBudget is not affiliated with YNAB)
 
-Twelve reports and a loan planner
-Spending by category and payee, income vs. expense, net worth, a balance forecast, cash age and more. The loan planner shows the payment schedule, and the time and interest an extra payment saves.
+12 clear reports & a loan payoff planner
+See exactly where your money goes with spending by category and payee, income vs. expense, net worth, cash-flow forecast, age of money, balance sheet, and investment tracking. Model extra loan payments to see how much interest and time you save.
 
-An assistant that knows your budget (optional)
-Ask about your budget and get proposed changes that you apply yourself. The assistant uses generative AI through your own ChatGPT Plus or Pro plan or API key, and sends your messages, any files you attach and the budget details it looks up to that provider. AI can be wrong, so check its work, and use Report under any reply to tell us about a problem. Its replies aren't financial advice. Only bank texts and PDF statements need it.
+Optional AI budget assistant
+Connect your own ChatGPT Plus/Pro plan or OpenAI/Anthropic API key to ask questions about your spending, parse PDF statements, or review proposed budget adjustments you apply yourself. AI replies are not financial advice. Only bank texts and PDF parsing require AI.
 
-Sync between your devices (optional)
-Keep a budget the same on your phone and your computer. Sync is encrypted with your own passphrase before it leaves your device, so the server holds data it can't read. Sync needs an UrBudget account and a monthly subscription that renews until you cancel it in Google Play. The price is shown in Google Play before you buy. It's the only thing UrBudget charges for.
+Optional end-to-end encrypted sync
+Keep your budget synced across Android, iPhone, iPad, Mac, Windows, and Linux. Data is encrypted on-device with your passphrase so our servers never see your finances. Sync is an optional monthly subscription in Google Play — every core budgeting feature is completely free.
 
-Also in UrBudget
-• English and Arabic, with full right-to-left support
-• One currency per budget, with your choice of number and date formats
-• Several budgets, and full backups you can save and restore
+Built for global budgets & privacy
+• 14 languages: English, Arabic (full RTL), Spanish, German, French, Portuguese (Brazil), Japanese, Korean, Italian, Turkish, Polish, Russian, Traditional Chinese, and Simplified Chinese
+• Any currency, custom number and date formats, multiple budgets, and full local backup/restore
 
-UrBudget can't move your money, and it never asks for your bank login.
+UrBudget can never move your money and never asks for your bank password.
 ```
 
 **Release notes** (500 characters):

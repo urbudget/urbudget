@@ -349,7 +349,7 @@ function QuickAssignDialog({
                   {t("Future funding still needs attention: {shortfalls}. Returned money covers these shortfalls before becoming Unassigned.", {
                     shortfalls: shortfalls
                       .map((s) => t("{month} is short by {amount}", { month: monthOnly(s.month), amount: money(s.amount) }))
-                      .join(getLanguage() === "ar" ? "؛ " : "; "),
+                      .join(getLanguage() === "ar" ? "؛ " : getLanguage() === "ja" || getLanguage() === "zh-Hans" || getLanguage() === "zh-Hant" ? "、" : "; "),
                   })}
                 </span>
               </p>

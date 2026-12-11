@@ -12,6 +12,18 @@
     <!-- Language names are always shown in their own language. -->
     <string name="language_english" translatable="false">English</string>
     <string name="language_arabic" translatable="false">العربية</string>
+    <string name="language_spanish" translatable="false">Español</string>
+    <string name="language_german" translatable="false">Deutsch</string>
+    <string name="language_french" translatable="false">Français</string>
+    <string name="language_portuguese_br" translatable="false">Português (Brasil)</string>
+    <string name="language_japanese" translatable="false">日本語</string>
+    <string name="language_korean" translatable="false">한국어</string>
+    <string name="language_italian" translatable="false">Italiano</string>
+    <string name="language_turkish" translatable="false">Türkçe</string>
+    <string name="language_polish" translatable="false">Polski</string>
+    <string name="language_russian" translatable="false">Русский</string>
+    <string name="language_chinese_hans" translatable="false">简体中文</string>
+    <string name="language_chinese_hant" translatable="false">繁體中文</string>
 
     <!-- Messages raised below the screens -->
     <string name="money_invalid_amount">Enter an amount with up to two decimal places. Decimal separator: %1$s</string>

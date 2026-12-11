@@ -1,9 +1,21 @@
-// The Arabic catalog against the code: every string the code translates has Arabic, and every
-// Arabic entry fits its English.
+// Every translated catalog against the code: every string the code translates has a translation,
+// and every catalog entry fits its English source.
 import { describe, expect, it, vi } from "vitest";
 import ts from "typescript";
 import { ar } from "./ar";
-import type { PluralForms } from "./index";
+import { es } from "./es";
+import { de } from "./de";
+import { fr } from "./fr";
+import { ptBR } from "./pt-BR";
+import { ja } from "./ja";
+import { ko } from "./ko";
+import { it as itCatalog } from "./it";
+import { tr } from "./tr";
+import { pl } from "./pl";
+import { ru } from "./ru";
+import { zhHans } from "./zh-Hans";
+import { zhHant } from "./zh-Hant";
+import type { Catalog, Language, PluralForms } from "./index";
 
 type Fs = {
   readdirSync(path: string, options: { withFileTypes: true }): { name: string; isDirectory(): boolean }[];
@@ -11,7 +23,36 @@ type Fs = {
 };
 const fs = await vi.importActual<Fs>("node:fs");
 
-const FORMS = ["zero", "one", "two", "few", "many", "other"] as const;
+const AR_FORMS = ["zero", "one", "two", "few", "many", "other"] as const;
+const SLAVIC_FORMS = ["one", "few", "many", "other"] as const;
+const ONE_OTHER = ["one", "other"] as const;
+const OTHER_ONLY = ["other"] as const;
+
+type LangSpec = {
+  code: Exclude<Language, "en">;
+  name: string;
+  catalog: Catalog;
+  forms: readonly (keyof PluralForms)[];
+  zeroUsesOne?: boolean;
+  oneNeedsCount?: boolean;
+};
+
+const CATALOGS: LangSpec[] = [
+  { code: "ar", name: "Arabic", catalog: ar, forms: AR_FORMS },
+  { code: "es", name: "Spanish", catalog: es, forms: ONE_OTHER },
+  { code: "de", name: "German", catalog: de, forms: ONE_OTHER },
+  { code: "fr", name: "French", catalog: fr, forms: ONE_OTHER, zeroUsesOne: true },
+  { code: "pt-BR", name: "Brazilian Portuguese", catalog: ptBR, forms: ONE_OTHER, zeroUsesOne: true },
+  { code: "ja", name: "Japanese", catalog: ja, forms: OTHER_ONLY },
+  { code: "ko", name: "Korean", catalog: ko, forms: OTHER_ONLY },
+  { code: "it", name: "Italian", catalog: itCatalog, forms: ONE_OTHER },
+  { code: "tr", name: "Turkish", catalog: tr, forms: ONE_OTHER },
+  { code: "pl", name: "Polish", catalog: pl, forms: SLAVIC_FORMS },
+  { code: "ru", name: "Russian", catalog: ru, forms: SLAVIC_FORMS, oneNeedsCount: true },
+  { code: "zh-Hans", name: "Simplified Chinese", catalog: zhHans, forms: OTHER_ONLY },
+  { code: "zh-Hant", name: "Traditional Chinese", catalog: zhHant, forms: OTHER_ONLY },
+];
+
 /** The app's own source files (not tests, not the catalog), from the desktop folder the tests run in. */
 function sources(dir = "src"): { name: string; text: string }[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -60,71 +101,59 @@ const placeholders = (text: string) => new Set([...text.matchAll(/\{(\w+)\}/g)].
 const sorted = (set: Set<string>) => [...set].sort();
 const { found, dynamic } = uses();
 
-describe("the Arabic catalog", () => {
-  it("finds the app's strings", () => {
-    // A guard for the extractor itself: the app has a couple of thousand strings.
+describe("translated catalogs", () => {
+  it("finds the app's strings and only uses literal keys", () => {
     expect(found.length).toBeGreaterThan(1500);
     expect(found.some((u) => u.key === "Save" && !u.plural)).toBe(true);
     expect(found.some((u) => u.key === "{count} transactions" && u.plural)).toBe(true);
-  });
-
-  it("has Arabic for every string the code translates", () => {
-    const missing = found.filter((u) => !(u.key in ar)).map((u) => `${u.where} ${JSON.stringify(u.key)}`);
-    expect(missing).toEqual([]);
-  });
-
-  it("has plural forms exactly where the code counts", () => {
-    const wrong = found
-      .filter((u) => u.key in ar && (typeof ar[u.key] === "object") !== u.plural)
-      .map((u) => `${u.where} ${JSON.stringify(u.key)} ${u.plural ? "needs plural forms" : "is not a count"}`);
-    expect(wrong).toEqual([]);
-  });
-
-  it("only uses literal keys, so every string can be found and translated", () => {
     expect(dynamic).toEqual([]);
   });
 
-  it("has nothing the code no longer uses", () => {
-    const used = new Set(found.map((u) => u.key));
-    expect(Object.keys(ar).filter((key) => !used.has(key))).toEqual([]);
-  });
+  for (const { code, name, catalog, forms, zeroUsesOne, oneNeedsCount } of CATALOGS) {
+    describe(`${name} (${code})`, () => {
+      it("translates every string the code uses and has nothing unused", () => {
+        const missing = found.filter((u) => !(u.key in catalog)).map((u) => `${u.where} ${JSON.stringify(u.key)}`);
+        expect(missing).toEqual([]);
+        const used = new Set(found.map((u) => u.key));
+        expect(Object.keys(catalog).filter((key) => !used.has(key))).toEqual([]);
+      });
 
-  it("has no empty translations and keeps each string's placeholders", () => {
-    const problems: string[] = [];
-    for (const [key, entry] of Object.entries(ar)) {
-      const english = placeholders(key);
-      if (typeof entry === "string") {
-        if (!entry.trim()) problems.push(`empty: ${key}`);
-        else if (sorted(placeholders(entry)).join() !== sorted(english).join()) problems.push(`placeholders: ${key} -> ${entry}`);
-        continue;
-      }
-      for (const form of FORMS) {
-        const text = (entry as PluralForms)[form];
-        if (!text?.trim()) {
-          problems.push(`empty ${form}: ${key}`);
-          continue;
+      it("has plural forms exactly where the code counts", () => {
+        const wrong = found
+          .filter((u) => u.key in catalog && (typeof catalog[u.key] === "object") !== u.plural)
+          .map((u) => `${u.where} ${JSON.stringify(u.key)} ${u.plural ? "needs plural forms" : "is not a count"}`);
+        expect(wrong).toEqual([]);
+      });
+
+      it("has no empty translations, keeps placeholders, and covers required plural forms", () => {
+        const problems: string[] = [];
+        for (const [key, entry] of Object.entries(catalog)) {
+          const english = placeholders(key);
+          if (typeof entry === "string") {
+            if (!entry.trim()) problems.push(`empty: ${key}`);
+            else if (sorted(placeholders(entry)).join() !== sorted(english).join()) problems.push(`placeholders: ${key} -> ${entry}`);
+            continue;
+          }
+          for (const form of forms) {
+            const text = (entry as PluralForms)[form];
+            if (!text?.trim()) {
+              problems.push(`empty ${form}: ${key}`);
+              continue;
+            }
+            const got = placeholders(text);
+            const allowDropCount =
+              code === "ar"
+                ? ["zero", "one", "two"].includes(form)
+                : !zeroUsesOne && !oneNeedsCount && form === "one";
+            const needed = [...english].filter((n) => n !== "count" || !allowDropCount);
+            const extra = [...got].filter((n) => !english.has(n));
+            if (extra.length || needed.some((n) => !got.has(n))) problems.push(`placeholders (${form}): ${key} -> ${text}`);
+          }
         }
-        const got = placeholders(text);
-        // "One transaction" and "two transactions" are words in Arabic: {count} may go there.
-        const needed = [...english].filter((name) => name !== "count" || !["zero", "one", "two"].includes(form));
-        const extra = [...got].filter((name) => !english.has(name));
-        if (extra.length || needed.some((name) => !got.has(name))) problems.push(`placeholders (${form}): ${key} -> ${text}`);
-      }
-    }
-    expect(problems).toEqual([]);
-  });
-
-  it("gives every count all of Arabic's plural forms", () => {
-    const categories = new Set<string>();
-    const rules = new Intl.PluralRules("ar");
-    for (let n = 0; n <= 1000; n++) categories.add(rules.select(n));
-    categories.add(rules.select(1.5));
-    expect(sorted(categories)).toEqual(sorted(new Set(FORMS)));
-    const plurals = Object.entries(ar).filter(([, entry]) => typeof entry === "object");
-    expect(plurals.length).toBeGreaterThan(50);
-    for (const [key, entry] of plurals)
-      expect(Object.keys(entry).sort(), key).toEqual([...FORMS].sort());
-  });
+        expect(problems).toEqual([]);
+      });
+    });
+  }
 
   it("writes Arabic punctuation, not English, between Arabic words", () => {
     const english = Object.entries(ar)

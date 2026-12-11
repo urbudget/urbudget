@@ -881,7 +881,12 @@ enum ReportMath {
 
     /// Names in a sentence: "Broker, Pension".
     static func nameList(_ names: [String]) -> String {
-        names.joined(separator: AppLanguage.isRightToLeft ? "، " : ", ")
+        let separator: String = switch AppLanguage.code {
+        case "ar": "، "
+        case "ja", "zh-Hans", "zh-Hant": "、"
+        default: ", "
+        }
+        return names.joined(separator: separator)
     }
 
     /// The categories filter: categories that can hold spending, by group, "Needs a category" last.

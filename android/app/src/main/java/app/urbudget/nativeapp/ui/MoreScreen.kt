@@ -221,8 +221,28 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
         // Language names are in their own language; System follows the phone (docs/LOCALIZATION.md).
         item { SectionTitle(stringResource(R.string.settings_language), stringResource(R.string.settings_language_detail)) }
         item {
-            Segmented(listOf(AppLanguage.SYSTEM to stringResource(R.string.language_system), "en" to stringResource(R.string.language_english), "ar" to stringResource(R.string.language_arabic)),
-                language, { if (it != language) { language = it; AppLanguage.choose(it) } })
+            Choice(
+                stringResource(R.string.settings_language),
+                language,
+                listOf(
+                    AppLanguage.SYSTEM to stringResource(R.string.language_system),
+                    "en" to stringResource(R.string.language_english),
+                    "ar" to stringResource(R.string.language_arabic),
+                    "es" to stringResource(R.string.language_spanish),
+                    "de" to stringResource(R.string.language_german),
+                    "fr" to stringResource(R.string.language_french),
+                    "pt-BR" to stringResource(R.string.language_portuguese_br),
+                    "ja" to stringResource(R.string.language_japanese),
+                    "ko" to stringResource(R.string.language_korean),
+                    "it" to stringResource(R.string.language_italian),
+                    "tr" to stringResource(R.string.language_turkish),
+                    "pl" to stringResource(R.string.language_polish),
+                    "ru" to stringResource(R.string.language_russian),
+                    "zh-Hans" to stringResource(R.string.language_chinese_hans),
+                    "zh-Hant" to stringResource(R.string.language_chinese_hant),
+                ),
+                { if (it != language) { language = it; AppLanguage.choose(it) } },
+            )
         }
         item { SectionTitle(stringResource(R.string.settings_preferences), stringResource(R.string.settings_preferences_detail)) }
         item {

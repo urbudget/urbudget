@@ -2,7 +2,7 @@ use super::*;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Placeholder names in a message: `{name}` and the Arabic plural form `{name|…}`.
+/// Placeholder names in a message: `{name}` and plural forms `{name|…}`.
 fn placeholders(text: &str) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut rest = text;
@@ -31,35 +31,63 @@ fn is_arabic_letter(c: char) -> bool {
     ('\u{0600}'..='\u{06FF}').contains(&c)
 }
 
+fn entries_for(lang: Language) -> (&'static [(&'static str, &'static str)], &'static [(&'static str, &'static str)], usize) {
+    match lang {
+        Language::Arabic => (arabic::MESSAGES, arabic::SERVER, 6),
+        Language::Spanish => (spanish::MESSAGES, spanish::SERVER, 2),
+        Language::German => (german::MESSAGES, german::SERVER, 2),
+        Language::French => (french::MESSAGES, french::SERVER, 2),
+        Language::PortugueseBr => (portuguese_br::MESSAGES, portuguese_br::SERVER, 2),
+        Language::Japanese => (japanese::MESSAGES, japanese::SERVER, 1),
+        Language::Korean => (korean::MESSAGES, korean::SERVER, 1),
+        Language::Italian => (italian::MESSAGES, italian::SERVER, 2),
+        Language::Turkish => (turkish::MESSAGES, turkish::SERVER, 2),
+        Language::Polish => (polish::MESSAGES, polish::SERVER, 4),
+        Language::Russian => (russian::MESSAGES, russian::SERVER, 4),
+        Language::ChineseHant => (chinese_hant::MESSAGES, chinese_hant::SERVER, 1),
+        Language::ChineseHans => (chinese_hans::MESSAGES, chinese_hans::SERVER, 1),
+        Language::English => unreachable!(),
+    }
+}
+
 #[test]
-fn every_arabic_entry_keeps_the_english_placeholders_and_codes() {
-    let mut seen = HashSet::new();
-    for (english, arabic) in arabic::MESSAGES.iter().chain(arabic::SERVER) {
-        assert!(seen.insert(*english), "duplicate entry: {english:?}");
-        assert_eq!(placeholders(english), placeholders(arabic), "placeholders differ:\n{english}\n{arabic}");
-        assert_eq!(code(english), code(arabic), "the leading code must stay as in English:\n{english}\n{arabic}");
-        // Anything with English words in it needs Arabic ones; "“{text}”" only its punctuation.
-        let words = english.split('{').map(|part| part.split_once('}').map_or(part, |(_, rest)| rest)).collect::<String>();
-        if words.chars().any(|c| c.is_ascii_alphabetic()) {
-            assert!(arabic.chars().any(is_arabic_letter), "not translated: {english:?}");
-        }
-        assert!(!arabic.contains(" ,") && !arabic.contains(" .") && !arabic.contains(" ،") && !arabic.contains(" ؟"), "space before punctuation: {arabic}");
-        assert!(!arabic.contains('?'), "use the Arabic question mark: {arabic}");
-        // Plural placeholders list all six of Arabic's forms, and English's two.
-        for (text, forms) in [(*arabic, 6), (*english, 2)] {
-            let mut rest = text;
-            while let Some(i) = rest.find('{') {
-                let end = rest[i..].find('}').map(|e| i + e).expect("unclosed placeholder");
-                let inner = &rest[i + 1..end];
-                if inner.contains('|') {
-                    assert_eq!(inner.split('|').count(), forms + 1, "a plural needs {forms} forms: {text}");
+fn every_translation_keeps_the_english_placeholders_and_codes() {
+    for lang in Language::ALL_TRANSLATED {
+        let (messages, server, expected_forms) = entries_for(lang);
+        let mut seen = HashSet::new();
+        for (english, text) in messages.iter().chain(server) {
+            assert!(seen.insert(*english), "{lang:?}: duplicate entry: {english:?}");
+            assert!(!text.trim().is_empty(), "{lang:?}: empty translation for {english:?}");
+            assert_eq!(placeholders(english), placeholders(text), "{lang:?} placeholders differ:\n{english}\n{text}");
+            assert_eq!(code(english), code(text), "{lang:?} leading code must stay as in English:\n{english}\n{text}");
+            if lang == Language::Arabic {
+                let words = english.split('{').map(|part| part.split_once('}').map_or(part, |(_, rest)| rest)).collect::<String>();
+                if words.chars().any(|c| c.is_ascii_alphabetic()) {
+                    assert!(text.chars().any(is_arabic_letter), "not translated: {english:?}");
                 }
-                rest = &rest[end + 1..];
+                assert!(!text.contains(" ,") && !text.contains(" .") && !text.contains(" ،") && !text.contains(" ؟"), "space before punctuation: {text}");
+                assert!(!text.contains('?'), "use the Arabic question mark: {text}");
+            }
+            for (sample, forms) in [(*text, expected_forms), (*english, 2)] {
+                let mut rest = sample;
+                while let Some(i) = rest.find('{') {
+                    if rest[i..].starts_with("{{") {
+                        rest = &rest[i + 2..];
+                        continue;
+                    }
+                    let end = rest[i..].find('}').map(|e| i + e).expect("unclosed placeholder");
+                    let inner = &rest[i + 1..end];
+                    if inner.contains('|') {
+                        assert_eq!(inner.split('|').count(), forms + 1, "{lang:?} plural needs {forms} forms: {sample}");
+                    }
+                    rest = &rest[end + 1..];
+                }
+            }
+            let tr_ends_stop = text.ends_with('.') || (matches!(lang, Language::Japanese | Language::ChineseHans | Language::ChineseHant) && text.ends_with('。'));
+            if !english.ends_with("...") {
+                assert_eq!(english.ends_with('.'), tr_ends_stop, "{lang:?} keep the English full stop habit:\n{english}\n{text}");
             }
         }
-        // A full stop at the end in one language and not in the other changes how the apps
-        // show it next to other text.
-        assert_eq!(english.ends_with('.'), arabic.ends_with('.'), "keep the English full stop habit:\n{english}\n{arabic}");
     }
 }
 
@@ -84,12 +112,11 @@ fn arabic_reorders_values_and_isolates_them() {
     );
     assert!(text.starts_with("يحتاج حساب الائتمان «\u{2068}Visa\u{2069}» (\u{2068}visa\u{2069})"), "{text}");
     assert_eq!(tr_in(Language::Arabic, "Account not found."), "الحساب غير موجود.");
-    // A message nobody translated yet still reads in English rather than failing.
     assert_eq!(tr_in(Language::Arabic, "Not in the table"), "Not in the table");
 }
 
 #[test]
-fn arabic_plurals_use_all_six_forms() {
+fn plurals_follow_language_rules() {
     let forms = "{n|لا تعديلات|تعديل واحد|تعديلان|# تعديلات|# تعديلًا|# تعديل}";
     let say = |n: i64| fill(forms, &[("n", &n)], true);
     assert_eq!(say(0), "لا تعديلات");
@@ -105,12 +132,40 @@ fn arabic_plurals_use_all_six_forms() {
     assert_eq!(say(111), "111 تعديلًا");
     let english = |n: i64| fill("{n|# edit|# edits} to check", &[("n", &n)], false);
     assert_eq!((english(0), english(1), english(2)), ("0 edits to check".into(), "1 edit to check".into(), "2 edits to check".into()));
+    let french = |n: i64| fill_in(Language::French, "{n|# modification|# modifications}", &[("n", &n)]);
+    assert_eq!((french(0), french(1), french(2)), ("0 modification".into(), "1 modification".into(), "2 modifications".into()));
+    let japanese = |n: i64| fill_in(Language::Japanese, "{n|#件の編集}", &[("n", &n)]);
+    assert_eq!((japanese(0), japanese(1), japanese(2)), ("0件の編集".into(), "1件の編集".into(), "2件の編集".into()));
 }
 
 #[test]
 fn language_codes() {
     assert_eq!(Language::Arabic.code(), "ar");
     assert_eq!(Language::English.code(), "en");
+    assert_eq!(Language::Spanish.code(), "es");
+    assert_eq!(Language::German.code(), "de");
+    assert_eq!(Language::French.code(), "fr");
+    assert_eq!(Language::PortugueseBr.code(), "pt-BR");
+    assert_eq!(Language::Japanese.code(), "ja");
+    assert_eq!(Language::Korean.code(), "ko");
+    assert_eq!(Language::Italian.code(), "it");
+    assert_eq!(Language::Turkish.code(), "tr");
+    assert_eq!(Language::Polish.code(), "pl");
+    assert_eq!(Language::Russian.code(), "ru");
+    assert_eq!(Language::ChineseHant.code(), "zh-Hant");
+    assert_eq!(Language::ChineseHans.code(), "zh-Hans");
+    assert_eq!(Language::from_code("pt_BR"), Language::PortugueseBr);
+    assert_eq!(Language::from_code("es-MX"), Language::Spanish);
+    assert_eq!(Language::from_code("ja-JP"), Language::Japanese);
+    assert_eq!(Language::from_code("zh-Hant"), Language::ChineseHant);
+    assert_eq!(Language::from_code("zh-TW"), Language::ChineseHant);
+    assert_eq!(Language::from_code("zh-HK"), Language::ChineseHant);
+    assert_eq!(Language::from_code("zh-MO"), Language::ChineseHant);
+    assert_eq!(Language::from_code("zh-Hans"), Language::ChineseHans);
+    assert_eq!(Language::from_code("zh-CN"), Language::ChineseHans);
+    assert_eq!(Language::from_code("zh-SG"), Language::ChineseHans);
+    assert_eq!(Language::from_code("zh-MY"), Language::ChineseHans);
+    assert_eq!(Language::from_code("zh"), Language::ChineseHans);
 }
 
 /// Every Rust source file in the engine's crates.
@@ -133,7 +188,6 @@ fn sources() -> Vec<PathBuf> {
             walk(&src, &mut out);
         }
     }
-    // The desktop app's own commands use the same table.
     let desktop = crates.parent().unwrap().join("desktop").join("src-tauri").join("src");
     if desktop.is_dir() {
         walk(&desktop, &mut out);
@@ -223,24 +277,27 @@ fn server_messages_are_still_the_ones_urbudget_app_sends() {
     }
     walk(&web, &mut files);
     for (english, _) in arabic::SERVER {
-        // A number in the message may be written from a constant ("up to ${MAX_BUDGETS} budgets").
         let (head, tail) = match (english.find(|c: char| c.is_ascii_digit()), english.rfind(|c: char| c.is_ascii_digit())) {
             (Some(first), Some(last)) => (&english[..first], &english[last + 1..]),
             _ => (*english, ""),
         };
         let found = files.iter().any(|f| f.contains(english) || f.lines().any(|l| l.contains(head) && l.contains(tail)));
-        assert!(found, "urbudget.app no longer sends {english:?}; update i18n/arabic.rs SERVER");
+        assert!(found, "urbudget.app no longer sends {english:?}; update i18n SERVER tables");
     }
 }
 
 #[test]
-fn every_message_in_the_code_has_its_arabic_and_every_entry_is_used() {
+fn every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used() {
     let found = messages_in_code();
     assert!(found.len() > 100, "the scan found only {} messages", found.len());
-    let missing: Vec<String> = found.iter().filter(|(m, _)| arabic(m).is_none())
-        .map(|(m, path)| format!("{}: {m:?}", path.file_name().unwrap().to_string_lossy())).collect();
-    assert!(missing.is_empty(), "add these to i18n/arabic.rs:\n{}", missing.join("\n"));
     let used: HashSet<&str> = found.iter().map(|(m, _)| m.as_str()).collect();
-    let unused: Vec<&&str> = arabic::MESSAGES.iter().map(|(e, _)| e).filter(|e| !used.contains(**e)).collect();
-    assert!(unused.is_empty(), "no code uses these entries; remove them from i18n/arabic.rs:\n{unused:#?}");
+    for lang in Language::ALL_TRANSLATED {
+        let (messages, server, _) = entries_for(lang);
+        let missing: Vec<String> = found.iter().filter(|(m, _)| translated(lang, m).is_none())
+            .map(|(m, path)| format!("{}: {m:?}", path.file_name().unwrap().to_string_lossy())).collect();
+        assert!(missing.is_empty(), "{lang:?}: missing translations:\n{}", missing.join("\n"));
+        let unused: Vec<&&str> = messages.iter().map(|(e, _)| e).filter(|e| !used.contains(**e)).collect();
+        assert!(unused.is_empty(), "{lang:?}: unused MESSAGES entries:\n{unused:#?}");
+        assert_eq!(server.len(), arabic::SERVER.len(), "{lang:?}: SERVER count mismatch");
+    }
 }

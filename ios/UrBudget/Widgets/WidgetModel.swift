@@ -338,7 +338,8 @@ enum WidgetL10n {
     }
 
     static func locale(_ language: String) -> Locale {
-        var components = Locale.Components(locale: Locale(identifier: language == "ar" ? "ar" : "en"))
+        let valid = ["en", "ar", "es", "de", "fr", "pt-BR", "ja", "ko", "it", "tr", "pl", "ru", "zh-Hans", "zh-Hant"].contains(language) ? language : "en"
+        var components = Locale.Components(locale: Locale(identifier: valid))
         components.numberingSystem = Locale.NumberingSystem("latn")
         components.region = Locale.current.region
         return Locale(components: components)
@@ -852,8 +853,131 @@ enum WidgetSample {
                                            purchases: purchases, runsOut: runsOut, spentToday: spentToday, everyday: everyday,
                                            targetRequired: target?.required ?? 0, targetFunded: target?.funded ?? 0)
         }
+        let sampleNames: [String: [String: String]] = [
+            "es": [
+                "Groceries": "Supermercado", "Everyday": "Diario", "Dining out": "Restaurantes",
+                "Coffee": "Café", "Mobile plan": "Plan móvil", "Bills": "Facturas",
+                "Fuel": "Combustible", "Gifts": "Regalos", "Saving": "Ahorro",
+                "Checking": "Cuenta corriente", "Savings": "Ahorros", "Credit card": "Tarjeta de crédito",
+                "Salary": "Salario", "Corner Café": "Café de la Esquina", "Fresh Market": "Mercado Fresco",
+                "Lunch spot": "Restaurante", "Fuel stop": "Gasolinera", "Home": "Hogar",
+                "Streaming": "Streaming", "Car insurance": "Seguro de auto", "Rent": "Alquiler",
+                "Investments": "Inversiones",
+            ],
+            "de": [
+                "Groceries": "Lebensmittel", "Everyday": "Alltag", "Dining out": "Ausgehen",
+                "Coffee": "Kaffee", "Mobile plan": "Mobilfunk", "Bills": "Rechnungen",
+                "Fuel": "Tanken", "Gifts": "Geschenke", "Saving": "Sparen",
+                "Checking": "Girokonto", "Savings": "Sparkonto", "Credit card": "Kreditkarte",
+                "Salary": "Gehalt", "Corner Café": "Eck-Café", "Fresh Market": "Frischemarkt",
+                "Lunch spot": "Mittagstisch", "Fuel stop": "Tankstelle", "Home": "Zuhause",
+                "Streaming": "Streaming", "Car insurance": "Kfz-Versicherung", "Rent": "Miete",
+                "Investments": "Anlagen",
+            ],
+            "fr": [
+                "Groceries": "Courses", "Everyday": "Quotidien", "Dining out": "Restaurants",
+                "Coffee": "Café", "Mobile plan": "Forfait mobile", "Bills": "Factures",
+                "Fuel": "Carburant", "Gifts": "Cadeaux", "Saving": "Épargne",
+                "Checking": "Compte courant", "Savings": "Épargne", "Credit card": "Carte de crédit",
+                "Salary": "Salaire", "Corner Café": "Café du Coin", "Fresh Market": "Marché Frais",
+                "Lunch spot": "Déjeuner", "Fuel stop": "Station-service", "Home": "Maison",
+                "Streaming": "Streaming", "Car insurance": "Assurance auto", "Rent": "Loyer",
+                "Investments": "Investissements",
+            ],
+            "pt-BR": [
+                "Groceries": "Mercado", "Everyday": "Dia a dia", "Dining out": "Restaurantes",
+                "Coffee": "Café", "Mobile plan": "Plano de celular", "Bills": "Contas",
+                "Fuel": "Combustível", "Gifts": "Presentes", "Saving": "Poupança",
+                "Checking": "Conta corrente", "Savings": "Poupança", "Credit card": "Cartão de crédito",
+                "Salary": "Salário", "Corner Café": "Café da Esquina", "Fresh Market": "Mercado Fresco",
+                "Lunch spot": "Almoço", "Fuel stop": "Posto de combustível", "Home": "Casa",
+                "Streaming": "Streaming", "Car insurance": "Seguro do carro", "Rent": "Aluguel",
+                "Investments": "Investimentos",
+            ],
+            "ja": [
+                "Groceries": "食料品", "Everyday": "日常", "Dining out": "外食",
+                "Coffee": "コーヒー", "Mobile plan": "携帯料金", "Bills": "固定費",
+                "Fuel": "ガソリン", "Gifts": "プレゼント", "Saving": "貯蓄",
+                "Checking": "普通預金", "Savings": "貯蓄預金", "Credit card": "クレジットカード",
+                "Salary": "給与", "Corner Café": "角のカフェ", "Fresh Market": "フレッシュマート",
+                "Lunch spot": "ランチ", "Fuel stop": "ガソリンスタンド", "Home": "家計",
+                "Streaming": "動画配信", "Car insurance": "自動車保険", "Rent": "家賃",
+                "Investments": "投資",
+            ],
+            "ko": [
+                "Groceries": "식료품", "Everyday": "일상", "Dining out": "외식",
+                "Coffee": "커피", "Mobile plan": "통신비", "Bills": "고정비",
+                "Fuel": "주유", "Gifts": "선물", "Saving": "저축",
+                "Checking": "입출금 계좌", "Savings": "저축 계좌", "Credit card": "신용카드",
+                "Salary": "급여", "Corner Café": "코너 카페", "Fresh Market": "프레시 마켓",
+                "Lunch spot": "점심 식당", "Fuel stop": "주유소", "Home": "가계",
+                "Streaming": "스트리밍", "Car insurance": "자동차 보험", "Rent": "월세",
+                "Investments": "투자",
+            ],
+            "it": [
+                "Groceries": "Spesa", "Everyday": "Quotidiano", "Dining out": "Ristoranti",
+                "Coffee": "Caffè", "Mobile plan": "Piano mobile", "Bills": "Bollette",
+                "Fuel": "Carburante", "Gifts": "Regali", "Saving": "Risparmio",
+                "Checking": "Conto corrente", "Savings": "Risparmio", "Credit card": "Carta di credito",
+                "Salary": "Stipendio", "Corner Café": "Bar all'Angolo", "Fresh Market": "Mercato Fresco",
+                "Lunch spot": "Pranzo", "Fuel stop": "Distributore", "Home": "Casa",
+                "Streaming": "Streaming", "Car insurance": "Assicurazione auto", "Rent": "Affitto",
+                "Investments": "Investimenti",
+            ],
+            "tr": [
+                "Groceries": "Market", "Everyday": "Günlük", "Dining out": "Dışarıda yemek",
+                "Coffee": "Kahve", "Mobile plan": "Mobil tarife", "Bills": "Faturalar",
+                "Fuel": "Yakıt", "Gifts": "Hediyeler", "Saving": "Birikim",
+                "Checking": "Vadesiz hesap", "Savings": "Tasarruf hesabı", "Credit card": "Kredi kartı",
+                "Salary": "Maaş", "Corner Café": "Köşe Kafe", "Fresh Market": "Taze Market",
+                "Lunch spot": "Öğle yemeği", "Fuel stop": "Akaryakıt", "Home": "Ev",
+                "Streaming": "Yayın", "Car insurance": "Araç sigortası", "Rent": "Kira",
+                "Investments": "Yatırımlar",
+            ],
+            "pl": [
+                "Groceries": "Zakupy spożywcze", "Everyday": "Codzienne", "Dining out": "Jedzenie na mieście",
+                "Coffee": "Kawa", "Mobile plan": "Abonament", "Bills": "Rachunki",
+                "Fuel": "Paliwo", "Gifts": "Prezenty", "Saving": "Oszczędności",
+                "Checking": "Konto osobiste", "Savings": "Konto oszczędnościowe", "Credit card": "Karta kredytowa",
+                "Salary": "Wynagrodzenie", "Corner Café": "Kawiarnia za Rogiem", "Fresh Market": "Świeży Rynek",
+                "Lunch spot": "Obiad", "Fuel stop": "Stacja paliw", "Home": "Dom",
+                "Streaming": "Streaming", "Car insurance": "Ubezpieczenie auta", "Rent": "Czynsz",
+                "Investments": "Inwestycje",
+            ],
+            "ru": [
+                "Groceries": "Продукты", "Everyday": "Повседневные", "Dining out": "Кафе и рестораны",
+                "Coffee": "Кофе", "Mobile plan": "Мобильная связь", "Bills": "Счета",
+                "Fuel": "Топливо", "Gifts": "Подарки", "Saving": "Сбережения",
+                "Checking": "Текущий счёт", "Savings": "Накопительный счёт", "Credit card": "Кредитная карта",
+                "Salary": "Зарплата", "Corner Café": "Кофейня на углу", "Fresh Market": "Свежий рынок",
+                "Lunch spot": "Обед", "Fuel stop": "АЗС", "Home": "Дом",
+                "Streaming": "Стриминг", "Car insurance": "Автострахование", "Rent": "Аренда",
+                "Investments": "Инвестиции",
+            ],
+            "zh-Hans": [
+                "Groceries": "日常采购", "Everyday": "日常", "Dining out": "外出就餐",
+                "Coffee": "咖啡", "Mobile plan": "话费套餐", "Bills": "账单",
+                "Fuel": "油费", "Gifts": "礼物", "Saving": "储蓄",
+                "Checking": "活期账户", "Savings": "储蓄账户", "Credit card": "信用卡",
+                "Salary": "薪资", "Corner Café": "街角咖啡", "Fresh Market": "生鲜超市",
+                "Lunch spot": "午餐", "Fuel stop": "加油站", "Home": "家庭",
+                "Streaming": "流媒体", "Car insurance": "车险", "Rent": "房租",
+                "Investments": "投资",
+            ],
+            "zh-Hant": [
+                "Groceries": "日常採買", "Everyday": "日常", "Dining out": "外食",
+                "Coffee": "咖啡", "Mobile plan": "電信費", "Bills": "帳單",
+                "Fuel": "油資", "Gifts": "禮物", "Saving": "儲蓄",
+                "Checking": "活期存款", "Savings": "儲蓄帳戶", "Credit card": "信用卡",
+                "Salary": "薪資", "Corner Café": "街角咖啡", "Fresh Market": "生鮮超市",
+                "Lunch spot": "午餐", "Fuel stop": "加油站", "Home": "家庭",
+                "Streaming": "影音串流", "Car insurance": "汽車保險", "Rent": "房租",
+                "Investments": "投資",
+            ],
+        ]
         let arabic = language == "ar"
-        let n = { (en: String, ar: String) in arabic ? ar : en }
+        let localized = sampleNames[language]
+        let n = { (en: String, ar: String) in arabic ? ar : localized?[en] ?? en }
         let categories = [
             category("groceries", n("Groceries", "البقالة"), n("Everyday", "يومي"), assigned: 60000, available: 18765, status: "positive",
                      spentWeek: 10235, runsOut: "2026-12-24", everyday: true),
@@ -861,7 +985,7 @@ enum WidgetSample {
                      spentToday: 725, everyday: true),
             category("coffee", n("Coffee", "القهوة"), n("Everyday", "يومي"), assigned: 6000, available: -1240, status: "negative", spentWeek: 2840,
                      spentToday: 475, everyday: true),
-            category("phone", n("Mobile plan", "باقة الجوال"), n("Bills", "الفواتير"), assigned: 5000, available: 5000, status: "underfunded", needed: 1500, purchases: 0,
+            category("phone", n("Mobile plan", "باقة الهاتف"), n("Bills", "الفواتير"), assigned: 5000, available: 5000, status: "underfunded", needed: 1500, purchases: 0,
                      target: (6500, 5000)),
             category("fuel", n("Fuel", "الوقود"), n("Everyday", "يومي"), assigned: 16000, available: 3820, status: "positive", spentWeek: 4500, everyday: true),
             category("gifts", n("Gifts", "الهدايا"), n("Saving", "ادخار"), assigned: 20000, available: 14000, status: "positive", purchases: 1,
@@ -876,7 +1000,7 @@ enum WidgetSample {
         }
         let checking = n("Checking", "الحساب الجاري"), savings = n("Savings", "التوفير"), card = n("Credit card", "البطاقة الائتمانية")
         let salary = n("Salary", "الراتب"), cafe = n("Corner Café", "مقهى الزاوية"), market = n("Fresh Market", "السوق الطازج")
-        let lunch = n("Lunch spot", "مطعم الغداء"), fuelStop = n("Fuel stop", "محطة الوقود"), phone = n("Mobile plan", "باقة الجوال")
+        let lunch = n("Lunch spot", "مطعم الغداء"), fuelStop = n("Fuel stop", "محطة الوقود"), phone = n("Mobile plan", "باقة الهاتف")
         func recent(_ id: String, _ date: String, _ payee: String, _ amount: Int64, _ account: String, category: String? = nil,
                     transfer: String? = nil) -> WidgetSnapshot.Recent {
             WidgetSnapshot.Recent(id: id, date: date, payee: payee, amount: amount, accountId: "checking", accountName: account,
@@ -890,8 +1014,8 @@ enum WidgetSample {
             readyToAssign: 24000, needsCategory: 3, assigned: 482000, activity: -310400, available: 171600,
             spending: .init(assigned: 160000, spent: total, days: days, today: 7600, average: 4100), categories: categories,
             upcoming: [
-                .init(scheduleId: "s1", date: "2026-12-20", payee: n("Mobile plan", "باقة الجوال"), amount: 6500, categoryId: "phone",
-                      categoryName: n("Mobile plan", "باقة الجوال"), status: "short", short: 1500),
+                .init(scheduleId: "s1", date: "2026-12-20", payee: n("Mobile plan", "باقة الهاتف"), amount: 6500, categoryId: "phone",
+                      categoryName: n("Mobile plan", "باقة الهاتف"), status: "short", short: 1500),
                 .init(scheduleId: "s2", date: "2026-12-21", payee: n("Streaming", "البث"), amount: 1199, categoryId: "dining",
                       categoryName: n("Dining out", "المطاعم"), status: "funded", short: 0),
                 .init(scheduleId: "s3", date: "2026-12-28", payee: n("Car insurance", "تأمين السيارة"), amount: 14200, categoryId: "gifts",
@@ -906,8 +1030,8 @@ enum WidgetSample {
             ],
             nudges: [
                 .init(kind: "overspent", categoryId: "coffee", name: n("Coffee", "القهوة"), amount: 1240, coverable: true),
-                .init(kind: "billShort", categoryId: "phone", name: n("Mobile plan", "باقة الجوال"), amount: 1500, date: "2026-12-20",
-                      payee: n("Mobile plan", "باقة الجوال"), scheduleId: "s1"),
+                .init(kind: "billShort", categoryId: "phone", name: n("Mobile plan", "باقة الهاتف"), amount: 1500, date: "2026-12-20",
+                      payee: n("Mobile plan", "باقة الهاتف"), scheduleId: "s1"),
                 .init(kind: "needsCategory", count: 3, payees: [n("Fresh Market", "السوق الطازج"), n("Fuel stop", "محطة الوقود")]),
                 .init(kind: "runningOut", categoryId: "groceries", name: n("Groceries", "البقالة"), date: "2026-12-24", pace: 2426, daily: 1251),
             ],

@@ -1,4 +1,5 @@
-// The window's language: English (the source, written in the code) or Arabic (ar.ts).
+// The window's language: English (the source, written in the code) or a translated catalog
+// (ar, es, de, fr, pt-BR, ja).
 //
 // Strings are their own keys: `t("Save")`, `t("Version {version} is ready", { version })`, and
 // `tn(count, "{count} transaction", "{count} transactions")` for a count. English is the key
@@ -8,11 +9,24 @@ import { createElement, Fragment, useSyncExternalStore, type ReactNode } from "r
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getPref, PREFS_EVENT } from "../prefs";
 import { ar } from "./ar";
+import { es } from "./es";
+import { de } from "./de";
+import { fr } from "./fr";
+import { ptBR } from "./pt-BR";
+import { ja } from "./ja";
+import { ko } from "./ko";
+import { it } from "./it";
+import { tr } from "./tr";
+import { pl } from "./pl";
+import { ru } from "./ru";
+import { zhHans } from "./zh-Hans";
+import { zhHant } from "./zh-Hant";
 
-export type Language = "en" | "ar";
+export const LANGUAGES = ["en", "ar", "es", "de", "fr", "pt-BR", "ja", "ko", "it", "tr", "pl", "ru", "zh-Hans", "zh-Hant"] as const;
+export type Language = (typeof LANGUAGES)[number];
 export type LanguageSetting = "system" | Language;
-/** A count's forms, by the language's plural categories (Arabic uses all six). */
-export type PluralForms = Record<"zero" | "one" | "two" | "few" | "many" | "other", string>;
+/** A count's forms, by the language's plural categories. */
+export type PluralForms = Partial<Record<"zero" | "one" | "two" | "few" | "many", string>> & { other: string };
 /** English source strings to their translation. Plural entries are keyed by the English "other" form. */
 export type Catalog = Record<string, string | PluralForms>;
 /** Values for a string's `{placeholders}`. */
@@ -20,7 +34,7 @@ export type Values = Record<string, string | number>;
 /** Values that include React elements, such as a bold name or a link. */
 export type RichValues = Record<string, ReactNode>;
 
-const catalogs: Record<Language, Catalog | null> = { en: null, ar };
+const catalogs: Record<Language, Catalog | null> = { en: null, ar, es, de, fr, "pt-BR": ptBR, ja, ko, it, tr, pl, ru, "zh-Hans": zhHans, "zh-Hant": zhHant };
 
 /** The languages the operating system prefers, most preferred first. */
 export function systemLanguages(): readonly string[] {
@@ -28,15 +42,33 @@ export function systemLanguages(): readonly string[] {
   return navigator.languages?.length ? navigator.languages : navigator.language ? [navigator.language] : [];
 }
 
-/** The language a setting means: System is Arabic when the system's first language is ("ar", "ar-SA"…). */
+function isLanguage(value: unknown): value is Language {
+  return typeof value === "string" && (LANGUAGES as readonly string[]).includes(value);
+}
+
+/** The language a setting means: System matches the OS's first preferred language, else English. */
 export function resolveLanguage(setting: LanguageSetting, languages: readonly string[] = systemLanguages()): Language {
-  if (setting === "en" || setting === "ar") return setting;
-  return /^ar(?:[-_]|$)/i.test(languages[0] ?? "") ? "ar" : "en";
+  if (isLanguage(setting)) return setting;
+  const first = (languages[0] ?? "").toLowerCase().replace(/_/g, "-");
+  if (/^ar(?:-|$)/.test(first)) return "ar";
+  if (/^es(?:-|$)/.test(first)) return "es";
+  if (/^de(?:-|$)/.test(first)) return "de";
+  if (/^fr(?:-|$)/.test(first)) return "fr";
+  if (/^pt(?:-|$)/.test(first)) return "pt-BR";
+  if (/^ja(?:-|$)/.test(first)) return "ja";
+  if (/^ko(?:-|$)/.test(first)) return "ko";
+  if (/^it(?:-|$)/.test(first)) return "it";
+  if (/^tr(?:-|$)/.test(first)) return "tr";
+  if (/^pl(?:-|$)/.test(first)) return "pl";
+  if (/^ru(?:-|$)/.test(first)) return "ru";
+  if (/^zh-(?:hant|tw|hk|mo)(?:-|$)/.test(first)) return "zh-Hant";
+  if (/^zh(?:-|$)/.test(first)) return "zh-Hans";
+  return "en";
 }
 
 const setting = (): LanguageSetting => {
   const value = getPref("language");
-  return value === "en" || value === "ar" ? value : "system";
+  return isLanguage(value) ? value : "system";
 };
 let current: Language = resolveLanguage(setting());
 const listeners = new Set<() => void>();
@@ -153,8 +185,7 @@ const pluralRules = (language: Language) => {
 };
 
 /**
- * A string for a count: `tn(n, "{count} transaction", "{count} transactions")`. English picks
- * `one` for 1 and `other` otherwise; Arabic picks among zero, one, two, few, many and other.
+ * A string for a count: `tn(n, "{count} transaction", "{count} transactions")`.
  * `{count}` is the count unless `values` gives it (say, formatted as money).
  */
 export function tn(count: number, one: string, other: string, values?: Values): string;
@@ -194,47 +225,64 @@ export const msgc = (context: string, key: string) => key + CONTEXT + context;
  */
 export const msg = <K extends string>(key: K): K => key;
 
-/** Items as a list with commas, "a, b, c" (in Arabic «a، b، c»), with no "and". */
-export const list = (items: readonly string[]) => items.join(current === "ar" ? "، " : ", ");
+/** Items as a list with commas, "a, b, c" (in Arabic «a، b، c», in Japanese «a、b、c»), with no "and". */
+export const list = (items: readonly string[]) =>
+  items.join(current === "ar" ? "، " : current === "ja" || current === "zh-Hans" || current === "zh-Hant" ? "、" : ", ");
 
-// Arabic text uses Western digits and the Gregorian calendar, whatever the system's region.
-const AR_LOCALE = "ar-u-nu-latn-ca-gregory";
+// Non-English locales keep Western digits and the Gregorian calendar, whatever the system's region.
+const dateLocale = () => (current === "en" ? undefined : `${current}-u-nu-latn-ca-gregory`);
 /** A count with digit grouping: as the system writes it, or with Western digits in Arabic. */
-export const formatCount = (n: number) => (current === "ar" ? n.toLocaleString("en-US") : n.toLocaleString());
-/** A moment's date in the system's style; in Arabic, with Western digits and Gregorian months. */
+export const formatCount = (n: number) =>
+  current === "ar" ? n.toLocaleString("en-US") : n.toLocaleString(dateLocale());
+/** A moment's date in the language's style, with Western digits and Gregorian months. */
 export const localDate = (date: Date, options?: Intl.DateTimeFormatOptions) =>
-  current === "ar" ? date.toLocaleDateString(AR_LOCALE, options) : date.toLocaleDateString(undefined, options);
-/** A moment's date and time in the system's style; in Arabic, with Western digits and Gregorian months. */
+  date.toLocaleDateString(dateLocale(), options);
+/** A moment's date and time in the language's style, with Western digits and Gregorian months. */
 export const localDateTime = (date: Date, options?: Intl.DateTimeFormatOptions) =>
-  current === "ar" ? date.toLocaleString(AR_LOCALE, options) : date.toLocaleString(undefined, options);
+  date.toLocaleString(dateLocale(), options);
 
 // Left-to-right isolate, for text that must never be reordered inside Arabic (amounts, dates).
 const LRI = "\u2066";
 /** In Arabic, `text` isolated as right to left, for a sentence inside a left-to-right layout (a chart). */
 export const rtlRun = (text: string) => (current === "ar" ? "\u2067" + text + PDI : text);
-/** In Arabic, `text` isolated as left to right; in English, unchanged. */
+/** In Arabic, `text` isolated as left to right; in LTR languages, unchanged. */
 export const ltr = (text: string) => (current === "ar" ? LRI + text + PDI : text);
 /** Removes the isolation marks `ltr` and `t` add, for text read back as input. */
 export const stripIsolates = (text: string) => text.replace(/[\u2066-\u2069\u200e\u200f]/g, "");
 
-/** Month names, January first, in the language in use. */
-export const monthNames = (): readonly string[] | null => (current === "ar" ? AR_MONTHS : null);
+/** Month names, January first, in the language in use (null for English, which uses Intl). */
+export const monthNames = (): readonly string[] | null => MONTHS[current] ?? null;
 /** Weekday names, Sunday first, in the language in use (null for English, which uses Intl). */
-export const weekdayNames = (): readonly string[] | null => (current === "ar" ? AR_WEEKDAYS : null);
+export const weekdayNames = (): readonly string[] | null => WEEKDAYS[current] ?? null;
 
-// The Gregorian months as Arabic software in Egypt and the Gulf names them, and the weekdays.
-const AR_MONTHS = [
-  "يناير",
-  "فبراير",
-  "مارس",
-  "أبريل",
-  "مايو",
-  "يونيو",
-  "يوليو",
-  "أغسطس",
-  "سبتمبر",
-  "أكتوبر",
-  "نوفمبر",
-  "ديسمبر",
-] as const;
-const AR_WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"] as const;
+const MONTHS: Partial<Record<Language, readonly string[]>> = {
+  ar: ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"],
+  es: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
+  de: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
+  fr: ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
+  "pt-BR": ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
+  ja: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+  ko: ["1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월"],
+  it: ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"],
+  tr: ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"],
+  pl: ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"],
+  ru: ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"],
+  "zh-Hans": ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+  "zh-Hant": ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+};
+
+const WEEKDAYS: Partial<Record<Language, readonly string[]>> = {
+  ar: ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"],
+  es: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
+  de: ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"],
+  fr: ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"],
+  "pt-BR": ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"],
+  ja: ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"],
+  ko: ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"],
+  it: ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"],
+  tr: ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"],
+  pl: ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"],
+  ru: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"],
+  "zh-Hans": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
+  "zh-Hant": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"],
+};

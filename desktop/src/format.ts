@@ -1,7 +1,7 @@
 // Number, currency and date display for the open budget. Formatting is hand-rolled
 // (not Intl per call) because tables format thousands of amounts.
 import { today } from "./types";
-import { ltr, monthNames, stripIsolates, t } from "./i18n";
+import { getLanguage, ltr, monthNames, stripIsolates, t } from "./i18n";
 export type NumberFormat = {
   decimal: "." | ",";
   group: "," | "." | " " | "'" | "";
@@ -167,10 +167,17 @@ export function parseDate(text: string, base: string, format: DateFormat = activ
   const [a, b2, y] = parts;
   return format === "mdy" ? isoOf(year(y), Number(a), Number(b2)) : isoOf(year(y), Number(b2), Number(a));
 }
-/** "2026-10" to "October 2026" (or "Oct 2026"); Arabic has no short month names. */
+/** "2026-10" to "October 2026" (or "Oct 2026"). */
 export const monthName = (month: string, style: "long" | "short" = "long") => {
   const names = monthNames();
-  if (names) return `${names[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+  if (names) {
+    const name = names[Number(month.slice(5, 7)) - 1];
+    const year = month.slice(0, 4);
+    const lang = getLanguage();
+    if (lang === "ja" || lang === "zh-Hans" || lang === "zh-Hant") return `${year}年${name}`;
+    if (lang === "ko") return `${year}년 ${name}`;
+    return `${name} ${year}`;
+  }
   return new Date(`${month}-02T12:00:00`).toLocaleDateString("en-GB", {
     month: style,
     year: "numeric",
@@ -187,7 +194,12 @@ export const ordinal = (n: number) =>
 export const deadline = (iso: string) => {
   const day = Number(iso.slice(8, 10));
   const month = monthOnly(iso.slice(0, 7));
-  // Arabic writes the day first whatever the budget's date order: "1 أكتوبر".
+  const lang = getLanguage();
+  if (lang === "ja" || lang === "zh-Hans" || lang === "zh-Hant") return `${month}${day}日`;
+  if (lang === "ko") return `${month} ${day}일`;
+  if (lang === "de") return `${day}. ${month}`;
+  if (lang === "es" || lang === "pt-BR") return `${day} de ${month}`;
+  // Arabic and French write the day first whatever the budget's date order.
   return active.date === "mdy" && !monthNames() ? `${month} ${ordinal(day)}` : `${day} ${month}`;
 };
 export const shiftMonth =(month: string, delta: number) => {

@@ -1,19 +1,58 @@
 import Foundation
 
-/// The language the app runs in: English or Arabic, as iOS resolved it from the person's preferred
-/// languages, or from the app's own language (Settings → UrBudget → Language). System is iOS's default.
-/// Changing it there restarts the app, so it holds for the life of the process.
+/// The language the app runs in, as iOS resolved it from the person's preferred languages or from
+/// the app's own language (Settings → UrBudget → Language). System is iOS's default. Changing it
+/// there restarts the app, so it holds for the life of the process.
 enum AppLanguage {
-    /// "ar" or "en", never "system": the resolved language, as the engine is told it.
-    static let code: String = Bundle.main.preferredLocalizations.first?.hasPrefix("ar") == true ? "ar" : "en"
+    static let supported: Set<String> = ["en", "ar", "es", "de", "fr", "pt-BR", "ja", "ko", "it", "tr", "pl", "ru", "zh-Hans", "zh-Hant"]
+
+    /// Canonical language code, as the engine is told it.
+    static let code: String = normalize(Bundle.main.preferredLocalizations.first ?? "en")
+
+    static func normalize(_ tag: String) -> String {
+        let parts = tag.lowercased().replacingOccurrences(of: "_", with: "-").split(separator: "-").map(String.init)
+        switch parts.first ?? "" {
+        case "ar": return "ar"
+        case "es": return "es"
+        case "de": return "de"
+        case "fr": return "fr"
+        case "pt": return "pt-BR"
+        case "ja": return "ja"
+        case "ko": return "ko"
+        case "it": return "it"
+        case "tr": return "tr"
+        case "pl": return "pl"
+        case "ru": return "ru"
+        case "zh":
+            return parts.dropFirst().contains(where: { ["hant", "tw", "hk", "mo"].contains($0) }) ? "zh-Hant" : "zh-Hans"
+        default: return "en"
+        }
+    }
 
     static var isRightToLeft: Bool { code == "ar" }
 
     /// The language's name in its own language, as language lists show it whatever the app's language.
-    static var name: String { code == "ar" ? "العربية" : "English" }
+    static var name: String {
+        switch code {
+        case "ar": return "العربية"
+        case "es": return "Español"
+        case "de": return "Deutsch"
+        case "fr": return "Français"
+        case "pt-BR": return "Português (Brasil)"
+        case "ja": return "日本語"
+        case "ko": return "한국어"
+        case "it": return "Italiano"
+        case "tr": return "Türkçe"
+        case "pl": return "Polski"
+        case "ru": return "Русский"
+        case "zh-Hans": return "简体中文"
+        case "zh-Hant": return "繁體中文"
+        default: return "English"
+        }
+    }
 
     /// Left-to-right text (an amount, a sum) kept whole inside right-to-left text, so "-1,234.56 SAR"
-    /// never comes out as "1,234.56 SAR-". English text is returned as it is.
+    /// never comes out as "1,234.56 SAR-". In LTR languages text is returned as it is.
     static func leftToRight(_ text: String) -> String {
         isRightToLeft && !text.isEmpty ? "\u{2066}" + text + "\u{2069}" : text
     }

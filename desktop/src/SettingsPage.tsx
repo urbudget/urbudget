@@ -136,6 +136,42 @@ function LanguageChoice() {
         <option value="ar" lang="ar">
           العربية
         </option>
+        <option value="es" lang="es">
+          Español
+        </option>
+        <option value="de" lang="de">
+          Deutsch
+        </option>
+        <option value="fr" lang="fr">
+          Français
+        </option>
+        <option value="pt-BR" lang="pt-BR">
+          Português (Brasil)
+        </option>
+        <option value="ja" lang="ja">
+          日本語
+        </option>
+        <option value="ko" lang="ko">
+          한국어
+        </option>
+        <option value="it" lang="it">
+          Italiano
+        </option>
+        <option value="tr" lang="tr">
+          Türkçe
+        </option>
+        <option value="pl" lang="pl">
+          Polski
+        </option>
+        <option value="ru" lang="ru">
+          Русский
+        </option>
+        <option value="zh-Hans" lang="zh-Hans">
+          简体中文
+        </option>
+        <option value="zh-Hant" lang="zh-Hant">
+          繁體中文
+        </option>
       </select>
     </div>
   );
@@ -152,7 +188,7 @@ const KEYS_WITH_WORDS = new Set<string>([
 /** "Ctrl+Z / Ctrl+Shift+Z" as separate key caps in this system's notation, keeping the separators as text. */
 const Keys = ({ keys }: { keys: string }) => (
   <>
-    {keyLabel(KEYS_WITH_WORDS.has(keys) ? t(keys) : keys).split(/( \/ |, |، | or | أو )/).map((part, i) =>
+    {keyLabel(KEYS_WITH_WORDS.has(keys) ? t(keys) : keys).split(/( \/ |, |، |、| or | أو | o | oder | ou |または| 또는 | veya | lub | или | 或 )/).map((part, i) =>
       i % 2 ? (
         <span key={i} className={part === ", " || part === "، " ? "muted comma" : "muted"}>
           {part.trim()}

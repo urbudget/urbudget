@@ -23,7 +23,7 @@ export type Prefs = {
   /** How many backups to keep (0 keeps them all). */
   keepBackups: number;
   /** The app's language: "system" follows the operating system's first preferred language. */
-  language: "system" | "en" | "ar";
+  language: "system" | "en" | "ar" | "es" | "de" | "fr" | "pt-BR" | "ja" | "ko" | "it" | "tr" | "pl" | "ru" | "zh-Hans" | "zh-Hant";
   /** Count this copy as in use on urbudget.app, anonymously, once a day (usage.ts). */
   usageCounts: boolean;
   /** Downloaded updates install by themselves (updates.ts useAutomaticUpdate); off, they wait to
