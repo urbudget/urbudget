@@ -19,6 +19,97 @@ aligned with [../LOCALIZATION.md](../LOCALIZATION.md) and
 
 ---
 
+## What's New: iOS 1.0.10
+
+1.0.10 adds the twelve new languages and nothing else. Every localization added to the version needs its
+own What's New; names no other platform.
+
+**English (U.S.)**
+
+```text
+UrBudget now speaks 14 languages: Spanish, German, French, Portuguese (Brazil), Japanese, Korean, Italian, Turkish, Polish, Russian, and Simplified and Traditional Chinese join English and Arabic, each with its own dates and numbers. It follows your iPhone's language, or choose another in Settings › Apps › UrBudget.
+```
+
+**Arabic**
+
+```text
+يدعم UrBudget الآن 14 لغة: انضمت الإسبانية والألمانية والفرنسية والبرتغالية (البرازيل) واليابانية والكورية والإيطالية والتركية والبولندية والروسية والصينية المبسّطة والتقليدية إلى العربية والإنجليزية، ولكل لغة تنسيق تواريخها وأرقامها. يتبع التطبيق لغة جهازك، أو اختر لغة أخرى من الإعدادات › التطبيقات › UrBudget.
+```
+
+**Spanish (Mexico), Spanish (Spain)**
+
+```text
+UrBudget ya habla 14 idiomas: español, alemán, francés, portugués (Brasil), japonés, coreano, italiano, turco, polaco, ruso y chino simplificado y tradicional se suman al inglés y al árabe, cada uno con sus fechas y números. Sigue el idioma de tu iPhone, o elige otro en Ajustes › Apps › UrBudget.
+```
+
+**German**
+
+```text
+UrBudget spricht jetzt 14 Sprachen: Spanisch, Deutsch, Französisch, Portugiesisch (Brasilien), Japanisch, Koreanisch, Italienisch, Türkisch, Polnisch, Russisch sowie vereinfachtes und traditionelles Chinesisch kommen zu Englisch und Arabisch hinzu, jeweils mit eigenen Datums- und Zahlenformaten. Die App folgt der Sprache deines iPhone; eine andere wählst du unter Einstellungen › Apps › UrBudget.
+```
+
+**French, French (Canada)**
+
+```text
+UrBudget parle désormais 14 langues : l'espagnol, l'allemand, le français, le portugais (Brésil), le japonais, le coréen, l'italien, le turc, le polonais, le russe et le chinois simplifié et traditionnel rejoignent l'anglais et l'arabe, chacun avec ses dates et ses nombres. L'app suit la langue de votre iPhone ; pour en choisir une autre : Réglages › Apps › UrBudget.
+```
+
+**Portuguese (Brazil)**
+
+```text
+O UrBudget agora fala 14 idiomas: espanhol, alemão, francês, português (Brasil), japonês, coreano, italiano, turco, polonês, russo e chinês simplificado e tradicional se juntam ao inglês e ao árabe, cada um com suas datas e números. O app segue o idioma do seu iPhone, ou escolha outro em Ajustes › Apps › UrBudget.
+```
+
+**Japanese**
+
+```text
+UrBudgetが14言語に対応しました。スペイン語、ドイツ語、フランス語、ポルトガル語（ブラジル）、日本語、韓国語、イタリア語、トルコ語、ポーランド語、ロシア語、簡体字・繁体字中国語が英語とアラビア語に加わり、日付と数値も各言語の表記になります。 iPhoneの言語に従います。別の言語は「設定」›「アプリ」›「UrBudget」で選べます。
+```
+
+**Korean**
+
+```text
+UrBudget이 이제 14개 언어를 지원합니다. 스페인어, 독일어, 프랑스어, 포르투갈어(브라질), 일본어, 한국어, 이탈리아어, 튀르키예어, 폴란드어, 러시아어, 간체·번체 중국어가 영어와 아랍어에 더해졌으며, 날짜와 숫자도 각 언어에 맞게 표시됩니다. iPhone의 언어를 따르며, 설정 › 앱 › UrBudget에서 다른 언어를 고를 수 있습니다.
+```
+
+**Italian**
+
+```text
+UrBudget ora parla 14 lingue: spagnolo, tedesco, francese, portoghese (Brasile), giapponese, coreano, italiano, turco, polacco, russo e cinese semplificato e tradizionale si aggiungono a inglese e arabo, ognuna con le sue date e i suoi numeri. Segue la lingua dell'iPhone, oppure scegline un'altra in Impostazioni › App › UrBudget.
+```
+
+**Turkish**
+
+```text
+UrBudget artık 14 dil konuşuyor: İspanyolca, Almanca, Fransızca, Portekizce (Brezilya), Japonca, Korece, İtalyanca, Türkçe, Lehçe, Rusça ile Basitleştirilmiş ve Geleneksel Çince, İngilizce ve Arapçaya katıldı; her biri kendi tarih ve sayı biçimiyle. Uygulama iPhone'unuzun dilini kullanır; başka bir dil için Ayarlar › Uygulamalar › UrBudget.
+```
+
+**Polish**
+
+```text
+UrBudget mówi teraz w 14 językach: do angielskiego i arabskiego dołączyły hiszpański, niemiecki, francuski, portugalski (Brazylia), japoński, koreański, włoski, turecki, polski, rosyjski oraz chiński uproszczony i tradycyjny, każdy z własnym formatem dat i liczb. Aplikacja używa języka iPhone'a; inny wybierzesz w Ustawienia › Aplikacje › UrBudget.
+```
+
+**Russian**
+
+```text
+UrBudget теперь говорит на 14 языках: к английскому и арабскому добавились испанский, немецкий, французский, португальский (Бразилия), японский, корейский, итальянский, турецкий, польский, русский, а также упрощённый и традиционный китайский — с привычными для каждого языка датами и числами. Приложение следует языку iPhone; другой можно выбрать в Настройки › Приложения › UrBudget.
+```
+
+**Chinese (Traditional)**
+
+```text
+UrBudget 現已支援 14 種語言：西班牙文、德文、法文、葡萄牙文（巴西）、日文、韓文、義大利文、土耳其文、波蘭文、俄文，以及簡體與繁體中文加入英文和阿拉伯文的行列，日期與數字也會依各語言顯示。 App 會跟隨 iPhone 的語言，也可在「設定」›「App」›「UrBudget」中選擇其他語言。
+```
+
+**Chinese (Simplified)**
+
+```text
+UrBudget 现已支持 14 种语言：西班牙语、德语、法语、葡萄牙语（巴西）、日语、韩语、意大利语、土耳其语、波兰语、俄语，以及简体与繁体中文加入英语和阿拉伯语的行列，日期与数字也会按各语言显示。 App 会跟随 iPhone 的语言，也可在“设置”›“App”›“UrBudget”中选择其他语言。
+```
+
+---
+
 ## English (`en-US`, `en-GB`, `en-AU`, `en-CA`)
 
 ### `en-US` (English — United States)
@@ -51,13 +142,18 @@ Import your bank history smoothly
 • Switching from YNAB? Bring your full history via YNAB export files (UrBudget is not affiliated with YNAB)
 
 12 clear reports & a loan payoff planner
-See exactly where your money goes with spending by category and payee, income vs. expense, net worth, cash-flow forecast, age of money, balance sheet, and investment tracking. Export any report to CSV, PDF, or Excel. Model extra loan payments to see how much time and interest you save.
+See exactly where your money goes with spending by category and payee, income vs. expense, net worth, cash-flow forecast, age of money, balance sheet, and investment tracking. Export any report to CSV. Model extra loan payments to see how much time and interest you save.
 
 Optional AI budget assistant
 Connect your own ChatGPT Plus/Pro plan or OpenAI/Anthropic API key to ask questions about your spending, parse PDF bank statements, or review proposed budget adjustments you apply yourself. AI replies are not financial advice.
 
 Optional end-to-end encrypted sync
-Keep your budget synced across iPhone, iPad, Mac, Windows, Linux, and Android. Data is encrypted on-device with your own passphrase before leaving your phone, so our servers never see your finances. Sync is an optional monthly subscription — every core budgeting feature is completely free.
+Keep your budget synced across your iPhone, iPad, and computer. Data is encrypted on-device with your own passphrase before leaving your phone, so our servers never see your finances. Sync is an optional monthly subscription — every core budgeting feature is completely free.
+
+Sync subscription (optional)
+UrBudget Sync is a monthly subscription billed to your Apple Account. It renews automatically until you cancel it in your Apple Account settings at least 24 hours before the period ends.
+Terms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Privacy Policy: https://urbudget.app/privacy/app/
 
 Built for global budgets & privacy
 • 14 languages: English, Arabic (full RTL), Spanish, German, French, Portuguese (Brazil), Japanese, Korean, Italian, Turkish, Polish, Russian, Traditional Chinese, and Simplified Chinese
@@ -92,7 +188,7 @@ Built for global budgets & privacy
 
 - **Name** (29/30): `UrBudget: الميزانية بالأظرف`
 - **Subtitle** (29/30): `إدارة المصاريف والتوفير بلا نت`
-- **Promotional text** (153/170): `تحكّم في راتبك ومصاريفك بخصوصية تامة دون إنترنت أو إعلانات أو ربط بنكي. متوفر الآن بـ 13 لغة مع أدوات الشاشة الرئيسية و12 تقريرًا ومزامنة مشفَّرة اختيارية.`
+- **Promotional text** (153/170): `تحكّم في راتبك ومصاريفك بخصوصية تامة دون إنترنت أو إعلانات أو ربط بنكي. متوفر الآن بـ 14 لغة مع أدوات الشاشة الرئيسية و12 تقريرًا ومزامنة مشفَّرة اختيارية.`
 - **Keywords** (99/100): `تخطيط,مالي,ادخار,نفقات,حسابات,قروض,دخل,راتب,شخصي,تتبع,صرف,محفظة,فواتير,ثروة,أهداف,خاص,مجاني,بطاقة`
 
 **Description:**
@@ -119,16 +215,21 @@ Built for global budgets & privacy
 • تنتقل من YNAB؟ استورد ميزانيتك كاملة عبر ملفات التصدير (UrBudget غير تابع لـ YNAB)
 
 12 تقريرًا واضحًا ومخطط للقروض
-اعرف أين تذهب أموالك عبر تقارير الإنفاق حسب الفئة والمستفيد، الدخل مقابل الإنفاق، صافي الثروة، توقعات الرصيد، عمر المال، المركز المالي، والاستثمارات. صدّر أي تقرير إلى CSV أو PDF أو Excel، واحسب أثر الدفعات الإضافية على مدة القرض وفوائده.
+اعرف أين تذهب أموالك عبر تقارير الإنفاق حسب الفئة والمستفيد، الدخل مقابل الإنفاق، صافي الثروة، توقعات الرصيد، عمر المال، المركز المالي، والاستثمارات. صدّر أي تقرير إلى CSV، واحسب أثر الدفعات الإضافية على مدة القرض وفوائده.
 
 مساعد ذكاء اصطناعي اختياري
 اربط خطة ChatGPT Plus/Pro أو مفتاح API الخاص بك من OpenAI أو Anthropic لتسأل عن مصاريفك أو تحلّل كشوف PDF أو تراجع تعديلات مقترحة تطبقها بنفسك. ردود المساعد ليست نصيحة مالية.
 
 مزامنة مشفَّرة اختيارية بين أجهزتك
-أبقِ ميزانيتك متزامنة عبر iPhone وiPad وMac وWindows وLinux وAndroid. تُشفَّر البيانات تشفيرًا تامًّا بعبارة مرورك قبل مغادرة جهازك فلا يراها الخادم أبدًا. اشتراك شهري اختياري — وكل مزايا الميزانية الأساسية مجانية بالكامل.
+أبقِ ميزانيتك متزامنة بين iPhone وiPad وحاسوبك. تُشفَّر البيانات تشفيرًا تامًّا بعبارة مرورك قبل مغادرة جهازك فلا يراها الخادم أبدًا. اشتراك شهري اختياري — وكل مزايا الميزانية الأساسية مجانية بالكامل.
+
+اشتراك المزامنة (اختياري)
+UrBudget Sync اشتراك شهري يُحاسَب على حساب Apple الخاص بك، ويتجدد تلقائيًا ما لم تلغه من إعدادات حساب Apple قبل نهاية الفترة بـ 24 ساعة على الأقل.
+شروط الاستخدام: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+سياسة الخصوصية: https://urbudget.app/privacy/app/
 
 مصمَّم للخصوصية والميزانيات العالمية
-• 13 لغة: العربية (دعم كامل من اليمين إلى اليسار)، الإنجليزية، الإسبانية، الألمانية، الفرنسية، البرتغالية (البرازيل)، اليابانية، الكورية، الإيطالية، التركية، البولندية، الروسية، والصينية التقليدية
+• 14 لغة: العربية (دعم كامل من اليمين إلى اليسار)، الإنجليزية، الإسبانية، الألمانية، الفرنسية، البرتغالية (البرازيل)، اليابانية، الكورية، الإيطالية، التركية، البولندية، الروسية، والصينية التقليدية والمبسّطة
 • أي عملة مع تنسيق الأرقام والتواريخ الذي تفضله
 • عدة ميزانيات ونسخ احتياطية كاملة قابلة للتصدير والاستعادة
 ```
@@ -141,7 +242,7 @@ Built for global budgets & privacy
 
 - **Name** (29/30): `UrBudget: Presupuesto y Gasto`
 - **Subtitle** (29/30): `Sobres, ahorro y control real`
-- **Promotional text** (166/170): `Presupuesto por sobres sin conexión, sin anuncios y sin vincular tu banco. Ahora en 13 idiomas con widgets, 12 informes claros y sincronización cifrada opcional.`
+- **Promotional text** (166/170): `Presupuesto por sobres sin conexión, sin anuncios y sin vincular tu banco. Ahora en 14 idiomas con widgets, 12 informes claros y sincronización cifrada opcional.`
 - **Keywords** (99/100): `finanzas,personales,dinero,cuentas,offline,privado,deudas,facturas,quincena,ingresos,metas,patrimo`
 
 **Description:**
@@ -168,16 +269,21 @@ Importa tu historial financiero sin fricciones
 • ¿Vienes de YNAB? Trae tu historial completo con sus archivos de exportación (UrBudget no está afiliado a YNAB)
 
 12 informes claros y planificador de préstamos
-Ve a dónde va tu dinero con gastos por categoría y beneficiario, ingresos vs. gastos, patrimonio neto, proyección de saldo, edad del dinero, balance e inversiones. Exporta a CSV, PDF o Excel y calcula cuánto tiempo e intereses ahorras con pagos extra.
+Ve a dónde va tu dinero con gastos por categoría y beneficiario, ingresos vs. gastos, patrimonio neto, proyección de saldo, edad del dinero, balance e inversiones. Exporta a CSV y calcula cuánto tiempo e intereses ahorras con pagos extra.
 
 Asistente de IA opcional
 Conecta tu plan ChatGPT Plus/Pro o tu propia clave API de OpenAI o Anthropic para consultar tus gastos, analizar estados de cuenta en PDF o revisar cambios propuestos que tú aplicas. Sus respuestas no son asesoramiento financiero.
 
 Sincronización cifrada opcional
-Mantén tu presupuesto al día en iPhone, iPad, Mac, Windows, Linux y Android. Se cifra de extremo a extremo con tu frase secreta antes de salir del teléfono, así que el servidor nunca ve tus finanzas. Suscripción mensual opcional; todo lo esencial es completamente gratis.
+Mantén tu presupuesto al día en tu iPhone, iPad y computadora. Se cifra de extremo a extremo con tu frase secreta antes de salir del teléfono, así que el servidor nunca ve tus finanzas. Suscripción mensual opcional; todo lo esencial es completamente gratis.
+
+Suscripción a Sync (opcional)
+UrBudget Sync es una suscripción mensual que se cobra en tu cuenta de Apple y se renueva automáticamente salvo que la canceles en los ajustes de tu cuenta de Apple al menos 24 horas antes de que termine el periodo.
+Condiciones de uso: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Política de privacidad: https://urbudget.app/privacy/app/
 
 Privacidad y alcance global
-• 13 idiomas: español, inglés, árabe (RTL completo), alemán, francés, portugués (Brasil), japonés, coreano, italiano, turco, polaco, ruso y chino tradicional
+• 14 idiomas: español, inglés, árabe (RTL completo), alemán, francés, portugués (Brasil), japonés, coreano, italiano, turco, polaco, ruso, chino tradicional y chino simplificado
 • Cualquier moneda y tu formato preferido de números y fechas
 • Varios presupuestos, copias de seguridad automáticas y exportación local completa
 ```
@@ -188,7 +294,7 @@ Privacidad y alcance global
 
 - **Name** (29/30): `UrBudget: Presupuesto y Gasto`
 - **Subtitle** (29/30): `Sobres, ahorro y control real`
-- **Promotional text** (166/170): `Presupuesto por sobres sin conexión, sin anuncios y sin vincular tu banco. Ahora en 13 idiomas con widgets, 12 informes claros y sincronización cifrada opcional.`
+- **Promotional text** (166/170): `Presupuesto por sobres sin conexión, sin anuncios y sin vincular tu banco. Ahora en 14 idiomas con widgets, 12 informes claros y sincronización cifrada opcional.`
 - **Keywords** (99/100): `finanzas,personales,dinero,cuentas,offline,privado,deudas,facturas,nómina,ingresos,metas,préstamos`
 - **Description edits vs. `es-MX`:** Use `alquiler`, `coche`, `supermercado`, `extractos bancarios`, and highlight `CAMT.053` and `MT940` European bank formats; use `€` in ES screenshots.
 
@@ -198,7 +304,7 @@ Privacidad y alcance global
 
 - **Name** (29/30): `UrBudget: Haushaltsbuch & Plan`
 - **Subtitle** (29/30): `Umschlagbudget & Ausgaben-App`
-- **Promotional text** (166/170): `Privates Zero-Based-Haushaltsbuch ohne Werbung, offline und ohne Bank-Login. Jetzt in 13 Sprachen mit Widgets, 12 Berichten und optionaler verschlüsselter Sync.`
+- **Promotional text** (166/170): `Privates Zero-Based-Haushaltsbuch ohne Werbung, offline und ohne Bank-Login. Jetzt in 14 Sprachen mit Widgets, 12 Berichten und optionaler verschlüsselter Sync.`
 - **Keywords** (98/100): `finanzen,sparen,geld,konten,offline,privat,schulden,kredit,kosten,einnahmen,gehalt,vermögen,ziele`
 
 **Description:**
@@ -225,16 +331,21 @@ Bankdaten einfach importieren
 • Wechsel von YNAB? Importiere deinen Verlauf aus YNAB-Exportdateien (UrBudget steht in keiner Verbindung zu YNAB)
 
 12 klare Berichte & Kreditplaner
-Sieh genau, wohin dein Geld fließt: Ausgaben nach Kategorie und Empfänger, Einnahmen vs. Ausgaben, Nettovermögen, Saldenprognose, Alter des Geldes, Bilanz und Investments. Export als CSV, PDF oder Excel. Der Kreditplaner zeigt, wie viel Zeit und Zinsen du mit Sondertilgungen sparst.
+Sieh genau, wohin dein Geld fließt: Ausgaben nach Kategorie und Empfänger, Einnahmen vs. Ausgaben, Nettovermögen, Saldenprognose, Alter des Geldes, Bilanz und Investments. Export als CSV. Der Kreditplaner zeigt, wie viel Zeit und Zinsen du mit Sondertilgungen sparst.
 
 Optionaler KI-Assistent
 Verbinde deinen eigenen ChatGPT Plus-/Pro-Tarif oder OpenAI-/Anthropic-API-Schlüssel, um Fragen zum Budget zu stellen, PDF-Kontoauszüge auszuwerten oder Änderungsvorschläge selbst zu prüfen und anzuwenden. Keine Finanzberatung.
 
 Optionale Ende-zu-Ende-Synchronisierung
-Halte dein Budget auf iPhone, iPad, Mac, Windows, Linux und Android synchron. Vor dem Verlassen deines Geräts wird es mit deiner Passphrase verschlüsselt – der Server sieht deine Finanzen nie. Optionales Monatsabo; alle Kernfunktionen bleiben komplett kostenlos.
+Halte dein Budget auf iPhone, iPad und Computer synchron. Vor dem Verlassen deines Geräts wird es mit deiner Passphrase verschlüsselt – der Server sieht deine Finanzen nie. Optionales Monatsabo; alle Kernfunktionen bleiben komplett kostenlos.
+
+Sync-Abo (optional)
+UrBudget Sync ist ein Monatsabo, das über deinen Apple Account abgerechnet wird. Es verlängert sich automatisch, sofern du es nicht mindestens 24 Stunden vor Ende des Zeitraums in den Einstellungen deines Apple Accounts kündigst.
+Nutzungsbedingungen: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Datenschutzrichtlinie: https://urbudget.app/privacy/app/
 
 Für Privatsphäre & weltweite Budgets gebaut
-• 13 Sprachen: Deutsch, Englisch, Arabisch (vollständiges RTL), Spanisch, Französisch, Portugiesisch (Brasilien), Japanisch, Koreanisch, Italienisch, Türkisch, Polnisch, Russisch und Traditionelles Chinesisch
+• 14 Sprachen: Deutsch, Englisch, Arabisch (vollständiges RTL), Spanisch, Französisch, Portugiesisch (Brasilien), Japanisch, Koreanisch, Italienisch, Türkisch, Polnisch, Russisch, traditionelles und vereinfachtes Chinesisch
 • Jede Währung sowie frei wählbare Zahlen- und Datumsformate
 • Mehrere Budgets, automatische Backups und vollständiger lokaler Export
 ```
@@ -245,7 +356,7 @@ Für Privatsphäre & weltweite Budgets gebaut
 
 - **Name** (28/30): `UrBudget : Budget enveloppes`
 - **Subtitle** (30/30): `Suivi des dépenses & épargne`
-- **Promotional text** (166/170): `Budget par enveloppes privé, hors ligne, sans pub et sans identifiant bancaire. Désormais en 13 langues avec widgets, 12 rapports et synchronisation chiffrée.`
+- **Promotional text** (166/170): `Budget par enveloppes privé, hors ligne, sans pub et sans identifiant bancaire. Désormais en 14 langues avec widgets, 12 rapports et synchronisation chiffrée.`
 - **Keywords** (98/100): `finances,personnelles,argent,comptes,hors,ligne,privé,dettes,prêt,factures,salaire,patrimoine,but`
 
 **Description:**
@@ -272,16 +383,21 @@ Importez votre historique en douceur
 • Vous venez de YNAB ? Importez votre historique via ses fichiers d'export (UrBudget n'est pas affilié à YNAB)
 
 12 rapports clairs et un planificateur de prêt
-Visualisez où part votre argent : dépenses par catégorie et bénéficiaire, revenus vs dépenses, patrimoine net, prévision de solde, âge de l'argent, bilan et placements. Exportez en CSV, PDF ou Excel et simulez l'impact de versements anticipés sur vos intérêts.
+Visualisez où part votre argent : dépenses par catégorie et bénéficiaire, revenus vs dépenses, patrimoine net, prévision de solde, âge de l'argent, bilan et placements. Exportez en CSV et simulez l'impact de versements anticipés sur vos intérêts.
 
 Assistant IA facultatif
 Connectez votre propre abonnement ChatGPT Plus/Pro ou clé API OpenAI/Anthropic pour interroger votre budget, analyser des relevés PDF ou valider des propositions d'ajustement. Ses réponses ne constituent pas un conseil financier.
 
 Synchronisation chiffrée facultative
-Synchronisez votre budget sur iPhone, iPad, Mac, Windows, Linux et Android. Tout est chiffré de bout en bout avec votre phrase secrète avant de quitter l'appareil : le serveur ne lit jamais vos finances. Abonnement mensuel facultatif ; tout le cœur de UrBudget reste gratuit.
+Synchronisez votre budget entre votre iPhone, votre iPad et votre ordinateur. Tout est chiffré de bout en bout avec votre phrase secrète avant de quitter l'appareil : le serveur ne lit jamais vos finances. Abonnement mensuel facultatif ; tout le cœur de UrBudget reste gratuit.
+
+Abonnement Sync (facultatif)
+UrBudget Sync est un abonnement mensuel facturé sur votre compte Apple. Il se renouvelle automatiquement sauf résiliation dans les réglages de votre compte Apple au moins 24 heures avant la fin de la période.
+Conditions d'utilisation : https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Politique de confidentialité : https://urbudget.app/privacy/app/
 
 Conçu pour la confidentialité et l'international
-• 13 langues : français, anglais, arabe (RTL complet), espagnol, allemand, portugais (Brésil), japonais, coréen, italien, turc, polonais, russe et chinois traditionnel
+• 14 langues : français, anglais, arabe (RTL complet), espagnol, allemand, portugais (Brésil), japonais, coréen, italien, turc, polonais, russe, chinois traditionnel et chinois simplifié
 • Toute devise, avec vos formats de nombres et de dates
 • Plusieurs budgets, sauvegardes automatiques et export local complet
 ```
@@ -292,7 +408,7 @@ Conçu pour la confidentialité et l'international
 
 - **Name** (28/30): `UrBudget : Budget enveloppes`
 - **Subtitle** (30/30): `Suivi des dépenses & épargne`
-- **Promotional text** (166/170): `Budget par enveloppes privé, hors ligne, sans pub et sans identifiant bancaire. Désormais en 13 langues avec widgets, 12 rapports et synchronisation chiffrée.`
+- **Promotional text** (166/170): `Budget par enveloppes privé, hors ligne, sans pub et sans identifiant bancaire. Désormais en 14 langues avec widgets, 12 rapports et synchronisation chiffrée.`
 - **Keywords** (98/100): `finances,personnelles,argent,comptes,hors,ligne,privé,dettes,prêt,factures,paie,patrimoine,épargne`
 - **Description edits vs. `fr-FR`:** Replace `courses` → `épicerie`, `compte courant` → `compte chèques`, highlight optional Canadian bank sync via SimpleFIN, and use `C$` in screenshots.
 
@@ -302,7 +418,7 @@ Conçu pour la confidentialité et l'international
 
 - **Name** (30/30): `UrBudget: Orçamento Envelopes`
 - **Subtitle** (30/30): `Controle de Gastos e Finanças`
-- **Promotional text** (166/170): `Orçamento por envelopes offline, sem anúncios e sem senha do banco. Agora em 13 idiomas com widgets na Tela de Início, 12 relatórios e sincronização criptografada.`
+- **Promotional text** (166/170): `Orçamento por envelopes offline, sem anúncios e sem senha do banco. Agora em 14 idiomas com widgets na Tela de Início, 12 relatórios e sincronização criptografada.`
 - **Keywords** (98/100): `dinheiro,poupança,contas,offline,privado,dívidas,metas,cartão,salário,patrimônio,fluxo,caixa,bolet`
 
 **Description:**
@@ -329,16 +445,21 @@ Importe seu histórico financeiro sem dor de cabeça
 • Vindo do YNAB? Traga seu orçamento completo com os arquivos de exportação (o UrBudget não é afiliado ao YNAB)
 
 12 relatórios claros e planejador de empréstimos
-Veja exatamente para onde vai seu dinheiro: gastos por categoria e beneficiário, receitas vs. despesas, patrimônio líquido, previsão de saldo, idade do dinheiro, balanço e investimentos. Exporte para CSV, PDF ou Excel e simule quanto tempo e juros você economiza com pagamentos extras.
+Veja exatamente para onde vai seu dinheiro: gastos por categoria e beneficiário, receitas vs. despesas, patrimônio líquido, previsão de saldo, idade do dinheiro, balanço e investimentos. Exporte para CSV e simule quanto tempo e juros você economiza com pagamentos extras.
 
 Assistente de IA opcional
 Conecte seu plano ChatGPT Plus/Pro ou chave de API da OpenAI/Anthropic para tirar dúvidas sobre seus gastos, ler extratos em PDF ou revisar ajustes propostos por você. As respostas não são aconselhamento financeiro.
 
 Sincronização criptografada opcional
-Mantenha seu orçamento em sincronia no iPhone, iPad, Mac, Windows, Linux e Android. Tudo é criptografado de ponta a ponta com sua frase secreta antes de sair do celular — o servidor nunca vê suas finanças. Assinatura mensal opcional; todo o restante é gratuito.
+Mantenha seu orçamento em sincronia no seu iPhone, iPad e computador. Tudo é criptografado de ponta a ponta com sua frase secreta antes de sair do celular — o servidor nunca vê suas finanças. Assinatura mensal opcional; todo o restante é gratuito.
+
+Assinatura do Sync (opcional)
+O UrBudget Sync é uma assinatura mensal cobrada na sua Conta Apple. Ela é renovada automaticamente, a menos que você a cancele nos ajustes da Conta Apple pelo menos 24 horas antes do fim do período.
+Termos de Uso: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Política de Privacidade: https://urbudget.app/privacy/app/
 
 Privacidade e alcance global
-• 13 idiomas: português (Brasil), inglês, árabe (RTL completo), espanhol, alemão, francês, japonês, coreano, italiano, turco, polonês, russo e chinês tradicional
+• 14 idiomas: português (Brasil), inglês, árabe (RTL completo), espanhol, alemão, francês, japonês, coreano, italiano, turco, polonês, russo, chinês tradicional e chinês simplificado
 • Qualquer moeda, com seu formato preferido de números e datas
 • Vários orçamentos, backups automáticos e exportação local completa
 ```
@@ -349,7 +470,7 @@ Privacidade e alcance global
 
 - **Name** (22/30): `UrBudget: 封筒式予算・家計簿`
 - **Subtitle** (23/30): `オフライン・広告なしのゼロベース支出管理`
-- **Promotional text** (95/170): `口座連携不要・広告なし・完全オフラインの封筒式家計簿。日本語を含む13言語に対応。ホーム画面ウィジェット、12種類のレポート、任意の暗号化同期を搭載。`
+- **Promotional text** (95/170): `口座連携不要・広告なし・完全オフラインの封筒式家計簿。日本語を含む14言語に対応。ホーム画面ウィジェット、12種類のレポート、任意の暗号化同期を搭載。`
 - **Keywords** (95/100): `節約,貯金,資産管理,プライベート,無料,クレジットカード,ローン,収支,純資産,やりくり,カレンダー,グラフ,分析,固定費,先取り,キャッシュフロー,給料,明細,管理`
 
 **Description:**
@@ -376,16 +497,21 @@ Privacidade e alcance global
 • YNABからの移行：エクスポートファイルから予算履歴を取り込み可能（UrBudgetはYNABとは無関係です）
 
 12種類のレポートとローンプランナー
-カテゴリ別・支払先別支出、収支比較、純資産、残高予測、資金の滞留日数、貸借対照表、投資レポートをひと目で確認。CSV・PDF・Excel出力に対応し、ローンプランナーでは繰り上げ返済で節約できる期間と利息をシミュレーションできます。
+カテゴリ別・支払先別支出、収支比較、純資産、残高予測、資金の滞留日数、貸借対照表、投資レポートをひと目で確認。CSV出力に対応し、ローンプランナーでは繰り上げ返済で節約できる期間と利息をシミュレーションできます。
 
 任意のAIアシスタント
 ご自身のChatGPT Plus／ProプランまたはOpenAI／AnthropicのAPIキーを接続して、支出の相談、PDF明細の解析、自分でレビューして適用する予算調整案を利用できます。AIの回答は金融アドバイスではありません。
 
 任意のエンドツーエンド暗号化同期
-iPhone、iPad、Mac、Windows、Linux、Android間で予算を同期。端末を出る前にご自身のパスフレーズで暗号化されるため、サーバー側で内容を見ることはできません。同期のみ任意の月額サブスクリプションで、家計簿の基本機能はすべて無料です。
+iPhone、iPad、コンピュータの間で予算を同期。端末を出る前にご自身のパスフレーズで暗号化されるため、サーバー側で内容を見ることはできません。同期のみ任意の月額サブスクリプションで、家計簿の基本機能はすべて無料です。
+
+同期サブスクリプション（任意）
+UrBudget Syncは、Appleアカウントに請求される月額サブスクリプションです。期間終了の24時間前までにAppleアカウントの設定で解約しない限り、自動的に更新されます。
+利用規約：https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+プライバシーポリシー：https://urbudget.app/privacy/app/
 
 プライバシーとグローバル対応
-• 13言語対応：日本語、英語、アラビア語（完全RTL対応）、スペイン語、ドイツ語、フランス語、ポルトガル語（ブラジル）、韓国語、イタリア語、トルコ語、ポーランド語、ロシア語、繁体字中国語
+• 14言語対応：日本語、英語、アラビア語（完全RTL対応）、スペイン語、ドイツ語、フランス語、ポルトガル語（ブラジル）、韓国語、イタリア語、トルコ語、ポーランド語、ロシア語、繁体字中国語、簡体字中国語
 • あらゆる通貨に対応し、数値・日付形式も自由に選択可能
 • 複数予算の作成、自動バックアップ、完全エクスポート・復元
 ```
@@ -396,7 +522,7 @@ iPhone、iPad、Mac、Windows、Linux、Android間で予算を同期。端末を
 
 - **Name** (19/30): `UrBudget: 봉투 예산·가계부`
 - **Subtitle** (24/30): `오프라인·광고 없는 제로베이스 지출 관리`
-- **Promotional text** (97/170): `은행 로그인 없이, 광고 없이, 기기 안에서 안전하게 쓰는 제로베이스 봉투 가계부. 한국어 포함 13개 언어, 위젯, 12가지 보고서, 선택형 암호화 동기화 지원.`
+- **Promotional text** (97/170): `은행 로그인 없이, 광고 없이, 기기 안에서 안전하게 쓰는 제로베이스 봉투 가계부. 한국어 포함 14개 언어, 위젯, 12가지 보고서, 선택형 암호화 동기화 지원.`
 - **Keywords** (97/100): `소비,저축,자산,순자산,프라이빗,무료,신용카드,대출,재테크,수입,현금흐름,목표,통계,리포트,고정비,월급,청구서,절약,돈관리,카드값`
 
 **Description:**
@@ -423,16 +549,21 @@ iPhone、iPad、Mac、Windows、Linux、Android間で予算を同期。端末を
 • YNAB에서 이전: YNAB 내보내기 파일로 기존 예산 가져오기(UrBudget은 YNAB과 무관합니다)
 
 12가지 보고서와 대출 플래너
-카테고리·거래처별 지출, 수입 대비 지출, 순자산, 잔액 예측, 자금 체류 기간, 재무상태표, 투자 보고서까지 한눈에 확인하고 CSV·PDF·Excel로 내보내세요. 대출 플래너는 추가 상환 시 줄어드는 기간과 이자를 바로 계산합니다.
+카테고리·거래처별 지출, 수입 대비 지출, 순자산, 잔액 예측, 자금 체류 기간, 재무상태표, 투자 보고서까지 한눈에 확인하고 CSV로 내보내세요. 대출 플래너는 추가 상환 시 줄어드는 기간과 이자를 바로 계산합니다.
 
 선택형 AI 어시스턴트
 본인의 ChatGPT Plus/Pro 플랜이나 OpenAI/Anthropic API 키를 연결해 소비 분석, PDF 명세서 정리, 직접 검토하고 적용하는 예산 변경 제안을 받아보세요. AI 답변은 금융 조언이 아닙니다.
 
 선택형 종단 간 암호화 동기화
-iPhone, iPad, Mac, Windows, Linux, Android 간에 예산을 동기화하세요. 데이터는 기기를 떠나기 전 암호 문구로 종단 간 암호화되어 서버가 내용을 볼 수 없습니다. 동기화만 선택형 월간 구독이며, 핵심 예산 기능은 모두 무료입니다.
+iPhone, iPad, 컴퓨터 간에 예산을 동기화하세요. 데이터는 기기를 떠나기 전 암호 문구로 종단 간 암호화되어 서버가 내용을 볼 수 없습니다. 동기화만 선택형 월간 구독이며, 핵심 예산 기능은 모두 무료입니다.
+
+동기화 구독(선택)
+UrBudget Sync는 Apple 계정으로 청구되는 월간 구독입니다. 기간 종료 최소 24시간 전에 Apple 계정 설정에서 해지하지 않으면 자동으로 갱신됩니다.
+이용 약관: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+개인정보 처리방침: https://urbudget.app/privacy/app/
 
 프라이버시와 글로벌 지원
-• 13개 언어 지원: 한국어, 영어, 아랍어(완전 RTL), 스페인어, 독일어, 프랑스어, 포르투갈어(브라질), 일본어, 이탈리아어, 튀르키예어, 폴란드어, 러시아어, 번체 중국어
+• 14개 언어 지원: 한국어, 영어, 아랍어(완전 RTL), 스페인어, 독일어, 프랑스어, 포르투갈어(브라질), 일본어, 이탈리아어, 튀르키예어, 폴란드어, 러시아어, 번체 중국어, 간체 중국어
 • 모든 통화 및 숫자·날짜 형식 자유 설정
 • 여러 예산 관리, 자동 백업 및 전체 로컬 내보내기/복원
 ```
@@ -443,7 +574,7 @@ iPhone, iPad, Mac, Windows, Linux, Android 간에 예산을 동기화하세요. 
 
 - **Name** (29/30): `UrBudget: Budget e Spese App`
 - **Subtitle** (29/30): `Buste, risparmio e zero-based`
-- **Promotional text** (166/170): `Budget a buste privato, offline, senza pubblicità e senza login bancario. Ora in 13 lingue con widget Home, 12 report chiari e sincronizzazione crittografata.`
+- **Promotional text** (166/170): `Budget a buste privato, offline, senza pubblicità e senza login bancario. Ora in 14 lingue con widget Home, 12 report chiari e sincronizzazione crittografata.`
 - **Keywords** (98/100): `finanze,personali,soldi,conti,offline,privato,debiti,prestiti,entrate,bollette,stipendio,patrimo`
 
 **Description:**
@@ -470,16 +601,21 @@ Importa lo storico senza fatica
 • Passaggio da YNAB: importa il budget dai file di esportazione YNAB (UrBudget non è affiliato a YNAB)
 
 12 report chiari e pianificatore prestiti
-Scopri dove vanno i tuoi soldi con spese per categoria e beneficiario, entrate vs. uscite, patrimonio netto, previsione saldo, età del denaro, stato patrimoniale e investimenti. Esporta in CSV, PDF o Excel e simula quanto tempo e interessi risparmi con rate extra.
+Scopri dove vanno i tuoi soldi con spese per categoria e beneficiario, entrate vs. uscite, patrimonio netto, previsione saldo, età del denaro, stato patrimoniale e investimenti. Esporta in CSV e simula quanto tempo e interessi risparmi con rate extra.
 
 Assistente IA opzionale
 Collega il tuo piano ChatGPT Plus/Pro o chiave API OpenAI/Anthropic per chiedere analisi del budget, leggere estratti PDF o rivedere modifiche proposte che applichi tu. Le risposte non sono consulenza finanziaria.
 
 Sincronizzazione crittografata opzionale
-Tieni il budget allineato su iPhone, iPad, Mac, Windows, Linux e Android. Crittografia end-to-end con la tua frase segreta prima di lasciare il telefono: il server non vede mai i tuoi dati. Abbonamento mensile opzionale; tutto il resto è gratuito.
+Tieni il budget allineato su iPhone, iPad e computer. Crittografia end-to-end con la tua frase segreta prima di lasciare il telefono: il server non vede mai i tuoi dati. Abbonamento mensile opzionale; tutto il resto è gratuito.
+
+Abbonamento Sync (facoltativo)
+UrBudget Sync è un abbonamento mensile addebitato sul tuo Account Apple. Si rinnova automaticamente a meno che non lo annulli nelle impostazioni dell'Account Apple almeno 24 ore prima della fine del periodo.
+Condizioni d'uso: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Informativa sulla privacy: https://urbudget.app/privacy/app/
 
 Costruita per privacy e budget globali
-• 13 lingue: italiano, inglese, arabo (RTL completo), spagnolo, tedesco, francese, portoghese (Brasile), giapponese, coreano, turco, polacco, russo e cinese tradizionale
+• 14 lingue: italiano, inglese, arabo (RTL completo), spagnolo, tedesco, francese, portoghese (Brasile), giapponese, coreano, turco, polacco, russo, cinese tradizionale e cinese semplificato
 • Qualsiasi valuta, con formati di numeri e date a scelta
 • Più budget, backup automatici ed esportazione locale completa
 ```
@@ -490,7 +626,7 @@ Costruita per privacy e budget globali
 
 - **Name** (29/30): `UrBudget: Zarf Bütçe & Gider`
 - **Subtitle** (29/30): `Çevrimdışı Harcama & Para App`
-- **Promotional text** (164/170): `Reklamsız, çevrimdışı ve banka şifresi istemeyen gizli zarf bütçe uygulaması. Şimdi 13 dilde, Ana Ekran araç takımları, 12 rapor ve isteğe bağlı şifreli eşitlemeyle.`
+- **Promotional text** (164/170): `Reklamsız, çevrimdışı ve banka şifresi istemeyen gizli zarf bütçe uygulaması. Şimdi 14 dilde, Ana Ekran araç takımları, 12 rapor ve isteğe bağlı şifreli eşitlemeyle.`
 - **Keywords** (98/100): `gelir,finans,kişisel,tasarruf,hesap,gizli,borç,kredi,takip,fatura,maaş,birikim,varlık,kart,hedef`
 
 **Description:**
@@ -517,16 +653,21 @@ Banka geçmişinizi zahmetsizce aktarın
 • YNAB'dan mı geçiyorsunuz? Dışa aktarma dosyalarıyla tüm bütçenizi getirin (UrBudget, YNAB ile bağlantılı değildir)
 
 12 net rapor ve kredi ödeme planlayıcı
-Kategori ve alıcıya göre harcama, gelir-gider, net varlık, bakiye tahmini, paranın yaşı, bilanço ve yatırımları net biçimde görün. CSV, PDF veya Excel'e aktarın; ek ödemelerin faiz ve vade tasarrufunu anında hesaplayın.
+Kategori ve alıcıya göre harcama, gelir-gider, net varlık, bakiye tahmini, paranın yaşı, bilanço ve yatırımları net biçimde görün. CSV'ye aktarın; ek ödemelerin faiz ve vade tasarrufunu anında hesaplayın.
 
 İsteğe bağlı yapay zekâ asistanı
 Kendi ChatGPT Plus/Pro planınızı veya OpenAI/Anthropic API anahtarınızı bağlayarak bütçeniz hakkında soru sorun, PDF ekstreleri çözümleyin veya kendinizin onaylayıp uygulayacağı değişiklik önerileri alın. Yanıtlar finansal tavsiye değildir.
 
 İsteğe bağlı uçtan uca şifreli eşitleme
-iPhone, iPad, Mac, Windows, Linux ve Android arasında bütçenizi eşit tutun. Veriler cihazınızdan çıkmadan kendi parolanızla şifrelenir; sunucu verilerinizi asla görmez. İsteğe bağlı aylık abonelik — temel bütçe özelliklerinin tamamı ücretsizdir.
+iPhone, iPad ve bilgisayarınız arasında bütçenizi eşit tutun. Veriler cihazınızdan çıkmadan kendi parolanızla şifrelenir; sunucu verilerinizi asla görmez. İsteğe bağlı aylık abonelik — temel bütçe özelliklerinin tamamı ücretsizdir.
+
+Eşitleme aboneliği (isteğe bağlı)
+UrBudget Sync, Apple Hesabınızdan ücretlendirilen aylık bir aboneliktir. Dönem bitmeden en az 24 saat önce Apple Hesabı ayarlarınızdan iptal etmediğiniz sürece otomatik olarak yenilenir.
+Kullanım Koşulları: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Gizlilik Politikası: https://urbudget.app/privacy/app/
 
 Gizlilik ve küresel kullanım için tasarlandı
-• 13 dil: Türkçe, İngilizce, Arapça (tam RTL), İspanyolca, Almanca, Fransızca, Brezilya Portekizcesi, Japonca, Korece, İtalyanca, Lehçe, Rusça ve Geleneksel Çince
+• 14 dil: Türkçe, İngilizce, Arapça (tam RTL), İspanyolca, Almanca, Fransızca, Brezilya Portekizcesi, Japonca, Korece, İtalyanca, Lehçe, Rusça, Geleneksel ve Basitleştirilmiş Çince
 • Her para birimi, dilediğiniz sayı ve tarih biçimi
 • Birden fazla bütçe, otomatik yedekleme ve tam yerel dışa aktarma/geri yükleme
 ```
@@ -537,7 +678,7 @@ Gizlilik ve küresel kullanım için tasarlandı
 
 - **Name** (28/30): `UrBudget: Budżet i Wydatki`
 - **Subtitle** (29/30): `Koperty, oszczędności offline`
-- **Promotional text** (166/170): `Prywatny budżet kopertowy offline, bez reklam i bez logowania do banku. Teraz w 13 językach z widżetami, 12 przejrzystymi raportami i szyfrowaną synchronizacją.`
+- **Promotional text** (166/170): `Prywatny budżet kopertowy offline, bez reklam i bez logowania do banku. Teraz w 14 językach z widżetami, 12 przejrzystymi raportami i szyfrowaną synchronizacją.`
 - **Keywords** (98/100): `finanse,domowe,pieniądze,konta,prywatny,długi,kredyt,rachunki,wypłata,przychody,cele,majątek,plan`
 
 **Description:**
@@ -564,16 +705,21 @@ Zaimportuj historię bez wysiłku
 • Przechodzisz z YNAB? Przenieś budżet z plików eksportu YNAB (UrBudget nie jest powiązany z YNAB)
 
 12 przejrzystych raportów i planer pożyczek
-Sprawdź, gdzie trafiają Twoje pieniądze: wydatki wg kategorii i odbiorców, przychody vs. wydatki, wartość netto, prognoza salda, wiek gotówki, bilans i inwestycje. Eksportuj do CSV, PDF lub Excela i policz, ile czasu oraz odsetek zaoszczędzisz dzięki nadpłatom.
+Sprawdź, gdzie trafiają Twoje pieniądze: wydatki wg kategorii i odbiorców, przychody vs. wydatki, wartość netto, prognoza salda, wiek gotówki, bilans i inwestycje. Eksportuj do CSV i policz, ile czasu oraz odsetek zaoszczędzisz dzięki nadpłatom.
 
 Opcjonalny asystent AI
 Podłącz własny plan ChatGPT Plus/Pro lub klucz API OpenAI/Anthropic, by analizować wydatki, odczytywać wyciągi PDF i samodzielnie zatwierdzać propozycje zmian. Odpowiedzi AI nie są poradą finansową.
 
 Opcjonalna szyfrowana synchronizacja
-Utrzymuj budżet spójny na iPhonie, iPadzie, Macu, Windows, Linuxie i Androidzie. Szyfrowanie end-to-end Twoim hasłem przed wysłaniem sprawia, że serwer nigdy nie widzi Twoich danych. Opcjonalna miesięczna subskrypcja — wszystkie główne funkcje są całkowicie darmowe.
+Utrzymuj budżet spójny na iPhonie, iPadzie i komputerze. Szyfrowanie end-to-end Twoim hasłem przed wysłaniem sprawia, że serwer nigdy nie widzi Twoich danych. Opcjonalna miesięczna subskrypcja — wszystkie główne funkcje są całkowicie darmowe.
+
+Subskrypcja synchronizacji (opcjonalna)
+UrBudget Sync to miesięczna subskrypcja rozliczana na koncie Apple. Odnawia się automatycznie, chyba że anulujesz ją w ustawieniach konta Apple co najmniej 24 godziny przed końcem okresu.
+Warunki korzystania: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Polityka prywatności: https://urbudget.app/privacy/app/
 
 Prywatność i pełna swoboda
-• 13 języków: polski, angielski, arabski (pełne RTL), hiszpański, niemiecki, francuski, portugalski (Brazylia), japoński, koreański, włoski, turecki, rosyjski i chiński tradycyjny
+• 14 języków: polski, angielski, arabski (pełne RTL), hiszpański, niemiecki, francuski, portugalski (Brazylia), japoński, koreański, włoski, turecki, rosyjski, chiński tradycyjny i chiński uproszczony
 • Dowolna waluta oraz wybrane formaty liczb i dat
 • Wiele budżetów, automatyczne kopie zapasowe i pełny lokalny eksport/odzyskiwanie
 ```
@@ -584,7 +730,7 @@ Prywatność i pełna swoboda
 
 - **Name** (29/30): `UrBudget: Бюджет и Расходы`
 - **Subtitle** (29/30): `Конверты, финансы и накопления`
-- **Promotional text** (163/170): `Приватный конвертный бюджет офлайн, без рекламы и без паролей от банков. Теперь на 13 языках с виджетами, 12 отчётами и опциональной шифрованной синхронизацией.`
+- **Promotional text** (163/170): `Приватный конвертный бюджет офлайн, без рекламы и без паролей от банков. Теперь на 14 языках с виджетами, 12 отчётами и опциональной шифрованной синхронизацией.`
 - **Keywords** (98/100): `учёт,деньги,сбережения,счета,офлайн,приватный,долги,кредит,доходы,зарплата,траты,капитал,цели,план`
 
 **Description:**
@@ -611,16 +757,21 @@ Prywatność i pełna swoboda
 • Переходите с YNAB? Перенесите историю из файлов экспорта YNAB (UrBudget не связан с YNAB)
 
 12 наглядных отчётов и планировщик кредитов
-Видьте всю картину: расходы по категориям и получателям, доходы и расходы, чистый капитал, прогноз баланса, возраст денег, баланс активов и инвестиции. Экспортируйте в CSV, PDF или Excel и рассчитывайте экономию срока и процентов при досрочном погашении.
+Видьте всю картину: расходы по категориям и получателям, доходы и расходы, чистый капитал, прогноз баланса, возраст денег, баланс активов и инвестиции. Экспортируйте в CSV и рассчитывайте экономию срока и процентов при досрочном погашении.
 
 ИИ-ассистент по желанию
 Подключите собственную подписку ChatGPT Plus/Pro или API-ключ OpenAI/Anthropic, чтобы задавать вопросы о расходах, разбирать PDF-выписки и самостоятельно утверждать предложенные изменения. Ответы ИИ не являются финансовой рекомендацией.
 
 Шифрованная синхронизация по желанию
-Синхронизируйте бюджет между iPhone, iPad, Mac, Windows, Linux и Android. Сквозное шифрование вашей парольной фразой на устройстве гарантирует, что сервер никогда не увидит ваши финансы. Необязательная ежемесячная подписка — все базовые функции бесплатны.
+Синхронизируйте бюджет между iPhone, iPad и компьютером. Сквозное шифрование вашей парольной фразой на устройстве гарантирует, что сервер никогда не увидит ваши финансы. Необязательная ежемесячная подписка — все базовые функции бесплатны.
+
+Подписка на синхронизацию (необязательно)
+UrBudget Sync — ежемесячная подписка, оплачиваемая через ваш Аккаунт Apple. Она продлевается автоматически, если не отменить её в настройках Аккаунта Apple не менее чем за 24 часа до конца периода.
+Условия использования: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Политика конфиденциальности: https://urbudget.app/privacy/app/
 
 Приватность и глобальный охват
-• 13 языков: русский, английский, арабский (полный RTL), испанский, немецкий, французский, португальский (Бразилия), японский, корейский, итальянский, турецкий, польский и традиционный китайский
+• 14 языков: русский, английский, арабский (полный RTL), испанский, немецкий, французский, португальский (Бразилия), японский, корейский, итальянский, турецкий, польский, традиционный и упрощённый китайский
 • Любая валюта и удобный формат чисел и дат
 • Несколько бюджетов, автоматические резервные копии и полный локальный экспорт
 ```
@@ -631,7 +782,7 @@ Prywatność i pełna swoboda
 
 - **Name** (21/30): `UrBudget: 信封預算・記帳理財`
 - **Subtitle** (22/30): `離線無廣告的零基預算與支出追蹤`
-- **Promotional text** (97/170): `免連結銀行帳號、無廣告、完全離線的零基信封記帳本。支援繁體中文等 13 種語言，提供主畫面小工具、12 種財務報表與選配端對端加密同步。`
+- **Promotional text** (97/170): `免連結銀行帳號、無廣告、完全離線的零基信封記帳本。支援繁體中文等 14 種語言，提供主畫面小工具、12 種財務報表與選配端對端加密同步。`
 - **Keywords** (96/100): `記帳本,存錢,儲蓄,資產,淨資產,私密,免費,信用卡,貸款,收支,現金流,目標,報表,帳單,薪水,分帳,發票,固定支出,財務自由`
 
 **Description:**
@@ -658,16 +809,21 @@ Prywatność i pełna swoboda
 • 從 YNAB 轉移：透過 YNAB 匯出檔案帶入完整預算（UrBudget 與 YNAB 無關聯）
 
 12 種清晰報表與貸款規劃工具
-一眼看懂金錢流向：依類別與收款人分類支出、收支對比、淨資產、餘額預測、資金停留天數、資產負債表與投資追蹤，並可匯出為 CSV、PDF 或 Excel。貸款規劃工具能試算提前還款可節省的期數與利息。
+一眼看懂金錢流向：依類別與收款人分類支出、收支對比、淨資產、餘額預測、資金停留天數、資產負債表與投資追蹤，並可匯出為 CSV。貸款規劃工具能試算提前還款可節省的期數與利息。
 
 選配 AI 預算助理
 連結您自己的 ChatGPT Plus/Pro 方案或 OpenAI/Anthropic API 金鑰，即可詢問花費狀況、解析 PDF 對帳單，或檢視由您決定是否套用的預算調整建議。AI 回覆不構成財務建議。
 
 選配端對端加密同步
-在 iPhone、iPad、Mac、Windows、Linux 與 Android 之間同步預算。資料在離開裝置前即以您的密碼片語端對端加密，伺服器永遠無法讀取您的財務內容。僅同步為選配月費訂閱，所有核心記帳與預算功能完全免費。
+在 iPhone、iPad 與電腦之間同步預算。資料在離開裝置前即以您的密碼片語端對端加密，伺服器永遠無法讀取您的財務內容。僅同步為選配月費訂閱，所有核心記帳與預算功能完全免費。
+
+同步訂閱（選配）
+UrBudget Sync 為按月計費的訂閱，費用將向您的 Apple 帳號收取。除非您在期間結束前至少 24 小時於 Apple 帳號設定中取消，否則將自動續訂。
+使用條款：https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+隱私權政策：https://urbudget.app/privacy/app/
 
 專為隱私與跨區理財設計
-• 支援 13 種語言：繁體中文、英文、阿拉伯文（完整 RTL）、西班牙文、德文、法文、巴西葡萄牙文、日文、韓文、義大利文、土耳其文、波蘭文、俄文
+• 支援 14 種語言：繁體中文、簡體中文、英文、阿拉伯文（完整 RTL）、西班牙文、德文、法文、巴西葡萄牙文、日文、韓文、義大利文、土耳其文、波蘭文、俄文
 • 支援任意幣別，自由設定數字與日期格式
 • 管理多個預算、自動備份與完整本機匯出／還原
 ```
@@ -705,13 +861,18 @@ Prywatność i pełna swoboda
 • 从 YNAB 迁移：直接导入 YNAB 导出文件完整带入预算（UrBudget 与 YNAB 无任何关联）
 
 12 种清晰报表与贷款规划器
-一眼看懂资金流向：按分类与收款方统计支出、收支对比、净资产、余额预测、资金留存天数、资产负债表与投资追踪，并支持导出为 CSV、PDF 或 Excel。贷款规划器可测算提前还款节省的期数与利息。
+一眼看懂资金流向：按分类与收款方统计支出、收支对比、净资产、余额预测、资金留存天数、资产负债表与投资追踪，并支持导出为 CSV。贷款规划器可测算提前还款节省的期数与利息。
 
 可选 AI 预算助手
 连接您自己的 ChatGPT Plus/Pro 订阅或 OpenAI/Anthropic API 密钥，即可询问消费趋势、解析 PDF 银行账单，或查看由您决定采纳的预算调整建议。AI 回复不构成财务建议。
 
 可选端到端加密同步
-在 iPhone、iPad、Mac、Windows、Linux 与 Android 之间同步预算。数据离开设备前即通过您的密码短语进行端到端加密，服务器永远无法读取您的财务内容。仅同步为可选月度订阅，所有核心记账与预算功能完全免费。
+在 iPhone、iPad 与电脑之间同步预算。数据离开设备前即通过您的密码短语进行端到端加密，服务器永远无法读取您的财务内容。仅同步为可选月度订阅，所有核心记账与预算功能完全免费。
+
+同步订阅（可选）
+UrBudget Sync 为按月计费的订阅，费用将从您的 Apple 账户中扣除。除非您在当期结束前至少 24 小时在 Apple 账户设置中取消，否则将自动续订。
+使用条款：https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+隐私政策：https://urbudget.app/privacy/app/
 
 专为隐私与跨区理财设计
 • 支持 14 种语言：简体中文、繁体中文、英语、阿拉伯语（完整 RTL）、西班牙语、德语、法语、巴西葡萄牙语、日语、韩语、意大利语、土耳其语、波兰语、俄语

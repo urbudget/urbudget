@@ -4,6 +4,23 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [1.0.20] - 2026-12-12
+
+UrBudget now speaks 14 languages, and the Forecast is useful from a budget's first day.
+
+### Added
+
+- Twelve more languages: Spanish, German, French, Portuguese (Brazil), Japanese, Korean, Italian, Turkish, Polish, Russian, Simplified Chinese and Traditional Chinese, beside English and Arabic. Settings › General › Language chooses one; months, dates and the keys in shortcuts follow it.
+- A due day for monthly targets: the target editor's Due day picks the last day of the month or the 1st to the 31st, and the form's tour has a stop for it.
+
+### Changed
+
+- The Forecast starts from the budget's plan, so it's useful from the first day: monthly targets become bills on their due day (or spread over the month), and the expected income arrives on a payday. Each month of real spending moves the estimate toward what was spent. The everyday amount, income and payday you type are kept with the budget and sync, and each figure says where it comes from.
+
+### Fixed
+
+- Spending over time's Lowest month counts only finished months, not the month in progress.
+
 ## [1.0.19] - 2026-12-02
 
 This update teaches the method as you go: a Learn page of short lessons with your own numbers, a practice budget, tours and a weekly check-in, and tips at the moments that matter. It also adds Reimburse, for money paid back, and widgets on iPhone and Android.

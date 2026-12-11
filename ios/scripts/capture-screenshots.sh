@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Captures all 6 localized App Store screenshots across all 13 languages on macOS Xcode Simulator
+# Captures all 6 localized App Store screenshots across all 14 languages on macOS Xcode Simulator
 # (iPhone 6.9", iPhone Duo Outer & Inner portrait/landscape, and iPad Pro 13" portrait/landscape),
 # then frames them plus all 3 Apple App Store Connect promotional banners into opaque 24-bit PNGs.
 #

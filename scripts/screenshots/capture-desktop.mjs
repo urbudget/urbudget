@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Captures real, live localized Desktop / Chromebook screenshots across all 13 languages
+ * Captures real, live localized Desktop / Chromebook screenshots across all 14 languages
  * from the running UrBudget Tauri Desktop app via WebView2 CDP (`npm --prefix desktop run qa`).
  *
  * Prerequisites:

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Full 6-slide, 13-language iOS Simulator screenshot orchestrator for macOS.
+ * Full 6-slide, 14-language iOS Simulator screenshot orchestrator for macOS.
  *
  * Captures live, culturally localized App Store screenshots across:
  *   - ios-iphone-69                  (iPhone 6.9" — iPhone 16/17 Pro Max)
@@ -29,7 +29,8 @@ import { execFileSync } from 'node:child_process';
 import { LANGUAGES } from './captions.mjs';
 import { buildLocalizedIosSeed } from './seed-ios.mjs';
 
-const APP_BUNDLE = 'app.urbudget';
+// The bundle identifier is read from the built app: a Debug build is app.urbudget.native.
+let APP_BUNDLE = 'app.urbudget';
 
 const APPLE_LOCALES = {
   en: 'en_US',
@@ -65,13 +66,15 @@ const TARGET_SPECS = {
     patterns: ['iPhone Duo', 'iPhone Fold', 'Duo'],
     orientation: 'portrait',
     fold: 'open',
-    wideDualPane: true,
+    // The Duo shows a category's details as a sheet over the budget, not beside it.
+    wideDualPane: false,
   },
   'ios-iphone-duo-inner-landscape': {
     patterns: ['iPhone Duo', 'iPhone Fold', 'Duo'],
     orientation: 'landscape',
     fold: 'open',
-    wideDualPane: true,
+    // The Duo shows a category's details as a sheet over the budget, not beside it.
+    wideDualPane: false,
   },
   'ios-ipad-13': {
     patterns: ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad Pro 13-inch', 'iPad Pro (12.9-inch)'],
@@ -169,9 +172,29 @@ function readPngDimensions(filePath) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20), size: buf.length };
 }
 
+/**
+ * The screen to capture: a folded iPhone Duo lights its outer screen, a display of its own that
+ * `simctl io screenshot` doesn't take by default. That's the smaller of the device's built-in
+ * (class 0) framebuffers; null leaves simctl's default, the main screen.
+ */
+function displayFor(udid, fold) {
+  if (fold !== 'closed') return null;
+  const text = simctl(['io', udid, 'enumerate']).toString('utf8');
+  const screens = text.split(/\n(?=Port:)/).map((port) => ({
+    uuid: (port.match(/UUID: ([0-9A-F-]{36})/) || [])[1],
+    builtIn: /Display class: 0/.test(port),
+    width: Number((port.match(/Default width: (\d+)/) || [])[1] || 0),
+    height: Number((port.match(/Default height: (\d+)/) || [])[1] || 0),
+  })).filter((s) => s.uuid && s.builtIn && s.width);
+  if (screens.length < 2) return null;
+  return screens.sort((a, b) => a.width * a.height - b.width * b.height)[0].uuid;
+}
+
+let captureDisplay = null;
+
 function captureShot(udid, outPath, minBytes = 80000) {
   for (let attempt = 0; attempt < 5; attempt++) {
-    simctl(['io', udid, 'screenshot', '--type=png', outPath]);
+    simctl(['io', udid, 'screenshot', '--type=png', ...(captureDisplay ? [`--display=${captureDisplay}`] : []), outPath]);
     if (fs.existsSync(outPath) && fs.statSync(outPath).size >= minBytes) break;
     sleep(1200);
   }
@@ -225,6 +248,9 @@ const langsArg = getArg('--langs', 'all');
 const outRoot = getArg('--out', 'scripts/screenshots/raw');
 const today = getArg('--today', undefined);
 const skipBuild = args.includes('--skip-build');
+// Leaves the Simulator's fold posture and orientation as they are, for when they're set by hand
+// (Simulator's Device menu) or another tool: simctl can't set either.
+const keepPosture = args.includes('--keep-posture');
 const derivedPath = getArg('--derived', path.join(os.tmpdir(), 'urbudget-ios-screenshots-dd'));
 const explicitApp = getArg('--app', '');
 const simIphone = getArg('--sim-iphone', '');
@@ -248,6 +274,8 @@ if (!fs.existsSync(appPath)) {
   console.error(`UrBudget.app not found at ${appPath}. Omit --skip-build to build it first.`);
   process.exit(1);
 }
+APP_BUNDLE = run('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(appPath, 'Info.plist')]).toString('utf8').trim();
+console.log(`App: ${appPath} (${APP_BUNDLE})`);
 
 const sims = listAvailableSimulators();
 
@@ -277,12 +305,17 @@ for (const device of devices) {
   ]);
   simctl(['install', udid, appPath]);
 
-  if (spec.fold) setDuoPosture(udid, spec.fold);
-  if (spec.orientation === 'landscape') {
-    setSimulatorOrientation('landscape');
-  } else if (device.includes('ipad') || device.includes('duo')) {
-    setSimulatorOrientation('portrait');
+  if (!keepPosture) {
+    if (spec.fold) setDuoPosture(udid, spec.fold);
+    if (spec.orientation === 'landscape') {
+      setSimulatorOrientation('landscape');
+    } else if (device.includes('ipad') || device.includes('duo')) {
+      setSimulatorOrientation('portrait');
+    }
   }
+
+  captureDisplay = displayFor(udid, spec.fold);
+  if (captureDisplay) console.log(`  Capturing the outer screen (display ${captureDisplay}).`);
 
   const dataContainer = simctl(['get_app_container', udid, APP_BUNDLE, 'data']).toString('utf8').trim();
   const docsDir = path.join(dataContainer, 'Documents');
@@ -366,7 +399,7 @@ for (const device of devices) {
   try {
     simctl(['ui', udid, 'appearance', 'light']);
     simctl(['status_bar', udid, 'clear']);
-    if (spec.orientation === 'landscape') setSimulatorOrientation('portrait');
+    if (spec.orientation === 'landscape' && !keepPosture) setSimulatorOrientation('portrait');
   } catch {}
 }
 

@@ -1,5 +1,5 @@
-//! The process-wide language as the apps use it: English until `set_language("ar")`, then
-//! Arabic for the engine's messages. These tests switch the language for the whole process, so
+//! The process-wide language as the apps use it: English until `set_language` names another
+//! supported language (`"ar"`, `"fr"`…), then that language for the engine's messages. These tests switch the language for the whole process, so
 //! they have a test binary of their own and take turns.
 use std::sync::Mutex;
 use urbudget_core::domain::{self, Budget};
@@ -99,8 +99,19 @@ fn values_and_codes_survive_translation() {
 }
 
 #[test]
-fn only_ar_selects_arabic() {
-    for (code, language) in [("ar", Language::Arabic), ("en", Language::English), ("fr", Language::English), ("", Language::English), ("system", Language::English)] {
+fn each_supported_code_selects_its_language_and_anything_else_english() {
+    for (code, language) in [
+        ("ar", Language::Arabic),
+        ("en", Language::English),
+        ("fr", Language::French),
+        ("pt-BR", Language::PortugueseBr),
+        ("zh-Hant", Language::ChineseHant),
+        ("zh_TW", Language::ChineseHant),
+        ("zh-Hans", Language::ChineseHans),
+        ("nl", Language::English),
+        ("", Language::English),
+        ("system", Language::English),
+    ] {
         speaking(code, || assert_eq!(i18n::language(), language, "{code:?}"));
     }
     speaking("ar", || {});

@@ -1,4 +1,4 @@
-// Localized marketing headlines, accent phrases, and subtitles for all 13 languages.
+// Localized marketing headlines, accent phrases, and subtitles for all 14 languages.
 // Android Play Store high-converting order:
 //   1-bank-messages  -> Auto-log bank SMS, zero passwords (top SMS expanded)
 //   2-budget         -> Envelope budget (realistic Unassigned + amber Coffee + Guilt-Free Fun)
@@ -155,7 +155,7 @@ const RAW_CAPTIONS = {
       },
       '2-budget': {
         headline: 'Plane mit dem Geld,\n[[das du hast]]',
-        subtitle: 'Gib jedem Euro eine Aufgabe, bevor du ihn ausgibst.',
+        subtitle: 'Plane das Geld jedes Monats, bevor du es ausgibst.',
       },
       '2-bank-import': {
         headline: 'Kontoauszüge importieren,\n[[ohne Bank-Login]]',
@@ -331,7 +331,7 @@ const RAW_CAPTIONS = {
       },
       '2-budget': {
         headline: '가진 돈으로\n[[예산 세우기]]',
-        subtitle: '쓰기 전에 이번 달의 모든 돈에 역할을 정해주세요.',
+        subtitle: '쓰기 전에 이번 달 돈을 먼저 계획하세요.',
       },
       '2-bank-import': {
         headline: '은행 명세서 가져오기,\n[[은행 로그인 없이]]',
@@ -361,7 +361,7 @@ const RAW_CAPTIONS = {
     },
     appStoreEvent: {
       badge: '봉투 예산 관리',
-      headline: '모든 돈에 역할을.\n[[프라이버시는 그대로.]]',
+      headline: '가진 돈으로 계획하고,\n[[프라이버시는 그대로.]]',
       subtitle: '은행 비밀번호 불필요. iPhone·iPhone Duo·iPad 완벽 지원.',
     },
   },
