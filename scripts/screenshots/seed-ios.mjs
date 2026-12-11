@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generates culturally localized, mathematically consistent UrBudget portable JSON backups
- * (`schemaVersion: 2`) AND matching bank-statement CSV files for all 13 languages, anchored
+ * (`schemaVersion: 2`) AND matching bank-statement CSV files for all 14 languages, anchored
  * dynamically to today's date (or `--today YYYY-MM-DD`) so iOS Simulator screenshots always
  * open on the current month with zero future cleared transactions and exact 30-day schedules.
  *

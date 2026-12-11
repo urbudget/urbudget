@@ -1,4 +1,4 @@
-// Localized marketing headlines, accent phrases, and subtitles for all 13 languages.
+// Localized marketing headlines, accent phrases, and subtitles for all 14 languages.
 // Android Play Store high-converting order:
 //   1-bank-messages  -> Auto-log bank SMS, zero passwords (top SMS expanded)
 //   2-budget         -> Envelope budget (realistic Unassigned + amber Coffee + Guilt-Free Fun)

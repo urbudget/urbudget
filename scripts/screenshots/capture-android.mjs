@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Captures live, culturally localized Android screenshots across all 13 languages,
+ * Captures live, culturally localized Android screenshots across all 14 languages,
  * 4 Android device form factors, and all 6 Play Store screens in high-converting order:
  *   1-bank-messages.png  (Bank messages Review — top raw bank SMS expanded + balances)
  *   2-budget.png         (Budget tab, light — realistic Unassigned, amber Coffee + Guilt-Free Fun)

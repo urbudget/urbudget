@@ -46,6 +46,26 @@ node scripts/screenshots/compose.mjs --device ios-iphone-69,appstore-event-card,
 
 Custom simulator names can be passed via `--sim-iphone`, `--sim-duo`, `--sim-ipad`, and `--skip-build` reuses the last Debug build.
 
+`simctl` can't fold the iPhone Duo or rotate a simulator, and the script's AppleScript fallback needs
+Simulator in front and Accessibility access. What worked on 11 December 2026 (Xcode 27.1, iPhone 18 Pro Max,
+iPhone Duo, iPad Pro 13-inch (M5)): set the posture or rotation yourself (Simulator's Device menu, or
+Claude Code's simulator tool), then run one target at a time with `--keep-posture`, which leaves them alone:
+
+| Target | Simulator state |
+| --- | --- |
+| `ios-iphone-69`, `ios-ipad-13` | Portrait |
+| `ios-iphone-duo-outer` | Duo closed. The outer screen is a display of its own; the script finds and captures it |
+| `ios-iphone-duo-inner-landscape` | Duo open: the inner screen lights in landscape |
+| `ios-iphone-duo-inner` | Duo open, then rotated a quarter turn to portrait |
+| `ios-ipad-13-landscape` | iPad rotated a quarter turn |
+
+```bash
+node scripts/screenshots/capture-ios.mjs --device ios-iphone-duo-outer --langs all --skip-build --keep-posture
+```
+
+Different simulators run side by side, so the iPhone, iPad and Duo can be captured at once. A Debug
+build's bundle ID is `app.urbudget.native`; the script reads it from the built app.
+
 ### 2. Android — Capture All 4 Form Factors (Phone, 7" Tablet, 10" Tablet, Fold)
 ```bash
 node scripts/screenshots/capture-android.mjs --serial emulator-5554 --device all --langs all
@@ -65,7 +85,7 @@ node scripts/screenshots/compose.mjs --device play-feature --langs all
 # Apple App Store Promotional & In-App Event Banners
 node scripts/screenshots/compose.mjs --device appstore-event-card,appstore-event-detail,appstore-promo-wide --langs all
 
-# All Android & iOS targets across all 13 languages
+# All Android & iOS targets across all 14 languages
 node scripts/screenshots/compose.mjs --device all --langs all
 ```
 

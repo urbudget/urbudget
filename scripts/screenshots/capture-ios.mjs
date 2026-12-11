@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Full 6-slide, 13-language iOS Simulator screenshot orchestrator for macOS.
+ * Full 6-slide, 14-language iOS Simulator screenshot orchestrator for macOS.
  *
  * Captures live, culturally localized App Store screenshots across:
  *   - ios-iphone-69                  (iPhone 6.9" — iPhone 16/17 Pro Max)
