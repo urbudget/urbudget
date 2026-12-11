@@ -142,7 +142,7 @@ Import your bank history smoothly
 • Switching from YNAB? Bring your full history via YNAB export files (UrBudget is not affiliated with YNAB)
 
 12 clear reports & a loan payoff planner
-See exactly where your money goes with spending by category and payee, income vs. expense, net worth, cash-flow forecast, age of money, balance sheet, and investment tracking. Export any report to CSV, PDF, or Excel. Model extra loan payments to see how much time and interest you save.
+See exactly where your money goes with spending by category and payee, income vs. expense, net worth, cash-flow forecast, age of money, balance sheet, and investment tracking. Export any report to CSV. Model extra loan payments to see how much time and interest you save.
 
 Optional AI budget assistant
 Connect your own ChatGPT Plus/Pro plan or OpenAI/Anthropic API key to ask questions about your spending, parse PDF bank statements, or review proposed budget adjustments you apply yourself. AI replies are not financial advice.
@@ -215,7 +215,7 @@ Built for global budgets & privacy
 • تنتقل من YNAB؟ استورد ميزانيتك كاملة عبر ملفات التصدير (UrBudget غير تابع لـ YNAB)
 
 12 تقريرًا واضحًا ومخطط للقروض
-اعرف أين تذهب أموالك عبر تقارير الإنفاق حسب الفئة والمستفيد، الدخل مقابل الإنفاق، صافي الثروة، توقعات الرصيد، عمر المال، المركز المالي، والاستثمارات. صدّر أي تقرير إلى CSV أو PDF أو Excel، واحسب أثر الدفعات الإضافية على مدة القرض وفوائده.
+اعرف أين تذهب أموالك عبر تقارير الإنفاق حسب الفئة والمستفيد، الدخل مقابل الإنفاق، صافي الثروة، توقعات الرصيد، عمر المال، المركز المالي، والاستثمارات. صدّر أي تقرير إلى CSV، واحسب أثر الدفعات الإضافية على مدة القرض وفوائده.
 
 مساعد ذكاء اصطناعي اختياري
 اربط خطة ChatGPT Plus/Pro أو مفتاح API الخاص بك من OpenAI أو Anthropic لتسأل عن مصاريفك أو تحلّل كشوف PDF أو تراجع تعديلات مقترحة تطبقها بنفسك. ردود المساعد ليست نصيحة مالية.
@@ -269,7 +269,7 @@ Importa tu historial financiero sin fricciones
 • ¿Vienes de YNAB? Trae tu historial completo con sus archivos de exportación (UrBudget no está afiliado a YNAB)
 
 12 informes claros y planificador de préstamos
-Ve a dónde va tu dinero con gastos por categoría y beneficiario, ingresos vs. gastos, patrimonio neto, proyección de saldo, edad del dinero, balance e inversiones. Exporta a CSV, PDF o Excel y calcula cuánto tiempo e intereses ahorras con pagos extra.
+Ve a dónde va tu dinero con gastos por categoría y beneficiario, ingresos vs. gastos, patrimonio neto, proyección de saldo, edad del dinero, balance e inversiones. Exporta a CSV y calcula cuánto tiempo e intereses ahorras con pagos extra.
 
 Asistente de IA opcional
 Conecta tu plan ChatGPT Plus/Pro o tu propia clave API de OpenAI o Anthropic para consultar tus gastos, analizar estados de cuenta en PDF o revisar cambios propuestos que tú aplicas. Sus respuestas no son asesoramiento financiero.
@@ -331,7 +331,7 @@ Bankdaten einfach importieren
 • Wechsel von YNAB? Importiere deinen Verlauf aus YNAB-Exportdateien (UrBudget steht in keiner Verbindung zu YNAB)
 
 12 klare Berichte & Kreditplaner
-Sieh genau, wohin dein Geld fließt: Ausgaben nach Kategorie und Empfänger, Einnahmen vs. Ausgaben, Nettovermögen, Saldenprognose, Alter des Geldes, Bilanz und Investments. Export als CSV, PDF oder Excel. Der Kreditplaner zeigt, wie viel Zeit und Zinsen du mit Sondertilgungen sparst.
+Sieh genau, wohin dein Geld fließt: Ausgaben nach Kategorie und Empfänger, Einnahmen vs. Ausgaben, Nettovermögen, Saldenprognose, Alter des Geldes, Bilanz und Investments. Export als CSV. Der Kreditplaner zeigt, wie viel Zeit und Zinsen du mit Sondertilgungen sparst.
 
 Optionaler KI-Assistent
 Verbinde deinen eigenen ChatGPT Plus-/Pro-Tarif oder OpenAI-/Anthropic-API-Schlüssel, um Fragen zum Budget zu stellen, PDF-Kontoauszüge auszuwerten oder Änderungsvorschläge selbst zu prüfen und anzuwenden. Keine Finanzberatung.
@@ -383,7 +383,7 @@ Importez votre historique en douceur
 • Vous venez de YNAB ? Importez votre historique via ses fichiers d'export (UrBudget n'est pas affilié à YNAB)
 
 12 rapports clairs et un planificateur de prêt
-Visualisez où part votre argent : dépenses par catégorie et bénéficiaire, revenus vs dépenses, patrimoine net, prévision de solde, âge de l'argent, bilan et placements. Exportez en CSV, PDF ou Excel et simulez l'impact de versements anticipés sur vos intérêts.
+Visualisez où part votre argent : dépenses par catégorie et bénéficiaire, revenus vs dépenses, patrimoine net, prévision de solde, âge de l'argent, bilan et placements. Exportez en CSV et simulez l'impact de versements anticipés sur vos intérêts.
 
 Assistant IA facultatif
 Connectez votre propre abonnement ChatGPT Plus/Pro ou clé API OpenAI/Anthropic pour interroger votre budget, analyser des relevés PDF ou valider des propositions d'ajustement. Ses réponses ne constituent pas un conseil financier.
@@ -445,7 +445,7 @@ Importe seu histórico financeiro sem dor de cabeça
 • Vindo do YNAB? Traga seu orçamento completo com os arquivos de exportação (o UrBudget não é afiliado ao YNAB)
 
 12 relatórios claros e planejador de empréstimos
-Veja exatamente para onde vai seu dinheiro: gastos por categoria e beneficiário, receitas vs. despesas, patrimônio líquido, previsão de saldo, idade do dinheiro, balanço e investimentos. Exporte para CSV, PDF ou Excel e simule quanto tempo e juros você economiza com pagamentos extras.
+Veja exatamente para onde vai seu dinheiro: gastos por categoria e beneficiário, receitas vs. despesas, patrimônio líquido, previsão de saldo, idade do dinheiro, balanço e investimentos. Exporte para CSV e simule quanto tempo e juros você economiza com pagamentos extras.
 
 Assistente de IA opcional
 Conecte seu plano ChatGPT Plus/Pro ou chave de API da OpenAI/Anthropic para tirar dúvidas sobre seus gastos, ler extratos em PDF ou revisar ajustes propostos por você. As respostas não são aconselhamento financeiro.
@@ -497,7 +497,7 @@ Privacidade e alcance global
 • YNABからの移行：エクスポートファイルから予算履歴を取り込み可能（UrBudgetはYNABとは無関係です）
 
 12種類のレポートとローンプランナー
-カテゴリ別・支払先別支出、収支比較、純資産、残高予測、資金の滞留日数、貸借対照表、投資レポートをひと目で確認。CSV・PDF・Excel出力に対応し、ローンプランナーでは繰り上げ返済で節約できる期間と利息をシミュレーションできます。
+カテゴリ別・支払先別支出、収支比較、純資産、残高予測、資金の滞留日数、貸借対照表、投資レポートをひと目で確認。CSV出力に対応し、ローンプランナーでは繰り上げ返済で節約できる期間と利息をシミュレーションできます。
 
 任意のAIアシスタント
 ご自身のChatGPT Plus／ProプランまたはOpenAI／AnthropicのAPIキーを接続して、支出の相談、PDF明細の解析、自分でレビューして適用する予算調整案を利用できます。AIの回答は金融アドバイスではありません。
@@ -549,7 +549,7 @@ UrBudget Syncは、Appleアカウントに請求される月額サブスクリ�
 • YNAB에서 이전: YNAB 내보내기 파일로 기존 예산 가져오기(UrBudget은 YNAB과 무관합니다)
 
 12가지 보고서와 대출 플래너
-카테고리·거래처별 지출, 수입 대비 지출, 순자산, 잔액 예측, 자금 체류 기간, 재무상태표, 투자 보고서까지 한눈에 확인하고 CSV·PDF·Excel로 내보내세요. 대출 플래너는 추가 상환 시 줄어드는 기간과 이자를 바로 계산합니다.
+카테고리·거래처별 지출, 수입 대비 지출, 순자산, 잔액 예측, 자금 체류 기간, 재무상태표, 투자 보고서까지 한눈에 확인하고 CSV로 내보내세요. 대출 플래너는 추가 상환 시 줄어드는 기간과 이자를 바로 계산합니다.
 
 선택형 AI 어시스턴트
 본인의 ChatGPT Plus/Pro 플랜이나 OpenAI/Anthropic API 키를 연결해 소비 분석, PDF 명세서 정리, 직접 검토하고 적용하는 예산 변경 제안을 받아보세요. AI 답변은 금융 조언이 아닙니다.
@@ -601,7 +601,7 @@ Importa lo storico senza fatica
 • Passaggio da YNAB: importa il budget dai file di esportazione YNAB (UrBudget non è affiliato a YNAB)
 
 12 report chiari e pianificatore prestiti
-Scopri dove vanno i tuoi soldi con spese per categoria e beneficiario, entrate vs. uscite, patrimonio netto, previsione saldo, età del denaro, stato patrimoniale e investimenti. Esporta in CSV, PDF o Excel e simula quanto tempo e interessi risparmi con rate extra.
+Scopri dove vanno i tuoi soldi con spese per categoria e beneficiario, entrate vs. uscite, patrimonio netto, previsione saldo, età del denaro, stato patrimoniale e investimenti. Esporta in CSV e simula quanto tempo e interessi risparmi con rate extra.
 
 Assistente IA opzionale
 Collega il tuo piano ChatGPT Plus/Pro o chiave API OpenAI/Anthropic per chiedere analisi del budget, leggere estratti PDF o rivedere modifiche proposte che applichi tu. Le risposte non sono consulenza finanziaria.
@@ -653,7 +653,7 @@ Banka geçmişinizi zahmetsizce aktarın
 • YNAB'dan mı geçiyorsunuz? Dışa aktarma dosyalarıyla tüm bütçenizi getirin (UrBudget, YNAB ile bağlantılı değildir)
 
 12 net rapor ve kredi ödeme planlayıcı
-Kategori ve alıcıya göre harcama, gelir-gider, net varlık, bakiye tahmini, paranın yaşı, bilanço ve yatırımları net biçimde görün. CSV, PDF veya Excel'e aktarın; ek ödemelerin faiz ve vade tasarrufunu anında hesaplayın.
+Kategori ve alıcıya göre harcama, gelir-gider, net varlık, bakiye tahmini, paranın yaşı, bilanço ve yatırımları net biçimde görün. CSV'ye aktarın; ek ödemelerin faiz ve vade tasarrufunu anında hesaplayın.
 
 İsteğe bağlı yapay zekâ asistanı
 Kendi ChatGPT Plus/Pro planınızı veya OpenAI/Anthropic API anahtarınızı bağlayarak bütçeniz hakkında soru sorun, PDF ekstreleri çözümleyin veya kendinizin onaylayıp uygulayacağı değişiklik önerileri alın. Yanıtlar finansal tavsiye değildir.
@@ -705,7 +705,7 @@ Zaimportuj historię bez wysiłku
 • Przechodzisz z YNAB? Przenieś budżet z plików eksportu YNAB (UrBudget nie jest powiązany z YNAB)
 
 12 przejrzystych raportów i planer pożyczek
-Sprawdź, gdzie trafiają Twoje pieniądze: wydatki wg kategorii i odbiorców, przychody vs. wydatki, wartość netto, prognoza salda, wiek gotówki, bilans i inwestycje. Eksportuj do CSV, PDF lub Excela i policz, ile czasu oraz odsetek zaoszczędzisz dzięki nadpłatom.
+Sprawdź, gdzie trafiają Twoje pieniądze: wydatki wg kategorii i odbiorców, przychody vs. wydatki, wartość netto, prognoza salda, wiek gotówki, bilans i inwestycje. Eksportuj do CSV i policz, ile czasu oraz odsetek zaoszczędzisz dzięki nadpłatom.
 
 Opcjonalny asystent AI
 Podłącz własny plan ChatGPT Plus/Pro lub klucz API OpenAI/Anthropic, by analizować wydatki, odczytywać wyciągi PDF i samodzielnie zatwierdzać propozycje zmian. Odpowiedzi AI nie są poradą finansową.
@@ -757,7 +757,7 @@ Prywatność i pełna swoboda
 • Переходите с YNAB? Перенесите историю из файлов экспорта YNAB (UrBudget не связан с YNAB)
 
 12 наглядных отчётов и планировщик кредитов
-Видьте всю картину: расходы по категориям и получателям, доходы и расходы, чистый капитал, прогноз баланса, возраст денег, баланс активов и инвестиции. Экспортируйте в CSV, PDF или Excel и рассчитывайте экономию срока и процентов при досрочном погашении.
+Видьте всю картину: расходы по категориям и получателям, доходы и расходы, чистый капитал, прогноз баланса, возраст денег, баланс активов и инвестиции. Экспортируйте в CSV и рассчитывайте экономию срока и процентов при досрочном погашении.
 
 ИИ-ассистент по желанию
 Подключите собственную подписку ChatGPT Plus/Pro или API-ключ OpenAI/Anthropic, чтобы задавать вопросы о расходах, разбирать PDF-выписки и самостоятельно утверждать предложенные изменения. Ответы ИИ не являются финансовой рекомендацией.
@@ -809,7 +809,7 @@ UrBudget Sync — ежемесячная подписка, оплачиваем�
 • 從 YNAB 轉移：透過 YNAB 匯出檔案帶入完整預算（UrBudget 與 YNAB 無關聯）
 
 12 種清晰報表與貸款規劃工具
-一眼看懂金錢流向：依類別與收款人分類支出、收支對比、淨資產、餘額預測、資金停留天數、資產負債表與投資追蹤，並可匯出為 CSV、PDF 或 Excel。貸款規劃工具能試算提前還款可節省的期數與利息。
+一眼看懂金錢流向：依類別與收款人分類支出、收支對比、淨資產、餘額預測、資金停留天數、資產負債表與投資追蹤，並可匯出為 CSV。貸款規劃工具能試算提前還款可節省的期數與利息。
 
 選配 AI 預算助理
 連結您自己的 ChatGPT Plus/Pro 方案或 OpenAI/Anthropic API 金鑰，即可詢問花費狀況、解析 PDF 對帳單，或檢視由您決定是否套用的預算調整建議。AI 回覆不構成財務建議。
@@ -861,7 +861,7 @@ UrBudget Sync 為按月計費的訂閱，費用將向您的 Apple 帳號收取�
 • 从 YNAB 迁移：直接导入 YNAB 导出文件完整带入预算（UrBudget 与 YNAB 无任何关联）
 
 12 种清晰报表与贷款规划器
-一眼看懂资金流向：按分类与收款方统计支出、收支对比、净资产、余额预测、资金留存天数、资产负债表与投资追踪，并支持导出为 CSV、PDF 或 Excel。贷款规划器可测算提前还款节省的期数与利息。
+一眼看懂资金流向：按分类与收款方统计支出、收支对比、净资产、余额预测、资金留存天数、资产负债表与投资追踪，并支持导出为 CSV。贷款规划器可测算提前还款节省的期数与利息。
 
 可选 AI 预算助手
 连接您自己的 ChatGPT Plus/Pro 订阅或 OpenAI/Anthropic API 密钥，即可询问消费趋势、解析 PDF 银行账单，或查看由您决定采纳的预算调整建议。AI 回复不构成财务建议。
