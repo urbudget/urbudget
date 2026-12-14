@@ -1391,3 +1391,10 @@ rect.heat-cell.selectable {
 }
 .chart-legend button[aria-pressed="false"] { text-decoration: line-through; }
 .chart-legend button[aria-pressed="false"] i { opacity: .45; }
+
+.report-card .report-preview {
+  min-height: 2.6em;
+  margin-top: 6px;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}

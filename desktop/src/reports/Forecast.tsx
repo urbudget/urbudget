@@ -1,5 +1,5 @@
 import { PointControls, usePoint } from "./Inspection";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { read } from "../bridge";
 import { Legend, LinesChart } from "../charts/Charts";
 import { editableAmount, evaluateAmount, formatDate, money, ordinal, shiftDate } from "../format";
@@ -231,14 +231,16 @@ export function Forecast({
   const start = today();
   const through = shiftDate(start, 0, Number(ahead));
   const { data, current, slow, error, retry } = useForecast(budget, accounts, start, through);
-  useEffect(() => setPending({}), [data]);
+  // Clear the prior snapshot's draft before the replacement becomes interactive.
+  // A deferred reset could discard the first edit made immediately after loading.
+  useLayoutEffect(() => setPending({}), [data]);
   // Once this span is in, the others are worked out ahead, so switching between them doesn't wait.
   const accountKey = [...accounts].sort().join();
   useEffect(() => {
     if (!current) return;
     const stops = (["3", "6", "12"] as const)
       .filter((span) => span !== ahead)
-      .map((span) => warmForecast(budget, accounts, start, shiftDate(start, 0, Number(span)), { after: 0 }));
+      .map((span) => warmForecast(budget, accounts, start, shiftDate(start, 0, Number(span))));
     return () => stops.forEach((stop) => stop());
   }, [budget, current, ahead, accountKey, start]);
   // Another span's figures can't stand in while these are read: their room is kept.

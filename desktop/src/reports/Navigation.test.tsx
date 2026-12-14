@@ -149,6 +149,15 @@ it("shows a card for each report over the last six months", async () => {
   expect(card("Income").querySelectorAll(".spark path")).toHaveLength(6);
   expect(card("Net worth").querySelectorAll(".spark path")).toHaveLength(1);
   expect(card("Balance sheet").querySelectorAll(".split-bar i")).toHaveLength(2);
+  const preview = card("Spending").querySelector("output")!;
+  const period = preview.textContent;
+  expect(period).toContain(" – ");
+  const button = screen.getByRole("button", { name: "Spending" });
+  fireEvent.keyDown(button, { key: "ArrowLeft" });
+  expect(preview.textContent).toContain("$30.00");
+  expect(card("Spending").querySelector(".spark line")).toBeTruthy();
+  fireEvent.keyDown(button, { key: "Escape" });
+  expect(preview.textContent).toBe(period);
   // A card opens its report.
   fireEvent.click(screen.getByRole("button", { name: "Balance sheet" }));
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Balance sheet");

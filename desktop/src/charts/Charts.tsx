@@ -345,7 +345,9 @@ export function Spark({
   series,
   kind,
   height = 56,
+  selected = -1,
 }: {
+  selected?: number;
   series: { color: string; values: number[] }[];
   kind: "columns" | "lines";
   height?: number;
@@ -364,13 +366,16 @@ export function Spark({
   return (
     <div className="chart spark" ref={ref} aria-hidden>
       <svg width={width} height={height}>
+        {selected >= 0 && selected < count && (
+          <line x1={x(selected)} x2={x(selected)} y1={0} y2={height} stroke="currentColor" opacity={0.45} />
+        )}
         {count > 0 &&
           series.map((s, k) =>
             kind === "columns" ? (
               s.values.map((v, i) => {
                 const size = Math.abs(y(v) - y(0));
                 const left = x(i) - group / 2 + k * (each + GAP);
-                return <path key={`${k}-${i}`} fill={s.color} d={v > 0 ? barPath(left, y(v), each, size, true, true) : barPath(left, y(0), each, size, false, true)} />;
+                return <path key={`${k}-${i}`} opacity={selected >= 0 && i !== selected ? 0.55 : 1} fill={s.color} d={v > 0 ? barPath(left, y(v), each, size, true, true) : barPath(left, y(0), each, size, false, true)} />;
               })
             ) : (
               <g key={k}>
@@ -382,6 +387,7 @@ export function Spark({
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 />
+                {selected >= 0 && selected < s.values.length && <circle cx={x(selected)} cy={y(s.values[selected])} r={4} fill={s.color} className="chart-dot" />}
                 {s.values.length > 0 && <circle cx={x(s.values.length - 1)} cy={y(s.values[s.values.length - 1])} r={3} fill={s.color} className="chart-dot" />}
               </g>
             ),
