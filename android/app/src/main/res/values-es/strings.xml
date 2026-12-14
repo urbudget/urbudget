@@ -3311,4 +3311,7 @@
     <string name="inspect_investment_change">Variación de inversiones</string>
     <string name="inspect_details">Detalles</string>
     <string name="inspect_type">Tipo</string>
+    <string name="inspect_statement">Ver balance</string>
+    <string name="inspect_from_balance">Desde el balance</string>
+    <string name="inspect_settings">Usar la configuración del informe</string>
 </resources>

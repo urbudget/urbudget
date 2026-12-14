@@ -3136,4 +3136,7 @@
     <string name="inspect_investment_change">투자 변동</string>
     <string name="inspect_details">세부 정보</string>
     <string name="inspect_type">유형</string>
+    <string name="inspect_statement">재무상태표 보기</string>
+    <string name="inspect_from_balance">재무상태표에서</string>
+    <string name="inspect_settings">보고서 설정 사용</string>
 </resources>

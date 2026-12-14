@@ -3312,4 +3312,7 @@
     <string name="inspect_investment_change">Variation des placements</string>
     <string name="inspect_details">Détails</string>
     <string name="inspect_type">Type</string>
+    <string name="inspect_statement">Voir le bilan</string>
+    <string name="inspect_from_balance">Depuis le bilan</string>
+    <string name="inspect_settings">Utiliser les réglages du rapport</string>
 </resources>

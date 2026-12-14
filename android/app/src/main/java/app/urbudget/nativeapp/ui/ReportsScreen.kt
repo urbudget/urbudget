@@ -147,6 +147,11 @@ import app.urbudget.nativeapp.stripModel
 import app.urbudget.nativeapp.stripWindow
 import app.urbudget.nativeapp.parseForecast
 import app.urbudget.nativeapp.parsePortfolio
+import app.urbudget.nativeapp.BalanceSheetView
+import androidx.compose.material3.TextButton
+import app.urbudget.nativeapp.balanceSheetView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.urbudget.nativeapp.parseReport
 import app.urbudget.nativeapp.parseReportBudget
 import app.urbudget.nativeapp.rangeApplies
@@ -788,12 +793,15 @@ private fun ReportPage(
             }.onFailure { exportError = it.message }
         }
     }
-    val exportCsv: () -> Unit = {
+    fun exportCsv(ids: List<String>? = null, rangeKey: ReportKey = key) {
+        if (ids != null && ids.isEmpty()) return
         val exportKey = key
+        val investments = investing || ids != null
+        val parameters = if (ids == null) exportKey.filter() else rangeKey.copy(accounts = ids, categories = emptyList()).filter()
         exportError = null
         coroutines.launch {
-            vm.await(if (investing) "investmentsCsv" else "reportCsv", exportKey.filter()).fold(
-                { json -> if (exportKey == latestKey) { csv = json.text("items"); exporter.launch("urbudget-${if (investing) "investments" else "report"}-${exportKey.from}-${exportKey.to}.csv") } },
+            vm.await(if (investments) "investmentsCsv" else "reportCsv", parameters).fold(
+                { json -> if (exportKey == latestKey) { csv = json.text("items"); exporter.launch("urbudget-${if (investments) "investments" else "report"}-${rangeKey.from}-${rangeKey.to}.csv") } },
                 { if (exportKey == latestKey) exportError = it.message })
         }
     }
@@ -834,7 +842,51 @@ private fun ReportPage(
             actions.setFlat)
     }
 
-    if (!stale && failed == null) ReportInspection(shown?.value, pick, bodyActions, expanded)
+    if (!stale && failed == null) {
+        val normal = { choose("performance") }
+        ReportInspection(shown?.value, pick, bodyActions, expanded, normal, { exportCsv(it) }, exportError)
+        val pinned = pick.month
+        if (info.id == "networth" && pick.statement && pinned != null) {
+            val one = key.copy(from = pinned, to = pinned, categories = emptyList())
+            val child = rememberSaveable(one, saver = ChartPick.Saver) { ChartPick() }
+            var sheet by remember(one) { mutableStateOf<BalanceSheetView?>(null) }
+            var message by remember(one) { mutableStateOf<String?>(null) }
+            var retry by remember(one) { mutableIntStateOf(0) }
+            LaunchedEffect(one, retry) {
+                message = null
+                val raw = vm.await("reports", one.filter())
+                val figures = raw.getOrNull()
+                if (figures == null) {
+                    message = raw.exceptionOrNull()?.message ?: Words[R.string.reports_failed_one]
+                    return@LaunchedEffect
+                }
+                val ctx = withContext(Dispatchers.Default) { cache.get(key.budget, today) }
+                val ids = ctx.accounts.filter { it.inNetWorth && (accounts.isEmpty() || it.id in accounts) }.map { it.id }
+                val positions = if (holdings && ids.isNotEmpty()) vm.await("investmentsReport", one.copy(accounts = ids).filter()) else null
+                message = positions?.exceptionOrNull()?.message
+                sheet = withContext(Dispatchers.Default) {
+                    val report = parseReport(figures)
+                    if (report.months.isEmpty()) null else balanceSheetView(report, ctx, accounts, positions?.getOrNull()?.let(::parsePortfolio), today)
+                }
+                if (sheet == null) message = Words[R.string.reports_failed_one]
+            }
+            var childExpanded by rememberSaveable(one, stateSaver = IdSetSaver) { mutableStateOf(emptySet<String>()) }
+            Dialog(onDismissRequest = { pick.statement = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                PageList(Modifier.fillMaxSize().background(ur.surface), contentPadding = PaddingValues(16.dp)) {
+                    item {
+                        TextButton({ pick.statement = false }) { Text(stringResource(R.string.common_back)) }
+                        PanelTitle(stringResource(R.string.reports_balance_sheet), pinned)
+                        message?.let { FormError(it); SecondaryButton(stringResource(R.string.reports_retry), { retry++ }) }
+                        if (sheet == null && message == null) DelayedSpinner(Modifier.fillMaxWidth().height(120.dp))
+                    }
+                    sheet?.let { balanceSheetBody(it, Folds(childExpanded) { id ->
+                        childExpanded = if (id in childExpanded) childExpanded - id else childExpanded + id
+                    }, child) }
+                }
+                ReportInspection(sheet, child, bodyActions, childExpanded, normal, { ids -> exportCsv(ids, one) }, exportError)
+            }
+        }
+    }
     GlassTop(Modifier.fillMaxSize(), top = {
         PhoneTopBar(stringResource(place.name), onBack = back, actions = bar)
         PageProgress(heldFor(if (forecast) forecastLoading else failed == null && !ready))

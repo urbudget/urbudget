@@ -169,11 +169,12 @@ internal class ChartPick {
     var measure by mutableStateOf("value")
     var security by mutableStateOf<String?>(null)
     var performance by mutableStateOf(false)
+    var statement by mutableStateOf(false)
     var account by mutableStateOf<String?>(null)
 
     companion object {
         val Saver = listSaver<ChartPick, String>(
-            save = { listOf(it.key.orEmpty(), it.month.orEmpty(), it.measure, it.security.orEmpty(), it.performance.toString(), it.account.orEmpty()) },
+            save = { listOf(it.key.orEmpty(), it.month.orEmpty(), it.measure, it.security.orEmpty(), it.performance.toString(), it.account.orEmpty(), it.statement.toString()) },
             restore = { saved -> ChartPick().apply {
                 key = saved[0].ifEmpty { null }
                 month = saved[1].ifEmpty { null }
@@ -181,6 +182,7 @@ internal class ChartPick {
                 security = saved[3].ifEmpty { null }
                 performance = saved[4].toBoolean()
                 account = saved[5].ifEmpty { null }
+                statement = saved[6].toBoolean()
             } },
         )
     }
@@ -228,7 +230,10 @@ internal fun SecurityDialog(detail: SecurityInfo, account: String?, open: ((Stri
 }
 
 @Composable
-internal fun ReportInspection(view: ReportView?, pick: ChartPick, actions: ReportActions, expanded: Set<String>) {
+internal fun ReportInspection(
+    view: ReportView?, pick: ChartPick, actions: ReportActions, expanded: Set<String>,
+    useSettings: () -> Unit, export: (List<String>) -> Unit, exportError: String?,
+) {
     val details = when (view) {
         is BalanceSheetView -> view.securities
         is AllocationView -> view.securities
@@ -250,7 +255,11 @@ internal fun ReportInspection(view: ReportView?, pick: ChartPick, actions: Repor
             LazyColumn(Modifier.fillMaxSize().background(ur.surface), contentPadding = PaddingValues(16.dp)) {
                 item {
                     TextButton({ pick.performance = false }) { Text(stringResource(R.string.common_back)) }
-                    PanelTitle(stringResource(R.string.reports_performance))
+                    PanelTitle(stringResource(R.string.reports_performance), stringResource(
+                        if (view is BalanceSheetView) R.string.inspect_from_balance else R.string.net_worth))
+                    TextButton({ pick.performance = false; useSettings() }) { Text(stringResource(R.string.inspect_settings)) }
+                    TextButton({ export(performance.accounts.map { it.key }) }) { Text(stringResource(R.string.reports_export_csv)) }
+                    if (exportError != null) FormError(exportError)
                 }
                 performanceBody(performance, actions, Folds(expanded, actions.toggleExpand), child)
             }
@@ -709,11 +718,14 @@ private fun LazyListScope.netWorthBody(v: NetWorthView, folds: Folds, pick: Char
     if (v.performance != null) panel("networth:performance") {
         TextButton({ pick.performance = true }, enabled = !LocalStale.current) { Text(stringResource(R.string.inspect_view_performance)) }
     }
+    if (pick.month != null) panel("networth:statement") {
+        TextButton({ pick.statement = true }, enabled = !LocalStale.current) { Text(stringResource(R.string.inspect_statement)) }
+    }
     val rows = pick.month?.let { v.monthRows[it] } ?: v.accounts
     card("networth:accounts", rows, { it.key }, "figure", fold = folds.of("networth:accounts"), head = { PanelTitle(stringResource(R.string.reports_by_account), pick.month ?: v.dates) }) { row, divider -> FigureRowView(row, null, divider) }
 }
 
-private fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, pick: ChartPick) {
+internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, pick: ChartPick) {
     tileRows("balance", v.tiles.take(3))
     val details = folds.of("balance:details")
     panel("balance:details") {

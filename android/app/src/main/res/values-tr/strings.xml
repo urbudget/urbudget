@@ -3311,4 +3311,7 @@
     <string name="inspect_investment_change">Yatırım değişimi</string>
     <string name="inspect_details">Ayrıntılar</string>
     <string name="inspect_type">Tür</string>
+    <string name="inspect_statement">Bilançoyu görüntüle</string>
+    <string name="inspect_from_balance">Bilançodan</string>
+    <string name="inspect_settings">Rapor ayarlarını kullan</string>
 </resources>

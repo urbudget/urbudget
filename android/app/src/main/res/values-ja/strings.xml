@@ -3136,4 +3136,7 @@
     <string name="inspect_investment_change">投資額の増減</string>
     <string name="inspect_details">詳細</string>
     <string name="inspect_type">種類</string>
+    <string name="inspect_statement">貸借対照表を見る</string>
+    <string name="inspect_from_balance">貸借対照表から</string>
+    <string name="inspect_settings">レポートの設定を使用</string>
 </resources>

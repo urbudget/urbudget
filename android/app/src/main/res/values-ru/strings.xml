@@ -3662,4 +3662,7 @@
     <string name="inspect_investment_change">Изменение инвестиций</string>
     <string name="inspect_details">Подробности</string>
     <string name="inspect_type">Тип</string>
+    <string name="inspect_statement">Показать баланс</string>
+    <string name="inspect_from_balance">Из баланса</string>
+    <string name="inspect_settings">Использовать настройки отчёта</string>
 </resources>

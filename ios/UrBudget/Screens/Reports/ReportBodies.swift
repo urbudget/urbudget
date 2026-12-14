@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A card's title over the list section, with an optional line under it.
 struct ReportSectionHeader: View {
@@ -92,6 +93,7 @@ struct ReportActions {
     /// The navigation value for the transactions behind a figure, in the page's range and filters.
     var drill: (ReportDrillTarget) -> ReportNav
     var navigate: (ReportNav) -> Void
+    var statement: @MainActor (String) async throws -> ReportBalanceSheetModel?
     var toggleChart: (String) -> Void
     var scrollTo: (String) -> Void
 }
@@ -188,7 +190,7 @@ struct ReportBodyView: View {
         case .incomeExpense(let model): ReportIncomeExpenseBody(model: model)
         case .income(let model): ReportIncomeBody(model: model, actions: actions)
         case .cashflow(let model): ReportCashFlowBody(model: model)
-        case .networth(let model): ReportNetWorthBody(model: model)
+        case .networth(let model): ReportNetWorthBody(model: model, actions: actions)
         case .balance(let model): ReportBalanceSheetBody(model: model)
         case .balances(let model): ReportBalancesBody(model: model, actions: actions)
         case .age(let model): ReportAgeBody(model: model)
@@ -691,6 +693,7 @@ private struct ReportCashFlowBody: View {
 
 private struct ReportNetWorthBody: View {
     var model: ReportNetWorthModel
+    var actions: ReportActions
 
     @State private var pin: String?
 
@@ -720,11 +723,85 @@ private struct ReportNetWorthBody: View {
             } else { ReportFigureList(rows: model.accounts) }
             if let performance = model.performance {
                 NavigationLink {
-                    List { ReportPerformanceBody(model: performance, pin: pin) }.navigationTitle("Performance")
+                    LinkedPerformance(model: performance, pin: pin, origin: String(localized: "Net worth"))
                 } label: { Text("View performance") }
+            }
+            if let pin {
+                NavigationLink { MonthlyStatement(month: pin, load: actions.statement) } label: { Text("View balance sheet") }
             }
         } header: {
             ReportSectionHeader(title: String(localized: "By account"), aside: pin ?? model.dates)
+        }
+    }
+}
+
+/// A point drilldown leaves the report's shared period and exclusions untouched.
+private struct MonthlyStatement: View {
+    let month: String
+    let load: @MainActor (String) async throws -> ReportBalanceSheetModel?
+    @State private var statement: ReportBalanceSheetModel?
+    @State private var failure: String?
+    @State private var attempt = 0
+
+    var body: some View {
+        List {
+            if let statement { ReportBalanceSheetBody(model: statement) }
+            else if let failure {
+                Text(failure)
+                Button("Retry report") { attempt += 1 }
+            } else { ProgressView() }
+        }
+        .navigationTitle("Balance sheet")
+        .task(id: attempt) {
+            failure = nil
+            do {
+                statement = try await load(month)
+                if statement == nil { failure = String(localized: "None") }
+            } catch {
+                if !Task.isCancelled { failure = BudgetStore.readable(error) }
+            }
+        }
+    }
+}
+
+/// Export the exact tracked accounts and range used to calculate the contribution.
+private struct LinkedPerformance: View {
+    var model: ReportPerformanceModel
+    var pin: String? = nil
+    var origin: String
+    @Environment(BudgetStore.self) private var store
+    @State private var file: TextFile?
+    @State private var exporting = false
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            Section {
+                NavigationLink(value: ReportNav.report("performance", group: nil)) { Text("Use report settings") }
+                Button("Export CSV") { export() }
+                if let failure { Text(failure).foregroundStyle(.secondary) }
+            } header: { Text(origin + " · " + model.dates) }
+            ReportPerformanceBody(model: model, pin: pin)
+        }
+        .navigationTitle("Performance")
+        .fileExporter(isPresented: $exporting, document: file, contentType: .commaSeparatedText, defaultFilename: "urbudget-investments.csv") {
+            if case .failure(let error) = $0 { failure = error.localizedDescription }
+        }
+    }
+
+    private func export() {
+        guard let start = model.value.keys.first, let end = model.value.keys.last, !model.accounts.isEmpty else { return }
+        let params: JSON = ["from": .string(start), "to": .string(end), "accountIds": JSON(model.accounts.map(\.key))]
+        let owner = store.pageOwner
+        let version = store.version
+        failure = nil
+        Task {
+            do {
+                let csv = try await store.query("investmentsCsv", params)
+                guard store.pageOwner == owner && store.version == version else { return }
+                file = TextFile(data: Data(csv.string.utf8))
+                exporting = true
+            } catch { failure = BudgetStore.readable(error) }
         }
     }
 }
@@ -830,7 +907,7 @@ private struct ReportBalanceSheetBody: View {
                         DisclosureGroup("Investment change") {
                             ForEach(model.investmentRows) { ReportFigureRowView(row: $0) }
                             NavigationLink {
-                                List { ReportPerformanceBody(model: performance) }.navigationTitle("Performance")
+                                LinkedPerformance(model: performance, origin: String(localized: "From Balance sheet"))
                             } label: { Text("View performance") }
                         }
                     } else if row.style != .child { ReportFigureRowView(row: row) }

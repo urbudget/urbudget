@@ -3661,4 +3661,7 @@
     <string name="inspect_investment_change">Zmiana inwestycji</string>
     <string name="inspect_details">Szczegóły</string>
     <string name="inspect_type">Typ</string>
+    <string name="inspect_statement">Zobacz bilans</string>
+    <string name="inspect_from_balance">Z bilansu</string>
+    <string name="inspect_settings">Użyj ustawień raportu</string>
 </resources>

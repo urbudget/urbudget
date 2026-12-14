@@ -1268,6 +1268,27 @@ private struct ReportPage: View {
         ReportActions(
             drill: { .drill(drillRequest(key, $0)) },
             navigate: navigate,
+            statement: { month in
+                var one = key
+                one.from = month
+                one.to = month
+                guard let budget = store.budget, key.version == store.version else { throw CancellationError() }
+                let raw = try await store.query("reports", one.filter)
+                var report: JSON?
+                if let ids = one.wealthAccounts, ids != [""], ReportInfo.hasHoldings(budget) {
+                    report = try? await store.query("investmentsReport", one.portfolioFilter)
+                }
+                guard key.version == store.version, !Task.isCancelled else { throw CancellationError() }
+                let cache = cache
+                let request = one
+                let investments = report
+                return await Task.detached(priority: .userInitiated) {
+                    let data = ReportMath.parseReport(raw)
+                    guard !data.months.isEmpty else { return nil as ReportBalanceSheetModel? }
+                    return ReportMath.balanceSheetView(data, cache.get(version: request.version, budget: budget),
+                        accounts: Set(request.accounts), portfolio: investments.map { ReportMath.parsePortfolio($0) })
+                }.value
+            },
             toggleChart: { toggleChart($0, key: key) },
             scrollTo: { target in withAnimation { proxy.scrollTo(target, anchor: .top) } })
     }

@@ -4150,4 +4150,7 @@
     <string name="inspect_investment_change">التغير في الاستثمارات</string>
     <string name="inspect_details">التفاصيل</string>
     <string name="inspect_type">النوع</string>
+    <string name="inspect_statement">عرض الميزانية العمومية</string>
+    <string name="inspect_from_balance">من الميزانية العمومية</string>
+    <string name="inspect_settings">استخدام إعدادات التقرير</string>
 </resources>

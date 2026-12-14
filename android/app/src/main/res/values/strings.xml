@@ -3563,4 +3563,7 @@
     <string name="inspect_investment_change">Investment change</string>
     <string name="inspect_details">Details</string>
     <string name="inspect_type">Type</string>
+    <string name="inspect_statement">View balance sheet</string>
+    <string name="inspect_from_balance">From Balance sheet</string>
+    <string name="inspect_settings">Use report settings</string>
 </resources>

@@ -3311,4 +3311,7 @@
     <string name="inspect_investment_change">Veränderung der Anlagen</string>
     <string name="inspect_details">Details</string>
     <string name="inspect_type">Typ</string>
+    <string name="inspect_statement">Bilanz anzeigen</string>
+    <string name="inspect_from_balance">Aus der Bilanz</string>
+    <string name="inspect_settings">Berichtseinstellungen verwenden</string>
 </resources>

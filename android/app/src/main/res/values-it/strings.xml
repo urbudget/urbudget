@@ -3311,4 +3311,7 @@
     <string name="inspect_investment_change">Variazione investimenti</string>
     <string name="inspect_details">Dettagli</string>
     <string name="inspect_type">Tipo</string>
+    <string name="inspect_statement">Vedi stato patrimoniale</string>
+    <string name="inspect_from_balance">Dallo stato patrimoniale</string>
+    <string name="inspect_settings">Usa le impostazioni del report</string>
 </resources>

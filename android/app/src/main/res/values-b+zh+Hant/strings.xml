@@ -3136,4 +3136,7 @@
     <string name="inspect_investment_change">投資變動</string>
     <string name="inspect_details">詳細資料</string>
     <string name="inspect_type">類型</string>
+    <string name="inspect_statement">查看資產負債表</string>
+    <string name="inspect_from_balance">來自資產負債表</string>
+    <string name="inspect_settings">使用報表設定</string>
 </resources>
