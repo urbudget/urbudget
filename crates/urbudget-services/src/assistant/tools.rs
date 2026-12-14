@@ -3937,7 +3937,7 @@ pub mod tests {
         let first = &holdings["accounts"][0]["holdings"][0];
         assert_eq!((first["instrument"].as_str(), first["valueInItsCurrency"].as_str()), (Some("Stock"), Some("17100.00 USD")));
         assert_eq!((r["income"]["dividends"].as_str(), r["income"]["taxWithheld"].as_str(), r["income"]["byMonth"].as_array().map(Vec::len)), (Some("6.50"), Some("-0.98"), Some(2)));
-        assert_eq!(r["income"]["byAccount"], json!([{ "account": "Long term", "dividends": "6.50", "interest": "1.20", "taxWithheld": "-0.98", "fees": "-10.00", "other": "0.00", "tradeCommissions": "-3.50" }]));
+        assert_eq!(r["income"]["byAccount"], json!([{ "account": "Long term", "incomeReported": true, "dividends": "6.50", "interest": "1.20", "taxWithheld": "-0.98", "fees": "-10.00", "other": "0.00", "tradeCommissions": "-3.50" }]));
         // The sample's dividend names its holding; its statement lists no trades, so nothing is said of what they realised.
         assert_eq!(r["income"]["byHolding"], json!([{ "symbol": "AAPL", "name": "APPLE INC", "dividends": "6.50", "taxWithheld": "-0.98", "valueToday": "5800.00", "yieldPercent": 0.11 }]));
         assert!(r["total"]["realisedGain"].is_null() && r["months"][1].get("realisedGain").is_none() && account.get("realisedGain").is_none() && r["income"]["byMonth"][0].get("tradeCommissions").is_none());

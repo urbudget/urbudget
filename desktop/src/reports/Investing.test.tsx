@@ -128,7 +128,7 @@ it("shows how the investments did, by month and by account", () => {
   expect(tile("Return")).toContain("+31.0% a year");
   expect(tile("Money put in")).toContain("+$2,400.00");
   // Columns by account under the money put in: 9,000 at the start and 2,400 since.
-  const value = within(panel("Value")).getByRole("img", { name: "Value" });
+  const value = within(panel("Performance")).getByRole("img", { name: "Value" });
   const labels = [...value.querySelectorAll(".chart-hit")].map((hit) => hit.getAttribute("aria-label"));
   expect(labels[0]).toContain("Broker $9,300.00");
   expect(labels[0]).toContain("Money put in $9,200.00");
@@ -316,26 +316,51 @@ it("draws the engine's own report for its test budget", () => {
   // They are a series on the chart too.
   const chart = within(panel("By month")).getByRole("img", { name: "Income and costs" });
   expect(chart.querySelectorAll(".chart-hit")[9].getAttribute("aria-label")).toContain("Commissions on trades -$1.50");
-  // The tile's note is all of them: 4.20 by month and the other account's 23.50 for its statement.
-  expect(tile("Fees, tax and commissions")).toContain("-$51.50");
-  expect(tile("Fees, tax and commissions")).toContain("Commissions on trades -$27.70");
+  // Only commissions attributed to a month belong in the selected period.
+  expect(tile("Fees, tax and commissions")).toContain("-$28.00");
+  expect(tile("Fees, tax and commissions")).toContain("Commissions on trades -$4.20");
   expect(months.querySelectorAll("tbody tr").length).toBeLessThan(p.income.months.length);
   const accounts = within(panel("By account")).getByRole("table");
-  // 85.00 + 8.00 earned; 12.75 tax, 10.00 fees and 23.50 commissions paid.
-  expect(cells(accounts, "Long term")).toEqual(["+$93.00", "-$46.25", "+$46.75"]);
+  // 85.00 + 8.00 earned, 12.75 tax and 10.00 fees. The statement commission is separate.
+  expect(cells(accounts, "Long term")).toEqual(["+$93.00", "-$22.75", "+$70.25"]);
   // Trading's commissions are the months' 4.20, so the rows add up to the tiles' figures.
   expect(cells(accounts, "Trading")).toEqual(["+$7.00", "-$5.25", "+$1.75"]);
-  expect(cells(accounts, "Total")).toEqual(["+$100.00", "-$51.50", "+$48.50"]);
+  expect(cells(accounts, "Total")).toEqual(["+$100.00", "-$28.00", "+$72.00"]);
   const added = (pick: (a: (typeof p.income.byAccount)[number]) => number) => p.income.byAccount.reduce((n, a) => n + pick(a), 0);
   expect(added((a) => a.dividends + a.interest)).toBe(10_000);
   expect(added((a) => a.tax + a.fees + (a.commissions ?? 0))).toBe(-5_150);
-  expect(tile("Net")).toContain("+$48.50");
+  expect(tile("Net")).toContain("+$72.00");
   // Only the account whose commissions are one figure for its statement has a dated line for them.
   expect(screen.getByText(/^Long term · Commissions on trades -\$23\.50/)).toBeTruthy();
   expect(screen.queryByText(/^Trading · Commissions on trades/)).toBeNull();
   const holdings = within(panel("By holding")).getByRole("table");
   expect(within(holdings).getAllByRole("columnheader").map((h) => h.textContent).filter(Boolean)).toEqual(["Holding", "Dividends", "Tax withheld"]);
   expect(cells(holdings, "World fund · VWRA")).toEqual(["+$4.00", "-$0.60"]);
-  expect(cells(holdings, "Nvidia · NVDA")).toEqual(["+$1.00", "-$0.15"]);
+  expect(cells(holdings, "NvidiaNot among current holdings · NVDA")).toEqual(["+$1.00", "-$0.15"]);
   expect(screen.getByText("No income or costs reported: Pension, Euro funds.")).toBeTruthy();
+});
+
+it("pins a monthly split, keeps the range totals and clears with Escape", () => {
+  render(<Performance portfolio={engineReport} budget={engineBudget.budget as unknown as Budget} />);
+  const chart = screen.getByRole("img", {name:"Value"});
+  const aug = chart.querySelectorAll(".chart-hit")[7];
+  fireEvent.keyDown(aug, {key:"Enter"});
+  const table = within(panel("By account")).getByRole("table");
+  expect(cells(table, "Long term")?.[3]).toBe("-$300.00");
+  expect(cells(table, "Trading")?.[3]).toBe("+$300.00");
+  expect(cells(table, "Total")?.slice(1,4)).toEqual(["$84,550.00","+$10,000.00","$0.00"]);
+  expect(tile("Value now")).toContain("$103,770.00");
+  fireEvent.keyDown(aug, {key:"Escape"});
+  expect(cells(table, "Total")?.[5]).toBe("$103,770.00");
+});
+
+it("shows only Trading's position and dated income when inspecting Trading", () => {
+  render(<Allocation portfolio={engineReport} budget={engineBudget.budget as unknown as Budget} />);
+  fireEvent.click(screen.getByText("By account", { selector:"button" }));
+  fireEvent.click(screen.getByText("Trading", {selector:".bar-list-label span"}));
+  fireEvent.click(screen.getByText("World fund", {selector:"button"}));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("$7,000.00");
+  expect(dialog.textContent).toContain("$4.00");
+  expect(dialog.textContent).not.toContain("$32,000.00");
 });

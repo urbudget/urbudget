@@ -52,6 +52,9 @@ const scope = (data: ReportData, budget: Budget = investingBudget()): Scope => (
 const tile = (label: string) =>
   [...document.querySelectorAll(".report-tiles > div")].find((node) => node.querySelector("dt")?.textContent === label);
 /** A statement row's cells as text, by the row's name. */
+const expandStatement = () => {
+  for (const button of document.querySelectorAll(".sheet-section[aria-expanded=false]")) fireEvent.click(button);
+};
 const cells = (label: string) => {
   const row = screen.getAllByRole("row").find((r) => r.querySelector("td, th")?.textContent === label);
   return row ? [...row.querySelectorAll("td")].slice(1, 5).map((cell) => cell.textContent) : null;
@@ -231,6 +234,7 @@ it("names a margin loan on the statement, with what the cash is in when the rang
   const data = investingReport();
   data.months[2].margin = { broker: 100_000 };
   render(<BalanceStatement scope={scope(data)} portfolio={p} />);
+  expandStatement();
   expect(named("Margin loan at Broker")).toEqual({ line: "200.00 USD · -1,100.00 EUR", cells: ["", "$1,000.00", "", "76.9%"] });
   expect(named("Cash at Broker")).toBeNull();
   expect(cells("Total assets")).toEqual(["$44,500.00", "$48,800.00", "$4,300.00", ""]);
@@ -241,6 +245,7 @@ it("names a margin loan on the statement, with what the cash is in when the rang
 
 it("draws the statement by what the money is in, leaving out what isn't known", () => {
   render(<BalanceStatement scope={scope(investingReport())} portfolio={portfolio()} />);
+  expandStatement();
   expect(tile("Total assets")?.textContent).toContain("$47,800.00");
   expect(tile("Net worth")?.textContent).toContain("$47,500.00");
   // Cash at the broker counts as cash on hand.
@@ -272,6 +277,7 @@ it("reads the portfolio with the balance sheet, and shows the accounts whole whe
   s.accounts = new Set(["broker", "pension", "checking"]);
   render(<BalanceSheet scope={s} />);
   await screen.findByText("Statement");
+  expandStatement();
   expect(read).toHaveBeenCalledWith(
     s.budget,
     "investments_report",
@@ -285,6 +291,7 @@ it("reads the portfolio with the balance sheet, and shows the accounts whole whe
 it("asks for no portfolio in a budget without holdings", () => {
   const budget = { ...investingBudget(), investments: [] };
   render(<BalanceSheet scope={scope(investingReport(false), budget)} />);
+  expandStatement();
   expect(read).not.toHaveBeenCalled();
   expect(cells("Other investments")).toEqual(["$9,500.00", "$12,600.00", "$3,100.00", "26.4%"]);
   expect(cells("Broker")).toEqual(["$9,000.00", "$10,000.00", "$1,000.00", "20.9%"]);
@@ -323,7 +330,7 @@ it("splits the engine's own report for its test budget into rows that add up", (
     ["Old workplace plan", "whole", 0, 0],
   ]);
   expect(rows(sheet, "Options")).toEqual([["Long term", "kind", 0, -50_000]]);
-  expect(rows(sheet, "Stocks")).toEqual([["Long term", "kind", 3_250_000, 4_100_000], ["Trading", "kind", 0, 1_130_000]]);
+  expect(rows(sheet, "Stocks")).toEqual([["Long term", "kind", null, 900_000], ["Trading", "kind", 0, 430_000]]);
   expect(sheet.startUnknown).toEqual([]);
   expect(sheet.unsplit).toEqual([]);
 });
@@ -338,6 +345,7 @@ const now = () => vi.setSystemTime(new Date(2026, 10, 18));
 it("lists today's holdings in their sections when the range ends this month", () => {
   now();
   render(<BalanceStatement scope={scope(investingReport())} portfolio={portfolioWithWhatsHeld()} />);
+  expandStatement();
   // Each holding: its name, then what it is, its symbol, its own-currency amount where that isn't
   // the budget's, and which account holds it, there being two; its value and share, no start or change.
   expect(named("Vanguard FTSE All-World")).toEqual({ line: "ETF · VWRA · Broker, Pension", cells: ["", "$4,100.00", "", "8.6%"] });
@@ -369,6 +377,7 @@ it("leaves a long code out of a holding's line, where it only spells the name ou
       : [h],
   );
   render(<BalanceStatement scope={scope(investingReport())} portfolio={p} />);
+  expandStatement();
   expect(named("AAPL 18DEC26 250 C")?.line).toBe("Call option · 840.00 EUR · Broker");
   expect(named("Vanguard FTSE All-World")?.line).toBe("ETF · VWRA · Broker, Pension");
 });
@@ -378,6 +387,7 @@ it("names no account for a holding when only one account holds investments, and 
   // An engine from before 17.1: no instrument, no amount, no cash by currency.
   const old = portfolio();
   render(<BalanceStatement scope={scope(investingReport())} portfolio={old} />);
+  expandStatement();
   expect(named("Vanguard FTSE All-World")?.line).toBe("Fund · VWRA · Broker, Pension");
   expect(named("XYZ WT")?.line).toBe("Other · Broker");
   expect(named("Cash at Broker")?.line).toBeNull();
@@ -387,6 +397,7 @@ it("names no account for a holding when only one account holds investments, and 
   one.accounts = [one.accounts[0]];
   one.holdings = one.holdings.map((h) => (h.symbol === "VWRA" ? { ...h, value: 200_000, accounts: ["broker"] } : h));
   render(<BalanceStatement scope={scope(investingReport())} portfolio={one} />);
+  expandStatement();
   expect(named("Vanguard FTSE All-World")).toEqual({ line: "ETF · VWRA", cells: ["", "$2,000.00", "", "4.2%"] });
   // The other account isn't split, so it is one line, as before.
   expect(named("Pension")?.cells).toEqual(["$0.00", "$2,100.00", "$2,100.00", "4.4%"]);
@@ -399,6 +410,7 @@ it("folds a section of nine holdings or more to six", () => {
   const stocks = Array.from({ length: 10 }, (_, i) => ({ ...p.holdings[1], key: `S${i}`, symbol: `S${i}`, name: `Share ${i}`, value: 40_000 }));
   p.holdings = [...p.holdings.filter((h) => h.group !== "Stocks"), ...stocks];
   render(<BalanceStatement scope={scope(investingReport())} portfolio={p} />);
+  expandStatement();
   const shown = () => screen.getAllByRole("row").filter((r) => /^Share \d$/.test(r.querySelector("td")?.firstChild?.textContent ?? "")).length;
   expect(shown()).toBe(6);
   fireEvent.click(screen.getByRole("button", { name: "Show all 10" }));
@@ -413,6 +425,7 @@ it("folds a section of nine holdings or more to six", () => {
 it("keeps the accounts' lines for an earlier range, and where the holdings don't add up to them", () => {
   // December: the range ended last month.
   render(<BalanceStatement scope={scope(investingReport())} portfolio={portfolioWithWhatsHeld()} />);
+  expandStatement();
   expect(named("Vanguard FTSE All-World")).toBeNull();
   expect(named("Pension")?.cells).toEqual(["$0.00", "$2,100.00", "$2,100.00", "4.4%"]);
   expect(named("Cash at Broker")?.line).toBeNull();
@@ -422,6 +435,7 @@ it("keeps the accounts' lines for an earlier range, and where the holdings don't
   const off = portfolioWithWhatsHeld();
   off.holdings = off.holdings.map((h) => (h.symbol === "VWRA" ? { ...h, value: 400_000 } : h));
   render(<BalanceStatement scope={scope(investingReport())} portfolio={off} />);
+  expandStatement();
   // Funds keeps its accounts; the other sections list their holdings.
   expect(named("Vanguard FTSE All-World")).toBeNull();
   expect(named("Pension")).not.toBeNull();

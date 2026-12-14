@@ -1,3 +1,5 @@
+import { PointControls, usePoint } from "./Inspection";
+import { firstDay, lastDay } from "./shared";
 import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { BarList, ColumnChart, Donut, Legend, LinesChart } from "../charts/Charts";
@@ -25,6 +27,8 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
   const { data, groupOf, nameOf, spendingGroups } = scope;
   const [open, setOpen] = useState<Set<string>>(new Set());
   const months = data.months.map((m) => m.month);
+  const point = usePoint(months);
+  const month = data.months[point.index];
   const n = Math.max(1, months.length);
   const net = data.months.map((m) => m.netIncome);
   const kept = data.income - data.spending;
@@ -53,7 +57,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
   const cells = (values: number[], strong = false) => (
     <>
       {values.map((v, i) => (
-        <td key={months[i]} className={`num${v < 0 && strong ? " negative" : ""}`}>
+        <td key={months[i]} data-picked={months[i] === point.selected} className={`num${v < 0 && strong ? " negative" : ""}`}>
           {strong ? <strong>{money(v)}</strong> : money(v)}
         </td>
       ))}
@@ -89,11 +93,12 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
         ]}
       />
       <p className="help">
-        {t("Budget surplus compares income with spending. Categorized transfers to tracking investments and loans reduce it; use Net worth to see changes in wealth.")}
+        {t("Transfers to investment accounts leave budget surplus unchanged. Categorized loan payments can reduce it.")}
         {scope.someCategories && ` ${t("Income stays included; spending reflects the chosen categories.")}`}
       </p>
       <Panel title={t("Income and spending by month")}>
-        <ColumnChart
+        <PointControls point={point}>{month && <>{t("Income")} {money(month.income)} · {t("Spending")} {money(month.spending)} · {t("Budget surplus")} {signed(month.netIncome)}</>}</PointControls>
+        <ColumnChart selection={point}
           months={months}
           grouped
           series={[
@@ -114,7 +119,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
       </Panel>
       <div className="report-pair">
         <Panel title={t("Budget surplus rate")} aside={<span className="muted">{t("Surplus as a share of income")}</span>}>
-          <LinesChart
+          <LinesChart selection={point}
             keys={months}
             series={[{ key: "rate", label: t("Budget surplus rate"), color: SERIES(0), values: rates }]}
             label={t("Budget surplus each month, as a percentage of income")}
@@ -124,7 +129,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
           />
         </Panel>
         <Panel title={t("Cumulative budget surplus")} aside={<span className="muted">{t("Surplus added up")}</span>}>
-          <LinesChart
+          <LinesChart selection={point}
             keys={months}
             series={[{ key: "surplus", label: t("Cumulative budget surplus"), color: SERIES(2), values: cumulative }]}
             label={t("Budget surplus added up month by month")}
@@ -142,7 +147,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                 <th>{t("Source or group")}{table.grip("label", "Name")}</th>
                 {months.map((m) => (
                   <th key={m} className="num">
-                    {monthName(m, "short")}
+                    <button className="link-button" onClick={() => point.onSelect(m)}>{monthName(m, "short")}</button>
                     {table.grip("value", "amount")}
                   </th>
                 ))}
@@ -155,7 +160,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
               <SectionRow title={t("Income")} columns={months.length + 4} />
               {sources.map(([payee]) => (
                 <tr key={`in-${payee}`}>
-                  <td>{payee || t("No payee")}</td>
+                  <td><button className="link-button" onClick={() => scope.show({title:payee || t("No payee"), payee,income:true, ...(month ? {from:firstDay(month.month),to:lastDay(month.month)} : {})})}>{payee || t("No payee")}</button></td>
                   {cells(data.months.map((m) => m.incomeSources[payee] ?? 0))}
                 </tr>
               ))}
@@ -212,7 +217,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
               <tr className="net-row">
                 <td>{t("Budget surplus rate")}</td>
                 {rates.map((r, i) => (
-                  <td key={months[i]} className={`num${r !== null && r < 0 ? " negative" : ""}`}>
+                  <td key={months[i]} data-picked={months[i] === point.selected} className={`num${r !== null && r < 0 ? " negative" : ""}`}>
                     {r === null ? "—" : percent(r)}
                   </td>
                 ))}
@@ -234,6 +239,8 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
 export function IncomeBreakdown({ scope }: { scope: Scope }) {
   const { data } = scope;
   const n = Math.max(1, data.months.length);
+  const [source,setSource] = useState<string | null>(null);
+  const [preview,setPreview] = useState<string | null>(null);
   const all = Object.entries(data.incomeSources).map(([name, value]) => ({
     key: name,
     label: name || t("No payee"),
@@ -245,6 +252,12 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
   const total = sum(positive.map((s) => s.value));
   const topKeys = new Set(coloured.slice(0, 7).map((s) => s.key));
   const months = data.months.map((m) => m.month);
+  const point = usePoint(months);
+  const month = data.months[point.index];
+  const openSource = (key: string) => {
+    setSource(key);
+    scope.show({title:key || t("No payee"), payee:key, income:true, ...(month ? {from:firstDay(month.month),to:lastDay(month.month)} : {})});
+  };
   const series = folded.map((s) => ({
     key: s.key,
     label: s.label,
@@ -286,13 +299,13 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
         {positive.length ? (
           <div className="donut-layout">
             <Donut
-              slices={folded}
+              slices={coloured} selected={source ?? preview} onPreview={setPreview} onSelect={openSource}
               label={t("Income by source")}
               format={fmt}
               center={{ value: money(total), label: t("Positive sources") }}
             />
             <BarList
-              rows={coloured.map((s) => ({ ...s, detail: share(s.value, total) }))}
+              selected={source ?? preview} onPreview={setPreview} rows={coloured.map((s) => ({ ...s, onSelect:() => openSource(s.key), detail: share(s.value, total) }))}
               color={SERIES(0)}
               format={fmt}
               label={t("Income by source")}
@@ -307,7 +320,8 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
       </Panel>
       {positive.length > 0 && (
         <Panel title={t("Income by month")}>
-          <ColumnChart months={months} series={series} label={t("Income each month, stacked by source")} format={fmt} />
+          <PointControls point={point}>{month && <>{t("Income")} {money(month.income)}</>}</PointControls>
+          <ColumnChart selection={point} months={months} series={series} label={t("Income each month, stacked by source")} format={fmt} />
           <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
         </Panel>
       )}
@@ -331,7 +345,7 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
                   <td>
                     <button
                       className="link-button cell-link"
-                      onClick={() => scope.show({ title: s.label, payee: s.key, income: true })}
+                      onClick={() => openSource(s.key)}
                       title={t("Show these transactions")}
                     >
                       {s.label}
@@ -364,6 +378,8 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
 export function CashFlow({ scope }: { scope: Scope }) {
   const { data } = scope;
   const months = data.months.map((m) => m.month);
+  const point = usePoint(months);
+  const month = data.months[point.index];
   const n = Math.max(1, months.length);
   const inflow = data.months.map((m) => m.inflow ?? 0);
   const outflow = data.months.map((m) => m.outflow ?? 0);
@@ -384,7 +400,8 @@ export function CashFlow({ scope }: { scope: Scope }) {
         ]}
       />
       <Panel title={t("Money in and out by month")}>
-        <ColumnChart
+        <PointControls point={point}>{month && <>{t("Net")} {signed(net[point.index])}</>}</PointControls>
+        <ColumnChart selection={point}
           months={months}
           series={[
             { key: "in", label: t("Money in"), color: SERIES(0), values: inflow },
@@ -407,7 +424,7 @@ export function CashFlow({ scope }: { scope: Scope }) {
         </p>
       </Panel>
       <Panel title={t("Running total")} aside={<span className="muted">{t("Net flow added up")}</span>}>
-        <LinesChart
+        <LinesChart selection={point}
           keys={months}
           series={[{ key: "running", label: t("Running total"), color: SERIES(2), values: cumulative }]}
           label={t("Net flow added up month by month")}
@@ -431,8 +448,8 @@ export function CashFlow({ scope }: { scope: Scope }) {
             </thead>
             <tbody>
               {months.map((m, i) => (
-                <tr key={m}>
-                  <td>{monthName(m, "short")}</td>
+                <tr key={m} data-picked={point.selected === m}>
+                  <td><button className="link-button" onClick={() => point.onSelect(m)}>{monthName(m, "short")}</button></td>
                   <td className="num">{money(inflow[i])}</td>
                   <td className="num">{money(outflow[i])}</td>
                   <td className={`num${net[i] < 0 ? " negative" : ""}`}>{money(net[i])}</td>

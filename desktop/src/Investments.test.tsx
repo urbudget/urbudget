@@ -250,8 +250,8 @@ it("adds up what it holds, earned and was charged", async () => {
   expect(months.length).toBeGreaterThan(1);
   expect(months[months.length - 1]).toMatch(/^2026-11:/);
   // What it's made of, and each line of income and cost.
-  expect(within(section).getByText("Stocks").textContent).toContain("78%");
-  expect(within(section).getByText("Bonds").textContent).toContain("19%");
+  expect(within(section).getByText("Stocks").closest("li")!.textContent).toContain("78%");
+  expect(within(section).getByText("Bonds").closest("li")!.textContent).toContain("19%");
   fireEvent.click(within(section).getByText("Income and costs"));
   expect(within(section).getByText("Commissions on trades").closest("tr")!.textContent).toContain("-$3.50");
   expect(within(section).getByText("Tax withheld").closest("tr")!.textContent).toContain("-$0.98");

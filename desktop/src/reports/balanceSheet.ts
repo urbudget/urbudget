@@ -132,6 +132,10 @@ export function balanceSheet(
     // One whose value alone is known has nothing to be spread over.
     if (!p.endParts.byKind.some((kind) => kind.value) && !p.endParts.cash && !p.endParts.accrued) return [one(l, OTHER_INVESTMENTS)];
     const end = pieces(p.endParts, l.end);
+    // A historic stock total may contain ETFs which have since been sold.
+    // Only the combined stock and fund change can be compared in that case.
+    const mixed = p.startParts && !!p.startParts.funds !== !!p.endParts.funds &&
+      p.startParts.byKind.some(k => k.key === "Stocks" || k.key === "Funds");
     // With no record of the start, it is known only for an account that held nothing before the range.
     const start = p.startParts
       ? pieces(p.startParts, l.start)
@@ -147,7 +151,7 @@ export function balanceSheet(
         section: at.section,
         part: at.part,
         asOf: at.asOf,
-        start: start ? (start.get(key)?.value ?? 0) : null,
+        start: start && !(mixed && ["Stocks", "Funds"].includes(at.section)) ? (start.get(key)?.value ?? 0) : null,
         end: end.get(key)?.value ?? 0,
       };
     });
@@ -163,9 +167,9 @@ export function balanceSheet(
     start: l.margin.start || !startUnknown.includes(l.a) ? l.margin.start : null,
     end: l.margin.end,
   }));
-  const invested = owned.filter((l) => held.has(l.a.id));
+  const invested = counted.filter((l) => held.has(l.a.id));
   // The accounts' own change, which borrowing to buy doesn't add to.
-  const change = sum(invested.map((l) => l.end - l.margin.end - (l.start - l.margin.start)));
+  const change = sum(invested.map((l) => (l.debt ? -1 : 1) * (l.end - l.start) - l.margin.end + l.margin.start));
   const gain = sum(invested.map((l) => held.get(l.a.id)!.gain));
   const total = (ls: AccountLine[], key: "start" | "end") => sum(ls.map((l) => l[key]));
   const owing = (key: "start" | "end") => sum(borrowed.map((l) => l.margin[key]));
@@ -204,7 +208,9 @@ export function heldLines(sheet: Sheet, portfolio: Portfolio): Map<string, HeldL
   }
   for (const [section, rows] of [...out]) {
     const lines = sheet.assets.filter((l) => l.section === section && l.part === "kind");
-    if (unsure.has(section) || sum(lines.map((l) => l.end)) !== sum(rows.map((r) => r.holding.value))) out.delete(section);
+    const mismatch = rows.every(r => r.holding.byAccount) && lines.some(l =>
+      sum(rows.flatMap(r => r.holding.byAccount!.filter(x => x.accountId === l.a.id).map(x => x.value))) !== l.end);
+    if (mismatch || unsure.has(section) || sum(lines.map((l) => l.end)) !== sum(rows.map((r) => r.holding.value))) out.delete(section);
   }
   return out;
 }

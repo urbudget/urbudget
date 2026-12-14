@@ -10,6 +10,37 @@ import { useChanged } from "../ui/page";
 // end dots of r=4 with a 2px surface ring, hairline solid grid, text in text colours,
 // and a hover/focus tooltip on every mark. Colours are CSS custom properties.
 
+export type PointSelection = { selected: string | null; onSelect: (key: string | null) => void };
+
+/** Keep previews local. Native vertical panning cancels the pointer, a horizontal
+ * drag commits just its last key. A click is also available to assistive tech. */
+function useScrub(keys: string[], selection: PointSelection | undefined, hit: (x: number) => number, preview: (index: number | null) => void) {
+  const drag = useRef<{ x: number; y: number; cancelled: boolean } | null>(null);
+  const index = (e: React.PointerEvent<SVGSVGElement>) => Math.max(0, Math.min(keys.length - 1, hit(e.clientX - e.currentTarget.getBoundingClientRect().left)));
+  if (!selection) return {};
+  return {
+    style: { touchAction: "pan-y" },
+    onPointerDown(e: React.PointerEvent<SVGSVGElement>) {
+      if (e.button !== 0) return;
+      drag.current = { x: e.clientX, y: e.clientY, cancelled: false };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      preview(index(e));
+    },
+    onPointerMoveCapture(e: React.PointerEvent<SVGSVGElement>) {
+      const d = drag.current;
+      if (!d) return;
+      if (Math.abs(d.y - e.clientY) > Math.max(8, Math.abs(d.x - e.clientX))) d.cancelled = true;
+      preview(d.cancelled ? null : index(e));
+    },
+    onPointerCancel() { drag.current = null; preview(null); },
+    onPointerUp(e: React.PointerEvent<SVGSVGElement>) {
+      if (drag.current && !drag.current.cancelled && keys.length) selection.onSelect(keys[index(e)]);
+      drag.current = null;
+      preview(null);
+    },
+  };
+}
+
 export type Series = { key: string; label: string; color: string; values: number[] };
 type Format = (cents: number) => string;
 /** An x-axis label for a key (a month by default), or null to leave that position blank. */
@@ -157,7 +188,9 @@ export function ColumnChart({
   title = monthTitle,
   footer,
   total = true,
+  selection,
 }: {
+  selection?: PointSelection;
   months: string[];
   series: Series[];
   line?: { label: string; color: string; values: (number | null)[] };
@@ -176,7 +209,9 @@ export function ColumnChart({
 }) {
   const [ref, width, room] = useWidth();
   const height = fill ? Math.max(least, room) : least;
-  const [hover, setHover] = useState<number | null>(null);
+  const [pointed, setHover] = useState<number | null>(null);
+  const pinned = months.indexOf(selection?.selected ?? "");
+  const hover = pinned >= 0 ? pinned : pointed !== null && pointed < months.length ? pointed : null;
   const plot = { w: Math.max(10, width - PAD.left - PAD.right), h: height - PAD.top - PAD.bottom };
   const ups = months.map((_, i) =>
     grouped ? Math.max(0, ...series.map((s) => s.values[i] ?? 0)) : series.reduce((n, s) => n + Math.max(0, s.values[i] ?? 0), 0),
@@ -189,6 +224,7 @@ export function ColumnChart({
   const y = linear([ticks[0], ticks[ticks.length - 1]], [PAD.top + plot.h, PAD.top]);
   const band = plot.w / Math.max(1, months.length);
   const x = (i: number) => PAD.left + band * (i + 0.5);
+  const scrub = useScrub(months, selection, (px) => Math.floor((px - PAD.left) / band), setHover);
   const barWidth = Math.min(BAR, Math.max(2, band * 0.62));
   const n = Math.max(1, series.length);
   const groupWidth = Math.min(band * 0.8, n * BAR + (n - 1) * GAP);
@@ -238,7 +274,7 @@ export function ColumnChart({
   ];
   return (
     <div className={`chart${fill ? " fill" : ""}`} ref={ref} style={fill ? { minHeight: least } : undefined}>
-      <svg width={width} height={height} role="img" aria-label={label}>
+      <svg {...scrub} width={width} height={height} role="img" aria-label={label}>
         <Axes ticks={ticks} y={y} width={width} keys={months} x={x} tick={tick} />
         {hover !== null && (
           <rect className="chart-hover" x={x(hover) - band / 2} y={PAD.top} width={band} height={plot.h} />
@@ -254,7 +290,7 @@ export function ColumnChart({
         )}
         {linePath && (
           <g>
-            <path d={linePath} fill="none" stroke={line!.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+            <path strokeDasharray={selection ? "6 4" : undefined} d={linePath} fill="none" stroke={line!.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
             {lastLine >= 0 && (
               <circle cx={x(lastLine)} cy={y(line!.values[lastLine]!)} r={4} fill={line!.color} className="chart-dot" />
             )}
@@ -263,6 +299,20 @@ export function ColumnChart({
         {months.map((m, i) => (
           <rect
             key={m}
+            role={selection ? "button" : undefined}
+            aria-pressed={selection ? pinned === i : undefined}
+            onClick={(e) => { if (e.detail === 0) selection?.onSelect(m); }}
+            onKeyDown={(e) => {
+              if (!selection) return;
+              if (e.key === "Enter" || e.key === " ") selection.onSelect(m);
+              else if (e.key === "Escape") selection.onSelect(null);
+              else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                const next = Math.max(0, Math.min(months.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)));
+                e.currentTarget.ownerSVGElement?.querySelectorAll<SVGRectElement>(".chart-hit")[next]?.focus();
+                selection.onSelect(months[next]);
+              } else return;
+              e.preventDefault();
+            }}
             className="chart-hit"
             x={x(i) - band / 2}
             y={PAD.top}
@@ -277,7 +327,7 @@ export function ColumnChart({
           />
         ))}
       </svg>
-      {hover !== null && <Tooltip x={x(hover)} y={PAD.top} width={width} title={title(months[hover])} rows={rows(hover)} />}
+      {pointed !== null && hover !== null && <Tooltip x={x(hover)} y={PAD.top} width={width} title={title(months[hover])} rows={rows(hover)} />}
       {footer}
     </div>
   );
@@ -366,7 +416,9 @@ export function LinesChart({
   zero = true,
   ends: labelEnds = true,
   more,
+  selection,
 }: {
+  selection?: PointSelection;
   keys: string[];
   series: LineSeries[];
   label: string;
@@ -388,7 +440,8 @@ export function LinesChart({
   const [pointed, setHover] = useState<number | null>(null);
   // The point under the pointer, unless the chart has since been given fewer points than that
   // (another period chosen, or new figures, while it was pointed at).
-  const hover = pointed !== null && pointed < keys.length ? pointed : null;
+  const pinned = keys.indexOf(selection?.selected ?? "");
+  const hover = pinned >= 0 ? pinned : pointed !== null && pointed >= 0 && pointed < keys.length ? pointed : null;
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const plot = { w: Math.max(10, width - PAD.left - PAD.right), h: height - PAD.top - PAD.bottom };
   const known = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
@@ -414,10 +467,20 @@ export function LinesChart({
       .filter((s) => s.values[i] !== null && s.values[i] !== undefined)
       .map((s): TooltipRow => ({ label: s.label, value: format(s.values[i]!), color: colourAt(s, s.values[i]!), line: true }))
       .concat(more?.(i) ?? []);
+  const scrub = useScrub(keys, selection, (px) => Math.round((px - PAD.left) / Math.max(1, step)), setHover);
   const keyStep = (e: KeyboardEvent) => {
+    if (selection && (e.key === "Enter" || e.key === " " || e.key === "Escape")) {
+      selection.onSelect(e.key === "Escape" ? null : keys[pointed ?? pinned] ?? null);
+      e.preventDefault();
+      return;
+    }
     const last = keys.length - 1;
     const moves: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
-    if (e.key in moves) setHover((h) => Math.min(last, Math.max(0, (h ?? last) + moves[e.key])));
+    if (e.key in moves) {
+      const next = Math.min(last, Math.max(0, (hover ?? last) + moves[e.key]));
+      setHover(next);
+      if (pinned >= 0) selection?.onSelect(keys[next]);
+    }
     else if (e.key === "Home") setHover(0);
     else if (e.key === "End") setHover(last);
     else return;
@@ -432,6 +495,7 @@ export function LinesChart({
         aria-label={label}
         tabIndex={0}
         className="chart-focus"
+        {...scrub}
         onKeyDown={keyStep}
         onFocus={() => setHover((h) => h ?? keys.length - 1)}
         onBlur={() => setHover(null)}
@@ -535,7 +599,7 @@ export function LinesChart({
           </g>
         ))}
       </svg>
-      {hover !== null && rows(hover).length > 0 && (
+      {pointed !== null && hover !== null && rows(hover).length > 0 && (
         <Tooltip x={x(hover)} y={PAD.top} width={width} title={title(keys[hover])} rows={rows(hover)} />
       )}
     </div>
@@ -552,7 +616,9 @@ export function LineChart({
   format,
   axisFormat = (v) => String(v),
   height = 220,
+  selection,
 }: {
+  selection?: PointSelection;
   months: string[];
   values: (number | null)[];
   color: string;
@@ -564,6 +630,7 @@ export function LineChart({
 }) {
   return (
     <LinesChart
+      selection={selection}
       keys={months}
       series={[{ key: "line", label: seriesLabel, color, values }]}
       label={label}
@@ -666,7 +733,11 @@ export function Donut({
   center,
   onSelect,
   size = 220,
+  selected,
+  onPreview,
 }: {
+  selected?: string | null;
+  onPreview?: (key: string | null) => void;
   slices: Slice[];
   label: string;
   format: Format;
@@ -674,7 +745,9 @@ export function Donut({
   onSelect?: (key: string) => void;
   size?: number;
 }) {
-  const [hover, setHover] = useState<string | null>(null);
+  const [pointed, setPointed] = useState<string | null>(null);
+  const hover = selected ?? pointed;
+  const setHover = (key: string | null) => { setPointed(key); onPreview?.(key); };
   // The total fades in when it changes; the first one simply shows.
   const totalChanged = useChanged(center.value);
   const shown = slices.filter((s) => s.value > 0);
@@ -700,7 +773,7 @@ export function Donut({
   const room = Math.floor(inner * 2 - 24);
   const widest = Math.max(...center.value.split(" ").map((part) => textWidth(part, CENTER, 700, true)));
   const valueSize = Math.max(11, Math.min(CENTER, Math.floor((CENTER * room) / Math.max(1, widest))));
-  const hovered = arcs.find((a) => a.s.key === hover);
+  const hovered = arcs.find((a) => a.s.key === pointed && !a.gone);
   return (
     <div className="donut" style={{ width: size, height: size }}>
       <svg width={size} height={size} role="group" aria-label={label}>
@@ -713,6 +786,7 @@ export function Donut({
             className={`donut-slice${arcs.length === 1 ? " whole" : ""}${hover !== null && hover !== a.s.key ? " dim" : ""}${onSelect && !a.gone ? " selectable" : ""}`}
             tabIndex={a.gone ? -1 : 0}
             role={a.gone ? undefined : onSelect ? "button" : "img"}
+            aria-pressed={onSelect && !a.gone ? selected === a.s.key : undefined}
             aria-hidden={a.gone || undefined}
             aria-label={a.gone ? undefined : t("{label}: {amount}, {share}", { label: a.s.label, amount: format(a.s.value), share: share(a.s.value) })}
             onPointerEnter={() => setHover(a.s.key)}
@@ -973,18 +1047,22 @@ export function DivergingList({
 
 /** Ranked horizontal bars as rows; each row can be a button and can carry its own colour key. */
 export function BarList({
+  selected, onPreview,
   rows,
   color,
   format,
   label,
 }: {
+  selected?: string | null;
+  onPreview?: (key: string | null) => void;
   /** `tint` mixes a row's colour toward white or black, as a slice's. */
   rows: { key: string; label: string; value: number; detail?: string; sub?: string; color?: string; tint?: number; onSelect?: () => void; hint?: string }[];
   color: string;
   format: Format;
   label: string;
 }) {
-  const max = Math.max(1, ...rows.map((r) => r.value));
+  const negative = Math.max(0, ...rows.map((r) => -r.value));
+  const max = Math.max(1, ...rows.map((r) => r.value)) + negative;
   return (
     <ul className="bar-list" aria-label={label}>
       {rows.map((r) => {
@@ -998,7 +1076,7 @@ export function BarList({
               </span>
             </span>
             <span className="bar-list-track" aria-hidden>
-              <i style={{ width: `${(Math.max(0, r.value) / max) * 100}%`, background: tinted(r.color ?? color, r.tint) }} />
+              <i style={{ width: `${(Math.abs(r.value) / max) * 100}%`, marginLeft: ((negative + Math.min(0,r.value))/max * 100) + "%", background: r.value < 0 ? "var(--negative)" : tinted(r.color ?? color, r.tint) }} />
             </span>
             <strong className="num">{format(r.value)}</strong>
             <span className="num muted">{r.detail}</span>
@@ -1007,7 +1085,9 @@ export function BarList({
         return (
           <li key={r.key}>
             {r.onSelect ? (
-              <button onClick={r.onSelect} title={r.hint}>
+              <button onClick={r.onSelect} title={r.hint} aria-pressed={selected === undefined ? undefined : selected === r.key}
+                onPointerEnter={() => onPreview?.(r.key)} onPointerLeave={() => onPreview?.(null)}
+                onFocus={() => onPreview?.(r.key)} onBlur={() => onPreview?.(null)}>
                 {content}
               </button>
             ) : (

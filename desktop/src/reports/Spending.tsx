@@ -1,3 +1,4 @@
+import { PointControls, usePoint } from "./Inspection";
 import { useMemo, useRef, useState } from "react";
 import { ArrowDown, ChevronLeft, Search } from "lucide-react";
 import {
@@ -107,6 +108,7 @@ export function ByCategory({
   onGroup?: (group: string | null) => void;
 }) {
   const { data, nameOf, spendingGroups, colorOf } = scope;
+  const [preview, setPreview] = useState<string | null>(null);
   const [ownGroup, setOwnGroup] = useState<string | null>(null);
   const group = onGroup ? (openGroup ?? null) : ownGroup;
   const setGroup = onGroup ?? setOwnGroup;
@@ -231,14 +233,14 @@ export function ByCategory({
         {rows.length ? (
           <div className="donut-layout">
             <Donut
-              slices={slices}
+              selected={preview} onPreview={setPreview} slices={slices}
               label={group ? t("Spending in {group} by category", { group }) : flat ? t("Spending by category") : t("Spending by group")}
               format={fmt}
               center={{ value: money(total), label: group ?? t("Spent") }}
               onSelect={open}
             />
             <div className="donut-list">
-              <BarList
+              <BarList selected={preview} onPreview={setPreview}
                 rows={(rows.length < FOLD_AT || unfolded === listKey ? rows : rows.slice(0, FOLDED)).map((r) => ({
                   ...r,
                   detail: share(r.value, total),
@@ -498,6 +500,7 @@ export function OverTime({ scope }: { scope: Scope }) {
   const { data, groupOf, spendingGroups, colorOf } = scope;
   const [mode, setMode] = useState<"groups" | "total">("groups");
   const months = data.months.map((m) => m.month);
+  const point = usePoint(months);
   const series: Series[] = [];
   for (const g of spendingGroups) {
     const color = colorOf(g);
@@ -567,7 +570,14 @@ export function OverTime({ scope }: { scope: Scope }) {
           />
         }
       >
-        <ColumnChart
+        <PointControls point={point}>{point.selected && <>{t("Spending")} {money(totals[point.index])}</>}</PointControls>
+        {point.selected && <div className="report-points">
+          {Object.entries(data.months[point.index].categories).filter(([,value]) => value).map(([id,value]) =>
+            <button className="link-button" key={id} onClick={() => scope.show({ title:scope.nameOf.get(id) ?? id, categoryId:id, from:firstDay(point.selected!), to:lastDay(point.selected!) })}>
+              {groupOf.get(id)} · {scope.nameOf.get(id)} {money(value)}
+            </button>)}
+        </div>}
+        <ColumnChart selection={point}
           months={months}
           series={mode === "total" ? [{ key: "total", label: t("Spending"), color: SERIES(0), values: totals }] : shown}
           average={{ label: t("Average"), value: average }}
@@ -594,8 +604,8 @@ export function OverTime({ scope }: { scope: Scope }) {
             </thead>
             <tbody>
               {data.months.map((m, i) => (
-                <tr key={m.month}>
-                  <td>{monthName(m.month, "short")}</td>
+                <tr key={m.month} data-picked={point.selected === m.month}>
+                  <td><button className="link-button" onClick={() => point.onSelect(m.month)}>{monthName(m.month, "short")}</button></td>
                   {mode === "groups" &&
                     shown.map((s) => (
                       <td key={s.key} className="num">

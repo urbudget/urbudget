@@ -1,3 +1,4 @@
+import { PointControls, usePoint } from "./Inspection";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { read } from "../bridge";
 import { Legend, LinesChart } from "../charts/Charts";
@@ -247,6 +248,7 @@ export function Forecast({
     [data, accounts, start, through],
   );
 
+  const point = usePoint(view?.days ?? [], undefined, accountKey);
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useVirtualRows(scroller, view?.rows.length ?? 0, ROW);
   const table = useReportColumns("forecast", 5, 130);
@@ -318,7 +320,7 @@ export function Forecast({
           },
           {
             label: t("Lowest point"),
-            value: fmt(forecast[low]),
+            value: <button className="link-button" onClick={() => point.onSelect(view.days[low])}>{fmt(forecast[low])}</button>,
             tone: forecast[low] < 0 ? "negative" : undefined,
             note: low === 0 ? t("today") : formatDate(view.days[low]),
           },
@@ -338,7 +340,8 @@ export function Forecast({
         aside={rangeControl}
       >
         <Held when={held}>
-        <LinesChart
+        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known transactions only")} {money(view.knownLine[point.index])}</>}</PointControls>
+        <LinesChart selection={point}
           keys={view.days}
           series={[
             { key: "forecast", label: t("Forecast"), color: SERIES(0), values: forecast },
@@ -426,8 +429,8 @@ export function Forecast({
                   const e = r.event;
                   const p = r.planned;
                   return (
-                    <tr key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
-                      <td>{formatDate(r.date)}</td>
+                    <tr data-picked={point.selected === r.date} key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
+                      <td><button className="link-button" onClick={() => point.onSelect(r.date)}>{formatDate(r.date)}</button></td>
                       <td>
                         {e ? (e.payee || t("No payee")) : p?.categoryId ? category(p.categoryId) : t("Income")}
                         {e ? (!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>)

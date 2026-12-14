@@ -10,6 +10,7 @@ export type Position = {
   name: string;
   /** STK, FUND, BOND, OPT or CRYPTO; empty when the file doesn't say. */
   kind: string;
+  subKind?: string;
   currency: string;
   quantity: string;
   price: string;

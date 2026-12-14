@@ -1,6 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { daysAgo } from "../BankSync";
-import { BarList, ColumnChart, Donut, Legend, type Series } from "../charts/Charts";
+import { HoldingDetails, positionIn, PointControls, usePoint } from "./Inspection";
+import { LinesChart, BarList, ColumnChart, Donut, Legend, type Series } from "../charts/Charts";
 import { formatDate, money, monthName, percent } from "../format";
 import { holdingLine, kindName, ownAmount, sourceName } from "../holdings";
 import { lackOf, staleHoldings } from "../Investments";
@@ -14,7 +15,7 @@ import { OTHER, Panel, ReportTable, SERIES, Tiles, fmt, headingWidth, ranked, si
 export type InvestmentsReport = "performance" | "allocation" | "earnings";
 /** Opens an account's own page, where its Holdings view is. */
 type OpenAccount = (accountId: string) => void;
-type Body = { portfolio: Portfolio; budget: Budget; onOpenAccount?: OpenAccount };
+type Body = { initialMonth?: string; portfolio: Portfolio; budget: Budget; onOpenAccount?: OpenAccount };
 
 /** A rate of return with its sign ("+5.4%"), or a dash where there was no money at work to measure against. */
 const rate = (r: number | null) => (r === null ? "—" : ltr(percent(r, true)));
@@ -67,7 +68,7 @@ export function Investing({
     );
   const body = { portfolio: data, budget, onOpenAccount };
   return (
-    <div className="report-body" key={report} ref={room.ref}>
+    <div className="report-body" key={JSON.stringify([report, filter])} ref={room.ref}>
       <PageProgress active={slow} />
       {/* Reading them again failed: the last figures stay, held, and it says so over them. */}
       {error && (
@@ -109,11 +110,19 @@ function Names({ ids, budget, onOpenAccount }: { ids: string[]; budget: Budget; 
  * How the investments did over the range: what they are worth, what was put in, and what they
  * gained beyond that, month by month and account by account.
  */
-export function Performance({ portfolio: p, budget, onOpenAccount }: Body) {
+export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth }: Body) {
   const table = useReportColumns("performance", 6, 190);
   const name = nameIn(budget);
   const { total } = p;
   const months = p.months.map((m) => m.month);
+  const [measure, setMeasure] = useState<"value" | "gain" | "rate">("value");
+  const point = usePoint(months, initialMonth, JSON.stringify(p.accounts.map(a => a.accountId)));
+  const m = p.months[point.index];
+  const accounts = m?.split ? p.accounts.flatMap(a => {
+    const s = m.split?.[a.accountId];
+    return s ? [{ ...a, ...s, end: m.byAccount[a.accountId]!, rate: null }] : [];
+  }) : p.accounts;
+  const subtotal = m?.split ? { start: m.value - m.gain - m.put, end: m.value, put: m.put, gain: m.gain, rate: null } : total;
   // The six largest accounts have a colour each; the rest share one.
   const bySize = [...p.accounts].sort((a, b) => b.end - a.end);
   const rest = bySize.slice(6);
@@ -161,8 +170,10 @@ export function Performance({ portfolio: p, budget, onOpenAccount }: Body) {
           { label: t("Money put in"), value: signed(total.put) },
         ]}
       />
-      <Panel title={t("Value")}>
-        <ColumnChart
+      <Panel title={t("Performance")} aside={<Tabs<"value" | "gain" | "rate"> label={t("Show")} value={measure} onChange={setMeasure}
+        tabs={[{id:"value", label:t("Value")},{id:"gain", label:t("Gain")},{id:"rate", label:t("Return") + " %"}]} />}>
+        {measure === "value" ? <><ColumnChart
+          selection={point}
           months={months}
           series={series}
           line={{ label: t("Money put in"), color: "var(--text)", values: putIn }}
@@ -176,9 +187,16 @@ export function Performance({ portfolio: p, budget, onOpenAccount }: Body) {
             { label: t("Money put in"), color: "var(--text)", line: true },
           ]}
         />
+        </> : <LinesChart key={measure} selection={point} keys={months} height={260}
+          label={measure === "gain" ? t("Gain") : t("Return")}
+          series={[{key:measure, label:measure === "gain" ? t("Gain") : t("Return"), color:SERIES(0),
+            values:p.months.map((m,i) => measure === "gain" ? m.value - putIn[i] : m.rate ?? null)}]}
+          axisFormat={measure === "rate" ? v => percent(v) : undefined} format={measure === "rate" ? rate : signed} />}
+        <PointControls point={point}>{m && <>{t("Cumulative")} · {t("Gain")} {signed(m.value - putIn[point.index])} · {t("Return")} {rate(m.rate ?? null)}</>}</PointControls>
       </Panel>
+      <details className="report-disclosure"><summary>{t("Gain each month")}</summary>
       <Panel title={t("Gain each month")}>
-        <ColumnChart
+        <ColumnChart selection={point}
           months={months}
           series={[
             { key: "gain", label: t("Gain"), color: "var(--positive)", values: p.months.map((m) => Math.max(0, m.gain)) },
@@ -195,7 +213,8 @@ export function Performance({ portfolio: p, budget, onOpenAccount }: Body) {
           </p>
         )}
       </Panel>
-      <Panel title={t("By account")}>
+      </details>
+      <Panel title={t("By account")} aside={m && monthName(m.month)}>
         <ReportTable wide>
           <table className="fixed" style={table.style}>
             {table.cols}
@@ -212,7 +231,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount }: Body) {
               </tr>
             </thead>
             <tbody>
-              {p.accounts.map((a) => (
+              {accounts.map((a) => (
                 <tr key={a.accountId}>
                   <td>
                     {onOpenAccount ? (
@@ -237,11 +256,11 @@ export function Performance({ portfolio: p, budget, onOpenAccount }: Body) {
               <tr>
                 <th>{t("Total")}</th>
                 <th />
-                <th className="num">{money(total.start)}</th>
-                <th className="num">{signed(total.put)}</th>
-                <th className="num">{signed(total.gain)}</th>
-                <th className="num">{rate(total.rate)}</th>
-                <th className="num">{money(total.end)}</th>
+                <th className="num">{money(subtotal.start)}</th>
+                <th className="num">{signed(subtotal.put)}</th>
+                <th className="num">{signed(subtotal.gain)}</th>
+                <th className="num">{rate(subtotal.rate)}</th>
+                <th className="num">{money(subtotal.end)}</th>
                 <th aria-hidden />
               </tr>
             </tfoot>
@@ -278,7 +297,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount }: Body) {
   );
 }
 
-type Split = "kind" | "account" | "currency";
+type Split = "type" | "kind" | "account" | "currency";
 /** The engine's names for holdings a source gave no kind for; here they go by the Balance sheet's name for them. */
 const UNKINDED = ["Holdings", "Other holdings"];
 const OTHER_INVESTMENTS = msg("Other investments");
@@ -293,24 +312,47 @@ function kindsOf(byKind: PortfolioPart[]) {
 const FIRST = 10;
 
 /** What the investments are in today, across the accounts: by kind, account or currency, and the largest holdings. */
-export function Allocation({ portfolio: p, budget }: Body) {
+export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
   const [by, setBy] = useState<Split>("kind");
   const [all, setAll] = useState(false);
   const table = useReportColumns("allocation", 5, 230);
   const name = nameIn(budget);
   const a = p.allocation;
+  const [filter, setFilter] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [inspect, setInspect] = useState<string | null>(null);
+  const select = (key: string) => { setFilter(filter === key ? null : key); setAll(false); };
+  const positive = a.positiveTotal ?? a.total;
+  const selected = filter ?? preview;
+  const net = a.net ?? a.total;
   // Cash and accrued income are among the kinds.
-  const parts = by === "kind" ? kindsOf(a.byKind) : by === "account" ? a.byAccount : a.byCurrency;
-  const label = (key: string) => (by === "kind" ? (key === OTHER_INVESTMENTS ? t(OTHER_INVESTMENTS) : kindName(key)) : by === "account" ? name(key) : key);
-  const { coloured, folded } = ranked(parts.map((x) => ({ ...x, label: label(x.key) })));
+  const legacy = by === "type" ? a.byInstrument ?? [] : by === "kind" ? kindsOf(a.byKind) : by === "account" ? a.byAccount : a.byCurrency;
+  const groups = new Map<string, number>();
+  const keyOf = (x: NonNullable<typeof a.components>[number]) => by === "account" ? x.accountId : by === "currency" ? x.currency :
+    by === "type" ? x.instrument || x.kind : UNKINDED.includes(x.kind) ? OTHER_INVESTMENTS : x.kind;
+  for (const c of a.components ?? []) if (c.value > 0) groups.set(keyOf(c), (groups.get(keyOf(c)) ?? 0) + c.value);
+  const parts: PortfolioPart[] = a.components ? Array.from(groups, ([key,value]) => ({key,value,share:value/positive,
+    amount:legacy.find(r => r.key === key && r.value === value)?.amount})).sort((x,y) => y.value - x.value) : legacy;
+  const matching = p.holdings.flatMap(h => {
+    if (!filter) return [h];
+    if (by === "account") {
+      const row = positionIn(h, filter, positive);
+      return row ? [row] : [];
+    }
+    const key = by === "type" ? h.instrument || h.group : by === "currency" ? h.currency : UNKINDED.includes(h.group) ? OTHER_INVESTMENTS : h.group;
+    return key === filter ? [h] : [];
+  });
+  const detail = matching.find(h => h.key === inspect);
+  const label = (key: string) => (by === "kind" || by === "type" ? (key === OTHER_INVESTMENTS ? t(OTHER_INVESTMENTS) : kindName(key)) : by === "account" ? name(key) : key);
+  const { coloured } = ranked(parts.map((x) => ({ ...x, label: label(x.key) })));
   const largest = p.holdings[0];
-  const shown = all ? p.holdings : p.holdings.slice(0, FIRST);
-  const cashShare = a.total > 0 ? Math.max(0, a.cash) / a.total : null;
+  const shown = all ? matching : matching.slice(0, FIRST);
+  const cashShare = positive > 0 ? Math.max(0, a.cash) / positive : null;
   return (
     <>
       <Tiles
         items={[
-          { label: t("Holdings"), value: a.count, note: fmt(a.total) },
+          { label: t("Holdings"), value: a.count, note: fmt(net) },
           { label: t("Largest holding"), value: part(a.largestShare), note: largest ? largest.name || largest.symbol : undefined },
           { label: t("Top five holdings"), value: part(a.topFiveShare) },
           { label: t("Cash"), value: part(cashShare), note: fmt(a.cash) },
@@ -322,25 +364,40 @@ export function Allocation({ portfolio: p, budget }: Body) {
           <Tabs<Split>
             label={t("Show")}
             value={by}
-            onChange={setBy}
+            onChange={x => { setBy(x); setFilter(null); setPreview(null); }}
             tabs={[
               { id: "kind", label: t("By kind") },
+              ...(a.byInstrument ? [{id:"type" as const, label:t("Type")}] : []),
               { id: "account", label: t("By account") },
               { id: "currency", label: t("By currency") },
             ]}
           />
         }
       >
+        {detail && <HoldingDetails h={detail} budget={budget} portfolio={p} basis={t("Positive balances")} denominator={positive} close={() => setInspect(null)} onOpenAccount={onOpenAccount} />}
+        {filter && <div className="report-points" role="status">
+          <button className="link-button" onClick={() => setFilter(null)}>{t("All holdings")}</button>
+          {label(filter)} · {matching.length} · {money(sum(matching.map(h => h.value)))}
+          {by === "kind" && a.byInstrument?.filter(x => x.parent === filter).map(x => <button className="secondary" key={x.key}
+            onClick={() => { setBy("type"); setFilter(x.key); }}>{kindName(x.key)} · {part(x.value / (groups.get(filter) || 1))}</button>)}
+        </div>}
+        {a.components?.filter(x => x.value < 0 && (!filter || keyOf(x) === filter)).map((x,i) =>
+          <p className="negative" key={i}>{label(keyOf(x))} · {name(x.accountId)} · {x.currency} · {money(x.value)}</p>)}
+        {a.balance != null && <details className="report-disclosure"><summary>{t("Account balance")} · {money(a.balance)}</summary>
+          {p.accounts.map(x => <p key={x.accountId}>{name(x.accountId)} · {t("Prices from")} {formatDate(x.asOf)}</p>)}
+          <p>{t("Net at statement dates")} {money(net)} · {t("Difference")} {signed(a.balance - net)}</p>
+        </details>}
         {coloured.length ? (
           <div className="donut-layout">
             <Donut
-              slices={folded.filter((x) => x.value > 0)}
+              key={by} selected={selected} onPreview={setPreview} onSelect={select} slices={coloured.filter((x) => x.value > 0)}
               label={by === "kind" ? t("By kind") : by === "account" ? t("By account") : t("By currency")}
               format={fmt}
-              center={{ value: money(a.total), label: t("Value") }}
+              center={{ value: money(net), label: a.net == null ? t("Value") : t("Net at statement dates") }}
             />
-            <BarList
+            <BarList selected={selected} onPreview={setPreview}
               rows={coloured.map((x) => ({
+                onSelect: () => select(x.key),
                 key: x.key,
                 label: x.label,
                 // A currency's own amount, under it, where it isn't the budget's.
@@ -389,7 +446,7 @@ export function Allocation({ portfolio: p, budget }: Body) {
                   return (
                     <tr key={h.key}>
                       <td title={[h.name || h.symbol, about].filter(Boolean).join(" · ")}>
-                        {h.name || h.symbol}
+                        <button className="link-button" onClick={() => setInspect(h.key)}>{h.name || h.symbol}</button>
                         {about && <small className="sub-line">{about}</small>}
                       </td>
                       <td>{list(h.accounts.map(name))}</td>
@@ -404,10 +461,10 @@ export function Allocation({ portfolio: p, budget }: Body) {
               </tbody>
             </table>
           </ReportTable>
-          {p.holdings.length > FIRST && (
+          {matching.length > FIRST && (
             <p className="help report-note">
               <button className="link-button" onClick={() => setAll(!all)}>
-                {all ? t("Show fewer") : t("Show all {count}", { count: p.holdings.length })}
+                {all ? t("Show fewer") : t("Show all {count}", { count: matching.length })}
               </button>
             </p>
           )}
@@ -418,8 +475,12 @@ export function Allocation({ portfolio: p, budget }: Body) {
 }
 
 /** What the investments paid and what they cost to hold: dividends and interest against tax, fees and commissions. */
-export function Earnings({ portfolio: p, budget }: Body) {
+export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
   const inc = p.income;
+  const point = usePoint(inc.months.map(m => m.month));
+  const [inspect, setInspect] = useState<string | null>(null);
+  const detail = p.holdings.find(h => h.key === inspect);
+  const pinned = inc.months[point.index];
   // Amounts that are none of the four have a column only where there are any.
   const other = inc.months.some((m) => m.other !== 0);
   // Commissions have a series and a column where a statement gives them by month.
@@ -443,7 +504,7 @@ export function Earnings({ portfolio: p, budget }: Body) {
   const name = nameIn(budget);
   // By month where they are known that way, and a statement's one figure for the other accounts.
   const byMonth = sum(inc.months.map((m) => m.commissions ?? 0));
-  const commissions = byMonth + sum(inc.commissions.map((c) => c.amount));
+  const commissions = inc.untied == null ? byMonth + sum(inc.commissions.map((c) => c.amount)) : byMonth;
   const earned = inc.dividends + inc.interest;
   const costs = inc.tax + inc.fees + commissions;
   const net = earned + costs + inc.other;
@@ -457,13 +518,22 @@ export function Earnings({ portfolio: p, budget }: Body) {
     ...(other ? [{ key: "other", label: t("Other"), color: OTHER, values: inc.months.map((m) => m.other) }] : []),
   ].filter((s) => s.values.some((v) => v !== 0));
   // Each account over the range, its trades' commissions among its costs.
-  const rows = inc.byAccount.map((a) => {
+  const rows = inc.byAccount.flatMap((account) => {
+    const a = pinned ? account.months?.find(x => x.month === pinned.month) : account;
+    if (!a) return [];
+    const statement = inc.untied != null && inc.commissions.some(c => c.accountId === account.accountId);
     const earned = a.dividends + a.interest;
-    const costs = a.tax + a.fees + (a.commissions ?? 0);
-    return { id: a.accountId, earned, costs, net: earned + costs + a.other };
+    const costs = a.tax + a.fees + (statement ? 0 : a.commissions ?? 0);
+    return [{ id: account.accountId, earned, costs, net: earned + costs + a.other }];
   });
   const cell = (n: number): ReactNode => (n === 0 ? money(0) : signed(n));
-  const shownHoldings = all ? inc.byHolding : inc.byHolding.slice(0, FIRST);
+  const payers = !pinned ? inc.byHolding : inc.byHolding.flatMap(h => {
+    const rows = h.payments?.filter(r => r.month === pinned.month);
+    if (!rows?.length) return [];
+    const dividends = sum(rows.map(x => x.dividends));
+    return [{...h, dividends, tax:sum(rows.map(x => x.tax)), yield:h.value && h.value > 0 ? dividends / h.value : null}];
+  });
+  const shownHoldings = all ? payers : payers.slice(0, FIRST);
   return (
     <>
       <Tiles
@@ -482,7 +552,9 @@ export function Earnings({ portfolio: p, budget }: Body) {
       />
       {inc.months.length > 0 && (
         <Panel title={t("By month")}>
-          <ColumnChart months={keys} series={series} label={t("Income and costs")} format={(v) => `${v > 0 ? "+" : ""}${fmt(v)}`} height={220} />
+          {detail && <HoldingDetails h={detail} budget={budget} portfolio={p} basis={t("Positive balances")} denominator={p.allocation.positiveTotal ?? p.allocation.total} close={() => setInspect(null)} onOpenAccount={onOpenAccount} month={point.selected} />}
+          <PointControls point={point}>{pinned && <>{t("Dividends and interest")} {money(pinned.dividends + pinned.interest)} · {t("Fees, tax and commissions")} {money(pinned.tax + pinned.fees + (pinned.commissions ?? 0))}</>}</PointControls>
+          <ColumnChart selection={point} months={keys} series={series} label={t("Income and costs")} format={(v) => `${v > 0 ? "+" : ""}${fmt(v)}`} height={220} />
           <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
           <ReportTable>
             <table className="fixed" style={months.style}>
@@ -506,8 +578,8 @@ export function Earnings({ portfolio: p, budget }: Body) {
                   // A month with nothing in it is on the chart, not in the table.
                   if (![m.dividends, m.interest, m.tax, m.fees, m.other, m.commissions].some(Boolean)) return null;
                   return (
-                    <tr key={m.month}>
-                      <td>{monthName(m.month, "short")}</td>
+                    <tr key={m.month} data-picked={m.month === point.selected}>
+                      <td><button className="link-button" onClick={() => point.onSelect(m.month)}>{monthName(m.month, "short")}</button></td>
                       <td className="num">{cell(m.dividends)}</td>
                       <td className="num">{cell(m.interest)}</td>
                       <td className="num">{cell(m.tax)}</td>
@@ -566,15 +638,16 @@ export function Earnings({ portfolio: p, budget }: Body) {
               <tfoot>
                 <tr>
                   <th>{t("Total")}</th>
-                  <th className="num">{cell(earned)}</th>
-                  <th className="num">{cell(costs)}</th>
-                  <th className="num">{cell(net)}</th>
+                  <th className="num">{cell(sum(rows.map(r => r.earned)))}</th>
+                  <th className="num">{cell(sum(rows.map(r => r.costs)))}</th>
+                  <th className="num">{cell(sum(rows.map(r => r.net)))}</th>
                   <th aria-hidden />
                 </tr>
               </tfoot>
             </table>
           </ReportTable>
         )}
+        {!pinned && inc.byAccount.filter(x => x.untied).map(x => <p key={x.accountId}>{name(x.accountId)} · {t("Unattributed dividends")} {money(x.untied!)}</p>)}
         {inc.commissions.map((c) => (
           <p className="help report-note" key={`${c.accountId}:${c.from}`}>
             {name(c.accountId)} · {t("Commissions on trades")} {signed(c.amount)} ·{" "}
@@ -601,7 +674,8 @@ export function Earnings({ portfolio: p, budget }: Body) {
                 {shownHoldings.map((h) => (
                   <tr key={h.key}>
                     <td title={h.name || h.symbol}>
-                      {h.name || h.symbol}
+                      {h.value != null ? <button className="link-button" onClick={() => setInspect(h.key)}>{h.name || h.symbol}</button> :
+                        <>{h.name || h.symbol}<small className="sub-line">{t("Not among current holdings")}</small></>}
                       {h.name && h.name !== h.symbol && <span className="muted">{` · ${h.symbol}`}</span>}
                     </td>
                     <td className="num">{cell(h.dividends)}</td>

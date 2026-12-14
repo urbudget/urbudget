@@ -1,3 +1,4 @@
+import { HoldingDetails } from "./reports/Inspection";
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   Banknote,
@@ -1258,6 +1259,9 @@ export function HoldingsHeader({
     </>
   );
   // The engine's figures for the page, read when the account or the budget changes.
+  const [grouping, setGrouping] = useState<"kind" | "type" | "currency">("kind");
+  const [partKey, setPartKey] = useState<string | null>(null);
+  const [inspect, setInspect] = useState<string | null>(null);
   const p = page.data;
   // Figures of the budget before an edit, while they're read again or after that failed.
   const heldFigures = !page.current;
@@ -1291,7 +1295,8 @@ export function HoldingsHeader({
   const paid = p.earned;
   const other = p.accrued;
   // What it's made of, among the parts worth something: a short option isn't a share of it.
-  const kinds = sums.byKind.filter((part) => part.value > 0);
+  const kinds = (grouping === "currency" ? sums.byCurrency : grouping === "type" ? sums.byInstrument ?? [] : sums.byKind).filter((part) => part.value > 0);
+  const selectPart = (key:string) => setPartKey(key === partKey ? null : key);
   const currencies = sums.byCurrency.filter((part) => part.value > 0);
   // A part of the account; kept left to right, so "<1%" reads the same in Arabic.
   const share = (part: number | null) => (part === null ? null : <span dir="ltr">{percent(part)}</span>);
@@ -1304,7 +1309,7 @@ export function HoldingsHeader({
     </span>
   );
   const rate = (r: number | null) => (r === null ? null : <span dir="ltr">{percent(r, true)}</span>);
-  const sorted = [...p.holdings].sort((a, b) => {
+  const sorted = p.holdings.filter(h => !partKey || partKey === (grouping === "type" ? h.instrument || h.group : grouping === "currency" ? h.currency : h.group)).sort((a, b) => {
     const by =
       sort.key === "name"
         ? a.name.localeCompare(b.name)
@@ -1429,6 +1434,7 @@ export function HoldingsHeader({
       </span>
     ) : null;
   const positionKey = (h: HoldingsPage["holdings"][number]) => `${h.symbol}:${h.currency}:${h.one}`;
+  const detail = p.holdings.find(h => positionKey(h) === inspect);
   const charted = dates.length > 2;
   const pick = (next: Chart) => {
     store(CHART, next);
@@ -1615,21 +1621,30 @@ export function HoldingsHeader({
           <h3>{t("What it holds")}</h3>
           {p.holdings.length > 0 && <span className="holdings-label">{tn(p.holdings.length, "{count} holding", "{count} holdings")}</span>}
         </div>
+        {detail && <HoldingDetails budget={budget} close={() => setInspect(null)} basis={account.name} denominator={p.total} h={{
+          ...detail,key:positionKey(detail),share:detail.share ?? 0,accounts:[account.id],cost:detail.cost ?? null,
+          byAccount:[{...detail,accountId:account.id,asOf:p.asOf,amount:detail.amount ?? null,cost:detail.cost ?? null}]
+        }} />}
+        <div className="report-points">
+          <Tabs<"kind" | "type" | "currency"> label={t("Show")} value={grouping} onChange={v => {setGrouping(v);setPartKey(null);}}
+            tabs={[{id:"kind",label:t("By kind")},...(sums.byInstrument ? [{id:"type" as const,label:t("Type")}] : []),{id:"currency",label:t("By currency")}]} />
+          {partKey && <button className="link-button" onClick={() => setPartKey(null)}>{t("All holdings")}</button>}
+        </div>
         <div className="holdings-alloc">
-          {kinds.length > 1 && (
+          {kinds.length > 0 && (
             <div className="holdings-ring">
-              <Donut
+              {kinds.length > 1 && <Donut key={grouping} selected={partKey} onSelect={selectPart}
                 slices={kinds.map((part) => ({ key: part.key, label: kindName(part.key), value: part.value, color: kindColour(part.key) }))}
                 label={t("What the account is made of, by kind")}
                 format={(v) => money(v)}
                 center={{ value: percent(kinds[0].share), label: kindName(kinds[0].key) }}
                 size={124}
-              />
+              />}
               <ul className="holdings-kinds" aria-label={t("By kind")}>
                 {kinds.map((part) => (
                   <li key={part.key}>
                     <i aria-hidden style={{ background: kindColour(part.key) }} />
-                    {kindName(part.key)} <span className="amount">{money(part.value)}</span> <span dir="ltr">{percent(Math.max(part.share, 0))}</span>
+                    <button className="link-button" aria-pressed={partKey === part.key} onClick={() => selectPart(part.key)}>{kindName(part.key)}</button> <span className="amount">{money(part.value)}</span> <span dir="ltr">{percent(Math.max(part.share, 0))}</span>
                   </li>
                 ))}
               </ul>
@@ -1667,13 +1682,13 @@ export function HoldingsHeader({
                       <div className="holdings-holding">
                         <Badge group={group} symbol={h.symbol} colour={kindColour(group)} />
                         <div>
-                          <span className="holdings-name">{h.name}</span>
+                          <button className="holdings-name link-button" onClick={() => setInspect(positionKey(h))}>{h.name}</button>
                           <small>
                             {whatItIs(h) && `${whatItIs(h)} · `}
                             <span dir="ltr">
                               {/* A bond's name is its symbol, and an option's code only spells its
                                   name out again at length: the symbol is shown when it adds something. */}
-                              {h.name !== h.symbol && h.symbol.length <= 12 ? `${h.symbol} · ` : ""}
+                              {h.name !== h.symbol ? `${h.symbol} · ` : ""}
                               {plain(h.quantity)} × {plain(h.price)} {h.currency}
                             </span>
                           </small>
