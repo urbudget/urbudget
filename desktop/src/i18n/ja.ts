@@ -3,6 +3,7 @@
 import type { Catalog } from "./index";
 
 export const ja: Catalog = {
+  "Use report settings": "レポートの設定を使用",
   "All holdings": "すべての保有銘柄",
   "Whole range": "全期間",
   "Previous": "前へ",

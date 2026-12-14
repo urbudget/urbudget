@@ -1376,3 +1376,18 @@ rect.heat-cell.selectable {
   .section-bar i { transition: width 240ms ease-out, margin-left 240ms ease-out; }
   .bar-list button, .report-body tr { transition: background-color 110ms; }
 }
+
+.chart-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 2px 5px;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.chart-legend button[aria-pressed="false"] { text-decoration: line-through; }
+.chart-legend button[aria-pressed="false"] i { opacity: .45; }

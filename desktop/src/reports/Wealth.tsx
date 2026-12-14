@@ -55,20 +55,27 @@ export function netWorthChanges(data: ReportData, opening: number) {
 function PerformanceLink({ scope, month, origin }: { scope: Scope; month?: string; origin: string }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
-  const ids = holdingAccounts(scope.budget).filter(a => inNetWorth(a) && (!scope.accounts.size || scope.accounts.has(a.id))).map(a => a.id);
-  const filter = { from: scope.from, to: scope.to, accountIds: ids, categoryIds: [] };
+  const [useSettings, setUseSettings] = useState(false);
+  const selected = holdingAccounts(scope.budget).filter(a => !scope.accounts.size || scope.accounts.has(a.id));
+  const ids = selected.filter(inNetWorth).map(a => a.id);
+  // The override never touches the saved account exclusions, period or remembered view.
+  const accountIds = useSettings ? selected.map(a => a.id) : ids;
+  const filter = { from: scope.from, to: scope.to, accountIds, categoryIds: [] };
   const page = usePortfolio(scope.budget, filter, open && ids.length > 0);
   if (!ids.length) return null;
   return <>
-    <button className="link-button" onClick={() => setOpen(true)}>{t("View performance")}</button>
+    <button className="link-button" onClick={() => { setUseSettings(false); setError(""); setOpen(true); }}>{t("View performance")}</button>
     {open && <Modal title={t("Performance")} close={() => setOpen(false)} wide>
-      <div className="report-points">{origin} · {monthName(scope.from)} – {monthName(scope.to)}
+      <div className="report-points">{useSettings ? t("Investments") : origin} · {monthName(scope.from)} – {monthName(scope.to)}
+        {!useSettings && selected.length !== ids.length && (
+          <button className="link-button" onClick={() => { setError(""); setUseSettings(true); }}>{t("Use report settings")}</button>
+        )}
         <button className="link-button" onClick={() => setOpen(false)}>{t("Back")}</button>
         {page.current && <button className="link-button" onClick={() => void api.exportInvestments(scope.budget, filter).catch(e => setError(String(e)))}>{t("Export CSV")}</button>}
       </div>
       {error && <p role="alert">{error}</p>}
       {page.error && <p role="alert">{page.error} <button onClick={page.retry}>{t("Retry report")}</button></p>}
-      {page.data ? <Held when={!page.current}><Performance budget={scope.budget} portfolio={page.data} initialMonth={month} onOpenAccount={scope.onOpenAccount} /></Held> : !page.error && <Placeholder />}
+      {page.data ? <Held when={!page.current}><Performance key={JSON.stringify(accountIds)} budget={scope.budget} portfolio={page.data} initialMonth={month} onOpenAccount={scope.onOpenAccount} /></Held> : !page.error && <Placeholder />}
     </Modal>}
   </>;
 }
@@ -268,8 +275,9 @@ export function NetWorth({ scope }: { scope: Scope }) {
 export function BalanceSheet({ scope }: { scope: Scope }) {
   const { budget, accounts } = scope;
   const included = budget.accounts.filter(a => inNetWorth(a) && (!accounts.size || accounts.has(a.id)));
-  const holds = holdingAccounts(budget).some(a => included.includes(a));
-  const accountIds = accounts.size ? [...accounts].filter(id => included.some(a => a.id === id)) :
+  const includedIds = new Set(included.map(a => a.id));
+  const holds = holdingAccounts(budget).some(a => includedIds.has(a.id));
+  const accountIds = accounts.size ? [...accounts].filter(id => includedIds.has(id)) :
     included.length === budget.accounts.length ? [] : included.map(a => a.id);
   const portfolio = usePortfolio(budget, { from: scope.from, to: scope.to, accountIds }, holds);
   if (holds && !portfolio.data && !portfolio.error) return <Placeholder height={320} />;

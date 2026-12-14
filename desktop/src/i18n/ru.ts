@@ -3,6 +3,7 @@
 import type { Catalog } from "./index";
 
 export const ru: Catalog = {
+  "Use report settings": "Использовать настройки отчёта",
   "All holdings": "Все позиции",
   "Whole range": "Весь период",
   "Previous": "Назад",

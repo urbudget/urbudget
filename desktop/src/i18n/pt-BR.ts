@@ -3,6 +3,7 @@
 import type { Catalog } from "./index";
 
 export const ptBR: Catalog = {
+  "Use report settings": "Usar configurações do relatório",
   "All holdings": "Todas as posições",
   "Whole range": "Todo o período",
   "Previous": "Anterior",

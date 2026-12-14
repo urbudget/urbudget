@@ -6,6 +6,7 @@
 import type { Catalog } from "./index";
 
 export const ar: Catalog = {
+  "Use report settings": "استخدام إعدادات التقرير",
   "All holdings": "كل الحيازات",
   "Whole range": "الفترة كاملة",
   "Previous": "السابق",

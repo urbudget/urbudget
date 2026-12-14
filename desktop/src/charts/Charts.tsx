@@ -98,18 +98,21 @@ function Tooltip({ x, y, width, title, rows }: { x: number; y: number; width: nu
 }
 
 /** Legend keys mirror the marks: boxes for bars, short lines for lines (dashed for dashed lines). */
-export function Legend({ items }: { items: { label: string; color: string; line?: boolean; dashed?: boolean }[] }) {
+export function Legend({ items }: { items: { key?: string; label: string; color: string; line?: boolean; dashed?: boolean; visible?: boolean; toggle?: () => void }[] }) {
   return (
     <ul className="chart-legend">
-      {items.map((i) => (
-        <li key={i.label}>
+      {items.map((i) => {
+        const content = <>
           <i
             className={i.line ? `key-line${i.dashed ? " dashed" : ""}` : "key-box"}
             style={i.dashed ? { color: i.color } : { background: i.color }}
           />
           {i.label}
-        </li>
-      ))}
+        </>;
+        return <li key={i.key ?? i.label}>
+          {i.toggle ? <button type="button" aria-pressed={i.visible} onClick={i.toggle}>{content}</button> : content}
+        </li>;
+      })}
     </ul>
   );
 }
@@ -193,7 +196,7 @@ export function ColumnChart({
   selection?: PointSelection;
   months: string[];
   series: Series[];
-  line?: { label: string; color: string; values: (number | null)[] };
+  line?: { label: string; color: string; values: (number | null)[]; dashed?: boolean };
   average?: { label: string; value: number };
   grouped?: boolean;
   height?: number;
@@ -290,7 +293,7 @@ export function ColumnChart({
         )}
         {linePath && (
           <g>
-            <path strokeDasharray={selection ? "6 4" : undefined} d={linePath} fill="none" stroke={line!.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+            <path strokeDasharray={line?.dashed ? "6 4" : undefined} d={linePath} fill="none" stroke={line!.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
             {lastLine >= 0 && (
               <circle cx={x(lastLine)} cy={y(line!.values[lastLine]!)} r={4} fill={line!.color} className="chart-dot" />
             )}

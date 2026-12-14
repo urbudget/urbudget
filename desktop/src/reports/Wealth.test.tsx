@@ -441,3 +441,36 @@ it("keeps the accounts' lines for an earlier range, and where the holdings don't
   expect(named("Pension")).not.toBeNull();
   expect(named("Apple Inc")).not.toBeNull();
 });
+
+it("keeps excluded accounts out of linked performance until report settings are requested", async () => {
+  const s = scope(investingReport());
+  s.budget.accounts.find(a => a.id === "pension")!.netWorth = false;
+  s.accounts = new Set(["broker", "pension", "checking"]);
+  const scoped = portfolio();
+  scoped.accounts = scoped.accounts.filter(a => a.accountId === "broker");
+  read.mockReset().mockResolvedValueOnce(scoped).mockResolvedValueOnce(portfolio());
+  render(<NetWorth scope={s} />);
+  fireEvent.click(screen.getByRole("button", { name: "View performance" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await dialog.findByText("By account");
+  expect(read.mock.calls[0][2].filter.accountIds).toEqual(["broker"]);
+  const baseline = dialog.getByRole("button", { name: "Money put in" });
+  fireEvent.click(baseline);
+  expect(baseline.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(dialog.getByRole("button", { name: "Use report settings" }));
+  await dialog.findByRole("cell", { name: "Pension" });
+  expect(read.mock.calls[1][2].filter.accountIds).toEqual(["broker", "pension"]);
+  fireEvent.click(dialog.getByRole("button", { name: "Back" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect([...s.accounts]).toEqual(["broker", "pension", "checking"]);
+});
+
+it("never broadens an empty net-worth scope to every investment account", () => {
+  const s = scope(investingReport());
+  s.budget.accounts.find(a => a.id === "pension")!.netWorth = false;
+  s.accounts = new Set(["pension"]);
+  read.mockClear();
+  render(<NetWorth scope={s} />);
+  expect(screen.queryByRole("button", { name: "View performance" })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+});

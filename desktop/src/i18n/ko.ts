@@ -3,6 +3,7 @@
 import type { Catalog } from "./index";
 
 export const ko: Catalog = {
+  "Use report settings": "보고서 설정 사용",
   "All holdings": "모든 보유 종목",
   "Whole range": "전체 기간",
   "Previous": "이전",

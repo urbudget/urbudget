@@ -3,6 +3,7 @@
 import type { Catalog } from "./index";
 
 export const zhHant: Catalog = {
+  "Use report settings": "使用報表設定",
   "All holdings": "全部持倉",
   "Whole range": "整個期間",
   "Previous": "上一個",

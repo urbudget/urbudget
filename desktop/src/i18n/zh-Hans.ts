@@ -3,6 +3,7 @@
 import type { Catalog } from "./index";
 
 export const zhHans: Catalog = {
+  "Use report settings": "使用报表设置",
   "All holdings": "全部持仓",
   "Whole range": "整个期间",
   "Previous": "上一个",

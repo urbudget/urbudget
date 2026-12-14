@@ -3,6 +3,7 @@
 import type { Catalog } from "./index";
 
 export const fr: Catalog = {
+  "Use report settings": "Utiliser les réglages du rapport",
   "All holdings": "Toutes les positions",
   "Whole range": "Toute la période",
   "Previous": "Précédent",

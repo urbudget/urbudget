@@ -248,6 +248,7 @@ export function Forecast({
     [data, accounts, start, through],
   );
 
+  const [showKnown, setShowKnown] = useState(true);
   const point = usePoint(view?.days ?? [], undefined, accountKey);
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useVirtualRows(scroller, view?.rows.length ?? 0, ROW);
@@ -345,7 +346,7 @@ export function Forecast({
           keys={view.days}
           series={[
             { key: "forecast", label: t("Forecast"), color: SERIES(0), values: forecast },
-            { key: "known", label: t("Known transactions only"), color: SERIES(1), values: view.knownLine, dashed: true },
+            ...(showKnown ? [{ key: "known", label: t("Known transactions only"), color: SERIES(1), values: view.knownLine, dashed: true }] : []),
           ]}
           label={tn(
             Number(ahead),
@@ -367,7 +368,8 @@ export function Forecast({
         <Legend
           items={[
             { label: t("Forecast"), color: SERIES(0), line: true },
-            { label: t("Known transactions only"), color: SERIES(1), line: true, dashed: true },
+            { key: "known", label: t("Known transactions only"), color: SERIES(1), line: true, dashed: true,
+              visible: showKnown, toggle: () => setShowKnown(v => !v) },
           ]}
         />
         <div className="forecast-assumption">

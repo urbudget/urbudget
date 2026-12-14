@@ -3,6 +3,7 @@
 import type { Catalog } from "./index";
 
 export const tr: Catalog = {
+  "Use report settings": "Rapor ayarlarını kullan",
   "All holdings": "Tüm varlıklar",
   "Whole range": "Tüm dönem",
   "Previous": "Önceki",

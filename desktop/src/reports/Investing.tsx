@@ -115,6 +115,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
   const name = nameIn(budget);
   const { total } = p;
   const months = p.months.map((m) => m.month);
+  const [showBaseline, setShowBaseline] = useState(true);
   const [measure, setMeasure] = useState<"value" | "gain" | "rate">("value");
   const point = usePoint(months, initialMonth, JSON.stringify(p.accounts.map(a => a.accountId)));
   const m = p.months[point.index];
@@ -176,15 +177,16 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
           selection={point}
           months={months}
           series={series}
-          line={{ label: t("Money put in"), color: "var(--text)", values: putIn }}
+          line={showBaseline ? { label: t("Money put in"), color: "var(--text)", values: putIn, dashed: true } : undefined}
           label={t("Value")}
           format={fmt}
           height={260}
         />
         <Legend
           items={[
-            ...series.map((s) => ({ label: s.label, color: s.color })),
-            { label: t("Money put in"), color: "var(--text)", line: true },
+            ...series.map((s) => ({ key: s.key, label: s.label, color: s.color })),
+            { key: "baseline", label: t("Money put in"), color: "var(--text)", line: true,
+              dashed: true, visible: showBaseline, toggle: () => setShowBaseline(v => !v) },
           ]}
         />
         </> : <LinesChart key={measure} selection={point} keys={months} height={260}
@@ -347,6 +349,8 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
   const { coloured } = ranked(parts.map((x) => ({ ...x, label: label(x.key) })));
   const largest = p.holdings[0];
   const shown = all ? matching : matching.slice(0, FIRST);
+  const selectedComponents = a.components?.filter(c => keyOf(c) === filter);
+  const selectedTotal = selectedComponents ? sum(selectedComponents.map(c => c.value)) : sum(matching.map(h => h.value));
   const cashShare = positive > 0 ? Math.max(0, a.cash) / positive : null;
   return (
     <>
@@ -377,7 +381,7 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
         {detail && <HoldingDetails h={detail} budget={budget} portfolio={p} basis={t("Positive balances")} denominator={positive} close={() => setInspect(null)} onOpenAccount={onOpenAccount} />}
         {filter && <div className="report-points" role="status">
           <button className="link-button" onClick={() => setFilter(null)}>{t("All holdings")}</button>
-          {label(filter)} · {matching.length} · {money(sum(matching.map(h => h.value)))}
+          {label(filter)} · {matching.length} · {money(selectedTotal)}
           {by === "kind" && a.byInstrument?.filter(x => x.parent === filter).map(x => <button className="secondary" key={x.key}
             onClick={() => { setBy("type"); setFilter(x.key); }}>{kindName(x.key)} · {part(x.value / (groups.get(filter) || 1))}</button>)}
         </div>}
@@ -391,7 +395,7 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
           <div className="donut-layout">
             <Donut
               key={by} selected={selected} onPreview={setPreview} onSelect={select} slices={coloured.filter((x) => x.value > 0)}
-              label={by === "kind" ? t("By kind") : by === "account" ? t("By account") : t("By currency")}
+              label={by === "kind" ? t("By kind") : by === "type" ? t("Type") : by === "account" ? t("By account") : t("By currency")}
               format={fmt}
               center={{ value: money(net), label: a.net == null ? t("Value") : t("Net at statement dates") }}
             />
@@ -408,7 +412,7 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
               }))}
               color={SERIES(0)}
               format={fmt}
-              label={by === "kind" ? t("By kind") : by === "account" ? t("By account") : t("By currency")}
+              label={by === "kind" ? t("By kind") : by === "type" ? t("Type") : by === "account" ? t("By account") : t("By currency")}
             />
           </div>
         ) : (
