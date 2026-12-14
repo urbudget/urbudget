@@ -98,6 +98,7 @@ export function balanceSheet(
   const first = data.months[0],
     last = data.months[data.months.length - 1];
   const opening = data.openingAccounts ?? {};
+  const held = new Map<string, PortfolioAccount>((portfolio?.accounts ?? []).map((p) => [p.accountId, p]));
   const whole: AccountLine[] = accounts
     .filter((a) => (!chosen.size || chosen.has(a.id)) && a.id in last.accounts)
     .map((a) => {
@@ -108,7 +109,10 @@ export function balanceSheet(
       const type = accountType(a, end);
       // The balance decides the side, as it does for net worth: an overdrawn bank account is a
       // debt and a loan in credit is an asset. Debts read as what's owed; assets as what's held.
-      const debt = end === 0 ? isLiability(type) : end < 0;
+      // Short positions stay in their asset class even if they outweigh all long positions.
+      // Negative broker cash has already been split off as margin.
+      const short = held.get(a.id)?.endParts?.byKind.some(k => k.value < 0);
+      const debt = end === 0 ? isLiability(type) : end < 0 && !short;
       const section = debt === isLiability(type) ? sectionOf(type) : debt ? OVERDRAWN : IN_CREDIT;
       const sign = debt ? -1 : 1;
       return { a, section, debt, start: start * sign, end: end * sign, margin };
@@ -117,7 +121,6 @@ export function balanceSheet(
   const counted = whole.filter((l) => inNetWorth(l.a));
   const owned = counted.filter((l) => !l.debt),
     owed = counted.filter((l) => l.debt);
-  const held = new Map<string, PortfolioAccount>((portfolio?.accounts ?? []).map((p) => [p.accountId, p]));
   const startUnknown: Account[] = [],
     unsplit: Account[] = [];
   const one = (l: AccountLine, section = l.section): SheetLine => ({ key: l.a.id, a: l.a, section, part: "whole", start: l.start, end: l.end });

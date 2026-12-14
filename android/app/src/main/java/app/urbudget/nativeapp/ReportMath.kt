@@ -753,6 +753,8 @@ data class LinesModel(
     /** The month still under way (its stretch of line dashed), or -1. */
     val partial: Int = -1,
     val axis: ((Double) -> String)? = null,
+    /** What changed from one day to a later one, as two fingers on the chart compare them; none where a chart doesn't. */
+    val span: ((Int, Int) -> List<Readout>)? = null,
 ) {
     val opening: Int get() = if (partial == keys.lastIndex && keys.size > 1) keys.lastIndex - 1 else keys.lastIndex
 }
@@ -880,7 +882,74 @@ data class FigureRow(
     val style: RowStyle = RowStyle.Plain, val drill: DrillTarget? = null, val expand: String? = null,
     /** The fold the row is hidden behind until it's opened out; a More row's [expand] names the fold it opens. */
     val fold: String? = null, val security: String? = null, val positionAccount: String? = null,
+    /** What the row's list is put in order by ([orderedRows]): its balance, and how much that changed; none for a row that keeps its place. */
+    val amount: Long? = null, val change: Long? = null,
 )
+
+/** The orders a report's list can be put in: as the report lists it, by value or change (largest first), or by name. */
+object RowOrder {
+    const val LISTED = "listed"
+    const val VALUE = "value"
+    const val CHANGE = "change"
+    const val GAIN = "gain"
+    const val RATE = "rate"
+    const val NAME = "name"
+}
+
+/**
+ * A report's rows in [order]. Rows that stand alone (headings, totals, notes, the start of a month)
+ * stay where they are, and each run of rows between them is put in order: a group (an asset class,
+ * an account) takes its own rows with it, and they're put in the same order under it, its "Show all"
+ * still last, its first six showing and the rest folded again. By value or change the largest comes
+ * first; a row without the figure goes after those with it, in its listed place; by name, as the
+ * language sorts them.
+ */
+fun orderedRows(rows: List<FigureRow>, order: String, names: Comparator<String> = nameOrder()): List<FigureRow> {
+    if (order == RowOrder.LISTED || order !in setOf(RowOrder.VALUE, RowOrder.CHANGE, RowOrder.NAME)) return rows
+    val by: Comparator<FigureRow> = when (order) {
+        RowOrder.NAME -> Comparator { a, b -> names.compare(sortName(a.title), sortName(b.title)) }
+        else -> compareBy<FigureRow, Long?>(nullsLast(reverseOrder())) { if (order == RowOrder.CHANGE) it.change else it.amount }
+    }
+    // A group with its own rows, or a row of its own: what's put in order.
+    class Unit(val head: FigureRow, val own: MutableList<FigureRow> = mutableListOf(), val after: MutableList<FigureRow> = mutableListOf())
+    fun sortedOwn(unit: Unit): List<FigureRow> {
+        val fold = unit.own.firstNotNullOfOrNull { it.fold }
+        val sorted = unit.own.sortedWith(by)
+        return sorted.mapIndexed { i, r -> if (fold == null) r else r.copy(fold = if (i >= FOLD_ROWS) fold else null) } + unit.after
+    }
+    val out = ArrayList<FigureRow>(rows.size)
+    val run = mutableListOf<Unit>()
+    fun flush() { run.sortedWith { a, b -> by.compare(a.head, b.head) }.forEach { u -> out.add(u.head); out.addAll(sortedOwn(u)) }; run.clear() }
+    for (r in rows) {
+        val group = run.lastOrNull()?.takeIf { it.head.style == RowStyle.Group }
+        when {
+            group != null && r.style == RowStyle.Child -> group.own.add(r)
+            group != null && r.style == RowStyle.More -> group.after.add(r)
+            r.style == RowStyle.Group || (r.style == RowStyle.Plain && r.amount != null) -> run.add(Unit(r))
+            else -> { flush(); out.add(r) }
+        }
+    }
+    flush()
+    return out
+}
+
+/** A name as it's put in order: without the marks that keep it apart from right-to-left text around it. */
+private fun sortName(name: String): String = name.filterNot { it in "\u2066\u2067\u2068\u2069\u200E\u200F" }
+
+/** Names in the order the app's language sorts them. */
+fun nameOrder(): Comparator<String> = java.text.Collator.getInstance(Locale.getDefault()).apply { strength = java.text.Collator.SECONDARY }.let { c -> Comparator { a, b -> c.compare(a, b) } }
+
+/**
+ * Holdings or accounts in [order]: by value, gain or return, largest first (one without a return
+ * after those with one), or by name; [RowOrder.LISTED] as the report lists them.
+ */
+fun orderedHoldings(rows: List<HoldingRowModel>, order: String, names: Comparator<String> = nameOrder()): List<HoldingRowModel> = when (order) {
+    RowOrder.VALUE -> rows.sortedByDescending { it.amount }
+    RowOrder.GAIN -> rows.sortedByDescending { it.sign }
+    RowOrder.RATE -> rows.sortedWith(compareBy(nullsLast(reverseOrder())) { it.rateValue })
+    RowOrder.NAME -> rows.sortedWith { a, b -> names.compare(sortName(a.name), sortName(b.name)) }
+    else -> rows
+}
 
 /** A list's rows as shown: those folded away only once their fold is open. */
 fun shownRows(rows: List<FigureRow>, open: (String) -> Boolean): List<FigureRow> = rows.filter { row -> row.fold?.let(open) ?: true }
@@ -947,12 +1016,25 @@ data class NetWorthView(
     val monthRows: Map<String, List<FigureRow>> = emptyMap(), val performance: PerformanceView? = null,
 ) : ReportView { override val id get() = "networth" }
 
+@Immutable data class SheetBar(val zero: Float, val end: Float) {
+    /** Unsigned bars start at the reading edge. A signed scale always runs from low to high. */
+    fun forLayout(rtl: Boolean) = if (rtl && zero == 0f) SheetBar(1f, 1f - end) else this
+}
+
+/** A single scale within one side and grouping. Zero moves to the edge for a one-sided list. */
+internal fun sheetBars(amounts: Map<String, Long>): Map<String, SheetBar> {
+    val low = minOf(0L, amounts.values.minOrNull() ?: 0L).toDouble()
+    val high = maxOf(0L, amounts.values.maxOrNull() ?: 0L).toDouble()
+    val span = maxOf(1.0, high - low)
+    return amounts.mapValues { (_, amount) -> SheetBar((abs(low) / span).toFloat(), ((amount - low) / span).toFloat()) }
+}
+
 @Immutable
 data class BalanceSheetView(
     val tiles: List<Tile>, val ownTotal: String, val own: List<BarRowModel>, val oweTotal: String, val owe: List<BarRowModel>,
     val statementAside: String, val dates: String, val statement: List<FigureRow>, val help: String,
     val securities: Map<String, SecurityInfo> = emptyMap(), val performance: PerformanceView? = null,
-    val change: List<FigureRow> = emptyList(), val bars: Map<String, Float> = emptyMap(), val byAccount: List<FigureRow> = emptyList(),
+    val change: List<FigureRow> = emptyList(), val bars: Map<String, SheetBar> = emptyMap(), val byAccount: List<FigureRow> = emptyList(),
 ) : ReportView { override val id get() = "balance" }
 
 @Immutable data class AccountChip(val id: String, val name: String, val slot: Int?, val enabled: Boolean)
@@ -1427,7 +1509,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
         val start = data.openingAccounts?.get(a.id) ?: first.accounts[a.id] ?: 0L
         val end = last.accounts[a.id] ?: 0L
         FigureRow(a.id, accountTitle(a, outsideNetWorth = true), ctx.money(end - start),
-            Words[R.string.change_from_to, ctx.money(start), ctx.money(end)], if (end - start < 0) Tone.Negative else Tone.None)
+            Words[R.string.change_from_to, ctx.money(start), ctx.money(end)], if (end - start < 0) Tone.Negative else Tone.None, amount = end, change = end - start)
     } + FigureRow("__networth", netWorth, ctx.money(change), Words[R.string.change_from_to, ctx.money(opening), ctx.money(last.netWorth)], style = RowStyle.Total)
     // With investments, each month's change is what markets did and everything else (saving, debt paid down).
     val split = data.months.any { it.market != 0L }
@@ -1447,7 +1529,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
             val start = previous[a.id] ?: 0L
             val end = month.accounts[a.id] ?: 0L
             FigureRow(a.id, accountTitle(a, outsideNetWorth = true), ctx.signed(end - start),
-                Words[R.string.change_from_to, ctx.money(start), ctx.money(end)], toned(end - start))
+                Words[R.string.change_from_to, ctx.money(start), ctx.money(end)], toned(end - start), amount = end, change = end - start)
         }
     }.toMap()
     return NetWorthView(listOfNotNull(
@@ -1516,7 +1598,7 @@ data class SheetLine(
  * The balance decides the side, as it does for net worth: an overdrawn bank account is owed, a card in credit is owned.
  * What an investment account owes its broker is a debt of its own; the rest of its balance is what it holds.
  */
-fun balanceSheetLines(data: ReportData, ctx: ReportBudget, accounts: Set<String>): List<SheetLine> {
+fun balanceSheetLines(data: ReportData, ctx: ReportBudget, accounts: Set<String>, portfolio: Portfolio? = null): List<SheetLine> {
     val last = data.months.last()
     val opening = data.openingAccounts ?: emptyMap()
     return ctx.accounts.filter { chosen(accounts, it.id) && it.id in last.accounts }.map { a ->
@@ -1525,7 +1607,8 @@ fun balanceSheetLines(data: ReportData, ctx: ReportBudget, accounts: Set<String>
         val end = (last.accounts[a.id] ?: 0L) + marginEnd
         val start = (opening[a.id] ?: 0L) + marginStart
         val type = a.type(end)
-        val debt = if (end == 0L) isLiability(type) else end < 0
+        val short = portfolio?.accounts?.find { it.accountId == a.id }?.endParts?.byKind?.any { it.value < 0 } == true
+        val debt = if (end == 0L) isLiability(type) else end < 0 && !short
         val section = if (debt == isLiability(type)) sectionOf(type) else if (debt) OVERDRAWN else IN_CREDIT
         val sign = if (debt) -1 else 1
         SheetLine(a, section, debt, start * sign, end * sign, marginStart, marginEnd)
@@ -1614,7 +1697,7 @@ fun sheetAssets(lines: List<SheetLine>, portfolio: Portfolio?): SheetAssets {
 fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, portfolio: Portfolio? = null, today: LocalDate = LocalDate.now()): BalanceSheetView {
     val first = data.months.first()
     val last = data.months.last()
-    val lines = balanceSheetLines(data, ctx, accounts)
+    val lines = balanceSheetLines(data, ctx, accounts, portfolio)
     val counted = lines.filter { it.account.inNetWorth }
     val apart = lines.filter { !it.account.inNetWorth }
     val assets = counted.filter { !it.debt }
@@ -1638,8 +1721,8 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
     val monthlySpending = data.spending.toDouble() / max(1, data.months.size)
     // The list's own colour fills every bar (series-1 for what you own, series-2 for what you owe).
     fun sections(order: List<String>, parts: List<SheetPart>, of: Long): List<BarRowModel> {
-        val rows = order.map { s -> Triple(s, sectionLabel(s), parts.filter { it.section == s }.sumOf { it.end }) }.filter { it.third > 0 }
-        return barRows(rows, { null }, of, ctx, drill = false)
+        val rows = order.map { s -> Triple(s, sectionLabel(s), parts.filter { it.section == s }.sumOf { it.end }) }.filter { it.third != 0L }
+        return barRows(rows, { null }, of.takeIf { of > 0 && rows.none { it.third < 0 } }, ctx, drill = false)
     }
     // A line whose start isn't known says only its share of what's owned, or of what's owed.
     fun subtitle(start: Long?, end: Long, of: Long?, owed: Boolean = false): String {
@@ -1669,7 +1752,8 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
         val what = if (h.group in KindSections) h.instrument.ifEmpty { h.one }.ifEmpty { null }?.let(HoldingsPage::instrumentName) else null
         val line = Money.joined(listOfNotNull(what, HoldingsPage.shownSymbol(h.symbol, title)?.let { Money.ltr(it) },
             HoldingsPage.ownAmount(h.amount, h.currency, ctx.currency), if (several) accountNames(h.accounts, ctx).ifEmpty { null } else null))
-        return FigureRow("held:$section:$i:${h.key}", title, ctx.money(h.value), line.ifEmpty { null }, style = RowStyle.Child, fold = fold, security = h.key)
+        return FigureRow("held:$section:$i:${h.key}", title, ctx.money(h.value), line.ifEmpty { null }, style = RowStyle.Child, fold = fold, security = h.key,
+            amount = h.value)
     }
     // Cash at a broker in more than the budget's currency says how much of each it is.
     val cashOf = if (!current) emptyMap() else portfolio.accounts.associate { it.accountId to it.cash }
@@ -1702,7 +1786,8 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
                 } == true
                 val sectionStart = if (mixed || inSection.any { it.start == null }) null else inSection.sumOf { it.start ?: 0L }
                 val sectionEnd = inSection.sumOf { it.end }
-                add(FigureRow("s:$key:$s", sectionLabel(s), ctx.money(sectionEnd), subtitle(sectionStart, sectionEnd, end, key == "Liabilities"), style = RowStyle.Group))
+                add(FigureRow("s:$key:$s", sectionLabel(s), ctx.money(sectionEnd), subtitle(sectionStart, sectionEnd, end, key == "Liabilities"), style = RowStyle.Group,
+                    amount = sectionEnd, change = sectionStart?.let { sectionEnd - it }))
                 // The holdings stand in for the accounts' lines of their kind; nine or more fold to six.
                 val holdings = holdingsIn[s]
                 if (holdings != null) {
@@ -1710,7 +1795,9 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
                     holdings.forEachIndexed { i, h -> add(holdingRow(s, i, h, if (fold != null && i >= FOLD_ROWS) fold else null)) }
                     if (fold != null) add(FigureRow("more:$s", Words[R.string.show_all_count, Money.count(holdings.size.toLong())], style = RowStyle.More, expand = fold))
                 }
-                inSection.filter { holdings == null || !it.held }.forEach { p -> add(FigureRow(p.key, p.title, ctx.money(p.end), partSubtitle(p, end, key == "Liabilities"), style = RowStyle.Child)) }
+                inSection.filter { holdings == null || !it.held }.forEach { p ->
+                    add(FigureRow(p.key, p.title, ctx.money(p.end), partSubtitle(p, end, key == "Liabilities"), style = RowStyle.Child, amount = p.end, change = p.start?.let { p.end - it }))
+                }
             }
             if (parts.isEmpty()) add(FigureRow("n:$key", Words[R.string.filter_none], style = RowStyle.Muted))
             add(FigureRow("t:$key", totalLabel, ctx.money(end), subtitle(start, end, null), style = RowStyle.Total))
@@ -1722,7 +1809,10 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
         if (apart.isNotEmpty()) {
             add(FigureRow("h:apart", Words[R.string.report_not_counted], style = RowStyle.Section))
             // Under their own heading, not a group's: rows of their own, not a group's.
-            apart.forEach { l -> add(FigureRow("x:${l.account.id}", "${Money.own(l.account.name)} · ${sectionLabel(l.section).lowercase(Locale.ROOT)}", ctx.money(l.end), subtitle(l.start, l.end, null))) }
+            apart.forEach { l ->
+                add(FigureRow("x:${l.account.id}", "${Money.own(l.account.name)} · ${sectionLabel(l.section).lowercase(Locale.ROOT)}", ctx.money(l.end), subtitle(l.start, l.end, null),
+                    amount = l.end, change = l.end - l.start))
+            }
         }
     }
     val budgetCash = assets.filter { it.account.onBudget && it.account.kind == "cash" && it.end > 0 }.sumOf { it.end }
@@ -1731,17 +1821,15 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
     val changeRows = scoped?.total?.let { t ->
         val moved = invested.sumOf { (line, _) -> (if (line.debt) line.start - line.end else line.end - line.start) + line.marginStart - line.marginEnd }
         val delta = moved - t.put - t.gain
+        // Start, what was put in and the gain, adding up to the value, as a statement's total does.
         listOfNotNull(FigureRow("start", Words[R.string.report_start], ctx.money(t.start)), FigureRow("put", Words[R.string.report_put_in], ctx.signed(t.put)),
-            FigureRow("gain", Words[R.string.ibkr_gain], ctx.signed(t.gain)), FigureRow("end", Words[R.string.ibkr_value], ctx.money(t.end)),
-            if (delta != 0L) FigureRow("difference", Words[R.string.inspect_difference], ctx.signed(delta)) else null)
+            FigureRow("gain", Words[R.string.ibkr_gain], ctx.signed(t.gain), tone = toned(t.gain)),
+            FigureRow("end", Words[R.string.ibkr_value], ctx.money(t.end), style = RowStyle.Total),
+            if (delta != 0L) FigureRow("difference", Words[R.string.inspect_difference], ctx.signed(delta), style = RowStyle.Muted) else null)
     }.orEmpty()
-    fun bars(prefix: String, list: List<SheetPart>): Map<String, Float> {
-        val amounts = list.groupBy { prefix + it.section }.mapValues { (_, rows) -> rows.sumOf { it.end } }
-        val scale = max(1L, amounts.values.maxOfOrNull { kotlin.math.abs(it) } ?: 0L)
-        return amounts.mapValues { (_, value) -> value.toFloat() / scale }
-    }
-    val peak = max(1L, assets.maxOfOrNull { it.end } ?: 0L)
-    val byAccountBars = assets.associate { "group:" + it.account.id to it.end.toFloat() / peak }
+    fun bars(prefix: String, list: List<SheetPart>) =
+        sheetBars(list.groupBy { prefix + it.section }.mapValues { (_, rows) -> rows.sumOf { it.end } })
+    val byAccountBars = sheetBars(assets.associate { "group:" + it.account.id to it.end })
     val byAccount = buildList {
         add(statement.first())
         val pieces = owned.parts.groupBy { it.account.id }
@@ -1750,14 +1838,15 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
         } }.groupBy({ it.first }, { it.second })
         for (line in assets) {
             val id = line.account.id
-            add(FigureRow("group:$id", accountTitle(line.account), ctx.money(line.end), subtitle(line.start, line.end, totalAssets), style = RowStyle.Group))
+            add(FigureRow("group:$id", accountTitle(line.account), ctx.money(line.end), subtitle(line.start, line.end, totalAssets), style = RowStyle.Group,
+                amount = line.end, change = line.end - line.start))
             val children = pieces[id].orEmpty().flatMap { piece ->
                 val matches = if (piece.held) positions[id to piece.section].orEmpty() else emptyList()
                 if (matches.isEmpty()) listOf(FigureRow(piece.key, sectionLabel(piece.section), ctx.money(piece.end),
-                    partSubtitle(piece, totalAssets, false), style = RowStyle.Child))
+                    partSubtitle(piece, totalAssets, false), style = RowStyle.Child, amount = piece.end, change = piece.start?.let { piece.end - it }))
                 else matches.mapIndexed { i, (h, position) ->
                     FigureRow("position:$id:$i:" + h.key, h.name.ifEmpty { h.symbol }, ctx.money(position.value), h.symbol, style = RowStyle.Child,
-                        security = h.key, positionAccount = id)
+                        security = h.key, positionAccount = id, amount = position.value)
                 }
             }
             val fold = "account:$id"
@@ -1776,8 +1865,9 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
             Words[R.string.report_in_cash_accounts]),
         Tile(Words[R.string.inspect_budget_cash], ctx.money(budgetCash)),
         Tile(Words[R.string.inspect_broker_cash], ctx.money(brokerCash)),
-        Tile(Words[R.string.inspect_months_of_budget_spending], if (monthlySpending > 0) fixed(budgetCash / monthlySpending, 1) else "—"),
-    ), ctx.money(totalAssets), if (totalAssets > 0) sections(AssetSections, owned.parts, totalAssets) else emptyList(),
+        Tile(Words[R.string.report_other_cash], ctx.money(liquid - budgetCash - brokerCash)),
+        Tile(Words[R.string.inspect_months_of_budget_spending], if (budgetCash > 0L && monthlySpending > 0) fixed(budgetCash / monthlySpending, 1) else "—"),
+    ), ctx.money(totalAssets), sections(AssetSections, owned.parts, totalAssets),
         ctx.money(totalDebts), if (totalDebts > 0) sections(DebtSections, owed, totalDebts) else emptyList(),
         Words[R.string.report_net_worth_on, Money.date(lastDay(last.month)), ctx.money(netEnd)],
         Words[R.string.report_balances_on, Money.date(firstDay(first.month)), Money.date(lastDay(last.month))], statement,
@@ -1881,7 +1971,7 @@ data class PortfolioTotal(
 @Immutable data class KindAmount(val key: String, val value: Long)
 
 /** An account's balance on a day, split by what it was in: its lines add up to its ledger balance that day. */
-@Immutable data class AccountParts(val month: String, val asOf: String, val byKind: List<KindAmount>, val cash: Long, val accrued: Long, val rest: Long, val funds: Boolean = false)
+@Immutable data class AccountParts(val month: String, val asOf: String, val byKind: List<KindAmount>, val cash: Long, val accrued: Long, val rest: Long, val funds: Boolean = false, val moved: Long = 0)
 
 @Immutable
 data class PortfolioAccount(
@@ -1898,7 +1988,7 @@ data class PortfolioAccount(
 
 /** A part of a whole with its share of the positive parts' total. */
 /** A part of a whole with its share of the positive parts' total; [amount] is a currency's own amount, where every part of it is known. */
-@Immutable data class SharePart(val key: String, val value: Long, val share: Double, val amount: String? = null)
+@Immutable data class SharePart(val key: String, val value: Long, val share: Double, val amount: String? = null, val parent: String? = null)
 
 /** An account's cash in one currency: its own amount, and its value in the budget's. */
 @Immutable data class CashAmount(val currency: String, val amount: String?, val value: Long)
@@ -1907,11 +1997,14 @@ data class PortfolioAccount(
 @Immutable
 data class Component(val accountId: String, val kind: String, val instrument: String, val currency: String, val value: Long)
 
+@Immutable data class Reconciliation(val accountId: String, val asOf: String, val statement: Long, val ledger: Long, val moved: Long)
+
 @Immutable
 data class Allocation(
     val asOf: String, val total: Long, val count: Int, val cash: Long, val accrued: Long, val cost: Long?, val unrealised: Long?, val unrealisedRate: Double?,
     val largestShare: Double?, val topFiveShare: Double?, val byKind: List<SharePart>, val byAccount: List<SharePart>, val byCurrency: List<SharePart>,
     val components: List<Component> = emptyList(), val byInstrument: List<SharePart> = emptyList(), val net: Long? = null, val balance: Long? = null, val positiveTotal: Long? = null,
+    val balanceOn: String = "", val reconcile: List<Reconciliation> = emptyList(),
 )
 
 /** One holding, merged across the accounts that hold it. */
@@ -1963,8 +2056,8 @@ private fun JSONObject.strings(key: String): List<String> = optJSONArray(key)?.l
 
 fun parsePortfolio(json: JSONObject): Portfolio {
     fun parts(o: JSONObject?) = o?.let { AccountParts(it.str("month"), it.str("asOf"), it.list("byKind").map { k -> KindAmount(k.str("key"), k.optLong("value")) },
-        it.optLong("cash"), it.optLong("accrued"), it.optLong("rest"), it.optBoolean("funds")) }
-    fun shares(o: JSONObject, key: String) = o.list(key).map { SharePart(it.str("key"), it.optLong("value"), it.fraction("share") ?: 0.0, it.decimal("amount")) }
+        it.optLong("cash"), it.optLong("accrued"), it.optLong("rest"), it.optBoolean("funds"), it.optLong("moved")) }
+    fun shares(o: JSONObject, key: String) = o.list(key).map { SharePart(it.str("key"), it.optLong("value"), it.fraction("share") ?: 0.0, it.decimal("amount"), it.str("parent").ifEmpty { null }) }
     val total = json.optJSONObject("total") ?: JSONObject()
     val allocation = json.optJSONObject("allocation") ?: JSONObject()
     val income = json.optJSONObject("income") ?: JSONObject()
@@ -1988,7 +2081,8 @@ fun parsePortfolio(json: JSONObject): Portfolio {
             shares(allocation, "byKind"), shares(allocation, "byAccount"), shares(allocation, "byCurrency"),
             allocation.list("components").map { c -> Component(c.str("accountId"), c.str("kind"), c.str("instrument"), c.str("currency"), c.optLong("value")) },
             shares(allocation, "byInstrument"),
-            allocation.amount("net"), allocation.amount("balance"), allocation.amount("positiveTotal")),
+            allocation.amount("net"), allocation.amount("balance"), allocation.amount("positiveTotal"), allocation.str("balanceOn"),
+            allocation.list("reconcile").map { r -> Reconciliation(r.str("accountId"), r.str("asOf"), r.optLong("statement"), r.optLong("ledger"), r.optLong("moved")) }),
         json.list("holdings").map { h ->
             MergedHolding(h.str("key"), h.str("symbol"), h.str("name"), h.str("group"), h.str("one"), h.str("currency"), h.optLong("value"),
                 h.amount("cost"), h.amount("gain"), h.fraction("rate"), h.fraction("share"), h.strings("accounts"), h.str("instrument").trim(), h.decimal("amount"),
@@ -2015,7 +2109,27 @@ fun parsePortfolio(json: JSONObject): Portfolio {
 data class HoldingRowModel(
     val key: String, val name: String, val line: String?, val value: String, val gain: String?, val rate: String?, val sign: Long,
     val share: String?, val bar: Float, val color: Int, val mark: String?, val open: String? = null, val detail: SecurityInfo? = null,
+    /**
+     * The part of a ring the row is in, by what the ring is drawn by ("kind", "type", "currency"),
+     * under the same keys as the ring's slices, so picking a slice finds its rows.
+     */
+    val groups: Map<String, String> = emptyMap(),
+    /** Its value and return as numbers, for putting a list in order ([orderedHoldings]); its gain is [sign]. */
+    val amount: Long = 0, val rateValue: Double? = null,
 )
+
+/** The rows a part of a ring stands for, by what the ring is drawn by ([HoldingRowModel.groups]); every row while none is picked. */
+fun List<HoldingRowModel>.inPart(by: String, part: String?): List<HoldingRowModel> = if (part == null) this else filter { it.groups[by] == part }
+
+/**
+ * The holdings a part of the Allocation ring stands for; all of them while none is picked. By
+ * account, each holding the account has, at what the account holds of it.
+ */
+fun AllocationView.holdingsIn(part: String?): List<HoldingRowModel> = when {
+    part == null -> holdings
+    by == "account" -> accountHoldings[part].orEmpty()
+    else -> holdings.inPart(by, part)
+}
 
 /** A note under a report. [setUp] offers the way to keep an account up to date: its id, or empty for the Investments page. */
 @Immutable data class ReportNote(val key: String, val text: String, val setUp: String? = null)
@@ -2031,6 +2145,9 @@ data class AllocationView(
     val tiles: List<Tile>, val asOf: String, val by: String, val slices: List<SliceModel>, val centerValue: String, val centerLabel: String, val bars: List<BarRowModel>,
     val holdingsAside: String, val onCost: String?, val holdings: List<HoldingRowModel>, val prices: List<FigureRow>, val notes: List<ReportNote>,
     val securities: Map<String, SecurityInfo> = emptyMap(),
+    val accountHoldings: Map<String, List<HoldingRowModel>> = emptyMap(),
+    val hasType: Boolean = false,
+    val ofParent: Map<String, String> = emptyMap(),
 ) : ReportView { override val id get() = "allocation" }
 
 @Immutable
@@ -2044,33 +2161,76 @@ data class InvestIncomeView(
     val monthRows: Map<String, List<FigureRow>> = emptyMap(),
 ) : ReportView { override val id get() = "investIncome" }
 
+/**
+ * A holding's details page: its name, [what] it is ("AAPL · Stock"), its [value] and the day its
+ * price is from ([asOf]), its tile's letters and colour as its row has them, its [facts] (each a
+ * figure with its name and a note), what each account holds of it, and the dividends it paid.
+ */
 @Immutable
 data class SecurityInfo(
     val title: String, val kind: String, val type: String, val currency: String, val facts: List<FigureRow>,
     val positions: List<FigureRow>, val payments: List<FigureRow>,
+    val what: String = "", val value: String = "", val asOf: String? = null, val mark: String? = null, val color: Int = 0,
+    /** A line under its value: what it's worth in its own currency, or its share of the account. */
+    val note: String? = null,
+    val factsByAccount: Map<String, List<FigureRow>> = emptyMap(),
+    val datesByAccount: Map<String, String> = emptyMap(),
 )
 
-private fun securityDetails(p: Portfolio, ctx: ReportBudget, assets: Long? = null): Map<String, SecurityInfo> {
+/**
+ * A holding's figures as its page lists them: its gain over what it cost, with that as a return,
+ * and its share of the whole, [shareLabel] saying which whole.
+ */
+internal fun holdingFacts(gain: Long?, cost: Long?, rate: Double?, shareLabel: String?, share: String?, money: (Long) -> String, signed: (Long) -> String): List<FigureRow> = buildList {
+    val onCost = if (rate != null && cost != null) Words[R.string.ibkr_rate_on_cost, percentText(rate, true), money(cost)] else cost?.let { Words[R.string.holdings_cost_label] + " " + money(it) }
+    if (gain != null) add(FigureRow("gain", Words[R.string.report_unrealised_gain], signed(gain), onCost, toned(gain)))
+    else if (rate != null || cost != null) add(FigureRow("rate", Words[R.string.report_return_on_cost], rate?.let { percentText(it, true) } ?: "—", onCost,
+        rate?.let { toned(Math.round(it * 1e6)) } ?: Tone.None))
+    // Its share of the whole, with the whole it's a share of under it.
+    if (shareLabel != null && share != null) add(FigureRow("share", Words[R.string.holdings_share_label], share, shareLabel))
+}
+
+private fun securityDetails(p: Portfolio, ctx: ReportBudget, assets: Long? = null, color: (MergedHolding) -> Int = { 0 }): Map<String, SecurityInfo> {
     val basis = assets ?: p.allocation.positiveTotal ?: p.allocation.total
     val paid = p.income.byHolding.associateBy { it.key }
     return p.holdings.associate { h ->
-        val facts = buildList {
-            add(FigureRow("value", Money.joined(listOf(h.symbol, HoldingsPage.instrumentName(h.instrument.ifEmpty { h.one }))), ctx.money(h.value)))
-            if (basis > 0) add(FigureRow("share", Words[if (assets != null) R.string.report_total_assets else R.string.inspect_positive_balances], share(h.value, basis)))
-            h.cost?.let { add(FigureRow("cost", Words[R.string.holdings_cost, ctx.money(it)])) }
-            h.gain?.let { add(FigureRow("gain", Words[R.string.report_unrealised_gain], ctx.signed(it))) }
-            h.rate?.let { add(FigureRow("rate", Words[R.string.report_return_on_cost], percentText(it, true))) }
+        val label = Words[if (assets != null) R.string.report_total_assets else R.string.inspect_positive_balances] + " " + ctx.money(basis)
+        fun figures(value: Long, cost: Long?, gain: Long?, rate: Double?): List<FigureRow> {
+            val weight = if (basis > 0 && value > 0) share(value, basis) else null
+            val rows = holdingFacts(gain.takeIf { cost != null }, cost, rate.takeIf { cost != null }, label, weight, ctx::money, ctx::signed)
+            return if (cost != null) rows else rows + FigureRow("coverage", Words[R.string.holdings_cost_label], "—", Words[R.string.report_cost_incomplete])
+        }
+        val facts = figures(h.value, h.cost, h.gain, h.rate)
+        val ownFacts = h.positions.associate { r ->
+            val rate = if (r.cost != null && r.cost != 0L && r.gain != null) r.gain.toDouble() / abs(r.cost.toDouble()) else null
+            r.accountId to figures(r.value, r.cost, r.gain, rate)
+        }
+        val dates = h.positions.filter { it.date.isNotEmpty() }.associate { it.accountId to it.date }
+        val days = dates.values.ifEmpty { p.accounts.filter { it.accountId in h.accounts }.map { it.asOf } }.filter { it.isNotEmpty() }
+        val price = days.minOrNull()?.let { first ->
+            val last = days.maxOrNull()
+            if (first != last && last != null) Words[R.string.ibkr_from_to, Money.date(first), Money.date(last)]
+            else Words[R.string.ibkr_prices_from_date, Money.date(first)]
         }
         val positions = h.positions.map { r ->
             val line = Money.joined(listOfNotNull(Money.date(r.date), HoldingsPage.ownAmount(r.amount, r.currency, ctx.currency),
-                r.cost?.let { Words[R.string.holdings_cost, ctx.money(it)] }, r.gain?.let { Words[R.string.ibkr_gain] + " " + ctx.signed(it) }))
+                r.cost?.let { Words[R.string.holdings_cost_label] + " " + ctx.money(it) }, r.gain?.takeIf { r.cost != null }?.let { Words[R.string.ibkr_gain] + " " + ctx.signed(it) }))
             FigureRow(r.accountId, ctx.accountName(r.accountId), ctx.money(r.value), line)
         }
         val payments = paid[h.key]?.payments.orEmpty().map { r ->
             FigureRow(r.accountId + ":" + r.month, Money.joined(listOf(ctx.accountName(r.accountId), reportMonthName(r.month))), ctx.money(r.dividends),
-                Words[R.string.ibkr_tax_withheld] + " " + ctx.signed(r.tax))
+                if (r.tax != 0L) Words[R.string.ibkr_tax_withheld] + " " + ctx.signed(r.tax) else null)
         }
-        h.key to SecurityInfo(h.name.ifEmpty { h.symbol }, h.group, h.instrument, h.currency, facts, positions, payments)
+        val title = h.name.ifEmpty { h.symbol }
+        h.key to SecurityInfo(title, h.group, h.instrument, h.currency, facts, positions, payments,
+            what = Money.joined(listOfNotNull(HoldingsPage.shownSymbol(h.symbol, title)?.let { Money.ltr(it) }, h.instrument.ifEmpty { h.one }.ifBlank { null }?.let(HoldingsPage::instrumentName))),
+            value = ctx.money(h.value), asOf = price, factsByAccount = ownFacts,
+            datesByAccount = dates.mapValues { Words[R.string.ibkr_prices_from_date, Money.date(it.value)] },
+            mark = HoldingsPage.mark(h.symbol, h.name), color = color(h),
+            note = Money.joined(listOfNotNull(
+                if (h.positions.isEmpty() && h.accounts.size > 1) accountNames(h.accounts, ctx) else null,
+                HoldingsPage.ownAmount(h.amount, h.currency, ctx.currency)
+            )).ifEmpty { null })
     }
 }
 
@@ -2129,7 +2289,7 @@ fun performanceView(p: Portfolio, ctx: ReportBudget, today: LocalDate): Performa
             Money.joined(listOfNotNull(Investments.sourceName(a.source), "${Words[R.string.report_start]} ${ctx.money(a.start)}", "${Words[R.string.report_put_in]} ${ctx.signed(a.put)}",
                 if (a in stale) Words[R.string.ibkr_prices_from_date, Money.date(a.asOf)] else null)),
             ctx.money(a.end), ctx.signed(a.gain), a.rate?.let { percentText(it, true) }, a.gain, null, 0f, colors[a.accountId] ?: ReportColors.OTHER,
-            HoldingsPage.mark("", name), open = a.accountId)
+            HoldingsPage.initials(name), open = a.accountId, amount = a.end, rateValue = a.rate)
     }
     val lacking = p.accounts.flatMap { it.missing }.distinct().mapNotNull(HoldingsPage::lackName)
     val estimated = p.accounts.sumOf { it.estimatedDays }
@@ -2146,7 +2306,7 @@ fun performanceView(p: Portfolio, ctx: ReportBudget, today: LocalDate): Performa
             val split = month.split[row.key] ?: return@mapNotNull null
             val end = month.byAccount[row.key] ?: return@mapNotNull null
             row.copy(line = Money.joined(listOf(Words[R.string.report_start] + " " + ctx.money(split.start), putIn + " " + ctx.signed(split.put))),
-                value = ctx.money(end), gain = ctx.signed(split.gain), rate = null, sign = split.gain)
+                value = ctx.money(end), gain = ctx.signed(split.gain), rate = null, sign = split.gain, amount = end, rateValue = null)
         }
     }
     var running = 0L
@@ -2154,7 +2314,7 @@ fun performanceView(p: Portfolio, ctx: ReportBudget, today: LocalDate): Performa
     val rate = Words[R.string.ibkr_return]
     val pct: (Double) -> String = { percentText(it / 100.0, true) }
     val cumulative = linesModel(gain, keys, listOf(LineSeries("gain", gain, 0, p.months.map { running += it.gain; running.toDouble() })), fmt, moneyAxis, ctx.axisUnit)
-    val returns = linesModel(rate, keys, listOf(LineSeries("rate", rate, 1, p.months.map { it.rate?.times(100) })), pct, pct, null)
+    val returns = if (p.months.any { it.rate != null }) linesModel(rate, keys, listOf(LineSeries("rate", rate, 1, p.months.map { it.rate?.times(100) })), pct, pct, null) else null
     return PerformanceView(tiles, value, series.map { LegendItem(it.label, it.color) } + LegendItem(putIn, ReportColors.LINE, line = true), gains, rows, notes, monthly, cumulative, returns)
 }
 
@@ -2164,7 +2324,8 @@ fun performanceView(p: Portfolio, ctx: ReportBudget, today: LocalDate): Performa
  */
 fun allocationView(p: Portfolio, ctx: ReportBudget, by: String, today: LocalDate): AllocationView? {
     val all = p.allocation
-    if (p.accounts.isEmpty() || (all.total == 0L && p.holdings.isEmpty())) return null
+    if (by == "type" && all.byInstrument.isEmpty()) return allocationView(p, ctx, "kind", today)
+    if (p.accounts.isEmpty() || (all.total == 0L && p.holdings.isEmpty() && all.components.none { it.value != 0L })) return null
     fun part(key: String, value: Long) = SharePart(key, value, if (all.total > 0) value.toDouble() / all.total else 0.0)
     // What no source gave a kind for is "Other investments" here, as on the Balance sheet.
     fun kindOf(key: String) = if (key == "Holdings" || key == "Other holdings") OTHER_INVESTMENTS else key
@@ -2197,20 +2358,22 @@ fun allocationView(p: Portfolio, ctx: ReportBudget, by: String, today: LocalDate
         val gross = pieces[part.key]?.sumOf { max(0L, it.value) } ?: part.value
         if (gross > 0) SliceModel(part.key, label(part.key), gross, partColor(i), ctx.money(gross), percentText(max(0.0, part.share))) else null
     }
-    val most = max(1L, parts.maxOfOrNull { it.value } ?: 1L)
+    val most = parts.maxOfOrNull { it.share } ?: 0.0
     val bars = parts.mapIndexed { i, part ->
-        // A part below zero (money borrowed, an option sold) is listed, and is no share of the whole.
-        BarRowModel(part.key, label(part.key), ctx.money(part.value), if (part.share > 0 && (pieces[part.key]?.none { it.value < 0 } != false)) percentText(part.share) else "—", partColor(i), (max(0L, part.value).toDouble() / most).toFloat(),
+        // The amount is signed. Bar length and percentage both reflect the positive pieces.
+        val fraction = if (most > 0) (max(0.0, part.share) / most).toFloat() else 0f
+        BarRowModel(part.key, label(part.key), ctx.money(part.value), if (part.share > 0) percentText(part.share) else "—", partColor(i), fraction,
             // A currency other than the budget's says how much of it there is.
             note = if (by == "currency") HoldingsPage.ownAmount(part.amount, part.key, ctx.currency) else null)
     }
     val cash = kinds.firstOrNull { it.key == "Cash" }?.value ?: all.cash
-    val first = p.holdings.firstOrNull()
+    val cashWeight = if (all.components.isEmpty()) max(0L, cash) else all.components.filter { it.kind == "Cash" }.sumOf { max(0L, it.value) }
+    val first = p.holdings.firstOrNull { it.value > 0 && positive > 0 }
     val tiles = listOf(
         Tile(Words[R.string.ibkr_holdings_title], Money.count(all.count.toLong()), ctx.money(all.net ?: all.total)),
-        Tile(Words[R.string.ibkr_largest_holding], all.largestShare?.let { percentText(it) } ?: "—", first?.let { Money.own(it.name) }),
-        Tile(Words[R.string.report_top_five_holdings], all.topFiveShare?.let { percentText(it) } ?: "—"),
-        Tile(Words[R.string.ibkr_cash], if (positive > 0) percentText(max(0.0, cash.toDouble() / positive)) else "—", ctx.money(cash)),
+        Tile(Words[R.string.ibkr_largest_holding], all.largestShare?.takeIf { positive > 0 }?.let { percentText(it) } ?: "—", first?.let { Money.own(it.name) }),
+        Tile(Words[R.string.report_top_five_holdings], all.topFiveShare?.takeIf { positive > 0 }?.let { percentText(it) } ?: "—"),
+        Tile(Words[R.string.ibkr_cash], if (positive > 0) percentText(cashWeight.toDouble() / positive) else "—", ctx.money(cash)),
     )
     val several = p.accounts.size > 1
     val largest = max(1L, p.holdings.maxOfOrNull { it.value } ?: 1L)
@@ -2224,8 +2387,26 @@ fun allocationView(p: Portfolio, ctx: ReportBudget, by: String, today: LocalDate
             // A holding below zero (an option sold) is listed, and is no share of the whole.
             ctx.money(h.value), h.gain?.let { ctx.signed(it) }, h.rate?.let { percentText(it, true) }, h.gain ?: 0L, if (h.value > 0) h.share?.let { percentText(it) } else null,
             if (h.value > 0) (h.value.toFloat() / largest).coerceIn(0.02f, 1f) else 0f, partColor(kindOrder.indexOf(kindOf(h.group)).let { if (it < 0) 8 else it }),
-            HoldingsPage.mark(h.symbol, h.name))
+            HoldingsPage.mark(h.symbol, h.name),
+            // Keyed as the ring's slices are: a kind no source named is Other investments, and a holding of no named type is its kind.
+            groups = mapOf("kind" to kindOf(h.group), "type" to h.instrument.ifEmpty { h.group }, "currency" to h.currency), amount = h.value, rateValue = h.rate)
     }
+    // Build each account's visible figures and its numeric sort keys from the same position.
+    val maxima = p.holdings.flatMap { it.positions }.groupBy { it.accountId }.mapValues { (_, rows) -> maxOf(1L, rows.maxOf { it.value }) }
+    val accountHoldings = if (by != "account") emptyMap() else p.holdings.flatMapIndexed { i, h ->
+        // Older reports name the accounts but only give a combined value. Keep the account
+        // names on that row and never infer how much of it belongs to a particular account.
+        if (h.positions.isEmpty()) return@flatMapIndexed h.accounts.distinct().map { it to holdings[i] }
+        h.positions.map { r ->
+            val rate = if (r.gain != null && r.cost != null && r.cost != 0L) r.gain.toDouble() / abs(r.cost.toDouble()) else null
+            val line = Money.joined(listOfNotNull(Money.date(r.date), HoldingsPage.ownAmount(r.amount, r.currency, ctx.currency),
+                r.cost?.let { Words[R.string.holdings_cost_label] + " " + ctx.money(it) }))
+            r.accountId to holdings[i].copy(line = line, value = ctx.money(r.value), amount = r.value,
+                gain = r.gain?.let(ctx::signed), sign = r.gain ?: 0L, rate = rate?.let { percentText(it, true) }, rateValue = rate,
+                share = if (r.value > 0 && positive > 0) share(r.value, positive) else null,
+                bar = if (r.value > 0 && positive > 0) (r.value.toFloat() / maxima.getValue(r.accountId)).coerceIn(0.02f, 1f) else 0f)
+        }
+    }.groupBy({ it.first }, { it.second })
     val onCost = all.unrealised?.let { gain ->
         Money.joined(listOfNotNull("${Words[R.string.report_unrealised_gain]} ${ctx.signed(gain)}",
             all.unrealisedRate?.let { "${Words[R.string.report_return_on_cost]} ${percentText(it, true)}" }))
@@ -2235,6 +2416,12 @@ fun allocationView(p: Portfolio, ctx: ReportBudget, by: String, today: LocalDate
     val prices = if (p.accounts.map { it.asOf }.distinct().size < 2) emptyList() else p.accounts.map { a ->
         FigureRow(a.accountId, ctx.accountName(a.accountId), Money.date(a.asOf), if (a in stale) Words[R.string.ibkr_stale] else null)
     }
+    val ofParent = if (by != "type") emptyMap() else all.byInstrument.mapNotNull { part ->
+        val parent = part.parent ?: return@mapNotNull null
+        val parentWeight = all.byKind.find { it.key == parent }?.share ?: return@mapNotNull null
+        if (parentWeight <= 0 || part.share <= 0 || parent == part.key) return@mapNotNull null
+        part.key to Words[R.string.report_share_of_group, percentText(part.share / parentWeight), HoldingsPage.kindName(parent)]
+    }.toMap()
     return AllocationView(tiles, Words[R.string.ibkr_prices_from_date, Money.date(all.asOf)], by, slices, ctx.money(all.net ?: all.total), Words[R.string.inspect_net_at_statement_dates], bars,
         Words.count(R.plurals.ibkr_holdings, p.holdings.size.toLong()), onCost, holdings, prices,
         buildList {
@@ -2245,11 +2432,18 @@ fun allocationView(p: Portfolio, ctx: ReportBudget, by: String, today: LocalDate
                 }
             }
             if (stale.isNotEmpty() && prices.isEmpty()) add(ReportNote("stale", Words[R.string.ibkr_stale]))
-            if (all.balance != null && all.net != null && all.balance != all.net) {
-                add(ReportNote("ledger", Words[R.string.inspect_account_balance] + " " + ctx.money(all.balance) + " · " +
-                    Words[R.string.inspect_difference] + " " + ctx.signed(all.balance - all.net)))
+            if (all.balance != null && all.net != null && (all.balance != all.net || all.reconcile.any { it.statement != it.ledger })) {
+                add(ReportNote("ledger", Money.joined(listOfNotNull(Words[R.string.inspect_account_balance] + " " + ctx.money(all.balance),
+                    all.balanceOn.takeIf { it.isNotEmpty() }?.let(Money::date), Words[R.string.inspect_difference] + " " + ctx.signed(all.balance - all.net)))))
+                for (r in all.reconcile.filter { it.ledger != it.statement }) {
+                    val rest = r.ledger - r.statement - r.moved
+                    add(ReportNote("ledger:" + r.accountId, Money.joined(listOfNotNull(ctx.accountName(r.accountId), Money.date(r.asOf),
+                        Words[R.string.change_from_to, ctx.money(r.statement), ctx.money(r.ledger)],
+                        if (r.moved != 0L) Words[R.string.transfer_label] + " " + ctx.signed(r.moved) else null,
+                        if (rest != 0L) Words[R.string.inspect_difference] + " " + ctx.signed(rest) else null))))
+                }
             }
-        }, securityDetails(p, ctx))
+        }, securityDetails(p, ctx) { h -> partColor(kindOrder.indexOf(kindOf(h.group)).let { if (it < 0) 8 else it }) }, accountHoldings, all.byInstrument.isNotEmpty(), ofParent)
 }
 
 /**
@@ -2292,15 +2486,17 @@ fun investIncomeView(p: Portfolio, ctx: ReportBudget): InvestIncomeView? {
         toned(c.amount), style)
     val charged = paid.commissions.filter { it.amount != 0L }
     // With more than one account reporting, each has a row of its own under the totals, its commissions with it.
-    val split = several && paid.byAccount.isNotEmpty()
+    val split = paid.byAccount.isNotEmpty() && (several || paid.byAccount.any { !it.incomeReported || (it.untied ?: 0L) != 0L })
     val accounts = if (!split) emptyList() else paid.byAccount.flatMap { a ->
         val own = charged.filter { it.accountId == a.accountId }
         val earned = a.dividends + a.interest
         // Its commissions as the engine gives them for the account, so the rows add up to the net; an engine that doesn't leaves its statement's figure.
         val cost = a.tax + a.fees + if (scoped && own.isNotEmpty()) 0L else (a.commissions ?: own.sumOf { it.amount })
         listOf(FigureRow("a:${a.accountId}", ctx.accountName(a.accountId), ctx.signed(earned + cost + a.other),
-            Money.joined(listOf("${Words[R.string.ibkr_dividends_interest]} ${ctx.signed(earned)}", "${Words[R.string.ibkr_fees_tax_commissions]} ${ctx.signed(cost)}")),
-            toned(earned + cost + a.other))) + own.mapIndexed { i, c -> commissionRow("c:${a.accountId}:$i", c, account = false, style = RowStyle.Child) }
+            if (!a.incomeReported) Words[R.string.report_costs_only] else Money.joined(listOf("${Words[R.string.ibkr_dividends_interest]} ${ctx.signed(earned)}", "${Words[R.string.ibkr_fees_tax_commissions]} ${ctx.signed(cost)}")),
+            toned(earned + cost + a.other))) + listOfNotNull(a.untied?.takeIf { it != 0L }?.let {
+                FigureRow("untied:" + a.accountId, Words[R.string.inspect_unattributed_dividends], ctx.money(it), style = RowStyle.Child)
+            }) + own.mapIndexed { i, c -> commissionRow("c:${a.accountId}:$i", c, account = false, style = RowStyle.Child) }
     }
     val lines = listOf(
         Triple("dividends", Words[R.string.ibkr_dividends], paid.dividends), Triple("interest", Words[R.string.ibkr_interest], paid.interest),
@@ -2314,6 +2510,7 @@ fun investIncomeView(p: Portfolio, ctx: ReportBudget): InvestIncomeView? {
     val holdings = paid.byHolding.mapIndexed { i, h ->
         FigureRow("$i:${h.key}", h.name.ifEmpty { h.symbol }, ctx.signed(h.dividends),
             Money.joined(listOfNotNull(h.symbol.takeIf { it.isNotEmpty() && it != h.name }?.let { Money.ltr(it) },
+                if (p.holdings.none { it.key == h.key }) h.payments.map { reportMonthName(it.month) }.distinct().joinToString(Words[R.string.list_separator]).ifEmpty { null } else null,
                 if (h.tax != 0L) "${Words[R.string.ibkr_tax_withheld]} ${ctx.signed(h.tax)}" else null)).ifEmpty { null }, toned(h.dividends))
     }
     val monthly = paid.months.associate { month ->
@@ -2322,10 +2519,7 @@ fun investIncomeView(p: Portfolio, ctx: ReportBudget): InvestIncomeView? {
             if (value == 0L) null else FigureRow("kind:$i", k.name, ctx.signed(value), tone = toned(value))
         }
     }
-    val untied = paid.byAccount.filter { (it.untied ?: 0L) != 0L }.map {
-        FigureRow("untied:" + it.accountId, Words[R.string.inspect_unattributed_dividends], ctx.money(it.untied ?: 0L), ctx.accountName(it.accountId), style = RowStyle.Child)
-    }
-    return InvestIncomeView(tiles, chart, series.map { LegendItem(it.label, it.color) }, dates, lines, silent, accounts + untied, holdings, securityDetails(p, ctx), monthly)
+    return InvestIncomeView(tiles, chart, series.map { LegendItem(it.label, it.color) }, dates, lines, silent, accounts, holdings, securityDetails(p, ctx), monthly)
 }
 
 /** Builds an investment report's body from the portfolio. */

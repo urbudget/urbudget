@@ -3,6 +3,14 @@
 import type { Catalog } from "./index";
 
 export const fr: Catalog = {
+  "From {report}": "Depuis {report}",
+  "Other cash": "Autres liquidités",
+  "Not every account gives a cost and gain, so they aren't added up here.": "Tous les comptes ne fournissent pas le coût et le gain, ils ne sont donc pas additionnés ici.",
+  "Stocks and funds together fell {amount}": "Actions et fonds ensemble ont baissé de {amount}",
+  "Stocks and funds together rose {amount}": "Actions et fonds ensemble ont progressé de {amount}",
+  "{share} of {parent}": "{share} de {parent}",
+  "{share} of {parent} · {whole}": "{share} de {parent} · {whole}",
+  "Balance only": "Solde seul",
   "Use report settings": "Utiliser les réglages du rapport",
   "All holdings": "Toutes les positions",
   "Whole range": "Toute la période",

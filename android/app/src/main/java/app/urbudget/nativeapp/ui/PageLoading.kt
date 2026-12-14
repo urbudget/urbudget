@@ -372,15 +372,18 @@ internal fun KeepAtTop(list: LazyListState, leading: Any?) {
  * names (a month as "2026-11").
  */
 @Composable
-internal fun SlidingLabel(text: String, order: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.titleLarge) {
+internal fun SlidingLabel(
+    text: String, order: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.titleLarge,
+    color: Color = ur.text, millis: Int = 240,
+) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val last = remember { arrayOf(order) }
     // Decided while composing, so the first frame with the new name already has it where the slide starts.
     val from = remember(order) { slideWay(last[0], order, rtl).also { last[0] = order }.toFloat() }
     val shift = remember(order) { Animatable(from) }
-    LaunchedEffect(order) { shift.animateTo(0f, tween(240, easing = FastOutSlowInEasing)) }
+    LaunchedEffect(order) { shift.animateTo(0f, tween(millis, easing = FastOutSlowInEasing)) }
     // A short way, within the padding round it, so no letter is cut by the button's rounded edge.
-    Text(text, modifier.graphicsLayer { translationX = shift.value * SlideDistance.toPx() }, style = style, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(text, modifier.graphicsLayer { translationX = shift.value * SlideDistance.toPx() }, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** How far a heading's new name slides in from. */

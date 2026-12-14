@@ -336,17 +336,16 @@ struct ReportColumnChart: View {
     /// a picked column still says its figures in a bubble.
     private var readout: Bool
     @State private var localIndex: Int?
+    /// The point a finger is on while it scrubs a chart with a shared pin: the chart and its
+    /// figures follow it here alone, and the pin (and the report under it) changes once, on release.
+    @State private var scrubbing: Int?
     private var pin: Binding<String?>?
     private var selected: Int? {
-        get {
-            if let pin { return pin.wrappedValue.flatMap { full.keys.firstIndex(of: $0) } }
-            return localIndex
-        }
-        nonmutating set {
-            if let pin { pin.wrappedValue = newValue.flatMap { full.keys.indices.contains($0) ? full.keys[$0] : nil } }
-            else { localIndex = newValue }
-        }
+        if let scrubbing { return scrubbing }
+        if let pin { return pin.wrappedValue.flatMap { full.keys.firstIndex(of: $0) } }
+        return localIndex
     }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hidden: Set<String> = []
     @ScaledMetric(relativeTo: .caption2) private var labelSpacing: CGFloat = 52
     @Environment(\.layoutDirection) private var direction
@@ -382,10 +381,37 @@ struct ReportColumnChart: View {
                 } : nil)
             }
         }
-        .onChange(of: full.keys) { selected = nil }
+        // New figures: a pinned point still among them stays, as a month the chart alone picked can't.
+        .onChange(of: full.keys) { _, keys in
+            scrubbing = nil
+            localIndex = nil
+            if let pin, let key = pin.wrappedValue, !keys.contains(key) { pin.wrappedValue = nil }
+        }
         .onChange(of: legend?.map(\.label)) { hidden = [] }
         // A tap anywhere off the chart lets go of the picked month.
-        .onTapAway { if pin == nil && selected != nil { selected = nil } }
+        .onTapAway { if pin == nil && localIndex != nil { localIndex = nil } }
+    }
+
+    /// A point picked or let go by a tap: the marker moves there in one short step.
+    private func choose(_ index: Int?) {
+        scrubbing = nil
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+            if let pin { pin.wrappedValue = index.flatMap { full.keys.indices.contains($0) ? full.keys[$0] : nil } }
+            else { localIndex = index }
+        }
+    }
+
+    /// Preview the point immediately and keep the previous selection until release.
+    private func scrub(to index: Int) {
+        if index != scrubbing { scrubbing = index }
+    }
+
+    /// Always clear the preview. A cancelled gesture leaves the previous pin in place.
+    private func release(_ completed: Bool) {
+        defer { scrubbing = nil }
+        guard completed, let index = scrubbing, full.keys.indices.contains(index) else { return }
+        if let pin { pin.wrappedValue = full.keys[index] }
+        else { localIndex = index }
     }
 
     private func value(_ series: ReportColumnSeries, _ index: Int) -> Double { index < series.values.count ? series.values[index] : 0 }
@@ -523,11 +549,11 @@ struct ReportColumnChart: View {
                 // A tap picks a month; dragging across reads each in turn; an up-and-down drag scrolls the page.
                 ChartTouch(onTap: { location in
                     let index = ReportAxis.index(at: location, proxy: proxy, geometry: geometry, count: model.keys.count)
-                    selected = index == nil || index == selected ? nil : index
+                    choose(index == nil || index == selected ? nil : index)
                 }, onScrub: { location in
                     guard let index = ReportAxis.index(at: location, proxy: proxy, geometry: geometry, count: model.keys.count) else { return }
-                    if index != selected { selected = index }
-                })
+                    scrub(to: index)
+                }, onScrubEnd: release)
                 .sensoryFeedback(.selection, trigger: selected)
                 .accessibilityHidden(true)
             }
@@ -547,17 +573,16 @@ struct ReportLinesChart: View {
     /// As ReportColumnChart's: without it, a picked point says its figures in a bubble.
     private var readout: Bool
     @State private var localIndex: Int?
+    /// The point a finger is on while it scrubs a chart with a shared pin: the chart and its
+    /// figures follow it here alone, and the pin (and the report under it) changes once, on release.
+    @State private var scrubbing: Int?
     private var pin: Binding<String?>?
     private var selected: Int? {
-        get {
-            if let pin { return pin.wrappedValue.flatMap { full.keys.firstIndex(of: $0) } }
-            return localIndex
-        }
-        nonmutating set {
-            if let pin { pin.wrappedValue = newValue.flatMap { full.keys.indices.contains($0) ? full.keys[$0] : nil } }
-            else { localIndex = newValue }
-        }
+        if let scrubbing { return scrubbing }
+        if let pin { return pin.wrappedValue.flatMap { full.keys.firstIndex(of: $0) } }
+        return localIndex
     }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hidden: Set<String> = []
     @ScaledMetric(relativeTo: .caption2) private var labelSpacing: CGFloat = 52
     /// VoiceOver reads a chart point by point: it's given every day.
@@ -594,10 +619,37 @@ struct ReportLinesChart: View {
                 } : nil)
             }
         }
-        .onChange(of: full.keys) { selected = nil }
+        // New figures: a pinned point still among them stays, as a month the chart alone picked can't.
+        .onChange(of: full.keys) { _, keys in
+            scrubbing = nil
+            localIndex = nil
+            if let pin, let key = pin.wrappedValue, !keys.contains(key) { pin.wrappedValue = nil }
+        }
         .onChange(of: legend?.map(\.label)) { hidden = [] }
         // A tap anywhere off the chart lets go of the picked month.
-        .onTapAway { if pin == nil && selected != nil { selected = nil } }
+        .onTapAway { if pin == nil && localIndex != nil { localIndex = nil } }
+    }
+
+    /// A point picked or let go by a tap: the marker moves there in one short step.
+    private func choose(_ index: Int?) {
+        scrubbing = nil
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+            if let pin { pin.wrappedValue = index.flatMap { full.keys.indices.contains($0) ? full.keys[$0] : nil } }
+            else { localIndex = index }
+        }
+    }
+
+    /// Preview the point immediately and keep the previous selection until release.
+    private func scrub(to index: Int) {
+        if index != scrubbing { scrubbing = index }
+    }
+
+    /// Always clear the preview. A cancelled gesture leaves the previous pin in place.
+    private func release(_ completed: Bool) {
+        defer { scrubbing = nil }
+        guard completed, let index = scrubbing, full.keys.indices.contains(index) else { return }
+        if let pin { pin.wrappedValue = full.keys[index] }
+        else { localIndex = index }
     }
 
     private func points() -> [ReportLinePoint] {
@@ -722,11 +774,11 @@ struct ReportLinesChart: View {
                 // A tap picks a month; dragging across reads each in turn; an up-and-down drag scrolls the page.
                 ChartTouch(onTap: { location in
                     let index = ReportAxis.index(at: location, proxy: proxy, geometry: geometry, count: model.keys.count)
-                    selected = index == nil || index == selected ? nil : index
+                    choose(index == nil || index == selected ? nil : index)
                 }, onScrub: { location in
                     guard let index = ReportAxis.index(at: location, proxy: proxy, geometry: geometry, count: model.keys.count) else { return }
-                    if index != selected { selected = index }
-                })
+                    scrub(to: index)
+                }, onScrubEnd: release)
                 .sensoryFeedback(.selection, trigger: selected)
                 .accessibilityHidden(true)
             }
@@ -1075,6 +1127,8 @@ struct ReportMonthCalendar: View {
 struct ChartTouch: UIViewRepresentable {
     var onTap: (CGPoint) -> Void
     var onScrub: ((CGPoint) -> Void)? = nil
+    /// The finger lifted (or the drag was taken over) after scrubbing.
+    var onScrubEnd: ((Bool) -> Void)? = nil
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -1098,8 +1152,12 @@ struct ChartTouch: UIViewRepresentable {
         @objc func tapped(_ tap: UITapGestureRecognizer) { parent.onTap(tap.location(in: tap.view)) }
 
         @objc func panned(_ pan: UIPanGestureRecognizer) {
-            guard pan.state == .began || pan.state == .changed else { return }
-            parent.onScrub?(pan.location(in: pan.view))
+            switch pan.state {
+            case .began, .changed: parent.onScrub?(pan.location(in: pan.view))
+            case .ended: parent.onScrubEnd?(true)
+            case .cancelled, .failed: parent.onScrubEnd?(false)
+            default: break
+            }
         }
 
         /// Only a drag that starts more sideways than up or down is the chart's.
@@ -1414,7 +1472,7 @@ struct ReportFigureRowView: View {
         // and quieter, on a line that joins them to it.
         let child = row.style == .child
         let ink = child ? Color.primary.opacity(0.78) : Color.primary
-        if row.style == .note {
+        if row.style == .note || (row.style == .muted && row.value.isEmpty && row.subtitle == nil) {
             // A sentence under the figures, at its full length.
             Text(row.title).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
         } else {

@@ -1174,7 +1174,6 @@
     <string name="report_owe_more_than_own">عليك أكثر مما تملك</string>
     <string name="report_owned_is_owed">من أصولك تقابلها ديون</string>
     <string name="report_cash_on_hand">النقد المتاح</string>
-    <string name="report_months_of_spending">أشهر من الإنفاق: \u2068%1$s\u2069</string>
     <string name="report_in_cash_accounts">في حسابات النقد والبنوك</string>
     <string name="report_net_worth_on">صافي الثروة في \u2068%1$s\u2069: \u2068%2$s\u2069</string>
     <string name="report_sheet_help">الأرصدة في بداية \u2068%1$s\u2069 ونهاية \u2068%2$s\u2069. عيِّن نوع الحساب، أو استبعده من صافي الثروة، من إعداداته.</string>
@@ -1346,10 +1345,6 @@
     <string name="reports_assets_debts_net_worth">الأصول والديون وصافي الثروة</string>
     <string name="reports_change_each_month">التغيّر كل شهر</string>
     <string name="reports_by_account">حسب الحساب</string>
-    <string name="reports_what_you_own">ما تملكه</string>
-    <string name="reports_no_assets">لا أصول.</string>
-    <string name="reports_what_you_owe">ما عليك</string>
-    <string name="reports_nothing_owed">لا ديون عليك.</string>
     <string name="reports_statement">القائمة المالية</string>
     <string name="reports_balances_month_end">الأرصدة في نهاية كل شهر</string>
     <string name="reports_choose_accounts">اختر الحسابات أعلاه لعرضها في الرسم البياني.</string>
@@ -3582,6 +3577,8 @@
     <string name="holdings_file_pdf">لا يستطيع UrBudget قراءة ملف PDF هنا.</string>
     <string name="holdings_ask_assistant">اطلب من المساعد قراءته</string>
     <string name="holdings_cost">التكلفة \u2068%1$s\u2069</string>
+    <string name="holdings_cost_label">التكلفة</string>
+    <string name="holdings_share_label">النسبة</string>
     <string name="holdings_prices_from">الأسعار بتاريخ</string>
     <string name="holdings_balance_help">يصبح رصيد الحساب هذه القيمة. ومن الآن فصاعدًا يُسجَّل ما يتغيّر به غير المال الذي تودعه أو تسحبه باسم Market change.</string>
     <string name="holdings_save">حفظ الحيازات</string>
@@ -4153,4 +4150,9 @@
     <string name="inspect_statement">عرض الميزانية العمومية</string>
     <string name="inspect_from_balance">من الميزانية العمومية</string>
     <string name="inspect_settings">استخدام إعدادات التقرير</string>
+    <string name="report_other_cash">نقد آخر</string>
+    <string name="report_cost_incomplete">لا تظهر التكلفة والمكسب والعائد لأن أحد الحسابات لا يعرف ما دفعه.</string>
+    <string name="report_costs_only">تكاليف التداول فقط</string>
+    <string name="report_share_of_group">\u2068%1$s\u2069 من \u2068%2$s\u2069</string>
+    <string name="section_balance_only">رصيد فقط</string>
 </resources>

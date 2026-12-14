@@ -1079,7 +1079,6 @@
     <string name="report_owe_more_than_own">you owe more than you own</string>
     <string name="report_owned_is_owed">of what you own is owed</string>
     <string name="report_cash_on_hand">Cash on hand</string>
-    <string name="report_months_of_spending">%1$s months of spending</string>
     <string name="report_in_cash_accounts">in cash and bank accounts</string>
     <string name="report_net_worth_on">Net worth on %1$s: %2$s</string>
     <string name="report_sheet_help">Balances at the start of %1$s and the end of %2$s. Set an account\'s type, or leave it out of net worth, in its settings.</string>
@@ -1219,10 +1218,6 @@
     <string name="reports_assets_debts_net_worth">Assets, debts and net worth</string>
     <string name="reports_change_each_month">Change each month</string>
     <string name="reports_by_account">By account</string>
-    <string name="reports_what_you_own">What you own</string>
-    <string name="reports_no_assets">No assets.</string>
-    <string name="reports_what_you_owe">What you owe</string>
-    <string name="reports_nothing_owed">Nothing owed.</string>
     <string name="reports_statement">Statement</string>
     <string name="reports_balances_month_end">Balances at the end of each month</string>
     <string name="reports_choose_accounts">Choose accounts above to chart them.</string>
@@ -3091,6 +3086,8 @@
     <string name="holdings_file_pdf">UrBudget can\'t read a PDF here.</string>
     <string name="holdings_ask_assistant">Ask the assistant to read it</string>
     <string name="holdings_cost">cost %1$s</string>
+    <string name="holdings_cost_label">Cost</string>
+    <string name="holdings_share_label">Share</string>
     <string name="holdings_prices_from">Prices from</string>
     <string name="holdings_balance_help">The account\'s balance becomes this value. From here on, what it changes by beyond the money you put in or take out is recorded as Market change.</string>
     <string name="holdings_save">Save holdings</string>
@@ -3566,4 +3563,9 @@
     <string name="inspect_statement">View balance sheet</string>
     <string name="inspect_from_balance">From Balance sheet</string>
     <string name="inspect_settings">Use report settings</string>
+    <string name="report_other_cash">Other cash</string>
+    <string name="report_cost_incomplete">Cost, gain and return aren\'t shown: an account doesn\'t know what it paid.</string>
+    <string name="report_costs_only">Trade costs only</string>
+    <string name="report_share_of_group">%1$s of %2$s</string>
+    <string name="section_balance_only">Balance only</string>
 </resources>

@@ -796,7 +796,7 @@ export function BudgetPage({
             <MonthNote budget={budget} month={month} edit={edit} />
             <span className="toolbar-buttons">
               <button
-                className="icon-button target-bars-toggle"
+                className="icon-button bordered target-bars-toggle"
                 title={showTargetBars ? t("Hide target progress bars") : t("Show target progress bars")}
                 aria-label={t("Show target progress bars")}
                 aria-pressed={showTargetBars}
@@ -911,7 +911,7 @@ export function BudgetPage({
                       <CategoryRow
                         category={c}
                         showTargetBars={showTargetBars}
-                          showNeeded={showNeeded}
+                        showNeeded={showNeeded}
                         summary={summaries.get(c.id) ?? blank(c)}
                         month={month}
                         selected={selected.includes(c.id)}

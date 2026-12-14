@@ -336,14 +336,38 @@ class ReportMathTest {
             "a5" to "Other investments", "a7" to "Other assets"), lines.map { it.account.id to it.section })
         assertEquals(SheetLine(lines[1].account, "Overdrawn accounts", true, -100, 200), lines[1])
         val view = balanceSheetView(report, ctx, emptySet())
-        assertEquals(listOf("53.00", "17.00", "36.00", "32.1%", "50.00", "50.00", "0.00", "2.5"), view.tiles.map { it.value })
+        assertEquals(listOf("53.00", "17.00", "36.00", "32.1%", "50.00", "50.00", "0.00", "0.00", "2.5"), view.tiles.map { it.value })
         assertEquals("+5.00 in this period", view.tiles[2].note)
-        assertEquals("Months of budget spending", view.tiles[7].label)
+        assertEquals("Months of budget spending", view.tiles[8].label)
         assertEquals(listOf("Cash and bank", "Accounts in credit"), view.own.map { it.label })
         assertEquals(listOf("94.3%", "5.7%"), view.own.map { it.detail })
         assertEquals(listOf("Credit cards", "Overdrawn accounts"), view.owe.map { it.label })
         assertTrue(view.statement.any { it.title == "Invest · other investments" })
         assertTrue(view.help.endsWith("whatever their type."))
+    }
+
+    @Test fun signedBarsUseEachListsFullExtentAndAnIndependentZero() {
+        val assets = sheetBars(mapOf("fund" to 900L, "option" to -100L))
+        assertEquals(SheetBar(.1f, 1f), assets["fund"])
+        assertEquals(SheetBar(.1f, 0f), assets["option"])
+        assertEquals(SheetBar(0f, 1f), sheetBars(mapOf("card" to 75L))["card"])
+        assertEquals(SheetBar(1f, 0f), sheetBars(mapOf("short" to -5L))["short"])
+        assertEquals(SheetBar(0f, 0f), sheetBars(mapOf("none" to 0L))["none"])
+    }
+
+    @Test fun eachAccountsBarIsAShareOfTheLargestBalanceAndStaysInItsRow() {
+        val ctx = parseReportBudget(budget(accounts = listOf(
+            account("a1", "Checking", "cash", "checking"), account("a2", "Savings", "cash", "savings"), account("a4", "Amex", "credit"), account("a7", "Spare", "tracking"),
+        )), today)
+        val last = mapOf("a1" to 5000L, "a2" to -200L, "a4" to 300L, "a7" to 0L)
+        val view = balanceSheetView(data(listOf(month("2026-10", accounts = last)), opening = last), ctx, emptySet())
+        val bars = view.bars.filterKeys { it.startsWith("group:") }.mapValues { it.value.end - it.value.zero }
+        // An account below zero is owed, on the other side: no asset's bar runs backwards, and none past its row.
+        assertEquals(setOf("group:a1", "group:a4", "group:a7"), bars.keys)
+        assertEquals(1f, bars.getValue("group:a1"), 1e-6f)
+        assertEquals(.06f, bars.getValue("group:a4"), 1e-6f)
+        assertEquals(0f, bars.getValue("group:a7"), 1e-6f)
+        assertTrue(bars.values.all { it in -1f..1f })
     }
 
     @Test fun theForecastListsTheBillsAndIncomeItPlansAndAddsWhatItAssumesToTheLine() {

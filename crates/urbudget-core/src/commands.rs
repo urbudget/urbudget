@@ -267,13 +267,14 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "investmentPage" => encode(crate::investment_stats::page(budget, &required::<String>(p, "accountId")?)),
         // The investment accounts together over a range of months, for Reports (`investment_stats::portfolio`),
         // and the same as a CSV file. The filter is the reports' own.
-        "investmentsReport" => encode(crate::investment_stats::portfolio(
+        "investmentsReport" => encode(crate::investment_stats::portfolio_on(
             budget,
             &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,
+            optional::<String>(p, "today")?.as_deref(),
         )?),
         "investmentsCsv" => {
             let filter = serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?;
-            encode(crate::investment_stats::csv(budget, &crate::investment_stats::portfolio(budget, &filter)?)?)
+            encode(crate::investment_stats::csv(budget, &crate::investment_stats::portfolio_on(budget, &filter, optional::<String>(p, "today")?.as_deref())?)?)
         }
         "loanTerms" => encode(loans::source_terms(
             budget,

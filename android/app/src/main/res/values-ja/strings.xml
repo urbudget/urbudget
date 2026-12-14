@@ -873,7 +873,6 @@
     <string name="report_owe_more_than_own">負債が資産を上回っています</string>
     <string name="report_owned_is_owed">所有資産に対する負債の割合</string>
     <string name="report_cash_on_hand">手元資金</string>
-    <string name="report_months_of_spending">支出の %1$s か月分</string>
     <string name="report_in_cash_accounts">現金・銀行口座の残高</string>
     <string name="report_net_worth_on">%1$s の純資産: %2$s</string>
     <string name="report_sheet_help">%1$s初と%2$s末の残高です。口座の種類や純資産への計上有無は各口座の設定で変更できます。</string>
@@ -978,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">資産・負債・純資産</string>
     <string name="reports_change_each_month">月ごとの変動</string>
     <string name="reports_by_account">口座別</string>
-    <string name="reports_what_you_own">資産</string>
-    <string name="reports_no_assets">資産はありません。</string>
-    <string name="reports_what_you_owe">負債</string>
-    <string name="reports_nothing_owed">借入はありません。</string>
     <string name="reports_statement">明細</string>
     <string name="reports_balances_month_end">各月末の残高</string>
     <string name="reports_choose_accounts">グラフに表示する口座を上で選択してください。</string>
@@ -2240,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudgetではここでPDFを読み取れません。</string>
     <string name="holdings_ask_assistant">アシスタントに読み取りを依頼</string>
     <string name="holdings_cost">取得原価 %1$s</string>
+    <string name="holdings_cost_label">取得原価</string>
+    <string name="holdings_share_label">割合</string>
     <string name="holdings_prices_from">価格の基準日</string>
     <string name="holdings_balance_help">口座の残高がこの評価額になります。これ以降、入出金以外の変動分は「市場評価変動」として記録されます。</string>
     <string name="holdings_save">保有銘柄を保存</string>
@@ -3139,4 +3136,9 @@
     <string name="inspect_statement">貸借対照表を見る</string>
     <string name="inspect_from_balance">貸借対照表から</string>
     <string name="inspect_settings">レポートの設定を使用</string>
+    <string name="report_other_cash">その他の現金</string>
+    <string name="report_cost_incomplete">ある口座の取得価格が不明なため、取得原価・損益・リターンは表示されません。</string>
+    <string name="report_costs_only">取引コストのみ</string>
+    <string name="report_share_of_group">%2$sの %1$s</string>
+    <string name="section_balance_only">残高のみ</string>
 </resources>

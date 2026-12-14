@@ -3,6 +3,14 @@
 import type { Catalog } from "./index";
 
 export const ru: Catalog = {
+  "From {report}": "Из отчёта «{report}»",
+  "Other cash": "Прочие денежные средства",
+  "Not every account gives a cost and gain, so they aren't added up here.": "Не все счета сообщают стоимость покупки и прибыль, поэтому здесь они не суммируются.",
+  "Stocks and funds together fell {amount}": "Акции и фонды вместе сократились на {amount}",
+  "Stocks and funds together rose {amount}": "Акции и фонды вместе выросли на {amount}",
+  "{share} of {parent}": "{share} от «{parent}»",
+  "{share} of {parent} · {whole}": "{share} от «{parent}» · {whole}",
+  "Balance only": "Только остаток",
   "Use report settings": "Использовать настройки отчёта",
   "All holdings": "Все позиции",
   "Whole range": "Весь период",

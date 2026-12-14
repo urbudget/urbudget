@@ -3,6 +3,14 @@
 import type { Catalog } from "./index";
 
 export const pl: Catalog = {
+  "From {report}": "Z raportu {report}",
+  "Other cash": "Inna gotówka",
+  "Not every account gives a cost and gain, so they aren't added up here.": "Nie każde konto podaje koszt i zysk, więc nie są tu sumowane.",
+  "Stocks and funds together fell {amount}": "Akcje i fundusze łącznie spadły o {amount}",
+  "Stocks and funds together rose {amount}": "Akcje i fundusze łącznie wzrosły o {amount}",
+  "{share} of {parent}": "{share} z {parent}",
+  "{share} of {parent} · {whole}": "{share} z {parent} · {whole}",
+  "Balance only": "Tylko saldo",
   "Use report settings": "Użyj ustawień raportu",
   "All holdings": "Wszystkie pozycje",
   "Whole range": "Cały okres",

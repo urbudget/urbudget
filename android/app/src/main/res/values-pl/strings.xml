@@ -873,7 +873,6 @@
     <string name="report_owe_more_than_own">jesteś winien więcej, niż posiadasz</string>
     <string name="report_owned_is_owed">tego, co posiadasz, stanowi dług</string>
     <string name="report_cash_on_hand">Dostępna gotówka</string>
-    <string name="report_months_of_spending">%1$s mies. wydatków</string>
     <string name="report_in_cash_accounts">w gotówce i na kontach bankowych</string>
     <string name="report_net_worth_on">Wartość netto na %1$s: %2$s</string>
     <string name="report_sheet_help">Salda na początku %1$s i na końcu %2$s. Zmień typ konta lub wyłącz je z wartości netto w jego ustawieniach.</string>
@@ -978,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">Aktywa, długi i wartość netto</string>
     <string name="reports_change_each_month">Zmiana w każdym miesiącu</string>
     <string name="reports_by_account">Według konta</string>
-    <string name="reports_what_you_own">Ile posiadasz</string>
-    <string name="reports_no_assets">Brak aktywów.</string>
-    <string name="reports_what_you_owe">Ile jesteś winien</string>
-    <string name="reports_nothing_owed">Brak zadłużenia.</string>
     <string name="reports_statement">Wyciąg</string>
     <string name="reports_balances_month_end">Salda na koniec każdego miesiąca</string>
     <string name="reports_choose_accounts">Wybierz konta powyżej, aby wyświetlić je na wykresie.</string>
@@ -2240,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget nie potrafi tutaj odczytać pliku PDF.</string>
     <string name="holdings_ask_assistant">Poproś asystenta o odczytanie</string>
     <string name="holdings_cost">koszt %1$s</string>
+    <string name="holdings_cost_label">Koszt</string>
+    <string name="holdings_share_label">Udział</string>
     <string name="holdings_prices_from">Ceny z dnia</string>
     <string name="holdings_balance_help">Saldo konta przyjmie tę wartość. Od tej pory każda zmiana wykraczająca poza Twoje wpłaty i wypłaty będzie zapisywana jako Zmiana rynkowa.</string>
     <string name="holdings_save">Zapisz pozycje</string>
@@ -3664,4 +3661,9 @@
     <string name="inspect_statement">Zobacz bilans</string>
     <string name="inspect_from_balance">Z bilansu</string>
     <string name="inspect_settings">Użyj ustawień raportu</string>
+    <string name="report_other_cash">Inna gotówka</string>
+    <string name="report_cost_incomplete">Koszt, zysk i stopa zwrotu nie są pokazane: jedno konto nie zna ceny zakupu.</string>
+    <string name="report_costs_only">Tylko koszty transakcji</string>
+    <string name="report_share_of_group">%1$s z %2$s</string>
+    <string name="section_balance_only">Tylko saldo</string>
 </resources>

@@ -873,7 +873,6 @@
     <string name="report_owe_more_than_own">您的負債大於資產</string>
     <string name="report_owned_is_owed">占總資產之負債比率</string>
     <string name="report_cash_on_hand">手頭現金</string>
-    <string name="report_months_of_spending">相當於 %1$s 個月支出</string>
     <string name="report_in_cash_accounts">於現金與銀行帳戶中</string>
     <string name="report_net_worth_on">%1$s 淨資產：%2$s</string>
     <string name="report_sheet_help">%1$s 初與 %2$s 底的餘額。您可在帳戶設定中更改帳戶類型，或將其排除於淨資產之外。</string>
@@ -978,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">資產、負債與淨資產</string>
     <string name="reports_change_each_month">每月變動</string>
     <string name="reports_by_account">依帳戶</string>
-    <string name="reports_what_you_own">資產總計</string>
-    <string name="reports_no_assets">無資產。</string>
-    <string name="reports_what_you_owe">負債總計</string>
-    <string name="reports_nothing_owed">無欠款。</string>
     <string name="reports_statement">明細表</string>
     <string name="reports_balances_month_end">每月底餘額</string>
     <string name="reports_choose_accounts">請在上方選擇帳戶以繪製圖表。</string>
@@ -2240,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget 無法在此讀取 PDF。</string>
     <string name="holdings_ask_assistant">請助理讀取</string>
     <string name="holdings_cost">成本 %1$s</string>
+    <string name="holdings_cost_label">成本</string>
+    <string name="holdings_share_label">占比</string>
     <string name="holdings_prices_from">價格日期</string>
     <string name="holdings_balance_help">帳戶餘額將更新為此市值。此後，扣除您轉入或轉出資金之外的變動，皆會記錄為「市場變動」。</string>
     <string name="holdings_save">儲存持有部位</string>
@@ -3139,4 +3136,9 @@
     <string name="inspect_statement">查看資產負債表</string>
     <string name="inspect_from_balance">來自資產負債表</string>
     <string name="inspect_settings">使用報表設定</string>
+    <string name="report_other_cash">其他現金</string>
+    <string name="report_cost_incomplete">未顯示成本、收益和報酬：有帳戶不知道其買入成本。</string>
+    <string name="report_costs_only">僅交易成本</string>
+    <string name="report_share_of_group">占%2$s的 %1$s</string>
+    <string name="section_balance_only">僅餘額</string>
 </resources>

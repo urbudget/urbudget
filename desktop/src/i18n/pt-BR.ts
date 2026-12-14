@@ -3,6 +3,14 @@
 import type { Catalog } from "./index";
 
 export const ptBR: Catalog = {
+  "From {report}": "De {report}",
+  "Other cash": "Outro dinheiro",
+  "Not every account gives a cost and gain, so they aren't added up here.": "Nem toda conta informa custo e ganho, então eles não são somados aqui.",
+  "Stocks and funds together fell {amount}": "Ações e fundos juntos caíram {amount}",
+  "Stocks and funds together rose {amount}": "Ações e fundos juntos subiram {amount}",
+  "{share} of {parent}": "{share} de {parent}",
+  "{share} of {parent} · {whole}": "{share} de {parent} · {whole}",
+  "Balance only": "Somente saldo",
   "Use report settings": "Usar configurações do relatório",
   "All holdings": "Todas as posições",
   "Whole range": "Todo o período",

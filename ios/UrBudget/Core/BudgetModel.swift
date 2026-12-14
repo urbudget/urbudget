@@ -198,7 +198,8 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
         return CategoryRowModel(
             id: id, name: category.text("name"), group: category.text("group", "Everyday"), hidden: category.flag("hidden"),
             payment: !category.text("paymentAccountId").isEmpty, detail: detail,
-            needs: state.status != "credit" && state.status != "negative" && detail != nil, tone: tone, snoozed: state.snoozed,
+            // What targets still need (words) hides with the setting; "Snoozed" and overspending always show, as before.
+            needs: state.status != "credit" && state.status != "negative" && words != nil, tone: tone, snoozed: state.snoozed,
             progress: state.progress, indicator: state.indicator, optionalBalance: state.eventually > 0,
             status: state.status, assigned: assigned, assignedText: money(assigned, currency),
             available: available, availableText: money(available, currency), underfunded: state.status == "underfunded",

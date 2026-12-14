@@ -375,7 +375,7 @@ export function BudgetInspector({
             <dt>
               {one.goal?.goal_type === "DEBT"
                 ? t("Loan payment target")
-              : one.goal?.goal_type === "TB" || one.goal?.goal_type === "TBD"
+                : one.goal?.goal_type === "TB" || one.goal?.goal_type === "TBD"
                   ? t("Balance target")
                   : one.goal?.goal_needs_whole_amount === false
                     ? t("Refill up to")

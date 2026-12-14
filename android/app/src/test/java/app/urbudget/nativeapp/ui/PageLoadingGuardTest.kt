@@ -47,7 +47,8 @@ class PageLoadingGuardTest {
         "ReportsScreen.kt: LaunchedEffect(key, forecast, investing) {" to
             "A report's figures: the report page chains its figures, strip, portfolio and forecast, fetches the periods either side ahead, and holds the last figures dimmed and untappable (LocalStale) while new ones come.",
         "ReportsScreen.kt: LaunchedEffect(stripKey, strips, stripKey == key) {" to "The same report page's strip of months.",
-        "ReportsScreen.kt: LaunchedEffect(key, needsPortfolio) {" to "The same report page's portfolio.",
+        "ReportsScreen.kt: LaunchedEffect(portfolioKey, needsPortfolio) {" to "The same report page's portfolio.",
+        "ReportsScreen.kt: LaunchedEffect(one, retry) {" to "The Net worth page's statement for its pinned month, in its own dialog.",
         "ReportsScreen.kt: LaunchedEffect(viewKey, current != null, held != null) {" to "The same report page's view, built from its figures.",
         "ReportsScreen.kt: LaunchedEffect(forecastKey, forecastReport) {" to "The same report page's forecast.",
         "ReportsScreen.kt: LaunchedEffect(forecastViewKey, forecastCurrent != null) {" to "The same report page's forecast view.",

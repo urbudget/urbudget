@@ -239,7 +239,6 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
 export function IncomeBreakdown({ scope }: { scope: Scope }) {
   const { data } = scope;
   const n = Math.max(1, data.months.length);
-  const [source,setSource] = useState<string | null>(null);
   const [preview,setPreview] = useState<string | null>(null);
   const all = Object.entries(data.incomeSources).map(([name, value]) => ({
     key: name,
@@ -255,7 +254,6 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
   const point = usePoint(months);
   const month = data.months[point.index];
   const openSource = (key: string) => {
-    setSource(key);
     scope.show({title:key || t("No payee"), payee:key, income:true, ...(month ? {from:firstDay(month.month),to:lastDay(month.month)} : {})});
   };
   const series = folded.map((s) => ({
@@ -299,13 +297,13 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
         {positive.length ? (
           <div className="donut-layout">
             <Donut
-              slices={coloured} selected={source ?? preview} onPreview={setPreview} onSelect={openSource}
+              slices={coloured} linked={preview} onPreview={setPreview} onSelect={openSource}
               label={t("Income by source")}
               format={fmt}
               center={{ value: money(total), label: t("Positive sources") }}
             />
             <BarList
-              selected={source ?? preview} onPreview={setPreview} rows={coloured.map((s) => ({ ...s, onSelect:() => openSource(s.key), detail: share(s.value, total) }))}
+              linked={preview} onPreview={setPreview} rows={coloured.map((s) => ({ ...s, onSelect:() => openSource(s.key), detail: share(s.value, total) }))}
               color={SERIES(0)}
               format={fmt}
               label={t("Income by source")}

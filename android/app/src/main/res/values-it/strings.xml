@@ -873,7 +873,6 @@
     <string name="report_owe_more_than_own">devi più di quanto possiedi</string>
     <string name="report_owned_is_owed">di ciò che possiedi è debito</string>
     <string name="report_cash_on_hand">Liquidità disponibile</string>
-    <string name="report_months_of_spending">%1$s mesi di spese</string>
     <string name="report_in_cash_accounts">in contanti e conti bancari</string>
     <string name="report_net_worth_on">Patrimonio netto al %1$s: %2$s</string>
     <string name="report_sheet_help">Saldi all\'inizio di %1$s e alla fine di %2$s. Imposta il tipo di un conto, o escludilo dal patrimonio netto, nelle sue impostazioni.</string>
@@ -978,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">Attività, debiti e patrimonio netto</string>
     <string name="reports_change_each_month">Variazione mensile</string>
     <string name="reports_by_account">Per conto</string>
-    <string name="reports_what_you_own">Ciò che possiedi</string>
-    <string name="reports_no_assets">Nessuna attività.</string>
-    <string name="reports_what_you_owe">Ciò che devi</string>
-    <string name="reports_nothing_owed">Nulla di dovuto.</string>
     <string name="reports_statement">Estratto conto</string>
     <string name="reports_balances_month_end">Saldi alla fine di ogni mese</string>
     <string name="reports_choose_accounts">Scegli sopra i conti da mostrare nel grafico.</string>
@@ -2240,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget non può leggere un PDF qui.</string>
     <string name="holdings_ask_assistant">Chiedi all\'assistente di leggerlo</string>
     <string name="holdings_cost">costo %1$s</string>
+    <string name="holdings_cost_label">Costo</string>
+    <string name="holdings_share_label">Quota</string>
     <string name="holdings_prices_from">Prezzi del</string>
     <string name="holdings_balance_help">Il saldo del conto diventa questo valore. Da qui in avanti, qualsiasi variazione oltre al denaro che versi o prelevi viene registrata come Variazione di mercato.</string>
     <string name="holdings_save">Salva posizioni</string>
@@ -3314,4 +3311,9 @@
     <string name="inspect_statement">Vedi stato patrimoniale</string>
     <string name="inspect_from_balance">Dallo stato patrimoniale</string>
     <string name="inspect_settings">Usa le impostazioni del report</string>
+    <string name="report_other_cash">Altra liquidità</string>
+    <string name="report_cost_incomplete">Costo, guadagno e rendimento non sono mostrati: un conto non sa quanto ha pagato.</string>
+    <string name="report_costs_only">Solo costi di negoziazione</string>
+    <string name="report_share_of_group">%1$s di %2$s</string>
+    <string name="section_balance_only">Solo saldo</string>
 </resources>

@@ -1,6 +1,25 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.liveRegion
+import app.urbudget.nativeapp.holdingsIn
+import app.urbudget.nativeapp.reportMonthName
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -35,7 +54,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -68,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import app.urbudget.nativeapp.AccountChip
+import app.urbudget.nativeapp.SheetBar
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.platform.testTag
@@ -78,6 +102,9 @@ import app.urbudget.nativeapp.InvestIncomeView
 import app.urbudget.nativeapp.PerformanceView
 import app.urbudget.nativeapp.ReportNote
 import app.urbudget.nativeapp.BalanceSheetView
+import app.urbudget.nativeapp.orderedHoldings
+import app.urbudget.nativeapp.orderedRows
+import app.urbudget.nativeapp.RowOrder
 import app.urbudget.nativeapp.BalancesView
 import app.urbudget.nativeapp.CalendarView
 import app.urbudget.nativeapp.CashFlowView
@@ -159,8 +186,10 @@ internal class ReportActions(
 )
 
 /**
- * What's picked on a report's chart (a slice, a tile), shared by the chart and the list under it, so
- * picking either marks both. A report starts with nothing picked, and again whenever its figures change.
+ * What's picked on a report (a slice, a month, a holding, an open detail), shared by the chart and
+ * the list under it, so picking either marks both. A report starts with nothing picked, and again
+ * when its period, accounts or grouping change; new figures for the same ones keep what they still
+ * have ([keepTo]).
  */
 @Stable
 internal class ChartPick {
@@ -172,32 +201,87 @@ internal class ChartPick {
     var statement by mutableStateOf(false)
     var account by mutableStateOf<String?>(null)
 
+    /** All of it as text, to keep or to come back to. */
+    fun snapshot(): List<String> =
+        listOf(key.orEmpty(), month.orEmpty(), measure, security.orEmpty(), performance.toString(), account.orEmpty(), statement.toString())
+
+    /** Lets go of what new figures no longer have (a month, a part, a holding, a performance to open), keeping the rest. */
+    fun keepTo(months: Collection<String>, parts: Collection<String>, securities: Collection<String>, hasPerformance: Boolean) {
+        if (month != null && month !in months) { month = null; statement = false }
+        if (key != null && key !in parts) key = null
+        if (security != null && security !in securities) { security = null; account = null }
+        if (performance && !hasPerformance) performance = false
+    }
+
     companion object {
-        val Saver = listSaver<ChartPick, String>(
-            save = { listOf(it.key.orEmpty(), it.month.orEmpty(), it.measure, it.security.orEmpty(), it.performance.toString(), it.account.orEmpty(), it.statement.toString()) },
-            restore = { saved -> ChartPick().apply {
-                key = saved[0].ifEmpty { null }
-                month = saved[1].ifEmpty { null }
-                measure = saved[2]
-                security = saved[3].ifEmpty { null }
-                performance = saved[4].toBoolean()
-                account = saved[5].ifEmpty { null }
-                statement = saved[6].toBoolean()
-            } },
-        )
+        fun from(saved: List<String>) = ChartPick().apply {
+            key = saved.getOrNull(0)?.ifEmpty { null }
+            month = saved.getOrNull(1)?.ifEmpty { null }
+            measure = saved.getOrNull(2) ?: "value"
+            security = saved.getOrNull(3)?.ifEmpty { null }
+            performance = saved.getOrNull(4).toBoolean()
+            account = saved.getOrNull(5)?.ifEmpty { null }
+            statement = saved.getOrNull(6).toBoolean()
+        }
+        val Saver = listSaver<ChartPick, String>(save = { it.snapshot() }, restore = { from(it) })
     }
 }
 
+/** Keeps of a pick what a report view's new figures still have: the months its charts step through, its ring's parts, its holdings. */
+internal fun ChartPick.keepTo(view: ReportView) {
+    val months = when (view) {
+        is OverTimeView -> view.chart.keys
+        is IncomeExpenseView -> view.chart.keys
+        is IncomeView -> view.monthly?.keys.orEmpty()
+        is CashFlowView -> view.chart.keys
+        is NetWorthView -> view.chart.keys
+        is BalancesView -> view.chart?.keys.orEmpty()
+        is AgeView -> view.chart.keys
+        is PerformanceView -> view.value.keys
+        is InvestIncomeView -> view.chart?.keys.orEmpty()
+        else -> emptyList()
+    }
+    val parts = when (view) {
+        is CategoryView -> view.rows.map { it.key } + view.slices.map { it.key }
+        is PayeeView -> view.map.map { it.key }
+        is IncomeView -> view.bars.map { it.key } + view.slices.map { it.key }
+        is AllocationView -> view.bars.map { it.key }
+        else -> emptyList()
+    }
+    val securities = when (view) {
+        is BalanceSheetView -> view.securities.keys
+        is AllocationView -> view.securities.keys
+        is InvestIncomeView -> view.securities.keys
+        else -> emptySet()
+    }
+    keepTo(months.toSet(), parts.toSet(), securities, (view as? NetWorthView)?.performance != null || (view as? BalanceSheetView)?.performance != null)
+}
+
+/** The same for the forecast, whose chart steps through days. */
+internal fun ChartPick.keepTo(view: ForecastView) = keepTo(view.chart.keys.toSet(), emptySet(), emptySet(), false)
+
+/** A pinned point's name as its chart says it ("August 2026", a day), else the key itself made readable. */
+internal fun pinnedTitle(keys: List<String>, titles: List<String>, key: String?): String? =
+    key?.let { titles.getOrNull(keys.indexOf(it)) ?: reportMonthName(it) }
+
+/**
+ * The arrows that step a chart's pin a month at a time, either side of its name; the name clears it.
+ * Like the period's arrows over the page, they mirror in Arabic (the chart itself stays left to
+ * right). The name slides in from the side its month came from, and a screen reader says the new
+ * one once.
+ */
 @Composable
 private fun PointStepper(keys: List<String>, titles: List<String>, pick: ChartPick) {
     val index = keys.indexOf(pick.month)
     val start = index < 0
+    val label = titles.getOrNull(index) ?: stringResource(R.string.inspect_whole_range)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         TextButton({ pick.month = keys.getOrNull(if (start) keys.lastIndex else index - 1) }, enabled = keys.isNotEmpty() && index != 0) {
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.assistant_previous))
         }
-        TextButton({ pick.month = null }, Modifier.weight(1f)) {
-            Text(titles.getOrNull(index) ?: stringResource(R.string.inspect_whole_range))
+        Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, horizontalAlignment = Alignment.CenterHorizontally) {
+            SlidingLabel(label, keys.getOrNull(index).orEmpty(), style = MaterialTheme.typography.labelLarge, color = LocalContentColor.current, millis = 160)
+            if (!start) TextButton({ pick.month = null }) { Text(stringResource(R.string.inspect_whole_range)) }
         }
         TextButton({ pick.month = keys.getOrNull(index + 1) }, enabled = index < keys.lastIndex) {
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.assistant_next))
@@ -205,35 +289,57 @@ private fun PointStepper(keys: List<String>, titles: List<String>, pick: ChartPi
     }
 }
 
+/** A disclosure's chevron: pointing along the line while shut, turning down as it opens (the other way round in Arabic). */
 @Composable
-internal fun SecurityDialog(detail: SecurityInfo, account: String?, open: ((String) -> Unit)?, close: () -> Unit) {
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        LazyColumn(Modifier.fillMaxSize().background(ur.surface), contentPadding = PaddingValues(16.dp)) {
-            item {
-                TextButton(close) { Text(stringResource(R.string.common_back)) }
-                PanelTitle(detail.title)
-            }
-            if (account == null) items(detail.facts) { FigureRowView(it, null, true) }
-            else item { detail.facts.firstOrNull()?.let { HelpText(it.title) } }
-            val positions = detail.positions.filter { account == null || account == it.key }
-            if (positions.isNotEmpty()) {
-                item { PanelTitle(stringResource(R.string.reports_by_account)) }
-                items(positions) { row -> FigureRowView(row, open?.let { action -> { action(row.key) } }, true) }
-            }
-            val payments = detail.payments.filter { account == null || it.key.startsWith(account + ":") }
-            if (payments.isNotEmpty()) {
-                item { PanelTitle(stringResource(R.string.ibkr_dividends)) }
-                items(payments) { FigureRowView(it, null, true) }
-            }
+internal fun Chevron(open: Boolean, modifier: Modifier = Modifier, tint: Color = ur.text2) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val turn by animateFloatAsState(if (open) 0f else if (rtl) 90f else -90f, tween(200, easing = FastOutSlowInEasing), label = "chevron")
+    Icon(Icons.Outlined.KeyboardArrowDown, null, modifier.graphicsLayer { rotationZ = turn }, tint = tint)
+}
+
+/** What folds or opens a disclosure, as a screen reader says it: "Collapse Details", "Expand Details". */
+internal class FoldWords(val collapse: String, val expand: String)
+
+@Composable
+internal fun foldWords(title: String) = FoldWords(stringResource(R.string.fold_collapse, title), stringResource(R.string.fold_expand, title))
+
+/** A tap that opens or folds what's under it, saying which to a screen reader (expanded or collapsed, and the action to change it). */
+internal fun Modifier.disclosure(open: Boolean, toggle: () -> Unit, words: FoldWords): Modifier =
+    clickable(role = Role.Button, onClickLabel = if (open) words.collapse else words.expand, onClick = toggle)
+        .semantics { if (open) collapse(words.collapse) { toggle(); true } else expand(words.expand) { toggle(); true } }
+
+/**
+ * A line that opens what's under it, its chevron turning as it does; [content] eases open and shut
+ * under the line, which stays where it is.
+ */
+@Composable
+private fun Disclosure(title: String, fold: Fold, content: @Composable ColumnScope.() -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).disclosure(fold.open, fold.toggle, foldWords(title))
+            .heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Chevron(fold.open, Modifier.size(20.dp), tint = ur.accent)
+            Spacer(Modifier.width(6.dp))
+            Text(title, color = ur.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        }
+        AnimatedVisibility(fold.open, enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(160))) {
+            Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         }
     }
 }
 
+/**
+ * The details opened from a report: a holding's, and the performance behind Net worth or the
+ * Balance sheet. [expanded] and [toggle] are the folds of the report they're opened from, so one
+ * opened from a month's statement folds in that statement's set. While new figures load (LocalStale)
+ * they stay open on the last ones, dimmed, their actions waiting.
+ */
 @Composable
 internal fun ReportInspection(
-    view: ReportView?, pick: ChartPick, actions: ReportActions, expanded: Set<String>,
+    view: ReportView?, pick: ChartPick, actions: ReportActions, expanded: Set<String>, toggle: (String) -> Unit,
     useSettings: () -> Unit, export: (List<String>) -> Unit, exportError: String?,
 ) {
+    val stale = LocalStale.current
     val details = when (view) {
         is BalanceSheetView -> view.securities
         is AllocationView -> view.securities
@@ -242,7 +348,7 @@ internal fun ReportInspection(
     }
     pick.security?.let { details[it] }?.let { detail ->
         val account = if (view is AllocationView && view.by == "account") pick.key else pick.account
-        SecurityDialog(detail, account, actions.openHoldings) { pick.security = null }
+        HoldingDetails(detail, account, actions.openHoldings) { pick.security = null }
     }
     val performance = when (view) {
         is BalanceSheetView -> view.performance
@@ -251,21 +357,37 @@ internal fun ReportInspection(
     }
     if (pick.performance && performance != null) {
         val child = rememberSaveable(saver = ChartPick.Saver) { ChartPick().apply { month = pick.month } }
-        Dialog(onDismissRequest = { pick.performance = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            LazyColumn(Modifier.fillMaxSize().background(ur.surface), contentPadding = PaddingValues(16.dp)) {
-                item {
-                    TextButton({ pick.performance = false }) { Text(stringResource(R.string.common_back)) }
-                    PanelTitle(stringResource(R.string.reports_performance), stringResource(
-                        if (view is BalanceSheetView) R.string.inspect_from_balance else R.string.net_worth))
-                    TextButton({ pick.performance = false; useSettings() }) { Text(stringResource(R.string.inspect_settings)) }
-                    TextButton({ export(performance.accounts.map { it.key }) }) { Text(stringResource(R.string.reports_export_csv)) }
-                    if (exportError != null) FormError(exportError)
-                }
-                performanceBody(performance, actions, Folds(expanded, actions.toggleExpand), child)
-            }
+        // New figures keep the month picked in here while they still have it.
+        LaunchedEffect(performance) { child.keepTo(performance) }
+        DetailScreen(stringResource(R.string.reports_performance), stringResource(if (view is BalanceSheetView) R.string.inspect_from_balance else R.string.net_worth),
+            { pick.performance = false }, actions = {
+                // The report it opens is left as it is now, the performance open, so Back comes back to it.
+                InspectionMenu(!stale, { useSettings(); pick.performance = false }, { export(performance.accounts.map { it.key }) })
+            }, top = { if (exportError != null) Box(Modifier.padding(horizontal = Gutter)) { FormError(exportError) } }) {
+            performanceBody(performance, actions, Folds(expanded, toggle), child)
         }
     }
 }
+
+/** The performance page's own actions, under its bar's "…": open the full report with its settings, and export it. */
+@Composable
+private fun InspectionMenu(enabled: Boolean, useSettings: () -> Unit, export: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        RoundIconButton(Icons.Outlined.MoreHoriz, stringResource(R.string.common_more_actions), { open = true }, enabled = enabled)
+        UrMenu(open, { open = false }) {
+            UrMenuItem(text = { Text(stringResource(R.string.inspect_settings)) }, onClick = { open = false; useSettings() },
+                leadingIcon = { Icon(Icons.Outlined.Tune, null) })
+            UrMenuItem(text = { Text(stringResource(R.string.reports_export_csv)) }, onClick = { open = false; export() },
+                leadingIcon = { Icon(Icons.Outlined.FileDownload, null) })
+        }
+    }
+}
+
+/** The orders a report's list of accounts can be in: as the budget lists them, by balance, by change, or by name. */
+@Composable
+private fun accountOrders() = listOf(RowOrder.LISTED to stringResource(R.string.account_label), RowOrder.VALUE to stringResource(R.string.ibkr_value),
+    RowOrder.CHANGE to stringResource(R.string.report_change), RowOrder.NAME to stringResource(R.string.name_label))
 
 /** A tap that only counts while the figures are current. */
 @Composable
@@ -309,12 +431,45 @@ internal fun LazyListScope.panel(key: String, content: @Composable ColumnScope.(
     }
 }
 
+/** A card that opens another page: its name, what's there, and a chevron to it, as a list's rows have. */
+internal fun LazyListScope.linkCard(key: String, title: String, subtitle: String? = null, open: () -> Unit) {
+    item(key = key, contentType = "link") {
+        CardPart(top = true, bottom = true, reportItem()) { FigureRowView(FigureRow(key, title, subtitle = subtitle), open, false) }
+    }
+}
+
 /** Whether a long list is opened out, and the way to open and close it. */
 internal class Fold(val open: Boolean, val toggle: () -> Unit)
 
 /** The lists of a view that are opened out, each by its card's key. */
 internal class Folds(private val expanded: Set<String>, private val toggle: (String) -> Unit) {
     fun of(key: String) = Fold("fold:$key" in expanded) { toggle("fold:$key") }
+
+    /**
+     * A choice kept with the report's folds, so it lasts as they do (folding the phone, Back from what
+     * the report opens): one of [options], [default] while none other is chosen.
+     */
+    fun choice(key: String, options: List<String>, default: String): Choice {
+        val now = options.firstOrNull { it != default && of("$key=$it").open } ?: default
+        return Choice(now) { next ->
+            if (next != now) {
+                if (now != default) of("$key=$now").toggle()
+                if (next != default) of("$key=$next").toggle()
+            }
+        }
+    }
+}
+
+/** A report's choice ([Folds.choice]): what's chosen, and how to choose another. */
+internal class Choice(val value: String, val set: (String) -> Unit)
+
+/** A report list's heading with the order it's in beside it ([SortMenu]). */
+@Composable
+internal fun SortedTitle(title: String, aside: String?, options: List<Pair<String, String>>, order: Choice) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { PanelTitle(title, aside) }
+        SortMenu(options, order.value, order.set, Modifier.padding(start = 8.dp))
+    }
 }
 
 /**
@@ -367,9 +522,13 @@ internal fun LazyListScope.tileRows(key: String, tiles: List<Tile>) {
 /** The number of lazy items [tileRows] emits. */
 internal fun tileRowCount(tiles: List<Tile>) = (tiles.size + 1) / 2
 
-/** A row of a report's list: its title over a detail line, and its figure. */
+/**
+ * A row of a report's list: its title over a detail line, and its figure. A row that opens its own
+ * rows ([FigureRow.expand]) has a chevron that turns as it does; one that opens something else, a
+ * chevron to it; one that pins its month on the chart ([pinned]) is marked while it's the one pinned.
+ */
 @Composable
-internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Boolean, expanded: Boolean = false, next: RowStyle? = null) {
+internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Boolean, expanded: Boolean = false, next: RowStyle? = null, pinned: Boolean? = null, bar: SheetBar? = null) {
     val click = live(onClick)
     if (row.style == RowStyle.Section) {
         Text(row.title, Modifier.fillMaxWidth().background(ur.surface2).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -392,11 +551,21 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
         next == RowStyle.Child && row.expand != null -> Modifier.childGuide(guide, last = false, fromMiddle = true)
         else -> Modifier
     }) {
-        Row(Modifier.fillMaxWidth().then(if (click != null) Modifier.clickable(onClick = click) else Modifier).heightIn(min = if (child) 44.dp else 50.dp)
+        val folds = if (row.expand != null) foldWords(Money.own(row.title)) else null
+        val pin = if (pinned != null) stringResource(if (pinned) R.string.inspect_whole_range else R.string.period_show_month) else null
+        // The pinned row's tint comes and goes as a press's does.
+        val wash = if (pinned == null) Color.Transparent else animateColorAsState(if (pinned) ur.accentSoft else Color.Transparent, tween(110), label = "pinned row").value
+        val tap = when {
+            click == null -> Modifier
+            folds != null -> Modifier.disclosure(expanded, click, folds)
+            pin != null -> Modifier.clickable(role = Role.Button, onClickLabel = pin, onClick = click).semantics { selected = pinned == true }
+            else -> Modifier.clickable(onClick = click)
+        }
+        Row(Modifier.fillMaxWidth().background(wash).then(tap).heightIn(min = if (child) 44.dp else 50.dp)
             .padding(start = if (child) ChildIndent else 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (row.expand != null) {
-                Icon(if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = ur.text2)
+                Chevron(expanded, Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -409,7 +578,18 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
                 color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> if (child) ur.text2 else ur.text },
                 style = (if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).merge(Tabular),
                 fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1)
-            if (onClick != null && row.expand == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(18.dp), tint = ur.muted)
+            if (onClick != null && row.expand == null && pinned == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(18.dp), tint = ur.muted)
+        }
+        if (bar != null) {
+            val tint = if (bar.end < bar.zero) ur.negative else if (row.key.startsWith("s:Liabilities:")) reportPalette().color(1) else ur.accent
+            val axis = ur.muted
+            val plotted = bar.forLayout(LocalLayoutDirection.current == LayoutDirection.Rtl)
+            Spacer(Modifier.fillMaxWidth().padding(start = ChildIndent, end = 16.dp, bottom = 6.dp).height(10.dp).drawBehind {
+                val zero = size.width * plotted.zero
+                drawLine(tint, Offset(zero, center.y), Offset(size.width * plotted.end, center.y), 5.dp.toPx())
+                val x = zero.coerceIn(0.5f, size.width.coerceAtLeast(1f) - 0.5f)
+                drawLine(axis, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+            })
         }
         // A group and its own rows read as one block on their line: no rule between them, only after the last.
         if (divider && next != RowStyle.Child) Hairline(start = 16.dp)
@@ -499,10 +679,12 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
     }
     // A row in the "Other" slice is picked with it.
     val otherKeys = v.rows.filter { it.color == ReportColors.OTHER }.map { it.key }.toSet()
-    fun pickedRow(key: String): Boolean? = pick.key?.let { it == key || (it == "__other" && key in otherKeys) }
+    // Only a part this view has is picked: one left from another grouping (a group, after Category) marks nothing.
+    val chosen = pick.key?.takeIf { k -> v.rows.any { it.key == k } || v.slices.any { it.key == k } }
+    fun pickedRow(key: String): Boolean? = chosen?.let { it == key || (it == "__other" && key in otherKeys) }
     card("categories:list", v.rows, { it.key }, "bar", fold = folds.of("categories:list"), head = {
         if (v.group != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { a.setGroup(null) }.padding(end = 6.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { a.setGroup(null) }.padding(end = 6.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, null, Modifier.size(20.dp), tint = ur.accent)
                 Text(stringResource(R.string.reports_all_groups), color = ur.accent, style = MaterialTheme.typography.titleMedium)
             }
@@ -513,7 +695,7 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
             Segmented(listOf("group" to stringResource(R.string.group_label), "category" to stringResource(R.string.category_label)), if (v.flat) "category" else "group",
                 { a.setFlat(it == "category") })
         }
-        if (v.rows.isNotEmpty()) Donut(v.slices, v.centerValue, v.centerLabel, pick.key, { pick.key = it }, if (LocalStale.current) null else open, Modifier.align(Alignment.CenterHorizontally),
+        if (v.rows.isNotEmpty()) Donut(v.slices, v.centerValue, v.centerLabel, chosen, { pick.key = it }, if (LocalStale.current) null else open, Modifier.align(Alignment.CenterHorizontally),
             openLabel = stringResource(if (v.group != null || v.flat) R.string.chart_see_transactions else R.string.chart_see_categories))
         else EmptyText(stringResource(R.string.reports_no_spending))
     }, foot = { HelpText(v.help) }) { row, divider ->
@@ -538,9 +720,10 @@ private fun LazyListScope.payeeBody(v: PayeeView, a: ReportActions, query: Strin
         if (v.map.isNotEmpty()) {
             val stale = LocalStale.current
             val open: (app.urbudget.nativeapp.TreemapItem) -> Unit = { if (!stale) { pick.key = null; a.drill(DrillTarget(it.label, "payee", it.key)) } }
-            Treemap(v.map, pick.key, { pick.key = it?.key }, open)
+            val picked = v.map.firstOrNull { it.key == pick.key }
+            Treemap(v.map, picked?.key, { pick.key = it?.key }, open)
             if (v.legend.size > 1) ChartLegend(v.legend, tiles = true)
-            v.map.firstOrNull { it.key == pick.key }?.let { item -> PickedPayee(item, if (stale) null else ({ open(item) })) }
+            picked?.let { item -> PickedPayee(item, if (stale) null else ({ open(item) })) }
         } else EmptyText(stringResource(R.string.reports_no_payees))
         HelpText(v.help)
         v.more?.let { more ->
@@ -668,13 +851,15 @@ private fun LazyListScope.incomeExpenseBody(v: IncomeExpenseView, a: ReportActio
 
 private fun LazyListScope.incomeBody(v: IncomeView, a: ReportActions, pick: ChartPick, folds: Folds) {
     tileRows("income", v.tiles)
+    // Only a source this view has is picked.
+    val chosen = pick.key?.takeIf { k -> v.bars.any { it.key == k } || v.slices.any { it.key == k } }
     card("income:bars", v.bars, { it.key }, "bar", fold = folds.of("income:bars"), head = {
         PanelTitle(stringResource(R.string.reports_income_from))
         // One source is the whole of it: its row says so, without a full ring.
-        if (v.slices.size > 1) Donut(v.slices, v.centerValue, stringResource(R.string.reports_positive_sources), pick.key, { pick.key = it }, null, Modifier.align(Alignment.CenterHorizontally))
+        if (v.slices.size > 1) Donut(v.slices, v.centerValue, stringResource(R.string.reports_positive_sources), chosen, { pick.key = it }, null, Modifier.align(Alignment.CenterHorizontally))
         else if (v.bars.isEmpty()) EmptyText(stringResource(R.string.reports_no_income))
     }, foot = v.chartHelp?.let { help -> { HelpText(help) } }) { row, divider ->
-        BarRowView(row, 0, if (v.slices.size > 1) live { pick.key = if (pick.key == row.key) null else row.key } else null, pick.key?.let { it == row.key })
+        BarRowView(row, 0, if (v.slices.size > 1) live { pick.key = if (chosen == row.key) null else row.key } else null, chosen?.let { it == row.key })
         if (divider) Hairline(start = 16.dp)
     }
     v.monthly?.let { chart ->
@@ -715,30 +900,35 @@ private fun LazyListScope.netWorthBody(v: NetWorthView, folds: Folds, pick: Char
         PanelTitle(stringResource(R.string.reports_change_each_month))
         ColumnChart(v.change, v.changeLegend, height = 200.dp, pin = pick)
     }
-    if (v.performance != null) panel("networth:performance") {
-        TextButton({ pick.performance = true }, enabled = !LocalStale.current) { Text(stringResource(R.string.inspect_view_performance)) }
+    // What the report opens, as rows of one card: the investments' performance, and a pinned month's balance sheet.
+    val links = listOfNotNull(v.performance?.let { FigureRow("performance", Words[R.string.inspect_view_performance], subtitle = performanceLine(it)) },
+        pick.month?.let { FigureRow("statement", Words[R.string.inspect_statement], subtitle = reportMonthName(it)) })
+    card("networth:links", links, { it.key }, "link") { row, divider ->
+        FigureRowView(row, if (row.key == "performance") ({ pick.performance = true }) else ({ pick.statement = true }), divider)
     }
-    if (pick.month != null) panel("networth:statement") {
-        TextButton({ pick.statement = true }, enabled = !LocalStale.current) { Text(stringResource(R.string.inspect_statement)) }
+    val month = pick.month?.takeIf { it in v.monthRows }
+    val order = folds.choice("networth:order", listOf(RowOrder.LISTED, RowOrder.VALUE, RowOrder.CHANGE, RowOrder.NAME), RowOrder.LISTED)
+    val rows = orderedRows(month?.let { v.monthRows[it] } ?: v.accounts, order.value)
+    card("networth:accounts", rows, { it.key }, "figure", fold = folds.of("networth:accounts"),
+        head = { SortedTitle(stringResource(R.string.reports_by_account), pinnedTitle(v.chart.keys, v.chart.titles, month) ?: v.dates, accountOrders(), order) }) { row, divider ->
+        FigureRowView(row, null, divider)
     }
-    val rows = pick.month?.let { v.monthRows[it] } ?: v.accounts
-    card("networth:accounts", rows, { it.key }, "figure", fold = folds.of("networth:accounts"), head = { PanelTitle(stringResource(R.string.reports_by_account), pick.month ?: v.dates) }) { row, divider -> FigureRowView(row, null, divider) }
 }
 
+/** What the investments did, on the row that opens their performance: the gain and the return. */
+private fun performanceLine(p: PerformanceView): String? =
+    Money.joined(listOfNotNull(p.tiles.getOrNull(1)?.let { it.label + " " + it.value }, p.tiles.getOrNull(2)?.value)).ifEmpty { null }
+
+/**
+ * The Balance sheet: its four headline figures, the statement (by asset class or by account, in
+ * the order chosen), the cash figures, and what the investments did, with their performance a tap away.
+ */
 internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, pick: ChartPick) {
-    tileRows("balance", v.tiles.take(3))
-    val details = folds.of("balance:details")
-    panel("balance:details") {
-        TextButton(details.toggle) { Text(stringResource(if (details.open) R.string.ibkr_show_fewer else R.string.inspect_details)) }
-        if (details.open) v.tiles.drop(3).forEach { tile -> PanelTitle(tile.label, tile.value) }
-    }
+    tileRows("balance", v.tiles.take(4))
     var visible = true
     val grouping = folds.of("balance:account")
-    panel("balance:group") {
-        Segmented(listOf("kind" to stringResource(R.string.inspect_asset_class), "account" to stringResource(R.string.reports_by_account)),
-            if (grouping.open) "account" else "kind", { if ((it == "account") != grouping.open) grouping.toggle() })
-    }
-    val statement = shownRows(if (grouping.open) v.byAccount else v.statement) { folds.of(it).open }.filter { row ->
+    val order = folds.choice("balance:order", listOf(RowOrder.LISTED, RowOrder.VALUE, RowOrder.CHANGE, RowOrder.NAME), RowOrder.LISTED)
+    val statement = shownRows(orderedRows(if (grouping.open) v.byAccount else v.statement, order.value)) { folds.of(it).open }.filter { row ->
         if (row.style == RowStyle.Group) visible = folds.of(row.key).open
         when (row.style) {
             RowStyle.Child, RowStyle.More -> visible
@@ -746,10 +936,16 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
             else -> true
         }
     }
-    val signed = v.bars.values.any { it < 0f }
     // A section's "Show all" is one of its rows, on the line that joins them to it.
     val after = nextStyles(statement).mapValues { (_, style) -> if (style == RowStyle.More) RowStyle.Child else style }
-    card("balance:statement", statement, { it.key }, "figure", head = { PanelTitle(stringResource(R.string.reports_statement), v.statementAside); HelpText(v.dates) },
+    card("balance:statement", statement, { it.key }, "figure", head = {
+        SortedTitle(stringResource(R.string.reports_statement), v.statementAside, if (grouping.open) accountOrders() else listOf(
+            RowOrder.LISTED to stringResource(R.string.inspect_asset_class), RowOrder.VALUE to stringResource(R.string.ibkr_value),
+            RowOrder.CHANGE to stringResource(R.string.report_change), RowOrder.NAME to stringResource(R.string.name_label)), order)
+        HelpText(v.dates)
+        Segmented(listOf("kind" to stringResource(R.string.inspect_asset_class), "account" to stringResource(R.string.reports_by_account)),
+            if (grouping.open) "account" else "kind", { if ((it == "account") != grouping.open) grouping.toggle() })
+    },
         foot = { HelpText(v.help) }) { row, divider ->
         val fold = row.expand?.takeIf { row.style == RowStyle.More }?.let(folds::of)
         if (fold != null) Column(Modifier.childGuide(ur.borderStrong, last = after[row.key] != RowStyle.Child)) {
@@ -757,28 +953,25 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
             if (divider) Hairline(start = 16.dp)
         } else if (row.style == RowStyle.Group) {
             val group = folds.of(row.key)
-            FigureRowView(row.copy(expand = row.key), group.toggle, false, group.open, after[row.key])
-            val value = v.bars[row.key] ?: 0f
-            val tint = if (value < 0) ur.negative else ur.accent
-            Spacer(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(6.dp).drawBehind {
-                val origin = if (signed) size.width / 2 else 0f
-                drawLine(tint, Offset(origin, 0f), Offset(origin + (size.width - origin) * value, 0f), 5.dp.toPx())
-            })
+            FigureRowView(row.copy(expand = row.key), group.toggle, divider, group.open, after[row.key], bar = v.bars[row.key])
         } else {
             val id = row.security
             FigureRowView(row, id?.takeIf { it in v.securities }?.let { { pick.account = row.positionAccount; pick.security = it } }, divider && row.style != RowStyle.Section, next = after[row.key])
         }
     }
-    if (v.performance != null) {
-        val change = folds.of("balance:change")
-        panel("balance:change") {
-            TextButton(change.toggle) { Text(stringResource(R.string.inspect_investment_change)) }
-            if (change.open) {
-                v.change.forEach { FigureRowView(it, null, false) }
-                TextButton({ pick.performance = true }, enabled = !LocalStale.current) { Text(stringResource(R.string.inspect_view_performance)) }
-            }
-        }
+    // The cash figures, as rows of their own card rather than more tiles.
+    val cash = v.tiles.drop(4).mapIndexed { i, tile -> FigureRow("cash:$i", tile.label, tile.value, tile.note, tile.tone) }
+    if (cash.isNotEmpty()) card("balance:cash", cash, { it.key }, "figure", head = { PanelTitle(stringResource(R.string.ibkr_cash)) }) { row, divider ->
+        FigureRowView(row, null, divider)
     }
+    if (v.performance != null && v.change.isNotEmpty()) {
+        // The gain is a row above it, so the row to the performance gives the return.
+        val rate = v.performance.tiles.getOrNull(2)?.let { it.label + " " + it.value }
+        val rows = v.change + FigureRow("performance", Words[R.string.inspect_view_performance], subtitle = rate)
+        card("balance:change", rows, { it.key }, "figure", head = { PanelTitle(stringResource(R.string.inspect_investment_change)) }) { row, divider ->
+            FigureRowView(row, if (row.key == "performance") ({ pick.performance = true }) else null, divider)
+        }
+    } else if (v.performance != null) linkCard("balance:performance", Words[R.string.inspect_view_performance], performanceLine(v.performance)) { pick.performance = true }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -825,37 +1018,60 @@ private fun LazyListScope.ageBody(v: AgeView, folds: Folds, pick: ChartPick) {
         LinesChart(v.chart, pin = pick)
         PointStepper(v.chart.keys, v.chart.titles, pick)
         HelpText(stringResource(R.string.reports_cash_age_help))
-    }) { row, divider -> FigureRowView(row, { pick.month = row.key.takeUnless { pick.month == it } }, divider) }
+    }) { row, divider ->
+        // A month's row pins it on the chart, as a tap on the chart does; again, it lets go.
+        FigureRowView(row, { pick.month = row.key.takeUnless { pick.month == it } }, divider, pinned = pick.month == row.key)
+    }
 }
 
 /** The notes under an investment report, each a notice of its own; one about accounts nothing fills offers the way to set one up. */
 private fun LazyListScope.reportNotes(key: String, notes: List<ReportNote>, a: ReportActions) {
-    items(notes, key = { "$key:note:${it.key}" }, contentType = { "note" }) { note ->
+    // One card of notes, each on a line of its own, rather than a stack of cards that outweighs the report.
+    itemsIndexed(notes, key = { _, note -> "$key:note:${note.key}" }, contentType = { _, _ -> "note" }) { i, note ->
         val setUp = note.setUp?.let { account -> a.setUpHoldings?.let { open -> { open(account) } } }
-        Notice(note.text, Modifier.padding(top = 12.dp), tone = "info", action = if (setUp != null) stringResource(R.string.holdings_set_up) else null, onAction = setUp)
+        CardPart(top = i == 0, bottom = i == notes.lastIndex, reportItem()) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = if (setUp != null) 4.dp else 12.dp)) {
+                Icon(Icons.Outlined.Info, null, Modifier.padding(top = 2.dp).size(18.dp), tint = ur.accent)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(note.text, style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                    if (setUp != null) TextButton(live(setUp) ?: {}, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp), enabled = !LocalStale.current) {
+                        Text(stringResource(R.string.holdings_set_up), color = ur.accent, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (i < notes.lastIndex) Hairline(start = 46.dp)
+        }
     }
 }
 
 private fun LazyListScope.performanceBody(v: PerformanceView, a: ReportActions, folds: Folds, pick: ChartPick) {
     tileRows("performance", v.tiles)
     panel("performance:value") {
-        Segmented(listOf("value" to stringResource(R.string.ibkr_value), "gain" to stringResource(R.string.ibkr_gain),
-            "rate" to stringResource(R.string.ibkr_return)), pick.measure, { pick.measure = it })
-        val series = if (pick.measure == "rate") v.returns else v.cumulative
-        if (pick.measure == "value" || series == null) ColumnChart(v.value, v.valueLegend, pin = pick)
-        else {
-            HelpText(stringResource(R.string.inspect_cumulative))
-            LinesChart(series, pin = pick)
+        val measureKey = if (pick.measure == "rate" && v.returns == null) "value" else pick.measure
+        Segmented(listOfNotNull("value" to stringResource(R.string.ibkr_value), "gain" to stringResource(R.string.ibkr_gain),
+            if (v.returns != null) "rate" to stringResource(R.string.ibkr_return) else null), measureKey, { pick.measure = it })
+        // Value, gain and return are different units: one plot gives way to the other rather than morphing into it. The month stays.
+        Crossfade(measureKey, Modifier.animateContentSize(tween(160)), tween(140), label = "measure") { measure ->
+            val series = if (measure == "rate") v.returns else v.cumulative
+            if (measure == "value" || series == null) ColumnChart(v.value, v.valueLegend, pin = pick)
+            else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                HelpText(stringResource(R.string.inspect_cumulative))
+                LinesChart(series, pin = pick)
+            }
         }
         PointStepper(v.value.keys, v.value.titles, pick)
         v.gains?.let { chart ->
-            val gain = folds.of("performance:gain")
-            TextButton(gain.toggle) { Text(stringResource(R.string.reports_gain_each_month)) }
-            if (gain.open) ColumnChart(chart, height = 200.dp, pin = pick)
+            Disclosure(stringResource(R.string.reports_gain_each_month), folds.of("performance:gain")) { ColumnChart(chart, height = 200.dp, pin = pick) }
         }
     }
-    val rows = pick.month?.let { v.monthRows[it] } ?: v.accounts
-    card("performance:accounts", rows, { it.key }, "holding", fold = folds.of("performance:accounts"), head = { PanelTitle(stringResource(R.string.reports_by_account)) }) { row, divider ->
+    val month = pick.month?.takeIf { it in v.monthRows }
+    val order = folds.choice("performance:order", listOf(RowOrder.LISTED, RowOrder.VALUE, RowOrder.GAIN, RowOrder.RATE, RowOrder.NAME), RowOrder.LISTED)
+    val rows = orderedHoldings(month?.let { v.monthRows[it] } ?: v.accounts, order.value)
+    card("performance:accounts", rows, { it.key }, "holding", fold = folds.of("performance:accounts"),
+        head = { SortedTitle(stringResource(R.string.reports_by_account), pinnedTitle(v.value.keys, v.value.titles, month), listOf(
+            RowOrder.LISTED to stringResource(R.string.account_label), RowOrder.VALUE to stringResource(R.string.ibkr_value), RowOrder.GAIN to stringResource(R.string.ibkr_gain),
+            RowOrder.RATE to stringResource(R.string.ibkr_return), RowOrder.NAME to stringResource(R.string.name_label)), order) }) { row, divider ->
         HoldingRow(row, divider, grow = false, Modifier, onClick = live(row.open?.let { account -> a.openHoldings?.let { open -> { open(account) } } }))
     }
     reportNotes("performance", v.notes, a)
@@ -863,40 +1079,39 @@ private fun LazyListScope.performanceBody(v: PerformanceView, a: ReportActions, 
 
 private fun LazyListScope.allocationBody(v: AllocationView, a: ReportActions, pick: ChartPick, folds: Folds) {
     tileRows("allocation", v.tiles)
-    val selected = pick.key
-    val matches = v.holdings.mapNotNull { row ->
-        if (selected == null) return@mapNotNull row
-        val detail = v.securities[row.key.substringAfter(":")] ?: return@mapNotNull null
-        if (v.by == "account") {
-            val position = detail.positions.firstOrNull { it.key == selected } ?: return@mapNotNull null
-            row.copy(line = position.subtitle, value = position.value, gain = null, rate = null, share = null, bar = 0f)
-        } else row.takeIf { selected == when (v.by) {
-            "type" -> detail.type
-            "currency" -> detail.currency
-            else -> detail.kind
-        } }
-    }
+    // Only a part this grouping has is picked; its holdings are the rows keyed as its slice is.
+    val selected = pick.key?.takeIf { k -> v.bars.any { it.key == k } }
+    val order = folds.choice("allocation:order", listOf(RowOrder.VALUE, RowOrder.GAIN, RowOrder.RATE, RowOrder.NAME), RowOrder.VALUE)
+    val matches = orderedHoldings(v.holdingsIn(selected), order.value)
     card("allocation:parts", v.bars, { it.key }, "bar", fold = folds.of("allocation:parts"), head = {
         PanelTitle(stringResource(R.string.ibkr_holdings_title), v.asOf)
-        Segmented(listOf("kind" to stringResource(R.string.reports_by_kind), "type" to stringResource(R.string.inspect_type), "account" to stringResource(R.string.reports_by_account),
+        Segmented(listOfNotNull("kind" to stringResource(R.string.reports_by_kind), if (v.hasType) "type" to stringResource(R.string.inspect_type) else null, "account" to stringResource(R.string.reports_by_account),
             "currency" to stringResource(R.string.reports_by_currency)), v.by, a.setBy)
         // One part is the whole of it: its row says so, without a full ring.
-        if (v.slices.size > 1) Donut(v.slices, v.centerValue, v.centerLabel, pick.key, { pick.key = it }, null, Modifier.align(Alignment.CenterHorizontally), fixedCenter = true)
+        if (v.slices.size > 1) Donut(v.slices, v.centerValue, v.centerLabel, selected, { pick.key = it }, null, Modifier.align(Alignment.CenterHorizontally), fixedCenter = true)
     }, foot = { HelpText(stringResource(R.string.reports_todays_holdings)) }) { row, divider ->
-        BarRowView(row, 0, live { pick.key = if (pick.key == row.key) null else row.key }, pick.key?.let { it == row.key })
+        BarRowView(row.copy(note = v.ofParent[row.key] ?: row.note), 0, live { pick.key = if (selected == row.key) null else row.key }, selected?.let { it == row.key })
         if (divider) Hairline(start = 16.dp)
     }
     if (selected != null) panel("allocation:selection") {
         TextButton({ pick.key = null }) { Text(stringResource(R.string.inspect_all_holdings) + " · " + countText(R.plurals.ibkr_holdings, matches.size)) }
     }
     if (matches.isNotEmpty()) card("allocation:holdings", matches, { it.key }, "holding", fold = folds.of("allocation:holdings"), head = {
-        PanelTitle(stringResource(R.string.reports_largest_holdings), if (selected == null) v.holdingsAside else null)
+        SortedTitle(stringResource(if (order.value == RowOrder.VALUE) R.string.reports_largest_holdings else R.string.ibkr_holdings_title),
+            if (selected == null) v.holdingsAside else null, listOf(RowOrder.VALUE to stringResource(R.string.ibkr_value), RowOrder.GAIN to stringResource(R.string.ibkr_gain),
+                RowOrder.RATE to stringResource(R.string.ibkr_return), RowOrder.NAME to stringResource(R.string.ibkr_holding)), order)
         if (selected == null) v.onCost?.let { HelpText(it) }
     }) { row, divider -> HoldingRow(row, divider, grow = false, Modifier, onClick = live { pick.security = row.key.substringAfter(":") }) }
     if (v.prices.isNotEmpty()) card("allocation:prices", v.prices, { it.key }, "figure", fold = folds.of("allocation:prices"), head = { PanelTitle(stringResource(R.string.holdings_prices_from)) }) { row, divider ->
         FigureRowView(row, null, divider)
     }
-    reportNotes("allocation", v.notes, a)
+    val ledger = v.notes.firstOrNull { it.key == "ledger" }
+    val differences = v.notes.filter { it.key.startsWith("ledger:") }
+    if (ledger != null) panel("allocation:ledger") {
+        if (differences.isEmpty()) HelpText(ledger.text)
+        else Disclosure(ledger.text, folds.of("allocation:ledger")) { differences.forEach { HelpText(it.text) } }
+    }
+    reportNotes("allocation", v.notes.filterNot { it.key == "ledger" || it.key.startsWith("ledger:") }, a)
 }
 
 private fun LazyListScope.investIncomeBody(v: InvestIncomeView, a: ReportActions, folds: Folds, pick: ChartPick) {
@@ -908,8 +1123,13 @@ private fun LazyListScope.investIncomeBody(v: InvestIncomeView, a: ReportActions
             PointStepper(chart.keys, chart.titles, pick)
         }
     }
-    val lines = pick.month?.let { v.monthRows[it] } ?: v.lines
-    if (lines.isNotEmpty()) card("investIncome:lines", lines, { it.key }, "figure", head = { PanelTitle(stringResource(R.string.ibkr_income_costs), pick.month ?: v.dates) }) { row, divider ->
+    // A pinned month with nothing in it keeps the card, saying so, so the page doesn't jump as the pin steps past it.
+    val month = pick.month?.takeIf { m -> v.chart?.keys?.contains(m) == true }
+    val lines = month?.let { v.monthRows[it].orEmpty() } ?: v.lines
+    if (lines.isNotEmpty() || month != null) card("investIncome:lines", lines, { it.key }, "figure", head = {
+        PanelTitle(stringResource(R.string.ibkr_income_costs), v.chart?.let { pinnedTitle(it.keys, it.titles, month) } ?: v.dates)
+        if (lines.isEmpty()) EmptyText(stringResource(R.string.chart_nothing))
+    }) { row, divider ->
         FigureRowView(row, null, divider)
     }
     if (v.accounts.isNotEmpty()) {
@@ -973,14 +1193,19 @@ internal fun LazyListScope.forecastBody(
     }
     val events = v?.rows.orEmpty().filter { row -> pick.month == null || row.key.substringAfter(":").substringBefore(":") == pick.month }
     if (v != null) card("forecast:events", events, { it.key }, "event", fold = Fold(eventsOpen, toggleEvents), head = {
-        PanelTitle(stringResource(R.string.reports_coming_up), pick.month ?: v.count)
+        PanelTitle(stringResource(R.string.reports_coming_up), pinnedTitle(v.chart.keys, v.chart.titles, pick.month) ?: v.count)
         if (events.isEmpty()) {
             EmptyText(stringResource(R.string.reports_nothing_ahead))
             if (pick.month == null) HelpText(stringResource(R.string.reports_schedule_more))
         }
     }, foot = { HelpText(v.footnote) }) { row, divider ->
+        // A row pins its day on the line, and again lets it go; the pinned day's rows are the only ones shown.
         val date = row.key.substringAfter(":").substringBefore(":")
-        Box(Modifier.clickable { pick.month = date.takeUnless { pick.month == date } }) { ForecastRowView(row, divider) }
+        val pinned = pick.month == date
+        val wash by animateColorAsState(if (pinned) ur.accentSoft else Color.Transparent, tween(110), label = "pinned event")
+        Box(Modifier.background(wash).clickable(role = Role.Button, onClickLabel = stringResource(if (pinned) R.string.inspect_whole_range else R.string.common_show)) {
+            pick.month = date.takeUnless { pinned }
+        }.semantics { selected = pinned }) { ForecastRowView(row, divider) }
     }
 }
 

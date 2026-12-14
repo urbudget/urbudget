@@ -394,7 +394,7 @@ export type HoldingsPage = {
  * A named part of a whole, and its share of the positive parts' total (0.31 is 31%). A currency's
  * part also has what it comes to in that currency, as a decimal; null when some of it isn't known.
  */
-export type PortfolioPart = { parent?: string; key: string; value: number; share: number; amount?: string | null };
+export type PortfolioPart = { parent?: string; positive?: number; negative?: number; key: string; value: number; share: number; amount?: string | null };
 /** Cash in one currency: as the source wrote it in that currency, and its value in the budget's. */
 export type CashAmount = { currency: string; amount: string; value: number };
 /**
@@ -404,6 +404,7 @@ export type CashAmount = { currency: string; amount: string; value: number };
 export type PortfolioParts = {
   funds?: boolean;
   coverage?: string;
+  moved?: number;
   month: string;
   asOf: string;
   byKind: { key: string; value: number }[];
@@ -474,6 +475,9 @@ export type Portfolio = {
   allocation: {
     net?: number;
     balance?: number;
+    balanceOn?: string;
+    latest?: string;
+    reconcile?: { accountId: string; asOf: string; statement: number; ledger: number; moved: number }[];
     positiveTotal?: number;
     margin?: number;
     shortValue?: number;

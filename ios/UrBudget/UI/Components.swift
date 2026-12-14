@@ -8,6 +8,7 @@ struct AvailablePill: View {
     var size: CGFloat = 15
     var indicator: String? = nil
     var progress: Int? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @ViewBuilder private var mark: some View {
         switch indicator ?? (status == "credit" ? "credit" : "none") {
@@ -18,6 +19,8 @@ struct AvailablePill: View {
                     .stroke(style: StrokeStyle(lineWidth: 4.4, lineCap: .butt))
                     .frame(width: 4.4, height: 4.4)
                     .rotationEffect(.degrees(-90))
+                    // More saved moves the mark round; first drawn, it is simply there.
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: progress)
             }.frame(width: 14, height: 14)
         case "met": Image(systemName: "checkmark.circle")
         case "scheduled": Image(systemName: "calendar")
@@ -52,6 +55,7 @@ struct TargetBar: View {
     var progress: Int
     var status: String
     var optionalBalance = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var fill: Color {
         if status == "negative" { return .urNegative }
@@ -64,11 +68,12 @@ struct TargetBar: View {
         Capsule().fill(Color.primary.opacity(0.08))
             .frame(height: 4)
             .overlay(alignment: .leading) {
+                // From the leading edge, as a system progress bar fills: from the right in Arabic.
                 GeometryReader { proxy in
                     Capsule().fill(fill).frame(width: proxy.size.width * CGFloat(min(100, max(0, progress))) / 100)
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: progress)
                 }
             }
-            .environment(\.layoutDirection, .leftToRight)
             .accessibilityLabel("Target \(progress)% funded")
     }
 }

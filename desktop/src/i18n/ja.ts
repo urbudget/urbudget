@@ -3,6 +3,14 @@
 import type { Catalog } from "./index";
 
 export const ja: Catalog = {
+  "From {report}": "{report}から",
+  "Other cash": "その他の現金",
+  "Not every account gives a cost and gain, so they aren't added up here.": "すべての口座が取得原価と損益を提供しているわけではないため、ここでは合計しません。",
+  "Stocks and funds together fell {amount}": "株式と投資信託・ファンドの合計は{amount}減少",
+  "Stocks and funds together rose {amount}": "株式と投資信託・ファンドの合計は{amount}増加",
+  "{share} of {parent}": "{parent}の{share}",
+  "{share} of {parent} · {whole}": "{parent}の{share} · {whole}",
+  "Balance only": "残高のみ",
   "Use report settings": "レポートの設定を使用",
   "All holdings": "すべての保有銘柄",
   "Whole range": "全期間",

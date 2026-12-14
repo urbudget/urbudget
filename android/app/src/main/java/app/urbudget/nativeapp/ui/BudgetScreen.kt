@@ -975,9 +975,12 @@ private fun PillText(row: CategoryRowModel, onClick: () -> Unit, modifier: Modif
     Row(modifier.semantics { if (description.isNotEmpty()) stateDescription = description }
         .heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(fill)
         .clickable(role = Role.Button, onClickLabel = label, onClick = onClick).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (row.indicator != "none") {
-            AvailabilityMark(row.indicator, row.progress, content)
-            Spacer(Modifier.width(4.dp))
+        // A new mark (funded, a bill due, the card set aside) gives way to the last rather than swapping in; a pill shown first has its mark at once.
+        Crossfade(row.indicator, animationSpec = tween(160), label = "pill mark") { indicator ->
+            if (indicator != "none") Row(verticalAlignment = Alignment.CenterVertically) {
+                AvailabilityMark(indicator, row.progress, content)
+                Spacer(Modifier.width(4.dp))
+            }
         }
         Text(row.availableText, color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
     }

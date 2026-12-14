@@ -3,6 +3,14 @@
 import type { Catalog } from "./index";
 
 export const ko: Catalog = {
+  "From {report}": "{report}에서",
+  "Other cash": "기타 현금",
+  "Not every account gives a cost and gain, so they aren't added up here.": "모든 계좌가 원가와 손익을 제공하지는 않으므로 여기서는 합산하지 않습니다.",
+  "Stocks and funds together fell {amount}": "주식과 펀드 합계 {amount} 감소",
+  "Stocks and funds together rose {amount}": "주식과 펀드 합계 {amount} 증가",
+  "{share} of {parent}": "{parent}의 {share}",
+  "{share} of {parent} · {whole}": "{parent}의 {share} · {whole}",
+  "Balance only": "잔액만",
   "Use report settings": "보고서 설정 사용",
   "All holdings": "모든 보유 종목",
   "Whole range": "전체 기간",

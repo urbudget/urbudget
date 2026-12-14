@@ -6,6 +6,7 @@ import { NEEDS_CATEGORY } from "./uncategorized";
 import { HIDDEN_GROUP } from "./categories";
 import { getLanguage, msg, t, tn, useLanguage } from "./i18n";
 import { startEdge } from "./ui/Popover";
+import { useChanged } from "./ui/page";
 
 export type CategorySummary = Summary["categories"][number];
 export type Drop = "before" | "after" | "into" | null;
@@ -52,6 +53,8 @@ type RowState = ReturnType<typeof categoryState>;
 
 /** A single, non-interactive mark inside the existing Move funds button. */
 export function AvailableMark({ indicator, progress }: Pick<RowState, "indicator" | "progress">) {
+  // A mark that turns into another (funded, overspent) pops in; the first one shown just shows.
+  const changed = useChanged(indicator);
   if (indicator === "none") return null;
   const mark = () => {
     switch (indicator) {
@@ -74,7 +77,11 @@ export function AvailableMark({ indicator, progress }: Pick<RowState, "indicator
       );
     }
   };
-  return <span className="available-indicator" aria-hidden="true" data-indicator={indicator}>{mark()}</span>;
+  return (
+    <span key={indicator} className={`available-indicator${changed ? " changed" : ""}`} aria-hidden="true" data-indicator={indicator}>
+      {mark()}
+    </span>
+  );
 }
 
 export function progressAmounts(period: NonNullable<CategorySummary["targetPeriod"]>) {
@@ -368,7 +375,8 @@ export const CategoryRow = memo(function CategoryRow({
     <span className={`row-status${state.status === "underfunded" ? "" : " later"}`} title={targetSentence(target)}>
       {targetLine(target, <b>{money(target.amount)}</b>)}
     </span>
-  ) : showNeeded && state.indicator === "snoozed" ? (
+  ) : state.indicator === "snoozed" ? (
+    // Snoozed isn't something a target still needs: it shows whether or not those do, as it always has.
     <span className="snoozed" title={t("Target snoozed this month")}>
       {t("Snoozed")}
     </span>

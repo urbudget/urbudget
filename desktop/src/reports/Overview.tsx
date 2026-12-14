@@ -74,7 +74,9 @@ export function Overview<K extends string>({
   const forecast = useForecast(budget, spendable, start, through);
   const months = data?.months ?? [];
   const last = months[months.length - 1];
-  const [preview, setPreview] = useState<{ id: string; key: string } | null>(null);
+  // `spoken`: the point was stepped to with the keyboard, so its figure is read out once; a
+  // pointer sweeping over a chart shows its figures without a stream of announcements.
+  const [preview, setPreview] = useState<{ id: string; key: string; spoken?: boolean } | null>(null);
   const lines = (values: number[], index?: number) => <Spark selected={index} kind="lines" series={[{ color: SERIES(0), values }]} />;
 
   const headline = (id: string): Headline | null => {
@@ -189,9 +191,9 @@ export function Overview<K extends string>({
         const point = points[index];
         const date = (key: string) => key.length === 7 ? monthName(key, "short") : formatDate(key);
         const span = points.length ? [date(points[0].key), date(points[points.length - 1].key)].join(" – ") : formatDate(start);
-        const inspect = (i: number) => {
+        const inspect = (i: number, spoken = false) => {
           if (i === index) return;
-          setPreview(points[i] ? { id: card.id, key: points[i].key } : null);
+          setPreview(points[i] ? { id: card.id, key: points[i].key, spoken } : null);
         };
         return (
           <article key={card.id} className="report-card"
@@ -210,7 +212,7 @@ export function Overview<K extends string>({
                   if (!points.length || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
                   event.preventDefault();
                   const next = event.key === "ArrowLeft" ? (index < 0 ? points.length - 1 : index - 1) : index + 1;
-                  inspect(Math.max(0, Math.min(points.length - 1, next)));
+                  inspect(Math.max(0, Math.min(points.length - 1, next)), true);
                 }}>
                 <card.icon size={15} aria-hidden />
                 {t(card.label)}
@@ -222,7 +224,7 @@ export function Overview<K extends string>({
                 <p className={`report-card-figure ${shown.tone ?? ""}`}>{shown.figure}</p>
                 {problem(card.id) ?? <p className="report-card-note">{shown.note}</p>}
                 {shown.chart}
-                <output className="report-card-note report-preview" aria-live="polite">
+                <output className="report-card-note report-preview" aria-live={point && preview?.spoken ? "polite" : "off"}>
                   {point ? date(point.key) + " · " + point.text : span}
                 </output>
               </div>

@@ -131,7 +131,7 @@ it("shows a card for each report over the last six months", async () => {
   const six = { from: shiftMonth(month, -5), to: month, accountIds: [], categoryIds: [] };
   await waitFor(() => expect(card("Forecast").textContent).toContain("Lowest balance ahead"));
   expect(read).toHaveBeenCalledWith(budget, "calculate_reports", { filter: six }, expect.any(AbortSignal));
-  expect(read).toHaveBeenCalledWith(budget, "investments_report", { filter: six }, expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith(budget, "investments_report", { filter: six, today: today() }, expect.any(AbortSignal));
   expect(read).toHaveBeenCalledWith(budget, "forecast", { today: today(), through: shiftDate(today(), 0, 6), accountIds: [] }, expect.any(AbortSignal));
   expect([...document.querySelectorAll(".report-card h2")].map((h) => h.textContent)).toEqual([
     "Spending", "Income", "Net worth", "Balance sheet", "Investments", "Forecast",
@@ -195,6 +195,28 @@ it("leaves the investments card out without holdings, and says what the overview
   expect(read.mock.calls.find((call) => call[1] === "forecast")![2].accountIds).toEqual(["checking"]);
   expect(screen.getByText("Accounts left out:").parentElement!.textContent).toContain("Card");
   expect(screen.queryByRole("button", { name: /^Filters:/ })).toBeNull();
+});
+
+it("reselects eligible balance lines after a filter or budget change", async () => {
+  sessionStorage.setItem("lb:reports:place", "balances");
+  const budget = investingBudget();
+  const view = open(budget);
+  const checking = async () => within(await screen.findByRole("group", { name: "Accounts on the chart" })).getByRole("button", { name: "Checking" });
+  const deselect = async () => {
+    const button = await checking();
+    if (button.getAttribute("aria-pressed") === "true") fireEvent.click(button);
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+  };
+  await deselect();
+  fireEvent.click(screen.getByRole("button", { name: /^Filters:/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Accounts: All accounts/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Tracking" }));
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect((await checking()).getAttribute("aria-pressed")).toBe("true");
+  await deselect();
+  view.rerender(<Reports budget={{ ...budget }} budgetId="another" month={today().slice(0, 7)} onInspect={vi.fn()} />);
+  expect((await checking()).getAttribute("aria-pressed")).toBe("true");
 });
 
 it("says what is in force on the one filter control", async () => {
@@ -269,7 +291,9 @@ it("opens the views that say where a month went on the budget's month, and steps
   // The month before is fetched ahead, so the arrow steps to it without asking again.
   const before = () => asked().filter((f) => f.from === shiftMonth(now, -1) && f.to === shiftMonth(now, -1));
   await waitFor(() => expect(before()).toHaveLength(1));
+  const body = document.querySelector(".report-body")!;
   fireEvent.click(screen.getByRole("button", { name: "Previous period" }));
+  expect(document.querySelector(".report-body")).toBe(body);
   expect(name()).toBe(monthName(shiftMonth(now, -1)));
   expect(before()).toHaveLength(1);
   // The strip's twelve months were asked for once: stepping inside them asks for the month alone.

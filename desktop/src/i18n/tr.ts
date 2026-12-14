@@ -3,6 +3,14 @@
 import type { Catalog } from "./index";
 
 export const tr: Catalog = {
+  "From {report}": "{report} raporundan",
+  "Other cash": "Diğer nakit",
+  "Not every account gives a cost and gain, so they aren't added up here.": "Her hesap maliyet ve kazanç vermediği için burada toplanmıyor.",
+  "Stocks and funds together fell {amount}": "Hisse senetleri ve fonlar birlikte {amount} düştü",
+  "Stocks and funds together rose {amount}": "Hisse senetleri ve fonlar birlikte {amount} arttı",
+  "{share} of {parent}": "{parent} içinde {share}",
+  "{share} of {parent} · {whole}": "{parent} içinde {share} · {whole}",
+  "Balance only": "Yalnızca bakiye",
   "Use report settings": "Rapor ayarlarını kullan",
   "All holdings": "Tüm varlıklar",
   "Whole range": "Tüm dönem",

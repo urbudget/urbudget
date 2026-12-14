@@ -1,6 +1,6 @@
 import { read } from "../bridge";
 import { usePageData, warmPage, type WarmOptions } from "../ui";
-import type { Account, Budget, Portfolio } from "../types";
+import { today, type Account, type Budget, type Portfolio } from "../types";
 
 /** The accounts something reports holdings for, in the budget's order. */
 export const holdingAccounts = (budget: Pick<Budget, "accounts" | "investments">): Account[] =>
@@ -8,9 +8,9 @@ export const holdingAccounts = (budget: Pick<Budget, "accounts" | "investments">
 
 type Filter = { from: string; to: string; accountIds: string[] };
 const PORTFOLIO = "portfolio";
-const keyOf = (filter: Filter) => JSON.stringify({ from: filter.from, to: filter.to, accountIds: filter.accountIds, categoryIds: [] });
+const keyOf = (filter: Filter) => JSON.stringify({ today: today(), filter: { from: filter.from, to: filter.to, accountIds: filter.accountIds, categoryIds: [] } });
 const readPortfolio = (budget: Budget, key: string) => (signal: AbortSignal) =>
-  read<Portfolio>(budget, "investments_report", { filter: JSON.parse(key) }, signal);
+  read<Portfolio>(budget, "investments_report", JSON.parse(key), signal);
 
 /**
  * The investments report for these months and accounts (empty for all), read from the engine as

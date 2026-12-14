@@ -6,6 +6,14 @@
 import type { Catalog } from "./index";
 
 export const ar: Catalog = {
+  "From {report}": "من {report}",
+  "Other cash": "نقد آخر",
+  "Not every account gives a cost and gain, so they aren't added up here.": "لا يقدّم كل حساب التكلفة والربح، لذا لا تُجمع هنا.",
+  "Stocks and funds together fell {amount}": "انخفضت الأسهم والصناديق معًا بمقدار {amount}",
+  "Stocks and funds together rose {amount}": "ارتفعت الأسهم والصناديق معًا بمقدار {amount}",
+  "{share} of {parent}": "{share} من {parent}",
+  "{share} of {parent} · {whole}": "{share} من {parent} · {whole}",
+  "Balance only": "الرصيد فقط",
   "Use report settings": "استخدام إعدادات التقرير",
   "All holdings": "كل الحيازات",
   "Whole range": "الفترة كاملة",

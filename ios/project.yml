@@ -178,6 +178,12 @@ targets:
       # The patch cases Rust, Kotlin and TypeScript apply too (BudgetPatchTests).
       - path: ../shared/fixtures/patch-cases.json
         buildPhase: resources
+      - path: ../shared/fixtures/investments-report.json
+        buildPhase: resources
+      - path: ../shared/fixtures/investments-report-expected.json
+        buildPhase: resources
+      - path: ../shared/fixtures/investments-report-legacy.json
+        buildPhase: resources
     dependencies:
       - target: UrBudget
     settings:

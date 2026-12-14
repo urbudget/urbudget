@@ -702,8 +702,11 @@ internal fun HoldingsCard(account: JSONObject, budget: JSONObject, vm: BudgetVie
                     color = if (gain > 0) ur.positive else if (gain < 0) ur.negative else ur.text)
             }
             val stale = Investments.stale(held.text("asOf"))
-            Text(listOfNotNull(stringResource(R.string.ibkr_prices_from_date, Money.date(held.text("asOf"))), if (stale) stringResource(R.string.ibkr_stale) else null).joinToString(" "),
-                style = MaterialTheme.typography.bodySmall, color = if (stale) ur.warning else ur.muted)
+            // The prices' day, and on a line of its own under it, that they're getting old.
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.ibkr_prices_from_date, Money.date(held.text("asOf"))), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                if (stale) Text(stringResource(R.string.ibkr_stale), style = MaterialTheme.typography.bodySmall, color = ur.warning)
+            }
             // These act on the broker's answer: not while it's being asked for again.
             if (fresh > 0) PrimaryButton(countText(R.plurals.ibkr_review_deposits, fresh), { reviewing = true }, Modifier.fillMaxWidth(), enabled = !busy && !page.held)
             when {

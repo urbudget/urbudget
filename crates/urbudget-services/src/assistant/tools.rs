@@ -171,7 +171,7 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "get_investments_report",
-            description: "How the user's investment accounts did together between two months, the figures Reports shows under Investments: the value at the start and end, the money put in, the gain and the return (the gain over the money at work, each deposit counted for the time it was there; a yearly rate too when the range is longer than a year), the same month by month and for each account, what they hold today by kind, instrument, account and currency (netAtStatementDates includes shorts and margin, ledgerBalance is independent of the period, weights use positive components), cumulative monthly returns and account splits (with what each currency's part is in that currency, amountInThatCurrency, null when not all of it is known), the 25 largest holdings with one held in two accounts counted once (each with what it is, instrument, and its value in its own currency, valueInItsCurrency, null unless every account gave it), and the dividends, interest, tax withheld and fees by month and by account with the yield. Where the broker's statements list the trades, it also gives what they realised (realisedGain, a part of the gain and not on top of it), the commissions by month, and the dividends by holding with today's value where still held; where they don't (an account's statementLeavesOut then names Trades, a section the user can add to the Flex Query), those are left out or null and tradeCommissions is one figure for each statement's period. Values are the accounts' balances at each month's end, as net worth has them, and the gain is their market changes, so money put in or taken out is never a gain. An account counts from the first day it was valued, and its value that day counts as money put in. One valued only when updated (a positions file or a typed value) shows its gain in the month of the next update. What they hold is today's whatever the range: what was held on past days isn't kept. Only Interactive Brokers reports income and costs. Amounts are in the budget's currency; returns and shares are percentages. get_holdings has one account's detail. Asked how the investments did, lead with the gain and the return over the range, then what moved them. Describe and add up what they hold. Don't say what to buy, sell or keep.",
+            description: "Report investment performance over a month range and current holdings across the selected accounts. Monthly balances follow net worth. Deposits and opening values brought into tracking are additions. Gain includes realised gains. Returns are cumulative and time-weight deposits. Current allocation is independent of the period. Positive balances determine shares. Net statement value already includes shorts and margin. Reconcile it to today's ledger by account using dated transfers. The 25 largest holdings include positions by account and known costs. Income and costs include reported dividends, withholding, fees and commissions. Untied dividends have no identified payer. Missing figures are unknown. Amounts use the budget currency unless marked otherwise. Returns and shares are percentages. Use get_holdings for one account. Explain results without buy or sell advice.",
             parameters: object(
                 json!({
                     "from": { "type": "string", "description": "First month, YYYY-MM. Defaults to eleven months before to." },
@@ -1519,13 +1519,14 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
         .map_or_else(|| to.clone(), |d| d.format("%Y-%m").to_string());
     let from = month_arg(args, "from", &year_before)?;
     let filter = reports::Filter { from: from.clone(), to: to.clone(), account_ids: strings(args, "accountIds"), category_ids: vec![] };
-    let r = urbudget_core::investment_stats::portfolio(b, &filter)?;
+    let r = urbudget_core::investment_stats::portfolio_on(b, &filter, Some(ctx.today))?;
     // A fraction as a percentage to two places.
     let percent = |rate: f64| (rate * 10_000.0).round() / 100.0;
     let parts = |list: &[urbudget_core::investment_stats::Part], name: &dyn Fn(&str) -> String| -> Vec<Value> {
         list.iter()
             .map(|p| {
                 let mut part = json!({ "name": name(&p.key), "value": money(p.value), "sharePercent": percent(p.share) });
+                if let Some(parent) = &p.parent { part["parent"] = json!(parent); }
                 // By currency: what it is in that currency.
                 if let Some(amount) = &p.amount {
                     part["amountInThatCurrency"] = json!(amount.as_deref().and_then(|amount| in_its_currency(amount, &p.key)));
@@ -1591,8 +1592,14 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
             "pricesFrom": r.allocation.as_of,
             "total": money(r.allocation.total),
             "positiveTotal": money(r.allocation.positive_total),
+            "valueOnly": money(r.allocation.value_only),
             "netAtStatementDates": money(r.allocation.net),
             "ledgerBalance": money(r.allocation.balance),
+            "balanceOn": r.allocation.balance_on,
+            "reconcile": r.allocation.reconcile.iter().map(|row| json!({
+                "account": names.account(&row.account_id), "asOf": row.as_of,
+                "statement": money(row.statement), "ledger": money(row.ledger), "moved": money(row.moved),
+            })).collect::<Vec<_>>(),
             "margin": money(r.allocation.margin),
             "shortValue": money(r.allocation.short_value),
             "byInstrument": parts(&r.allocation.by_instrument, &plain),
@@ -1614,6 +1621,11 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
             "cost": h.cost.map(money), "unrealisedGain": h.gain.map(money),
             "returnOnCostPercent": h.rate.map(percent), "sharePercent": percent(h.share),
             "accounts": h.accounts.iter().map(|id| names.account(id)).collect::<Vec<_>>(),
+            "byAccount": h.by_account.iter().map(|pos| json!({
+                "account": names.account(&pos.account_id), "asOf": pos.as_of, "value": money(pos.value),
+                "valueInItsCurrency": pos.amount.as_deref().and_then(|v| in_its_currency(v, &pos.currency)),
+                "cost": pos.cost.map(money), "unrealisedGain": pos.gain.map(money),
+            })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "income": {
             "unattributedDividends": money(r.income.untied),
@@ -1638,7 +1650,7 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
                 "valueToday": h.value.map(money), "yieldPercent": h.yielded.map(percent),
             })).collect::<Vec<_>>(),
             "byAccount": r.income.by_account.iter().map(|a| json!({
-                "account": names.account(&a.account_id), "incomeReported": a.income_reported, "dividends": money(a.dividends), "interest": money(a.interest),
+                "account": names.account(&a.account_id), "incomeReported": a.income_reported, "untied": money(a.untied), "dividends": money(a.dividends), "interest": money(a.interest),
                 "taxWithheld": money(a.tax), "fees": money(a.fees), "other": money(a.other),
                 "tradeCommissions": a.commissions.map(money),
             })).collect::<Vec<_>>(),
@@ -3925,6 +3937,9 @@ pub mod tests {
         assert!(account.get("valuedOnlyWhenUpdated").is_none());
         assert_eq!((r["allocation"]["byKind"][0]["name"].as_str(), r["allocation"]["byAccount"][0]["name"].as_str(), r["allocation"]["holdings"].as_u64()), (Some("Stocks"), Some("Long term"), Some(3)));
         let largest = &r["largestHoldings"][0];
+        assert_eq!(largest["byAccount"][0]["account"], "Long term");
+        assert_eq!(r["allocation"]["byInstrument"][0]["parent"], "Stocks");
+        assert_eq!(r["allocation"]["valueOnly"], "0.00");
         assert_eq!((largest["symbol"].as_str(), largest["value"].as_str(), largest["accounts"][0].as_str(), largest["sharePercent"].as_f64()), (Some("VWRA"), Some("17100.00"), Some("Long term"), Some(63.3)));
         // What it is, and what it and each currency's part are worth in their own currency.
         assert_eq!((largest["instrument"].as_str(), largest["valueInItsCurrency"].as_str()), (Some("Stock"), Some("17100.00 USD")));
@@ -3937,7 +3952,7 @@ pub mod tests {
         let first = &holdings["accounts"][0]["holdings"][0];
         assert_eq!((first["instrument"].as_str(), first["valueInItsCurrency"].as_str()), (Some("Stock"), Some("17100.00 USD")));
         assert_eq!((r["income"]["dividends"].as_str(), r["income"]["taxWithheld"].as_str(), r["income"]["byMonth"].as_array().map(Vec::len)), (Some("6.50"), Some("-0.98"), Some(2)));
-        assert_eq!(r["income"]["byAccount"], json!([{ "account": "Long term", "incomeReported": true, "dividends": "6.50", "interest": "1.20", "taxWithheld": "-0.98", "fees": "-10.00", "other": "0.00", "tradeCommissions": "-3.50" }]));
+        assert_eq!(r["income"]["byAccount"], json!([{ "account": "Long term", "incomeReported": true, "untied": "0.00", "dividends": "6.50", "interest": "1.20", "taxWithheld": "-0.98", "fees": "-10.00", "other": "0.00", "tradeCommissions": "-3.50" }]));
         // The sample's dividend names its holding; its statement lists no trades, so nothing is said of what they realised.
         assert_eq!(r["income"]["byHolding"], json!([{ "symbol": "AAPL", "name": "APPLE INC", "dividends": "6.50", "taxWithheld": "-0.98", "valueToday": "5800.00", "yieldPercent": 0.11 }]));
         assert!(r["total"]["realisedGain"].is_null() && r["months"][1].get("realisedGain").is_none() && account.get("realisedGain").is_none() && r["income"]["byMonth"][0].get("tradeCommissions").is_none());

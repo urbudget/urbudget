@@ -325,7 +325,6 @@
    amber, funded a quiet green, overspent red. */
 .target-bar {
   display: block;
-  direction: ltr;
   height: 4px;
   overflow: hidden;
   border-radius: 2px;
@@ -368,9 +367,9 @@
   margin-inline-start: auto;
   overflow-wrap: anywhere;
 }
+/* Bordered like the buttons beside it; on, its icon takes the accent, as a switch would. */
 .target-bars-toggle[aria-pressed="true"] {
-  background: var(--positive-soft);
-  color: var(--positive);
+  color: var(--accent);
 }
 .available-indicator {
   display: inline-flex;
@@ -383,9 +382,21 @@
 .available-progress .sector {
   transition: stroke-dasharray 0.3s var(--ease);
 }
+.available-indicator.changed {
+  animation: mark-in 0.2s var(--ease);
+}
+@keyframes mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .available-progress .sector {
     transition: none;
+  }
+  .available-indicator.changed {
+    animation: none;
   }
 }
 .target-bar.over i {

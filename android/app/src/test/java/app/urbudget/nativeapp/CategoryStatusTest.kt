@@ -84,4 +84,14 @@ class CategoryStatusTest {
         assertEquals(false, overspent.needs)
         assertEquals("cash", overspent.indicator)
     }
+
+    @Test fun aSnoozedRowSaysSoEvenWithWhatsNeededHidden() {
+        val c = category(8000, JSONObject().put("goal_type", "NEED").put("goal_snoozed_at", "2026-10-01"))
+        val s = summary(0, needed = 8000, required = 8000)
+        val row = buildBudgetModel(JSONObject().put("currency", "USD").put("categories", JSONArray().put(c)),
+            JSONObject().put("categories", JSONArray().put(s)), month).groups.flatMap { it.rows }.single()
+        assertEquals("Snoozed", row.detail)
+        // Not a target's words: Settings' "Show what's needed" leaves it showing.
+        assertEquals(false, row.needs)
+    }
 }

@@ -254,6 +254,20 @@ export function Forecast({
   const point = usePoint(view?.days ?? [], undefined, accountKey);
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useVirtualRows(scroller, view?.rows.length ?? 0, ROW);
+  // A day pinned on the chart brings its first row (or the next one after it) into the list's
+  // view, when it isn't there already; the rows are virtual, so there's nothing to scroll to.
+  useEffect(() => {
+    const box = scroller.current;
+    if (!point.selected || !box || !view) return;
+    const at = view.rows.findIndex((r) => r.date >= point.selected!);
+    if (at < 0) return;
+    const top = at * ROW;
+    const header = (box.querySelector("thead") as HTMLElement | null)?.offsetHeight ?? 0;
+    if (top >= box.scrollTop && top + ROW <= box.scrollTop + box.clientHeight - header) return;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    box.scrollTo({ top: Math.max(0, top - ROW), behavior: still ? "auto" : "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new pin moves the list; new figures for the same day leave it.
+  }, [point.selected]);
   const table = useReportColumns("forecast", 5, 130);
   const rangeControl = <Tabs<"3" | "6" | "12">
     label={t("How far ahead")} value={ahead} onChange={setAhead}

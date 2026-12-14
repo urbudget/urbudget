@@ -121,7 +121,8 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
             optionalBalance = state.eventually > 0,
             assigned = assigned, assignedText = money(assigned, currency), available = available, availableText = money(available, currency),
             underfunded = state.status == "underfunded", overfunded = target > 0 && available > target, moved = id in moved,
-            needs = state.status != "credit" && state.status != "negative" && detail != null,
+            // Only what a target asks for hides with Settings' "Show what's needed": "Snoozed" is a state, and stays.
+            needs = state.status != "credit" && state.status != "negative" && words != null,
         )
     }
     val byGroup = rows.filterNot { it.hidden }.groupBy { it.group }

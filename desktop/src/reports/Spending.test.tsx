@@ -141,6 +141,19 @@ it("leaves the open group to the page when the page holds it", () => {
   expect(screen.getByRole("heading", { level: 2, name: "Spending by group" })).toBeTruthy();
 });
 
+it("keeps a pinned month's net refunds and opens the refunded category for that month", () => {
+  const show = vi.fn();
+  const categories = { c1: 200, c4: -500 };
+  const data = { months: [{ month: "2026-09", categories, spending: -300 }], categories, spending: -300 };
+  render(<OverTime scope={{ ...categoryScope(show), data } as unknown as Scope} />);
+  fireEvent.change(screen.getByRole("combobox", { name: "Month" }), { target: { value: "2026-09" } });
+  const breakdown = screen.getByRole("list", { name: "Spending by category" });
+  expect(breakdown.textContent).not.toContain("%");
+  expect(breakdown.querySelector(".report-zero-axis")).toBeTruthy();
+  fireEvent.click(within(breakdown).getByRole("button", { name: /Power/ }));
+  expect(show).toHaveBeenCalledWith({ title: "Power", categoryId: "c4", from: "2026-09-01", to: "2026-09-30" });
+});
+
 it("names a finished month as the lowest, never the month in progress or one to come", () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 10, 2, 12));

@@ -873,7 +873,6 @@
     <string name="report_owe_more_than_own">debes más de lo que tienes</string>
     <string name="report_owned_is_owed">de lo que tienes se debe</string>
     <string name="report_cash_on_hand">Efectivo disponible</string>
-    <string name="report_months_of_spending">%1$s meses de gasto</string>
     <string name="report_in_cash_accounts">en efectivo y cuentas bancarias</string>
     <string name="report_net_worth_on">Patrimonio neto el %1$s: %2$s</string>
     <string name="report_sheet_help">Saldos al principio de %1$s y al final de %2$s. Cambia el tipo de una cuenta o exclúyela del patrimonio neto en sus ajustes.</string>
@@ -978,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">Activos, deudas y patrimonio neto</string>
     <string name="reports_change_each_month">Cambio cada mes</string>
     <string name="reports_by_account">Por cuenta</string>
-    <string name="reports_what_you_own">Lo que tienes</string>
-    <string name="reports_no_assets">Sin activos.</string>
-    <string name="reports_what_you_owe">Lo que debes</string>
-    <string name="reports_nothing_owed">Nada adeudado.</string>
     <string name="reports_statement">Extracto</string>
     <string name="reports_balances_month_end">Saldos al final de cada mes</string>
     <string name="reports_choose_accounts">Elige cuentas arriba para graficarlas.</string>
@@ -2240,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget no puede leer un PDF aquí.</string>
     <string name="holdings_ask_assistant">Pedir al asistente que lo lea</string>
     <string name="holdings_cost">coste %1$s</string>
+    <string name="holdings_cost_label">Costo</string>
+    <string name="holdings_share_label">Porcentaje</string>
     <string name="holdings_prices_from">Precios del</string>
     <string name="holdings_balance_help">El saldo de la cuenta pasa a ser este valor. A partir de aquí, la diferencia más allá del dinero que aportes o retires se registra como Variación de mercado.</string>
     <string name="holdings_save">Guardar posiciones</string>
@@ -3314,4 +3311,9 @@
     <string name="inspect_statement">Ver balance</string>
     <string name="inspect_from_balance">Desde el balance</string>
     <string name="inspect_settings">Usar la configuración del informe</string>
+    <string name="report_other_cash">Otro efectivo</string>
+    <string name="report_cost_incomplete">No se muestran coste, ganancia ni rentabilidad: una cuenta no sabe lo que pagó.</string>
+    <string name="report_costs_only">Solo costes de operaciones</string>
+    <string name="report_share_of_group">%1$s de %2$s</string>
+    <string name="section_balance_only">Solo saldo</string>
 </resources>

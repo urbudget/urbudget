@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { configureFormat } from "../format";
-import type { Budget, Portfolio } from "../types";
+import { today, type Budget, type Portfolio } from "../types";
 import type { ReportData, Scope } from "./shared";
 
 const read = vi.hoisted(() => vi.fn());
 const drawn = vi.hoisted(() => ({ columns: [] as { series: { key: string; label: string; values: number[] }[] }[] }));
-vi.mock("../bridge", () => ({ read, api: {} }));
+const api = vi.hoisted(() => ({ exportInvestments: vi.fn(), reveal: vi.fn() }));
+vi.mock("../bridge", () => ({ read, api }));
 // The column chart is recorded, not drawn: its series are what these tests check.
 vi.mock("../charts/Charts", async (original) => ({
   ...(await original<typeof import("../charts/Charts")>()),
@@ -281,11 +282,32 @@ it("reads the portfolio with the balance sheet, and shows the accounts whole whe
   expect(read).toHaveBeenCalledWith(
     s.budget,
     "investments_report",
-    { filter: { from: "2026-09", to: "2026-11", accountIds: ["broker", "pension", "checking"], categoryIds: [] } },
+    { today: today(), filter: { from: "2026-09", to: "2026-11", accountIds: ["broker", "pension", "checking"], categoryIds: [] } },
     expect.any(AbortSignal),
   );
   expect(cells("Pension")).toEqual(["$0.00", "$2,100.00", "$2,100.00", "12.1%"]);
   expect(screen.getByText("Not broken down, because what was held then isn't kept: Pension.")).toBeTruthy();
+});
+
+it("keeps the split statement and inspected holding when a refresh fails, until retry succeeds", async () => {
+  now();
+  const original = scope(investingReport());
+  const refreshed = { ...original, budget: { ...original.budget } };
+  read.mockResolvedValueOnce(portfolioWithWhatsHeld()).mockRejectedValueOnce(new Error("Refresh failed"))
+    .mockResolvedValueOnce(portfolioWithWhatsHeld());
+  const view = render(<BalanceSheet scope={original} />);
+  await screen.findByText("Statement");
+  expandStatement();
+  fireEvent.click(screen.getByRole("button", { name: "Apple Inc" }));
+  const dialog = screen.getByRole("dialog");
+  view.rerender(<BalanceSheet scope={refreshed} />);
+  const retry = await screen.findByText("Retry report");
+  expect(dialog.isConnected).toBe(true);
+  expect(document.querySelector(".held[inert] .sheet-section")).toBeTruthy();
+  expect(screen.queryByText("Not among current holdings")).toBeNull();
+  fireEvent.click(retry);
+  await vi.waitFor(() => expect(document.querySelector(".held[inert]")).toBeNull());
+  expect(dialog.isConnected).toBe(true);
 });
 
 it("asks for no portfolio in a budget without holdings", () => {
@@ -473,4 +495,45 @@ it("never broadens an empty net-worth scope to every investment account", () => 
   render(<NetWorth scope={s} />);
   expect(screen.queryByRole("button", { name: "View performance" })).toBeNull();
   expect(read).not.toHaveBeenCalled();
+});
+
+it("keeps a short-only portfolio in the signed asset chart beside liabilities", () => {
+  const s = scope(investingReport());
+  s.accounts = new Set(["broker", "card"]);
+  s.data.months[2].accounts.broker = -50_000;
+  const p = portfolio();
+  p.accounts[0].endParts = { month: "2026-11", asOf: "2026-11-17", byKind: [{ key: "Options", value: -50_000 }], cash: 0, accrued: 0, rest: 0 };
+  render(<BalanceStatement scope={s} portfolio={p} />);
+  const assets = screen.getByRole("list", { name: "Assets by type" });
+  expect(assets.textContent).toContain("Options");
+  expect(assets.textContent).toContain("-$500.00");
+  expect(screen.queryByText("No assets.")).toBeNull();
+  expect(cells("Total assets")?.[1]).toBe("-$500.00");
+});
+
+it("reconciles the ledger change separately from the tracked performance equation", () => {
+  const data = investingReport();
+  data.openingAccounts = { ...data.openingAccounts, pension: 50_000 };
+  render(<BalanceStatement scope={scope(data)} portfolio={portfolio()} />);
+  expect(screen.getByText(/Investment change/).textContent).toContain("+$3,100.00");
+  expect(screen.getByText("Investments changed by +$3,100.00: +$2,400.00 put in, +$700.00 from markets.")).toBeTruthy();
+  expect(screen.getByText("Account balance · Change +$2,600.00 · Difference -$500.00")).toBeTruthy();
+});
+
+it("shows the scope reset and the saved file when all accounts count in net worth", async () => {
+  const s = scope(investingReport());
+  read.mockReset().mockResolvedValue(portfolio());
+  api.exportInvestments.mockResolvedValueOnce("/tmp/report.csv");
+  api.reveal.mockResolvedValueOnce(undefined);
+  render(<NetWorth scope={s} />);
+  fireEvent.click(screen.getByRole("button", { name: "View performance" }));
+  const modal = within(screen.getByRole("dialog"));
+  const reset = modal.getByRole("button", { name: "Use report settings" });
+  fireEvent.click(await modal.findByRole("button", { name: "Export CSV" }));
+  expect(await modal.findByText("Report exported.")).toBeTruthy();
+  expect(api.exportInvestments.mock.calls[0][1].accountIds).toEqual(["broker", "pension"]);
+  fireEvent.click(modal.getByRole("button", { name: "Show in folder" }));
+  expect(api.reveal).toHaveBeenCalledWith("/tmp/report.csv");
+  fireEvent.click(reset);
+  expect(modal.queryByText("Report exported.")).toBeNull();
 });

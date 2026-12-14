@@ -1174,7 +1174,8 @@
   "filter": {
     "accountIds": [],
     "from": "2026-01",
-    "to": "2026-11"
+    "to": "2026-11",
+    "today": "2026-11-17"
   },
   "fixtureNotice": "Synthetic data only; no real account or person. The engine's investmentsReport for this budget and filter is investments-report-expected.json."
 }

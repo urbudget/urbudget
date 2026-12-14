@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { apply, diff, type Patch } from "./patch";
+import { today } from "./types";
 import { getPref } from "./prefs";
 import { engineLanguageSet, getLanguage, type Language } from "./i18n";
 import type {
@@ -386,10 +387,10 @@ export const api = {
     read<HoldingsPage | null>(budget, "investment_page", { accountId }, signal),
   /** The investment accounts together over the filter's months and accounts; its categories don't apply. */
   investmentsReport: (budget: Budget, filter: ReportFilter, signal?: AbortSignal) =>
-    read<Portfolio>(budget, "investments_report", { filter }, signal),
+    read<Portfolio>(budget, "investments_report", { filter, today: today() }, signal),
   /** Saves the investments report as CSV: its months, today's holdings, and the income by month. */
   exportInvestments: (budget: Budget, filter: ReportFilter) =>
-    read<string | null>(budget, "export_investments", { filter }),
+    read<string | null>(budget, "export_investments", { filter, today: today() }),
   previewSchedules: (
     budget: Budget,
     through: string,

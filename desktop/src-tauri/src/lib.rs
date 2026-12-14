@@ -434,8 +434,9 @@ fn investments_report(
     db: State<'_, Database>,
     patch: Option<Patch>,
     filter: reports::Filter,
+    today: String,
 ) -> Result<urbudget_core::investment_stats::Portfolio, String> {
-    db.read(patch, |b| urbudget_core::investment_stats::portfolio(b, &filter))
+    db.read(patch, |b| urbudget_core::investment_stats::portfolio_on(b, &filter, Some(&today)))
 }
 /// Saves the investments report as CSV where you choose and returns the path (`None` when cancelled).
 #[tauri::command(async)]
@@ -444,8 +445,9 @@ fn export_investments(
     db: State<'_, Database>,
     patch: Option<Patch>,
     filter: reports::Filter,
+    today: String,
 ) -> Result<Option<String>, String> {
-    let data = db.read(patch, |b| urbudget_core::investment_stats::csv(b, &urbudget_core::investment_stats::portfolio(b, &filter)?))?;
+    let data = db.read(patch, |b| urbudget_core::investment_stats::csv(b, &urbudget_core::investment_stats::portfolio_on(b, &filter, Some(&today))?))?;
     save::file(&window, &save::dated("Investments", "csv"), save::Kind::Csv, data.as_bytes())
 }
 

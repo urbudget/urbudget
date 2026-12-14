@@ -41,6 +41,7 @@
         "coverage": "priced",
         "funds": true,
         "month": "2026-11",
+        "moved": 0,
         "rest": 0
       },
       "estimatedDays": 1,
@@ -73,6 +74,7 @@
         "coverage": "priced",
         "funds": false,
         "month": "2025-12",
+        "moved": 0,
         "rest": 0
       }
     },
@@ -89,6 +91,7 @@
         "coverage": "balanceOnly",
         "funds": true,
         "month": "2026-11",
+        "moved": 0,
         "rest": 2300000
       },
       "estimatedDays": 0,
@@ -110,6 +113,7 @@
         "coverage": "balanceOnly",
         "funds": true,
         "month": "2025-12",
+        "moved": 0,
         "rest": 2000000
       }
     },
@@ -141,6 +145,7 @@
         "coverage": "priced",
         "funds": true,
         "month": "2026-11",
+        "moved": 0,
         "rest": 0
       },
       "estimatedDays": 0,
@@ -184,6 +189,7 @@
         "coverage": "difference",
         "funds": true,
         "month": "2026-11",
+        "moved": 20000,
         "rest": 20000
       },
       "estimatedDays": 0,
@@ -204,25 +210,34 @@
     "accrued": 12500,
     "asOf": "2026-10-30",
     "balance": 10377000,
+    "balanceOn": "2026-11-17",
     "byAccount": [
       {
         "key": "broker",
-        "share": 0.5117311962923626,
+        "negative": -50000,
+        "positive": 5350000,
+        "share": 0.5140770635149419,
         "value": 5300000
       },
       {
         "key": "pension",
-        "share": 0.22207202857970454,
+        "negative": 0,
+        "positive": 2300000,
+        "share": 0.22100509272604976,
         "value": 2300000
       },
       {
         "key": "euro",
-        "share": 0.1455054552476586,
+        "negative": 0,
+        "positive": 1507000,
+        "share": 0.14480638032093784,
         "value": 1507000
       },
       {
         "key": "trading",
-        "share": 0.1206913198802742,
+        "negative": 0,
+        "positive": 1250000,
+        "share": 0.12011146343807053,
         "value": 1250000
       }
     ],
@@ -230,126 +245,155 @@
       {
         "amount": "88125.00",
         "key": "USD",
-        "share": 0.8508738051559331,
+        "negative": -50000,
+        "positive": 8862500,
+        "share": 0.8515902757759201,
         "value": 8812500
       },
       {
         "amount": "13700.00",
         "key": "EUR",
-        "share": 0.1455054552476586,
+        "negative": 0,
+        "positive": 1507000,
+        "share": 0.14480638032093784,
         "value": 1507000
       },
       {
         "amount": "1406.25",
         "key": "SAR",
-        "share": 0.003620739596408226,
+        "negative": 0,
+        "positive": 37500,
+        "share": 0.003603343903142116,
         "value": 37500
       }
     ],
     "byInstrument": [
       {
         "key": "ETF",
+        "negative": 0,
         "parent": "Funds",
-        "share": 0.5193421665889872,
+        "positive": 3900000,
+        "share": 0.37474776592678005,
         "value": 3900000
       },
       {
+        "key": "Balance only",
+        "negative": 0,
+        "parent": "Balance only",
+        "positive": 2300000,
+        "share": 0.22100509272604976,
+        "value": 2300000
+      },
+      {
         "key": "Stock",
+        "negative": 0,
         "parent": "Stocks",
-        "share": 0.17710899527265464,
+        "positive": 1330000,
+        "share": 0.12779859709810704,
         "value": 1330000
       },
       {
         "key": "Fund",
+        "negative": 0,
         "parent": "Funds",
-        "share": 0.15234036886610294,
+        "positive": 1144000,
+        "share": 0.10992601133852214,
         "value": 1144000
       },
       {
         "key": "Government bond",
+        "negative": 0,
         "parent": "Bonds",
-        "share": 0.10653172647979227,
+        "positive": 800000,
+        "share": 0.07687133660036514,
         "value": 800000
       },
       {
+        "key": "Cash",
+        "negative": 0,
+        "parent": "Cash",
+        "positive": 585000,
+        "share": 0.05621216488901701,
+        "value": 585000
+      },
+      {
         "key": "Bond",
+        "negative": 0,
         "parent": "Bonds",
-        "share": 0.04467674279246288,
+        "positive": 335500,
+        "share": 0.03223791678677813,
         "value": 335500
       },
       {
+        "key": "Accrued",
+        "negative": 0,
+        "parent": "Accrued",
+        "positive": 12500,
+        "share": 0.0012011146343807054,
+        "value": 12500
+      },
+      {
         "key": "Put option",
+        "negative": -50000,
         "parent": "Options",
-        "share": -0.006658232904987017,
+        "positive": 0,
+        "share": 0.0,
         "value": -50000
       }
     ],
     "byKind": [
       {
         "key": "Funds",
+        "negative": 0,
+        "positive": 5044000,
         "share": 0.4846737772653022,
         "value": 5044000
       },
       {
-        "key": "Holdings",
+        "key": "Balance only",
+        "negative": 0,
+        "positive": 2300000,
         "share": 0.22100509272604976,
         "value": 2300000
       },
       {
         "key": "Stocks",
+        "negative": 0,
+        "positive": 1330000,
         "share": 0.12779859709810704,
         "value": 1330000
       },
       {
         "key": "Bonds",
+        "negative": 0,
+        "positive": 1135500,
         "share": 0.10910925338714327,
         "value": 1135500
       },
       {
         "key": "Cash",
+        "negative": 0,
+        "positive": 585000,
         "share": 0.05621216488901701,
         "value": 585000
       },
       {
         "key": "Accrued",
+        "negative": 0,
+        "positive": 12500,
         "share": 0.0012011146343807054,
         "value": 12500
       },
       {
         "key": "Options",
+        "negative": -50000,
+        "positive": 0,
         "share": 0.0,
         "value": -50000
       }
     ],
     "cash": 585000,
     "components": [
-      {
-        "accountId": "broker",
-        "currency": "USD",
-        "holdingKey": null,
-        "instrument": "Cash",
-        "kind": "Cash",
-        "source": "cash",
-        "value": 400000
-      },
-      {
-        "accountId": "broker",
-        "currency": "SAR",
-        "holdingKey": null,
-        "instrument": "Cash",
-        "kind": "Cash",
-        "source": "cash",
-        "value": 37500
-      },
-      {
-        "accountId": "broker",
-        "currency": "USD",
-        "holdingKey": null,
-        "instrument": "Accrued",
-        "kind": "Accrued",
-        "source": "accrued",
-        "value": 12500
-      },
       {
         "accountId": "broker",
         "currency": "USD",
@@ -387,22 +431,40 @@
         "value": -50000
       },
       {
-        "accountId": "pension",
-        "currency": "USD",
-        "holdingKey": null,
-        "instrument": "Holdings",
-        "kind": "Holdings",
-        "source": "balanceOnly",
-        "value": 2300000
-      },
-      {
-        "accountId": "trading",
+        "accountId": "broker",
         "currency": "USD",
         "holdingKey": null,
         "instrument": "Cash",
         "kind": "Cash",
         "source": "cash",
-        "value": 120000
+        "value": 400000
+      },
+      {
+        "accountId": "broker",
+        "currency": "SAR",
+        "holdingKey": null,
+        "instrument": "Cash",
+        "kind": "Cash",
+        "source": "cash",
+        "value": 37500
+      },
+      {
+        "accountId": "broker",
+        "currency": "USD",
+        "holdingKey": null,
+        "instrument": "Accrued",
+        "kind": "Accrued",
+        "source": "accrued",
+        "value": 12500
+      },
+      {
+        "accountId": "pension",
+        "currency": "USD",
+        "holdingKey": null,
+        "instrument": "Balance only",
+        "kind": "Balance only",
+        "source": "balanceOnly",
+        "value": 2300000
       },
       {
         "accountId": "trading",
@@ -423,13 +485,13 @@
         "value": 430000
       },
       {
-        "accountId": "euro",
-        "currency": "EUR",
+        "accountId": "trading",
+        "currency": "USD",
         "holdingKey": null,
         "instrument": "Cash",
         "kind": "Cash",
         "source": "cash",
-        "value": 27500
+        "value": 120000
       },
       {
         "accountId": "euro",
@@ -448,14 +510,54 @@
         "kind": "Bonds",
         "source": "position",
         "value": 335500
+      },
+      {
+        "accountId": "euro",
+        "currency": "EUR",
+        "holdingKey": null,
+        "instrument": "Cash",
+        "kind": "Cash",
+        "source": "cash",
+        "value": 27500
       }
     ],
     "cost": 5300000,
     "count": 7,
     "largestShare": 0.37474776592678005,
+    "latest": "2026-11-17",
     "margin": 0,
     "net": 10357000,
     "positiveTotal": 10407000,
+    "reconcile": [
+      {
+        "accountId": "broker",
+        "asOf": "2026-11-17",
+        "ledger": 5300000,
+        "moved": 0,
+        "statement": 5300000
+      },
+      {
+        "accountId": "pension",
+        "asOf": "2026-11-10",
+        "ledger": 2300000,
+        "moved": 0,
+        "statement": 2300000
+      },
+      {
+        "accountId": "trading",
+        "asOf": "2026-11-17",
+        "ledger": 1250000,
+        "moved": 0,
+        "statement": 1250000
+      },
+      {
+        "accountId": "euro",
+        "asOf": "2026-10-30",
+        "ledger": 1527000,
+        "moved": 20000,
+        "statement": 1507000
+      }
+    ],
     "shortValue": 50000,
     "topFiveShare": 0.6893437109637743,
     "total": 10407000,
@@ -512,7 +614,7 @@
       "byAccount": [
         {
           "accountId": "euro",
-          "amount": "10400",
+          "amount": "10400.00",
           "asOf": "2026-10-30",
           "cost": 990000,
           "currency": "EUR",
@@ -628,7 +730,7 @@
       "byAccount": [
         {
           "accountId": "euro",
-          "amount": "3050",
+          "amount": "3050.00",
           "asOf": "2026-10-30",
           "cost": null,
           "currency": "EUR",

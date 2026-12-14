@@ -270,6 +270,27 @@ it("says what a statement that leaves sections out costs the page", async () => 
   expect(within(notice).getAllByRole("listitem").map((li) => li.textContent!.split(":")[0])).toEqual(["Open Positions", "Transfers"]);
 });
 
+it("filters the cash and accrued rows along with positions, with one list per grouping", async () => {
+  vi.mocked(ibkr.status).mockResolvedValue(status());
+  render(<Header start={budget()} />);
+  const section = within(screen.getByRole("region", { name: "Holdings" }));
+  const kinds = within(await section.findByRole("list", { name: "By kind" }));
+  const names = () => Array.from(section.getAllByRole("table")[0].querySelectorAll(".holdings-name"), n => n.textContent);
+  fireEvent.click(kinds.getByRole("button", { name: "Bonds" }));
+  expect(names()).toEqual(["US TREASURY NOTE"]);
+  expect(section.getByText("1 holding")).toBeTruthy();
+  fireEvent.click(kinds.getByRole("button", { name: "Cash" }));
+  expect(names()).toEqual(["Cash"]);
+  fireEvent.click(kinds.getByRole("button", { name: "Accrued" }));
+  expect(names()).toEqual(["Accrued"]);
+  fireEvent.click(section.getByRole("tab", { name: "By currency" }));
+  const currencies = within(section.getByRole("list", { name: "By currency" }));
+  fireEvent.click(currencies.getByRole("button", { name: "SAR" }));
+  expect(names()).toEqual(["SAUDI ARABIAN OIL CO"]);
+  fireEvent.click(currencies.getByRole("button", { name: "USD" }));
+  expect(names()).toEqual(["VANG FTSE AW USDA", "US TREASURY NOTE", "Cash", "Accrued"]);
+});
+
 it("lists the holdings, sorted by what's asked, with each one's kind, share and return", async () => {
   vi.mocked(ibkr.status).mockResolvedValue(status());
   render(<Header start={budget()} />);
@@ -559,6 +580,25 @@ it("offers the connection on an investment account nothing fills, until it's tur
   const other = b.accounts.find((a) => a.id !== "broker")!;
   render(<Header start={b} account={other.id} />);
   expect(screen.queryByText("See what this account holds and how it's doing")).toBeNull();
+});
+
+it("shows the holdings when an open account gets them, without losing its place", async () => {
+  vi.mocked(ibkr.status).mockResolvedValue(status());
+  const b = budget({ investments: [] });
+  const { rerender } = render(
+    <ToastProvider>
+      <HoldingsHeader budget={b} account={b.accounts.find((a) => a.id === "broker")!} balance={held.total} />
+    </ToastProvider>,
+  );
+  expect(screen.queryByRole("region", { name: "Holdings" })).toBeNull();
+  // A positions file read in: the same header now has holdings to show (and more hooks to run).
+  const filled = { ...b, investments: [held] };
+  rerender(
+    <ToastProvider>
+      <HoldingsHeader budget={filled} account={filled.accounts.find((a) => a.id === "broker")!} balance={held.total} />
+    </ToastProvider>,
+  );
+  expect(await screen.findByRole("region", { name: "Holdings" })).toBeTruthy();
 });
 
 function Settings({ start }: { start: Budget }) {

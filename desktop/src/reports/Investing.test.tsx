@@ -128,7 +128,7 @@ it("shows how the investments did, by month and by account", () => {
   expect(tile("Return")).toContain("+31.0% a year");
   expect(tile("Money put in")).toContain("+$2,400.00");
   // Columns by account under the money put in: 9,000 at the start and 2,400 since.
-  const value = within(panel("Performance")).getByRole("img", { name: "Value" });
+  const value = within(panel("Performance")).getByRole("group", { name: "Value" });
   const labels = [...value.querySelectorAll(".chart-hit")].map((hit) => hit.getAttribute("aria-label"));
   expect(labels[0]).toContain("Broker $9,300.00");
   expect(labels[0]).toContain("Money put in $9,200.00");
@@ -298,6 +298,21 @@ it("draws the engine's own report for its test budget", () => {
   const allocation = render(<Allocation portfolio={p} budget={budget} />);
   expect(tile("Holdings")).toContain("7");
   expect(tile("Largest holding")).toContain("37.5%");
+  const allocationPanel = panel("What it holds");
+  const ledger = allocationPanel.querySelector("details")!;
+  expect(ledger.querySelector("summary")?.textContent).toContain("$103,770.00 · 2026-11-17");
+  expect(ledger.textContent).toContain("Euro funds · Prices from 2026-10-30 · $15,070.00 → $15,270.00 · Transfers +$200.00");
+  expect(ledger.textContent).toContain("Net at statement dates $103,570.00 · Difference +$200.00");
+  fireEvent.click(screen.getByRole("tab", { name: "By account" }));
+  const bar = (label: string) => within(allocationPanel).getAllByRole("listitem")
+    .find(item => item.querySelector(".bar-list-label")?.textContent === label);
+  expect(bar("Long term")?.querySelector(".muted")?.textContent).toBe("51.4%");
+  fireEvent.click(screen.getByRole("tab", { name: "Type" }));
+  const etf = within(allocationPanel).getByText("ETF", { selector: ".bar-list-label span" });
+  expect(etf.textContent).toMatch(/% of Funds/);
+  expect(bar("Balance only")?.textContent).toContain("$23,000.00");
+  expect(bar("Cash")?.textContent).toContain("$5,850.00");
+  expect(bar("Accrued")?.textContent).toContain("$125.00");
   expect(holding(within(panel("Largest holdings")).getByRole("table"), "World fund")).toMatchObject({ line: "ETF · VWRA", cells: ["Long term, Trading", "$39,000.00", "37.5%", "+$5,500.00", "+16.4%"] });
   allocation.unmount();
 
@@ -314,7 +329,7 @@ it("draws the engine's own report for its test budget", () => {
   expect(cells(months, "Nov 2026")).toEqual(["$0.00", "$0.00", "$0.00", "$0.00", "-$0.90", "-$0.90"]);
   expect(cells(months, "Total")).toEqual(["+$92.00", "+$8.00", "-$13.80", "-$10.00", "-$4.20", "+$72.00"]);
   // They are a series on the chart too.
-  const chart = within(panel("By month")).getByRole("img", { name: "Income and costs" });
+  const chart = within(panel("By month")).getByRole("group", { name: "Income and costs" });
   expect(chart.querySelectorAll(".chart-hit")[9].getAttribute("aria-label")).toContain("Commissions on trades -$1.50");
   // Only commissions attributed to a month belong in the selected period.
   expect(tile("Fees, tax and commissions")).toContain("-$28.00");
@@ -342,7 +357,7 @@ it("draws the engine's own report for its test budget", () => {
 
 it("pins a monthly split, keeps the range totals and clears with Escape", () => {
   render(<Performance portfolio={engineReport} budget={engineBudget.budget as unknown as Budget} />);
-  const chart = screen.getByRole("img", {name:"Value"});
+  const chart = screen.getByRole("group", { name: "Value" });
   const aug = chart.querySelectorAll(".chart-hit")[7];
   fireEvent.keyDown(aug, {key:"Enter"});
   const table = within(panel("By account")).getByRole("table");
@@ -352,6 +367,29 @@ it("pins a monthly split, keeps the range totals and clears with Escape", () => 
   expect(tile("Value now")).toContain("$103,770.00");
   fireEvent.keyDown(aug, {key:"Escape"});
   expect(cells(table, "Total")?.[5]).toBe("$103,770.00");
+});
+
+it("keeps negative-only groups visible without a ring or percentages and hides a balanced reconciliation", () => {
+  const p: Portfolio = {
+    ...engineReport,
+    holdings: engineReport.holdings.filter(h => h.value < 0),
+    allocation: { ...engineReport.allocation, components: engineReport.allocation.components.filter(c => c.value < 0),
+      count: 1, total: 0, positiveTotal: 0, largestShare: 0, topFiveShare: 0, cash: 0, accrued: 0,
+      net: -50_000, balance: -50_000, reconcile: [] },
+  };
+  render(<Allocation portfolio={p} budget={engineBudget.budget as unknown as Budget} />);
+  const view = panel("What it holds");
+  expect(view.querySelector("details")).toBeNull();
+  expect(view.textContent).toContain("Net at statement dates -$500.00");
+  expect(within(view).queryByRole("group", { name: "By kind" })).toBeNull();
+  const rows = within(view).getByRole("list", { name: "By kind" });
+  expect(rows.textContent).toContain("Options");
+  expect(rows.textContent).toContain("$500.00");
+  expect(rows.textContent).not.toContain("%");
+  expect(rows.querySelector(".report-zero-axis")).toBeTruthy();
+  expect(tile("Largest holding")).toContain("—");
+  expect(tile("Top five holdings")).toContain("—");
+  expect(screen.getByRole("button", { name: "SPY put" })).toBeTruthy();
 });
 
 it("shows only Trading's position and dated income when inspecting Trading", () => {

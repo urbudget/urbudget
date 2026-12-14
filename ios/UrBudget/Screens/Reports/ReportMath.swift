@@ -406,7 +406,7 @@ enum ReportMath {
     }
 
     private static func parseShares(_ rows: [JSON]) -> [PortfolioPart] {
-        rows.map { PortfolioPart(key: $0.text("key"), value: $0.long("value"), share: optionalNumber($0, "share") ?? 0, amount: optionalDecimal($0, "amount")) }
+        rows.map { PortfolioPart(key: $0.text("key"), parent: $0.text("parent").isEmpty ? nil : $0.text("parent"), value: $0.long("value"), share: optionalNumber($0, "share") ?? 0, amount: optionalDecimal($0, "amount")) }
     }
 
     /// An account's cash today, by currency.
@@ -418,7 +418,7 @@ enum ReportMath {
     private static func parseParts(_ json: JSON) -> PortfolioParts? {
         guard json.isObject else { return nil }
         return PortfolioParts(month: json.text("month"), asOf: json.text("asOf"), byKind: parseShares(json.rows("byKind")),
-                              cash: json.long("cash"), accrued: json.long("accrued"), rest: json.long("rest"), funds: json.flag("funds"))
+                              cash: json.long("cash"), accrued: json.long("accrued"), rest: json.long("rest"), funds: json.flag("funds"), moved: json.long("moved"))
     }
 
     /// The engine's `investmentsReport`: the accounts with holdings over a range, and what they hold today.
@@ -448,6 +448,10 @@ enum ReportMath {
             byKind: parseShares(held.rows("byKind")), byAccount: parseShares(held.rows("byAccount")), byCurrency: parseShares(held.rows("byCurrency")),
             byInstrument: parseShares(held.rows("byInstrument")), net: optionalAmount(held, "net"),
             balance: optionalAmount(held, "balance"), positiveTotal: optionalAmount(held, "positiveTotal"),
+            balanceOn: held.text("balanceOn"), reconcile: held.rows("reconcile").map { r in
+                ReportReconciliation(account: r.text("accountId"), asOf: r.text("asOf"), statement: r.long("statement"),
+                                     ledger: r.long("ledger"), moved: r.long("moved"))
+            },
             components: held.rows("components").map { c in
                 AllocationComponent(account: c.text("accountId"), kind: c.text("kind"), instrument: c.text("instrument"),
                                     currency: c.text("currency"), value: c.long("value"))
@@ -1032,6 +1036,7 @@ struct ReportMonth: Sendable {
 /// A part of the holdings: a kind, an account or a currency, with its share of what they're worth.
 struct PortfolioPart: Equatable, Sendable {
     var key: String
+    var parent: String? = nil
     var value: Int64
     var share: Double
     /// For a currency: what is held in it, in that currency, as the engine writes the decimal; nil where any of it isn't known.
@@ -1055,6 +1060,7 @@ struct PortfolioParts: Equatable, Sendable {
     var accrued: Int64
     var rest: Int64
     var funds = false
+    var moved: Int64 = 0
 }
 
 /// How the accounts did over the range, together.
@@ -1124,6 +1130,12 @@ struct AllocationComponent: Equatable, Sendable {
     var value: Int64
 }
 
+struct ReportReconciliation: Equatable, Sendable {
+    var account: String
+    var asOf: String
+    var statement, ledger, moved: Int64
+}
+
 struct PortfolioAllocation: Equatable, Sendable {
     var asOf: String
     var total: Int64
@@ -1142,10 +1154,12 @@ struct PortfolioAllocation: Equatable, Sendable {
     var net: Int64? = nil
     var balance: Int64? = nil
     var positiveTotal: Int64? = nil
+    var balanceOn = ""
+    var reconcile: [ReportReconciliation] = []
     var components: [AllocationComponent] = []
 }
 
-struct ReportPosition: Equatable, Sendable {
+struct ReportPosition: Hashable, Sendable {
     var account: String
     var date: String
     var value: Int64
@@ -1348,8 +1362,11 @@ struct ReportBudget: Sendable {
     func money(_ cents: Int64) -> String { Money.format(cents, currency: currency) }
     func money(rounding cents: Double) -> String { Money.format(ReportMath.jround(cents), currency: currency) }
     /// "+12.00" for a gain, kept whole left to right in Arabic.
-    func signed(_ cents: Int64) -> String {
-        cents > 0 ? AppLanguage.leftToRight("+" + Money.plain(cents, currency: currency)) : money(cents)
+    func signed(_ cents: Int64) -> String { Self.signed(cents, currency: currency) }
+
+    /// The same, for a model that keeps amounts and words them later.
+    static func signed(_ cents: Int64, currency: String) -> String {
+        cents > 0 ? AppLanguage.leftToRight("+" + Money.plain(cents, currency: currency)) : Money.format(cents, currency: currency)
     }
 
     /// A group's colour: the first seven groups in budget order have their own.

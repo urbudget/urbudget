@@ -3,6 +3,14 @@
 import type { Catalog } from "./index";
 
 export const zhHans: Catalog = {
+  "From {report}": "来自{report}",
+  "Other cash": "其他现金",
+  "Not every account gives a cost and gain, so they aren't added up here.": "并非每个账户都提供成本和盈亏，因此此处不做合计。",
+  "Stocks and funds together fell {amount}": "股票和基金合计下降 {amount}",
+  "Stocks and funds together rose {amount}": "股票和基金合计上升 {amount}",
+  "{share} of {parent}": "占{parent} {share}",
+  "{share} of {parent} · {whole}": "占{parent} {share} · {whole}",
+  "Balance only": "仅余额",
   "Use report settings": "使用报表设置",
   "All holdings": "全部持仓",
   "Whole range": "整个期间",
