@@ -52,7 +52,6 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
         // Seen from the receiving account, a transfer shows its own side's memo (and its flag,
         // which the entry keeps for each of its accounts).
         let reverse = !account.isEmpty && transferId == account
-        let source = reverse ? t["transferSource"] : JSON.null
         let other = reverse ? t.text("accountId") : transferId
         let otherAccount = accounts[other]
         let splits = t.rows("splits")
@@ -82,7 +81,7 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
             transfer: !transferId.isEmpty, card: !transferId.isEmpty && otherAccount?.text("kind") == "credit", otherAccount: other,
             amount: amount, amountText: AppLanguage.leftToRight((amount > 0 ? "+" : "") + money(amount, currency)), chips: chips,
             accountName: account.isEmpty ? accounts[t.text("accountId")]?.text("name") ?? "" : "",
-            memo: source.text("memo").isEmpty ? t.text("memo") : source.text("memo"),
+            memo: registerMemo(t, account: account),
             cleared: statuses.first ?? entry.status, future: entry.date > today,
             flag: entry.flag(for: account), approved: entry.approved, reimbursable: entry.reimbursed != nil,
             categorizable: transferId.isEmpty && splits.count == 1 && splits[0].text("transferAccountId").isEmpty)

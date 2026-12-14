@@ -37,6 +37,25 @@ internal fun applyBudgetPatch(base: JSONObject, patch: JSONObject): JSONObject {
 }
 
 private fun applyCollection(base: JSONArray?, change: JSONObject): JSONArray {
+    // A status edit replaces a single object. Copy references without building
+    // a map of every transaction, keeping the previous published array intact.
+    val upsert = change.optJSONArray("upsert")
+    if (base != null && upsert?.length() == 1 && change.optJSONArray("delete").let { it == null || it.length() == 0 }
+        && change.optJSONArray("order") == null) {
+        val replacement = upsert.getJSONObject(0)
+        val id = replacement.getString("id")
+        val next = JSONArray()
+        var found = false
+        for (i in 0 until base.length()) {
+            val row = base.getJSONObject(i)
+            if (!found && row.optString("id") == id) {
+                next.put(replacement)
+                found = true
+            } else next.put(row)
+        }
+        if (!found) next.put(replacement)
+        return next
+    }
     val gone = change.optJSONArray("delete").strings().toHashSet()
     val rows = base.objects().filterTo(ArrayList()) { it.optString("id") !in gone }
     val index = HashMap<String, Int>()

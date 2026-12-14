@@ -2,8 +2,44 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, expect, it, vi } from "vitest";
 import { ScheduleDialog, TransactionForm } from "./forms";
 import { demoBudget } from "./demo";
+import { configureFormat } from "./format";
 import type { Transaction } from "./types";
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  configureFormat({ currency: "SAR" });
+});
+
+it("keeps an invalid decimal separator out of the saved transaction", async () => {
+  const b = demoBudget();
+  b.currency = "EUR";
+  configureFormat({ currency: "EUR", numberFormat: { decimal: ",", group: ".", symbol: "after" } });
+  const save = vi.fn();
+  render(<TransactionForm budget={b} close={() => {}} save={save} />);
+  fireEvent.click(screen.getByRole("button", { name: /Inflow/ }));
+  const amount = screen.getByLabelText("Amount (EUR)");
+  const submit = screen.getByRole("button", { name: "Add transaction" });
+  fireEvent.change(amount, { target: { value: "12.50" } });
+  await act(async () => fireEvent.click(submit));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(amount, { target: { value: "12,50" } });
+  await act(async () => fireEvent.click(submit));
+  expect(save.mock.calls[0][0].amount).toBe(1250);
+});
+
+it("removes the reimbursement link and deletion marker when a deposit becomes spending", async () => {
+  const b = demoBudget();
+  const initial = { ...b.transactions[0], amount: 5000, accountId: "checking", payee: "Repayment",
+    splits: [{ amount: 5000, categoryId: "groceries", reimburses: "expense", reimbursementDeposit: true }] };
+  const save = vi.fn();
+  render(<TransactionForm budget={b} initial={initial} close={() => {}} save={save} />);
+  fireEvent.click(screen.getByRole("button", { name: /Outflow/ }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update transaction" })));
+  const part = save.mock.calls[0][0].splits[0];
+  expect(part.amount).toBe(-5000);
+  expect(part).not.toHaveProperty("reimburses");
+  expect(part).not.toHaveProperty("reimbursementDeposit");
+});
+
 it("editing a split preserves its IDs, flags, notes and reconciled status", async () => {
   const b = demoBudget();
   const t = {

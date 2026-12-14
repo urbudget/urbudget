@@ -33,10 +33,7 @@ too and left for later. Each is a code reading, not yet reproduced unless it say
 
 - An OFX whose amounts are all positive is read by its transaction types without asking, even
   when every line is money in (a card statement with only a payment).
-- One date that only reads month-first turns a confirmed day-first file around.
 - An assistant column fix makes the account forget its saved columns (`remembered`).
-- When the account's remembered section of a multi-account file isn't in the next file, the
-  first section is read without asking.
 - Smaller: dates without a year near the turn of the year; a ZIP is decoded whole before its
   size is checked; a fee column may already be in some banks' amounts; transfers matched by
   words in an account's name ("Visa").

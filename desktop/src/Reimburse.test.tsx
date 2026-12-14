@@ -45,6 +45,21 @@ it("knows what can be paid back and how much has been", () => {
   expect(reimbursedTotals(b)).toBe(reimbursedTotals(b));
 });
 
+it("ignores stale links on spending and transfers while keeping positive mixed splits", () => {
+  const b = demoBudget();
+  const expense = dinner(b);
+  const outflow = back("out", expense.id, -5000);
+  const transfer = { ...back("move", expense.id, 5000), transferAccountId: "savings" };
+  const mixed = back("mixed", expense.id, 1000);
+  mixed.splits.push({ categoryId: "dining", amount: -2000 });
+  mixed.amount = -1000;
+  b.transactions = [...b.transactions, outflow, transfer, mixed];
+  expect(reimbursedOf(b, expense)?.reimbursed).toBe(1000);
+  expect(paysBack(b, transfer)).toEqual([]);
+  expect(paysBack(b, outflow)).toEqual([]);
+  expect(paysBack(b, mixed)).toEqual([expense.id]);
+});
+
 function details(over: Partial<ReimbursementDetails> = {}): ReimbursementDetails {
   return {
     expenseId: "t5",

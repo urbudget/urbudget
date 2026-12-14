@@ -255,7 +255,9 @@ export function ImportPage({
   const assisted = useMemo(() => new Set(state.assisted ?? []), [state.assisted]);
   const out = shown ? leftOut(shown) : 0;
   const attention = shown?.counts.attention ?? 0;
-  const problem = message || (shown && !shown.counts.ready ? t("None of the file's lines could be read.") : "");
+  const missingSource = shown?.sources?.length && shown.source == null;
+  const problem = message || (missingSource ? t("Choose an account.") :
+    shown && !shown.counts.ready ? t("None of the file's lines could be read.") : "");
   return (
     <section className="bank-import import-page panel">
       <header className="import-page-head">

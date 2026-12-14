@@ -41,12 +41,14 @@ internal class Reimbursements private constructor(
 
     /** The expenses [t] pays back, in its lines' order, each once: only those its links still count for. */
     fun paysBack(t: JSONObject): List<String> {
+        if (!canReturn(t, budgetAccounts)) return emptyList()
         val self = t.optString("id")
         return lines(t).mapNotNullTo(LinkedHashSet()) { line -> link(line)?.takeIf { it != self && it in live } }.toList()
     }
 
     /** Whether [t] pays back something, wholly or in part: an expense that's here and can be reimbursed. */
     fun isReimbursement(t: JSONObject): Boolean {
+        if (!canReturn(t, budgetAccounts)) return false
         val self = t.optString("id")
         return lines(t).any { line -> link(line)?.let { it != self && it in live } == true }
     }
@@ -56,7 +58,10 @@ internal class Reimbursements private constructor(
         const val LINK = "reimburses"
 
         /** The expense a line names as the one it pays back, whether or not that link counts. */
-        fun link(split: JSONObject): String? = (split.opt(LINK) as? String)?.takeIf { it.isNotEmpty() }
+        fun link(split: JSONObject): String? = (split.opt(LINK) as? String)?.takeIf { it.isNotEmpty() && split.optLong("amount") > 0 && !transfer(split) }
+
+        private fun canReturn(t: JSONObject, accounts: Set<String>) =
+            !transfer(t) && (t.opt("accountId") as? String) in accounts && !writtenByApp(t)
 
         /** What an expense spent that can come back: its money-out lines that aren't transfers, as a positive amount. */
         fun spent(t: JSONObject): Long = lines(t).sumOf { line ->
@@ -88,6 +93,7 @@ internal class Reimbursements private constructor(
             val counts = HashMap<String, Boolean>()
             val back = HashMap<String, Long>()
             transactions.forEach { t ->
+                if (!canReturn(t, accounts)) return@forEach
                 val id = t.optString("id")
                 val splits = t.optJSONArray("splits") ?: return@forEach
                 for (j in 0 until splits.length()) {

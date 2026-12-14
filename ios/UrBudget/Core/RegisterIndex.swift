@@ -22,6 +22,7 @@ struct RegisterIndex: Sendable {
         /// folded once here, a line each, so a search is plain substring matching: quick enough to
         /// run as it's typed on the main thread.
         var search: String
+        var receivingSearch: [String: String] = [:]
         /// Which lines need a category (desktop's uncategorized rule), by split index.
         var needsCategory: Set<Int>
         /// As spending: how much of it has come back, or nil when it can't be reimbursed.
@@ -110,7 +111,8 @@ struct RegisterIndex: Sendable {
             if let maximum = filter.maximum, size > maximum.magnitude { return false }
             // Every word must appear in some field. The fields are a line each, and a word has no
             // line break in it, so a word never matches across two of them.
-            return terms.allSatisfy { row.search.contains($0) }
+            let text = row.receivingSearch[filter.account] ?? row.search
+            return terms.allSatisfy { text.contains($0) }
         }
         switch filter.order {
         case "oldest": found.sort { $0.date < $1.date }
@@ -155,14 +157,22 @@ struct RegisterIndex: Sendable {
                 flags[id] = registerFlag(t, account: id)
             }
             let splitWords = splits.map { "\(categories[$0.text("categoryId")] ?? "") \($0.text("memo")) \($0.text("payee"))" }.joined(separator: " ")
+            func search(_ account: String, _ amount: Int64) -> String {
+                let size = Int64(amount.magnitude)
+                return Self.folded([t.text("payee"), registerMemo(t, account: account), t.text("date"),
+                                    accounts[t.text("accountId")] ?? "", accounts[t.text("transferAccountId")] ?? "",
+                                    splitWords, Money.editable(size), money(size, currency)].joined(separator: "\n"))
+            }
+            var receivingSearch: [String: String] = [:]
+            for (account, value) in amounts where account != t.text("accountId") {
+                receivingSearch[account] = search(account, value)
+            }
             return Entry(
                 transaction: t, id: t.text("id"), date: t.text("date"), created: t.text("createdAt"),
                 payeeOrder: t.text("payee").lowercased(), amount: amount, accountAmounts: amounts, status: t.text("status"),
                 accountStatuses: statuses, approved: t.flag("approved", true), categories: tags, flag: t.text("flag"),
                 accountFlags: flags,
-                search: Self.folded([t.text("payee"), t.text("memo"), t.text("date"), accounts[t.text("accountId")] ?? "",
-                                     accounts[t.text("transferAccountId")] ?? "", splitWords, Money.editable(Int64(amount.magnitude)),
-                                     money(Int64(amount.magnitude), currency)].joined(separator: "\n")),
+                search: search("", amount), receivingSearch: receivingSearch,
                 needsCategory: needs, reimbursed: reimbursements.status(t), reimbursement: reimbursements.isReimbursement(t))
         }
     }
@@ -205,7 +215,7 @@ struct Reimbursements: Sendable {
         for t in transactions where Self.eligible(t, accounts: accounts) { payable[t.text("id")] = t }
         self.payable = payable
         var returned: [String: Int64] = [:]
-        for t in transactions {
+        for t in transactions where Self.canReturn(t, accounts: accounts) {
             let id = t.text("id")
             for line in t.rows("splits") {
                 if let expense = Self.link(line), expense != id, payable[expense] != nil { returned[expense, default: 0] += line.long("amount") }
@@ -214,8 +224,13 @@ struct Reimbursements: Sendable {
         self.returned = returned
     }
 
+    private static func canReturn(_ t: JSON, accounts: Set<String>) -> Bool {
+        t.text("transferAccountId").isEmpty && accounts.contains(t.text("accountId")) && !writtenByApp(t)
+    }
+
     /// The expense a line names, live or not.
     private static func link(_ line: JSON) -> String? {
+        guard line.long("amount") > 0, line.text("transferAccountId").isEmpty else { return nil }
         let id = line.text(link)
         return id.isEmpty ? nil : id
     }
@@ -223,6 +238,7 @@ struct Reimbursements: Sendable {
     /// The expenses a transaction pays back, each once, in the order its lines name them: those
     /// still in the budget that can still be paid back.
     func paysBack(_ t: JSON) -> [String] {
+        guard Self.canReturn(t, accounts: budgetAccounts) else { return [] }
         let own = t.text("id")
         var seen: Set<String> = []
         return t.rows("splits").compactMap(Self.link).filter { $0 != own && payable[$0] != nil && seen.insert($0).inserted }
@@ -316,6 +332,16 @@ func registerStatuses(_ t: JSON, account: String) -> [String] {
     if account.isEmpty || t.text("accountId") == account { return [t.text("status")] }
     if t.text("transferAccountId") == account { return [t.text("transferStatus", "uncleared")] }
     return t.rows("splits").filter { $0.text("transferAccountId") == account }.map { $0.text("transferStatus", "uncleared") }
+}
+
+func registerMemo(_ t: JSON, account: String) -> String {
+    guard !account.isEmpty, account != t.text("accountId") else { return t.text("memo") }
+    if t.text("transferAccountId") == account {
+        let memo = t["transferSource"].text("memo")
+        return memo.isEmpty ? t.text("memo") : memo
+    }
+    return t.rows("splits").lazy.filter { $0.text("transferAccountId") == account }
+        .map { $0["transferSource"].text("memo") }.first { !$0.isEmpty } ?? t.text("memo")
 }
 
 /// The flag one account's side of a transaction has, where the engine's Flag writes it for that

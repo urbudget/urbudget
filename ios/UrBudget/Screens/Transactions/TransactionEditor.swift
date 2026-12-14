@@ -783,6 +783,10 @@ struct TransactionEditor: View {
                 part["amount"] = .int(cents)
                 parts = [part]
             }
+            for i in parts.indices where !transfer.isEmpty || parts[i].long("amount") <= 0 || !parts[i].text("transferAccountId").isEmpty {
+                parts[i].remove(Reimbursements.link)
+                parts[i].remove("reimbursementDeposit")
+            }
             record["splits"] = .array(parts)
             if repeatable && repeatEvery != "never" {
                 // One schedule from this date: entered now when it's due, and repeating from there.

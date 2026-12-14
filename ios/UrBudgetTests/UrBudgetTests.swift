@@ -630,6 +630,19 @@ final class ReimbursementsTests: XCTestCase {
 
     private func row(_ id: String) throws -> JSON { try XCTUnwrap(budget.row("transactions", id: id)) }
 
+    func testStaleLinksOnOutflowsAndTransfersAreIgnored() {
+        let expense = transaction("meal", "cash", -4000, [line("food", -4000)])
+        let out = transaction("out", "cash", -4000, [line("food", -4000, reimburses: "meal")])
+        let move = transaction("move", "cash", 4000, [line(nil, 4000, reimburses: "meal")],
+                               extra: ["transferAccountId": "card"])
+        var b = budget
+        b["transactions"] = .array([expense, out, move])
+        let index = Reimbursements(budget: b)
+        XCTAssertNil(index.returned["meal"])
+        XCTAssertFalse(index.isReimbursement(move))
+        XCTAssertFalse(index.isReimbursement(out))
+    }
+
     func testWhatHasComeBackIsTheSumOfTheLinesNamingIt() throws {
         let all = Reimbursements(budget: budget)
         XCTAssertEqual(all.returned["dinner"], 4_000)
@@ -755,7 +768,7 @@ final class RegisterSidesTests: XCTestCase {
                               "transferAccountId": .null, "splits": [["amount": .int(-500), "categoryId": "food"]]]
     /// A transfer flagged from the account it goes to: its own side has none.
     private let move: JSON = ["id": "move", "date": "2026-10-11", "accountId": "checking", "amount": .int(-2_000), "payee": "", "flag": .null,
-                              "transferAccountId": "savings", "transferSource": ["flag_color": "blue"],
+                              "transferAccountId": "savings", "transferSource": ["flag_color": "blue", "memo": "Rainyday"],
                               "splits": [["amount": .int(-2_000), "categoryId": .null]]]
     /// A split flagged in its own account, with a line that transfers to the card and was flagged
     /// from the card's register.
@@ -763,7 +776,7 @@ final class RegisterSidesTests: XCTestCase {
                                "transferAccountId": .null,
                                "splits": [["amount": .int(-1_000), "categoryId": "food"],
                                           ["amount": .int(-2_000), "categoryId": .null, "transferAccountId": "card",
-                                           "transferSource": ["flag_color": "purple"]]]]
+                                           "transferSource": ["flag_color": "purple", "memo": "Vault"]]]]
 
     private var budget: JSON {
         ["accounts": [["id": "checking", "kind": "cash"], ["id": "savings", "kind": "cash"], ["id": "card", "kind": "credit"]],
@@ -783,6 +796,17 @@ final class RegisterSidesTests: XCTestCase {
         XCTAssertEqual(registerFlag(split, account: "checking"), "green")
         XCTAssertEqual(registerFlag(split, account: "card"), "purple")
         XCTAssertEqual(registerFlag(shop, account: "card"), "", "An account it isn't in has none")
+    }
+
+    func testSearchUsesTheVisibleMemoAndAmount() {
+        let index = RegisterIndex(budget: budget)
+        func found(_ account: String, _ text: String) -> [String] {
+            index.matching(.init(account: account, search: text)).map(\.id)
+        }
+        XCTAssertEqual(found("savings", "Rainyday"), ["move"])
+        XCTAssertEqual(found("card", "Vault \(Money.editable(2000))"), ["split"])
+        XCTAssertEqual(found("card", Money.editable(3000)), [])
+        XCTAssertEqual(found("checking", "Rainyday"), [])
     }
 
     func testAnAccountsFlagFilterFindsWhatItsRowsShow() {

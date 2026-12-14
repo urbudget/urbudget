@@ -258,15 +258,16 @@ struct BankFileImportView: View {
         let changed = shown.changedLines
         return AppList {
             Section { heading(BankStatementText.counts(shown)) }
-            if sheets.count > 1 || shown.sources.count > 1 || shown.format == "csv" || answeredDates(shown) != nil || answeredSigns(shown) != nil { Section {
+            if sheets.count > 1 || shown.sources.count > 1 || (!shown.sources.isEmpty && shown.source == nil) || shown.format == "csv" || answeredDates(shown) != nil || answeredSigns(shown) != nil { Section {
                 if sheets.count > 1 {
                     Picker("Sheet", selection: Binding(get: { sheet ?? sheets[0] }, set: { chosen in if chosen != sheet, let file { open(file, sheet: chosen) } })) {
                         ForEach(sheets, id: \.self) { Text($0).tag($0) }
                     }
                 }
-                if shown.sources.count > 1 {
-                    Picker("Account in the file", selection: Binding(get: { shown.sources[min(shown.source ?? 0, shown.sources.count - 1)].label },
+                if shown.sources.count > 1 || (!shown.sources.isEmpty && shown.source == nil) {
+                    Picker("Account in the file", selection: Binding(get: { shown.source.flatMap { shown.sources.indices.contains($0) ? shown.sources[$0].label : nil } ?? "" },
                                                                     set: { label in restructure { $0["source"] = .string(label) } })) {
+                        if shown.source == nil { Text("Choose an account.").tag("").disabled(true) }
                         ForEach(shown.sources, id: \.label) { source in
                             Text(BankStatementText.source(source)).tag(source.label)
                         }

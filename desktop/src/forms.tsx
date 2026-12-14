@@ -775,6 +775,12 @@ export function TransactionForm({
         transferAccountId: kind === "transfer" ? other : null,
         transferStatus: kind === "transfer" ? transferStatus : null,
       };
+      for (const line of transaction.splits) {
+        if (line.amount <= 0 || line.transferAccountId || transaction.transferAccountId || tracking) {
+          delete line.reimburses;
+          delete line.reimbursementDeposit;
+        }
+      }
       saving.current = true;
       setBusy(true);
       setError("");

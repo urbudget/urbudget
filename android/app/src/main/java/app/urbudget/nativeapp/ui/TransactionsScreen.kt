@@ -238,7 +238,7 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
         val transferId = t.text("transferAccountId")
         // Seen from the receiving account, a transfer shows its own side's memo and flag.
         val reverse = accountFilter.isNotBlank() && transferId == accountFilter
-        val source = if (reverse) t.optJSONObject("transferSource") else null
+        val side = entry.side(accountFilter)
         val other = if (reverse) t.text("accountId") else transferId
         val otherAccount = accounts[other]
         val splits = t.rows("splits")
@@ -259,10 +259,10 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
             transfer = transferId.isNotBlank(), card = transferId.isNotBlank() && otherAccount?.text("kind") == "credit", otherAccount = other,
             amount = amount, amountText = Money.signed(amount, currency), chips = chips,
             accountName = if (accountFilter.isBlank()) accounts[t.text("accountId")]?.text("name").orEmpty() else "",
-            memo = source?.text("memo")?.ifBlank { null } ?: t.text("memo"),
+            memo = side.memo,
             cleared = if (accountFilter.isBlank()) entry.status else entry.accountStatuses[accountFilter]?.firstOrNull() ?: entry.status,
             future = entry.date > today,
-            flag = if (reverse) source?.text("flag_color").orEmpty() else entry.flag,
+            flag = side.flag,
             approved = entry.approved,
         ))
     }
@@ -1104,6 +1104,12 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                         .put("transferAccountId", part.transfer.ifBlank { null } ?: JSONObject.NULL).put("transferStatus", if (part.transfer.isNotEmpty()) part.transferStatus else JSONObject.NULL)
                 }.also { require(it.sumOf { row -> row.optLong("amount") } == cents) { Words[R.string.split_must_equal_total] } }
             } else listOf((original?.rows("splits")?.singleOrNull()?.copyJson() ?: JSONObject()).put("categoryId", if (category.isBlank() || category == Unassigned) JSONObject.NULL else category).put("unassigned", category == Unassigned).put("amount", cents))
+            for (part in parts) {
+                if (transfer.isNotBlank() || Reimbursements.link(part) == null) {
+                    part.remove(Reimbursements.LINK)
+                    part.remove("reimbursementDeposit")
+                }
+            }
             record.put("splits", jsonArray(parts))
             val often = frequencies().firstOrNull { it.first == repeat }?.second?.lowercase(Locale.ROOT).orEmpty()
             when {

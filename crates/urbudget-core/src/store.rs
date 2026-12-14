@@ -189,8 +189,17 @@ pub struct Edit {
     pub status: Status,
 }
 
+/// Totals for a clean draft after a successful engine edit.
+struct EditTotals {
+    token: String,
+    month: String,
+    as_of: String,
+    summary: Summary,
+}
+
 /// The saved budget and the window's working draft, both without heavy extras.
 struct Cache {
+    totals: Option<EditTotals>,
     token: String,
     persisted: Budget,
     draft: Budget,
@@ -344,6 +353,14 @@ fn write_rows<T: Row>(
     after: &[T],
     change: &Collection<T>,
 ) -> Result<()> {
+    // Without adds, removals or reordering, every upsert keeps its position.
+    if change.delete.is_empty() && change.order.is_none() && before.len() == after.len() {
+        let mut stmt = tx.prepare_cached(&upsert_sql::<T>(false)).map_err(error)?;
+        for x in &change.upsert {
+            stmt.execute(params_from_iter(x.values(0)?)).map_err(error)?;
+        }
+        return Ok(());
+    }
     let previous: HashMap<&str, usize> = before
         .iter()
         .enumerate()
@@ -718,6 +735,7 @@ impl Store {
         let mut hidden = HashMap::new();
         keep_hidden(&mut hidden, &light.transactions);
         Ok(self.cache.insert(Cache {
+            totals: None,
             token,
             persisted: light.clone(),
             draft: light,
@@ -871,7 +889,8 @@ impl Store {
         cache.draft = budget;
         Ok(self.after_draft_change())
     }
-    fn after_draft_change(&self) -> Applied {
+    fn after_draft_change(&mut self) -> Applied {
+        self.cache.as_mut().expect("cache loaded").totals = None;
         Applied {
             recovery_error: self.save_recovery().err(),
         }
@@ -880,10 +899,17 @@ impl Store {
     /// Saves the draft: only rows that differ from the database are written,
     /// atomically, after the same validation and conflict checks as a full save.
     pub fn commit(&mut self, expected_token: &str) -> Result<Status> {
-        self.commit_inner(expected_token, true)
+        self.commit_inner(expected_token, true, None, None)
     }
 
-    fn commit_inner(&mut self, expected_token: &str, clear_recovery: bool) -> Result<Status> {
+    /// A prepared patch is relative to the clean cache, already validated.
+    fn commit_inner(
+        &mut self,
+        expected_token: &str,
+        clear_recovery: bool,
+        prepared: Option<&Patch>,
+        status_row: Option<usize>,
+    ) -> Result<Status> {
         self.check_sync_writable()?;
         self.cache()?;
         let Store {
@@ -894,7 +920,9 @@ impl Store {
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
-        validate(&cache.draft)?;
+        if prepared.is_none() {
+            validate(&cache.draft)?;
+        }
         // A restored JSON backup can carry heavy extras; they replace the stored copy.
         for k in HEAVY_EXTRAS {
             if let Some(v) = cache.draft.extra.remove(*k) {
@@ -903,7 +931,14 @@ impl Store {
                 cache.heavy_dirty = true;
             }
         }
-        let patch = Patch::diff(&cache.persisted, &cache.draft);
+        let computed;
+        let patch = match prepared {
+            Some(patch) => patch,
+            None => {
+                computed = Patch::diff(&cache.persisted, &cache.draft);
+                &computed
+            }
+        };
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
@@ -918,7 +953,7 @@ impl Store {
             &tx,
             &cache.persisted,
             &cache.draft,
-            &patch,
+            patch,
             &cache.heavy_json,
             cache.heavy_dirty,
         )?;
@@ -926,7 +961,11 @@ impl Store {
         // after commit could accidentally acknowledge a competing writer's version.
         let status = Self::status_from(&tx, path, id)?;
         tx.commit().map_err(error)?;
-        cache.persisted = cache.draft.clone();
+        if let Some(i) = status_row {
+            cache.persisted.transactions[i].status = cache.draft.transactions[i].status;
+        } else {
+            cache.persisted = cache.draft.clone();
+        }
         cache.token = status.token.clone();
         cache.heavy_dirty = false;
         // The save succeeded; a stale recovery file is only offered again if this fails.
@@ -970,6 +1009,104 @@ impl Store {
         stamp_added(&cache.draft, &mut after);
         let checked = check(&after)?;
         Ok((self.commit_edit(expected_token, after, true)?, checked))
+    }
+
+    /// Reuse totals only for a single ordinary status change. Other edits
+    /// follow the full command path, including calendar guards and validation.
+    pub fn edit_steps(
+        &mut self, expected: &str, mut steps: Vec<Step>, month: &str, as_of: Option<&str>,
+    ) -> Result<(Edit, Summary)> {
+        let result = if let Some((index, status, summary)) =
+            self.status_change(expected, &steps, month, as_of)?
+        {
+            // commit_inner rechecks both revision tokens under the write lock.
+            self.check_sync_writable()?;
+            if self.status()?.token != expected {
+                return Err(t!("CONFLICT: The budget changed. Reload it before saving your edit."));
+            }
+            let row = &mut self.cache.as_mut().unwrap().draft.transactions[index];
+            let one = |row: &Transaction| Patch {
+                transactions: Some(Collection {
+                    upsert: vec![row.clone()], delete: vec![], order: None,
+                }),
+                ..Patch::default()
+            };
+            let inverse = one(row);
+            row.status = status;
+            let patch = one(row);
+            (self.finish_edit(expected, true, patch, inverse, Some(index))?, summary)
+        } else {
+            self.prepare_edit(expected)?;
+            self.restore_steps(&mut steps)?;
+            self.edit(expected, |b| crate::commands::apply_steps(b, steps), |after| {
+                match as_of {
+                    Some(reference) => crate::engine::calculate_at(after, month, reference),
+                    None => crate::engine::calculate(after, month),
+                }
+            })?
+        };
+        self.cache.as_mut().unwrap().totals = as_of.map(|reference| EditTotals {
+            token: result.0.status.token.clone(),
+            month: month.into(),
+            as_of: reference.into(),
+            summary: result.1.clone(),
+        });
+        Ok(result)
+    }
+
+    fn status_change(
+        &self, expected: &str, steps: &[Step], month: &str, as_of: Option<&str>,
+    ) -> Result<Option<(usize, Cleared, Summary)>> {
+        let [Step::Command { method, params }] = steps else { return Ok(None) };
+        let action = &params["action"];
+        if method != "workflow" || action["type"] != "bulk" || action["operation"] != "status"
+            || params.get("asOfMonth").is_some() || action.get("expectedAsOfMonth").is_some()
+        {
+            return Ok(None);
+        }
+        let Some(cache) = &self.cache else { return Ok(None) };
+        let Some(reference) = as_of else { return Ok(None) };
+        if cache.token != expected || cache.heavy_dirty
+        {
+            return Ok(None);
+        }
+        let Some(ids) = action["ids"].as_array() else { return Ok(None) };
+        let [Value::String(id)] = ids.as_slice() else { return Ok(None) };
+        let Some(index) = cache.draft.transactions.iter().position(|t| &t.id == id)
+            else { return Ok(None) };
+        let row = &cache.draft.transactions[index];
+        let account = action["accountId"].as_str().unwrap_or("all");
+        let status = match action["value"].as_str() {
+            Some("cleared") => Cleared::Cleared,
+            Some("uncleared") => Cleared::Uncleared,
+            _ => return Ok(None),
+        };
+        if row.status == status || row.status == Cleared::Reconciled
+            || (account != "all" && account != row.account_id)
+            || row.transfer_account_id.is_some()
+            || row.splits.iter().any(|s| crate::ledger::transfer(s).is_some())
+        {
+            return Ok(None);
+        }
+        // Status only partitions the account balance. Spending, reservations,
+        // future plans and net worth all use the full signed amount.
+        let mut summary = match &cache.totals {
+            Some(last) if last.token == expected && last.month == month && last.as_of == reference => {
+                last.summary.clone()
+            }
+            // A first tap still needs totals, but no budget copies or diff passes.
+            _ if !self.has_unsaved_draft() && !cache.draft.extra.contains_key(crate::investments::KEY) => {
+                crate::engine::calculate_at(&cache.draft, month, reference)?
+            }
+            _ => return Ok(None),
+        };
+        let Some(a) = summary.accounts.iter_mut().find(|a| a.id == row.account_id)
+            else { return Ok(None) };
+        let delta = if status == Cleared::Cleared { row.amount } else { -row.amount };
+        a.cleared += delta;
+        a.uncleared -= delta;
+        summary.validate_numeric_range()?;
+        Ok(Some((index, status, summary)))
     }
 
     /// Puts back what an app's steps may have left out, as `replace_draft` does for a whole budget.
@@ -1077,7 +1214,17 @@ impl Store {
         if !patch.is_empty() {
             cache.draft = after;
         }
-        match self.commit_inner(expected_token, recover) {
+        self.finish_edit(expected_token, recover, patch, inverse, None)
+    }
+
+    fn finish_edit(
+        &mut self, expected_token: &str, recover: bool, patch: Patch, inverse: Patch,
+        status_row: Option<usize>,
+    ) -> Result<Edit> {
+        // Restored heavy extras are moved out of the draft inside commit_inner.
+        let cache = self.cache.as_ref().expect("cache loaded");
+        let light = !HEAVY_EXTRAS.iter().any(|k| cache.draft.extra.contains_key(*k));
+        match self.commit_inner(expected_token, recover, light.then_some(&patch), status_row) {
             Ok(status) => {
                 // A no-op save has always cleared a stale recovery file; commit's empty path doesn't.
                 if recover && patch.is_empty() {

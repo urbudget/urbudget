@@ -398,9 +398,16 @@ private fun LazyListScope.statementLines(st: BankStatement, session: JSONObject,
             if (draft.prepared == null) stringResource(R.string.bank_change_file) else null, !saving, restart)
     } }
     if (draft.sheets.size > 1) item(key = "lines:sheet") { Box(pageItem()) { Choice(stringResource(R.string.bank_sheet), draft.sheet ?: draft.sheets.first(), draft.sheets.map { it to it }) { if (!busy && it != draft.sheet) sheet(it) } } }
-    if (st.sources.size > 1) item(key = "lines:source") { Box(pageItem()) {
-        Choice(stringResource(R.string.bank_account_in_file), st.sources.getOrNull(st.source ?: 0)?.label.orEmpty(), st.sources.map { it.label to sourceText(it) }) { label ->
-            if (!busy) fix(restructured(session) { put("source", label) })
+    if (st.sources.size > 1 || (st.sources.isNotEmpty() && st.source == null)) item(key = "lines:source") { Box(pageItem()) {
+        Column {
+            if (st.source == null) {
+                val missing = Money.joined(listOf(structure.optString("source"), stringResource(R.string.bank_choose_an_account)))
+                Notice(missing, icon = Icons.Outlined.WarningAmber)
+            }
+            Choice(stringResource(R.string.bank_account_in_file), st.sources.getOrNull(st.source ?: -1)?.label.orEmpty(),
+                st.sources.map { it.label to sourceText(it) }) { label ->
+                if (!busy) fix(restructured(session) { put("source", label) })
+            }
         }
     } }
     if (st.format == "csv") item(key = "lines:signs") { Box(pageItem()) {

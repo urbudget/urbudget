@@ -131,17 +131,18 @@ export function StatementGrid({
   return (
     <div className={`statement-editor${slow ? " slow" : ""}`}>
       <div className="statement-bar">
-        {sources.length > 1 && (
+        {(sources.length > 1 || (sources.length > 0 && statement.source == null)) && (
           <label className="statement-source">
             {t("Account in the file")}
             <select
-              value={statement.source ?? 0}
+              value={statement.source ?? -1}
               disabled={slow}
               onChange={(e) => {
                 const source = sources[Number(e.target.value)].label;
                 act((now) => restructure(now, { source }));
               }}
             >
+              {statement.source == null && <option value={-1} disabled>{t("Choose an account.")}</option>}
               {sources.map((source, i) => (
                 <option key={source.label} value={i}>
                   {source.label}

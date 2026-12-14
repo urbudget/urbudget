@@ -7,11 +7,14 @@ import java.util.Locale
 
 /** Read-only presentation index, prepared on a worker once per published budget snapshot. */
 internal class RegisterIndex private constructor(private val entries: List<Entry>) {
+    data class Side(val memo: String, val flag: String, val terms: List<String>)
+
     data class Entry(
         val transaction: JSONObject, val id: String, val date: String, val created: String,
         val payeeOrder: String, val amount: Long, val accountAmounts: Map<String, Long>,
         val status: String, val accountStatuses: Map<String, List<String>>, val approved: Boolean,
-        val categories: Set<String>, val flag: String, val searchFields: List<String>,
+        val categories: Set<String>, val searchFields: List<String>,
+        val primary: Side, val receiving: Map<String, Side>,
         /** Which lines need a category (desktop's uncategorized rule), by split index. */
         val needsCategory: Set<Int> = emptySet(),
         /** An expense that has had money back: what it spent and what came back (Reimbursements). */
@@ -19,6 +22,7 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
         /** Money in that pays something back. */
         val reimbursement: Boolean = false,
     ) {
+        fun side(account: String) = receiving[account] ?: primary
         fun amountFor(account: String) = if (account.isBlank()) amount else accountAmounts[account] ?: 0L
     }
 
@@ -48,18 +52,22 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                 else -> if (filter.status !in statuses) return@forEachIndexed
             }
             if (filter.category.isNotEmpty() && filter.category !in row.categories) return@forEachIndexed
+            val side = row.side(filter.account)
             when (filter.flag) {
                 "" -> Unit
-                "__any" -> if (row.flag.isEmpty()) return@forEachIndexed
-                "__none" -> if (row.flag.isNotEmpty()) return@forEachIndexed
-                else -> if (row.flag != filter.flag) return@forEachIndexed
+                "__any" -> if (side.flag.isEmpty()) return@forEachIndexed
+                "__none" -> if (side.flag.isNotEmpty()) return@forEachIndexed
+                else -> if (side.flag != filter.flag) return@forEachIndexed
             }
             if (filter.from.isNotBlank() && row.date < filter.from || filter.through.isNotBlank() && row.date > filter.through) return@forEachIndexed
             // Amounts match by size, so a range finds outflows and inflows alike, as on the desktop.
             val size = kotlin.math.abs(row.amountFor(filter.account))
             if (filter.minimum != null && size < kotlin.math.abs(filter.minimum) || filter.maximum != null && size > kotlin.math.abs(filter.maximum)) return@forEachIndexed
             // Every word must appear in some field.
-            if (terms.isNotEmpty() && terms.any { term -> row.searchFields.none { it.contains(term, ignoreCase = true) } }) return@forEachIndexed
+            if (terms.isNotEmpty() && terms.any { term ->
+                row.searchFields.none { it.contains(term, ignoreCase = true) } &&
+                    side.terms.none { it.contains(term, ignoreCase = true) }
+            }) return@forEachIndexed
             found.add(row)
         }
         val comparison = when (filter.order) {
@@ -109,15 +117,28 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                     }
                 }
                 val amount = transaction.optLong("amount")
+                val amounts = accountIds.associateWith { registerAmount(transaction, it) }
+                val memo = transaction.indexText("memo")
+                fun side(text: String, flag: String, value: Long): Side {
+                    val size = kotlin.math.abs(value)
+                    return Side(text, flag, listOf(text, Money.editable(size), Money.format(size, budget.optString("currency"))))
+                }
+                val receiving = if (accountIds.size == 1) emptyMap() else
+                    (accountIds - transaction.indexText("accountId")).associateWith { id ->
+                        val sources = if (transaction.indexText("transferAccountId") == id)
+                            listOfNotNull(transaction.optJSONObject("transferSource"))
+                        else splits.filter { it.indexText("transferAccountId") == id }.mapNotNull { it.optJSONObject("transferSource") }
+                        fun first(key: String) = sources.firstNotNullOfOrNull { it.indexText(key).takeIf(String::isNotBlank) }.orEmpty()
+                        side(first("memo").ifBlank { memo }, first("flag_color"), amounts.getValue(id))
+                    }
                 entries.add(Entry(transaction, transaction.indexText("id"), transaction.indexText("date"), transaction.indexText("createdAt"),
                     transaction.indexText("payee").lowercase(Locale.ROOT), amount,
-                    accountIds.associateWith { registerAmount(transaction, it) }, transaction.indexText("status"),
+                    amounts, transaction.indexText("status"),
                     accountIds.associateWith { registerStatuses(transaction, it) }, transaction.optBoolean("approved", true), tags,
-                    if (transaction.isNull("flag")) "" else transaction.indexText("flag"),
-                    listOf(transaction.indexText("payee"), transaction.indexText("memo"), transaction.indexText("date"),
+                    listOf(transaction.indexText("payee"), transaction.indexText("date"),
                         accounts[transaction.indexText("accountId")].orEmpty(), accounts[transaction.indexText("transferAccountId")].orEmpty(),
-                        splits.joinToString(" ") { "${categories[it.indexText("categoryId")].orEmpty()} ${it.indexText("memo")} ${it.indexText("payee")}" },
-                        Money.editable(kotlin.math.abs(amount)), Money.format(kotlin.math.abs(amount), budget.optString("currency"))),
+                        splits.joinToString(" ") { "${categories[it.indexText("categoryId")].orEmpty()} ${it.indexText("memo")} ${it.indexText("payee")}" }),
+                    side(memo, transaction.indexText("flag"), amount), receiving,
                     needs, reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }, reimbursements.isReimbursement(transaction)))
             }
             context.ensureActive()

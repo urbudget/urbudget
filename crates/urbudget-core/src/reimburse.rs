@@ -38,7 +38,26 @@ const DAYS_BEFORE: i64 = 14;
 
 /// The expense a line pays back, when it's a reimbursement.
 pub fn link(s: &Split) -> Option<&str> {
+    if s.amount <= 0 || ledger::transfer(s).is_some() {
+        return None;
+    }
     s.extra.get(LINK).and_then(Value::as_str).filter(|id| !id.is_empty())
+}
+
+pub(crate) fn can_return(b: &Budget, t: &Transaction) -> bool {
+    t.transfer_account_id.is_none() && !written_by_app(t) && on_budget(b, &t.account_id)
+}
+
+/// Edits can reuse a split's metadata even after it becomes spending or a
+/// transfer. Never leave a deletion marker on that line.
+pub(crate) fn clean_links(b: &Budget, t: &mut Transaction) {
+    let eligible = can_return(b, t);
+    for s in &mut t.splits {
+        if !eligible || link(s).is_none_or(|id| id == t.id) {
+            s.extra.remove(LINK);
+            s.extra.remove(NEW_DEPOSIT);
+        }
+    }
 }
 
 /// Today on this device, as transactions date it.
@@ -59,12 +78,31 @@ fn spent_by_category(t: &Transaction) -> Vec<(Option<String>, i64)> {
     out
 }
 
+/// Find combined repayments exceeding an expense without scanning the
+/// register separately for every expense. Inert links do not participate.
+pub(crate) fn overpaid(b: &Budget) -> std::collections::BTreeSet<String> {
+    let mut paid = std::collections::HashMap::<&str, i64>::new();
+    for t in &b.transactions {
+        for s in &t.splits {
+            if let Some(id) = link(s).filter(|id| *id != t.id && can_return(b, t)) {
+                *paid.entry(id).or_default() += s.amount;
+            }
+        }
+    }
+    b.transactions.iter().filter_map(|t| {
+        let total = paid.get(t.id.as_str())?;
+        (check(b, t).is_ok() && *total > spent_by_category(t).iter().map(|(_, n)| n).sum::<i64>())
+            .then(|| t.id.clone())
+    }).collect()
+}
+
 /// What has come back for `expense` so far, by category, including categories the expense no
 /// longer has (which `left` counts toward the whole).
 fn returned_by_category(b: &Budget, expense: &str) -> Vec<(Option<String>, i64)> {
     let mut out: Vec<(Option<String>, i64)> = vec![];
-    for s in b.transactions.iter().filter(|t| t.id != expense).flat_map(|t| &t.splits) {
-        if link(s) != Some(expense) {
+    for (t, s) in b.transactions.iter().filter(|t| t.id != expense)
+        .flat_map(|t| t.splits.iter().map(move |s| (t, s))) {
+        if link(s) != Some(expense) || !can_return(b, t) {
             continue;
         }
         match out.iter_mut().find(|(c, _)| *c == s.category_id) {
@@ -347,7 +385,7 @@ pub enum Reversal {
 
 /// Check the current lines even when the deposit was originally created here. A later
 /// edit may have added another expense or a bank import may have matched the deposit.
-fn reversal(t: &Transaction, expense: &str) -> Reversal {
+pub(crate) fn reversal(t: &Transaction, expense: &str) -> Reversal {
     let imported = |extra: &domain::Extra| {
         ["source", "bankImportIds", "bankImportMatches", "scheduleId"].iter()
             .any(|key| extra.get(*key).is_some_and(|v| !v.is_null()))
@@ -375,8 +413,9 @@ pub fn reverse(mut b: Budget, transaction: &str, expense: &str, delete_transacti
         .iter()
         .position(|t| t.id == transaction)
         .ok_or_else(|| t!("That transaction no longer exists."))?;
+    let eligible = can_return(&b, &b.transactions[index]);
     let t = &mut b.transactions[index];
-    if transaction == expense || !t.splits.iter().any(|s| link(s) == Some(expense)) {
+    if !eligible || transaction == expense || !t.splits.iter().any(|s| link(s) == Some(expense)) {
         return Err(t!("That isn't a reimbursement for this transaction."));
     }
     let action = reversal(t, expense);
@@ -456,7 +495,7 @@ pub fn details(b: &Budget, expense_id: &str) -> Result<Details, String> {
         .filter(|t| t.id != e.id)
         .filter_map(|t| {
             let amount: i64 = t.splits.iter().filter(|s| link(s) == Some(&e.id)).map(|s| s.amount).sum();
-            t.splits.iter().any(|s| link(s) == Some(&e.id)).then(|| {
+            (amount > 0 && can_return(b, t)).then(|| {
                 (t, Returned {
                     transaction_id: t.id.clone(),
                     reversal: reversal(t, &e.id),
@@ -574,6 +613,63 @@ mod tests {
     }
     fn food_activity(b: &Budget) -> i64 {
         domain::calculate(b, "2026-10").unwrap().categories.iter().find(|c| c.id == "food").unwrap().activity
+    }
+
+    #[test]
+    fn an_outflow_or_transfer_is_never_a_repayment_even_with_legacy_metadata() {
+        let original = reimburse(budget(), new_deposit("dinner", 12_000, "back")).unwrap();
+        for transfer in [false, true] {
+            let mut b = original.clone();
+            let row = b.transactions.last_mut().unwrap();
+            if transfer {
+                row.transfer_account_id = Some("cash".into());
+                row.transfer_status = Some(Cleared::Cleared);
+                row.splits[0].category_id = None;
+            } else {
+                row.amount = -12_000;
+                row.splits[0].amount = row.amount;
+            }
+            let changed = row.clone();
+            for snapshot in [&b, &crate::workflows::upsert_transaction(original.clone(), changed.clone()).unwrap()] {
+                let d = details(snapshot, "dinner").unwrap();
+                assert_eq!((d.reimbursed, d.remaining), (0, 12_000));
+                assert!(d.reimbursements.is_empty());
+                assert!(reverse(snapshot.clone(), "back", "dinner", Some(true)).is_err());
+                assert!(reimburse(snapshot.clone(), new_deposit("dinner", 24_000, "twice")).is_err());
+            }
+            let saved = crate::workflows::upsert_transaction(original.clone(), changed).unwrap();
+            let extras = &find(&saved, "back").splits[0].extra;
+            assert!(!extras.contains_key(LINK) && !extras.contains_key(NEW_DEPOSIT));
+        }
+    }
+
+    #[test]
+    fn concurrent_repayments_need_a_choice_only_when_the_combination_overpays() {
+        use crate::sync_merge::{merge_reviewed, ReviewedChoice, ReviewedChoices};
+        let base = budget();
+        let mut local = reimburse(base.clone(), new_deposit("dinner", 12_000, "one")).unwrap();
+        let mut cloud = reimburse(base.clone(), new_deposit("dinner", 12_000, "two")).unwrap();
+        local.name = "Edited locally".into();
+        cloud.transactions[0].memo = "Other edit".into();
+        let pending = merge_reviewed(Some(&base), &local, &cloud, &Default::default()).unwrap();
+        assert_eq!(pending.conflicts.len(), 1);
+        let c = &pending.conflicts[0];
+        assert_eq!(c.kind, "transaction");
+        for (side, kept) in [("local", "one"), ("cloud", "two")] {
+            let answer = ReviewedChoice { side: side.into(), fingerprint: c.fingerprint.clone() };
+            let merged = merge_reviewed(Some(&base), &local, &cloud, &ReviewedChoices::from([(c.key.clone(), answer)])).unwrap();
+            assert!(merged.conflicts.is_empty());
+            assert_eq!(merged.budget.name, "Edited locally");
+            assert_eq!(merged.budget.transactions[0].memo, "Other edit");
+            let d = details(&merged.budget, "dinner").unwrap();
+            assert_eq!(d.reimbursed, 12_000);
+            assert_eq!(d.reimbursements[0].transaction_id, kept);
+        }
+        let first = reimburse(base.clone(), new_deposit("dinner", 4_000, "first")).unwrap();
+        let second = reimburse(base.clone(), new_deposit("dinner", 8_000, "second")).unwrap();
+        let combined = merge_reviewed(Some(&base), &first, &second, &Default::default()).unwrap();
+        assert!(combined.conflicts.is_empty());
+        assert_eq!(details(&combined.budget, "dinner").unwrap().reimbursed, 12_000);
     }
 
     #[test]

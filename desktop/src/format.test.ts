@@ -43,6 +43,18 @@ describe("amounts people type", () => {
     expect(evaluateAmount("1.234,5", ",")).toBe(123450);
     expect(evaluateAmount("12,5*2", ",")).toBe(2500);
   });
+  it("validates grouping in each literal before removing separators", () => {
+    for (const bad of ["12,50", "1,23,456", "5+12,50", "1234,567.10", "12.3,4", "1 23", "1'23"]) {
+      expect(() => evaluateAmount(bad)).toThrow();
+    }
+    configureFormat({ currency: "EUR", numberFormat: { decimal: ",", group: ".", symbol: "after" } });
+    expect(() => evaluateAmount("12.50")).toThrow(/12,50/);
+    expect(evaluateAmount("1.234,50 + 2,5")).toBe(123700);
+    configureFormat({ currency: "USD", numberFormat: { decimal: ".", group: "", symbol: "after" } });
+    expect(() => evaluateAmount("1,234")).toThrow();
+    configureFormat({ currency: "EUR", numberFormat: { decimal: ",", group: " ", symbol: "after" } });
+    expect(evaluateAmount("1 200,00 + 2 000")).toBe(320000);
+  });
   it("writes an amount for editing so it reads back the same with either decimal mark", () => {
     expect(editableAmount(-123450)).toBe("-1234.50");
     configureFormat({ currency: "EUR", numberFormat: { decimal: ",", group: ".", symbol: "after" } });

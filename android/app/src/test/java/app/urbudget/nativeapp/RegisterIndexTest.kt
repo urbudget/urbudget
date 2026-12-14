@@ -12,15 +12,22 @@ class RegisterIndexTest {
     @Test fun preparedFiltersPreserveTransferSidesSplitCategoriesAndSearch() = runTest {
         val budget = JSONObject("""{"accounts":[{"id":"cash","name":"Checking"},{"id":"savings","name":"Savings"}],
             "categories":[{"id":"food","name":"Groceries"}],"transactions":[
-            {"id":"transfer","date":"2026-10-15","accountId":"cash","transferAccountId":"savings","amount":-10000,"payee":"Move","status":"cleared","transferStatus":"uncleared","splits":[]},
+            {"id":"transfer","date":"2026-10-15","accountId":"cash","transferAccountId":"savings","amount":-10000,"payee":"Move","status":"cleared","transferStatus":"uncleared","splits":[],"flag":"red","transferSource":{"flag_color":"blue","memo":"Rainyday"}},
             {"id":"split","date":"2026-10-16","accountId":"cash","amount":-5000,"payee":"Market","memo":"Weekend","status":"uncleared","approved":false,"flag":"blue","splits":[
-            {"amount":-3000,"categoryId":"food"},{"amount":-2000,"categoryId":null,"transferAccountId":"savings","transferStatus":"reconciled"}]}]}""")
+            {"amount":-3000,"categoryId":"food"},{"amount":-2000,"categoryId":null,"transferAccountId":"savings","transferStatus":"reconciled","transferSource":{"flag_color":"orange","memo":"Vault"}}]}]}""")
         val before = budget.toString()
         val index = RegisterIndex.build(budget)
         assertEquals(listOf("split", "transfer"), index.matching(RegisterIndex.Filter(account = "savings", minimum = 1000, order = "amount")).map { it.id })
         assertEquals(listOf("transfer"), index.matching(RegisterIndex.Filter(account = "savings", status = "uncleared")).map { it.id })
         assertEquals(listOf("split"), index.matching(RegisterIndex.Filter(category = "food", flag = "blue", search = "groceries", status = "approval")).map { it.id })
         assertEquals(listOf("split"), index.matching(RegisterIndex.Filter(search = "weekend", from = "2026-10-16", through = "2026-10-16")).map { it.id })
+        suspend fun savings(flag: String = "", search: String = "") =
+            index.matching(RegisterIndex.Filter(account = "savings", flag = flag, search = search)).map { it.id }
+        assertEquals(listOf("transfer"), savings("blue", "Rainyday"))
+        assertTrue(savings("red").isEmpty())
+        assertEquals(listOf("split"), savings("orange", "Vault 20.00"))
+        assertTrue(savings(search = "50.00").isEmpty())
+        assertEquals(listOf("split"), index.matching(RegisterIndex.Filter(search = "50.00")).map { it.id })
         assertTrue(index.matching(RegisterIndex.Filter(invalidAmount = true)).isEmpty())
         assertEquals("Preparing and filtering must not mutate a published snapshot", before, budget.toString())
     }

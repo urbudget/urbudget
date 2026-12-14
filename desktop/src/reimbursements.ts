@@ -8,7 +8,11 @@ import type { Budget, Split, Transaction } from "./types";
  */
 
 /** The expense a line pays back, when it's a reimbursement. */
-export const paidBackBy = (s: Split) => (typeof s.reimburses === "string" && s.reimburses) || null;
+export const paidBackBy = (s: Split) => (s.amount > 0 && !s.transferAccountId && typeof s.reimburses === "string" && s.reimburses) || null;
+
+const canReturn = (b: Pick<Budget, "accounts">, t: Transaction) =>
+  !t.transferAccountId && !t.investment && !t.startingBalance &&
+  b.accounts.some((a) => a.id === t.accountId && a.kind !== "tracking" && a.onBudget !== false);
 
 const byId = new WeakMap<Transaction[], Map<string, Transaction>>();
 const transactionsById = (b: Pick<Budget, "transactions">) => {
@@ -19,9 +23,9 @@ const transactionsById = (b: Pick<Budget, "transactions">) => {
 /** The expenses a transaction pays back, in its lines' order (none for most): only ones there
  * now that can be paid back. */
 export const paysBack = (b: Pick<Budget, "accounts" | "transactions">, t: Transaction) =>
-  [...new Set(t.splits.map(paidBackBy))].filter((id): id is string => {
+  !canReturn(b, t) ? [] : [...new Set(t.splits.map(paidBackBy))].filter((id): id is string => {
     const expense = id ? transactionsById(b).get(id) : undefined;
-    return !!expense && reimbursable(b, expense);
+    return id !== t.id && !!expense && reimbursable(b, expense);
   });
 
 /** What an expense spent that can come back: its money-out lines that aren't transfers. */
@@ -40,18 +44,18 @@ export function reimbursable(b: Pick<Budget, "accounts">, t: Transaction) {
   return spentOf(t) > 0;
 }
 
-const totals = new WeakMap<Transaction[], Map<string, number>>();
+const totals = new WeakMap<Transaction[], { accounts: Budget["accounts"]; values: Map<string, number> }>();
 /** What has come back for each expense, by its id: worked out once per list of transactions. */
-export function reimbursedTotals(b: Pick<Budget, "transactions">) {
-  let found = totals.get(b.transactions);
-  if (found) return found;
-  found = new Map();
+export function reimbursedTotals(b: Pick<Budget, "accounts" | "transactions">) {
+  const cached = totals.get(b.transactions);
+  if (cached?.accounts === b.accounts) return cached.values;
+  const found = new Map<string, number>();
   for (const t of b.transactions)
     for (const s of t.splits) {
       const id = paidBackBy(s);
-      if (id && id !== t.id) found.set(id, (found.get(id) ?? 0) + s.amount);
+      if (id && id !== t.id && canReturn(b, t)) found.set(id, (found.get(id) ?? 0) + s.amount);
     }
-  totals.set(b.transactions, found);
+  totals.set(b.transactions, { accounts: b.accounts, values: found });
   return found;
 }
 
