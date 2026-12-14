@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { FileSpreadsheet, Sparkles } from "lucide-react";
 import { statementFile } from "./BankImport";
 import { Modal } from "./forms";
-import { errorText, evaluateAmount, formatDate, money } from "./format";
+import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { holdings, plain, type PositionsFile } from "./holdings";
 import { t, tn } from "./i18n";
 import { today, type Account, type Budget } from "./types";
@@ -241,7 +241,7 @@ export function TypedValueDialog({
         <div className="form-grid">
           <label>
             {t("Value")}
-            <input className="num-input" inputMode="decimal" placeholder="0.00" autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
+            <input className="num-input" inputMode="decimal" placeholder={editableAmount(0)} autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
           </label>
           <label>
             {t("On")}

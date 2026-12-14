@@ -14,9 +14,9 @@ import java.util.Currency
 import java.util.Locale
 
 /** The desktop's number formats (newBudget.ts numberPresets): decimal and thousands separators together. */
-private val numberPresets = listOf(
-    "1,234.56" to ("." to ","), "1.234,56" to ("," to "."), "1 234,56" to ("," to " "), "1'234.56" to ("." to "'"), "1234.56" to ("." to ""),
-)
+private val numberPresets = listOf("." to ",", "," to ".", "," to " ", "." to "'", "." to "")
+private fun numberExample(currency: String, decimal: String, group: String) =
+    Money.unsigned(if (Money.usesWholeUnits(currency)) 123_400L else 123_456L, currency, decimal, group)
 /** The date formats, each shown by an example date; month names follow the interface's language. */
 internal fun dateFormatChoices() = listOf("iso" to "2026-10-15", "dmy" to "15/10/2026", "mdy" to "10/15/2026",
     "dmmmy" to java.time.LocalDate.of(2026, 10, 15).format(Money.pattern("d MMM yyyy")))
@@ -49,9 +49,9 @@ internal fun BudgetSettingsDialog(budget: JSONObject, vm: BudgetViewModel, close
     var symbol by remember { mutableStateOf(saved?.text("symbol")?.ifBlank { null } ?: defaultSymbol(budget.text("currency", "SAR"))) }
     var dateFormat by remember { mutableStateOf(budget.text("dateFormat", "iso")) }
     val currencies = remember(languageKey()) { currencyChoices(budget.text("currency")) }
-    val preset = numberPresets.indexOfFirst { it.second == decimal to group }.coerceAtLeast(0)
+    val preset = numberPresets.indexOf(decimal to group).coerceAtLeast(0)
     fun example(place: String): String {
-        val number = numberPresets[preset].first
+        val number = numberExample(currency, decimal, group)
         val mark = symbolOf(currency)
         return when (place) { "before" -> if (mark.length == 1) "$mark$number" else "$mark $number"; "after" -> "$number $mark"; else -> number }
     }
@@ -74,8 +74,8 @@ internal fun BudgetSettingsDialog(budget: JSONObject, vm: BudgetViewModel, close
             currency = next
         })
         Text(stringResource(R.string.budget_currency_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-        Choice(stringResource(R.string.budget_number_format), preset.toString(), numberPresets.mapIndexed { i, p -> i.toString() to Money.ltr(p.first) }, { i ->
-            numberPresets.getOrNull(i.toInt())?.second?.let { (d, g) -> decimal = d; group = g }
+        Choice(stringResource(R.string.budget_number_format), preset.toString(), numberPresets.mapIndexed { i, (d, g) -> i.toString() to Money.ltr(numberExample(currency, d, g)) }, { i ->
+            numberPresets.getOrNull(i.toInt())?.let { (d, g) -> decimal = d; group = g }
         })
         Choice(stringResource(R.string.budget_symbol_placement), symbol, listOf("before" to stringResource(R.string.budget_symbol_before, Money.ltr(example("before"))),
             "after" to stringResource(R.string.budget_symbol_after, Money.ltr(example("after"))), "none" to stringResource(R.string.budget_symbol_none, Money.ltr(example("none")))), { symbol = it })
@@ -113,7 +113,7 @@ internal fun FlagNamesDialog(budget: JSONObject, vm: BudgetViewModel, close: () 
 /** How the open budget writes amounts and dates, for a settings row. */
 internal fun formatSummary(budget: JSONObject): String {
     val saved = budget.optJSONObject("numberFormat")
-    val number = numberPresets.firstOrNull { it.second == (saved?.text("decimal", ".") ?: ".") to (saved?.text("group", ",") ?: ",") }?.first ?: "1,234.56"
+    val number = numberExample(budget.text("currency"), saved?.text("decimal", ".") ?: ".", saved?.text("group", ",") ?: ",")
     val date = dateFormatChoices().firstOrNull { it.first == budget.text("dateFormat", "iso") }?.second ?: "2026-10-15"
     return Money.joined(listOf(budget.text("currency"), number, date))
 }

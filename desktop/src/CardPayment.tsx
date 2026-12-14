@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CreditCard } from "lucide-react";
 import { Modal } from "./forms";
 import { DateInput } from "./ui";
-import { errorText, evaluateAmount, money } from "./format";
+import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import { getPref } from "./prefs";
 import { AppliedChangeError } from "./useBudget";
 import { id, today, type Account, type Budget, type Transaction } from "./types";
@@ -139,7 +139,7 @@ export function CardPaymentForm({
               aria-label={t("Payment amount")}
               className="num-input"
               inputMode="decimal"
-              placeholder="0.00"
+              placeholder={editableAmount(0)}
               value={other}
               onFocus={() => setChoice("other")}
               onChange={(e) => {

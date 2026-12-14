@@ -26,8 +26,12 @@ final class PadState {
     /// The amount in cents, or nil while it's a sum that doesn't work out (ends on an operator).
     var cents: Int64? { text.isEmpty ? 0 : AmountPad.value(text) }
     var isSum: Bool { AmountPad.isSum(text) }
-    /// The text with the budget's decimal mark.
-    var display: String { text.replacingOccurrences(of: ".", with: Money.decimalMark()) }
+    /// Only the visible expression changes. The keypad still edits canonical hundredths.
+    var display: String {
+        let style = Money.format
+        let shown = CurrencyText.wholeCurrencies.contains(style.currency) ? text.replacingOccurrences(of: ".00", with: "") : text
+        return shown.replacingOccurrences(of: ".", with: style.decimal)
+    }
 }
 
 /// The amount, large, as the keypad has it: the sum while it's being typed, else the money.

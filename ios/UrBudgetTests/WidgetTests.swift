@@ -49,6 +49,7 @@ final class WidgetModelTests: XCTestCase {
     @MainActor
     func testMoneyMatchesTheApp() {
         let formats: [(JSON, String)] = [
+            (["currency": "VND", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]], "VND"),
             (["currency": "USD"], "USD"),
             (["currency": "EUR", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]], "EUR"),
             (["currency": "SAR", "numberFormat": ["decimal": ".", "group": " ", "symbol": "none"]], "SAR"),
@@ -57,7 +58,7 @@ final class WidgetModelTests: XCTestCase {
         for (budget, currency) in formats {
             Money.configure(budget: budget)
             let style = WidgetSync.format(budget)
-            for cents: Int64 in [0, 5, -5, 1240, -1240, 123_456_789, -100] {
+            for cents: Int64 in [0, 5, -5, 1240, -1240, 123_456_789, -100, 2_500_000] {
                 XCTAssertEqual(WidgetMoney.format(cents, style), Money.plain(cents, currency: currency), "\(currency) \(cents)")
             }
             // The snapshot carries the same format, for the background, where Money isn't set up.

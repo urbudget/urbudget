@@ -189,7 +189,7 @@ export function LoanDetailsFields({
           <input
             aria-label={t("Monthly payment")}
             inputMode="decimal"
-            placeholder="0.00"
+            placeholder={editableAmount(0)}
             value={value.payment}
             onChange={(e) => set({ payment: e.target.value })}
           />
@@ -199,7 +199,7 @@ export function LoanDetailsFields({
           <input
             aria-label={monthlyFees}
             inputMode="decimal"
-            placeholder="0.00"
+            placeholder={editableAmount(0)}
             value={value.fees}
             onChange={(e) => set({ fees: e.target.value })}
           />

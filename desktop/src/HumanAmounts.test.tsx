@@ -14,11 +14,29 @@ it.each([{ text: "12,34", cents: 1234 }, { text: "1.234,56", cents: 123456 }])("
   const save = vi.fn();
   render(<TransactionForm budget={demoBudget()} close={() => {}} save={save} />);
   fireEvent.click(screen.getByRole("button", { name: /Inflow/ }));
-  fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: text } });
+  fireEvent.change(screen.getByPlaceholderText("0,00"), { target: { value: text } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add transaction" })));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ amount: cents }));
   // Machine/import parsing keeps its canonical decimal-dot contract.
   expect(parseMoney("1,234.56")).toBe(123456);
+});
+
+it("reopens a VND transaction with a whole total and preserves its fractional splits", async () => {
+  const b = demoBudget();
+  b.currency = "VND";
+  configureFormat({ currency: b.currency, numberFormat: { decimal: ",", group: "." } });
+  const transaction = { ...b.transactions[0], amount: -2500000,
+    splits: [{ categoryId: "rent", amount: -2000050 }, { categoryId: "groceries", amount: -499950 }] };
+  const save = vi.fn();
+  render(<TransactionForm budget={b} initial={transaction} close={() => {}} save={save} />);
+  const amount = screen.getByLabelText("Amount (VND)");
+  expect(amount).toHaveProperty("value", "25000");
+  expect(amount).toHaveProperty("placeholder", "0");
+  expect(screen.getByLabelText("Split amount 1")).toHaveProperty("value", "20000,50");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update transaction" })));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    amount: transaction.amount, splits: transaction.splits.map(s => expect.objectContaining(s)),
+  }));
 });
 
 it("preserves unchanged localized split amounts when editing", async () => {
@@ -36,7 +54,7 @@ it("works out a sum typed in the budget's decimal format", async () => {
   const save = vi.fn();
   render(<TransactionForm budget={demoBudget()} close={() => {}} save={save} />);
   fireEvent.click(screen.getByRole("button", { name: /Inflow/ }));
-  fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "12,34 + 1" } });
+  fireEvent.change(screen.getByPlaceholderText("0,00"), { target: { value: "12,34 + 1" } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add transaction" })));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ amount: 1334 }));
 });

@@ -124,7 +124,7 @@ export function MoveMoneyPopover({
             autoFocus
             data-autofocus
             inputMode="decimal"
-            placeholder="0.00"
+            placeholder={editableAmount(0)}
             value={amount}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => { setAmount(e.target.value); setTyped(true); }}

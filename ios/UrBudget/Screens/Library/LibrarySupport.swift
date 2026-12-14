@@ -54,26 +54,8 @@ struct LibraryNumberFormat: Equatable, Sendable {
     /// Cents as text in this format, exactly as `Money.format` writes them (left to right as a whole
     /// in Arabic), for a live example.
     func format(_ amount: Int64, currency: String) -> String {
-        AppLanguage.leftToRight(plain(amount, currency: currency))
-    }
-
-    private func plain(_ amount: Int64, currency: String) -> String {
-        var digits = String(amount.magnitude)
-        while digits.count < 3 { digits = "0" + digits }
-        let whole = Array(digits.dropLast(2))
-        var grouped = ""
-        for (index, digit) in whole.enumerated() {
-            if index > 0 && (whole.count - index) % 3 == 0 { grouped += group }
-            grouped.append(digit)
-        }
-        let number = grouped + decimal + digits.suffix(2)
-        let sign = amount < 0 ? "-" : ""
-        let mark = Money.currencySymbol(currency)
-        switch symbol {
-        case "before": return sign + mark + (mark == currency ? " " : "") + number
-        case "none": return sign + number
-        default: return sign + number + " " + mark
-        }
+        AppLanguage.leftToRight(CurrencyText.format(amount, currency: currency, decimal: decimal, group: group,
+                                                 placement: symbol, symbol: Money.currencySymbol(currency)))
     }
 
     /// Writes this format into the budget, keeping any numberFormat fields this app doesn't know.

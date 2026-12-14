@@ -19,6 +19,11 @@ it("previews each currency placement in the selected number format without chang
   fireEvent.change(screen.getByLabelText("Currency placement"), { target: { value: "none" } });
   expect(onChange).toHaveBeenCalledWith({ ...value, numberFormat: { ...value.numberFormat, symbol: "none" } });
 
+  rerender(<BudgetFormatFields value={{ ...value, currency: "VND" }} onChange={onChange} />);
+  expect(screen.getByRole("option", { name: "After amount (1.234 ₫)" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "1.234" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Don’t show (1.234)" })).toBeTruthy();
+
   rerender(<BudgetFormatFields value={{
     ...value, currency: "SAR", numberFormat: { decimal: ".", group: " ", symbol: "before" },
   }} onChange={onChange} />);

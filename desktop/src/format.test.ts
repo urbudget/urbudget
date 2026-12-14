@@ -6,6 +6,25 @@ import { today, type Category } from "./types";
 
 afterEach(() => configureFormat({ currency: "SAR" }));
 
+it("hides only empty fractions in whole-unit currencies and keeps exact editable values", () => {
+  configureFormat({ currency: "VND", numberFormat: { decimal: ",", group: ".", symbol: "after" } });
+  expect(money(-2500000)).toBe("-25.000 ₫");
+  expect(money(0)).toBe("0 ₫");
+  expect(money(2500050)).toBe("25.000,50 ₫");
+  expect(money(2500000, { currency: "USD" })).toBe("25.000,00 $");
+  expect(money(2500000, { currency: null })).toBe("25.000,00");
+  expect(money(2500000, { symbol: false })).toBe("25.000");
+  expect(editableAmount(-2500000)).toBe("-25000");
+  for (const value of [0, 1, -5, -2500000, 2500050, 1_000_000_000_000]) {
+    expect(evaluateAmount(editableAmount(value))).toBe(value);
+  }
+  configureFormat({ currency: "USD" });
+  expect(money(123400, { currency: "JPY" })).toBe("¥1,234");
+  expect(money(-100, { currency: "KRW", symbol: false })).toBe("-1");
+  expect(money(123400)).toBe("$1,234.00");
+  expect(editableAmount(123400)).toBe("1234.00");
+});
+
 describe("amounts people type", () => {
   it("accepts plain amounts with grouping", () => {
     expect(evaluateAmount("1,234.56")).toBe(123456);

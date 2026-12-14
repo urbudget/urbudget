@@ -54,7 +54,7 @@ export type SetupSession = { mode: "draft" } | { mode: "budget"; step: number };
 
 type Money = { currency: string; numberFormat: NumberFormat };
 const show = (cents: number, format: Money) => money(cents, { ...format, symbol: true });
-/** An amount as a field shows it once it's left: grouped, two decimals, no sign ("3,500.00"). */
+/** A field shows the budget's grouped amount without a currency symbol when it loses focus. */
 const fieldText = (cents: number, format: Money) => stripIsolates(money(cents, { ...format, symbol: false }));
 /** What was typed, tidied the same way; left alone when blank or when it doesn't read. */
 function tidy(text: string, format: Money) {

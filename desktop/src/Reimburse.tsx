@@ -3,7 +3,7 @@ import { CircleCheck, HandCoins } from "lucide-react";
 import { Modal } from "./forms";
 import { DateInput, PayeeInput } from "./ui";
 import { Placeholder } from "./ui/page";
-import { errorText, evaluateAmount, formatDate, money } from "./format";
+import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { getPref } from "./prefs";
 import { AppliedChangeError } from "./useBudget";
 import { id, today, type Budget, type Transaction } from "./types";
@@ -290,7 +290,7 @@ export function ReimburseForm({
                   aria-label={t("Amount that came back")}
                   className="num-input"
                   inputMode="decimal"
-                  placeholder="0.00"
+                  placeholder={editableAmount(0)}
                   value={partial}
                   onFocus={() => setMode("partial")}
                   onChange={(e) => {

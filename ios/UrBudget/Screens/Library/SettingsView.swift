@@ -159,10 +159,11 @@ struct SettingsView: View {
     private func formatSection(_ budget: JSON) -> some View {
         let currency = budget.text("currency", "SAR")
         let format = LibraryNumberFormat(budget: budget)
+        let example: Int64 = CurrencyText.wholeCurrencies.contains(currency) ? 123_400 : 123_456
         let dateFormat = budget.text("dateFormat", "iso")
         return Section {
             LabeledContent("Example") {
-                Text("\(format.format(123_456, currency: currency)) · \(format.format(-5_000, currency: currency))")
+                Text("\(format.format(example, currency: currency)) · \(format.format(-5_000, currency: currency))")
                     .monospacedDigit()
             }
             .accessibilityElement(children: .combine)

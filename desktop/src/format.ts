@@ -19,6 +19,13 @@ export const dateFormats: Record<DateFormat, string> = {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const symbols = new Map<string, string>();
+// Match investment_stats::NO_DECIMALS. All budget values are still stored in hundredths.
+const wholeCurrencies = new Set([
+  "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
+  "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
+]);
+export const usesWholeUnits = (currency: string | null) => currency !== null && wholeCurrencies.has(currency);
+
 /** The short symbol for an ISO currency code, e.g. "$" for USD; the code when there is none. */
 export function currencySymbol(code: string) {
   let symbol = symbols.get(code);
@@ -99,7 +106,9 @@ export function money(value: number, options?: {
   const { decimal, group, symbol } = options?.numberFormat ? { ...active.number, ...options.numberFormat } : active.number;
   const currency = options?.currency === undefined ? active.currency : options.currency;
   const cents = Math.round(Math.abs(value));
-  const text = `${value < 0 && cents ? "-" : ""}${grouped(Math.floor(cents / 100), group)}${decimal}${String(cents % 100).padStart(2, "0")}`;
+  const fraction = cents % 100;
+  const suffix = fraction === 0 && usesWholeUnits(currency) ? "" : decimal + String(fraction).padStart(2, "0");
+  const text = `${value < 0 && cents ? "-" : ""}${grouped(Math.floor(cents / 100), group)}${suffix}`;
   // In Arabic an amount keeps its left-to-right order: "-1,234.56 SAR", never "SAR 1,234.56-".
   if (options?.symbol === false || symbol === "none" || currency === null) return ltr(text);
   const sign = currencySymbol(currency);
@@ -229,7 +238,10 @@ export const errorText = (e: unknown) =>
  * in a budget whose decimal mark is a comma. No grouping, so evaluateAmount reads it back as the
  * same amount whatever the budget's format.
  */
-export const editableAmount = (cents: number) => (cents / 100).toFixed(2).replace(".", active.number.decimal);
+export const editableAmount = (cents: number) =>
+  cents % 100 === 0 && usesWholeUnits(active.currency)
+    ? String(cents / 100)
+    : (cents / 100).toFixed(2).replace(".", active.number.decimal);
 
 /** The register's flow entry: a plain +amount in Outflow or -amount in Inflow moves to the other field. */
 export function flowAmountChange(field: "outflow" | "inflow", text: string): {

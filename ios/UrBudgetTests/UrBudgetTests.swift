@@ -72,6 +72,31 @@ final class CreditLimitTests: XCTestCase {
 }
 
 final class MoneyTests: XCTestCase {
+    func testWholeCurrenciesKeepExactAmountsAcrossFormatsAndKeypad() throws {
+        defer { Money.configure(budget: ["currency": "SAR"]) }
+        Money.configure(budget: ["currency": "VND", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]])
+        let dong = Money.currencySymbol("VND")
+        XCTAssertEqual(money(-2_500_000, "VND"), "-25.000 \(dong)")
+        XCTAssertEqual(money(0, "VND"), "0 \(dong)")
+        XCTAssertEqual(money(2_500_050, "VND"), "25.000,50 \(dong)")
+        XCTAssertEqual(money(2_500_000, "USD"), "25.000,00 $")
+        XCTAssertEqual(Money.editable(-2_500_000), "-25000")
+        XCTAssertEqual(Money.editable(500, isRate: true), "5,00")
+        for amount: Int64 in [0, 1, -5, -2_500_000, 2_500_050, 1_000_000_000_000] {
+            XCTAssertEqual(try Money.parse(Money.editable(amount)), amount)
+        }
+        let pad = PadState(2_500_000)
+        for key in ["+", "1", "5", "0"] { pad.press(key) }
+        XCTAssertEqual(pad.display, "25000 + 1,50")
+        XCTAssertEqual(pad.cents, 2_500_150)
+        Money.configure(budget: ["currency": "USD", "numberFormat": ["symbol": "none"]])
+        XCTAssertEqual(money(123_400, "JPY"), "1,234")
+        XCTAssertEqual(money(-100, "KRW"), "-1")
+        XCTAssertEqual(money(123_400, "USD"), "1,234.00")
+        XCTAssertEqual(Money.editable(123_400), "1234.00")
+        XCTAssertEqual(money(Int64.min, "VND"), "-92,233,720,368,547,758.08")
+    }
+
     func testFormatsAndParsesInTheBudgetsFormat() throws {
         Money.configure(budget: ["currency": "USD"])
         XCTAssertEqual(money(123_456, "USD"), "$1,234.56")

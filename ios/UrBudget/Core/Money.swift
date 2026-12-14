@@ -7,6 +7,7 @@ enum Money {
         var decimal = "."
         var group = ","
         var symbol = "after"
+        var currency = "SAR"
     }
 
     private static let lock = NSLock()
@@ -40,7 +41,8 @@ enum Money {
         let next = Format(
             decimal: [".", ","].contains(decimal) ? decimal : ".",
             group: [",", ".", " ", "'", ""].contains(group) && saved.has("group") ? group : ",",
-            symbol: ["before", "after", "none"].contains(placement) ? placement : (symbol == currency ? "after" : "before"))
+            symbol: ["before", "after", "none"].contains(placement) ? placement : (symbol == currency ? "after" : "before"),
+            currency: currency)
         lock.withLock {
             settings = next
             dateFormat = budget.text("dateFormat", "iso")
@@ -71,22 +73,8 @@ enum Money {
     /// `format` without the direction marks, for text that's built on further (a sign added in front).
     static func plain(_ amount: Int64, currency: String) -> String {
         let style = format
-        var digits = String(amount.magnitude)
-        while digits.count < 3 { digits = "0" + digits }
-        let whole = Array(digits.dropLast(2))
-        var grouped = ""
-        for (index, digit) in whole.enumerated() {
-            if index > 0 && (whole.count - index) % 3 == 0 { grouped += style.group }
-            grouped.append(digit)
-        }
-        let number = grouped + style.decimal + digits.suffix(2)
-        let sign = amount < 0 ? "-" : ""
-        let symbol = currencySymbol(currency)
-        switch style.symbol {
-        case "before": return sign + symbol + (symbol == currency ? " " : "") + number
-        case "none": return sign + number
-        default: return sign + number + " " + symbol
-        }
+        return CurrencyText.format(amount, currency: currency, decimal: style.decimal, group: style.group,
+                                   placement: style.symbol, symbol: currencySymbol(currency))
     }
 
     /// Text typed in a field ("1,200.50", "-12", "7") in cents.
@@ -122,10 +110,9 @@ enum Money {
     }
 
     /// Cents as a field's starting text, with the budget's decimal mark and no grouping.
-    static func editable(_ amount: Int64) -> String {
-        let digits = String(amount.magnitude)
-        let padded = String(repeating: "0", count: max(0, 3 - digits.count)) + digits
-        return (amount < 0 ? "-" : "") + String(padded.dropLast(2)) + format.decimal + String(padded.suffix(2))
+    static func editable(_ amount: Int64, isRate: Bool = false) -> String {
+        let style = format
+        return CurrencyText.format(amount, currency: isRate ? "" : style.currency, decimal: style.decimal, group: "")
     }
 
     /// The budget's decimal mark, for the keypad's display.

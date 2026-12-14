@@ -1,5 +1,6 @@
 package app.urbudget.nativeapp.widgets
 
+import app.urbudget.nativeapp.Money
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
@@ -72,15 +73,7 @@ internal data class WidgetFormat(val decimal: String = ".", val group: String = 
 
     /** Cents as the budget writes them: no floating point, and no abs(Long.MIN_VALUE). */
     fun money(cents: Long, plus: Boolean = false): String {
-        val digits = cents.toString().removePrefix("-").padStart(3, '0')
-        val whole = digits.dropLast(2)
-        val grouped = buildString {
-            whole.forEachIndexed { index, digit ->
-                if (index > 0 && (whole.length - index) % 3 == 0) append(group)
-                append(digit)
-            }
-        }
-        val number = "$grouped$decimal${digits.takeLast(2)}"
+        val number = Money.unsigned(cents, currency, decimal, group)
         val sign = if (cents < 0) "−" else if (plus && cents > 0) "+" else ""
         return when (placement) {
             "before" -> "$sign$symbol${if (symbol == currency) " " else ""}$number"

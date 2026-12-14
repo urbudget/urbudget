@@ -884,7 +884,7 @@ export function TransactionForm({
   const amountField = (
     <label data-form-stop="amount">
       {t("Amount ({currency})", { currency: budget.currency })}
-      <input required inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      <input required inputMode="decimal" placeholder={editableAmount(0)} value={amount} onChange={(e) => setAmount(e.target.value)} />
     </label>
   );
   // The tour lights the whole of it for the category, then the Split button in it.
@@ -969,7 +969,7 @@ export function TransactionForm({
               <input
                 aria-label={t("Split amount {number}", { number: index + 1 })}
                 inputMode="decimal"
-                placeholder="0.00"
+                placeholder={editableAmount(0)}
                 value={s.amount}
                 onChange={(e) => setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, amount: e.target.value } : r)))}
               />

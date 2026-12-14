@@ -276,7 +276,7 @@ struct LoanDraft: Equatable {
 
     init(saved: JSON?) {
         guard let saved else { return }
-        rate = Money.editable(saved.long("annualRateBasisPoints"))
+        rate = Money.editable(saved.long("annualRateBasisPoints"), isRate: true)
         payment = saved.long("monthlyPayment") > 0 ? Money.editable(saved.long("monthlyPayment")) : ""
         fees = saved.long("monthlyFees") > 0 ? Money.editable(saved.long("monthlyFees")) : ""
         category = saved.text("categoryId")
