@@ -1262,7 +1262,9 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
             let r = income.cloned().unwrap_or_default();
             own.months.push(EarnedMonth { month: month.clone(), commissions, dividends: r.dividends, tax: r.tax, interest: r.interest, fees: r.fees, other: r.other });
         }
-        own.untied = own.dividends - h.income_by.iter().filter(|r| slot.contains_key(r.month.as_str())).map(|r| r.dividends).sum::<i64>();
+        if own.income_reported {
+            own.untied = own.dividends - h.income_by.iter().filter(|r| slot.contains_key(r.month.as_str())).map(|r| r.dividends).sum::<i64>();
+        }
         by_account.push(own);
     }
     // By holding, with what each is worth today where it is still among the holdings.
@@ -2433,6 +2435,7 @@ mod tests {
         assert_eq!(h.by_account[0].cost, Some(2_700_000));
         assert_eq!(r.income.by_account[1].commissions, Some(-420));
         assert!(!r.income.by_account[1].income_reported);
+        assert_eq!(r.income.by_account[1].untied, 0);
         assert!(!r.income.silent.contains(&"trading".into()));
         assert!(!r.accounts[0].start_parts.as_ref().unwrap().funds);
         assert!(r.accounts[0].end_parts.as_ref().unwrap().funds);
