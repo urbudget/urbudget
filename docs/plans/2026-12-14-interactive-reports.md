@@ -1,10 +1,20 @@
 # Interactive reports and investment holdings
 
-**Final design proposal · 14 December 2026 · Mac implementation handoff**
+**Implementation and verification · 14 December 2026**
 
-Applies to the Tauri desktop app on macOS, Windows and Linux, SwiftUI on iPhone, and Compose on Android phones and foldables. The shared Rust engine calculates the figures. Each client renders the same results with native controls. Implementation is pending.
+This branch integrates the category target changes from #107 and the reporting design from #108. The Rust engine supplies monthly account changes, cumulative returns, signed allocation components, position values and payment attribution. Balance sheet, Performance, Allocation and holding details use these figures on desktop, iPhone and Android.
 
-Use this as the implementation brief for the next round. It consolidates the investment proposal and the working draft of section 20 of `holdings-in-reports.md`, and settles the changes below. It stands alone if that draft is absent on the Mac. Reviewed at `a22b23d`. Fetch on the Mac, check the current base for intervening work, and start a separate `codex/interactive-reports` branch from the updated integration branch. Keep the category-target work separate.
+### Review the sample budget
+
+Use the sample in section 8 with a November 2026 clock. In Balance sheet, switch between Asset class and Account and check VWRA in Funds. Open Investment change, then Performance. Pin August and November, then return to the statement. Repeat with Trading excluded from net worth. Check the linked export before selecting Use report settings.
+
+### Verification status
+
+- The desktop production build and UI suite cover the category changes, monthly pins, account exclusions, statement grouping and overview navigation.
+- Rust passed 1,080 tests with three ignored and 18 service tests excluded. The full run reached those 18 tests but the host denied the socket operations they require.
+- Kotlin and Compose compiled directly using the Android SDK and cached dependencies. The 87 focused JVM tests passed. They cover category target status and the shared fixture, including the negative Options row, VWRA by account, the August split and statement commissions. Gradle could not open its file-lock socket, so APK builds and lint remain unverified.
+- The Swift sources passed parsing and the translation catalogs passed validation. A separate type check of the app, report tests and category-status tests used temporary substitutions for macros that the host blocked. The original Swift sources still use their normal macros. Run the Xcode build and simulator tests before release.
+- Device interaction, screen readers, motion recordings, real-window resizing, performance profiling, and Windows and Linux renderer checks remain open. The design targets below also describe secondary interactions that still need parity review, especially the phone spending and income drilldowns.
 
 ## 1. The experience to build first
 
