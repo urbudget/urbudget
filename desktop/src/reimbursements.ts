@@ -71,7 +71,7 @@ export type ReimbursementDetails = {
   spent: number;
   reimbursed: number;
   remaining: number;
-  reimbursements: { transactionId: string; date: string; accountId: string; payee: string; memo: string; amount: number }[];
+  reimbursements: { transactionId: string; date: string; accountId: string; payee: string; memo: string; amount: number; reversal?: "delete" | "unlink" | "choose" }[];
   candidates: {
     transactionId: string;
     date: string;

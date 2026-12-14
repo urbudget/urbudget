@@ -191,7 +191,8 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
             budget = reimburse::reimburse(budget, request)?;
         }
         "unreimburse" => {
-            budget = reimburse::unlink(budget, &required::<String>(p, "transactionId")?, &required::<String>(p, "expenseId")?)?;
+            budget = reimburse::reverse(budget, &required::<String>(p, "transactionId")?, &required::<String>(p, "expenseId")?,
+                optional::<bool>(p, "deleteTransaction")?)?;
         }
         _ => return Err(format!("Unknown engine method: {method}")),
     }

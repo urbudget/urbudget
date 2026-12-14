@@ -86,6 +86,8 @@ export type Split = {
   source?: Record<string, unknown>;
   /** The expense this line pays back, by its id: money that came back for it (reimbursements.ts). */
   reimburses?: string | null;
+  /** True for money recorded as a new reimbursement, false for an existing deposit. */
+  reimbursementDeposit?: boolean;
 };
 export type Transaction = {
   id: string;

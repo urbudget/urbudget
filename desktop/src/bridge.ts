@@ -361,9 +361,8 @@ export const api = {
     read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),
   /** Money back for an expense, as a new deposit or out of one recorded already. */
   reimburse: (budget: Budget, request: ReimburseRequest) => change(budget, "reimburse_transaction", { request }),
-  /** Takes a deposit's lines off the expense they paid back; the money and its category stay. */
-  unreimburse: (budget: Budget, transactionId: string, expenseId: string) =>
-    change(budget, "unreimburse_transaction", { transactionId, expenseId }),
+  unreimburse: (budget: Budget, transactionId: string, expenseId: string, deleteTransaction: boolean) =>
+    change(budget, "unreimburse_transaction", { transactionId, expenseId, deleteTransaction }),
   /**
    * What every quick-assign option would change for these categories, in one call: per option,
    * the categories whose Assigned changes, or null for an option that can't run.

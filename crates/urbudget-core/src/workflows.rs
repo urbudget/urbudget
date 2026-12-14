@@ -707,6 +707,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                             s.extra.remove("bankImportIds");
                             // A copy pays nothing back: the money came back once.
                             s.extra.remove(crate::reimburse::LINK);
+                            s.extra.remove(crate::reimburse::NEW_DEPOSIT);
                             s.extra.remove("id");
                             s.extra.remove("source");
                             s.extra.remove("transferSource");

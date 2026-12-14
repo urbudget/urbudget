@@ -355,7 +355,7 @@ final class EngineEditTests: XCTestCase {
         var read = try details()
         XCTAssertEqual([read.long("spent"), read.long("reimbursed"), read.long("remaining")], [12_000, 0, 12_000])
         let account = read.text("accountId")
-        XCTAssertNotNil(snapshot.budget?.row("accounts", id: account), "It suggests an account for a new deposit")
+        XCTAssertEqual(account, "sample-checking")
 
         // Part of it comes back as a new deposit, in the category it was spent from.
         let deposit: JSON = ["id": "back-1", "accountId": .string(account), "date": .string(Dates.today), "payee": " Sam ", "memo": "", "status": "uncleared"]
@@ -368,6 +368,7 @@ final class EngineEditTests: XCTestCase {
         read = try details()
         XCTAssertEqual([read.long("reimbursed"), read.long("remaining")], [4_000, 8_000])
         XCTAssertEqual(read.rows("reimbursements").map { $0.text("transactionId") }, ["back-1"])
+        XCTAssertEqual(read.rows("reimbursements").first?.text("reversal"), "delete")
         // The register reads the same from the budget it's shown.
         let shown = try XCTUnwrap(snapshot.budget)
         let dinner = try XCTUnwrap(shown.row("transactions", id: "dinner"))
@@ -381,8 +382,15 @@ final class EngineEditTests: XCTestCase {
             XCTFail("The same deposit must not be recorded twice")
         } catch {}
 
-        // Unlinked, the money and its category stay; it's free money in again, and pays it back once more.
+        // Reversing a new deposit removes the transaction and can be undone in one step.
         snapshot = try await repository.command("unreimburse", ["transactionId": "back-1", "expenseId": "dinner"])
+        XCTAssertNil(snapshot.budget?.row("transactions", id: "back-1"))
+        XCTAssertEqual(try details().long("remaining"), 12_000)
+        snapshot = try await repository.undo()
+        XCTAssertEqual(snapshot.budget?.row("transactions", id: "back-1"), back)
+
+        // A deposit already in the register is only unlinked.
+        snapshot = try await repository.command("unreimburse", ["transactionId": "back-1", "expenseId": "dinner", "deleteTransaction": .bool(false)])
         let kept = try XCTUnwrap(snapshot.budget?.row("transactions", id: "back-1"))
         XCTAssertEqual(kept.long("amount"), 4_000)
         XCTAssertFalse(Reimbursements(budget: try XCTUnwrap(snapshot.budget)).isReimbursement(kept))
@@ -391,6 +399,7 @@ final class EngineEditTests: XCTestCase {
         let candidate = try XCTUnwrap(read.rows("candidates").first { $0.text("transactionId") == "back-1" })
         XCTAssertEqual(candidate.long("free"), 4_000)
         snapshot = try await repository.command("reimburse", ["expenseId": "dinner", "amount": 4_000, "existingId": "back-1"])
+        XCTAssertEqual(try details().rows("reimbursements").first?.text("reversal"), "unlink")
         XCTAssertEqual(Reimbursements(budget: try XCTUnwrap(snapshot.budget)).status(dinner), .partial(4_000))
 
         // One undo takes the last one back.

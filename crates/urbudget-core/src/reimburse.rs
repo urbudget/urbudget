@@ -28,6 +28,9 @@ use std::cmp::Reverse;
 
 /// The line field naming the expense a line pays back.
 pub const LINK: &str = "reimburses";
+/// On the same line as LINK: true for a new reimbursement deposit, false for money
+/// already recorded. Older budgets have neither, so a whole deposit needs a choice.
+pub const NEW_DEPOSIT: &str = "reimbursementDeposit";
 /// How many deposits `details` offers to pay back an expense.
 const CANDIDATES: usize = 40;
 /// How long before the expense a deposit can be for it (someone paying their share up front).
@@ -177,10 +180,11 @@ fn left(b: &Budget, t: &Transaction) -> (i64, Vec<(Option<String>, i64)>) {
 }
 
 /// A line paying back `expense` from `category`.
-fn line(expense: &str, category: Option<String>, amount: i64) -> Split {
+fn line(expense: &str, category: Option<String>, amount: i64, new_deposit: bool) -> Split {
     let mut s = Split { extra: Default::default(), category_id: None, amount };
     ledger::set_category(&mut s, category);
     s.extra.insert(LINK.into(), json!(expense));
+    s.extra.insert(NEW_DEPOSIT.into(), json!(new_deposit));
     s
 }
 
@@ -192,7 +196,7 @@ pub struct Deposit {
     pub account_id: String,
     pub date: String,
     #[serde(default)]
-    pub payee: String,
+    pub payee: Option<String>,
     #[serde(default)]
     pub memo: String,
     #[serde(default)]
@@ -249,11 +253,11 @@ pub fn reimburse(mut b: Budget, request: Request) -> Result<Budget, String> {
                 id: deposit.id,
                 date: deposit.date,
                 account_id: deposit.account_id,
-                payee: deposit.payee.trim().to_owned(),
+                payee: deposit.payee.as_deref().unwrap_or(&expense.payee).trim().to_owned(),
                 memo: deposit.memo.trim().to_owned(),
                 amount: request.amount,
                 status: deposit.status.unwrap_or(Cleared::Uncleared),
-                splits: shares.into_iter().map(|(c, n)| line(&id, c, n)).collect(),
+                splits: shares.into_iter().map(|(c, n)| line(&id, c, n, true)).collect(),
                 transfer_account_id: None,
                 transfer_status: None,
             });
@@ -306,18 +310,19 @@ fn carve(t: &mut Transaction, expense: &str, shares: Vec<(Option<String>, i64)>,
             if s.amount == amount {
                 ledger::set_category(s, category.clone());
                 s.extra.insert(LINK.into(), json!(expense));
+                s.extra.insert(NEW_DEPOSIT.into(), json!(false));
                 amount = 0;
                 cursor += 1;
             } else if s.amount > amount {
                 s.amount -= amount;
-                added.push(line(expense, category.clone(), amount));
+                added.push(line(expense, category.clone(), amount, false));
                 amount = 0;
             } else {
                 // The share needs more than this line: all of it, and the rest from the next.
                 let take = s.amount;
                 s.amount = 0;
                 emptied.push(cursor);
-                added.push(line(expense, category.clone(), take));
+                added.push(line(expense, category.clone(), take, false));
                 amount -= take;
                 cursor += 1;
             }
@@ -332,21 +337,59 @@ fn carve(t: &mut Transaction, expense: &str, shares: Vec<(Option<String>, i64)>,
     t.splits.extend(added);
 }
 
-/// Takes `transaction`'s lines off `expense`: they stay in the categories they're in, as money in
-/// that no longer pays anything back.
-pub fn unlink(mut b: Budget, transaction: &str, expense: &str) -> Result<Budget, String> {
-    let t = b
-        .transactions
-        .iter_mut()
-        .find(|t| t.id == transaction)
-        .ok_or_else(|| t!("That transaction no longer exists."))?;
-    let mut found = false;
-    for s in t.splits.iter_mut().filter(|s| link(s) == Some(expense)) {
-        s.extra.remove(LINK);
-        found = true;
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Reversal {
+    Delete,
+    Unlink,
+    Choose,
+}
+
+/// Check the current lines even when the deposit was originally created here. A later
+/// edit may have added another expense or a bank import may have matched the deposit.
+fn reversal(t: &Transaction, expense: &str) -> Reversal {
+    let imported = |extra: &domain::Extra| {
+        ["source", "bankImportIds", "bankImportMatches", "scheduleId"].iter()
+            .any(|key| extra.get(*key).is_some_and(|v| !v.is_null()))
+            || extra.get("hasImportSource") == Some(&Value::Bool(true))
+    };
+    if t.id == expense || t.amount <= 0 || t.transfer_account_id.is_some() || written_by_app(t)
+        || imported(&t.extra) || t.splits.is_empty() || t.splits.iter().any(|s| {
+            s.amount <= 0 || link(s) != Some(expense) || ledger::transfer(s).is_some()
+                || imported(&s.extra) || s.extra.get(NEW_DEPOSIT) == Some(&Value::Bool(false))
+        })
+    {
+        Reversal::Unlink
+    } else if t.splits.iter().all(|s| s.extra.get(NEW_DEPOSIT) == Some(&Value::Bool(true))) {
+        Reversal::Delete
+    } else {
+        Reversal::Choose
     }
-    if !found {
+}
+
+/// Reverse a reimbursement as one undoable edit. Only a dedicated deposit can be
+/// deleted. Unmarked legacy deposits require explicit confirmation for deletion.
+pub fn reverse(mut b: Budget, transaction: &str, expense: &str, delete_transaction: Option<bool>) -> Result<Budget, String> {
+    let index = b
+        .transactions
+        .iter()
+        .position(|t| t.id == transaction)
+        .ok_or_else(|| t!("That transaction no longer exists."))?;
+    let t = &mut b.transactions[index];
+    if transaction == expense || !t.splits.iter().any(|s| link(s) == Some(expense)) {
         return Err(t!("That isn't a reimbursement for this transaction."));
+    }
+    let action = reversal(t, expense);
+    if delete_transaction.unwrap_or(action == Reversal::Delete) {
+        if action == Reversal::Unlink {
+            return Err(t!("Matching transaction changed or was already matched. Preview again."));
+        }
+        b.transactions.remove(index);
+    } else {
+        for s in t.splits.iter_mut().filter(|s| link(s) == Some(expense)) {
+            s.extra.remove(LINK);
+            s.extra.remove(NEW_DEPOSIT);
+        }
     }
     domain::validate(&b)?;
     Ok(b)
@@ -357,6 +400,7 @@ pub fn unlink(mut b: Budget, transaction: &str, expense: &str) -> Result<Budget,
 #[serde(rename_all = "camelCase")]
 pub struct Returned {
     pub transaction_id: String,
+    pub reversal: Reversal,
     pub date: String,
     pub account_id: String,
     pub payee: String,
@@ -396,8 +440,7 @@ pub struct Details {
     /// Money in already that could be it: what matches what's left first, then the deposits
     /// nearest after the expense.
     pub candidates: Vec<Candidate>,
-    /// Where a new deposit most likely goes: where this expense's last reimbursement went, else
-    /// the expense's own account when it's cash, else the first open cash account.
+    /// The original account, or no selection if it has since been closed.
     pub account_id: Option<String>,
 }
 
@@ -416,6 +459,7 @@ pub fn details(b: &Budget, expense_id: &str) -> Result<Details, String> {
             t.splits.iter().any(|s| link(s) == Some(&e.id)).then(|| {
                 (t, Returned {
                     transaction_id: t.id.clone(),
+                    reversal: reversal(t, &e.id),
                     date: t.date.clone(),
                     account_id: t.account_id.clone(),
                     payee: t.payee.clone(),
@@ -459,16 +503,8 @@ pub fn details(b: &Budget, expense_id: &str) -> Result<Details, String> {
         .collect();
     candidates.sort_by_key(|(exact, after, gap, _)| (Reverse(*exact), Reverse(*after), *gap));
     candidates.truncate(CANDIDATES);
-    let open_cash = |id: &str| {
-        b.accounts.iter().any(|a| a.id == id && !a.archived && a.on_budget() && a.kind == domain::AccountKind::Cash)
-    };
-    let account_id = reimbursements
-        .last()
-        .map(|(_, r)| r.account_id.clone())
-        .filter(|id| b.accounts.iter().any(|a| a.id == *id && !a.archived && a.on_budget()))
-        .or_else(|| open_cash(&e.account_id).then(|| e.account_id.clone()))
-        .or_else(|| b.accounts.iter().find(|a| open_cash(&a.id)).map(|a| a.id.clone()))
-        .or_else(|| b.accounts.iter().find(|a| !a.archived && a.on_budget()).map(|a| a.id.clone()));
+    let account_id = b.accounts.iter().find(|a| a.id == e.account_id && !a.archived && a.on_budget())
+        .map(|a| a.id.clone());
     Ok(Details {
         expense_id: e.id.clone(),
         spent,
@@ -517,7 +553,7 @@ mod tests {
             id: id.into(),
             account_id: account.into(),
             date: date.into(),
-            payee: " Sam ".into(),
+            payee: Some(" Sam ".into()),
             memo: String::new(),
             status: None,
         }
@@ -557,7 +593,7 @@ mod tests {
         let d = details(&b, "dinner").unwrap();
         assert_eq!((d.spent, d.reimbursed, d.remaining), (12_000, 4_000, 8_000));
         assert_eq!(d.reimbursements[0].transaction_id, "back-1");
-        assert_eq!(d.account_id.as_deref(), Some("checking"), "where the last one went");
+        assert_eq!(d.account_id.as_deref(), Some("card"), "the purchase account even after a different partial deposit");
 
         let err = reimburse(b.clone(), new_deposit("dinner", 8_001, "back-2")).unwrap_err();
         assert!(err.contains("more than"), "{err}");
@@ -585,6 +621,10 @@ mod tests {
         let lines: Vec<_> = find(&b, "rest").splits.iter().map(|s| (s.category_id.clone().unwrap(), s.amount)).collect();
         assert_eq!(lines, [("food".to_string(), 3_500), ("home".to_string(), 1_500)]);
         domain::validate(&b).unwrap();
+        let b = reverse(b, "half", "dinner", Some(true)).unwrap();
+        assert_eq!(details(&b, "dinner").unwrap().remaining, 5_000);
+        assert_eq!(food_activity(&b), -3_501);
+        assert_eq!(find(&b, "rest").amount, 5_000);
     }
 
     #[test]
@@ -630,6 +670,11 @@ mod tests {
         assert_eq!(t.splits[0].category_id.as_deref(), Some("food"));
         assert!(details(&b, "taxi").unwrap().candidates.is_empty(), "nothing of it is free now");
         assert_eq!(food_activity(&b), 0);
+
+        let undone = reverse(b.clone(), "transfer-in", "dinner", None).unwrap();
+        assert_eq!(find(&undone, "transfer-in").amount, 20_000);
+        assert_eq!(details(&undone, "taxi").unwrap().reimbursed, 8_000);
+        assert_eq!(details(&undone, "dinner").unwrap().remaining, 12_000);
 
         let err = reimburse(b.clone(), from_existing("dinner", 1, "transfer-in")).unwrap_err();
         assert!(err.contains("in full"), "{err}");
@@ -697,13 +742,52 @@ mod tests {
     }
 
     #[test]
-    fn unlinking_keeps_the_money_and_its_category() {
-        let b = reimburse(budget(), new_deposit("dinner", 4_000, "back")).unwrap();
-        let b = unlink(b, "back", "dinner").unwrap();
+    fn reversing_a_dedicated_deposit_deletes_it_and_reopens_the_expense() {
+        let original = budget();
+        let b = reimburse(original.clone(), new_deposit("dinner", 4_000, "back")).unwrap();
+        assert_eq!(details(&b, "dinner").unwrap().reimbursements[0].reversal, Reversal::Delete);
+        assert_eq!(reverse(b, "back", "dinner", None).unwrap(), original);
+    }
+
+    #[test]
+    fn legacy_deposits_need_an_explicit_choice_to_delete() {
+        let mut b = reimburse(budget(), new_deposit("dinner", 4_000, "back")).unwrap();
+        b.transactions.last_mut().unwrap().splits[0].extra.remove(NEW_DEPOSIT);
+        assert_eq!(details(&b, "dinner").unwrap().reimbursements[0].reversal, Reversal::Choose);
+        assert_eq!(reverse(b.clone(), "back", "dinner", Some(true)).unwrap(), budget());
+        let b = reverse(b, "back", "dinner", None).unwrap();
         let t = find(&b, "back");
         assert_eq!((t.amount, t.splits[0].category_id.as_deref(), link(&t.splits[0])), (4_000, Some("food"), None));
         assert_eq!(details(&b, "dinner").unwrap().reimbursed, 0);
-        assert!(unlink(b, "back", "dinner").unwrap_err().contains("isn't a reimbursement"));
+        assert!(reverse(b, "back", "dinner", None).unwrap_err().contains("isn't a reimbursement"));
+    }
+
+    #[test]
+    fn a_linked_deposit_cannot_be_deleted_even_when_it_matches_exactly() {
+        let b = reimburse(budget(), new_deposit("dinner", 4_000, "back")).unwrap();
+        let b = reverse(b, "back", "dinner", Some(false)).unwrap();
+        let b = reimburse(b, from_existing("dinner", 4_000, "back")).unwrap();
+        assert_eq!(details(&b, "dinner").unwrap().reimbursements[0].reversal, Reversal::Unlink);
+        assert!(reverse(b.clone(), "back", "dinner", Some(true)).is_err());
+        let b = reverse(b, "back", "dinner", None).unwrap();
+        let t = find(&b, "back");
+        assert_eq!((t.amount, link(&t.splits[0])), (4_000, None));
+        assert!(!t.splits[0].extra.contains_key(NEW_DEPOSIT));
+    }
+
+    #[test]
+    fn reversing_rechecks_for_new_bank_matches_and_other_lines() {
+        let mut b = reimburse(budget(), new_deposit("dinner", 4_000, "back")).unwrap();
+        b.transactions.last_mut().unwrap().extra.insert("bankImportIds".into(), json!(["import"]));
+        assert!(reverse(b.clone(), "back", "dinner", Some(true)).is_err());
+        let t = b.transactions.last_mut().unwrap();
+        t.extra.remove("bankImportIds");
+        t.amount += 500;
+        t.splits.push(Split { extra: Default::default(), category_id: Some("home".into()), amount: 500 });
+        assert!(reverse(b.clone(), "back", "dinner", Some(true)).is_err());
+        let kept = reverse(b, "back", "dinner", None).unwrap();
+        assert_eq!(find(&kept, "back").amount, 4_500);
+        assert_eq!(details(&kept, "dinner").unwrap().reimbursed, 0);
     }
 
     #[test]
@@ -835,10 +919,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_deposit_goes_to_cash_by_default_even_for_a_card_expense() {
-        let b = budget();
-        // The dinner was on the card; the money comes back to an account it can be spent from.
-        assert_eq!(details(&b, "dinner").unwrap().account_id.as_deref(), Some("cash"));
+    fn a_new_deposit_defaults_to_the_original_account_unless_closed() {
+        let mut b = budget();
+        assert_eq!(details(&b, "dinner").unwrap().account_id.as_deref(), Some("card"));
+        b.accounts.iter_mut().find(|a| a.id == "card").unwrap().archived = true;
+        assert_eq!(details(&b, "dinner").unwrap().account_id, None);
+        b.transactions.last_mut().unwrap().account_id = "checking".into();
+        assert_eq!(details(&b, "dinner").unwrap().account_id.as_deref(), Some("checking"));
     }
 
     #[test]

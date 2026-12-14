@@ -53,7 +53,7 @@ function details(over: Partial<ReimbursementDetails> = {}): ReimbursementDetails
     remaining: 18500,
     reimbursements: [],
     candidates: [],
-    accountId: "checking",
+    accountId: "credit",
     ...over,
   };
 }
@@ -61,10 +61,10 @@ function setup(read: ReimbursementDetails = details()) {
   const budget = demoBudget();
   const expense = dinner(budget);
   const record = vi.fn(async () => {});
-  const unlink = vi.fn(async () => {});
+  const reverse = vi.fn(async () => {});
   const close = vi.fn();
-  render(<ReimburseForm budget={budget} expense={expense} load={async () => read} record={record} unlink={unlink} close={close} />);
-  return { expense, record, unlink, close };
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => read} record={record} reverse={reverse} close={close} />);
+  return { expense, record, reverse, close };
 }
 
 it("records the whole amount as a new deposit by default", async () => {
@@ -73,6 +73,10 @@ it("records the whole amount as a new deposit by default", async () => {
   const button = await screen.findByRole("button", { name: "Record 185.00 SAR" });
   expect(screen.getByRole("radio", { name: /Full/ })).toHaveProperty("checked", true);
   expect(screen.getByText(/money back into Dining out/)).toBeTruthy();
+  const account = screen.getByRole("combobox", { name: "Into account" });
+  expect(account).toHaveProperty("value", expense.accountId);
+  expect(screen.getByRole("combobox", { name: "From" })).toHaveProperty("value", expense.payee);
+  fireEvent.change(account, { target: { value: "checking" } });
   fireEvent.change(screen.getByPlaceholderText("Who paid you back"), { target: { value: " Sam " } });
   fireEvent.click(button);
   await waitFor(() => expect(record).toHaveBeenCalled());
@@ -88,7 +92,7 @@ it("picks who paid it back from the payees, as the transaction form does", async
   const expense = dinner(budget);
   budget.transactions = [...budget.transactions, { ...back("old", "", 2000), id: "sam", payee: "Samira Haddad", splits: [{ categoryId: null, amount: 2000 }] }];
   const record = vi.fn(async () => {});
-  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} unlink={vi.fn()} close={vi.fn()} />);
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} reverse={vi.fn()} close={vi.fn()} />);
   const button = await screen.findByRole("button", { name: "Record 185.00 SAR" });
   const from = screen.getByRole("combobox", { name: "From" }) as HTMLInputElement;
   fireEvent.change(from, { target: { value: "sami" } });
@@ -135,7 +139,7 @@ it("points out a recorded deposit that matches, and uses only what a smaller one
 });
 
 it("shows an expense paid back in full, and unlinks one of its reimbursements", async () => {
-  const { unlink, close } = setup(
+  const { reverse, close } = setup(
     details({ reimbursed: 18500, remaining: 0, reimbursements: [{ transactionId: "r1", date: "2026-11-02", accountId: "checking", payee: "", memo: "", amount: 18500 }] }),
   );
   await screen.findByText("Reimbursed in full");
@@ -143,9 +147,31 @@ it("shows an expense paid back in full, and unlinks one of its reimbursements", 
   // A reimbursement without a payee goes by its account.
   expect(screen.getByText("Everyday account", { selector: ".reimburse-so-far strong" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
-  await waitFor(() => expect(unlink).toHaveBeenCalledWith("r1"));
+  await waitFor(() => expect(reverse).toHaveBeenCalledWith("r1", false));
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(close).toHaveBeenCalled();
+});
+
+it("asks for a receiving account when the original is closed", async () => {
+  setup(details({ accountId: null }));
+  const picker = await screen.findByRole("combobox", { name: "Into account" });
+  expect(picker).toHaveProperty("value", "");
+  const record = screen.getByRole("button", { name: /^Record/ });
+  expect(record).toHaveProperty("disabled", true);
+  fireEvent.change(picker, { target: { value: "checking" } });
+  expect(record).toHaveProperty("disabled", false);
+});
+
+it.each(["delete", "choose"] as const)("confirms the deposit before deletion (%s)", async (reversal) => {
+  const { reverse } = setup(details({ reimbursed: 18500, remaining: 0, reimbursements: [
+    { transactionId: "back", date: today(), accountId: "credit", payee: "Sam", memo: "", amount: 18500, reversal },
+  ] }));
+  const open = await screen.findByRole("button", { name: reversal === "delete" ? "Delete…" : "Undo" });
+  fireEvent.click(open);
+  expect(reverse).not.toHaveBeenCalled();
+  expect(!!screen.queryByRole("button", { name: "Unlink" })).toBe(reversal === "choose");
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(reverse).toHaveBeenCalledWith("back", true));
 });
 
 it("says why it can't read the expense", async () => {
@@ -156,7 +182,7 @@ it("says why it can't read the expense", async () => {
       expense={dinner(budget)}
       load={() => Promise.reject(new Error("That transaction no longer exists."))}
       record={vi.fn()}
-      unlink={vi.fn()}
+      reverse={vi.fn()}
       close={vi.fn()}
     />,
   );

@@ -343,10 +343,10 @@ fn reimbursement_details(db: State<'_, Database>, patch: Option<Patch>, expense_
 fn reimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, request: urbudget_core::reimburse::Request) -> Result<Patch, String> {
     db.change(patch, |b| urbudget_core::reimburse::reimburse(b, request))
 }
-/// Takes a deposit's lines off the expense they paid back; the money and its category stay.
+/// Delete a reimbursement deposit or release an existing deposit's linked lines.
 #[tauri::command(async)]
-fn unreimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, transaction_id: String, expense_id: String) -> Result<Patch, String> {
-    db.change(patch, |b| urbudget_core::reimburse::unlink(b, &transaction_id, &expense_id))
+fn unreimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, transaction_id: String, expense_id: String, delete_transaction: bool) -> Result<Patch, String> {
+    db.change(patch, |b| urbudget_core::reimburse::reverse(b, &transaction_id, &expense_id, Some(delete_transaction)))
 }
 
 #[tauri::command(async)]

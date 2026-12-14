@@ -850,6 +850,36 @@ fn assert_light(row: &Value) {
 }
 
 #[test]
+fn reversing_a_card_reimbursement_restores_balances_and_can_be_undone() {
+    let (_folder, runtime) = opened(&fixture());
+    let before = edited_light(&runtime, json!([]));
+    let original = saved(&runtime);
+    let reply = edited_light(&runtime, json!([{"method":"reimburse","params":{
+        "expenseId":"t-card","amount":1250,"deposit":{"id":"back","date":"2026-10-15","accountId":"card","status":"cleared"}
+    }}]));
+    let after = saved(&runtime);
+    let deposit = row(&after, "back");
+    assert_eq!(deposit["payee"], "Shop");
+    assert_eq!(deposit["splits"][0]["categoryId"], "food");
+    assert_eq!(deposit["splits"][0]["reimburses"], "t-card");
+    let mut expected = before["summary"]["accounts"].clone();
+    let card = expected.as_array_mut().unwrap().iter_mut().find(|a| a["id"] == "card").unwrap();
+    for field in ["balance", "cleared"] {
+        card[field] = json!(card[field].as_i64().unwrap() + 1250);
+    }
+    assert_eq!(reply["summary"]["accounts"], expected);
+    let reversed = edited_light(&runtime, json!([{"method":"unreimburse","params":{
+        "transactionId":"back","expenseId":"t-card","deleteTransaction":true
+    }}]));
+    assert_eq!(reversed["summary"], before["summary"]);
+    assert_eq!(saved(&runtime), original);
+    assert_eq!(history_light(&runtime, "undo_budget")["summary"], reply["summary"]);
+    assert_eq!(saved(&runtime), after);
+    assert_eq!(history_light(&runtime, "redo_budget")["summary"], before["summary"]);
+    assert_eq!(saved(&runtime), original);
+}
+
+#[test]
 fn light_load_has_no_source_or_heavy_and_keeps_undo() {
     let (_folder, runtime) = opened(&fixture());
     let original = saved(&runtime);

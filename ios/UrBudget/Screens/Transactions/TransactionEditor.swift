@@ -366,7 +366,15 @@ struct TransactionEditor: View {
             }
             .navigationDestination(for: EditorRoute.self) { destination($0) }
             // It works on the saved budget: what's typed here and not saved yet stays as it is.
-            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
+            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { item in
+                ReimburseSheet(expenseId: item.value) { deleted in
+                    if original?.text("id") == deleted {
+                        reimbursing = nil
+                        checkpoint?.discard()
+                        close()
+                    }
+                }
+            }
             .tightTop()
             .safeAreaInset(edge: .bottom) {
                 if keypad {

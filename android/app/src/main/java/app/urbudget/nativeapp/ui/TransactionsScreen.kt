@@ -1327,7 +1327,9 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
             onPick = { value -> splitRows = splitRows.mapIndexed { i, row -> if (i == index) row.copy(category = value) else row }; splitPicker = null }) { splitPicker = null }
     }
     // It records against the expense as saved, whatever is being changed here.
-    reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
+    reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm, onDeleted = { deleted ->
+        if (deleted == original?.text("id")) cancel()
+    }) { reimbursing = null } }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) }, text = { Text(stringResource(R.string.transaction_delete_message)) },
         containerColor = ur.surface,
         // Deleted, the form has nothing left to recover: its draft goes with it, as on Cancel.

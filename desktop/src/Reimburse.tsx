@@ -14,15 +14,14 @@ import { t } from "./i18n";
  * Money that came back for an expense: a friend's share of a dinner, a work trip paid back. All of
  * what's left or part of it, as a new deposit or out of one already in the register (a bank
  * file's, say). The engine puts it in the expense's categories so the spending nets out
- * (crates/urbudget-core/src/reimburse.rs), and lists what has come back so far, each of which
- * can be unlinked.
+ * (crates/urbudget-core/src/reimburse.rs) and decides which deposits can be deleted.
  */
 export function ReimburseForm({
   budget,
   expense,
   load,
   record,
-  unlink,
+  reverse,
   close,
 }: {
   budget: Budget;
@@ -30,8 +29,7 @@ export function ReimburseForm({
   /** Reads the expense's reimbursements and the deposits that could pay it back, from `budget`. */
   load: (signal: AbortSignal) => Promise<ReimbursementDetails>;
   record: (request: ReimburseRequest) => Promise<void>;
-  /** Takes one deposit's lines off this expense. */
-  unlink: (transactionId: string) => Promise<void>;
+  reverse: (transactionId: string, deleteTransaction: boolean) => Promise<void>;
   close: () => void;
 }) {
   const [details, setDetails] = useState<ReimbursementDetails | null>(null);
@@ -66,20 +64,20 @@ export function ReimburseForm({
   const [source, setSource] = useState<"new" | "recorded">("new");
   const [account, setAccount] = useState<string | null>(null);
   const [date, setDate] = useState(today());
-  const [from, setFrom] = useState("");
+  const [from, setFrom] = useState(expense.payee);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [memo, setMemo] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retrySave, setRetrySave] = useState<(() => Promise<void>) | null>(null);
-  // The first read picks the account a new deposit most likely goes to, and a recorded deposit
-  // that matches what's left (offered, not taken: a new deposit stays the choice until it's used).
+  // The first read picks the original account when open and suggests a matching deposit.
   const primed = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!details || primed.current) return;
     primed.current = true;
-    setAccount(details.accountId ?? targets[0]?.id ?? null);
+    setAccount(details.accountId);
     if (details.candidates[0]?.exact) setChosen(details.candidates[0].transactionId);
     // The dialog opened before its form was there to focus: start in it once it is.
     requestAnimationFrame(() => {
@@ -109,13 +107,15 @@ export function ReimburseForm({
   const tooMuch = mode === "partial" && typed > remaining;
   // Money back has come in already: one dated ahead would wait in Scheduled, paying nothing back.
   const ahead = date > today();
+  const receiver = targets.find((a) => a.id === account);
   const valid =
     !!details &&
     remaining > 0 &&
     Number.isFinite(amount) &&
     amount > 0 &&
     amount <= remaining &&
-    (via === "recorded" ? !!candidate : !!account && !!date && !ahead);
+    !confirming &&
+    (via === "recorded" ? !!candidate : !!receiver && !!date && !ahead);
 
   const submit = async () => {
     if (busy) return;
@@ -151,12 +151,18 @@ export function ReimburseForm({
       setBusy(false);
     }
   };
-  const doUnlink = async (transactionId: string) => {
+  const doReverse = async (transactionId: string, deleteTransaction: boolean) => {
+    if (busy) return;
+    setBusy(true);
     try {
       setError("");
-      await unlink(transactionId);
+      await reverse(transactionId, deleteTransaction);
     } catch (e) {
+      if (e instanceof AppliedChangeError) setRetrySave(() => e.retrySave);
       setError(errorText(e));
+    } finally {
+      setConfirming(null);
+      setBusy(false);
     }
   };
 
@@ -203,15 +209,27 @@ export function ReimburseForm({
                       </small>
                     </span>
                     <b className="num positive">{money(r.amount)}</b>
-                    <button
-                      type="button"
-                      className="link-button"
-                      title={t("Keep the money where it is, but stop counting it as paid back")}
-                      disabled={busy}
-                      onClick={() => void doUnlink(r.transactionId)}
-                    >
-                      {t("Unlink")}
-                    </button>
+                    {r.reversal === "delete" || r.reversal === "choose" ? (
+                      confirming === r.transactionId ? (
+                        <div className="reimburse-confirm" role="group" aria-label={t("Reimbursement")}>
+                          <strong>{t("Delete {name}?", { name: t("Reimbursement") })}</strong>
+                          <button type="button" className="secondary" disabled={busy} onClick={() => setConfirming(null)}>{t("Cancel")}</button>
+                          {r.reversal === "choose" && (
+                            <button type="button" className="secondary" disabled={busy} onClick={() => void doReverse(r.transactionId, false)}>{t("Unlink")}</button>
+                          )}
+                          <button type="button" className="danger" disabled={busy} onClick={() => void doReverse(r.transactionId, true)}>{t("Delete")}</button>
+                        </div>
+                      ) : (
+                        <button type="button" className="link-button danger" disabled={busy || !!retrySave} onClick={() => setConfirming(r.transactionId)}>
+                          {r.reversal === "delete" ? t("Delete…") : t("Undo")}
+                        </button>
+                      )
+                    ) : (
+                      <button type="button" className="link-button" title={t("Keep the money where it is, but stop counting it as paid back")}
+                        disabled={busy || !!retrySave} onClick={() => void doReverse(r.transactionId, false)}>
+                        {t("Unlink")}
+                      </button>
+                    )}
                   </li>
                 );
               })}
@@ -232,6 +250,15 @@ export function ReimburseForm({
           </p>
         ) : (
           <fieldset disabled={busy || !!retrySave} className="reimburse-fields">
+            {via === "new" && (
+              <label className="reimburse-account">
+                {t("Into account")}
+                <select value={receiver?.id ?? ""} onChange={(e) => setAccount(e.target.value)}>
+                  <option disabled value="">{t("Choose account")}</option>
+                  {targets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </label>
+            )}
             <fieldset className="pay-options">
               <legend>{t("How much came back?")}</legend>
               <label className={`pay-option${mode === "full" ? " chosen" : ""}`}>
@@ -307,16 +334,6 @@ export function ReimburseForm({
                 <>
                   <div className="form-grid">
                     <label>
-                      {t("Account")}
-                      <select value={account ?? ""} onChange={(e) => setAccount(e.target.value)}>
-                        {targets.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
                       {t("Date")}
                       <DateInput value={date} onChange={setDate} />
                       {ahead && (
@@ -325,18 +342,16 @@ export function ReimburseForm({
                         </small>
                       )}
                     </label>
-                  </div>
-                  <div className="form-grid">
                     {/* Who paid it back is a payee, picked or added as on the transaction form. */}
                     <div className="field">
                       <span>{t("From")}</span>
                       <PayeeInput budget={budget} value={from} onChange={setFrom} label={t("From")} placeholder={t("Who paid you back")} />
                     </div>
-                    <label>
-                      {t("Memo")}
-                      <input placeholder={t("Optional")} value={memo} onChange={(e) => setMemo(e.target.value)} />
-                    </label>
                   </div>
+                  <label>
+                    {t("Memo")}
+                    <input placeholder={t("Optional")} value={memo} onChange={(e) => setMemo(e.target.value)} />
+                  </label>
                 </>
               ) : (
                 <div className="reimburse-candidates" role="radiogroup" aria-label={t("Already recorded")}>
