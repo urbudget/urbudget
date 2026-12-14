@@ -395,6 +395,8 @@ private struct ReportOverTimeBody: View {
     var model: ReportOverTimeModel
     @Binding var byGroup: Bool
 
+    @State private var pin: String?
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
@@ -404,7 +406,8 @@ private struct ReportOverTimeBody: View {
             }
             .pickerStyle(.segmented)
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend)
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
@@ -573,11 +576,14 @@ private struct ReportTableSections: View {
 private struct ReportIncomeExpenseBody: View {
     var model: ReportIncomeExpenseModel
 
+    @State private var pin: String?
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend)
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
@@ -586,12 +592,12 @@ private struct ReportIncomeExpenseBody: View {
             Text(model.help).hiddenWhileUnseen()
         }
         Section {
-            ReportLinesChart(model: model.rate, height: 200).padding(.vertical, 6)
+            ReportLinesChart(model: model.rate, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Budget surplus rate"), aside: String(localized: "Surplus as a share of income"))
         }
         Section {
-            ReportLinesChart(model: model.cumulative, height: 200).padding(.vertical, 6)
+            ReportLinesChart(model: model.cumulative, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Cumulative budget surplus"), aside: String(localized: "Surplus added up"))
         }
@@ -655,11 +661,14 @@ private struct ReportIncomeBody: View {
 private struct ReportCashFlowBody: View {
     var model: ReportCashFlowModel
 
+    @State private var pin: String?
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend)
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
@@ -668,7 +677,7 @@ private struct ReportCashFlowBody: View {
             Text(model.help).hiddenWhileUnseen()
         }
         Section {
-            ReportLinesChart(model: model.running, height: 200).padding(.vertical, 6)
+            ReportLinesChart(model: model.running, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Running total"), aside: String(localized: "Net flow added up"))
         }
@@ -683,11 +692,14 @@ private struct ReportCashFlowBody: View {
 private struct ReportNetWorthBody: View {
     var model: ReportNetWorthModel
 
+    @State private var pin: String?
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend)
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
@@ -695,42 +707,135 @@ private struct ReportNetWorthBody: View {
         }
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.change, legend: model.changeLegend, height: 200)
+                ReportColumnChart(model: model.change, legend: model.changeLegend, height: 200, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Change each month"))
         }
         Section {
-            ReportFigureList(rows: model.accounts)
+            if let pin, let rows = model.months[pin] {
+                ForEach(rows.prefix(4)) { ReportFigureRowView(row: $0) }
+                ReportFigureList(rows: Array(rows.dropFirst(4)))
+            } else { ReportFigureList(rows: model.accounts) }
+            if let performance = model.performance {
+                NavigationLink {
+                    List { ReportPerformanceBody(model: performance, pin: pin) }.navigationTitle("Performance")
+                } label: { Text("View performance") }
+            }
         } header: {
-            ReportSectionHeader(title: String(localized: "By account"), aside: model.dates)
+            ReportSectionHeader(title: String(localized: "By account"), aside: pin ?? model.dates)
         }
+    }
+}
+
+private struct PointStepper: View {
+    let keys: [String]
+    let titles: [String]
+    @Binding var pin: String?
+
+    var body: some View {
+        let index = pin.flatMap { keys.firstIndex(of: $0) }
+        HStack {
+            Button { pin = keys[(index ?? keys.count) - 1] } label: {
+                Image(systemName: "chevron.backward").frame(width: 44, height: 44)
+            }.accessibilityLabel("Previous").disabled(keys.isEmpty || index == 0)
+            Spacer()
+            Picker("Show", selection: $pin) {
+                Text("Whole range").tag(String?.none)
+                ForEach(keys.indices, id: \.self) { i in
+                    Text(titles.indices.contains(i) ? titles[i] : keys[i]).tag(Optional(keys[i]))
+                }
+            }.labelsHidden().pickerStyle(.menu)
+            Spacer()
+            Button { pin = keys[(index ?? -1) + 1] } label: {
+                Image(systemName: "chevron.forward").frame(width: 44, height: 44)
+            }.accessibilityLabel("Next").disabled(keys.isEmpty || index == keys.count - 1)
+        }.buttonStyle(.borderless)
+    }
+}
+
+struct SecurityPage: View {
+    var detail: SecurityDetail
+    var accounts: Set<String>? = nil
+
+    var body: some View {
+        let positions = detail.positions.filter { accounts?.contains($0.key) ?? true }
+        let payments = detail.payments.filter { row in
+            accounts?.contains { row.key.hasPrefix($0 + ":") } ?? true
+        }
+        List {
+            if accounts == nil {
+                Section { ForEach(detail.rows) { ReportFigureRowView(row: $0) } }
+            } else if let identity = detail.rows.first { Text(identity.title) }
+            if !positions.isEmpty {
+                Section("By account") {
+                    ForEach(positions) { row in
+                        NavigationLink(value: ReportNav.holdings(row.key)) { ReportFigureRowView(row: row) }
+                    }
+                }
+            }
+            if !payments.isEmpty {
+                Section("Dividends") { ForEach(payments) { ReportFigureRowView(row: $0) } }
+            }
+        }.navigationTitle(detail.title).navigationBarTitleDisplayMode(.inline)
     }
 }
 
 private struct ReportBalanceSheetBody: View {
     var model: ReportBalanceSheetModel
+    @State private var byAccount = false
 
     var body: some View {
-        ReportTilesSection(tiles: model.tiles)
-        side(String(localized: "What you own"), total: model.ownTotal, rows: model.own, empty: String(localized: "No assets."), color: 0)
-        side(String(localized: "What you owe"), total: model.oweTotal, rows: model.owe, empty: String(localized: "Nothing owed."), color: 1)
-        ReportTableSections(key: "statement", rows: model.statement, header: String(localized: "reports.section.statement", defaultValue: "Statement", comment: "Balance sheet section listing each account."), aside: "\(model.statementAside)\n\(model.dates)", footer: model.help)
-    }
-
-    private func side(_ title: String, total: String, rows: [ReportBarRow], empty: String, color: Int) -> some View {
+        ReportTilesSection(tiles: Array(model.tiles.prefix(3)))
         Section {
-            if rows.isEmpty { Text(empty).foregroundStyle(Color.secondary) }
-            ReportFold(rows: rows) { ReportBarRowView(row: $0, defaultColor: color) }
-        } header: {
-            HStack(alignment: .firstTextBaseline) {
-                ReportSectionHeader(title: title)
-                Spacer()
-                Text(total).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
+            DisclosureGroup("Details") {
+                ForEach(model.tiles.dropFirst(3), id: \.label) { tile in
+                    LabeledContent(tile.label, value: tile.value)
+                }
+                Text(model.help).font(.footnote).foregroundStyle(.secondary)
             }
-            .accessibilityElement(children: .combine)
-            .hiddenWhileUnseen()
+            Picker("Show", selection: $byAccount) {
+                Text("Asset class").tag(false)
+                Text("By account").tag(true)
+            }.pickerStyle(.segmented)
+        } header: { Text(model.dates) }
+        ForEach(reportRowSections(byAccount ? model.byAccount : model.statement, key: "statement")) { section in
+            Section {
+                ForEach(Array(section.rows.enumerated()), id: \.element.id) { i, row in
+                    if row.style == .group {
+                        let children = Array(section.rows.dropFirst(i+1).prefix { $0.style == .child })
+                        DisclosureGroup {
+                            ReportFold(rows: children) { child in
+                                if let key = child.security, let detail = model.securities[key] {
+                                    NavigationLink { SecurityPage(detail: detail, accounts: child.positionAccount.map { Set([$0]) }) } label: {
+                                        ReportFigureRowView(row: child)
+                                    }
+                                } else { ReportFigureRowView(row: child) }
+                            }
+                        } label: {
+                            VStack {
+                                ReportFigureRowView(row: row)
+                                if let bar = row.bar {
+                                    GeometryReader { proxy in
+                                        let origin = row.diverging ? 0.5 : 0.0
+                                        Capsule().fill(bar < 0 ? Color.red : Color.urAccent)
+                                            .frame(width: proxy.size.width * abs(bar))
+                                            .offset(x: proxy.size.width * (origin + min(bar,0)))
+                                    }.frame(height: 4).accessibilityHidden(true)
+                                }
+                            }
+                        }
+                    } else if row.style == .note, let performance = model.performance {
+                        DisclosureGroup("Investment change") {
+                            ForEach(model.investmentRows) { ReportFigureRowView(row: $0) }
+                            NavigationLink {
+                                List { ReportPerformanceBody(model: performance) }.navigationTitle("Performance")
+                            } label: { Text("View performance") }
+                        }
+                    } else if row.style != .child { ReportFigureRowView(row: row) }
+                }
+            } header: { if let title = section.title { Text(title) } }
         }
     }
 }
@@ -791,17 +896,24 @@ private struct ReportBalancesBody: View {
 private struct ReportAgeBody: View {
     var model: ReportAgeModel
 
+    @State private var pin: String?
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
-            ReportLinesChart(model: model.chart).padding(.vertical, 6)
+            ReportLinesChart(model: model.chart, pin: $pin).padding(.vertical, 6)
+            PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
         } header: {
             ReportSectionHeader(title: String(localized: "Cash age at the end of each month"))
         } footer: {
             Text("How long money sits in your cash accounts before you spend it: the average age of the last ten cash outflows, first in, first out, to the nearest day. Until there are ten, the missing ones count as zero days. It is an estimate when opening balances have no known dates.").hiddenWhileUnseen()
         }
         Section {
-            ReportFigureList(rows: model.rows)
+            ReportFold(rows: model.rows) { row in
+                Button { pin = pin == row.key ? nil : row.key } label: {
+                    ReportFigureRowView(row: row).background(pin == row.key ? Color.urAccent.opacity(0.12) : .clear)
+                }.buttonStyle(.plain)
+            }
         } header: {
             ReportSectionHeader(title: String(localized: "By month"))
         }
@@ -827,28 +939,34 @@ private struct ReportNotes: View {
 private struct ReportPerformanceBody: View {
     var model: ReportPerformanceModel
 
+    @State var pin: String? = nil
+    @State private var measure = "value"
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
-            VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.value, legend: model.valueLegend)
+            Picker("Show", selection: $measure) {
+                Text("Value").tag("value")
+                Text("Gain").tag("gain")
+                Text("Return").tag("return")
+            }.pickerStyle(.segmented)
+            if measure == "value" {
+                ReportColumnChart(model: model.value, legend: model.valueLegend, pin: $pin)
+            } else if let series = measure == "gain" ? model.cumulative : model.returns {
+                Text("Cumulative").font(.caption)
+                ReportLinesChart(model: series, pin: $pin)
             }
-            .padding(.vertical, 6)
-        } header: {
-            ReportSectionHeader(title: String(localized: "Value"))
+            PointStepper(keys: model.value.keys, titles: model.value.titles, pin: $pin)
+            DisclosureGroup("Gain each month") {
+                ReportColumnChart(model: model.gain, height: 200, pin: $pin)
+                if let note = model.gainNote { Text(note).font(.footnote) }
+            }
         }
         Section {
-            ReportColumnChart(model: model.gain, height: 200).padding(.vertical, 6)
-        } header: {
-            ReportSectionHeader(title: String(localized: "Gain each month"))
-        } footer: {
-            if let note = model.gainNote { Text(note).hiddenWhileUnseen() }
-        }
-        Section {
-            ReportFold(rows: model.accounts) { row in
+            ReportFold(rows: pin.flatMap { model.monthRows[$0] } ?? model.accounts) { row in
                 DisclosureGroup {
                     // The account's figures and its link read as one block on their line, as a group's categories do.
-                    ForEach(model.details[row.key] ?? []) { ReportFigureRowView(row: $0).listRowSeparator(.hidden) }
+                    ForEach(pin == nil ? model.details[row.key] ?? [] : []) { ReportFigureRowView(row: $0).listRowSeparator(.hidden) }
                     NavigationLink(value: ReportNav.holdings(row.key)) {
                         Text("Performance and holdings").foregroundStyle(Color.urAccent).padding(.leading, 20)
                             .overlay(alignment: .topLeading) { ReportGuide(last: true) }
@@ -859,7 +977,7 @@ private struct ReportPerformanceBody: View {
                 }
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "By account"), aside: model.dates)
+            ReportSectionHeader(title: String(localized: "By account"), aside: pin ?? model.dates)
         } footer: {
             ReportNotes(notes: model.notes).hiddenWhileUnseen()
         }
@@ -876,28 +994,41 @@ private struct ReportAllocationBody: View {
     @State private var pick: ReportRingPick?
 
     var body: some View {
-        let ring = by == "account" ? model.byAccount : by == "currency" ? model.byCurrency : model.byKind
+        let ring = by == "type" ? (model.byType ?? model.byKind) : by == "account" ? model.byAccount : by == "currency" ? model.byCurrency : model.byKind
         // Another way of splitting, or new figures, starts with nothing picked: a pick counts on
         // the slices it was made among.
         let picked = pick?.slice(on: ring.slices)
-        let title = by == "account" ? String(localized: "By account") : by == "currency" ? String(localized: "By currency") : String(localized: "By kind")
+        let title = by == "type" ? String(localized: "Type") : by == "account" ? String(localized: "By account") : by == "currency" ? String(localized: "By currency") : String(localized: "By kind")
         // A row in the "Other" slice is picked with it.
         let others = Set(ring.rows.filter { $0.color == ReportColors.other }.map(\.key))
+        let chosen = picked == "__other" ? others : Set([picked].compactMap { $0 })
+        let matches = model.holdings.filter { row in
+            guard picked != nil else { return true }
+            guard let detail = model.securities[String(row.key.drop(while: { $0 != ":" }).dropFirst())] else { return false }
+            if by == "account" { return detail.positions.contains { chosen.contains($0.key) } }
+            return chosen.contains(by == "currency" ? detail.currency : by == "type" ? detail.instrument : detail.kind)
+        }
         ReportTilesSection(tiles: model.tiles)
         Section {
             Picker("Show", selection: $by) {
                 Text("By kind").tag("kind")
+                Text("Type").tag("type")
                 Text("By account").tag("account")
                 Text("By currency").tag("currency")
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu).onChange(of: by) { pick = nil }
             if ring.slices.count > 1 {
-                ReportDonut(slices: ring.slices, centerValue: model.total, centerLabel: String(localized: "Value"), picked: picked,
-                            onPick: { key in pick = key.map { ReportRingPick(key: $0, among: ring.slices) } })
+                ReportDonut(slices: ring.slices, centerValue: model.total, centerLabel: String(localized: "Net at statement dates"), picked: picked,
+                            onPick: { key in pick = key.map { ReportRingPick(key: $0, among: ring.slices) } }, clearOnTapAway: false, fixedCenter: true)
                     .padding(.vertical, 8)
             }
             ReportFold(rows: ring.rows) { row in
-                ReportBarRowView(row: row, picked: picked.map { $0 == row.key || ($0 == "__other" && others.contains(row.key)) })
+                Button { pick = picked == row.key ? nil : ReportRingPick(key: row.key, among: ring.slices) } label: {
+                    ReportBarRowView(row: row, picked: picked.map { _ in chosen.contains(row.key) })
+                }.buttonStyle(.plain)
+            }
+            if picked != nil {
+                Button { pick = nil } label: { LabeledContent("All holdings", value: String(matches.count)) }
             }
         } header: {
             ReportSectionHeader(title: title, aside: model.asOf)
@@ -906,7 +1037,18 @@ private struct ReportAllocationBody: View {
         }
         if !model.holdings.isEmpty {
             Section {
-                ReportFigureList(rows: model.holdings)
+                ReportFold(rows: matches) { row in
+                    if let detail = model.securities[String(row.key.drop(while: { $0 != ":" }).dropFirst())] {
+                        let scoped = by == "account" && picked != nil
+                        NavigationLink { SecurityPage(detail: detail, accounts: scoped ? chosen : nil) } label: {
+                            if scoped {
+                                ForEach(detail.positions.filter { chosen.contains($0.key) }) { position in
+                                    ReportFigureRowView(row: ReportFigureRow(key: row.key, title: detail.title, value: position.value, subtitle: position.title))
+                                }
+                            } else { ReportFigureRowView(row: row) }
+                        }
+                    } else { ReportFigureRowView(row: row) }
+                }
             } header: {
                 ReportSectionHeader(title: String(localized: "Largest holdings"))
             } footer: {
@@ -922,13 +1064,16 @@ private struct ReportAllocationBody: View {
 private struct ReportInvestmentIncomeBody: View {
     var model: ReportInvestmentIncomeModel
 
+    @State private var pin: String?
+
     var body: some View {
         if model.reporting {
             ReportTilesSection(tiles: model.tiles)
             if let chart = model.chart {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
-                        ReportColumnChart(model: chart, legend: model.legend)
+                        ReportColumnChart(model: chart, legend: model.legend, pin: $pin)
+                        PointStepper(keys: chart.keys, titles: chart.titles, pin: $pin)
                     }
                     .padding(.vertical, 6)
                 } header: {
@@ -936,9 +1081,9 @@ private struct ReportInvestmentIncomeBody: View {
                 }
             }
             Section {
-                ReportFigureList(rows: model.lines)
+                ReportFigureList(rows: pin.flatMap { model.monthRows[$0] } ?? model.lines)
             } header: {
-                ReportSectionHeader(title: String(localized: "Income and costs"))
+                ReportSectionHeader(title: String(localized: "Income and costs"), aside: pin)
             } footer: {
                 if let note = model.note { Text(note).hiddenWhileUnseen() }
             }
@@ -951,7 +1096,14 @@ private struct ReportInvestmentIncomeBody: View {
             }
             if !model.holdings.isEmpty {
                 Section {
-                    ReportFigureList(rows: model.holdings)
+                    ReportFold(rows: model.holdings) { row in
+                        if let detail = model.securities[String(row.key.drop(while: { $0 != ":" }).dropFirst())] {
+                            NavigationLink { SecurityPage(detail: detail) } label: { ReportFigureRowView(row: row) }
+                        } else {
+                            ReportFigureRowView(row: row)
+                            Text("Not among current holdings").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 } header: {
                     ReportSectionHeader(title: String(localized: "By holding"), aside: String(localized: "Dividends"))
                 }
@@ -986,6 +1138,8 @@ struct ReportForecastBody: View {
     /// the new one and its headline figures roll (`ReportTileCard`).
     @Environment(\.reportFiguresFor) private var figuresFor
 
+    @State private var pin: String?
+
     var body: some View {
         if let model { ReportTilesSection(tiles: model.tiles).heldStill(stale && error == nil) }
         Section {
@@ -996,11 +1150,12 @@ struct ReportForecastBody: View {
             }
             .pickerStyle(.segmented)
             if let model {
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
                 Group {
                     ZStack(alignment: .topLeading) {
                         // Another length is another chart, faded over this one: its lines don't
                         // stretch from one set of days to the other.
-                        ReportLinesChart(model: model.chart, legend: model.legend, height: 260)
+                        ReportLinesChart(model: model.chart, legend: model.legend, height: 260, pin: $pin)
                             .id(figuresFor)
                             .transition(.opacity)
                     }
@@ -1060,12 +1215,17 @@ struct ReportForecastBody: View {
             }
         }
         if let model {
+            let events = model.rows.filter { row in
+                guard let pin else { return true }
+                return row.key.split(separator: ":", maxSplits: 2).dropFirst().first.map(String.init) == pin
+            }
             Section {
-                if model.rows.isEmpty {
+                if events.isEmpty && pin != nil { Text("Nothing coming up") }
+                if events.isEmpty && pin == nil {
                     ContentUnavailableView("Nothing coming up", systemImage: "calendar.badge.clock",
                                            description: Text("Nothing is scheduled or entered for later dates. Schedule your income and bills to make this forecast more exact."))
                 }
-                ReportFold(rows: model.rows) { row in
+                ReportFold(rows: events) { row in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title).lineLimit(1)
@@ -1081,7 +1241,7 @@ struct ReportForecastBody: View {
                     .accessibilityElement(children: .combine)
                 }
             } header: {
-                ReportSectionHeader(title: String(localized: "Coming up"), aside: model.count)
+                ReportSectionHeader(title: String(localized: "Coming up"), aside: pin ?? model.count)
             } footer: {
                 Text(model.footnote).hiddenWhileUnseen()
             }

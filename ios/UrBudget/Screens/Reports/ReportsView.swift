@@ -565,10 +565,11 @@ private struct ReportKey: Hashable, Sendable {
     var accounts: [String]
     var categories: [String]
     var attempt: Int
+    var wealthAccounts: [String]? = nil
 
     var filter: JSON { ["from": .string(from), "to": .string(to), "accountIds": JSON(accounts), "categoryIds": JSON(categories)] }
     /// The same months and accounts, as the engine's investments report takes them.
-    var portfolioFilter: JSON { ["from": .string(from), "to": .string(to), "accountIds": JSON(accounts)] }
+    var portfolioFilter: JSON { ["from": .string(from), "to": .string(to), "accountIds": JSON(wealthAccounts ?? accounts)] }
 
     /// The months and filters asked for, whatever the snapshot, as one number: what the headline
     /// figures and the ring move to when it changes (`reportFiguresFor`).
@@ -841,7 +842,7 @@ private struct ReportPage: View {
     private var hasHoldings: Bool { ReportInfo.hasHoldings(store.budget) }
     /// The Investments reports are made of the engine's investments report, and the balance sheet
     /// groups what is owned with it.
-    private var wantsPortfolio: Bool { isInvestments || (id == "balance" && hasHoldings) }
+    private var wantsPortfolio: Bool { isInvestments || ((id == "balance" || id == "networth") && hasHoldings) }
     /// The months in force: those chosen, else the budget's month for a view with the strip of
     /// months over it, and the twelve ending with it for the rest.
     private var range: ReportRange { range(for: id) }
@@ -871,8 +872,17 @@ private struct ReportPage: View {
         // this month.
         let earliest = (cache.peek(version: store.version) ?? context)?.earliestMonth ?? thisMonth
         let months = ReportMath.months(of: range(for: view), earliest: earliest, today: thisMonth)
+        // Wealth applies the net-worth exclusion before the engine merges positions.
+        // A missing intersection must not be encoded as the API's "all accounts".
+        var wealth: [String]?
+        if view == "balance" || view == "netWorth" || view == "networth" {
+            let ids = (store.budget?.rows("accounts") ?? []).filter {
+                $0.flag("netWorth", true) && (chosen.accounts.isEmpty || chosen.accounts.contains($0.text("id")))
+            }.map { $0.text("id") }
+            wealth = ids.isEmpty ? [""] : ids.sorted()
+        }
         return ReportKey(version: store.version, from: months.from, to: months.to, accounts: chosen.accounts.sorted(),
-                         categories: ReportInfo.find(view).categories ? chosen.categories.sorted() : [], attempt: attempt)
+                         categories: ReportInfo.find(view).categories ? chosen.categories.sorted() : [], attempt: attempt, wealthAccounts: wealth)
     }
 
     private func scope(_ key: ReportKey) -> ReportScope {
@@ -1108,6 +1118,7 @@ private struct ReportPage: View {
                                    showNow { $0.flat = value }
                                }),
                                payees: payees(figures), payeeQuery: $payeeQuery)
+                    .id(key)
                     .opacity(report == nil ? 0 : 1)
                     .accessibilityHidden(report == nil)
                     .environment(\.reportUnseen, report == nil)
@@ -1495,6 +1506,10 @@ private struct ReportPage: View {
     /// The engine's investments report for these exact filters, as the forecast has its own figures.
     private func loadPortfolio(_ key: ReportKey) async {
         guard wantsPortfolio, portfolio?.scope != key, key.version == store.version, store.budget != nil else { return }
+        if key.wealthAccounts == [""] {
+            portfolio = ReportScoped(scope: key, value: ReportMath.parsePortfolio([:]))
+            return
+        }
         // In hand, fetched before or ahead: shown at once.
         if let held = portfolios[key] {
             portfolio = ReportScoped(scope: key, value: held)

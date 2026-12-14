@@ -335,12 +335,24 @@ struct ReportColumnChart: View {
     /// Without it the figures over the chart are left out, for a page whose own figures say them:
     /// a picked column still says its figures in a bubble.
     private var readout: Bool
-    @State private var selected: Int?
+    @State private var localIndex: Int?
+    private var pin: Binding<String?>?
+    private var selected: Int? {
+        get {
+            if let pin { return pin.wrappedValue.flatMap { full.keys.firstIndex(of: $0) } }
+            return localIndex
+        }
+        nonmutating set {
+            if let pin { pin.wrappedValue = newValue.flatMap { full.keys.indices.contains($0) ? full.keys[$0] : nil } }
+            else { localIndex = newValue }
+        }
+    }
     @State private var hidden: Set<String> = []
     @ScaledMetric(relativeTo: .caption2) private var labelSpacing: CGFloat = 52
     @Environment(\.layoutDirection) private var direction
 
-    init(model: ReportColumnModel, legend: [ReportLegendItem]? = nil, height: CGFloat = 220, readout: Bool = true) {
+    init(model: ReportColumnModel, legend: [ReportLegendItem]? = nil, height: CGFloat = 220, readout: Bool = true, pin: Binding<String?>? = nil) {
+        self.pin = pin
         full = model
         self.legend = legend
         self.height = height
@@ -373,7 +385,7 @@ struct ReportColumnChart: View {
         .onChange(of: full.keys) { selected = nil }
         .onChange(of: legend?.map(\.label)) { hidden = [] }
         // A tap anywhere off the chart lets go of the picked month.
-        .onTapAway { if selected != nil { selected = nil } }
+        .onTapAway { if pin == nil && selected != nil { selected = nil } }
     }
 
     private func value(_ series: ReportColumnSeries, _ index: Int) -> Double { index < series.values.count ? series.values[index] : 0 }
@@ -534,13 +546,25 @@ struct ReportLinesChart: View {
     private var height: CGFloat
     /// As ReportColumnChart's: without it, a picked point says its figures in a bubble.
     private var readout: Bool
-    @State private var selected: Int?
+    @State private var localIndex: Int?
+    private var pin: Binding<String?>?
+    private var selected: Int? {
+        get {
+            if let pin { return pin.wrappedValue.flatMap { full.keys.firstIndex(of: $0) } }
+            return localIndex
+        }
+        nonmutating set {
+            if let pin { pin.wrappedValue = newValue.flatMap { full.keys.indices.contains($0) ? full.keys[$0] : nil } }
+            else { localIndex = newValue }
+        }
+    }
     @State private var hidden: Set<String> = []
     @ScaledMetric(relativeTo: .caption2) private var labelSpacing: CGFloat = 52
     /// VoiceOver reads a chart point by point: it's given every day.
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
-    init(model: ReportLinesModel, legend: [ReportLegendItem]? = nil, height: CGFloat = 220, readout: Bool = true) {
+    init(model: ReportLinesModel, legend: [ReportLegendItem]? = nil, height: CGFloat = 220, readout: Bool = true, pin: Binding<String?>? = nil) {
+        self.pin = pin
         full = model
         self.legend = legend
         self.height = height
@@ -573,7 +597,7 @@ struct ReportLinesChart: View {
         .onChange(of: full.keys) { selected = nil }
         .onChange(of: legend?.map(\.label)) { hidden = [] }
         // A tap anywhere off the chart lets go of the picked month.
-        .onTapAway { if selected != nil { selected = nil } }
+        .onTapAway { if pin == nil && selected != nil { selected = nil } }
     }
 
     private func points() -> [ReportLinePoint] {
@@ -728,6 +752,8 @@ struct ReportDonut: View {
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 200
     @Environment(\.reportFiguresFor) private var figuresFor
 
+    var clearOnTapAway = true
+    var fixedCenter = false
     var body: some View {
         let shown = slices.filter { $0.value > 0 }
         let side = min(size, largest)
@@ -767,7 +793,7 @@ struct ReportDonut: View {
                 .animation(.smooth(duration: 0.45), value: figuresFor)
             }
             VStack(spacing: 1) {
-                if let chosen {
+                if let chosen, !fixedCenter {
                     Text(chosen.valueText).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                     Text("\(chosen.label) · \(ReportMath.share(chosen.value, total))").font(.caption).foregroundStyle(Color.secondary)
                         .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
@@ -789,7 +815,7 @@ struct ReportDonut: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .sensoryFeedback(.selection, trigger: picked)
         .accessibilityAction(named: Text(openLabel)) { if let chosen, opens { onOpen?(chosen.key) } }
-        .onTapAway { if picked != nil { onPick?(nil) } }
+        .onTapAway { if clearOnTapAway && picked != nil { onPick?(nil) } }
     }
 
     private func canOpen(_ key: String) -> Bool { onOpen != nil && key != "__other" }

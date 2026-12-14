@@ -400,9 +400,9 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(lines.map(\.section), ["Cash and bank", "Overdrawn accounts", "Credit cards", "Accounts in credit", "Other investments", "Other assets"])
         XCTAssertEqual(lines[1], ReportSheetLine(account: lines[1].account, section: "Overdrawn accounts", debt: true, start: -100, end: 200))
         let view = ReportMath.balanceSheetView(report, ctx, accounts: [])
-        XCTAssertEqual(view.tiles.map(\.value), ["53.00", "17.00", "36.00", "32.1%", "50.00"])
+        XCTAssertEqual(view.tiles.map(\.value), ["53.00", "17.00", "36.00", "32.1%", "50.00", "50.00", "0.00", "2.5"])
         XCTAssertEqual(view.tiles[2].note, "+5.00 in this period")
-        XCTAssertEqual(view.tiles[4].note, "2.5 months of spending")
+        XCTAssertEqual(view.tiles[7].label, "Months of budget spending")
         XCTAssertEqual(view.own.map(\.label), ["Cash and bank", "Accounts in credit"])
         XCTAssertEqual(view.own.map(\.detail), ["94.3%", "5.7%"])
         XCTAssertEqual(view.owe.map(\.label), ["Credit cards", "Overdrawn accounts"])
@@ -1497,6 +1497,23 @@ final class ReportsTests: XCTestCase {
         """)
         let model = HoldingsPage.model(page, period: "1y", sort: "value", currency: "USD")
         XCTAssertEqual(model.holdings.map(\.line), ["ETF · VWRA · 120.5 × 141.9087 USD", "Stock · AAPL · 10 × 250 USD", "X · 1 × 1 USD"])
+    }
+
+    func testPerformancePinPreservesFullPeriodAndDoesNotInventRates() throws {
+        let ctx = investingBudget()
+        var held = try portfolio()
+        let original = ReportMath.performanceView(held, ctx, today: today)
+        let month = held.months[0].month
+        let account = try XCTUnwrap(held.months[0].byAccount.entries.first)
+        held.months[0].split = [account.key: ReportMonthSplit(start: account.value - 20_000, put: 50_000, gain: -30_000)]
+        held.months[0].rate = nil
+        let view = ReportMath.performanceView(held, ctx, today: today)
+        XCTAssertEqual(view.tiles, original.tiles)
+        XCTAssertEqual(view.accounts, original.accounts)
+        XCTAssertEqual(view.monthRows[month]?.first?.key, account.key)
+        XCTAssertTrue(view.monthRows[month]?.first?.subtitle?.contains("-300.00") == true)
+        XCTAssertNil(view.returns?.series.first?.values[0])
+        XCTAssertTrue(original.monthRows.isEmpty)
     }
 
     func testInvestmentsReportsAreBuiltFromThePortfolio() throws {
