@@ -351,6 +351,54 @@
 .target-bar.funded i {
   background: color-mix(in srgb, var(--positive) 50%, transparent);
 }
+.target-bar.optional i {
+  background: var(--muted);
+}
+.target-progress-label {
+  display: block;
+  font-size: 0.9em;
+  margin-top: 2px;
+}
+.detail-list > .target-figures {
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.target-figures dd {
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+}
+/* Bordered like the buttons beside it; on, its icon takes the accent, as a switch would. */
+.target-bars-toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+.available-indicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.available-progress {
+  transform: rotate(-90deg);
+}
+.available-progress .sector {
+  transition: stroke-dasharray 0.3s var(--ease);
+}
+.available-indicator.changed {
+  animation: mark-in 0.2s var(--ease);
+}
+@keyframes mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .available-progress .sector {
+    transition: none;
+  }
+  .available-indicator.changed {
+    animation: none;
+  }
+}
 .target-bar.over i {
   background: var(--negative);
 }
@@ -698,6 +746,13 @@
 .category-name > .target-bar.none {
   display: none;
 }
+/* When the text is hidden, give its column back to the meter. At smaller
+   widths the meter already sits under the name and takes the entire row. */
+@container (width > 400px) {
+  .category-name:has(> .row-status:empty) > .target-bar {
+    grid-column: 2 / -1;
+  }
+}
 /* What's left to do sits beside the Assigned amount it's about, right-aligned: the amount in
    colour, the word quiet. */
 .row-status {
@@ -767,10 +822,16 @@
 /* Too narrow for the status at all: the pill's colour, its tooltip and the inspector still say
    what's needed. */
 @container (max-width: 200px) {
-  .category-name > .row-status {
+  .category-name > :is(.row-status, .snoozed) {
     display: none;
   }
+  .category-name > .name,
   .category-name:has(> .target-bar.none) > .name {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 400px) {
+  .category-name:has(> .row-status:empty) > .name {
     grid-column: 1 / -1;
   }
 }

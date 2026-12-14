@@ -574,15 +574,31 @@
   display: block;
   height: 14px;
 }
+.section-bar, .bar-list-track.signed {
+  position: relative;
+  direction: ltr;
+}
+.report-zero-axis {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--muted);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
 .bar-list-track i {
   display: block;
   height: 100%;
   /* New figures grow or shrink the bar from where it was. */
-  transition: width 0.45s cubic-bezier(0.2, 0.7, 0.3, 1);
+  transition: width 0.45s cubic-bezier(0.2, 0.7, 0.3, 1), margin-left 0.45s cubic-bezier(0.2, 0.7, 0.3, 1);
   border-start-start-radius: 0;
   border-start-end-radius: 4px;
   border-end-end-radius: 4px;
   border-end-start-radius: 0;
+}
+.bar-list-track.signed i.below {
+  border-radius: 4px 0 0 4px;
 }
 
 /* Tables under charts */
@@ -1342,5 +1358,300 @@ rect.heat-cell.selectable {
   .month-strip-columns i,
   .bar-list-track i {
     transition: none;
+  }
+}
+
+/* Choosing a point inside a report: a month or day stepper over the chart, with what that point
+   says beside it. The stepper matches the period bar's; the readout fades in for each new point. */
+.report-points {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-block: 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+.report-points .period-step > button {
+  width: 30px;
+  padding: 0;
+}
+.report-points select {
+  max-width: 100%;
+  min-width: 140px;
+}
+.point-readout {
+  color: var(--text-2);
+  font-size: 12.5px;
+  unicode-bidi: isolate;
+}
+.point-readout:empty {
+  display: none;
+}
+.report-points .link-button {
+  font-size: 12.5px;
+}
+
+/* One holding: its figures in a row of small tiles, then who holds it and what it paid. */
+.holding-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.holding-inspector .holding-what {
+  margin: -6px 0 0;
+  color: var(--text-2);
+}
+.holding-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.holding-figures > div {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+.holding-figures dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.holding-figures dd {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.holding-figures dd.negative {
+  color: var(--negative);
+}
+.holding-figures dd.positive {
+  color: var(--positive);
+}
+.holding-figures dd.holding-note {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.holding-inspector h3 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.holding-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.holding-table td {
+  padding: 8px 0;
+  border-block-start: 1px solid var(--border);
+  vertical-align: top;
+}
+.holding-table td.num {
+  text-align: end;
+}
+.holding-table small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.holding-table .link-button {
+  padding: 0;
+}
+
+/* "Details", "Investment change" and the like: a chevron that turns as they open. */
+.report-disclosure {
+  padding-block: 4px;
+}
+.report-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 5px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.report-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.report-disclosure > summary::before {
+  width: 6px;
+  height: 6px;
+  margin-inline: 2px 4px;
+  border-block-start: 1.5px solid currentColor;
+  border-inline-end: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  content: "";
+}
+[dir="rtl"] .report-disclosure > summary::before {
+  transform: rotate(-45deg);
+}
+.report-disclosure[open] > summary::before {
+  transform: rotate(135deg);
+}
+[dir="rtl"] .report-disclosure[open] > summary::before {
+  transform: rotate(-135deg);
+}
+.report-disclosure > summary:hover {
+  color: var(--accent);
+}
+.report-disclosure > :not(summary) {
+  margin-block: 6px 0;
+}
+
+/* A pinned month's categories, under its stepper: a ranked list, narrower than the chart. */
+.point-breakdown {
+  max-width: 640px;
+  margin-block: 4px 12px;
+}
+.point-breakdown > .link-button {
+  margin-block-start: 4px;
+}
+
+/* What's picked in a chart, its rows and cells: one tint, opaque, so sticky cells show it too. */
+.report-body tr[data-picked="true"] > *,
+.report-body td[data-picked="true"],
+.bar-list button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--series-1) 12%, var(--surface));
+}
+/* The row a chart beside it points at: the hover's own tint. */
+.bar-list button[data-linked] {
+  background: var(--hover);
+}
+
+/* A Balance sheet section opens its rows under it; its chevron turns to point at them. */
+.sheet-section {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sheet-section > svg {
+  flex: none;
+  color: var(--muted);
+}
+.sheet-section[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.section-bar {
+  display: block;
+  height: 5px;
+  margin-block-start: 5px;
+  margin-inline-start: 20px;
+  direction: ltr;
+}
+.section-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.section-bar.narrow {
+  display: none;
+}
+/* Too narrow for the two charts beside the statement (the report's own width, sidebar or not):
+   each section's bar stands in for them, under its name. */
+@container (max-width: 720px) {
+  .report-pair.sheet-charts {
+    display: none;
+  }
+  .section-bar.narrow {
+    display: block;
+  }
+}
+
+/* A pinned point: a tinted band with a mark under it (columns), or a line with its dots (lines). */
+.chart-pin {
+  pointer-events: none;
+}
+.chart-pin-band {
+  fill: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.chart-pin-mark {
+  fill: var(--accent);
+}
+.chart-pin-line {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.chart-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin-inline: -5px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chart-legend button:hover {
+  background: var(--hover);
+}
+.chart-legend button[aria-pressed="false"] {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.chart-legend button[aria-pressed="false"] i {
+  opacity: 0.35;
+}
+
+.report-card .report-preview {
+  display: block;
+  min-height: 1.4em;
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A point's figures fade in where the last ones were; the pin glides from point to point. */
+  .point-readout {
+    animation: fresh-figure 0.16s ease-out;
+  }
+  .chart-pin {
+    animation: fresh-figure 0.12s ease-out;
+  }
+  .chart-pin.glide,
+  .chart-pin.glide > * {
+    transition: transform 0.16s var(--ease);
+  }
+  .point-breakdown {
+    animation: fresh-figure 0.16s ease-out;
+  }
+  /* Value, Gain and Return trade places with a short crossfade. */
+  .chart-swap {
+    animation: fresh-figure 0.15s ease-out;
+  }
+  .report-disclosure > summary::before,
+  .sheet-section > svg {
+    transition: transform 0.19s var(--ease);
+  }
+  .report-disclosure[open] > :not(summary),
+  .report-table .sheet-child {
+    animation: reveal-row 0.2s var(--ease);
+  }
+  .section-bar i {
+    transition: width 0.24s var(--ease), margin-left 0.24s var(--ease);
+  }
+  .bar-list button,
+  .report-body tr > *,
+  .chart-legend button {
+    transition: background-color 0.11s var(--ease), color 0.11s var(--ease);
+  }
+}
+@keyframes reveal-row {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
   }
 }

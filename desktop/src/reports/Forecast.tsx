@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { PointControls, usePoint } from "./Inspection";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { read } from "../bridge";
 import { Legend, LinesChart } from "../charts/Charts";
 import { editableAmount, evaluateAmount, formatDate, money, ordinal, shiftDate } from "../format";
@@ -230,14 +231,16 @@ export function Forecast({
   const start = today();
   const through = shiftDate(start, 0, Number(ahead));
   const { data, current, slow, error, retry } = useForecast(budget, accounts, start, through);
-  useEffect(() => setPending({}), [data]);
+  // Clear the prior snapshot's draft before the replacement becomes interactive.
+  // A deferred reset could discard the first edit made immediately after loading.
+  useLayoutEffect(() => setPending({}), [data]);
   // Once this span is in, the others are worked out ahead, so switching between them doesn't wait.
   const accountKey = [...accounts].sort().join();
   useEffect(() => {
     if (!current) return;
     const stops = (["3", "6", "12"] as const)
       .filter((span) => span !== ahead)
-      .map((span) => warmForecast(budget, accounts, start, shiftDate(start, 0, Number(span)), { after: 0 }));
+      .map((span) => warmForecast(budget, accounts, start, shiftDate(start, 0, Number(span))));
     return () => stops.forEach((stop) => stop());
   }, [budget, current, ahead, accountKey, start]);
   // Another span's figures can't stand in while these are read: their room is kept.
@@ -247,8 +250,24 @@ export function Forecast({
     [data, accounts, start, through],
   );
 
+  const [showKnown, setShowKnown] = useState(true);
+  const point = usePoint(view?.days ?? [], undefined, accountKey);
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useVirtualRows(scroller, view?.rows.length ?? 0, ROW);
+  // A day pinned on the chart brings its first row (or the next one after it) into the list's
+  // view, when it isn't there already; the rows are virtual, so there's nothing to scroll to.
+  useEffect(() => {
+    const box = scroller.current;
+    if (!point.selected || !box || !view) return;
+    const at = view.rows.findIndex((r) => r.date >= point.selected!);
+    if (at < 0) return;
+    const top = at * ROW;
+    const header = (box.querySelector("thead") as HTMLElement | null)?.offsetHeight ?? 0;
+    if (top >= box.scrollTop && top + ROW <= box.scrollTop + box.clientHeight - header) return;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    box.scrollTo({ top: Math.max(0, top - ROW), behavior: still ? "auto" : "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new pin moves the list; new figures for the same day leave it.
+  }, [point.selected]);
   const table = useReportColumns("forecast", 5, 130);
   const rangeControl = <Tabs<"3" | "6" | "12">
     label={t("How far ahead")} value={ahead} onChange={setAhead}
@@ -318,7 +337,7 @@ export function Forecast({
           },
           {
             label: t("Lowest point"),
-            value: fmt(forecast[low]),
+            value: <button className="link-button" onClick={() => point.onSelect(view.days[low])}>{fmt(forecast[low])}</button>,
             tone: forecast[low] < 0 ? "negative" : undefined,
             note: low === 0 ? t("today") : formatDate(view.days[low]),
           },
@@ -338,11 +357,12 @@ export function Forecast({
         aside={rangeControl}
       >
         <Held when={held}>
-        <LinesChart
+        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known transactions only")} {money(view.knownLine[point.index])}</>}</PointControls>
+        <LinesChart selection={point}
           keys={view.days}
           series={[
             { key: "forecast", label: t("Forecast"), color: SERIES(0), values: forecast },
-            { key: "known", label: t("Known transactions only"), color: SERIES(1), values: view.knownLine, dashed: true },
+            ...(showKnown ? [{ key: "known", label: t("Known transactions only"), color: SERIES(1), values: view.knownLine, dashed: true }] : []),
           ]}
           label={tn(
             Number(ahead),
@@ -364,7 +384,8 @@ export function Forecast({
         <Legend
           items={[
             { label: t("Forecast"), color: SERIES(0), line: true },
-            { label: t("Known transactions only"), color: SERIES(1), line: true, dashed: true },
+            { key: "known", label: t("Known transactions only"), color: SERIES(1), line: true, dashed: true,
+              visible: showKnown, toggle: () => setShowKnown(v => !v) },
           ]}
         />
         <div className="forecast-assumption">
@@ -426,8 +447,8 @@ export function Forecast({
                   const e = r.event;
                   const p = r.planned;
                   return (
-                    <tr key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
-                      <td>{formatDate(r.date)}</td>
+                    <tr data-picked={point.selected === r.date} key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
+                      <td><button className="link-button" onClick={() => point.onSelect(r.date)}>{formatDate(r.date)}</button></td>
                       <td>
                         {e ? (e.payee || t("No payee")) : p?.categoryId ? category(p.categoryId) : t("Income")}
                         {e ? (!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>)

@@ -47,7 +47,7 @@ internal class PadState(initialCents: Long?) {
     val cents: Long? get() = parsed
     val isSum: Boolean get() = sum
     /** The text with the budget's decimal mark. */
-    fun display(): String = text.replace(".", Money.decimalMark())
+    fun display(): String = Money.expression(text)
 }
 
 @Composable

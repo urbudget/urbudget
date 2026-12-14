@@ -1,15 +1,21 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A card's title over the list section, with an optional line under it.
 struct ReportSectionHeader: View {
     var title: String
     var aside: String? = nil
     @Environment(\.reportUnseen) private var unseen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.headline).foregroundStyle(Color.primary)
-            if let aside { Text(aside).font(.footnote).foregroundStyle(Color.secondary) }
+            // A month pinned or stepped to rolls its name in; with Reduce Motion it is simply there.
+            if let aside {
+                Text(aside).font(.footnote).foregroundStyle(Color.secondary)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+            }
         }
         .opacity(unseen ? 0 : 1)
         .textCase(nil)
@@ -92,6 +98,8 @@ struct ReportActions {
     /// The navigation value for the transactions behind a figure, in the page's range and filters.
     var drill: (ReportDrillTarget) -> ReportNav
     var navigate: (ReportNav) -> Void
+    /// The navigation value for one month's balance sheet, in the page's account filter.
+    var statement: (String) -> ReportNav
     var toggleChart: (String) -> Void
     var scrollTo: (String) -> Void
 }
@@ -188,7 +196,7 @@ struct ReportBodyView: View {
         case .incomeExpense(let model): ReportIncomeExpenseBody(model: model)
         case .income(let model): ReportIncomeBody(model: model, actions: actions)
         case .cashflow(let model): ReportCashFlowBody(model: model)
-        case .networth(let model): ReportNetWorthBody(model: model)
+        case .networth(let model): ReportNetWorthBody(model: model, actions: actions)
         case .balance(let model): ReportBalanceSheetBody(model: model)
         case .balances(let model): ReportBalancesBody(model: model, actions: actions)
         case .age(let model): ReportAgeBody(model: model)
@@ -395,6 +403,8 @@ private struct ReportOverTimeBody: View {
     var model: ReportOverTimeModel
     @Binding var byGroup: Bool
 
+    @State private var pin: String?
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
@@ -404,7 +414,8 @@ private struct ReportOverTimeBody: View {
             }
             .pickerStyle(.segmented)
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend)
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
@@ -573,11 +584,14 @@ private struct ReportTableSections: View {
 private struct ReportIncomeExpenseBody: View {
     var model: ReportIncomeExpenseModel
 
+    @State private var pin: String?
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend)
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
@@ -586,12 +600,12 @@ private struct ReportIncomeExpenseBody: View {
             Text(model.help).hiddenWhileUnseen()
         }
         Section {
-            ReportLinesChart(model: model.rate, height: 200).padding(.vertical, 6)
+            ReportLinesChart(model: model.rate, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Budget surplus rate"), aside: String(localized: "Surplus as a share of income"))
         }
         Section {
-            ReportLinesChart(model: model.cumulative, height: 200).padding(.vertical, 6)
+            ReportLinesChart(model: model.cumulative, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Cumulative budget surplus"), aside: String(localized: "Surplus added up"))
         }
@@ -655,11 +669,14 @@ private struct ReportIncomeBody: View {
 private struct ReportCashFlowBody: View {
     var model: ReportCashFlowModel
 
+    @State private var pin: String?
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend)
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
@@ -668,7 +685,7 @@ private struct ReportCashFlowBody: View {
             Text(model.help).hiddenWhileUnseen()
         }
         Section {
-            ReportLinesChart(model: model.running, height: 200).padding(.vertical, 6)
+            ReportLinesChart(model: model.running, height: 200, pin: $pin).padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Running total"), aside: String(localized: "Net flow added up"))
         }
@@ -682,12 +699,18 @@ private struct ReportCashFlowBody: View {
 
 private struct ReportNetWorthBody: View {
     var model: ReportNetWorthModel
+    var actions: ReportActions
+
+    @State private var pin: String?
 
     var body: some View {
+        // A month pinned counts only while it is among these figures' months.
+        let pinned = ReportMath.validPin(pin, in: model.chart.keys)
         ReportTilesSection(tiles: model.tiles)
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend)
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
@@ -695,42 +718,372 @@ private struct ReportNetWorthBody: View {
         }
         Section {
             VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.change, legend: model.changeLegend, height: 200)
+                ReportColumnChart(model: model.change, legend: model.changeLegend, height: 200, pin: $pin)
             }
             .padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Change each month"))
         }
         Section {
-            ReportFigureList(rows: model.accounts)
+            if let pinned, let rows = model.monthRows(pinned) {
+                ForEach(rows.prefix(4)) { ReportFigureRowView(row: $0) }
+                ReportFigureList(rows: Array(rows.dropFirst(4)))
+            } else { ReportFigureList(rows: model.accounts) }
+            if let scope = model.performance {
+                let report = String(localized: "Net worth")
+                NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: pinned, origin: String(localized: "From \(report)")))) {
+                    Text("View performance")
+                }
+            }
+            if let pinned {
+                NavigationLink(value: actions.statement(pinned)) { Text("View balance sheet") }
+            }
         } header: {
-            ReportSectionHeader(title: String(localized: "By account"), aside: model.dates)
+            ReportSectionHeader(title: String(localized: "By account"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.dates)
         }
+    }
+}
+
+/// The pinned key's own title ("August 2026"), never the raw key.
+private func pinTitle(_ pin: String?, keys: [String], titles: [String]) -> String? {
+    guard let pin, let index = keys.firstIndex(of: pin), titles.indices.contains(index) else { return nil }
+    return titles[index]
+}
+
+extension ReportMath {
+    /// A pinned month or day while it is still among the chart's keys, else nothing: another range
+    /// or new figures that leave it out show the whole range, and never filter to a missing point.
+    static func validPin(_ pin: String?, in keys: [String]) -> String? {
+        guard let pin, keys.contains(pin) else { return nil }
+        return pin
+    }
+}
+
+/// What a page loads by: the budget's snapshot and the times Retry was asked.
+private struct ReportPageLoad: Hashable {
+    var version: Int
+    var attempt: Int
+}
+
+/// One month's balance sheet, from a point pinned on a report. It leaves the report's shared
+/// period and filters untouched, and works its request out when it loads: an edit meanwhile
+/// loads it again, with the statement on screen kept until the new one is in.
+struct MonthlyStatement: View {
+    let request: ReportStatementRequest
+    var cache: ReportBudgetCache
+    @Environment(BudgetStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var statement: ReportBalanceSheetModel?
+    @State private var failure: String?
+    @State private var attempt = 0
+    @State private var slow = false
+
+    var body: some View {
+        let waiting = statement == nil && failure == nil
+        List {
+            if let statement { ReportBalanceSheetBody(model: statement) }
+            else if let failure {
+                Text(failure)
+                Button("Retry report") {
+                    self.failure = nil
+                    attempt += 1
+                }
+            } else if slow { ProgressRow(text: nil) }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: statement == nil)
+        .navigationTitle("Balance sheet")
+        .navigationBarTitleDisplayMode(.inline)
+        .whenSlow(waiting, $slow)
+        .task(id: ReportPageLoad(version: store.version, attempt: attempt)) { await load() }
+    }
+
+    private func load() async {
+        guard let budget = store.budget else { return }
+        let version = store.version
+        let month = request.month
+        let accounts = request.accounts
+        let filter: JSON = ["from": .string(month), "to": .string(month), "accountIds": JSON(accounts), "categoryIds": JSON([String]())]
+        let wealth = ReportMath.wealthAccounts(budget, chosen: Set(accounts))
+        do {
+            let raw = try await store.query("reports", filter)
+            var report: JSON?
+            if wealth != [""], ReportInfo.hasHoldings(budget) {
+                report = try? await store.query("investmentsReport", ["today": .string(Dates.today), "from": .string(month), "to": .string(month), "accountIds": JSON(wealth)])
+            }
+            // Another snapshot meanwhile: its own load takes over, and this one says nothing.
+            guard !Task.isCancelled, version == store.version else { return }
+            let cache = cache
+            let investments = report
+            let built = await Task.detached(priority: .userInitiated) { () -> ReportBalanceSheetModel? in
+                let data = ReportMath.parseReport(raw)
+                guard !data.months.isEmpty else { return nil }
+                return ReportMath.balanceSheetView(data, cache.get(version: version, budget: budget),
+                    accounts: Set(accounts), portfolio: investments.map { ReportMath.parsePortfolio($0) })
+            }.value
+            guard !Task.isCancelled, version == store.version else { return }
+            statement = built
+            failure = built == nil ? String(localized: "Nothing to show") : nil
+        } catch {
+            guard !Task.isCancelled, version == store.version, !(error is CancellationError) else { return }
+            failure = BudgetStore.readable(error)
+        }
+    }
+}
+
+/// Performance for the tracked accounts and months a figure counted, opened from it, with its
+/// way to the report itself and its own export of exactly those accounts and months. It is
+/// worked out when it opens, not with the report it came from.
+struct LinkedPerformance: View {
+    var link: ReportPerformanceLink
+    var cache: ReportBudgetCache
+    @Environment(BudgetStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var model: ReportPerformanceModel?
+    @State private var loadFailure: String?
+    @State private var attempt = 0
+    @State private var slow = false
+    @State private var file: TextFile?
+    @State private var exporting = false
+    /// An export asked for and not yet back: another tap waits for it.
+    @State private var exportRunning = false
+    @State private var failure: String?
+
+    private var params: JSON {
+        ["today": .string(Dates.today), "from": .string(link.scope.from), "to": .string(link.scope.to), "accountIds": JSON(link.scope.accounts)]
+    }
+
+    var body: some View {
+        let waiting = model == nil && loadFailure == nil
+        List {
+            Section {
+                NavigationLink(value: ReportNav.report("performance", group: nil)) { Text("Use report settings") }
+                Button("Export CSV") { export() }.disabled(exportRunning)
+                if let failure { Text(failure).foregroundStyle(Color.secondary) }
+            } header: { Text(model.map { link.origin + " · " + $0.dates } ?? link.origin) }
+            if let model {
+                ReportPerformanceBody(model: model, pin: link.pin)
+            } else if let loadFailure {
+                Section {
+                    Text(loadFailure)
+                    Button("Retry report") {
+                        self.loadFailure = nil
+                        attempt += 1
+                    }
+                }
+            } else if slow {
+                Section { ProgressRow(text: nil) }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model == nil)
+        .navigationTitle("Performance")
+        .navigationBarTitleDisplayMode(.inline)
+        .whenSlow(waiting, $slow)
+        .task(id: ReportPageLoad(version: store.version, attempt: attempt)) { await load() }
+        .fileExporter(isPresented: $exporting, document: file, contentType: .commaSeparatedText, defaultFilename: "urbudget-investments.csv") {
+            if case .failure(let error) = $0 { failure = error.localizedDescription }
+        }
+    }
+
+    private func load() async {
+        guard let budget = store.budget, !link.scope.accounts.isEmpty else { return }
+        let version = store.version
+        do {
+            let json = try await store.query("investmentsReport", params)
+            guard !Task.isCancelled, version == store.version else { return }
+            let cache = cache
+            let built = await Task.detached(priority: .userInitiated) {
+                ReportMath.performanceView(ReportMath.parsePortfolio(json), cache.get(version: version, budget: budget), today: Dates.today)
+            }.value
+            guard !Task.isCancelled, version == store.version else { return }
+            model = built
+            loadFailure = nil
+        } catch {
+            guard !Task.isCancelled, version == store.version, !(error is CancellationError) else { return }
+            loadFailure = BudgetStore.readable(error)
+        }
+    }
+
+    /// The CSV of the budget as it is when asked, for these accounts and months.
+    private func export() {
+        guard !link.scope.accounts.isEmpty, !exportRunning else { return }
+        let params = params
+        let owner = store.pageOwner
+        failure = nil
+        exportRunning = true
+        Task {
+            defer { exportRunning = false }
+            do {
+                let csv = try await store.query("investmentsCsv", params)
+                // Another budget opened meanwhile: this one's file isn't offered.
+                guard store.pageOwner == owner else { return }
+                file = TextFile(data: Data(csv.string.utf8))
+                exporting = true
+            } catch { failure = BudgetStore.readable(error) }
+        }
+    }
+}
+
+/// The arrows either side of what's pinned: back and forward a point, mirrored in Arabic as the
+/// period's arrows are (only the chart itself runs left to right). Between them, the point's name,
+/// which opens the list of them (or, over a day-by-day chart, lets go of it: a list of hundreds of
+/// days is no help).
+private struct PointStepper: View {
+    let keys: [String]
+    let titles: [String]
+    @Binding var pin: String?
+    /// Whether the points are days, for VoiceOver's name for the arrows.
+    var days = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let pinned = ReportMath.validPin(pin, in: keys)
+        let index = pinned.flatMap { keys.firstIndex(of: $0) }
+        let title = index.map { titles.indices.contains($0) ? titles[$0] : keys[$0] }
+        HStack {
+            Button { step(to: keys[(index ?? keys.count) - 1]) } label: {
+                Image(systemName: "chevron.backward").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(days ? Text("Previous day") : Text("Previous month"))
+            .disabled(keys.isEmpty || index == 0)
+            Spacer(minLength: 4)
+            if days {
+                HStack(spacing: 6) {
+                    label(title)
+                    if pinned != nil {
+                        Button { step(to: nil) } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondary)
+                        }
+                        .accessibilityLabel("Clear")
+                    }
+                }
+            } else {
+                Menu {
+                    Picker("Show", selection: Binding(get: { pinned }, set: { step(to: $0) })) {
+                        Text("Whole range").tag(String?.none)
+                        ForEach(keys.indices, id: \.self) { i in
+                            Text(titles.indices.contains(i) ? titles[i] : keys[i]).tag(Optional(keys[i]))
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        label(title)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                    }
+                }
+                .accessibilityLabel(title ?? String(localized: "Whole range"))
+            }
+            Spacer(minLength: 4)
+            Button { step(to: keys[(index ?? -1) + 1]) } label: {
+                Image(systemName: "chevron.forward").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(days ? Text("Next day") : Text("Next month"))
+            .disabled(keys.isEmpty || index == keys.count - 1)
+        }
+        .buttonStyle(.borderless)
+        // Figures that leave the pinned point out let go of it; one still among them stays.
+        .onChange(of: keys) { _, keys in
+            if let pin, !keys.contains(pin) { self.pin = nil }
+        }
+    }
+
+    private func label(_ title: String?) -> some View {
+        Text(title ?? String(localized: "Whole range"))
+            .fontWeight(.semibold).monospacedDigit().lineLimit(1)
+            .contentTransition(reduceMotion ? .identity : .numericText())
+    }
+
+    /// One point on: the marker moves to it and its figures follow, in one short step.
+    private func step(to key: String?) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pin = key }
+    }
+}
+
+struct SecurityPage: View {
+    var detail: SecurityDetail
+    var accounts: Set<String>? = nil
+
+    var body: some View {
+        let positions = detail.positions.filter { accounts?.contains($0.key) ?? true }
+        let payments = detail.payments.filter { row in
+            guard let accounts else { return true }
+            return row.positionAccount.map(accounts.contains) ?? false
+        }
+        List {
+            Section { ForEach(detail.summary(for: accounts)) { ReportFigureRowView(row: $0) } }
+            if !positions.isEmpty {
+                Section("By account") {
+                    ForEach(positions) { row in
+                        NavigationLink(value: ReportNav.holdings(row.key)) { ReportFigureRowView(row: row) }
+                    }
+                }
+            }
+            if !payments.isEmpty {
+                Section("Dividends") { ForEach(payments) { ReportFigureRowView(row: $0) } }
+            }
+        }.navigationTitle(detail.title).navigationBarTitleDisplayMode(.inline)
     }
 }
 
 private struct ReportBalanceSheetBody: View {
     var model: ReportBalanceSheetModel
+    @State private var byAccount = false
 
     var body: some View {
-        ReportTilesSection(tiles: model.tiles)
-        side(String(localized: "What you own"), total: model.ownTotal, rows: model.own, empty: String(localized: "No assets."), color: 0)
-        side(String(localized: "What you owe"), total: model.oweTotal, rows: model.owe, empty: String(localized: "Nothing owed."), color: 1)
-        ReportTableSections(key: "statement", rows: model.statement, header: String(localized: "reports.section.statement", defaultValue: "Statement", comment: "Balance sheet section listing each account."), aside: "\(model.statementAside)\n\(model.dates)", footer: model.help)
-    }
-
-    private func side(_ title: String, total: String, rows: [ReportBarRow], empty: String, color: Int) -> some View {
+        ReportTilesSection(tiles: Array(model.tiles.prefix(3)))
         Section {
-            if rows.isEmpty { Text(empty).foregroundStyle(Color.secondary) }
-            ReportFold(rows: rows) { ReportBarRowView(row: $0, defaultColor: color) }
-        } header: {
-            HStack(alignment: .firstTextBaseline) {
-                ReportSectionHeader(title: title)
-                Spacer()
-                Text(total).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
+            DisclosureGroup("Details") {
+                ForEach(model.tiles.dropFirst(3), id: \.label) { tile in
+                    LabeledContent(tile.label, value: tile.value)
+                }
+                Text(model.help).font(.footnote).foregroundStyle(.secondary)
             }
-            .accessibilityElement(children: .combine)
-            .hiddenWhileUnseen()
+            Picker("Show", selection: $byAccount) {
+                Text("Asset class").tag(false)
+                Text("By account").tag(true)
+            }.pickerStyle(.segmented)
+        } header: { Text(model.dates).hiddenWhileUnseen() }
+        ForEach(reportRowSections(byAccount ? model.byAccount : model.statement, key: "statement")) { section in
+            Section {
+                ForEach(Array(section.rows.enumerated()), id: \.element.id) { i, row in
+                    if row.style == .group {
+                        let children = Array(section.rows.dropFirst(i+1).prefix { $0.style == .child })
+                        DisclosureGroup {
+                            ReportFold(rows: children) { child in
+                                if let key = child.security, let detail = model.securities[key] {
+                                    NavigationLink(value: ReportNav.security(ReportSecurityLink(detail: detail, accounts: child.positionAccount.map { Set([$0]) }))) {
+                                        ReportFigureRowView(row: child)
+                                    }
+                                } else { ReportFigureRowView(row: child) }
+                            }
+                        } label: {
+                            VStack {
+                                ReportFigureRowView(row: row)
+                                if let bar = row.bar {
+                                    GeometryReader { proxy in
+                                        let origin = proxy.size.width * row.barOrigin
+                                        let width = proxy.size.width * abs(bar)
+                                        ZStack(alignment: .leading) {
+                                            Rectangle().fill(Color.clear)
+                                            Capsule().fill(ReportPalette.color(bar < 0 ? ReportColors.negative : row.barColor))
+                                                .frame(width: width, height: 5)
+                                                .offset(x: bar < 0 ? origin - width : origin)
+                                            Rectangle().fill(Color.secondary).frame(width: 1)
+                                                .offset(x: max(0, min(proxy.size.width - 1, origin)))
+                                        }
+                                    }.frame(height: 10).environment(\.layoutDirection, .leftToRight).accessibilityHidden(true)
+                                }
+                            }
+                        }
+                    } else if row.style == .note, let scope = model.performance {
+                        DisclosureGroup("Investment change") {
+                            ForEach(model.investmentRows) { ReportFigureRowView(row: $0) }
+                            NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: nil, origin: String(localized: "From Balance sheet")))) {
+                                Text("View performance")
+                            }
+                        }
+                    } else if row.style != .child { ReportFigureRowView(row: row) }
+                }
+            } header: { if let title = section.title { Text(title).hiddenWhileUnseen() } }
         }
     }
 }
@@ -791,17 +1144,30 @@ private struct ReportBalancesBody: View {
 private struct ReportAgeBody: View {
     var model: ReportAgeModel
 
+    @State private var pin: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
         Section {
-            ReportLinesChart(model: model.chart).padding(.vertical, 6)
+            ReportLinesChart(model: model.chart, pin: $pin).padding(.vertical, 6)
+            PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
         } header: {
             ReportSectionHeader(title: String(localized: "Cash age at the end of each month"))
         } footer: {
             Text("How long money sits in your cash accounts before you spend it: the average age of the last ten cash outflows, first in, first out, to the nearest day. Until there are ten, the missing ones count as zero days. It is an estimate when opening balances have no known dates.").hiddenWhileUnseen()
         }
         Section {
-            ReportFigureList(rows: model.rows)
+            ReportFold(rows: model.rows) { row in
+                let on = pin == row.key
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pin = on ? nil : row.key }
+                } label: {
+                    ReportFigureRowView(row: row).background(on ? Color.urAccent.opacity(0.12) : .clear)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
         } header: {
             ReportSectionHeader(title: String(localized: "By month"))
         }
@@ -827,28 +1193,57 @@ private struct ReportNotes: View {
 private struct ReportPerformanceBody: View {
     var model: ReportPerformanceModel
 
+    @State private var pin: String?
+
+    init(model: ReportPerformanceModel, pin: String? = nil) {
+        self.model = model
+        _pin = .init(initialValue: pin)
+    }
+    @State private var measure = "value"
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        // A month pinned counts only while it is among these figures' months; Value, Gain and
+        // Return share it.
+        let pinned = ReportMath.validPin(pin, in: model.value.keys)
+        // Without a split for the pinned month there are no account rows of its own to show.
+        let rows = pinned.map { model.monthRows($0) ?? [] } ?? model.accounts
         ReportTilesSection(tiles: model.tiles)
         Section {
-            VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.value, legend: model.valueLegend)
+            // Another measure is another plot, crossfaded: dollars never morph into percentages.
+            Picker("Show", selection: $measure.animation(reduceMotion ? nil : .easeInOut(duration: 0.15))) {
+                Text("Value").tag("value")
+                Text("Gain").tag("gain")
+                if model.returns != nil { Text("Return").tag("return") }
+            }.pickerStyle(.segmented)
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if measure == "value" || (measure == "return" && model.returns == nil) {
+                        ReportColumnChart(model: model.value, legend: model.valueLegend, pin: $pin)
+                    } else if let series = measure == "gain" ? model.cumulative : model.returns {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Cumulative").font(.caption).foregroundStyle(Color.secondary)
+                            ReportLinesChart(model: series, pin: $pin)
+                        }
+                    }
+                }
+                .id(measure)
+                .transition(.opacity)
             }
-            .padding(.vertical, 6)
-        } header: {
-            ReportSectionHeader(title: String(localized: "Value"))
+            PointStepper(keys: model.value.keys, titles: model.value.titles, pin: $pin)
+            DisclosureGroup("Gain each month") {
+                ReportColumnChart(model: model.gain, height: 200, pin: $pin)
+                if let note = model.gainNote { Text(note).font(.footnote) }
+            }
         }
         Section {
-            ReportColumnChart(model: model.gain, height: 200).padding(.vertical, 6)
-        } header: {
-            ReportSectionHeader(title: String(localized: "Gain each month"))
-        } footer: {
-            if let note = model.gainNote { Text(note).hiddenWhileUnseen() }
-        }
-        Section {
-            ReportFold(rows: model.accounts) { row in
+            if pinned != nil && rows.isEmpty {
+                Text("Nothing to show").foregroundStyle(Color.secondary)
+            }
+            ReportFold(rows: rows) { row in
                 DisclosureGroup {
                     // The account's figures and its link read as one block on their line, as a group's categories do.
-                    ForEach(model.details[row.key] ?? []) { ReportFigureRowView(row: $0).listRowSeparator(.hidden) }
+                    ForEach(pinned == nil ? model.details[row.key] ?? [] : []) { ReportFigureRowView(row: $0).listRowSeparator(.hidden) }
                     NavigationLink(value: ReportNav.holdings(row.key)) {
                         Text("Performance and holdings").foregroundStyle(Color.urAccent).padding(.leading, 20)
                             .overlay(alignment: .topLeading) { ReportGuide(last: true) }
@@ -859,7 +1254,7 @@ private struct ReportPerformanceBody: View {
                 }
             }
         } header: {
-            ReportSectionHeader(title: String(localized: "By account"), aside: model.dates)
+            ReportSectionHeader(title: String(localized: "By account"), aside: pinTitle(pinned, keys: model.value.keys, titles: model.value.titles) ?? model.dates)
         } footer: {
             ReportNotes(notes: model.notes).hiddenWhileUnseen()
         }
@@ -874,30 +1269,51 @@ private struct ReportAllocationBody: View {
     @State private var by = "kind"
     /// The slice picked on the ring; its row is marked with it.
     @State private var pick: ReportRingPick?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let ring = by == "account" ? model.byAccount : by == "currency" ? model.byCurrency : model.byKind
+        let ring = by == "type" ? (model.byType ?? model.byKind) : by == "account" ? model.byAccount : by == "currency" ? model.byCurrency : model.byKind
         // Another way of splitting, or new figures, starts with nothing picked: a pick counts on
         // the slices it was made among.
         let picked = pick?.slice(on: ring.slices)
-        let title = by == "account" ? String(localized: "By account") : by == "currency" ? String(localized: "By currency") : String(localized: "By kind")
+        let title = by == "type" ? String(localized: "Type") : by == "account" ? String(localized: "By account") : by == "currency" ? String(localized: "By currency") : String(localized: "By kind")
         // A row in the "Other" slice is picked with it.
         let others = Set(ring.rows.filter { $0.color == ReportColors.other }.map(\.key))
+        let chosen = picked == "__other" ? others : Set([picked].compactMap { $0 })
+        // A holding is in a slice by the same key the ring put it under (`ReportMath.allocationKey`).
+        let matches = model.holdings.filter { row in
+            guard picked != nil else { return true }
+            guard let detail = model.securities[String(row.key.drop(while: { $0 != ":" }).dropFirst())] else { return false }
+            if by == "account" { return detail.isHeld(in: chosen) }
+            return chosen.contains(ReportMath.allocationKey(by, kind: detail.kind, instrument: detail.instrument, currency: detail.currency))
+        }
         ReportTilesSection(tiles: model.tiles)
         Section {
             Picker("Show", selection: $by) {
                 Text("By kind").tag("kind")
+                if model.byType != nil { Text("Type").tag("type") }
                 Text("By account").tag("account")
                 Text("By currency").tag("currency")
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu).onChange(of: by) { pick = nil }
             if ring.slices.count > 1 {
-                ReportDonut(slices: ring.slices, centerValue: model.total, centerLabel: String(localized: "Value"), picked: picked,
-                            onPick: { key in pick = key.map { ReportRingPick(key: $0, among: ring.slices) } })
+                ReportDonut(slices: ring.slices, centerValue: model.total, centerLabel: String(localized: "Net at statement dates"), picked: picked,
+                            onPick: { key in choose(key.map { ReportRingPick(key: $0, among: ring.slices) }) }, clearOnTapAway: false, fixedCenter: true)
                     .padding(.vertical, 8)
             }
             ReportFold(rows: ring.rows) { row in
-                ReportBarRowView(row: row, picked: picked.map { $0 == row.key || ($0 == "__other" && others.contains(row.key)) })
+                let on = picked != nil && chosen.contains(row.key)
+                Button { choose(picked == row.key ? nil : ReportRingPick(key: row.key, among: ring.slices)) } label: {
+                    ReportBarRowView(row: row, picked: picked.map { _ in on })
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .listRowBackground(on ? Color.urAccent.opacity(0.12) : nil)
+            }
+            if picked != nil {
+                let subtotal = chosen.compactMap { ring.amounts[$0] }.reportSum
+                LabeledContent("Value", value: Money.format(subtotal, currency: model.currency))
+                Button { choose(nil) } label: { LabeledContent("All holdings", value: String(matches.count)) }
             }
         } header: {
             ReportSectionHeader(title: title, aside: model.asOf)
@@ -906,13 +1322,53 @@ private struct ReportAllocationBody: View {
         }
         if !model.holdings.isEmpty {
             Section {
-                ReportFigureList(rows: model.holdings)
+                // A part known only as an account's total (a fund-only pension) has no holdings to list.
+                if matches.isEmpty { Text("Nothing to show").foregroundStyle(Color.secondary) }
+                ReportFold(rows: matches) { row in
+                    if let detail = model.securities[String(row.key.drop(while: { $0 != ":" }).dropFirst())] {
+                        let scoped = by == "account" && picked != nil
+                        NavigationLink(value: ReportNav.security(ReportSecurityLink(detail: detail, accounts: scoped ? chosen : nil))) {
+                            // Its positions in the accounts picked, as one line: their sum, and whose they are.
+                            if scoped {
+                                ReportFigureRowView(row: positionsRow(row, detail, accounts: chosen))
+                            } else { ReportFigureRowView(row: row) }
+                        }
+                    } else { ReportFigureRowView(row: row) }
+                }
             } header: {
                 ReportSectionHeader(title: String(localized: "Largest holdings"))
-            } footer: {
-                ReportNotes(notes: model.notes).hiddenWhileUnseen()
             }
         }
+        if let summary = model.reconciliation.first {
+            Section {
+                DisclosureGroup {
+                    ForEach(Array(model.reconciliation.dropFirst().enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.footnote).monospacedDigit()
+                    }
+                    LabeledContent("Net at statement dates", value: model.total)
+                } label: { Text(summary).monospacedDigit() }
+            }
+        }
+        if !model.notes.isEmpty {
+            Section { ReportNotes(notes: model.notes).hiddenWhileUnseen() }
+        }
+    }
+
+    /// A slice picked or let go: the holdings under it narrow or widen in one short movement.
+    private func choose(_ next: ReportRingPick?) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { pick = next }
+    }
+
+    /// A holding's positions in the accounts picked, as one line.
+    private func positionsRow(_ row: ReportFigureRow, _ detail: SecurityDetail, accounts: Set<String>) -> ReportFigureRow {
+        let held = detail.positions.filter { accounts.contains($0.key) }
+        guard !held.isEmpty else { return row }
+        guard held.count > 1 else {
+            return ReportFigureRow(key: row.key, title: detail.title, value: held.first?.value ?? row.value, subtitle: held.first?.title)
+        }
+        let total = held.map { detail.values[$0.key] ?? 0 }.reportSum
+        return ReportFigureRow(key: row.key, title: detail.title, value: Money.format(total, currency: model.currency),
+                               subtitle: ReportMath.nameList(held.map(\.title)))
     }
 }
 
@@ -922,13 +1378,17 @@ private struct ReportAllocationBody: View {
 private struct ReportInvestmentIncomeBody: View {
     var model: ReportInvestmentIncomeModel
 
+    @State private var pin: String?
+
     var body: some View {
+        let pinned = model.chart.flatMap { ReportMath.validPin(pin, in: $0.keys) }
         if model.reporting {
             ReportTilesSection(tiles: model.tiles)
             if let chart = model.chart {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
-                        ReportColumnChart(model: chart, legend: model.legend)
+                        ReportColumnChart(model: chart, legend: model.legend, pin: $pin)
+                        PointStepper(keys: chart.keys, titles: chart.titles, pin: $pin)
                     }
                     .padding(.vertical, 6)
                 } header: {
@@ -936,9 +1396,9 @@ private struct ReportInvestmentIncomeBody: View {
                 }
             }
             Section {
-                ReportFigureList(rows: model.lines)
+                ReportFigureList(rows: pinned.flatMap { model.monthRows[$0] } ?? model.lines)
             } header: {
-                ReportSectionHeader(title: String(localized: "Income and costs"))
+                ReportSectionHeader(title: String(localized: "Income and costs"), aside: model.chart.flatMap { pinTitle(pinned, keys: $0.keys, titles: $0.titles) })
             } footer: {
                 if let note = model.note { Text(note).hiddenWhileUnseen() }
             }
@@ -951,7 +1411,18 @@ private struct ReportInvestmentIncomeBody: View {
             }
             if !model.holdings.isEmpty {
                 Section {
-                    ReportFigureList(rows: model.holdings)
+                    ReportFold(rows: model.holdings) { row in
+                        if let detail = model.securities[String(row.key.drop(while: { $0 != ":" }).dropFirst())] {
+                            NavigationLink(value: ReportNav.security(ReportSecurityLink(detail: detail))) { ReportFigureRowView(row: row) }
+                        } else {
+                            // A former payer: its row and why it opens nothing, as one row.
+                            VStack(alignment: .leading, spacing: 2) {
+                                ReportFigureRowView(row: row)
+                                Text("Not among current holdings").font(.caption).foregroundStyle(Color.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
                 } header: {
                     ReportSectionHeader(title: String(localized: "By holding"), aside: String(localized: "Dividends"))
                 }
@@ -986,7 +1457,13 @@ struct ReportForecastBody: View {
     /// the new one and its headline figures roll (`ReportTileCard`).
     @Environment(\.reportFiguresFor) private var figuresFor
 
+    @State private var pin: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        // A day pinned counts only while it is among this forecast's days: a shorter forecast
+        // that leaves it out shows every day again, never a filter to a day no longer there.
+        let pinned = model.flatMap { ReportMath.validPin(pin, in: $0.chart.keys) }
         if let model { ReportTilesSection(tiles: model.tiles).heldStill(stale && error == nil) }
         Section {
             Picker("Months ahead", selection: $ahead) {
@@ -996,15 +1473,16 @@ struct ReportForecastBody: View {
             }
             .pickerStyle(.segmented)
             if let model {
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin, days: true)
                 Group {
                     ZStack(alignment: .topLeading) {
                         // Another length is another chart, faded over this one: its lines don't
                         // stretch from one set of days to the other.
-                        ReportLinesChart(model: model.chart, legend: model.legend, height: 260)
+                        ReportLinesChart(model: model.chart, legend: model.legend, height: 260, pin: $pin)
                             .id(figuresFor)
                             .transition(.opacity)
                     }
-                    .animation(.smooth(duration: 0.35), value: figuresFor)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: figuresFor)
                     .padding(.vertical, 6)
                     Button(action: editEveryday) {
                         HStack {
@@ -1060,12 +1538,17 @@ struct ReportForecastBody: View {
             }
         }
         if let model {
+            let events = model.rows.filter { row in
+                guard let pinned else { return true }
+                return row.key.split(separator: ":", maxSplits: 2).dropFirst().first.map(String.init) == pinned
+            }
             Section {
-                if model.rows.isEmpty {
+                if events.isEmpty && pinned != nil { Text("Nothing coming up") }
+                if events.isEmpty && pinned == nil {
                     ContentUnavailableView("Nothing coming up", systemImage: "calendar.badge.clock",
                                            description: Text("Nothing is scheduled or entered for later dates. Schedule your income and bills to make this forecast more exact."))
                 }
-                ReportFold(rows: model.rows) { row in
+                ReportFold(rows: events) { row in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title).lineLimit(1)
@@ -1081,7 +1564,7 @@ struct ReportForecastBody: View {
                     .accessibilityElement(children: .combine)
                 }
             } header: {
-                ReportSectionHeader(title: String(localized: "Coming up"), aside: model.count)
+                ReportSectionHeader(title: String(localized: "Coming up"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.count)
             } footer: {
                 Text(model.footnote).hiddenWhileUnseen()
             }

@@ -400,11 +400,9 @@ pub struct DateReading {
     pub dates: Vec<Option<String>>,
 }
 const ORDERS: [&str; 3] = ["ymd", "dmy", "mdy"];
-/// Reads a column of dates that may hold unreadable ones without giving up on the rest: the order
-/// that reads the most of them (the chosen one when it's among those), asking only when orders
-/// reading as many would give different dates. ISO dates, or 31/10/2026 beside 01/02/2026, settle
-/// it; 01/02/2026 alone doesn't, unless `confirmed` says the chosen order is right. Unlike `dates`,
-/// nothing here fails: a date that doesn't read is None.
+/// Keep an explicitly confirmed order and flag conflicting cells. Otherwise
+/// use the order that parses the most dates, asking when equally successful
+/// orders disagree. ISO dates always read the same way.
 pub fn read_dates(raw: &[&str], chosen: &str, confirmed: bool) -> DateReading {
     // A statement's dates repeat (a day has several transactions): each is read once an order.
     let mut seen: HashMap<&str, usize> = HashMap::new();
@@ -421,10 +419,18 @@ pub fn read_dates(raw: &[&str], chosen: &str, confirmed: bool) -> DateReading {
     let most = counts.iter().copied().max().unwrap_or(0);
     let best: Vec<usize> = (0..ORDERS.len()).filter(|&i| counts[i] == most).collect();
     let chosen_at = ORDERS.iter().position(|f| *f == chosen);
-    let i = chosen_at.filter(|c| best.contains(c)).unwrap_or(best[0]);
+    // A confirmed format is a choice. Keep conflicting cells available for
+    // repair instead of changing every ambiguous date because of one outlier.
+    let i = chosen_at.filter(|c| confirmed || best.contains(c)).unwrap_or(best[0]);
     // The first date another order reading as many would make a different day.
     let example = best.iter().filter(|&&j| j != i).find_map(|&j| {
         (0..raw.len()).find(|&k| matches!((&read[i][k], &read[j][k]), (Some(a), Some(b)) if a != b)).map(|k| raw[k].trim().to_string())
+    });
+    let example = example.or_else(|| {
+        (confirmed && !best.contains(&i)).then(|| {
+            (0..raw.len()).find(|&k| read[i][k].is_none() && read[best[0]][k].is_some())
+                .map(|k| raw[k].trim().to_string())
+        }).flatten()
     });
     DateReading {
         order: ORDERS[i],
@@ -1093,12 +1099,16 @@ fn refund_offers(b: &Budget, account: &str, matches: &Matches, rows: &[(Row, Nai
     fn category<'a>(b: &Budget, c: Option<&'a str>) -> Option<&'a str> {
         c.filter(|c| !workflows::placeholder(b, c))
     }
+    let mut credits = rows.iter().filter(|(r, _)| r.amount > 0).map(|(_, d)| *d);
+    let first = credits.next().expect("at least one credit");
+    let (start, end) = credits.fold((first, first), |(lo, hi), d| (lo.min(d), hi.max(d)));
+    let in_range = |day: NaiveDate| day <= end && (start - day).num_days() <= REFUND_DAYS;
     let mut purchases: Vec<Purchase> = b.transactions.iter()
         .filter(|t| t.account_id == account && t.amount < 0 && t.transfer_account_id.is_none() && !ledger::starting_balance(t))
         .filter(|t| matches!(t.splits.as_slice(), [s] if ledger::transfer(s).is_none()))
         .filter_map(|t| Some(Purchase {
             id: &t.id,
-            date: NaiveDate::parse_from_str(&t.date, "%Y-%m-%d").ok()?,
+            date: NaiveDate::parse_from_str(&t.date, "%Y-%m-%d").ok().filter(|day| in_range(*day))?,
             payee: &t.payee,
             name: bank_csv::plain(&t.payee),
             wording: wording(t.extra.get("importedPayee").and_then(Value::as_str).unwrap_or(&t.payee)),
@@ -1106,17 +1116,31 @@ fn refund_offers(b: &Budget, account: &str, matches: &Matches, rows: &[(Row, Nai
             category: category(b, t.splits[0].category_id.as_deref()),
         }))
         .collect();
-    purchases.extend(rows.iter().filter(|(r, _)| r.amount < 0 && !r.duplicate).map(|(r, day)| {
+    purchases.extend(rows.iter().filter(|(r, day)| r.amount < 0 && !r.duplicate && in_range(*day)).map(|(r, day)| {
         let payee = r.rename.as_deref().unwrap_or(&r.payee);
         Purchase { id: &r.id, date: *day, payee, name: bank_csv::plain(payee), wording: wording(&r.payee), amount: r.amount, category: category(b, r.category_id.as_deref()) }
     }));
+    // Search the two merchant keys independently. Keep date order inside
+    // each bucket and count a purchase matching both keys only once.
+    purchases.sort_unstable_by_key(|p| p.date);
+    let mut names: HashMap<&str, Vec<&Purchase>> = HashMap::new();
+    let mut descriptions: HashMap<&str, Vec<&Purchase>> = HashMap::new();
+    for p in &purchases {
+        if !p.name.is_empty() { names.entry(&p.name).or_default().push(p); }
+        if !p.wording.is_empty() { descriptions.entry(&p.wording).or_default().push(p); }
+    }
     rows.iter().zip(offers).map(|((r, day), offer)| {
         if r.amount <= 0 || r.transfer_account_id.is_some() || r.duplicate || r.possible_duplicate || offer.is_some() || !matches.candidates(r.amount, r.near, *day).is_empty() {
             return None;
         }
         let (name, said) = (bank_csv::plain(r.rename.as_deref().unwrap_or(&r.payee)), wording(&r.payee));
-        let shop = |p: &&Purchase| (!name.is_empty() && p.name == name) || (!said.is_empty() && p.wording == said);
-        let before: Vec<&Purchase> = purchases.iter().filter(|p| p.date <= *day && (*day - p.date).num_days() <= REFUND_DAYS).filter(shop).collect();
+        let mut before = Vec::new();
+        for (by_text, list) in [(false, names.get(name.as_str())), (true, descriptions.get(said.as_str()))] {
+            let Some(list) = list else { continue };
+            let end = list.partition_point(|p| p.date <= *day);
+            let start = list[..end].partition_point(|p| (*day - p.date).num_days() > REFUND_DAYS);
+            before.extend(list[start..end].iter().copied().filter(|p| !by_text || name.is_empty() || p.name != name));
+        }
         let exact: Vec<&Purchase> = before.iter().copied().filter(|p| -p.amount == r.amount).collect();
         let these = if exact.is_empty() { before.into_iter().filter(|p| -p.amount > r.amount).collect() } else { exact };
         let latest = these.iter().max_by_key(|p| (p.date, p.id))?;
@@ -1886,8 +1910,10 @@ mod tests {
         assert!(damaged.unconfirmed);
         let kept = read(&["31/10/2026", "n/a", "01/02/2026"], "mdy", false);
         assert_eq!((kept.order, kept.unconfirmed, kept.dates[1].clone()), ("dmy", false, None));
-        // A confirmed order the dates contradict gives way to them.
-        assert_eq!(read(&["10/31/2026", "01/02/2026"], "dmy", true).order, "mdy");
+        let confirmed = read(&["10/31/2026", "01/02/2026"], "dmy", true);
+        assert_eq!(confirmed.order, "dmy");
+        assert_eq!(confirmed.dates, [None, Some("2026-02-01".into())]);
+        assert!(confirmed.example.is_some());
         // Nothing to read.
         assert!(!read(&[], "ymd", false).unconfirmed);
     }

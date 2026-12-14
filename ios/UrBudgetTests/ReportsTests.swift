@@ -400,12 +400,17 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(lines.map(\.section), ["Cash and bank", "Overdrawn accounts", "Credit cards", "Accounts in credit", "Other investments", "Other assets"])
         XCTAssertEqual(lines[1], ReportSheetLine(account: lines[1].account, section: "Overdrawn accounts", debt: true, start: -100, end: 200))
         let view = ReportMath.balanceSheetView(report, ctx, accounts: [])
-        XCTAssertEqual(view.tiles.map(\.value), ["53.00", "17.00", "36.00", "32.1%", "50.00"])
+        XCTAssertEqual(view.tiles.map(\.value), ["53.00", "17.00", "36.00", "32.1%", "50.00", "50.00", "0.00", "0.00", "2.5"])
         XCTAssertEqual(view.tiles[2].note, "+5.00 in this period")
-        XCTAssertEqual(view.tiles[4].note, "2.5 months of spending")
+        XCTAssertEqual(view.tiles[8].label, "Months of budget spending")
         XCTAssertEqual(view.own.map(\.label), ["Cash and bank", "Accounts in credit"])
         XCTAssertEqual(view.own.map(\.detail), ["94.3%", "5.7%"])
         XCTAssertEqual(view.owe.map(\.label), ["Credit cards", "Overdrawn accounts"])
+        let card = view.statement.first { $0.title == "Credit cards" }
+        XCTAssertEqual(card?.barColor, 1)
+        XCTAssertEqual(card?.barOrigin, 0)
+        let withoutCash = ReportMath.balanceSheetView(report, ctx, accounts: ["a3"])
+        XCTAssertEqual(withoutCash.tiles[8].value, "—")
         XCTAssertTrue(view.statement.contains { $0.title == "Invest · other investments" })
         XCTAssertTrue(view.help.hasSuffix("whatever their type."))
     }
@@ -1197,7 +1202,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertTrue(ReportMath.holdingsFilterGroups(ReportMath.parseBudget(budget(), today: today)).isEmpty)
     }
 
-    func testNetWorthSplitsEachMonthsChangeIntoMarketsAndEverythingElse() {
+    func testNetWorthSplitsEachMonthsChangeIntoMarketsAndEverythingElse() throws {
         let ctx = ReportMath.parseBudget(budget(accounts: [account("a1", "Savings", "cash", type: "savings")]), today: today)
         var september = month("2026-09", accounts: ["a1": 100_000], assets: 100_000)
         var october = month("2026-10", accounts: ["a1": 97_000], assets: 97_000)
@@ -1222,6 +1227,13 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(view.tiles[4].tone, .negative)
         // Markets fell while net worth rose: no share of the change to speak of.
         XCTAssertNil(view.tiles[4].note)
+        // A month pinned is worded when it is asked for, from the amounts kept for it.
+        let pinned = try XCTUnwrap(view.monthRows("2026-10"))
+        XCTAssertEqual(pinned.map(\.key), ["__opening", "__market", "__rest", "__networth", "a1"])
+        XCTAssertEqual(pinned.map(\.value), ["1,000.00", "-50.00", "+20.00", "970.00", "-30.00"])
+        XCTAssertEqual(pinned[4].subtitle, "1,000.00 → 970.00")
+        XCTAssertNil(view.monthRows("2026-08"))
+        XCTAssertNil(view.performance)
         october.market = 3_500
         let up = ReportMath.netWorthView(data([september, october], opening: ["a1": 90_000]), ctx, accounts: [])
         XCTAssertEqual(up.tiles[4].value, "+75.00")
@@ -1250,7 +1262,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(split.noStart, ["Broker"])
         // The pension can't be broken down at this range's end: it stays whole.
         XCTAssertEqual(split.whole, ["Pension"])
-        XCTAssertEqual(split.parts.first { $0.key == "a:pen" }, ReportSheetPart(key: "a:pen", title: "Pension", section: "Other investments", start: 0, end: 100_000))
+        XCTAssertEqual(split.parts.first { $0.key == "a:pen" }, ReportSheetPart(key: "a:pen", title: "Pension", section: "Other investments", start: 0, end: 100_000, account: "pen"))
         XCTAssertEqual(split.parts.map(\.end).reduce(0, +), assets.map(\.end).reduce(0, +))
         // Without the investments report every account is one line, as it was.
         XCTAssertEqual(ReportMath.balanceSheetParts(assets, portfolio: nil).parts.map(\.key), ["a:chk", "a:inv", "a:pen", "a:old", "a:house"])
@@ -1303,7 +1315,7 @@ final class ReportsTests: XCTestCase {
         // An account whose value alone is known (parts with nothing but the remainder) is one line under its own name.
         held.accounts[1].endParts = PortfolioParts(month: "2026-10", asOf: "2026-10-01", byKind: [], cash: 0, accrued: 0, rest: 100_000)
         let valued = ReportMath.balanceSheetParts(assets, portfolio: held)
-        XCTAssertEqual(valued.parts.first { $0.key == "a:pen" }, ReportSheetPart(key: "a:pen", title: "Pension", section: "Other investments", start: 0, end: 100_000))
+        XCTAssertEqual(valued.parts.first { $0.key == "a:pen" }, ReportSheetPart(key: "a:pen", title: "Pension", section: "Other investments", start: 0, end: 100_000, account: "pen"))
         XCTAssertTrue(valued.whole.isEmpty)
         XCTAssertTrue(valued.noStart.isEmpty)
 
@@ -1489,14 +1501,240 @@ final class ReportsTests: XCTestCase {
     /// Plan section 17.2: a Holdings page row says what the holding is, where it said its kind.
     func testHoldingsPageRowsSayWhatEachHoldingIs() throws {
         let page = try JSON.parse("""
-        { "total": 1709930, "holdings": [
+        { "total": 1709930, "currency": "EUR", "cash": [{"currency": "USD", "value": 5000}], "accrued": 100, "holdings": [
           { "symbol": "VWRA", "name": "World", "quantity": "120.5", "price": "141.9087", "currency": "USD", "value": 1709930, "group": "Stocks",
             "one": "Stock", "instrument": "ETF", "amount": "17099.00" },
           { "symbol": "AAPL", "name": "Apple", "quantity": "10", "price": "250", "currency": "USD", "value": 250000, "group": "Stocks", "one": "Stock" },
           { "symbol": "X", "name": "Thing", "quantity": "1", "price": "1", "currency": "USD", "value": 100, "group": "Holdings" } ] }
         """)
         let model = HoldingsPage.model(page, period: "1y", sort: "value", currency: "USD")
+        XCTAssertEqual(model.others.filter { $0.matches("EUR", grouping: "currency") }.map(\.id), ["accrued"])
+        XCTAssertEqual(model.others.filter { $0.matches("Cash", grouping: "type") }.map(\.id), ["cash:USD"])
+        XCTAssertTrue(model.others.filter { $0.matches("Stocks", grouping: "kind") }.isEmpty)
         XCTAssertEqual(model.holdings.map(\.line), ["ETF · VWRA · 120.5 × 141.9087 USD", "Stock · AAPL · 10 × 250 USD", "X · 1 × 1 USD"])
+    }
+
+    func testPinsCountOnlyWhileAmongTheChartsKeys() {
+        let months = ["2026-08", "2026-09", "2026-10"]
+        XCTAssertEqual(ReportMath.validPin("2026-09", in: months), "2026-09")
+        // A shorter range, or a forecast of fewer days, that leaves the point out shows the whole range.
+        XCTAssertNil(ReportMath.validPin("2026-07", in: months))
+        XCTAssertNil(ReportMath.validPin(nil, in: months))
+        XCTAssertNil(ReportMath.validPin("2026-09", in: []))
+    }
+
+    func testWealthReportsLinkToPerformanceForTheAccountsTheyCount() throws {
+        let ctx = investingBudget()
+        let held = try portfolio()
+        let report = data([month("2026-09", accounts: ["inv": 1_000_000]), month("2026-10", accounts: ["inv": 1_000_000, "pen": 100_000])])
+        let view = ReportMath.netWorthView(report, ctx, accounts: [], portfolio: held)
+        // The accounts counted, and the one nothing keeps up to date, so the page can say why.
+        XCTAssertEqual(view.performance, ReportPerformanceScope(from: "2026-09", to: "2026-10", accounts: ["inv", "old", "pen"]))
+        XCTAssertEqual(ReportMath.wealthAccounts(nil, chosen: []), [""])
+    }
+
+    func testScopedSecuritySummaryUsesPositionCostsAndTheOriginalBasis() throws {
+        var p = try portfolio()
+        let key = p.holdings[0].key
+        p.allocation.positiveTotal = 1_000_000
+        p.holdings[0].positions = [
+            ReportPosition(account: "inv", date: today, value: 400_000, currency: "USD", amount: nil, cost: nil, gain: nil),
+            ReportPosition(account: "pen", date: today, value: 200_000, currency: "USD", amount: nil, cost: 160_000, gain: 40_000),
+        ]
+        p.income.byHolding = [PortfolioIncomeHolding(payments: [
+            ReportPayment(account: "pen", month: "2026-09", dividends: 500, tax: 0),
+            ReportPayment(account: "inv", month: "2026-10", dividends: 300, tax: -20)
+        ], key: key, symbol: "IWDA", name: "World Fund", dividends: 800, tax: -20, value: nil, yieldRate: nil)]
+        let model = ReportMath.allocationView(p, investingBudget(), today: today)
+        let detail = try XCTUnwrap(model.securities[key])
+        let rows = detail.summary(for: ["pen"])
+        XCTAssertEqual(rows.map(\.key), ["value", "weight", "cost", "gain", "rate"])
+        XCTAssertEqual(rows.map(\.value), ["2,000.00", "20.0%", "1,600.00", "+400.00", "+25.0%"])
+        XCTAssertEqual(detail.summary(for: ["inv", "pen"]).map(\.key), ["value", "weight", "coverage"])
+        XCTAssertEqual(detail.summary(for: ["inv"]).map(\.key), ["value", "weight", "coverage"])
+        XCTAssertTrue(detail.summary(for: ["old"]).isEmpty)
+        XCTAssertEqual(detail.summary(for: nil), detail.rows)
+        XCTAssertNil(detail.payments.first?.subtitle)
+        XCTAssertEqual(detail.payments.last?.subtitle, "Tax withheld -0.20")
+    }
+
+    func testLegacyHoldingUsesMembershipAndKeepsCombinedFiguresLabelled() throws {
+        var p = try portfolio()
+        p.holdings[0].symbol = ""
+        let view = ReportMath.allocationView(p, investingBudget(), today: today)
+        let fund = try XCTUnwrap(view.securities[p.holdings[0].key])
+        XCTAssertTrue(fund.isHeld(in: ["pen"]))
+        XCTAssertTrue(fund.isHeld(in: ["inv", "old"]))
+        XCTAssertFalse(fund.isHeld(in: ["old"]))
+        XCTAssertEqual(fund.summary(for: ["pen"]), fund.rows)
+        XCTAssertEqual(fund.rows.first?.title, "Stock")
+        XCTAssertTrue(fund.rows.first?.subtitle?.contains("Broker") == true)
+        XCTAssertTrue(fund.rows.first?.subtitle?.contains("Pension") == true)
+        XCTAssertTrue(fund.summary(for: ["old"]).isEmpty)
+
+        let page: JSON = ["holdings": [["name": "World", "symbol": "", "instrument": "ETF", "value": 123]]]
+        let model = HoldingsPage.model(page, period: "1y", sort: "value", currency: "USD")
+        XCTAssertEqual(model.holdings.first?.detail?.rows.first?.title, "ETF")
+    }
+
+    func testPortfolioCacheAndRequestUseTheSameDay() {
+        let key = ReportKey(version: 1, today: "2026-11-16", from: "2026-01", to: "2026-11",
+                            accounts: ["inv", "pen"], categories: [], attempt: 0, wealthAccounts: ["inv"])
+        var next = key
+        next.today = "2026-11-17"
+        XCTAssertNotEqual(key, next)
+        XCTAssertEqual(next.portfolioFilter.text("today"), next.today)
+        XCTAssertEqual(key.portfolioFilter.text("today"), key.today)
+        XCTAssertEqual(key.portfolioFilter["accountIds"], ["inv"])
+    }
+
+    private func reportFixture(_ name: String) throws -> JSON {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json"))
+        return try JSON.parse(Data(contentsOf: url))
+    }
+
+    func testSharedInvestmentReport() throws {
+        let source = try reportFixture("investments-report")
+        let expected = ReportMath.parsePortfolio(try reportFixture("investments-report-expected"))
+        let day = "2026-11-17"
+        let ctx = ReportMath.parseBudget(source["budget"], today: day)
+        let raw = try NativeCore.engine("investmentsReport", budget: source["budget"], params: source["filter"])
+        var p = ReportMath.parsePortfolio(raw)
+        XCTAssertEqual(p.allocation.components, expected.allocation.components)
+        XCTAssertEqual(p.allocation.byInstrument, expected.allocation.byInstrument)
+        XCTAssertEqual(p.allocation.reconcile, expected.allocation.reconcile)
+        XCTAssertEqual(p.allocation.balanceOn, day)
+        XCTAssertEqual(p.allocation.positiveTotal, 10_407_000)
+        XCTAssertEqual(p.allocation.net, 10_357_000)
+        XCTAssertEqual(p.allocation.balance, 10_377_000)
+        XCTAssertEqual(p.accounts.first { $0.accountId == "euro" }?.endParts?.moved, 20_000)
+        let view = ReportMath.allocationView(p, ctx, today: day)
+        XCTAssertEqual(view.byAccount.amounts["broker"], 5_300_000)
+        XCTAssertTrue(view.byType?.rows.first { $0.key == "ETF" }?.note?.contains("Funds") == true)
+        XCTAssertEqual(view.reconciliation.count, 2)
+        XCTAssertTrue(view.reconciliation.last?.contains("+200.00") == true)
+
+        let report = try NativeCore.engine("reports", budget: source["budget"], params: source["filter"])
+        let sheet = ReportMath.balanceSheetView(ReportMath.parseReport(report), ctx, accounts: [], portfolio: p, current: "2026-11")
+        let options = try XCTUnwrap(sheet.statement.first { $0.key == "s:Assets:Options" })
+        XCTAssertLessThan(try XCTUnwrap(options.bar), 0)
+        XCTAssertGreaterThan(options.barOrigin, 0)
+        XCTAssertLessThan(options.barOrigin, 0.5)
+        XCTAssertTrue(sheet.investmentRows.contains { $0.key == "first_tracked" })
+        XCTAssertTrue(sheet.help.contains("Stocks and funds together rose 31,240.00"))
+
+        p.holdings = []
+        let noPositions = ReportMath.allocationView(p, ctx, today: day)
+        XCTAssertTrue(noPositions.holdings.isEmpty)
+        XCTAssertEqual(noPositions.reconciliation, view.reconciliation)
+
+        p.allocation.components.removeAll { $0.value >= 0 }
+        p.allocation.positiveTotal = 0
+        p.allocation.total = 0
+        p.allocation.net = -50_000
+        p.allocation.largestShare = 0
+        p.allocation.topFiveShare = 0
+        let shorts = ReportMath.allocationView(p, ctx, today: day)
+        XCTAssertTrue(shorts.byKind.slices.isEmpty)
+        XCTAssertEqual(shorts.byKind.rows.first?.valueText, "-500.00")
+        XCTAssertEqual(shorts.tiles[1...3].map(\.value), ["—", "—", "—"])
+    }
+
+    func testLegacyInvestmentReport() throws {
+        let source = try reportFixture("investments-report-legacy")
+        let day = "2026-11-17"
+        var filter = source["filter"]
+        filter["today"] = .string(day)
+        let ctx = ReportMath.parseBudget(source["budget"], today: day)
+        var raw = try NativeCore.engine("investmentsReport", budget: source["budget"], params: filter)
+        // Older engines omitted both the instrument breakdown and the per-month rates.
+        raw["allocation"]["byInstrument"] = []
+        raw["allocation"]["components"] = []
+        var p = ReportMath.parsePortfolio(raw)
+        XCTAssertEqual(p.accounts.first?.startParts?.funds, false)
+        XCTAssertEqual(p.accounts.first?.endParts?.funds, true)
+        for i in p.months.indices { p.months[i].rate = nil }
+        let view = ReportMath.allocationView(p, ctx, today: day)
+        XCTAssertNil(view.byType)
+        XCTAssertFalse(view.byKind.rows.isEmpty)
+        XCTAssertNil(ReportMath.performanceView(p, ctx, today: day).returns)
+    }
+
+    func testSignedSheetScaleAndRepeatedPayouts() throws {
+        XCTAssertEqual(ReportSheetScale([-25, 100]).zero, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(ReportSheetScale([-25]).zero, 1)
+        XCTAssertEqual(ReportSheetScale([100]).zero, 0)
+        XCTAssertEqual(ReportSheetScale([0]).span, 1)
+        var p = ReportMath.parsePortfolio(try reportFixture("investments-report-expected"))
+        let i = try XCTUnwrap(p.income.byHolding.firstIndex { !$0.payments.isEmpty && $0.value != nil })
+        let key = p.income.byHolding[i].key
+        var payment = try XCTUnwrap(p.income.byHolding[i].payments.first)
+        payment.tax = 0
+        p.income.byHolding[i].payments = [payment, payment]
+        let rows = try XCTUnwrap(ReportMath.allocationView(p, investingBudget(), today: today).securities[key]?.payments)
+        XCTAssertEqual(Set(rows.map(\.key)).count, 2)
+        XCTAssertTrue(rows.allSatisfy { $0.subtitle == nil })
+    }
+
+    func testMixedCurrencyKeepsItsPositiveShareEvenWhenNetIsZero() throws {
+        var p = try portfolio()
+        p.allocation.positiveTotal = 1_000_000
+        p.allocation.components = [
+            AllocationComponent(account: "inv", kind: "Cash", instrument: "Cash", currency: "USD", value: 200_000),
+            AllocationComponent(account: "inv", kind: "Options", instrument: "Put option", currency: "USD", value: -200_000),
+            AllocationComponent(account: "pen", kind: "Funds", instrument: "ETF", currency: "EUR", value: 800_000)
+        ]
+        let ring = ReportMath.allocationView(p, investingBudget(), today: today).byCurrency
+        let usd = try XCTUnwrap(ring.rows.first { $0.key == "USD" })
+        XCTAssertEqual(usd.detail, "20%")
+        XCTAssertEqual(usd.valueText, "0.00")
+        XCTAssertEqual(ring.slices.first { $0.key == "USD" }?.value, 200_000)
+    }
+
+    func testAllocationPicksListTheHoldingsOfTheirSlice() throws {
+        let ctx = investingBudget()
+        var held = try portfolio()
+        // The bond came with no kind a source named and no instrument.
+        held.holdings[1].group = "Other holdings"
+        held.holdings[1].instrument = ""
+        held.holdings[0].instrument = "ETF"
+        held.allocation.components = [
+            AllocationComponent(account: "inv", kind: "Stocks", instrument: "ETF", currency: "USD", value: 400_000),
+            AllocationComponent(account: "pen", kind: "Stocks", instrument: "ETF", currency: "USD", value: 200_000),
+            AllocationComponent(account: "inv", kind: "Other holdings", instrument: "", currency: "USD", value: 250_000),
+        ]
+        let view = ReportMath.allocationView(held, ctx, today: today)
+        for (by, ring) in [("kind", view.byKind), ("type", try XCTUnwrap(view.byType)), ("currency", view.byCurrency)] {
+            let keys = Set(ring.rows.map(\.key))
+            for holding in held.holdings {
+                let detail = try XCTUnwrap(view.securities[holding.key])
+                let key = ReportMath.allocationKey(by, kind: detail.kind, instrument: detail.instrument, currency: detail.currency)
+                XCTAssertTrue(keys.contains(key), "\(holding.symbol) is under \(key), not among the \(by) ring's \(keys)")
+            }
+        }
+        XCTAssertEqual(ReportMath.allocationKey("kind", kind: "Other holdings", instrument: "", currency: "USD"), "Holdings")
+        XCTAssertEqual(view.byKind.rows.first { $0.key == "Holdings" }?.label, "Other investments")
+        // Its positions' values by account, to add up the ones picked.
+        XCTAssertEqual(view.securities["IE00B4L5Y983"]?.values, [:])
+        XCTAssertEqual(view.currency, ctx.currency)
+    }
+
+    func testPerformancePinPreservesFullPeriodAndDoesNotInventRates() throws {
+        let ctx = investingBudget()
+        var held = try portfolio()
+        let original = ReportMath.performanceView(held, ctx, today: today)
+        let month = held.months[0].month
+        let account = try XCTUnwrap(held.months[0].byAccount.entries.first)
+        held.months[0].split = [account.key: ReportMonthSplit(start: account.value - 20_000, put: 50_000, gain: -30_000)]
+        held.months[0].rate = nil
+        let view = ReportMath.performanceView(held, ctx, today: today)
+        XCTAssertEqual(view.tiles, original.tiles)
+        XCTAssertEqual(view.accounts, original.accounts)
+        XCTAssertEqual(view.monthRows(month)?.first?.key, account.key)
+        XCTAssertTrue(view.monthRows(month)?.first?.subtitle?.contains("-300.00") == true)
+        XCTAssertNil(view.returns?.series.first?.values[0])
+        XCTAssertTrue(original.splits.isEmpty)
+        XCTAssertNil(original.monthRows(month))
     }
 
     func testInvestmentsReportsAreBuiltFromThePortfolio() throws {

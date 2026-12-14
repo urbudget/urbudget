@@ -23,6 +23,8 @@ internal data class CategoryRowModel(
     val underfunded: Boolean, val overfunded: Boolean, val moved: Boolean,
     /** The detail is what a target still needs (Settings can hide it). */
     val needs: Boolean = false,
+    val indicator: String = "none",
+    val optionalBalance: Boolean = false,
 )
 
 /**
@@ -98,7 +100,8 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
         val available = total?.optLong("available") ?: 0
         val assigned = total?.optLong("assigned") ?: 0
         val target = category.optLong("target")
-        val words = if (state.status == "underfunded" || state.eventually > 0) CategoryStatuses.targetWords(category, total, state, monthFirst) else null
+        val words = if (state.status == "underfunded" || state.eventually > 0 || state.indicator == "progress")
+            CategoryStatuses.targetWords(category, total, state, monthFirst) else null
         val detail = when {
             state.status == "credit" -> Words[R.string.category_overspent_card]
             state.status == "negative" -> Words[R.string.category_overspent]
@@ -109,10 +112,16 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
         CategoryRowModel(
             id = id, name = category.text("name"), group = category.text("group", "Everyday"), hidden = category.optBoolean("hidden"),
             payment = category.text("paymentAccountId").isNotBlank(), detail = detail,
-            tone = when (state.status) { "negative", "credit" -> Tone.Negative; "underfunded" -> Tone.Warning; else -> Tone.Muted },
-            snoozed = state.snoozed, progress = state.progress, status = state.status,
+            tone = when (state.status) {
+                "negative", "credit" -> Tone.Negative
+                "underfunded" -> Tone.Warning
+                else -> if (words != null && words.amount == null) Tone.Positive else Tone.Muted
+            },
+            snoozed = state.snoozed, progress = state.progress, status = state.status, indicator = state.indicator,
+            optionalBalance = state.eventually > 0,
             assigned = assigned, assignedText = money(assigned, currency), available = available, availableText = money(available, currency),
             underfunded = state.status == "underfunded", overfunded = target > 0 && available > target, moved = id in moved,
+            // Only what a target asks for hides with Settings' "Show what's needed": "Snoozed" is a state, and stays.
             needs = state.status != "credit" && state.status != "negative" && words != null,
         )
     }

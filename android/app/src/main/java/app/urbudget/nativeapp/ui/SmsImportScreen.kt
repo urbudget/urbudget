@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -37,7 +38,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -455,7 +458,13 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
         val footRoom by animateDpAsState(when { selecting -> 120.dp; disclosing -> 48.dp; else -> DockRoom }, tween(220), label = "inbox foot")
         // What the page finds the first time just shows rather than fading in; changes after that move.
         key(looked) {
-        LazyColumn(Modifier.fillMaxSize().testTag("sms-inbox"), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 8.dp,
+        val list = rememberLazyListState()
+        // What fails (a reading the assistant refused, a save) is said above the card. Added there, it would open
+        // above the screen's edge as the list holds the card in place, and the page would seem to do nothing:
+        // a list at its top stays there, and one scrolled down (choosing texts) goes up to it.
+        KeepAtTop(list, Triple(page.error != null, looked && !ready, page.allowed))
+        LaunchedEffect(page.error) { if (page.error != null && list.canScrollBackward) list.animateScrollToItem(0) }
+        LazyColumn(Modifier.fillMaxSize().testTag("sms-inbox"), list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 8.dp,
             bottom = footRoom),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // The assistant reads every text, so without one the page can do nothing: said first, before SMS access is asked for,
@@ -568,8 +577,8 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                             }
                         } }
                         val shown = waiting.asReversed()
-                        itemsIndexed(shown, key = { _, it -> it.id }) { index, message -> Box(pageItem()) {
-                            SmsMessageRow(message, index, shown.size, stored.sources.size > 1, if (selecting) message.id in selected else null,
+                        items(shown, key = { it.id }) { message -> Box(pageItem()) {
+                            SmsMessageRow(message, stored.sources.size > 1, if (selecting) message.id in selected else null,
                                 enabled = true) { on -> selected = if (on) selected + message.id else selected - message.id }
                         } }
                     }
@@ -761,20 +770,25 @@ private fun smsSinceText(since: Long): String {
         else stringResource(R.string.sms_since_time, day, at.toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)))
 }
 
-/** A message in the list: when it came, and its text in its own direction. [checked] is null outside choosing. */
+/**
+ * A message in the list: when it came, and its text in its own direction. [checked] is null outside
+ * choosing; while choosing, the whole card is tapped, shows the register's round mark, and takes the
+ * accent's wash once chosen.
+ */
 @Composable
-private fun SmsMessageRow(message: BankSms, index: Int, count: Int, showSender: Boolean, checked: Boolean?, enabled: Boolean, toggle: (Boolean) -> Unit) {
+private fun SmsMessageRow(message: BankSms, showSender: Boolean, checked: Boolean?, enabled: Boolean, toggle: (Boolean) -> Unit) {
     val time = remember(message.received) {
         Instant.ofEpochMilli(message.received).atZone(ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
     }
-    Column(Modifier.cardSegment(0, 1, cardFill()).testTag("sms-message:${message.id}")
+    val fill by animateColorAsState(if (checked == true) ur.accentSoft else cardFill(), tween(160), label = "chosen message")
+    Column(Modifier.cardSegment(0, 1, fill).testTag("sms-message:${message.id}")
         .then(if (checked != null) Modifier.toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = toggle) else Modifier)) {
-        // Choosing opens a column for the boxes: the texts ease over to make room rather than jumping.
-        val start by animateDpAsState(if (checked != null) 4.dp else 16.dp, tween(220), label = "choosing inset")
-        Row(Modifier.padding(start = start, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
+        // Choosing opens a column for the marks: the texts ease over to make room rather than jumping.
+        val start by animateDpAsState(if (checked != null) 14.dp else 16.dp, tween(220), label = "choosing inset")
+        Row(Modifier.padding(start = start, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             AnimatedVisibility(checked != null, enter = expandHorizontally(tween(220), expandFrom = Alignment.Start) + fadeIn(tween(160, delayMillis = 60)),
                 exit = shrinkHorizontally(tween(220), shrinkTowards = Alignment.Start) + fadeOut(tween(120))) {
-                Checkbox(checked == true, null, Modifier.testTag("sms-select:${message.id}"), enabled = enabled, colors = CheckboxDefaults.colors(checkedColor = ur.accent))
+                ChoiceMark(checked == true, Modifier.padding(end = 12.dp).testTag("sms-select:${message.id}"))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(listOfNotNull(Money.own(message.sender).takeIf { showSender }, Money.date(message.receivedDate), time).joinToString(" · "),

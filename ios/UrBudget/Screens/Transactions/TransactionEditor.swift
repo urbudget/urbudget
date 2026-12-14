@@ -366,7 +366,15 @@ struct TransactionEditor: View {
             }
             .navigationDestination(for: EditorRoute.self) { destination($0) }
             // It works on the saved budget: what's typed here and not saved yet stays as it is.
-            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
+            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { item in
+                ReimburseSheet(expenseId: item.value) { deleted in
+                    if original?.text("id") == deleted {
+                        reimbursing = nil
+                        checkpoint?.discard()
+                        close()
+                    }
+                }
+            }
             .tightTop()
             .safeAreaInset(edge: .bottom) {
                 if keypad {
@@ -774,6 +782,10 @@ struct TransactionEditor: View {
                 part["unassigned"] = .bool(category == Unassigned)
                 part["amount"] = .int(cents)
                 parts = [part]
+            }
+            for i in parts.indices where !transfer.isEmpty || parts[i].long("amount") <= 0 || !parts[i].text("transferAccountId").isEmpty {
+                parts[i].remove(Reimbursements.link)
+                parts[i].remove("reimbursementDeposit")
             }
             record["splits"] = .array(parts)
             if repeatable && repeatEvery != "never" {

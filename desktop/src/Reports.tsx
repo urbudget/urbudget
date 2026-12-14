@@ -668,6 +668,7 @@ export function Reports({
   };
 
   const scope: Scope | null = data && {
+    onOpenAccount,
     data,
     budget,
     from: filter.from,
@@ -849,9 +850,10 @@ export function Reports({
           />
         )}
         {forecasting ? (
-            <Forecast budget={budget} accounts={accounts} inspect={inspect} edit={edit} />
+            <Forecast key={budgetId} budget={budget} accounts={accounts} inspect={inspect} edit={edit} />
           ) : investing ? (
             <Investing
+              key={budgetId}
               report={view.id as InvestmentsReport}
               budget={budget}
               filter={{ from: filter.from, to: filter.to, accountIds: filter.accountIds }}
@@ -862,7 +864,7 @@ export function Reports({
             error ? null : <div ref={room.ref} style={room.style}><Placeholder /></div>
           ) : (
             // Figures held from before an edit can't be used or read out until they're worked out again.
-            <div ref={room.ref} className={`report-body${figures.slow ? " loading" : ""}`} key={view.id} inert={stale || undefined} aria-hidden={stale || undefined}>
+            <div ref={room.ref} className={`report-body${figures.slow ? " loading" : ""}`} key={JSON.stringify([budgetId, view.id, filter.accountIds, filter.categoryIds])} inert={stale || undefined} aria-hidden={stale || undefined}>
               {!!scope.data.categories[UNCATEGORIZED_CATEGORY] && view.categories && (
                 <p className="notice">
                   {t("{amount} of spending still needs a category. It is included in these totals.", {

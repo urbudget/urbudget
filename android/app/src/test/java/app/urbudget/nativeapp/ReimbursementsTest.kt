@@ -21,6 +21,19 @@ class ReimbursementsTest {
 
     private fun JSONObject.transaction(id: String): JSONObject = Reimbursements.find(this, id)!!
 
+    @Test fun staleLinksNeverCountTransfersOrSpending() {
+        val b = budget()
+        val sam = b.transaction("sam")
+        sam.put("transferAccountId", "card")
+        assertEquals(0L, Reimbursements.of(b).reimbursed("dinner"))
+        sam.remove("transferAccountId")
+        sam.put("amount", -4000)
+        sam.getJSONArray("splits").getJSONObject(0).put("amount", -4000)
+        val index = Reimbursements.of(b)
+        assertEquals(0L, index.reimbursed("dinner"))
+        assertFalse(index.isReimbursement(sam))
+    }
+
     @Test fun whatHasComeBackAddsUpPerExpenseAndSaysFullOrPartial() {
         val b = budget()
         val r = Reimbursements.of(b)

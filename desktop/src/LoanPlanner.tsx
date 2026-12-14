@@ -206,7 +206,7 @@ export function LoanPlanner({
           <input
             aria-label={t("Extra each month")}
             inputMode="decimal"
-            placeholder="0.00"
+            placeholder={editableAmount(0)}
             value={extraText}
             onChange={(e) => setExtraText(e.target.value)}
           />
@@ -216,7 +216,7 @@ export function LoanPlanner({
           <input
             aria-label={t("One-off payment")}
             inputMode="decimal"
-            placeholder="0.00"
+            placeholder={editableAmount(0)}
             value={oneOffText}
             onChange={(e) => setOneOffText(e.target.value)}
           />

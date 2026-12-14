@@ -202,7 +202,17 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 if (words != null) Text(words.text(money(words.amount ?: 0, currency)),
                     Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
                     color = when { state.status == "underfunded" -> ur.warning; state.eventually > 0 -> ur.muted; else -> ur.positive })
-                if (state.progress != null && !state.snoozed) TargetBar(state.progress, state.status, Modifier.padding(top = 10.dp).fillMaxWidth(.7f))
+                if (state.progress != null) {
+                    Text(stringResource(R.string.target_progress_percent, state.progress.toString()), Modifier.padding(top = 8.dp),
+                        color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    if (state.progress < 100) total?.optJSONObject("targetPeriod")?.let { period ->
+                        Text(stringResource(R.string.widget_of, money(period.optLong("funded"), currency), money(period.optLong("total"), currency)),
+                            color = ur.text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    }
+                    TargetBar(state.progress, state.status, Modifier.padding(top = 6.dp).fillMaxWidth(.7f), state.eventually > 0 && state.needed == 0L)
+                } else if (state.indicator == "snoozed") {
+                    Text(stringResource(R.string.category_snoozed), Modifier.padding(top = 6.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                }
             }
             ListCard(Modifier.padding(horizontal = Gutter)) {
                 ListRow(stringResource(R.string.category_carried), value = money(total?.optLong("carried") ?: 0, currency), divider = true)

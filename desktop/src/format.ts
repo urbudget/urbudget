@@ -19,6 +19,13 @@ export const dateFormats: Record<DateFormat, string> = {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const symbols = new Map<string, string>();
+// Match investment_stats::NO_DECIMALS. All budget values are still stored in hundredths.
+const wholeCurrencies = new Set([
+  "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
+  "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
+]);
+export const usesWholeUnits = (currency: string | null) => currency !== null && wholeCurrencies.has(currency);
+
 /** The short symbol for an ISO currency code, e.g. "$" for USD; the code when there is none. */
 export function currencySymbol(code: string) {
   let symbol = symbols.get(code);
@@ -99,7 +106,9 @@ export function money(value: number, options?: {
   const { decimal, group, symbol } = options?.numberFormat ? { ...active.number, ...options.numberFormat } : active.number;
   const currency = options?.currency === undefined ? active.currency : options.currency;
   const cents = Math.round(Math.abs(value));
-  const text = `${value < 0 && cents ? "-" : ""}${grouped(Math.floor(cents / 100), group)}${decimal}${String(cents % 100).padStart(2, "0")}`;
+  const fraction = cents % 100;
+  const suffix = fraction === 0 && usesWholeUnits(currency) ? "" : decimal + String(fraction).padStart(2, "0");
+  const text = `${value < 0 && cents ? "-" : ""}${grouped(Math.floor(cents / 100), group)}${suffix}`;
   // In Arabic an amount keeps its left-to-right order: "-1,234.56 SAR", never "SAR 1,234.56-".
   if (options?.symbol === false || symbol === "none" || currency === null) return ltr(text);
   const sign = currencySymbol(currency);
@@ -229,7 +238,10 @@ export const errorText = (e: unknown) =>
  * in a budget whose decimal mark is a comma. No grouping, so evaluateAmount reads it back as the
  * same amount whatever the budget's format.
  */
-export const editableAmount = (cents: number) => (cents / 100).toFixed(2).replace(".", active.number.decimal);
+export const editableAmount = (cents: number) =>
+  cents % 100 === 0 && usesWholeUnits(active.currency)
+    ? String(cents / 100)
+    : (cents / 100).toFixed(2).replace(".", active.number.decimal);
 
 /** The register's flow entry: a plain +amount in Outflow or -amount in Inflow moves to the other field. */
 export function flowAmountChange(field: "outflow" | "inflow", text: string): {
@@ -248,13 +260,16 @@ export function flowAmountChange(field: "outflow" | "inflow", text: string): {
  * Literals keep at most two decimals; only multiplication and division round.
  */
 export function evaluateAmount(text: string, decimal: "." | "," = active.number.decimal): number {
-  let s = stripIsolates(text).replace(/[\s']/g, "");
+  const s = stripIsolates(text).trim().replace(/[\u00a0\u202f]/g, " ");
   if (!s) return 0;
-  s = decimal === "." ? s.replace(/,/g, "") : s.replace(/\./g, "").replace(/,/g, ".");
-  const tokens = s.match(/\d+(?:\.\d*)?|\.\d+|[-+*/()]|./g) ?? [];
+  const group = decimal === active.number.decimal ? active.number.group : decimal === "." ? "," : ".";
+  // Keep separators inside each literal until its grouping has been checked.
+  // Removing all commas up front would turn a pasted "12,50" into 1250.
+  const tokens = s.match(/[\d.,']+(?: +[\d.,']+)*|[^\s]/g) ?? [];
   let i = 0;
   const fail = () => {
-    throw new Error(t("Enter an amount like 12.50, or math like 10+2.50."));
+    const message = t("Enter an amount like 12.50, or math like 10+2.50.");
+    throw new Error(decimal === "," ? message.replace(/\.(?=50)/g, ",") : message);
   };
   // Values are cents as floats: + and - stay exact; * and / rescale.
   const primary = (): number => {
@@ -266,9 +281,14 @@ export function evaluateAmount(text: string, decimal: "." | "," = active.number.
       if (tokens[i++] !== ")") fail();
       return v;
     }
-    if (!t || !/^(\d+(\.\d*)?|\.\d+)$/.test(t)) fail();
-    const [whole, fraction = ""] = t.split(".");
-    if (fraction.length > 2) fail();
+    if (!t) fail();
+    const parts = t.split(decimal);
+    const [integer, fraction = ""] = parts;
+    if (parts.length > 2 || (!integer && !fraction) || !/^\d{0,2}$/.test(fraction)) fail();
+    const groups = group ? integer.split(group) : [integer];
+    if (groups.length > 1 && (!/^\d{1,3}$/.test(groups[0]) || groups.slice(1).some((g) => !/^\d{3}$/.test(g)))) fail();
+    const whole = groups.join("");
+    if (!/^\d*$/.test(whole)) fail();
     return Number(whole || "0") * 100 + Number(fraction.padEnd(2, "0"));
   };
   const product = (): number => {

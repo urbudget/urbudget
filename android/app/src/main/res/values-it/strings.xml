@@ -163,6 +163,9 @@
     <string name="language_system">Sistema</string>
     <string name="settings_preferences">Preferenze</string>
     <string name="settings_preferences_detail">Si applicano su questo telefono a ogni budget.</string>
+    <string name="settings_target_bars">Mostra le barre di avanzamento degli obiettivi</string>
+    <string name="settings_target_bars_detail">Le icone di stato restano visibili in «Disponibile».</string>
+    <string name="target_progress_percent">Obiettivo finanziato al %1$s%%</string>
     <string name="settings_show_needed">Mostra quanto manca agli obiettivi</string>
     <string name="settings_show_needed_detail">L\'importo sotto il nome di ogni categoria, come “120,00 necessari”</string>
     <string name="settings_new_cleared">Nuove transazioni già contabilizzate</string>
@@ -817,7 +820,7 @@
     <string name="report_positive_surplus_months">Mesi con avanzo positivo</string>
     <string name="report_x_of_y">%1$s di %2$s</string>
     <string name="report_best_month">migliore: %1$s</string>
-    <string name="report_surplus_help">L\'avanzo di budget confronta entrate e spese. I trasferimenti categorizzati verso investimenti e prestiti di monitoraggio lo riducono; usa Patrimonio netto per vedere le variazioni della ricchezza.</string>
+    <string name="report_surplus_help">I trasferimenti verso conti di investimento non cambiano l’avanzo di bilancio. Le rate di prestito categorizzate possono ridurlo.</string>
     <string name="report_surplus_help_categories">Le entrate restano incluse; le spese riflettono le categorie scelte.</string>
     <string name="report_chart_income_spending">Entrate e spese affiancate ogni mese, con l\'avanzo di budget come linea</string>
     <string name="report_chart_surplus_rate">Avanzo di budget ogni mese, in percentuale delle entrate</string>
@@ -870,7 +873,6 @@
     <string name="report_owe_more_than_own">devi più di quanto possiedi</string>
     <string name="report_owned_is_owed">di ciò che possiedi è debito</string>
     <string name="report_cash_on_hand">Liquidità disponibile</string>
-    <string name="report_months_of_spending">%1$s mesi di spese</string>
     <string name="report_in_cash_accounts">in contanti e conti bancari</string>
     <string name="report_net_worth_on">Patrimonio netto al %1$s: %2$s</string>
     <string name="report_sheet_help">Saldi all\'inizio di %1$s e alla fine di %2$s. Imposta il tipo di un conto, o escludilo dal patrimonio netto, nelle sue impostazioni.</string>
@@ -975,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">Attività, debiti e patrimonio netto</string>
     <string name="reports_change_each_month">Variazione mensile</string>
     <string name="reports_by_account">Per conto</string>
-    <string name="reports_what_you_own">Ciò che possiedi</string>
-    <string name="reports_no_assets">Nessuna attività.</string>
-    <string name="reports_what_you_owe">Ciò che devi</string>
-    <string name="reports_nothing_owed">Nulla di dovuto.</string>
     <string name="reports_statement">Estratto conto</string>
     <string name="reports_balances_month_end">Saldi alla fine di ogni mese</string>
     <string name="reports_choose_accounts">Scegli sopra i conti da mostrare nel grafico.</string>
@@ -2237,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget non può leggere un PDF qui.</string>
     <string name="holdings_ask_assistant">Chiedi all\'assistente di leggerlo</string>
     <string name="holdings_cost">costo %1$s</string>
+    <string name="holdings_cost_label">Costo</string>
+    <string name="holdings_share_label">Quota</string>
     <string name="holdings_prices_from">Prezzi del</string>
     <string name="holdings_balance_help">Il saldo del conto diventa questo valore. Da qui in avanti, qualsiasi variazione oltre al denaro che versi o prelevi viene registrata come Variazione di mercato.</string>
     <string name="holdings_save">Salva posizioni</string>
@@ -3291,4 +3291,29 @@
         <item quantity="one">%1$s bolletta</item>
         <item quantity="other">%1$s bollette</item>
     </plurals>
+    <string name="inspect_all_holdings">Tutte le posizioni</string>
+    <string name="inspect_whole_range">Intero periodo</string>
+    <string name="inspect_cumulative">Cumulativo</string>
+    <string name="inspect_positive_balances">Saldi positivi</string>
+    <string name="inspect_net_at_statement_dates">Netto alle date degli estratti</string>
+    <string name="inspect_account_balance">Saldo del conto</string>
+    <string name="inspect_difference">Differenza</string>
+    <string name="inspect_unattributed_dividends">Dividendi non attribuiti</string>
+    <string name="inspect_not_among_current_holdings">Fuori dal portafoglio attuale</string>
+    <string name="inspect_view_performance">Vedi rendimento</string>
+    <string name="inspect_budget_cash">Liquidità nel budget</string>
+    <string name="inspect_broker_cash">Liquidità presso il broker</string>
+    <string name="inspect_months_of_budget_spending">Mesi di spese a budget</string>
+    <string name="inspect_asset_class">Classe di attività</string>
+    <string name="inspect_investment_change">Variazione investimenti</string>
+    <string name="inspect_details">Dettagli</string>
+    <string name="inspect_type">Tipo</string>
+    <string name="inspect_statement">Vedi stato patrimoniale</string>
+    <string name="inspect_from_balance">Dallo stato patrimoniale</string>
+    <string name="inspect_settings">Usa le impostazioni del report</string>
+    <string name="report_other_cash">Altra liquidità</string>
+    <string name="report_cost_incomplete">Costo, guadagno e rendimento non sono mostrati: un conto non sa quanto ha pagato.</string>
+    <string name="report_costs_only">Solo costi di negoziazione</string>
+    <string name="report_share_of_group">%1$s di %2$s</string>
+    <string name="section_balance_only">Solo saldo</string>
 </resources>

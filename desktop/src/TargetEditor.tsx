@@ -90,7 +90,7 @@ export function TargetEditor({
         <input
           autoFocus
           inputMode="decimal"
-          placeholder="0.00"
+          placeholder={editableAmount(0)}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           title={t("You can type math, like 1200/12")}

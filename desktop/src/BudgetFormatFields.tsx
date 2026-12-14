@@ -7,6 +7,7 @@ import {
   defaultSymbol,
   money,
   numberFormatFor,
+  usesWholeUnits,
   type DateFormat,
   type NumberFormat,
 } from "./format";
@@ -42,8 +43,9 @@ export function BudgetFormatFields({
   const preset = numberPresets.findIndex(
     (p) => p.format.decimal === number.decimal && p.format.group === number.group,
   );
-  const example = (symbol: NumberFormat["symbol"]) =>
-    money(123456, { currency: value.currency, numberFormat: { ...number, symbol } });
+  const sample = usesWholeUnits(value.currency) ? 123400 : 123456;
+  const example = (symbol: NumberFormat["symbol"], format: Partial<NumberFormat> = number) =>
+    money(sample, { currency: value.currency, numberFormat: { ...format, symbol } });
   return (
     <div className="form-grid">
       <label>
@@ -78,7 +80,7 @@ export function BudgetFormatFields({
         >
           {numberPresets.map((p, i) => (
             <option key={p.label} value={i}>
-              {p.label}
+              {example("none", p.format)}
             </option>
           ))}
         </select>

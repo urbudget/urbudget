@@ -163,6 +163,9 @@
     <string name="language_system">Système</string>
     <string name="settings_preferences">Préférences</string>
     <string name="settings_preferences_detail">Ces réglages s\'appliquent sur ce téléphone, à tous les budgets.</string>
+    <string name="settings_target_bars">Afficher les barres de progression des objectifs</string>
+    <string name="settings_target_bars_detail">Les icônes d’état restent visibles dans « Disponible ».</string>
+    <string name="target_progress_percent">Objectif financé à %1$s %%</string>
     <string name="settings_show_needed">Afficher ce qu\'il manque aux objectifs</string>
     <string name="settings_show_needed_detail">Le montant sous le nom de chaque catégorie, comme « 120,00 nécessaires »</string>
     <string name="settings_new_cleared">Les nouvelles transactions sont pointées par défaut</string>
@@ -817,7 +820,7 @@
     <string name="report_positive_surplus_months">Mois avec excédent positif</string>
     <string name="report_x_of_y">%1$s sur %2$s</string>
     <string name="report_best_month">meilleur : %1$s</string>
-    <string name="report_surplus_help">L\'excédent budgétaire compare les revenus aux dépenses. Les virements catégorisés vers des comptes de suivi d\'investissement ou de prêt le réduisent ; utilisez Patrimoine net pour suivre l\'évolution de votre richesse.</string>
+    <string name="report_surplus_help">Les virements vers des comptes de placement ne modifient pas l’excédent budgétaire. Les remboursements de prêt catégorisés peuvent le réduire.</string>
     <string name="report_surplus_help_categories">Les revenus restent inclus ; les dépenses reflètent les catégories choisies.</string>
     <string name="report_chart_income_spending">Revenus et dépenses côte à côte chaque mois, avec l\'excédent budgétaire en courbe</string>
     <string name="report_chart_surplus_rate">Excédent budgétaire mensuel, en pourcentage des revenus</string>
@@ -870,7 +873,6 @@
     <string name="report_owe_more_than_own">vous devez plus que vous ne possédez</string>
     <string name="report_owned_is_owed">de ce que vous possédez est dû</string>
     <string name="report_cash_on_hand">Liquidités disponibles</string>
-    <string name="report_months_of_spending">%1$s mois de dépenses</string>
     <string name="report_in_cash_accounts">sur les comptes espèces et banque</string>
     <string name="report_net_worth_on">Patrimoine net au %1$s : %2$s</string>
     <string name="report_sheet_help">Soldes au début de %1$s et à la fin de %2$s. Définissez le type d\'un compte ou excluez-le du patrimoine net dans ses réglages.</string>
@@ -975,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">Actifs, dettes et patrimoine net</string>
     <string name="reports_change_each_month">Variation chaque mois</string>
     <string name="reports_by_account">Par compte</string>
-    <string name="reports_what_you_own">Ce que vous possédez</string>
-    <string name="reports_no_assets">Aucun actif.</string>
-    <string name="reports_what_you_owe">Ce que vous devez</string>
-    <string name="reports_nothing_owed">Rien de dû.</string>
     <string name="reports_statement">Relevé</string>
     <string name="reports_balances_month_end">Soldes en fin de mois</string>
     <string name="reports_choose_accounts">Choisissez des comptes ci-dessus pour les tracer.</string>
@@ -2237,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget ne peut pas lire de PDF ici.</string>
     <string name="holdings_ask_assistant">Demander à l\'assistant de le lire</string>
     <string name="holdings_cost">coût %1$s</string>
+    <string name="holdings_cost_label">Coût</string>
+    <string name="holdings_share_label">Part</string>
     <string name="holdings_prices_from">Cours du</string>
     <string name="holdings_balance_help">Le solde du compte prend cette valeur. À partir de là, tout écart au-delà de l\'argent ajouté ou retiré est enregistré comme Variation de marché.</string>
     <string name="holdings_save">Enregistrer les positions</string>
@@ -3292,4 +3292,29 @@
         <item quantity="one">%1$s facture</item>
         <item quantity="other">%1$s factures</item>
     </plurals>
+    <string name="inspect_all_holdings">Toutes les positions</string>
+    <string name="inspect_whole_range">Toute la période</string>
+    <string name="inspect_cumulative">Cumulé</string>
+    <string name="inspect_positive_balances">Soldes positifs</string>
+    <string name="inspect_net_at_statement_dates">Net aux dates des relevés</string>
+    <string name="inspect_account_balance">Solde du compte</string>
+    <string name="inspect_difference">Écart</string>
+    <string name="inspect_unattributed_dividends">Dividendes non attribués</string>
+    <string name="inspect_not_among_current_holdings">Hors portefeuille actuel</string>
+    <string name="inspect_view_performance">Voir la performance</string>
+    <string name="inspect_budget_cash">Liquidités du budget</string>
+    <string name="inspect_broker_cash">Liquidités chez le courtier</string>
+    <string name="inspect_months_of_budget_spending">Mois de dépenses du budget</string>
+    <string name="inspect_asset_class">Classe d’actifs</string>
+    <string name="inspect_investment_change">Variation des placements</string>
+    <string name="inspect_details">Détails</string>
+    <string name="inspect_type">Type</string>
+    <string name="inspect_statement">Voir le bilan</string>
+    <string name="inspect_from_balance">Depuis le bilan</string>
+    <string name="inspect_settings">Utiliser les réglages du rapport</string>
+    <string name="report_other_cash">Autres liquidités</string>
+    <string name="report_cost_incomplete">Coût, gain et rendement ne sont pas affichés : un compte ignore ce qu\'il a payé.</string>
+    <string name="report_costs_only">Frais de transaction uniquement</string>
+    <string name="report_share_of_group">%1$s de %2$s</string>
+    <string name="section_balance_only">Solde uniquement</string>
 </resources>

@@ -163,6 +163,9 @@
     <string name="language_system">Системный</string>
     <string name="settings_preferences">Параметры</string>
     <string name="settings_preferences_detail">Применяются на этом телефоне ко всем бюджетам.</string>
+    <string name="settings_target_bars">Показывать шкалы прогресса целей</string>
+    <string name="settings_target_bars_detail">Значки состояния останутся в столбце «Доступно».</string>
+    <string name="target_progress_percent">Цель профинансирована на %1$s%%</string>
     <string name="settings_show_needed">Показывать, сколько ещё требуется по целям</string>
     <string name="settings_show_needed_detail">Сумма под названием каждой категории, например «требуется 120.00»</string>
     <string name="settings_new_cleared">Новые транзакции сразу проведённые</string>
@@ -817,7 +820,7 @@
     <string name="report_positive_surplus_months">Месяцев с профицитом</string>
     <string name="report_x_of_y">%1$s из %2$s</string>
     <string name="report_best_month">лучший: %1$s</string>
-    <string name="report_surplus_help">Профицит бюджета сравнивает доход с расходами. Переводы с категорией на инвестиционные и кредитные счета отслеживания уменьшают его; чтобы увидеть изменение благосостояния, откройте «Чистый капитал».</string>
+    <string name="report_surplus_help">Переводы на инвестиционные счета не меняют профицит бюджета. Платежи по кредитам с указанной категорией могут его уменьшить.</string>
     <string name="report_surplus_help_categories">Доход остаётся включённым; расходы отражают выбранные категории.</string>
     <string name="report_chart_income_spending">Доход и расходы рядом по месяцам с линией профицита бюджета</string>
     <string name="report_chart_surplus_rate">Профицит бюджета по месяцам в процентах от дохода</string>
@@ -870,7 +873,6 @@
     <string name="report_owe_more_than_own">вы должны больше, чем владеете</string>
     <string name="report_owned_is_owed">от ваших активов составляют долги</string>
     <string name="report_cash_on_hand">Доступные средства</string>
-    <string name="report_months_of_spending">%1$s мес. расходов</string>
     <string name="report_in_cash_accounts">на денежных и банковских счетах</string>
     <string name="report_net_worth_on">Чистый капитал на %1$s: %2$s</string>
     <string name="report_sheet_help">Балансы на начало %1$s и конец %2$s. Тип счёта или его исключение из чистого капитала задаются в настройках счёта.</string>
@@ -975,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">Активы, долги и чистый капитал</string>
     <string name="reports_change_each_month">Изменение по месяцам</string>
     <string name="reports_by_account">По счетам</string>
-    <string name="reports_what_you_own">Чем вы владеете</string>
-    <string name="reports_no_assets">Нет активов.</string>
-    <string name="reports_what_you_owe">Что вы должны</string>
-    <string name="reports_nothing_owed">Долгов нет.</string>
     <string name="reports_statement">Выписка</string>
     <string name="reports_balances_month_end">Балансы на конец каждого месяца</string>
     <string name="reports_choose_accounts">Выберите счета выше, чтобы построить график.</string>
@@ -2237,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget не может прочитать PDF здесь.</string>
     <string name="holdings_ask_assistant">Попросить ассистента прочитать</string>
     <string name="holdings_cost">стоимость покупки %1$s</string>
+    <string name="holdings_cost_label">Затраты</string>
+    <string name="holdings_share_label">Доля</string>
     <string name="holdings_prices_from">Цены на дату</string>
     <string name="holdings_balance_help">Баланс счёта примет это значение. Далее любое изменение сверх внесённых или выведенных средств будет записываться как «Рыночное изменение».</string>
     <string name="holdings_save">Сохранить позиции</string>
@@ -3642,4 +3642,29 @@
         <item quantity="many">%1$s счетов к оплате</item>
         <item quantity="other">%1$s счёта к оплате</item>
     </plurals>
+    <string name="inspect_all_holdings">Все позиции</string>
+    <string name="inspect_whole_range">Весь период</string>
+    <string name="inspect_cumulative">Накопительно</string>
+    <string name="inspect_positive_balances">Положительные остатки</string>
+    <string name="inspect_net_at_statement_dates">Итого на даты выписок</string>
+    <string name="inspect_account_balance">Остаток на счёте</string>
+    <string name="inspect_difference">Разница</string>
+    <string name="inspect_unattributed_dividends">Дивиденды без привязки к бумаге</string>
+    <string name="inspect_not_among_current_holdings">Нет в текущем портфеле</string>
+    <string name="inspect_view_performance">Показать доходность</string>
+    <string name="inspect_budget_cash">Деньги в бюджете</string>
+    <string name="inspect_broker_cash">Деньги у брокера</string>
+    <string name="inspect_months_of_budget_spending">Месяцев бюджетных расходов</string>
+    <string name="inspect_asset_class">Класс активов</string>
+    <string name="inspect_investment_change">Изменение инвестиций</string>
+    <string name="inspect_details">Подробности</string>
+    <string name="inspect_type">Тип</string>
+    <string name="inspect_statement">Показать баланс</string>
+    <string name="inspect_from_balance">Из баланса</string>
+    <string name="inspect_settings">Использовать настройки отчёта</string>
+    <string name="report_other_cash">Другие деньги</string>
+    <string name="report_cost_incomplete">Стоимость покупки, доход и доходность не показаны: один из счетов не знает цену покупки.</string>
+    <string name="report_costs_only">Только расходы на сделки</string>
+    <string name="report_share_of_group">%1$s от %2$s</string>
+    <string name="section_balance_only">Только остаток</string>
 </resources>

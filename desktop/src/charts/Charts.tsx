@@ -10,6 +10,48 @@ import { useChanged } from "../ui/page";
 // end dots of r=4 with a 2px surface ring, hairline solid grid, text in text colours,
 // and a hover/focus tooltip on every mark. Colours are CSS custom properties.
 
+export type PointSelection = { selected: string | null; onSelect: (key: string | null) => void };
+
+/** Keep previews local. Native vertical panning cancels the pointer, a horizontal
+ * drag commits just its last key. A click is also available to assistive tech. */
+function useScrub(keys: string[], selection: PointSelection | undefined, hit: (x: number) => number, preview: (index: number | null) => void) {
+  const drag = useRef<{ x: number; y: number; cancelled: boolean } | null>(null);
+  const index = (e: React.PointerEvent<SVGSVGElement>) => Math.max(0, Math.min(keys.length - 1, hit(e.clientX - e.currentTarget.getBoundingClientRect().left)));
+  if (!selection) return {};
+  return {
+    style: { touchAction: "pan-y" },
+    onPointerDown(e: React.PointerEvent<SVGSVGElement>) {
+      if (e.button !== 0) return;
+      drag.current = { x: e.clientX, y: e.clientY, cancelled: false };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      preview(index(e));
+    },
+    onPointerMoveCapture(e: React.PointerEvent<SVGSVGElement>) {
+      const d = drag.current;
+      if (!d) return;
+      if (Math.abs(d.y - e.clientY) > Math.max(8, Math.abs(d.x - e.clientX))) d.cancelled = true;
+      preview(d.cancelled ? null : index(e));
+    },
+    onPointerCancel() { drag.current = null; preview(null); },
+    onPointerUp(e: React.PointerEvent<SVGSVGElement>) {
+      if (drag.current && !drag.current.cancelled && keys.length) selection.onSelect(keys[index(e)]);
+      drag.current = null;
+      preview(null);
+    },
+  };
+}
+
+/** Whether the pin was already on a point before this render: moving it then glides, where a
+ * first pin simply appears. It stays true while the pin stays, so a render mid-glide keeps it. */
+function useGlide(pinned: number) {
+  const last = useRef(-1);
+  const glide = pinned >= 0 && last.current >= 0;
+  useEffect(() => {
+    last.current = pinned;
+  });
+  return glide;
+}
+
 export type Series = { key: string; label: string; color: string; values: number[] };
 type Format = (cents: number) => string;
 /** An x-axis label for a key (a month by default), or null to leave that position blank. */
@@ -67,18 +109,21 @@ function Tooltip({ x, y, width, title, rows }: { x: number; y: number; width: nu
 }
 
 /** Legend keys mirror the marks: boxes for bars, short lines for lines (dashed for dashed lines). */
-export function Legend({ items }: { items: { label: string; color: string; line?: boolean; dashed?: boolean }[] }) {
+export function Legend({ items }: { items: { key?: string; label: string; color: string; line?: boolean; dashed?: boolean; visible?: boolean; toggle?: () => void }[] }) {
   return (
     <ul className="chart-legend">
-      {items.map((i) => (
-        <li key={i.label}>
+      {items.map((i) => {
+        const content = <>
           <i
             className={i.line ? `key-line${i.dashed ? " dashed" : ""}` : "key-box"}
             style={i.dashed ? { color: i.color } : { background: i.color }}
           />
           {i.label}
-        </li>
-      ))}
+        </>;
+        return <li key={i.key ?? i.label}>
+          {i.toggle ? <button type="button" aria-pressed={i.visible} onClick={i.toggle}>{content}</button> : content}
+        </li>;
+      })}
     </ul>
   );
 }
@@ -157,10 +202,12 @@ export function ColumnChart({
   title = monthTitle,
   footer,
   total = true,
+  selection,
 }: {
+  selection?: PointSelection;
   months: string[];
   series: Series[];
-  line?: { label: string; color: string; values: (number | null)[] };
+  line?: { label: string; color: string; values: (number | null)[]; dashed?: boolean };
   average?: { label: string; value: number };
   grouped?: boolean;
   height?: number;
@@ -176,7 +223,11 @@ export function ColumnChart({
 }) {
   const [ref, width, room] = useWidth();
   const height = fill ? Math.max(least, room) : least;
-  const [hover, setHover] = useState<number | null>(null);
+  const [pointed, setHover] = useState<number | null>(null);
+  // The pinned month stays marked; the pointer previews another without replacing it.
+  const pinned = months.indexOf(selection?.selected ?? "");
+  const glide = useGlide(pinned);
+  const hover = pointed !== null && pointed < months.length ? pointed : null;
   const plot = { w: Math.max(10, width - PAD.left - PAD.right), h: height - PAD.top - PAD.bottom };
   const ups = months.map((_, i) =>
     grouped ? Math.max(0, ...series.map((s) => s.values[i] ?? 0)) : series.reduce((n, s) => n + Math.max(0, s.values[i] ?? 0), 0),
@@ -189,6 +240,7 @@ export function ColumnChart({
   const y = linear([ticks[0], ticks[ticks.length - 1]], [PAD.top + plot.h, PAD.top]);
   const band = plot.w / Math.max(1, months.length);
   const x = (i: number) => PAD.left + band * (i + 0.5);
+  const scrub = useScrub(months, selection, (px) => Math.floor((px - PAD.left) / band), setHover);
   const barWidth = Math.min(BAR, Math.max(2, band * 0.62));
   const n = Math.max(1, series.length);
   const groupWidth = Math.min(band * 0.8, n * BAR + (n - 1) * GAP);
@@ -238,9 +290,15 @@ export function ColumnChart({
   ];
   return (
     <div className={`chart${fill ? " fill" : ""}`} ref={ref} style={fill ? { minHeight: least } : undefined}>
-      <svg width={width} height={height} role="img" aria-label={label}>
+      <svg {...scrub} width={width} height={height} role={selection ? "group" : "img"} aria-label={label}>
         <Axes ticks={ticks} y={y} width={width} keys={months} x={x} tick={tick} />
-        {hover !== null && (
+        {pinned >= 0 && (
+          <g className={`chart-pin${glide ? " glide" : ""}`} style={{ transform: `translateX(${x(pinned) - band / 2}px)` }}>
+            <rect className="chart-pin-band" x={0} y={PAD.top} width={band} height={plot.h} />
+            <rect className="chart-pin-mark" x={Math.max(0, band / 2 - 8)} y={PAD.top + plot.h - 2} width={Math.min(16, band)} height={2} rx={1} />
+          </g>
+        )}
+        {hover !== null && hover !== pinned && (
           <rect className="chart-hover" x={x(hover) - band / 2} y={PAD.top} width={band} height={plot.h} />
         )}
         {columns.map((c) => c.parts.map((p) => <path key={`${c.month}-${p.key}`} d={p.path} fill={p.color} />))}
@@ -254,7 +312,7 @@ export function ColumnChart({
         )}
         {linePath && (
           <g>
-            <path d={linePath} fill="none" stroke={line!.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+            <path strokeDasharray={line?.dashed ? "6 4" : undefined} d={linePath} fill="none" stroke={line!.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
             {lastLine >= 0 && (
               <circle cx={x(lastLine)} cy={y(line!.values[lastLine]!)} r={4} fill={line!.color} className="chart-dot" />
             )}
@@ -263,6 +321,24 @@ export function ColumnChart({
         {months.map((m, i) => (
           <rect
             key={m}
+            role={selection ? "button" : undefined}
+            aria-pressed={selection ? pinned === i : undefined}
+            onClick={(e) => { if (e.detail === 0) selection?.onSelect(m); }}
+            onKeyDown={(e) => {
+              if (!selection) return;
+              if (e.key === "Enter" || e.key === " ") selection.onSelect(m);
+              else if (e.key === "Escape") {
+                // Escape lets go of the pin first; with nothing pinned it reaches the dialog or page.
+                if (pinned < 0) return;
+                selection.onSelect(null);
+                e.stopPropagation();
+              } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                const next = Math.max(0, Math.min(months.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)));
+                e.currentTarget.ownerSVGElement?.querySelectorAll<SVGRectElement>(".chart-hit")[next]?.focus();
+                selection.onSelect(months[next]);
+              } else return;
+              e.preventDefault();
+            }}
             className="chart-hit"
             x={x(i) - band / 2}
             y={PAD.top}
@@ -292,7 +368,9 @@ export function Spark({
   series,
   kind,
   height = 56,
+  selected = -1,
 }: {
+  selected?: number;
   series: { color: string; values: number[] }[];
   kind: "columns" | "lines";
   height?: number;
@@ -311,13 +389,16 @@ export function Spark({
   return (
     <div className="chart spark" ref={ref} aria-hidden>
       <svg width={width} height={height}>
+        {selected >= 0 && selected < count && (
+          <line x1={x(selected)} x2={x(selected)} y1={0} y2={height} stroke="currentColor" opacity={0.45} />
+        )}
         {count > 0 &&
           series.map((s, k) =>
             kind === "columns" ? (
               s.values.map((v, i) => {
                 const size = Math.abs(y(v) - y(0));
                 const left = x(i) - group / 2 + k * (each + GAP);
-                return <path key={`${k}-${i}`} fill={s.color} d={v > 0 ? barPath(left, y(v), each, size, true, true) : barPath(left, y(0), each, size, false, true)} />;
+                return <path key={`${k}-${i}`} opacity={selected >= 0 && i !== selected ? 0.55 : 1} fill={s.color} d={v > 0 ? barPath(left, y(v), each, size, true, true) : barPath(left, y(0), each, size, false, true)} />;
               })
             ) : (
               <g key={k}>
@@ -329,6 +410,7 @@ export function Spark({
                   strokeLinejoin="round"
                   strokeLinecap="round"
                 />
+                {selected >= 0 && selected < s.values.length && <circle cx={x(selected)} cy={y(s.values[selected])} r={4} fill={s.color} className="chart-dot" />}
                 {s.values.length > 0 && <circle cx={x(s.values.length - 1)} cy={y(s.values[s.values.length - 1])} r={3} fill={s.color} className="chart-dot" />}
               </g>
             ),
@@ -364,9 +446,12 @@ export function LinesChart({
   title = monthTitle,
   wash = series.length === 1,
   zero = true,
+  least = 1,
   ends: labelEnds = true,
   more,
+  selection,
 }: {
+  selection?: PointSelection;
   keys: string[];
   series: LineSeries[];
   label: string;
@@ -379,6 +464,8 @@ export function LinesChart({
   wash?: boolean | "fade";
   /** False fits the axis to the values (see `spanTicks`) instead of starting it at zero. */
   zero?: boolean;
+  /** The least the axis reaches above zero, in the values' own unit: a cent for money, 0.01 for a rate. */
+  least?: number;
   /** False leaves the lines' ends unlabelled, where the figure is already beside the chart. */
   ends?: boolean;
   /** More rows for a point's tooltip, under the series' own. */
@@ -388,11 +475,14 @@ export function LinesChart({
   const [pointed, setHover] = useState<number | null>(null);
   // The point under the pointer, unless the chart has since been given fewer points than that
   // (another period chosen, or new figures, while it was pointed at).
-  const hover = pointed !== null && pointed < keys.length ? pointed : null;
+  // As ColumnChart's: the pin stays marked while the pointer previews another point.
+  const pinned = keys.indexOf(selection?.selected ?? "");
+  const glide = useGlide(pinned);
+  const hover = pointed !== null && pointed >= 0 && pointed < keys.length ? pointed : null;
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const plot = { w: Math.max(10, width - PAD.left - PAD.right), h: height - PAD.top - PAD.bottom };
   const known = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
-  const ticks = zero || !known.length ? niceTicks(Math.min(0, ...known), Math.max(1, ...known)) : spanTicks(Math.min(...known), Math.max(...known));
+  const ticks = zero || !known.length ? niceTicks(Math.min(0, ...known), Math.max(least, ...known)) : spanTicks(Math.min(...known), Math.max(...known));
   const y = linear([ticks[0], ticks[ticks.length - 1]], [PAD.top + plot.h, PAD.top]);
   // Where the washes stand: on zero, or on the axis's nearest edge when zero is off it.
   const base = y(Math.min(Math.max(0, ticks[0]), ticks[ticks.length - 1]));
@@ -414,10 +504,28 @@ export function LinesChart({
       .filter((s) => s.values[i] !== null && s.values[i] !== undefined)
       .map((s): TooltipRow => ({ label: s.label, value: format(s.values[i]!), color: colourAt(s, s.values[i]!), line: true }))
       .concat(more?.(i) ?? []);
+  const scrub = useScrub(keys, selection, (px) => Math.round((px - PAD.left) / Math.max(1, step)), setHover);
   const keyStep = (e: KeyboardEvent) => {
+    if (selection && e.key === "Escape") {
+      // As the columns': let go of the pin first, and only then reach the dialog or page.
+      if (pinned < 0) return;
+      selection.onSelect(null);
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
+    if (selection && (e.key === "Enter" || e.key === " ")) {
+      selection.onSelect(keys[pointed ?? pinned] ?? null);
+      e.preventDefault();
+      return;
+    }
     const last = keys.length - 1;
     const moves: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
-    if (e.key in moves) setHover((h) => Math.min(last, Math.max(0, (h ?? last) + moves[e.key])));
+    if (e.key in moves) {
+      const next = Math.min(last, Math.max(0, (hover ?? (pinned >= 0 ? pinned : last)) + moves[e.key]));
+      setHover(next);
+      if (pinned >= 0) selection?.onSelect(keys[next]);
+    }
     else if (e.key === "Home") setHover(0);
     else if (e.key === "End") setHover(last);
     else return;
@@ -432,8 +540,9 @@ export function LinesChart({
         aria-label={label}
         tabIndex={0}
         className="chart-focus"
+        {...scrub}
         onKeyDown={keyStep}
-        onFocus={() => setHover((h) => h ?? keys.length - 1)}
+        onFocus={() => setHover((h) => h ?? (pinned >= 0 ? pinned : keys.length - 1))}
         onBlur={() => setHover(null)}
         onPointerMove={(e) => {
           const bounds = e.currentTarget.getBoundingClientRect();
@@ -517,8 +626,19 @@ export function LinesChart({
             );
           });
         })}
-        {hover !== null && <line className="chart-crosshair" x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={PAD.top + plot.h} />}
-        {hover !== null &&
+        {pinned >= 0 && (
+          <g className={`chart-pin${glide ? " glide" : ""}`}>
+            <line className="chart-pin-line" x1={0} x2={0} y1={PAD.top} y2={PAD.top + plot.h} style={{ transform: `translateX(${x(pinned)}px)` }} />
+            {series.map((s) =>
+              s.values[pinned] === null || s.values[pinned] === undefined ? null : (
+                <circle key={s.key} cx={0} cy={0} r={4.5} fill={colourAt(s, s.values[pinned]!)} className="chart-dot"
+                  style={{ transform: `translate(${x(pinned)}px, ${y(s.values[pinned]!)}px)` }} />
+              ),
+            )}
+          </g>
+        )}
+        {hover !== null && hover !== pinned && <line className="chart-crosshair" x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={PAD.top + plot.h} />}
+        {hover !== null && hover !== pinned &&
           series.map((s) =>
             s.values[hover] === null || s.values[hover] === undefined ? null : (
               <circle key={s.key} cx={x(hover)} cy={y(s.values[hover]!)} r={4} fill={colourAt(s, s.values[hover]!)} className="chart-dot" />
@@ -552,7 +672,9 @@ export function LineChart({
   format,
   axisFormat = (v) => String(v),
   height = 220,
+  selection,
 }: {
+  selection?: PointSelection;
   months: string[];
   values: (number | null)[];
   color: string;
@@ -564,6 +686,7 @@ export function LineChart({
 }) {
   return (
     <LinesChart
+      selection={selection}
       keys={months}
       series={[{ key: "line", label: seriesLabel, color, values }]}
       label={label}
@@ -666,7 +789,15 @@ export function Donut({
   center,
   onSelect,
   size = 220,
+  selected,
+  linked,
+  onPreview,
 }: {
+  /** The slice picked (a filter): pressed, and the others dimmed while nothing is pointed at. */
+  selected?: string | null;
+  /** The slice another chart beside it points at: drawn as hovered, not pressed. */
+  linked?: string | null;
+  onPreview?: (key: string | null) => void;
   slices: Slice[];
   label: string;
   format: Format;
@@ -674,7 +805,10 @@ export function Donut({
   onSelect?: (key: string) => void;
   size?: number;
 }) {
-  const [hover, setHover] = useState<string | null>(null);
+  const [pointed, setPointed] = useState<string | null>(null);
+  // Pointing previews another slice even while one is picked.
+  const hover = pointed ?? linked ?? selected ?? null;
+  const setHover = (key: string | null) => { setPointed(key); onPreview?.(key); };
   // The total fades in when it changes; the first one simply shows.
   const totalChanged = useChanged(center.value);
   const shown = slices.filter((s) => s.value > 0);
@@ -700,7 +834,7 @@ export function Donut({
   const room = Math.floor(inner * 2 - 24);
   const widest = Math.max(...center.value.split(" ").map((part) => textWidth(part, CENTER, 700, true)));
   const valueSize = Math.max(11, Math.min(CENTER, Math.floor((CENTER * room) / Math.max(1, widest))));
-  const hovered = arcs.find((a) => a.s.key === hover);
+  const hovered = arcs.find((a) => a.s.key === pointed && !a.gone);
   return (
     <div className="donut" style={{ width: size, height: size }}>
       <svg width={size} height={size} role="group" aria-label={label}>
@@ -713,6 +847,7 @@ export function Donut({
             className={`donut-slice${arcs.length === 1 ? " whole" : ""}${hover !== null && hover !== a.s.key ? " dim" : ""}${onSelect && !a.gone ? " selectable" : ""}`}
             tabIndex={a.gone ? -1 : 0}
             role={a.gone ? undefined : onSelect ? "button" : "img"}
+            aria-pressed={onSelect && !a.gone && selected !== undefined ? selected === a.s.key : undefined}
             aria-hidden={a.gone || undefined}
             aria-label={a.gone ? undefined : t("{label}: {amount}, {share}", { label: a.s.label, amount: format(a.s.value), share: share(a.s.value) })}
             onPointerEnter={() => setHover(a.s.key)}
@@ -973,18 +1108,28 @@ export function DivergingList({
 
 /** Ranked horizontal bars as rows; each row can be a button and can carry its own colour key. */
 export function BarList({
+  selected, linked, onPreview,
   rows,
   color,
   format,
   label,
+  signed = false,
 }: {
+  /** The row picked (a filter): pressed. */
+  selected?: string | null;
+  /** The row another chart beside it points at: tinted, not pressed. */
+  linked?: string | null;
+  onPreview?: (key: string | null) => void;
+  /** Negative rows draw left of a shared zero line (a short position); otherwise they draw no bar. */
+  signed?: boolean;
   /** `tint` mixes a row's colour toward white or black, as a slice's. */
   rows: { key: string; label: string; value: number; detail?: string; sub?: string; color?: string; tint?: number; onSelect?: () => void; hint?: string }[];
   color: string;
   format: Format;
   label: string;
 }) {
-  const max = Math.max(1, ...rows.map((r) => r.value));
+  const negative = signed ? Math.max(0, ...rows.map((r) => -r.value)) : 0;
+  const max = Math.max(1, Math.max(0, ...rows.map((r) => r.value)) + negative);
   return (
     <ul className="bar-list" aria-label={label}>
       {rows.map((r) => {
@@ -997,9 +1142,17 @@ export function BarList({
                 {r.sub && <small className="muted">{r.sub}</small>}
               </span>
             </span>
-            <span className="bar-list-track" aria-hidden>
-              <i style={{ width: `${(Math.max(0, r.value) / max) * 100}%`, background: tinted(r.color ?? color, r.tint) }} />
-            </span>
+            {signed ? (
+              // Left to right in every language, as the charts are, so zero stays one line.
+              <span className="bar-list-track signed" aria-hidden>
+                {negative > 0 && <span className="report-zero-axis" style={{ left: (negative / max) * 100 + "%" }} />}
+                <i className={r.value < 0 ? "below" : undefined} style={{ width: `${(Math.abs(r.value) / max) * 100}%`, marginLeft: `${((negative + Math.min(0, r.value)) / max) * 100}%`, background: r.value < 0 ? "var(--negative)" : tinted(r.color ?? color, r.tint) }} />
+              </span>
+            ) : (
+              <span className="bar-list-track" aria-hidden>
+                <i style={{ width: `${(Math.max(0, r.value) / max) * 100}%`, background: tinted(r.color ?? color, r.tint) }} />
+              </span>
+            )}
             <strong className="num">{format(r.value)}</strong>
             <span className="num muted">{r.detail}</span>
           </>
@@ -1007,7 +1160,10 @@ export function BarList({
         return (
           <li key={r.key}>
             {r.onSelect ? (
-              <button onClick={r.onSelect} title={r.hint}>
+              <button onClick={r.onSelect} title={r.hint} aria-pressed={selected === undefined ? undefined : selected === r.key}
+                data-linked={linked === r.key || undefined}
+                onPointerEnter={() => onPreview?.(r.key)} onPointerLeave={() => onPreview?.(null)}
+                onFocus={() => onPreview?.(r.key)} onBlur={() => onPreview?.(null)}>
                 {content}
               </button>
             ) : (

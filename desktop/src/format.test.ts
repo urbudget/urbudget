@@ -6,6 +6,25 @@ import { today, type Category } from "./types";
 
 afterEach(() => configureFormat({ currency: "SAR" }));
 
+it("hides only empty fractions in whole-unit currencies and keeps exact editable values", () => {
+  configureFormat({ currency: "VND", numberFormat: { decimal: ",", group: ".", symbol: "after" } });
+  expect(money(-2500000)).toBe("-25.000 ₫");
+  expect(money(0)).toBe("0 ₫");
+  expect(money(2500050)).toBe("25.000,50 ₫");
+  expect(money(2500000, { currency: "USD" })).toBe("25.000,00 $");
+  expect(money(2500000, { currency: null })).toBe("25.000,00");
+  expect(money(2500000, { symbol: false })).toBe("25.000");
+  expect(editableAmount(-2500000)).toBe("-25000");
+  for (const value of [0, 1, -5, -2500000, 2500050, 1_000_000_000_000]) {
+    expect(evaluateAmount(editableAmount(value))).toBe(value);
+  }
+  configureFormat({ currency: "USD" });
+  expect(money(123400, { currency: "JPY" })).toBe("¥1,234");
+  expect(money(-100, { currency: "KRW", symbol: false })).toBe("-1");
+  expect(money(123400)).toBe("$1,234.00");
+  expect(editableAmount(123400)).toBe("1234.00");
+});
+
 describe("amounts people type", () => {
   it("accepts plain amounts with grouping", () => {
     expect(evaluateAmount("1,234.56")).toBe(123456);
@@ -23,6 +42,18 @@ describe("amounts people type", () => {
   it("uses the budget's decimal separator", () => {
     expect(evaluateAmount("1.234,5", ",")).toBe(123450);
     expect(evaluateAmount("12,5*2", ",")).toBe(2500);
+  });
+  it("validates grouping in each literal before removing separators", () => {
+    for (const bad of ["12,50", "1,23,456", "5+12,50", "1234,567.10", "12.3,4", "1 23", "1'23"]) {
+      expect(() => evaluateAmount(bad)).toThrow();
+    }
+    configureFormat({ currency: "EUR", numberFormat: { decimal: ",", group: ".", symbol: "after" } });
+    expect(() => evaluateAmount("12.50")).toThrow(/12,50/);
+    expect(evaluateAmount("1.234,50 + 2,5")).toBe(123700);
+    configureFormat({ currency: "USD", numberFormat: { decimal: ".", group: "", symbol: "after" } });
+    expect(() => evaluateAmount("1,234")).toThrow();
+    configureFormat({ currency: "EUR", numberFormat: { decimal: ",", group: " ", symbol: "after" } });
+    expect(evaluateAmount("1 200,00 + 2 000")).toBe(320000);
   });
   it("writes an amount for editing so it reads back the same with either decimal mark", () => {
     expect(editableAmount(-123450)).toBe("-1234.50");

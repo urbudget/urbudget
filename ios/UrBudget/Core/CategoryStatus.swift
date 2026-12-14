@@ -7,8 +7,9 @@ struct CategoryStatus: Equatable, Sendable {
     var eventually: Int64
     var snoozed: Bool
     var credit: Bool
-    /// 0–100 when the category has a target.
+    /// Whole active target period, independent of this month's shortfall.
     var progress: Int?
+    var indicator: String
     /// credit, negative, underfunded, positive or zero.
     var status: String
 
@@ -18,26 +19,38 @@ struct CategoryStatus: Equatable, Sendable {
     init(category: JSON, summary: JSON?, month: String) {
         let s = summary ?? [:]
         let goal = category["goal"]
-        snoozed = goal.isObject && !goal["goal_snoozed_at"].isNull && goal.text("goal_snoozed_at").hasPrefix(month)
         let balanceTarget = goal.text("goal_type") == "TB"
         let available = s.long("available")
         let target = category.long("target")
+        let snoozed = target > 0 && goal.text("goal_snoozed_at").hasPrefix(month)
+        self.snoozed = snoozed
         let commitments = max(0, -available, s.long("upcoming") - available)
         // Snoozing suppresses the target, not scheduled payments or money already overspent. An
         // undated balance asks for nothing this month: what it lacks is `eventually`.
         needed = snoozed || balanceTarget ? commitments
-            : max(commitments, s.has("needed") ? s.long("needed") : target - s.long("assigned"))
+            : max(commitments, s.has("needed") ? s.long("needed") : target > 0 ? target - s.long("assigned") : 0)
         let creditOverspending = s.long("creditOverspending")
-        credit = creditOverspending > 0 && creditOverspending >= -available
+        credit = available < 0 && creditOverspending >= -available
         let required = s.long("targetFundingRequired")
         let funded = s.long("targetFundingFunded")
-        eventually = balanceTarget && !snoozed ? max(0, required - max(0, funded)) : 0
-        if target > 0 {
-            if required > 0 { progress = Int(min(100, max(0, Double(funded) / Double(required) * 100))) }
-            else { progress = needed > 0 ? 0 : 100 }
-        } else {
-            progress = nil
+        var progress: Int?
+        if target > 0 && !snoozed {
+            if s.has("targetProgress") {
+                progress = Int(min(100, max(0, s.long("targetProgress"))))
+            } else if !s.has("availableIndicator") && required > 0 {
+                // A summary from an older engine has only this month's funding.
+                progress = Int(min(100, max(0, Double(funded) * 100 / Double(required))))
+            }
         }
+        self.progress = progress
+        eventually = balanceTarget && progress != nil ? max(0, required - max(0, funded)) : 0
+        if s.has("availableIndicator") { indicator = s.text("availableIndicator") }
+        else if credit { indicator = "credit" }
+        else if available < 0 { indicator = "cash" }
+        else if commitments > 0 { indicator = "scheduled" }
+        else if snoozed { indicator = "snoozed" }
+        else if let progress { indicator = progress == 100 ? "met" : "progress" }
+        else { indicator = "none" }
         if credit { status = "credit" }
         else if available < 0 { status = "negative" }
         else if needed > 0 { status = "underfunded" }
@@ -51,7 +64,7 @@ struct CategoryStatus: Equatable, Sendable {
         let s = summary ?? [:]
         let available = s.long("available")
         if status == "underfunded" {
-            let due = snoozed ? JSON.null : s["targetDue"]
+            let due = indicator == "scheduled" ? JSON.null : s["targetDue"]
             let more = available > 0 || (s.has("targetFundingFunded") ? s.long("targetFundingFunded") : s.long("assigned")) > 0
             return Words(amount: needed, words: Self.neededWords(due: due, more: more, monthFirst: monthFirst))
         }
@@ -59,7 +72,8 @@ struct CategoryStatus: Equatable, Sendable {
         if eventually > 0 {
             return Words(amount: eventually, words: available > 0 ? String(localized: "more needed eventually") : String(localized: "needed eventually"))
         }
-        if category.long("target") <= 0 || snoozed || (progress ?? 0) < 100 { return nil }
+        guard category.long("target") > 0, !snoozed, let progress else { return nil }
+        if progress < 100 { return Words(amount: nil, words: String(localized: "On track")) }
         if available > 0 { return Words(amount: nil, words: String(localized: "Funded")) }
         return s.long("activity") < 0 ? Words(amount: nil, words: String(localized: "Fully spent")) : nil
     }

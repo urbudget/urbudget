@@ -20,7 +20,12 @@ object Money {
     /** Whether the interface reads right to left, so amounts and dates are kept as left-to-right runs inside it. */
     @Volatile var rightToLeft = false
         private set
-    data class Format(val decimal: String = ".", val group: String = ",", val symbol: String = "after") {
+    // Same currencies as investment_stats::NO_DECIMALS. Stored amounts remain in hundredths.
+    private val wholeCurrencies = setOf("BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
+        "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF")
+    fun usesWholeUnits(currency: String) = currency in wholeCurrencies
+
+    data class Format(val decimal: String = ".", val group: String = ",", val symbol: String = "after", val currency: String = "SAR") {
         private val grouped = if (group.isNotEmpty() && group != decimal) "|[0-9]{1,3}(?:${Regex.escape(group)}[0-9]{3})+" else ""
         val input = Regex("[+-]?(?:[0-9]+$grouped)(?:${Regex.escape(decimal)}[0-9]{1,2})?")
     }
@@ -35,7 +40,7 @@ object Money {
         val symbol = currencySymbol(currency)
         settings = Format(saved?.optString("decimal")?.takeIf { it in setOf(".", ",") } ?: ".",
             saved?.optString("group")?.takeIf { it in setOf(",", ".", " ", "'", "") } ?: ",",
-            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: if (symbol == currency) "after" else "before")
+            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: if (symbol == currency) "after" else "before", currency)
     }
 
     /**
@@ -121,7 +126,7 @@ object Money {
      */
     fun starting(currency: String, locale: Locale = DeviceFormats.deviceLocale()): Format {
         val (decimal, group) = DeviceFormats.separators(locale)
-        return Format(decimal, group, if (currencySymbol(currency) == currency) "after" else "before")
+        return Format(decimal, group, if (currencySymbol(currency) == currency) "after" else "before", currency)
     }
 
     /** An amount with its sign either way: "+12.00" for money in, "-12.00" for money out. */
@@ -137,10 +142,16 @@ object Money {
         }
     }
 
-    private fun plain(amount: Long, currency: String, plus: Boolean, format: Format = settings): String {
+    /** Shared with widgets and previews, which have their own copy of the budget's format. */
+    internal fun unsigned(amount: Long, currency: String, decimal: String, separator: String): String {
         // Slice the integer's decimal text: no floating point and no abs(Long.MIN_VALUE).
         val digits = amount.toString().removePrefix("-").padStart(3, '0')
-        val number = "${group(digits.dropLast(2), format.group)}${format.decimal}${digits.takeLast(2)}"
+        val whole = group(digits.dropLast(2), separator)
+        return if (amount % 100L == 0L && usesWholeUnits(currency)) whole else whole + decimal + digits.takeLast(2)
+    }
+
+    private fun plain(amount: Long, currency: String, plus: Boolean, format: Format = settings): String {
+        val number = unsigned(amount, currency, format.decimal, format.group)
         val sign = if (amount < 0) "-" else if (plus && amount > 0) "+" else ""
         val symbol = currencySymbol(currency)
         return when (format.symbol) {
@@ -150,7 +161,17 @@ object Money {
         }
     }
 
-    fun editable(amount: Long): String = BigDecimal.valueOf(amount, 2).toPlainString().replace(".", settings.decimal)
+    fun editable(amount: Long, isRate: Boolean = false): String {
+        val format = settings
+        return (if (amount < 0) "-" else "") + unsigned(amount, if (isRate) "" else format.currency, format.decimal, "")
+    }
+
+    /** Render the keypad's canonical two-place tokens without changing the input or arithmetic. */
+    fun expression(text: String): String {
+        val format = settings
+        val shown = if (usesWholeUnits(format.currency)) text.replace(".00", "") else text
+        return shown.replace(".", format.decimal)
+    }
     /** The budget's decimal mark, for the keypad's display. */
     fun decimalMark(): String = settings.decimal
     fun date(iso: String): String = runCatching {

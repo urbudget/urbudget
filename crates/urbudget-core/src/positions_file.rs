@@ -63,7 +63,8 @@ pub fn number(s: &str) -> Option<Dec> {
 fn kind(text: &str) -> &'static str {
     let t = plain(text);
     let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
-    if has(&["etf", "fund", "fonds", "mutual", "trust", "صندوق"]) {
+    // "CEF" alone is a closed-end fund (its subtype is read below); as a part of a word it is nothing.
+    if crate::investment_stats::fund_subtype(text).is_some() || has(&["etf", "fund", "fonds", "mutual", "trust", "صندوق"]) {
         "FUND"
     } else if has(&["bond", "fixedincome", "treasury", "bill", "note", "anleihe", "obligation", "sukuk", "صكوك", "سند"]) {
         "BOND"
@@ -208,6 +209,7 @@ fn csv(content: &str) -> Result<Read, String> {
             symbol: symbol.to_string(),
             name: name.to_string(),
             kind: kind(cell(c.kind)).to_string(),
+            sub_kind: crate::investment_stats::fund_subtype(cell(c.kind)).unwrap_or_default().into(),
             currency: if currency.len() == 3 { currency } else { String::new() },
             quantity: quantity.map(Dec::text).unwrap_or_default(),
             price: price.map(Dec::text).unwrap_or_default(),
@@ -274,6 +276,7 @@ fn ofx(content: &str) -> Result<Read, String> {
                 symbol: known.map(|s| s.2.clone()).filter(|t| !t.is_empty()).unwrap_or(id),
                 name: known.map(|s| s.1.clone()).unwrap_or_default(),
                 kind: kind.to_string(),
+                sub_kind: String::new(),
                 currency: String::new(),
                 quantity: quantity.map(Dec::text).unwrap_or_default(),
                 price: price.map(Dec::text).unwrap_or_default(),
@@ -356,6 +359,14 @@ mod tests {
         ]);
         assert_eq!((read.format.as_str(), read.cash.as_str(), read.value.as_str(), read.skipped), ("csv", "820", "28645", 0));
         assert_eq!((read.as_of.as_str(), read.currency.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn a_type_of_cef_or_etf_is_a_fund_with_its_subtype() {
+        let file = "Symbol,Description,Quantity,Price,Type\nPDI,PIMCO DYNAMIC INCOME,100,20.00,CEF\nVWRA,WORLD,10,140.00,ETF\nCEFX,SOME CO,5,10.00,Stock\nABC,A,1,1,ETFs\nDEF,D,1,1,CEFs\n";
+        let read = read(file).unwrap();
+        let got: Vec<(&str, &str, &str)> = read.positions.iter().map(|p| (p.symbol.as_str(), p.kind.as_str(), p.sub_kind.as_str())).collect();
+        assert_eq!(got, vec![("PDI", "FUND", "CLOSED-END FUND"), ("VWRA", "FUND", "ETF"), ("CEFX", "STK", ""), ("ABC", "FUND", "ETF"), ("DEF", "FUND", "CLOSED-END FUND")]);
     }
 
     #[test]

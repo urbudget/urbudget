@@ -194,6 +194,9 @@
     <string name="language_system">System</string>
     <string name="settings_preferences">Preferences</string>
     <string name="settings_preferences_detail">These apply on this phone, to every budget.</string>
+    <string name="settings_target_bars">Show target progress bars</string>
+    <string name="settings_target_bars_detail">Status icons stay visible in Available.</string>
+    <string name="target_progress_percent">Target %1$s%% funded</string>
     <string name="settings_show_needed">Show what targets still need</string>
     <string name="settings_show_needed_detail">The amount under each category\'s name, such as “120.00 needed”</string>
     <string name="settings_new_cleared">New transactions start cleared</string>
@@ -1019,7 +1022,7 @@
     <!-- A part of a whole: "%1$s of %2$s", as in "3 of 12". -->
     <string name="report_x_of_y">%1$s of %2$s</string>
     <string name="report_best_month">best: %1$s</string>
-    <string name="report_surplus_help">Budget surplus compares income with spending. Categorized transfers to tracking investments and loans reduce it; use Net worth to see changes in wealth.</string>
+    <string name="report_surplus_help">Transfers to investment accounts leave budget surplus unchanged. Categorized loan payments can reduce it.</string>
     <string name="report_surplus_help_categories">Income stays included; spending reflects the chosen categories.</string>
     <string name="report_chart_income_spending">Income and spending side by side each month, with budget surplus as a line</string>
     <string name="report_chart_surplus_rate">Budget surplus each month, as a percentage of income</string>
@@ -1076,7 +1079,6 @@
     <string name="report_owe_more_than_own">you owe more than you own</string>
     <string name="report_owned_is_owed">of what you own is owed</string>
     <string name="report_cash_on_hand">Cash on hand</string>
-    <string name="report_months_of_spending">%1$s months of spending</string>
     <string name="report_in_cash_accounts">in cash and bank accounts</string>
     <string name="report_net_worth_on">Net worth on %1$s: %2$s</string>
     <string name="report_sheet_help">Balances at the start of %1$s and the end of %2$s. Set an account\'s type, or leave it out of net worth, in its settings.</string>
@@ -1216,10 +1218,6 @@
     <string name="reports_assets_debts_net_worth">Assets, debts and net worth</string>
     <string name="reports_change_each_month">Change each month</string>
     <string name="reports_by_account">By account</string>
-    <string name="reports_what_you_own">What you own</string>
-    <string name="reports_no_assets">No assets.</string>
-    <string name="reports_what_you_owe">What you owe</string>
-    <string name="reports_nothing_owed">Nothing owed.</string>
     <string name="reports_statement">Statement</string>
     <string name="reports_balances_month_end">Balances at the end of each month</string>
     <string name="reports_choose_accounts">Choose accounts above to chart them.</string>
@@ -3088,6 +3086,8 @@
     <string name="holdings_file_pdf">UrBudget can\'t read a PDF here.</string>
     <string name="holdings_ask_assistant">Ask the assistant to read it</string>
     <string name="holdings_cost">cost %1$s</string>
+    <string name="holdings_cost_label">Cost</string>
+    <string name="holdings_share_label">Share</string>
     <string name="holdings_prices_from">Prices from</string>
     <string name="holdings_balance_help">The account\'s balance becomes this value. From here on, what it changes by beyond the money you put in or take out is recorded as Market change.</string>
     <string name="holdings_save">Save holdings</string>
@@ -3543,4 +3543,29 @@
         <item quantity="one">%1$s bill</item>
         <item quantity="other">%1$s bills</item>
     </plurals>
+    <string name="inspect_all_holdings">All holdings</string>
+    <string name="inspect_whole_range">Whole range</string>
+    <string name="inspect_cumulative">Cumulative</string>
+    <string name="inspect_positive_balances">Positive balances</string>
+    <string name="inspect_net_at_statement_dates">Net at statement dates</string>
+    <string name="inspect_account_balance">Account balance</string>
+    <string name="inspect_difference">Difference</string>
+    <string name="inspect_unattributed_dividends">Unattributed dividends</string>
+    <string name="inspect_not_among_current_holdings">Not among current holdings</string>
+    <string name="inspect_view_performance">View performance</string>
+    <string name="inspect_budget_cash">Budget cash</string>
+    <string name="inspect_broker_cash">Broker cash</string>
+    <string name="inspect_months_of_budget_spending">Months of budget spending</string>
+    <string name="inspect_asset_class">Asset class</string>
+    <string name="inspect_investment_change">Investment change</string>
+    <string name="inspect_details">Details</string>
+    <string name="inspect_type">Type</string>
+    <string name="inspect_statement">View balance sheet</string>
+    <string name="inspect_from_balance">From Balance sheet</string>
+    <string name="inspect_settings">Use report settings</string>
+    <string name="report_other_cash">Other cash</string>
+    <string name="report_cost_incomplete">Cost, gain and return aren\'t shown: an account doesn\'t know what it paid.</string>
+    <string name="report_costs_only">Trade costs only</string>
+    <string name="report_share_of_group">%1$s of %2$s</string>
+    <string name="section_balance_only">Balance only</string>
 </resources>

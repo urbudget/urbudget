@@ -103,6 +103,11 @@ struct ReportFigureRow: Identifiable, Hashable, Sendable {
     var expand: String? = nil
     /// Rows next to each other with the same `fold` are one list inside a table: nine or more show six until the rest are asked for.
     var fold: String? = nil
+    var bar: Double? = nil
+    var barOrigin = 0.0
+    var barColor = 0
+    var security: String? = nil
+    var positionAccount: String? = nil
     var id: String { key }
 }
 
@@ -219,7 +224,30 @@ struct ReportCashFlowModel: Hashable, Sendable {
     var help: String
 }
 
+/// One month of net worth, as amounts: its rows are worded only for the month pinned
+/// (`ReportNetWorthModel.monthRows`), not for every month of a long range as the report is built.
+struct ReportNetWorthMonth: Hashable, Sendable {
+    var start: Int64
+    var market: Int64
+    var rest: Int64
+    var end: Int64
+    /// Each shown account's balance at the month's start and end, in `ReportNetWorthModel.accounts` order.
+    var from: [Int64]
+    var to: [Int64]
+}
+
+/// The months and tracked accounts a figure's performance is of, for the page a link opens.
+struct ReportPerformanceScope: Hashable, Sendable {
+    var from: String
+    var to: String
+    var accounts: [String]
+}
+
 struct ReportNetWorthModel: Hashable, Sendable {
+    var months: [String: ReportNetWorthMonth] = [:]
+    /// Where Performance can be opened from here: the tracked accounts these figures count.
+    var performance: ReportPerformanceScope? = nil
+    var currency = ""
     var tiles: [ReportTile]
     var chart: ReportColumnModel
     var legend: [ReportLegendItem]
@@ -229,7 +257,58 @@ struct ReportNetWorthModel: Hashable, Sendable {
     var accounts: [ReportFigureRow]
 }
 
+struct SecurityDetail: Hashable, Sendable {
+    var title: String
+    var kind: String
+    var instrument: String
+    var currency: String
+    var rows: [ReportFigureRow]
+    var positions: [ReportFigureRow]
+    var payments: [ReportFigureRow]
+    /// Each position's value by account, as an amount, to add up the ones picked.
+    var values: [String: Int64] = [:]
+    var amounts: [ReportPosition] = []
+    var budgetCurrency = ""
+    var basis: Int64 = 0
+    var basisLabel = ""
+    /// Reports from before the position breakdown still identify the accounts owning a holding.
+    var accountIDs: Set<String> = []
+
+    func isHeld(in accounts: Set<String>) -> Bool {
+        amounts.isEmpty ? !accountIDs.isDisjoint(with: accounts) : amounts.contains { accounts.contains($0.account) }
+    }
+
+    /// An account or a grouped Other slice keeps the originating report's denominator.
+    func summary(for accounts: Set<String>?) -> [ReportFigureRow] {
+        guard let accounts else { return rows }
+        if amounts.isEmpty { return accountIDs.isEmpty || isHeld(in: accounts) ? rows : [] }
+        let selected = amounts.filter { accounts.contains($0.account) }
+        guard !selected.isEmpty, let identity = rows.first else { return [] }
+        let cost = selected.allSatisfy { $0.cost != nil } ? selected.compactMap(\.cost).reportSum : nil
+        let gain = cost != nil && selected.allSatisfy { $0.gain != nil } ? selected.compactMap(\.gain).reportSum : nil
+        let rate: Double? = cost.flatMap { cost in cost == 0 ? nil : gain.map { Double($0) / abs(Double(cost)) } }
+        return ReportMath.securityRows(identity.title, value: selected.map(\.value).reportSum, cost: cost, gain: gain, rate: rate,
+                                       currency: budgetCurrency, basis: basis, label: basisLabel)
+    }
+}
+
+/// The positive and negative sides share one scale within each statement section.
+struct ReportSheetScale {
+    let span: Double
+    let zero: Double
+    init(_ amounts: [Int64]) {
+        let low = min(0, Double(amounts.min() ?? 0))
+        span = max(1, max(0, Double(amounts.max() ?? 0)) - low)
+        zero = abs(low) / span
+    }
+}
+
 struct ReportBalanceSheetModel: Hashable, Sendable {
+    var byAccount: [ReportFigureRow] = []
+    var securities: [String: SecurityDetail] = [:]
+    /// Where Performance can be opened from the investment change: its tracked accounts and months.
+    var performance: ReportPerformanceScope? = nil
+    var investmentRows: [ReportFigureRow] = []
     var tiles: [ReportTile]
     var ownTotal: String
     var own: [ReportBarRow]
@@ -265,6 +344,11 @@ struct ReportAgeModel: Hashable, Sendable {
 
 /// How the accounts with holdings did over the range, together and one by one.
 struct ReportPerformanceModel: Hashable, Sendable {
+    /// Each month's split by account, as amounts: worded only for the month pinned (`monthRows`).
+    var splits: [String: [ReportAccountSplit]] = [:]
+    var currency = ""
+    var cumulative: ReportLinesModel? = nil
+    var returns: ReportLinesModel? = nil
     var tiles: [ReportTile]
     /// Each month's value by account, under a line of the money put in.
     var value: ReportColumnModel
@@ -279,14 +363,69 @@ struct ReportPerformanceModel: Hashable, Sendable {
     var notes: [String]
 }
 
+/// One account's month of performance, as amounts.
+struct ReportAccountSplit: Hashable, Sendable {
+    var account: String
+    var title: String
+    var start: Int64
+    var put: Int64
+    var gain: Int64
+    var end: Int64
+}
+
+extension ReportPerformanceModel {
+    /// The pinned month's account rows: each one's value at the month's end, with its start, the
+    /// money put in and its gain; nil where the month isn't split by account.
+    func monthRows(_ month: String) -> [ReportFigureRow]? {
+        guard let splits = splits[month] else { return nil }
+        let currency = currency
+        return splits.map { split in
+            let start = Money.format(split.start, currency: currency)
+            let put = ReportBudget.signed(split.put, currency: currency)
+            let gain = ReportBudget.signed(split.gain, currency: currency)
+            let note = [String(localized: "Start \(start)"), String(localized: "Money put in \(put)"), String(localized: "Gain \(gain)")]
+            return ReportFigureRow(key: split.account, title: split.title, value: Money.format(split.end, currency: currency),
+                                   subtitle: note.joined(separator: " · "))
+        }
+    }
+}
+
+extension ReportNetWorthModel {
+    /// The pinned month's rows: where net worth started, what markets and everything else added,
+    /// where it ended, then each account's change; nil for a month these figures don't have.
+    func monthRows(_ month: String) -> [ReportFigureRow]? {
+        guard let figures = months[month] else { return nil }
+        let currency = currency
+        let money = { (cents: Int64) in Money.format(cents, currency: currency) }
+        let signed = { (cents: Int64) in ReportBudget.signed(cents, currency: currency) }
+        let changes = [
+            ReportFigureRow(key: "__opening", title: String(localized: "Starting value"), value: money(figures.start)),
+            ReportFigureRow(key: "__market", title: String(localized: "From markets"), value: signed(figures.market)),
+            ReportFigureRow(key: "__rest", title: String(localized: "Everything else"), value: signed(figures.rest)),
+            ReportFigureRow(key: "__networth", title: String(localized: "Net worth"), value: money(figures.end), style: .total),
+        ]
+        // The accounts' rows come first in `accounts`, in the order of the month's balances.
+        return changes + accounts.prefix(figures.from.count).enumerated().map { i, account -> ReportFigureRow in
+            let a = figures.from[i]
+            let b = i < figures.to.count ? figures.to[i] : 0
+            return ReportFigureRow(key: account.key, title: account.title, value: signed(b &- a), subtitle: ReportMath.fromTo(money(a), money(b)))
+        }
+    }
+}
+
 /// The holdings split one way (by kind, by account or by currency): the ring's slices and the ranked list under it.
 struct ReportAllocationRing: Hashable, Sendable {
+    var amounts: [String: Int64] = [:]
     var slices: [ReportSlice]
     var rows: [ReportBarRow]
 }
 
 /// What the accounts hold today, together.
 struct ReportAllocationModel: Hashable, Sendable {
+    var securities: [String: SecurityDetail] = [:]
+    var byType: ReportAllocationRing? = nil
+    var reconciliation: [String] = []
+    var currency = ""
     var tiles: [ReportTile]
     var total: String
     /// "Prices from 2026-11-17": the oldest prices among the accounts.
@@ -301,6 +440,8 @@ struct ReportAllocationModel: Hashable, Sendable {
 
 /// What the accounts earned and were charged over the range.
 struct ReportInvestmentIncomeModel: Hashable, Sendable {
+    var monthRows: [String: [ReportFigureRow]] = [:]
+    var securities: [String: SecurityDetail] = [:]
     var tiles: [ReportTile]
     /// Whether any account has income on record.
     var reporting: Bool
@@ -399,6 +540,8 @@ struct ReportSheetPart: Equatable, Sendable {
     var line: String? = nil
     /// An account's holdings of one kind, which today's holdings themselves can stand in for.
     var kind = false
+    var account: String? = nil
+    var security: String? = nil
 }
 
 /// What is owned by what the money is in, and the accounts the notes under the statement name.
@@ -995,7 +1138,7 @@ extension ReportMath {
             ReportTile(label: String(localized: "Positive-surplus months"), value: String(localized: "\(saved) of \(data.months.count)", locale: .app),
                        note: bestNote),
         ]
-        let help = String(localized: "Budget surplus compares income with spending. Categorized transfers to tracking investments and loans reduce it; use Net worth to see changes in wealth.") +
+        let help = String(localized: "Transfers to investment accounts leave budget surplus unchanged. Categorized loan payments can reduce it.") +
             (someCategories ? " " + String(localized: "Income stays included; spending reflects the chosen categories.") : "")
         let chart = columnModel(label: String(localized: "Income and spending side by side each month, with budget surplus as a line"), keys: keys, series: [
             ReportColumnSeries(key: "income", label: income, color: 0, values: data.months.map { Double($0.income) }),
@@ -1163,7 +1306,7 @@ extension ReportMath {
     }
 
     /// "1,000.00 → 1,250.00": a balance then and now (the arrow points the reading way in Arabic).
-    private static func fromTo(_ start: String, _ end: String) -> String { String(localized: "\(start) → \(end)") }
+    static func fromTo(_ start: String, _ end: String) -> String { String(localized: "\(start) → \(end)") }
 
     /// Net worth before the range starts, from the balances just before it.
     static func openingNetWorth(_ data: ReportData, _ accounts: [ReportAccount]) -> Int64 {
@@ -1171,7 +1314,7 @@ extension ReportMath {
         return accounts.filter { $0.inNetWorth && opening.contains($0.id) }.map { opening[$0.id] ?? 0 }.reportSum
     }
 
-    static func netWorthView(_ data: ReportData, _ ctx: ReportBudget, accounts: Set<String>) -> ReportNetWorthModel {
+    static func netWorthView(_ data: ReportData, _ ctx: ReportBudget, accounts: Set<String>, portfolio: Portfolio? = nil) -> ReportNetWorthModel {
         let keys = data.months.map(\.month)
         let first = data.months[0]
         let last = data.months[data.months.count - 1]
@@ -1237,7 +1380,7 @@ extension ReportMath {
             changeLegend = [ReportLegendItem(label: grew, color: ReportColors.divergingPositive),
                             ReportLegendItem(label: shrank, color: ReportColors.divergingNegative)]
         }
-        return ReportNetWorthModel(tiles: tiles, chart: columnModel(label: String(localized: "Assets and debts by month with net worth"), keys: keys, series: [
+        var result = ReportNetWorthModel(tiles: tiles, chart: columnModel(label: String(localized: "Assets and debts by month with net worth"), keys: keys, series: [
             ReportColumnSeries(key: "assets", label: assets, color: 0, values: data.months.map { Double($0.assets) }),
             ReportColumnSeries(key: "debts", label: debts, color: 1, values: data.months.map { -Double($0.debt) }),
         ], format: format, axis: moneyAxis, unit: ctx.axisUnit, line: ReportLineOverlay(label: netWorth, color: ReportColors.line, values: data.months.map { Double($0.netWorth) })),
@@ -1247,6 +1390,19 @@ extension ReportMath {
                                format: format, axis: moneyAxis, unit: ctx.axisUnit),
            changeLegend: changeLegend,
            dates: String(localized: "Balances on \(startDate) and \(endDate)"), accounts: rows)
+        // Each month as amounts alone: only the month pinned is worded, when it is pinned.
+        result.currency = ctx.currency
+        for (index, month) in data.months.enumerated() {
+            let previous = index == 0 ? data.openingAccounts ?? first.accounts : data.months[index - 1].accounts
+            result.months[month.month] = ReportNetWorthMonth(start: month.netWorth &- monthly[index], market: month.market, rest: others[index],
+                                                             end: month.netWorth, from: shownAccounts.map { previous[$0.id] ?? 0 },
+                                                             to: shownAccounts.map { month.accounts[$0.id] ?? 0 })
+        }
+        // Performance is worked out when its link is opened, for the accounts these figures count.
+        if let portfolio, !portfolio.months.isEmpty, !portfolio.accounts.isEmpty, let from = keys.first, let to = keys.last {
+            result.performance = ReportPerformanceScope(from: from, to: to, accounts: performanceAccounts(portfolio))
+        }
+        return result
     }
 
     private static let inCredit = SheetSection.inCredit
@@ -1259,22 +1415,26 @@ extension ReportMath {
     private static let liquid: Set<String> = [SheetSection.cash]
 
     /// The balance decides the side, as it does for net worth: an overdrawn bank account is owed, a card in credit is owned.
-    static func balanceSheetLines(_ data: ReportData, _ ctx: ReportBudget, accounts: Set<String>) -> [ReportSheetLine] {
+    static func balanceSheetLines(_ data: ReportData, _ ctx: ReportBudget, accounts: Set<String>, portfolio: Portfolio? = nil) -> [ReportSheetLine] {
         guard let last = data.months.last else { return [] }
         let opening = data.openingAccounts ?? ReportAmounts()
-        return ctx.accounts.filter { chosen(accounts, $0.id) && last.accounts.contains($0.id) }.map { a in
+        let selected = ctx.accounts.filter { chosen(accounts, $0.id) && last.accounts.contains($0.id) }
+        let lines = selected.map { a -> ReportSheetLine in
             // What an investment account owes its broker is a debt of its own; the rest of its balance is what it holds.
             let marginStart = data.openingMargin[a.id] ?? 0
             let marginEnd = last.margin[a.id] ?? 0
             let end = (last.accounts[a.id] ?? 0) &+ marginEnd
             let start = (opening[a.id] ?? 0) &+ marginStart
             let type = a.type(end)
-            let debt = end == 0 ? isLiability(type) : end < 0
+            let parts = portfolio?.accounts.first(where: { $0.accountId == a.id })?.endParts
+            let hasShort = parts?.byKind.contains(where: { $0.value < 0 }) ?? false
+            let debt = end == 0 ? isLiability(type) : (end < 0 && !hasShort)
             let section = debt == isLiability(type) ? sectionOf(type) : (debt ? overdrawn : inCredit)
             let sign: Int64 = debt ? -1 : 1
             return ReportSheetLine(account: a, section: section, debt: debt, start: start &* sign, end: end &* sign,
                                    marginStart: marginStart, marginEnd: marginEnd)
-        }.filter { $0.start != 0 || $0.end != 0 || $0.marginStart != 0 || $0.marginEnd != 0 || !$0.account.archived }
+        }
+        return lines.filter { $0.start != 0 || $0.end != 0 || $0.marginStart != 0 || $0.marginEnd != 0 || !$0.account.archived }
     }
 
     /// What is owned, by what the money is in. An account with holdings gives a line to each section
@@ -1313,18 +1473,18 @@ extension ReportMath {
             let id = line.account.id
             let name = line.account.name + (line.account.archived ? closed : "")
             guard let account = held[id] else {
-                split.parts.append(ReportSheetPart(key: "a:\(id)", title: name, section: line.section, start: line.start, end: line.end))
+                split.parts.append(ReportSheetPart(key: "a:\(id)", title: name, section: line.section, start: line.start, end: line.end, account: id))
                 continue
             }
             guard let endParts = account.endParts else {
                 split.whole.append(line.account.name)
-                split.parts.append(ReportSheetPart(key: "a:\(id)", title: name, section: SheetSection.otherInvestments, start: line.start, end: line.end))
+                split.parts.append(ReportSheetPart(key: "a:\(id)", title: name, section: SheetSection.otherInvestments, start: line.start, end: line.end, account: id))
                 continue
             }
             // An account whose value alone is known has nothing to break down: it is one line, with its own start.
             let startsPlain = account.startParts.map { plain($0) } ?? true
             if plain(endParts) && startsPlain {
-                split.parts.append(ReportSheetPart(key: "a:\(id)", title: name, section: SheetSection.otherInvestments, start: line.start, end: line.end))
+                split.parts.append(ReportSheetPart(key: "a:\(id)", title: name, section: SheetSection.otherInvestments, start: line.start, end: line.end, account: id))
                 continue
             }
             let ends = amounts(endParts, balance: line.end)
@@ -1342,7 +1502,9 @@ extension ReportMath {
             var added = 0
             for key in keys {
                 let end = ends[key] ?? 0
-                let start: Int64? = starts.map { $0[key] ?? 0 }
+                let incompatible = account.startParts.map { $0.funds != endParts.funds && $0.byKind.contains { ["Stocks", "Funds"].contains($0.key) } } ?? false
+                let equity = ["Stocks","Funds"].contains { key == "k:" + sectionOf(kind: $0) }
+                let start: Int64? = incompatible && equity ? nil : starts.map { $0[key] ?? 0 }
                 if end == 0 && (start ?? 0) == 0 { continue }
                 let section: String
                 let title: String
@@ -1362,12 +1524,12 @@ extension ReportMath {
                     title = name
                 }
                 split.parts.append(ReportSheetPart(key: "a:\(id):\(key)", title: title, section: section, start: start, end: end,
-                                                   line: key == "cash" ? cashLine : nil, kind: key.hasPrefix("k:")))
+                                                   line: key == "cash" ? cashLine : nil, kind: key.hasPrefix("k:"), account: id))
                 added += 1
             }
             if added == 0 {
                 // An account with nothing in it at either end still has its line.
-                split.parts.append(ReportSheetPart(key: "a:\(id)", title: name, section: SheetSection.otherInvestments, start: line.start, end: line.end))
+                split.parts.append(ReportSheetPart(key: "a:\(id)", title: name, section: SheetSection.otherInvestments, start: line.start, end: line.end, account: id))
             } else if starts == nil {
                 split.noStart.append(accountName)
             }
@@ -1400,9 +1562,7 @@ extension ReportMath {
     private static func sheetHoldings(_ parts: [ReportSheetPart], _ portfolio: Portfolio, names: [String: String], currency: String) -> [String: [ReportSheetPart]] {
         var brokenDown = Set<String>()
         for part in parts where part.kind {
-            // "a:<account>:k:<section>"
-            let pieces = part.key.components(separatedBy: ":")
-            if pieces.count > 1 { brokenDown.insert(pieces[1]) }
+            if let account = part.account { brokenDown.insert(account) }
         }
         let several = Set(portfolio.holdings.flatMap { $0.accounts }).count > 1
         var out: [String: [ReportSheetPart]] = [:]
@@ -1413,6 +1573,11 @@ extension ReportMath {
                 sectionOf(kind: holding.group) == section && !holding.accounts.isEmpty && holding.accounts.allSatisfy { brokenDown.contains($0) }
             }
             guard !holdings.isEmpty, holdings.map(\.value).reportSum == lines.map(\.end).reportSum else { continue }
+            // A transfer between accounts can leave the pooled amount unchanged.
+            if holdings.allSatisfy({ !$0.positions.isEmpty }) {
+                let values = Dictionary(grouping: holdings.flatMap(\.positions), by: \.account).mapValues { $0.map(\.value).reportSum }
+                guard lines.allSatisfy({ values[$0.account ?? "", default: 0] == $0.end }) else { continue }
+            }
             out[section] = holdings.enumerated().map { index, holding -> ReportSheetPart in
                 let title = holding.name.isEmpty ? holding.symbol : holding.name
                 var said: [String] = []
@@ -1422,7 +1587,7 @@ extension ReportMath {
                 if let own = HoldingsPage.ownAmount(holding.amount, code: holding.currency, budget: currency) { said.append(own) }
                 if several { said.append(nameList(holding.accounts.map { names[$0] ?? $0 })) }
                 return ReportSheetPart(key: "h:\(index):\(holding.key)", title: title, section: section, start: nil, end: holding.value,
-                                       line: said.isEmpty ? nil : said.joined(separator: " · "))
+                                       line: said.isEmpty ? nil : said.joined(separator: " · "), security: holding.key)
             }
         }
         return out
@@ -1462,7 +1627,7 @@ extension ReportMath {
                                  current: String? = Dates.currentMonth) -> ReportBalanceSheetModel {
         let first = data.months[0]
         let last = data.months[data.months.count - 1]
-        let lines = balanceSheetLines(data, ctx, accounts: accounts)
+        let lines = balanceSheetLines(data, ctx, accounts: accounts, portfolio: portfolio)
         let counted = lines.filter(\.account.inNetWorth)
         let apart = lines.filter { !$0.account.inNetWorth }
         let assets = counted.filter { !$0.debt }
@@ -1498,8 +1663,9 @@ extension ReportMath {
         let monthlySpending = Double(data.spending) / Double(Swift.max(1, data.months.count))
         // The list's own colour fills every bar (series-1 for what you own, series-2 for what you owe).
         func sections(_ order: [String], _ list: [ReportSheetPart], of total: Int64) -> [ReportBarRow] {
-            let rows = order.map { s in (key: s, label: s, value: list.filter { $0.section == s }.map(\.end).reportSum) }.filter { $0.value > 0 }
-            return barRows(rows, colors: { _ in nil }, total: total, ctx, drill: false)
+            let rows = order.map { s in (key: s, label: s, value: list.filter { $0.section == s }.map(\.end).reportSum) }.filter { $0.value != 0 }
+            let showShares = total > 0 && !rows.contains { $0.value < 0 }
+            return barRows(rows, colors: { _ in nil }, total: showShares ? total : nil, ctx, drill: false)
         }
         // A row whose start isn't known says only its share of what is owned, or of what is owed.
         func subtitle(_ start: Int64?, _ end: Int64, _ of: Int64?, owed: Bool = false) -> String? {
@@ -1522,10 +1688,10 @@ extension ReportMath {
         if let portfolio {
             var gains: [String: Int64] = [:]
             for account in portfolio.accounts { gains[account.accountId] = account.gain }
-            let invested = assets.filter { gains[$0.account.id] != nil }
+            let invested = counted.filter { gains[$0.account.id] != nil }
             if !invested.isEmpty {
                 // The accounts' own change, which borrowing to buy doesn't add to.
-                let moved = invested.map { ($0.end &- $0.marginEnd) &- ($0.start &- $0.marginStart) }.reportSum
+                let moved = invested.map { ($0.debt ? $0.start &- $0.end : $0.end &- $0.start) &+ $0.marginStart &- $0.marginEnd }.reportSum
                 let gained = invested.map { gains[$0.account.id] ?? 0 }.reportSum
                 let change = ctx.signed(moved)
                 let put = ctx.signed(moved &- gained)
@@ -1537,18 +1703,19 @@ extension ReportMath {
         func part(_ title: String, _ order: [String], _ list: [ReportSheetPart], _ totalLabel: String, start totalStart: Int64, end total: Int64, note: String?,
                   held: [String: [ReportSheetPart]], owed: Bool = false) {
             statement.append(ReportFigureRow(key: "h:\(title)", title: title, style: .section))
+            let scale = ReportSheetScale(order.map { group in list.filter { $0.section == group }.map(\.end).reportSum })
             for section in order where list.contains(where: { $0.section == section }) {
                 let inSection = list.filter { $0.section == section }
                 // A section with a line whose start isn't known has no start of its own.
                 let known = inSection.compactMap { $0.start }
                 let start: Int64? = known.count == inSection.count ? known.reportSum : nil
                 let end = inSection.map(\.end).reportSum
-                statement.append(ReportFigureRow(key: "s:\(title):\(section)", title: section, value: ctx.money(end), subtitle: subtitle(start, end, total, owed: owed), style: .group))
+                statement.append(ReportFigureRow(key: "s:\(title):\(section)", title: section, value: ctx.money(end), subtitle: subtitle(start, end, total, owed: owed), style: .group, bar: Double(end) / scale.span, barOrigin: scale.zero, barColor: owed ? 1 : 0))
                 // Today's holdings stand in for the accounts' lines of their kinds, and fold when there are many.
                 let holdings = held[section] ?? []
                 for line in holdings {
                     statement.append(ReportFigureRow(key: line.key, title: line.title, value: ctx.money(line.end), subtitle: line.line, style: .child,
-                                                     fold: "fold:\(section)"))
+                                                     fold: "fold:\(section)", security: line.security))
                 }
                 for line in inSection where holdings.isEmpty || !line.kind {
                     statement.append(ReportFigureRow(key: line.key, title: line.title, value: ctx.money(line.end), subtitle: lineSubtitle(line, total, owed: owed),
@@ -1577,7 +1744,9 @@ extension ReportMath {
         }
         let mixed = lines.contains { $0.section == overdrawn || $0.section == inCredit }
         let periodChange = ctx.signed(netEnd &- netStart)
-        let months = monthlySpending > 0 ? fixed(Double(liquidTotal) / monthlySpending, 1) : ""
+        let budgetCash = assets.filter { $0.account.onBudget && $0.account.kind == "cash" && $0.end > 0 }.map(\.end).reportSum
+        let brokerCash = owned.filter { $0.key.hasSuffix(":cash") }.map(\.end).reportSum
+        let months = budgetCash > 0 && monthlySpending > 0 ? fixed(Double(budgetCash) / monthlySpending, 1) : "—"
         let endDate = Money.date(lastDay(last.month))
         let netText = ctx.money(netEnd)
         let startDate = Money.date(firstDay(first.month))
@@ -1593,18 +1762,93 @@ extension ReportMath {
             let names = nameList(split.whole)
             help += " " + String(localized: "Not broken down, because what was held then isn't kept: \(names).")
         }
-        return ReportBalanceSheetModel(tiles: [
+        let comparable = portfolio?.accounts ?? []
+        let conventionsChanged = comparable.contains { account in
+            guard let start = account.startParts, let end = account.endParts else { return false }
+            return start.funds != end.funds && start.byKind.contains { ["Stocks", "Funds"].contains($0.key) }
+        }
+        if conventionsChanged && split.noStart.isEmpty && split.whole.isEmpty {
+            func equities(_ parts: PortfolioParts?) -> Int64 {
+                (parts?.byKind ?? []).filter { ["Stocks", "Funds"].contains($0.key) }.map(\.value).reportSum
+            }
+            let change = comparable.map { equities($0.endParts) &- equities($0.startParts) }.reportSum
+            let amount = ctx.money(abs(change))
+            if change > 0 { help += " " + String(localized: "Stocks and funds together rose \(amount)") }
+            if change < 0 { help += " " + String(localized: "Stocks and funds together fell \(amount)") }
+        }
+        var result = ReportBalanceSheetModel(tiles: [
             ReportTile(label: totalAssetsLabel, value: ctx.money(totalAssets)),
             ReportTile(label: totalDebtsLabel, value: ctx.money(totalDebts)),
             ReportTile(label: netWorth, value: netText, note: String(localized: "\(periodChange) in this period"), tone: netEnd < 0 ? .negative : .none),
             ReportTile(label: String(localized: "Debt to assets"), value: totalAssets > 0 ? share(totalDebts, totalAssets) : "—",
                        note: totalDebts > totalAssets ? String(localized: "you owe more than you own") : String(localized: "of what you own is owed")),
             ReportTile(label: String(localized: "Cash on hand"), value: ctx.money(liquidTotal),
-                       note: monthlySpending > 0 ? String(localized: "\(months) months of spending") : String(localized: "in cash and bank accounts")),
-        ], ownTotal: ctx.money(totalAssets), own: totalAssets > 0 ? sections(assetSections, owned, of: totalAssets) : [],
+                       note: String(localized: "in cash and bank accounts")),
+            ReportTile(label: String(localized: "Budget cash"), value: ctx.money(budgetCash)),
+            ReportTile(label: String(localized: "Broker cash"), value: ctx.money(brokerCash)),
+            ReportTile(label: String(localized: "Other cash"), value: ctx.money(liquidTotal &- budgetCash &- brokerCash)),
+            ReportTile(label: String(localized: "Months of budget spending"), value: months),
+        ], ownTotal: ctx.money(totalAssets), own: sections(assetSections, owned, of: totalAssets),
            oweTotal: ctx.money(totalDebts), owe: totalDebts > 0 ? sections(debtSections, owed, of: totalDebts) : [],
            statementAside: String(localized: "Net worth on \(endDate): \(netText)"),
            dates: String(localized: "Balances on \(startDate) and \(endDate)"), statement: statement, help: help)
+        let accountScale = ReportSheetScale(assets.map(\.end))
+        let grouped = Dictionary(grouping: owned, by: { $0.account ?? "" })
+        var positions: [String: [String: [ReportFigureRow]]] = [:]
+        if today, let portfolio {
+            for holding in portfolio.holdings {
+                let section = sectionOf(kind: holding.group)
+                guard split.holdings[section] != nil else { continue }
+                for position in holding.positions {
+                    let id = position.account
+                    let index = positions[id]?[section]?.count ?? 0
+                    let title = holding.name.isEmpty ? holding.symbol : holding.name
+                    let child = ReportFigureRow(key: "position:\(id):\(index):\(holding.key)", title: title, value: ctx.money(position.value),
+                                                subtitle: shownSymbol(holding.symbol, title: title), style: .child, security: holding.key, positionAccount: id)
+                    positions[id, default: [:]][section, default: []].append(child)
+                }
+            }
+        }
+        result.byAccount = Array(statement.prefix(1))
+        for line in assets {
+            let id = line.account.id
+            let title = line.account.name + (line.account.archived ? closed : "")
+            result.byAccount.append(ReportFigureRow(key: "group:" + id, title: title, value: ctx.money(line.end),
+                subtitle: subtitle(line.start, line.end, totalAssets), style: .group, bar: Double(line.end) / accountScale.span, barOrigin: accountScale.zero))
+            for piece in grouped[id] ?? [] {
+                if piece.kind, let securities = positions[id]?[piece.section] {
+                    result.byAccount += securities
+                } else {
+                    result.byAccount.append(ReportFigureRow(key: piece.key, title: piece.section, value: ctx.money(piece.end),
+                        subtitle: piece.line ?? subtitle(piece.start, piece.end, totalAssets), style: .child))
+                }
+            }
+        }
+        result.byAccount += statement.drop(while: { $0.style != .total })
+        let included = Set(counted.map { $0.account.id })
+        if let portfolio, !portfolio.accounts.isEmpty, portfolio.accounts.allSatisfy({ included.contains($0.accountId) }) {
+            let total = portfolio.total
+            result.performance = ReportPerformanceScope(from: first.month, to: last.month, accounts: performanceAccounts(portfolio))
+            result.investmentRows = [
+                ReportFigureRow(key: "start", title: String(localized: "Start"), value: ctx.money(total.start)),
+                ReportFigureRow(key: "put", title: String(localized: "Put in"), value: ctx.signed(total.put)),
+                ReportFigureRow(key: "gain", title: String(localized: "Gain"), value: ctx.signed(total.gain)),
+                ReportFigureRow(key: "end", title: String(localized: "End"), value: ctx.money(total.end))
+            ]
+            let joined = portfolio.accounts.filter { $0.joined >= firstDay(first.month) && $0.joined <= lastDay(last.month) }
+            if !joined.isEmpty {
+                let names = nameList(joined.map { accountLabel(ctx, $0.accountId) })
+                result.investmentRows.append(ReportFigureRow(key: "first_tracked", title: String(localized: "First tracked in this period, so the value that day counts as money added: \(names)."), style: .muted))
+            }
+            let tracked = Set(portfolio.accounts.map(\.accountId))
+            let moved = counted.filter { tracked.contains($0.account.id) }.map {
+                ($0.debt ? $0.start &- $0.end : $0.end &- $0.start) &+ $0.marginStart &- $0.marginEnd
+            }.reportSum
+            let delta = moved &- total.put &- total.gain
+            if delta != 0 { result.investmentRows.append(ReportFigureRow(key: "difference", title: String(localized: "Difference"), value: ctx.signed(delta))) }
+            if today { result.securities = securityDetails(portfolio, ctx, assets: totalAssets) }
+        }
+        return result
     }
 
     /// Accounts that can be charted: chosen, with balances in the range, closed ones only if they held money.
@@ -1706,7 +1950,14 @@ extension ReportMath {
                                  let number = jsNumber(value)
                                  return String(localized: "\(number)d", comment: "Days on a chart's axis, as 30d")
                              }, unit: nil),
-           rows: keys.enumerated().map { i, m in ReportFigureRow(key: m, title: monthName(m, short: true), value: values[i].map { "\($0)" } ?? "—") })
+           rows: keys.enumerated().map { i, m in
+               var delta: String?
+               if i > 0, let prior = values[i - 1], let value = values[i] {
+                   let change = AppLanguage.leftToRight((value > prior ? "+" : "") + String(value - prior))
+                   delta = String(localized: "reports.age.change", defaultValue: "Change \(change)", comment: "How many days the cash age moved since the month before, as Change +3.")
+               }
+               return ReportFigureRow(key: m, title: monthName(m, short: true), value: values[i].map { "\($0)" } ?? "—", subtitle: delta)
+           })
     }
 
     // MARK: Investments
@@ -1737,8 +1988,79 @@ extension ReportMath {
         return name.isEmpty ? id : name
     }
 
-    /// How the accounts with holdings did over the range: their value against the money put in,
-    /// each month's gain, and each account.
+    /// The key a holding or a part of one is grouped under on Allocation's ring split `by` "kind",
+    /// "type" or "currency": the same for the ring's slices and for the holdings a pick lists.
+    /// Holdings no source gave a kind are one part, as on the balance sheet.
+    static func allocationKey(_ by: String, kind: String, instrument: String, currency: String) -> String {
+        switch by {
+        case "currency": return currency
+        case "type": return instrument.isEmpty ? kind : instrument
+        default: return unknownKind(kind) ? "Holdings" : kind
+        }
+    }
+
+    /// The accounts a link to Performance asks for: those the investments report counted, and
+    /// those it couldn't (so the page says why), never none.
+    private static func performanceAccounts(_ portfolio: Portfolio) -> [String] {
+        Array(Set(portfolio.accounts.map(\.accountId) + portfolio.unfilled)).sorted()
+    }
+
+    static func securityRows(_ title: String, value: Int64, cost: Int64?, gain: Int64?, rate: Double?,
+                             currency: String, basis: Int64, label: String) -> [ReportFigureRow] {
+        var rows = [ReportFigureRow(key: "value", title: title, value: Money.format(value, currency: currency))]
+        if basis > 0 && value > 0 { rows.append(ReportFigureRow(key: "weight", title: label, value: share(value, basis), subtitle: Money.format(basis, currency: currency))) }
+        guard let cost else {
+            rows.append(ReportFigureRow(key: "coverage", title: String(localized: "What it cost isn't known for every account holding it, so its gain and return aren't shown."), style: .muted))
+            return rows
+        }
+        rows.append(ReportFigureRow(key: "cost", title: String(localized: "Cost"), value: Money.format(cost, currency: currency)))
+        if let gain { rows.append(ReportFigureRow(key: "gain", title: String(localized: "Unrealised gain"), value: ReportBudget.signed(gain, currency: currency))) }
+        if let rate { rows.append(ReportFigureRow(key: "rate", title: String(localized: "Return on cost"), value: rateText(rate))) }
+        return rows
+    }
+
+    private static func securityDetails(_ p: Portfolio, _ ctx: ReportBudget, assets: Int64? = nil) -> [String: SecurityDetail] {
+        var result: [String: SecurityDetail] = [:]
+        let basis = assets ?? p.allocation.positiveTotal ?? p.allocation.total
+        // What each holding paid, found by its key: not searched for again for every holding.
+        let paid = Dictionary(p.income.byHolding.map { ($0.key, $0.payments) }, uniquingKeysWith: { first, _ in first })
+        for h in p.holdings {
+            let title = h.name.isEmpty ? h.symbol : h.name
+            let what = [shownSymbol(h.symbol, title: title), instrumentText(h)].compactMap { $0 }.joined(separator: " · ")
+            let label = assets == nil ? String(localized: "Positive balances") : String(localized: "Total assets")
+            var rows = securityRows(what.isEmpty ? String(localized: "Value") : what, value: h.value, cost: h.cost, gain: h.gain, rate: h.rate,
+                                    currency: ctx.currency, basis: basis, label: label)
+            if h.positions.isEmpty && h.accounts.count > 1 {
+                // A previous engine supplied only the combined amount. Keep its scope visible.
+                rows[0].subtitle = nameList(h.accounts.map { accountLabel(ctx, $0) })
+            }
+            let positions = h.positions.map { r -> ReportFigureRow in
+                var note = [Money.date(r.date)]
+                if let own = HoldingsPage.ownAmount(r.amount, code: r.currency, budget: ctx.currency) { note.append(own) }
+                if let cost = r.cost {
+                    let text = ctx.money(cost)
+                    note.append(String(localized: "Cost \(text)"))
+                }
+                if let gain = r.gain {
+                    let text = ctx.signed(gain)
+                    note.append(String(localized: "Gain \(text)"))
+                }
+                return ReportFigureRow(key: r.account, title: accountLabel(ctx,r.account), value: ctx.money(r.value), subtitle: note.joined(separator: " · "))
+            }
+            let payments = (paid[h.key] ?? []).enumerated().map { index, r -> ReportFigureRow in
+                let tax = ctx.signed(r.tax)
+                return ReportFigureRow(key: "\(r.account):\(r.month):\(index)", title: accountLabel(ctx,r.account) + " · " + monthName(r.month, short: true),
+                                       value: ctx.money(r.dividends), subtitle: r.tax == 0 ? nil : String(localized: "Tax withheld \(tax)"),
+                                       positionAccount: r.account)
+            }
+            result[h.key] = SecurityDetail(title: title, kind: h.group, instrument: h.instrument,
+                                             currency: h.currency, rows: rows, positions: positions, payments: payments,
+                                             values: Dictionary(h.positions.map { ($0.account, $0.value) }, uniquingKeysWith: { $0 &+ $1 }),
+                                             amounts: h.positions, budgetCurrency: ctx.currency, basis: basis, basisLabel: label, accountIDs: Set(h.accounts))
+        }
+        return result
+    }
+
     static func performanceView(_ portfolio: Portfolio, _ ctx: ReportBudget, today: String) -> ReportPerformanceModel {
         let keys = portfolio.months.map(\.month)
         let total = portfolio.total
@@ -1837,8 +2159,27 @@ extension ReportMath {
         }
         let startDate = keys.first.map { Money.date(firstDay($0)) } ?? ""
         let endDate = keys.last.map { Money.date(lastDay($0)) } ?? ""
-        return ReportPerformanceModel(tiles: tiles, value: value, valueLegend: valueLegend, gain: monthly, gainNote: gainNote,
+        var result = ReportPerformanceModel(tiles: tiles, value: value, valueLegend: valueLegend, gain: monthly, gainNote: gainNote,
                                       dates: String(localized: "Balances on \(startDate) and \(endDate)"), accounts: rows, details: details, notes: notes)
+        // Each month's split as amounts alone: only the month pinned is worded (`monthRows`).
+        result.currency = ctx.currency
+        let titles = Dictionary(portfolio.accounts.map { ($0.accountId, accountLabel(ctx, $0.accountId)) }, uniquingKeysWith: { first, _ in first })
+        for m in portfolio.months where !m.split.isEmpty {
+            result.splits[m.month] = portfolio.accounts.compactMap { a -> ReportAccountSplit? in
+                let id = a.accountId
+                guard let s = m.split[id], let end = m.byAccount[id] else { return nil }
+                return ReportAccountSplit(account: id, title: titles[id] ?? id, start: s.start, put: s.put, gain: s.gain, end: end)
+            }
+        }
+        var cumulative: Int64 = 0
+        let values = portfolio.months.map { m -> Double? in cumulative &+= m.gain; return Double(cumulative) }
+        result.cumulative = linesModel(label: gainLabel, keys: keys, series: [ReportLineSeries(key: "gain", label: gainLabel, color: 0, values: values)],
+                                        format: { ctx.signed(jround($0)) }, axis: moneyAxis, unit: ctx.axisUnit)
+        guard portfolio.months.contains(where: { $0.rate != nil }) else { return result }
+        let pct: (Double) -> String = { rateText($0 / 100) }
+        result.returns = linesModel(label: returnLabel, keys: keys, series: [ReportLineSeries(key: "return", label: returnLabel, color: 1,
+            values: portfolio.months.map { $0.rate.map { $0 * 100 } })], format: pct, axis: pct, unit: nil)
+        return result
     }
 
     /// What the accounts hold today, together: by kind, by account and by currency, then the
@@ -1847,36 +2188,48 @@ extension ReportMath {
         let held = portfolio.allocation
         // One way of splitting the holdings, largest first: the first seven parts have a colour each,
         // and a part can say more under its name.
-        func ring(_ parts: [PortfolioPart], name: (String) -> String, note: (PortfolioPart) -> String?) -> ReportAllocationRing {
-            let ranked = parts.filter { $0.value != 0 }.reportSorted(descending: { $0.value })
-            let most = Swift.max(1, ranked.first?.value ?? 1)
+        let positive = held.positiveTotal ?? held.total
+        func ring(_ fallback: [PortfolioPart], group: (AllocationComponent) -> String, name: (String) -> String, note: (PortfolioPart) -> String?) -> ReportAllocationRing {
+            let pieces = Dictionary(grouping: held.components, by: group)
+            let parts = pieces.isEmpty ? fallback : pieces.map { key, items -> PortfolioPart in
+                let net = items.map(\.value).reportSum
+                let gross = items.map { max(0, $0.value) }.reportSum
+                let share = positive > 0 ? Double(gross) / Double(positive) : 0
+                return PortfolioPart(key: key, value: net, share: share, amount: fallback.first { $0.key == key && $0.value == net }?.amount)
+            }
+            let ranked = parts.filter { $0.value != 0 || $0.share > 0 }.sorted {
+                if $0.share == $1.share { return $0.key < $1.key }
+                return $0.share > $1.share
+            }
+            let most = ranked.first?.share ?? 0
             var slices: [ReportSlice] = []
             var rows: [ReportBarRow] = []
             var others: Int64 = 0
             for (index, part) in ranked.enumerated() {
                 let color = index <= 6 ? index : ReportColors.other
                 let label = name(part.key)
-                // A short option is listed but is not a share of what's held.
-                rows.append(ReportBarRow(key: part.key, label: label, valueText: ctx.money(part.value), detail: part.value > 0 ? shareText(part.share) : nil,
-                                         color: color, fraction: Double(Swift.max(0, part.value)) / Double(most), note: note(part)))
-                if part.value <= 0 { continue }
+                let gross = pieces[part.key]?.map { max(0, $0.value) }.reportSum ?? part.value
+                rows.append(ReportBarRow(key: part.key, label: label, valueText: ctx.money(part.value), detail: gross > 0 && positive > 0 ? shareText(part.share) : nil,
+                                         color: color, fraction: most > 0 ? max(0, part.share) / most : 0, note: note(part)))
+                if positive <= 0 || gross <= 0 { continue }
                 if color == ReportColors.other {
-                    others = others &+ part.value
+                    others = others &+ gross
                 } else {
-                    slices.append(ReportSlice(key: part.key, label: label, value: part.value, valueText: ctx.money(part.value), color: color))
+                    slices.append(ReportSlice(key: part.key, label: label, value: gross, valueText: ctx.money(gross), color: color))
                 }
             }
             if others > 0 {
                 slices.append(ReportSlice(key: "__other", label: String(localized: "Other"), value: others, valueText: ctx.money(others), color: ReportColors.other))
             }
-            return ReportAllocationRing(slices: slices, rows: rows)
+            return ReportAllocationRing(amounts: Dictionary(ranked.map { ($0.key, $0.value) }, uniquingKeysWith: &+), slices: slices, rows: rows)
         }
-        let cashShare = held.total > 0 && held.cash > 0 ? Double(held.cash) / Double(held.total) : 0
+        let cashWeight = held.components.isEmpty ? max(0, held.cash) : held.components.filter { $0.kind == "Cash" }.map { max(0, $0.value) }.reportSum
+        let cashShare = positive > 0 ? Double(cashWeight) / Double(positive) : 0
         var tiles = [
-            ReportTile(label: String(localized: "Holdings"), value: "\(held.count)", note: ctx.money(held.total)),
-            ReportTile(label: String(localized: "Largest holding"), value: held.largestShare.map { shareText($0) } ?? "—", note: portfolio.holdings.first?.name),
-            ReportTile(label: String(localized: "Top five holdings"), value: held.topFiveShare.map { shareText($0) } ?? "—"),
-            ReportTile(label: String(localized: "Cash"), value: held.total > 0 ? shareText(cashShare) : "—", note: ctx.money(held.cash)),
+            ReportTile(label: String(localized: "Holdings"), value: "\(held.count)", note: ctx.money(held.net ?? held.total)),
+            ReportTile(label: String(localized: "Largest holding"), value: positive > 0 ? held.largestShare.map { shareText($0) } ?? "—" : "—", note: portfolio.holdings.first { $0.value > 0 && positive > 0 }?.name),
+            ReportTile(label: String(localized: "Top five holdings"), value: positive > 0 ? held.topFiveShare.map { shareText($0) } ?? "—" : "—"),
+            ReportTile(label: String(localized: "Cash"), value: positive > 0 ? shareText(cashShare) : "—", note: ctx.money(held.cash)),
         ]
         let unrealisedLabel = String(localized: "Unrealised gain")
         let costLabel = String(localized: "Return on cost")
@@ -1922,15 +2275,54 @@ extension ReportMath {
                 kinds[at].value = kinds[at].value &+ part.value
                 kinds[at].share += part.share
             } else {
+                // Under the key its holdings are picked by (`allocationKey`).
+                var part = part
+                part.key = allocationKey("kind", kind: part.key, instrument: "", currency: "")
                 kinds.append(part)
             }
         }
-        return ReportAllocationModel(tiles: tiles, total: ctx.money(held.total), asOf: asOf,
-                                     byKind: ring(kinds, name: { unknownKind($0) ? SheetSection.otherInvestments : HoldingsPage.kindName($0) },
+        if let net = held.net, net != positive {
+            let text = ctx.money(positive)
+            notes.insert(String(localized: "Positive balances \(text)"), at: 0)
+            for component in held.components where component.value < 0 {
+                notes.append([accountLabel(ctx, component.account), HoldingsPage.instrumentName(component.instrument),
+                              component.currency, ctx.signed(component.value)].joined(separator: " · "))
+            }
+        }
+        var reconciliation: [String] = []
+        if let balance = held.balance, let net = held.net, balance != net || held.reconcile.contains(where: { $0.ledger != $0.statement }) {
+            let amount = ctx.money(balance)
+            let difference = ctx.signed(balance &- net)
+            let day = held.balanceOn.isEmpty ? "" : " · " + Money.date(held.balanceOn)
+            reconciliation.append(String(localized: "Account balance \(amount)") + day + " · " + String(localized: "Difference \(difference)"))
+            for row in held.reconcile where row.statement != row.ledger {
+                var line = [accountLabel(ctx, row.account), Money.date(row.asOf), fromTo(ctx.money(row.statement), ctx.money(row.ledger))]
+                if row.moved != 0 { line.append(String(localized: "Transfer") + " " + ctx.signed(row.moved)) }
+                let rest = row.ledger &- row.statement &- row.moved
+                if rest != 0 { line.append(String(localized: "Difference") + " " + ctx.signed(rest)) }
+                reconciliation.append(line.joined(separator: " · "))
+            }
+        }
+        func ofParent(_ part: PortfolioPart) -> String? {
+            guard let parent = held.byInstrument.first(where: { $0.key == part.key })?.parent,
+                  parent != part.key, part.share > 0,
+                  let whole = held.byKind.first(where: { $0.key == parent })?.share, whole > 0 else { return nil }
+            let name = HoldingsPage.kindName(parent)
+            let weight = shareText(part.share / whole)
+            return String(localized: "reports.shareOfGroup", defaultValue: "\(weight) of \(name)", comment: "An investment type's share of its parent group, for example 80% of Funds.")
+        }
+        // Each ring groups the holdings by the key a pick filters them by, so a slice lists its own.
+        return ReportAllocationModel(securities: securityDetails(portfolio, ctx),
+                                     byType: held.byInstrument.isEmpty && held.components.isEmpty ? nil : ring(held.byInstrument, group: { allocationKey("type", kind: $0.kind, instrument: $0.instrument, currency: $0.currency) },
+                                                  name: HoldingsPage.instrumentName, note: ofParent),
+                                     reconciliation: reconciliation, currency: ctx.currency, tiles: tiles, total: ctx.money(held.net ?? held.total), asOf: asOf,
+                                     byKind: ring(kinds, group: { allocationKey("kind", kind: $0.kind, instrument: $0.instrument, currency: $0.currency) },
+                                                  name: { unknownKind($0) ? SheetSection.otherInvestments : HoldingsPage.kindName($0) },
                                                   note: { _ in nil }),
-                                     byAccount: ring(held.byAccount, name: { accountLabel(ctx, $0) }, note: { _ in nil }),
+                                     byAccount: ring(held.byAccount, group: { $0.account }, name: { accountLabel(ctx, $0) }, note: { _ in nil }),
                                      // A currency's own amount, where it isn't the budget's.
-                                     byCurrency: ring(held.byCurrency, name: { AppLanguage.leftToRight($0) },
+                                     byCurrency: ring(held.byCurrency, group: { allocationKey("currency", kind: $0.kind, instrument: $0.instrument, currency: $0.currency) },
+                                                      name: { AppLanguage.leftToRight($0) },
                                                       note: { HoldingsPage.ownAmount($0.amount, code: $0.key, budget: ctx.currency) }),
                                      holdings: rows, notes: notes)
     }
@@ -1942,7 +2334,8 @@ extension ReportMath {
         // as one figure a statement for the rest: together they are what trades cost.
         let tradedByMonth = paid.months.contains(where: { $0.commissions != nil })
         let monthlyCommissions = paid.months.map { $0.commissions ?? 0 }.reportSum
-        let commissions = monthlyCommissions &+ paid.commissions.map(\.amount).reportSum
+        let scoped = paid.byAccount.contains { $0.untied != nil }
+        let commissions = scoped ? monthlyCommissions : monthlyCommissions &+ paid.commissions.map(\.amount).reportSum
         let commissionsLabel = String(localized: "Commissions on trades")
         let earned = paid.dividends &+ paid.interest
         let costs = paid.tax &+ paid.fees &+ commissions
@@ -2014,7 +2407,7 @@ extension ReportMath {
             for account in paid.byAccount {
                 let id = account.accountId
                 let accountEarned = account.dividends &+ account.interest
-                let accountCosts = account.tax &+ account.fees &+ (account.commissions ?? 0)
+                let accountCosts = account.tax &+ account.fees &+ (scoped && paid.commissions.contains(where: { $0.accountId == id }) ? 0 : account.commissions ?? 0)
                 let accountNet = accountEarned &+ accountCosts &+ account.other
                 let earnedText = ctx.signed(accountEarned)
                 let costsText = ctx.signed(accountCosts)
@@ -2036,7 +2429,18 @@ extension ReportMath {
             let names = nameList(paid.silent.map { accountLabel(ctx, $0) })
             note = String(localized: "No income or costs reported: \(names).")
         }
-        return ReportInvestmentIncomeModel(tiles: tiles, reporting: !paid.reporting.isEmpty, chart: chart,
+        for a in paid.byAccount where (a.untied ?? 0) != 0 {
+            rows.append(ReportFigureRow(key: "untied:" + a.accountId, title: String(localized: "Unattributed dividends"), value: ctx.money(a.untied ?? 0), subtitle: accountLabel(ctx,a.accountId)))
+        }
+        var dated = [String: [ReportFigureRow]]()
+        for (i, month) in keys.enumerated() {
+            dated[month] = lines.compactMap { line in
+                let amount = line.values[i]
+                return amount == 0 ? nil : ReportFigureRow(key: line.key, title: line.label, value: ctx.signed(amount), tone: HoldingsPage.tone(amount))
+            }
+        }
+        return ReportInvestmentIncomeModel(monthRows: dated, securities: securityDetails(portfolio, ctx), tiles: tiles,
+                                           reporting: !paid.reporting.isEmpty || (scoped && (!paid.commissions.isEmpty || tradedByMonth)), chart: chart,
                                            legend: series.map { ReportLegendItem(label: $0.label, color: $0.color) }, months: months, lines: rows,
                                            accounts: accounts, holdings: holdings, note: note)
     }
@@ -2085,7 +2489,7 @@ extension ReportMath {
         case "incomeExpense": return .incomeExpense(incomeExpenseView(data, ctx, someCategories: scope.someCategories))
         case "income": return .income(incomeView(data, ctx))
         case "cashflow": return .cashflow(cashFlowView(data, ctx, someCategories: scope.someCategories))
-        case "networth": return .networth(netWorthView(data, ctx, accounts: scope.accounts))
+        case "networth": return .networth(netWorthView(data, ctx, accounts: scope.accounts, portfolio: portfolio))
         case "balance": return .balance(balanceSheetView(data, ctx, accounts: scope.accounts, portfolio: portfolio, current: String(scope.today.prefix(7))))
         case "balances": return .balances(balancesView(data, ctx, accounts: scope.accounts, picked: options.chartAccounts))
         case "age": return .age(ageView(data))

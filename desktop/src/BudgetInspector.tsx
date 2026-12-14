@@ -5,7 +5,7 @@ import { CircleCheck, CircleHelp, CreditCard, MessageSquareText, Settings2, Targ
 import { CategoryNotes, TargetEditor } from "./TargetEditor";
 import { AUTO_ASSIGN, QuickAssign } from "./QuickAssign";
 import { editableAmount, evaluateAmount, money, monthOnly, shiftMonth, tone } from "./format";
-import { categoryState, followAmount, selectWhileFocused, targetLine, targetSentence, targetText, type CategorySummary } from "./CategoryRow";
+import { AvailableMark, categoryState, followAmount, progressAmounts, progressLabel, selectWhileFocused, targetLine, targetSentence, targetText, type CategorySummary } from "./CategoryRow";
 import { MoveList, moveDay } from "./MovesPopover";
 import { categoryMoves } from "./moves";
 import { CategoryLoans } from "./LoanHeader";
@@ -371,17 +371,24 @@ export function BudgetInspector({
           <dd>{money(totals.activity)}</dd>
         </div>
         {one && one.target > 0 && (
-          <div>
+          <div className="target-figures">
             <dt>
               {one.goal?.goal_type === "DEBT"
                 ? t("Loan payment target")
-                : one.goal?.goal_type === "TB"
+                : one.goal?.goal_type === "TB" || one.goal?.goal_type === "TBD"
                   ? t("Balance target")
                   : one.goal?.goal_needs_whole_amount === false
                     ? t("Refill up to")
                     : t("Set aside")}
+              {s && oneState?.progress != null && (
+                <small className="target-progress-label">{progressLabel(one, s, oneState.progress)}</small>
+              )}
             </dt>
-            <dd>{money(one.target)}</dd>
+            <dd>
+              {s?.targetPeriod && oneState?.progress != null && oneState.progress < 100
+                ? progressAmounts(s.targetPeriod)
+                : money(one.target)}
+            </dd>
           </div>
         )}
         <Reveal key={chosen} open={totals.needed > 0 && !sentenceNeeded}>
@@ -401,7 +408,9 @@ export function BudgetInspector({
         {oneTarget && (
           // A balance with no date isn't short this month: "more needed eventually" is no warning.
           <p className={`target-status${oneTarget.amount === null ? "" : oneState?.status === "underfunded" ? " short" : " later"}`}>
-            {oneTarget.amount === null ? <CircleCheck size={14} /> : oneState?.status === "underfunded" ? <TriangleAlert size={14} /> : <Target size={14} />}
+            {oneState?.indicator === "scheduled" || oneState?.indicator === "payment" || oneState?.indicator === "progress"
+              ? <AvailableMark indicator={oneState.indicator} progress={oneState.progress} />
+              : oneTarget.amount === null ? <CircleCheck size={14} /> : oneState?.status === "underfunded" ? <TriangleAlert size={14} /> : <Target size={14} />}
             <span>
               {oneTarget.amount !== null
                 ? targetLine(oneTarget, <strong>{money(oneTarget.amount)}</strong>)

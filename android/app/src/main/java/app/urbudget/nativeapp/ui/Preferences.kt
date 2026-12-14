@@ -15,6 +15,7 @@ import app.urbudget.nativeapp.NativePreferences
 internal class UiPreferences(private val store: NativePreferences?) {
     private var cleared by mutableStateOf(store?.newCleared ?: false)
     private var needed by mutableStateOf(store?.showNeeded ?: true)
+    private var targetBars by mutableStateOf(store?.showTargetBars ?: true)
     private var upcoming by mutableStateOf(store?.showUpcoming ?: true)
     private var start by mutableStateOf(store?.startPage ?: "budget")
     private var schedules by mutableStateOf(store?.automaticSchedules ?: true)
@@ -34,6 +35,7 @@ internal class UiPreferences(private val store: NativePreferences?) {
 
     val newCleared get() = cleared
     val showNeeded get() = needed
+    val showTargetBars get() = targetBars
     val showUpcoming get() = upcoming
     val startPage get() = start
     val automaticSchedules get() = schedules
@@ -55,6 +57,7 @@ internal class UiPreferences(private val store: NativePreferences?) {
     fun setReportsByCategory(value: Boolean) { byCategory = value; store?.reportsByCategory = value }
     fun setNewCleared(value: Boolean) { cleared = value; store?.newCleared = value }
     fun setShowNeeded(value: Boolean) { needed = value; store?.showNeeded = value }
+    fun setShowTargetBars(value: Boolean) { targetBars = value; store?.showTargetBars = value }
     fun setShowUpcoming(value: Boolean) { upcoming = value; store?.showUpcoming = value }
     fun setStartPage(value: String) { start = value; store?.startPage = value }
     fun setAutomaticSchedules(value: Boolean) { schedules = value; store?.automaticSchedules = value }

@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -239,7 +238,7 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
         val transferId = t.text("transferAccountId")
         // Seen from the receiving account, a transfer shows its own side's memo and flag.
         val reverse = accountFilter.isNotBlank() && transferId == accountFilter
-        val source = if (reverse) t.optJSONObject("transferSource") else null
+        val side = entry.side(accountFilter)
         val other = if (reverse) t.text("accountId") else transferId
         val otherAccount = accounts[other]
         val splits = t.rows("splits")
@@ -260,10 +259,10 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
             transfer = transferId.isNotBlank(), card = transferId.isNotBlank() && otherAccount?.text("kind") == "credit", otherAccount = other,
             amount = amount, amountText = Money.signed(amount, currency), chips = chips,
             accountName = if (accountFilter.isBlank()) accounts[t.text("accountId")]?.text("name").orEmpty() else "",
-            memo = source?.text("memo")?.ifBlank { null } ?: t.text("memo"),
+            memo = side.memo,
             cleared = if (accountFilter.isBlank()) entry.status else entry.accountStatuses[accountFilter]?.firstOrNull() ?: entry.status,
             future = entry.date > today,
-            flag = if (reverse) source?.text("flag_color").orEmpty() else entry.flag,
+            flag = side.flag,
             approved = entry.approved,
         ))
     }
@@ -743,10 +742,7 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
             .padding(start = start, end = 10.dp, top = 9.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             AnimatedVisibility(selecting, enter = expandHorizontally(tween(220), expandFrom = Alignment.Start) + fadeIn(tween(160, delayMillis = 60)),
                 exit = shrinkHorizontally(tween(220), shrinkTowards = Alignment.Start) + fadeOut(tween(120))) {
-                Box(Modifier.padding(end = 10.dp).size(24.dp).clip(CircleShape).background(if (selected) ur.accent else Color.Transparent)
-                    .border(1.5.dp, if (selected) ur.accent else ur.borderStrong, CircleShape), contentAlignment = Alignment.Center) {
-                    if (selected) Icon(Icons.Outlined.Check, null, Modifier.size(15.dp), tint = ur.surface)
-                }
+                ChoiceMark(selected, Modifier.padding(end = 10.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1108,6 +1104,12 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                         .put("transferAccountId", part.transfer.ifBlank { null } ?: JSONObject.NULL).put("transferStatus", if (part.transfer.isNotEmpty()) part.transferStatus else JSONObject.NULL)
                 }.also { require(it.sumOf { row -> row.optLong("amount") } == cents) { Words[R.string.split_must_equal_total] } }
             } else listOf((original?.rows("splits")?.singleOrNull()?.copyJson() ?: JSONObject()).put("categoryId", if (category.isBlank() || category == Unassigned) JSONObject.NULL else category).put("unassigned", category == Unassigned).put("amount", cents))
+            for (part in parts) {
+                if (transfer.isNotBlank() || Reimbursements.link(part) == null) {
+                    part.remove(Reimbursements.LINK)
+                    part.remove("reimbursementDeposit")
+                }
+            }
             record.put("splits", jsonArray(parts))
             val often = frequencies().firstOrNull { it.first == repeat }?.second?.lowercase(Locale.ROOT).orEmpty()
             when {
@@ -1331,7 +1333,9 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
             onPick = { value -> splitRows = splitRows.mapIndexed { i, row -> if (i == index) row.copy(category = value) else row }; splitPicker = null }) { splitPicker = null }
     }
     // It records against the expense as saved, whatever is being changed here.
-    reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
+    reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm, onDeleted = { deleted ->
+        if (deleted == original?.text("id")) cancel()
+    }) { reimbursing = null } }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) }, text = { Text(stringResource(R.string.transaction_delete_message)) },
         containerColor = ur.surface,
         // Deleted, the form has nothing left to recover: its draft goes with it, as on Cancel.

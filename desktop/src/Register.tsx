@@ -2027,9 +2027,9 @@ export function Register({
                 const amount = money(request.amount);
                 undoable(expense.payee ? t("Recorded {amount} back for {payee}.", { amount, payee: expense.payee }) : t("Recorded {amount} back.", { amount }));
               }}
-              unlink={async (transactionId) => {
-                await transform((b) => api.unreimburse(b, transactionId, expense.id));
-                undoable(t("Unlinked the reimbursement."));
+              reverse={async (transactionId, deleteTransaction) => {
+                await transform((b) => api.unreimburse(b, transactionId, expense.id, deleteTransaction));
+                undoable(deleteTransaction ? t("Transaction deleted.") : t("Unlinked the reimbursement."));
               }}
               close={() => setReimbursing(null)}
             />

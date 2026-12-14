@@ -707,6 +707,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                             s.extra.remove("bankImportIds");
                             // A copy pays nothing back: the money came back once.
                             s.extra.remove(crate::reimburse::LINK);
+                            s.extra.remove(crate::reimburse::NEW_DEPOSIT);
                             s.extra.remove("id");
                             s.extra.remove("source");
                             s.extra.remove("transferSource");
@@ -1113,6 +1114,7 @@ pub fn reapply_payee_rules(b: &mut Budget, only: Option<&HashSet<&str>>) -> usiz
 }
 /// Adds `transaction`, or puts it in place of the one with its id.
 pub fn upsert_transaction(mut budget: Budget, mut transaction: Transaction) -> Result<Budget, String> {
+    crate::reimburse::clean_links(&budget, &mut transaction);
     let is_new = !budget.transactions.iter().any(|t| t.id == transaction.id);
     if is_new {
         apply_payee_rules(&budget, &mut transaction);

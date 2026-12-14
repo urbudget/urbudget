@@ -61,6 +61,7 @@ export type ReportData = {
 
 /** Everything a report needs: the data, the budget, the filters and a way into the register. */
 export type Scope = {
+  onOpenAccount?: (id: string) => void;
   data: ReportData;
   budget: Budget;
   /** The range, as months. */

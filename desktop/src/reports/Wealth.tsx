@@ -1,12 +1,17 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { Modal } from "../forms";
+import { api } from "../bridge";
+import { Performance } from "./Investing";
+import { PointControls, usePoint, positionIn, HoldingDetails } from "./Inspection";
 import { BarList, ColumnChart, Legend, LineChart, LinesChart } from "../charts/Charts";
-import { formatDate, money, monthName } from "../format";
+import { errorText, formatDate, money, monthName } from "../format";
 import { cashByCurrency, holdingLine as aboutHolding } from "../holdings";
 import { inNetWorth } from "../accounts";
 import { today, type Account, type Portfolio } from "../types";
 import { list, ltr, t, tn } from "../i18n";
 import { textWidth } from "../ui/columns";
-import { Held, PageProgress, Placeholder } from "../ui";
+import { Tabs, Held, PageProgress, Placeholder } from "../ui";
 import { ASSET_SECTIONS, DEBT_SECTIONS, LIQUID, balanceSheet, heldLines, sectionTotal, type HeldLine, type SheetLine } from "./balanceSheet";
 import { holdingAccounts, usePortfolio } from "./portfolio";
 import {
@@ -46,6 +51,52 @@ export function netWorthChanges(data: ReportData, opening: number) {
   });
 }
 
+// Temporary report scopes live inside the dialog. The original page remains
+// mounted underneath it, including its scroll position and all disclosures.
+function PerformanceLink({ scope, month, origin }: { scope: Scope; month?: string; origin: string }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [exported, setExported] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [useSettings, setUseSettings] = useState(false);
+  const selected = holdingAccounts(scope.budget).filter(a => !scope.accounts.size || scope.accounts.has(a.id));
+  const ids = selected.filter(inNetWorth).map(a => a.id);
+  // The override never touches the saved account exclusions, period or remembered view.
+  const accountIds = useSettings ? selected.map(a => a.id) : ids;
+  const filter = { from: scope.from, to: scope.to, accountIds, categoryIds: [] };
+  const page = usePortfolio(scope.budget, filter, open && ids.length > 0);
+  const exportCsv = async () => {
+    setExporting(true);
+    setError("");
+    setExported(null);
+    try {
+      setExported(await api.exportInvestments(scope.budget, filter));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+  if (!ids.length) return null;
+  return <>
+    <button className="link-button" onClick={() => { setUseSettings(false); setError(""); setExported(null); setOpen(true); }}>{t("View performance")}</button>
+    {open && <Modal title={t("Performance")} close={() => setOpen(false)} wide>
+      <div className="report-points">{useSettings ? t("Investments") : origin} · {monthName(scope.from)} – {monthName(scope.to)}
+        {!useSettings && (
+          <button className="link-button" onClick={() => { setError(""); setExported(null); setUseSettings(true); }}>{t("Use report settings")}</button>
+        )}
+        <button className="link-button" onClick={() => setOpen(false)}>{t("Back")}</button>
+        {page.current && <button className="link-button" disabled={exporting} onClick={() => void exportCsv()}>{t("Export CSV")}</button>}
+      </div>
+      {exported && <p role="status">{t("Report exported.")} <button className="link-button"
+        onClick={() => void api.reveal(exported).catch(e => setError(errorText(e)))}>{t("Show in folder")}</button></p>}
+      {error && <p role="alert">{error}</p>}
+      {page.error && <p role="alert">{page.error} <button onClick={page.retry}>{t("Retry report")}</button></p>}
+      {page.data ? <Held when={!page.current}><Performance key={JSON.stringify([useSettings, accountIds])} budget={scope.budget} portfolio={page.data} initialMonth={useSettings ? undefined : month} onOpenAccount={scope.onOpenAccount} /></Held> : !page.error && <Placeholder />}
+    </Modal>}
+  </>;
+}
+
 export function NetWorth({ scope }: { scope: Scope }) {
   const { data, budget, accounts } = scope;
   const months = data.months.map((m) => m.month);
@@ -57,6 +108,15 @@ export function NetWorth({ scope }: { scope: Scope }) {
   );
   const change = last.netWorth - opening;
   const changes = netWorthChanges(data, opening);
+  const point = usePoint(months);
+  const [statement, setStatement] = useState(false);
+  const month = data.months[point.index];
+  const prior = data.months[point.index - 1];
+  const startWorth = prior?.netWorth ?? opening;
+  const monthScope = month && { ...scope, from: month.month, to: month.month, data: {
+    ...data, months: [month], spending: month.spending, openingAccounts: prior?.accounts ?? data.openingAccounts,
+    openingMargin: prior?.margin ?? (prior ? {} : data.openingMargin),
+  } };
   const monthly = changes.map((c) => c.change);
   // Only a budget whose investments moved has two sources to tell apart.
   const split = changes.some((c) => c.market !== 0);
@@ -91,7 +151,15 @@ export function NetWorth({ scope }: { scope: Scope }) {
         ]}
       />
       <Panel title={t("Assets, debts and net worth")}>
-        <ColumnChart
+        <PointControls point={point}>{month && <>
+          {t("Start")} {money(startWorth)} · {t("From markets")} {signed(changes[point.index].market)} · {t("Everything else")} {signed(changes[point.index].rest)} · {t("End")} {money(month.netWorth)}
+        </>}</PointControls>
+        <div className="report-points">
+          <PerformanceLink scope={scope} month={month?.month} origin={t("From {report}", { report: t("Net worth") })} />
+          {month && <button className="link-button" onClick={() => setStatement(true)}>{t("View balance sheet")}</button>}
+        </div>
+        {statement && monthScope && <Modal title={t("Balance sheet")} close={() => setStatement(false)} wide><BalanceSheet scope={monthScope} /></Modal>}
+        <ColumnChart selection={point}
           months={months}
           series={[
             { key: "assets", label: t("Assets"), color: SERIES(0), values: data.months.map((m) => m.assets) },
@@ -112,7 +180,7 @@ export function NetWorth({ scope }: { scope: Scope }) {
       <Panel title={t("Change each month")}>
         {split ? (
           <>
-            <ColumnChart
+            <ColumnChart selection={point}
               months={months}
               series={[
                 { key: "markets", label: t("Markets"), color: SERIES(6), values: changes.map((c) => c.market) },
@@ -131,7 +199,7 @@ export function NetWorth({ scope }: { scope: Scope }) {
           </>
         ) : (
           <>
-            <ColumnChart
+            <ColumnChart selection={point}
               months={months}
               series={[
                 {
@@ -168,11 +236,11 @@ export function NetWorth({ scope }: { scope: Scope }) {
               <tr>
                 <th>{t("Account")}{table.grip("label", "Account")}</th>
                 <th className="num">
-                  {formatDate(firstDay(first.month))}
+                  {formatDate(firstDay(month?.month ?? first.month))}
                   {table.grip("value", "amount")}
                 </th>
                 <th className="num">
-                  {formatDate(lastDay(last.month))}
+                  {formatDate(lastDay(month?.month ?? last.month))}
                   {table.grip("value", "amount")}
                 </th>
                 <th className="num">{t("Change")}{table.grip("value", "amount")}</th>
@@ -181,8 +249,8 @@ export function NetWorth({ scope }: { scope: Scope }) {
             </thead>
             <tbody>
               {shownAccounts.map((a) => {
-                const start = data.openingAccounts?.[a.id] ?? first.accounts[a.id] ?? 0,
-                  end = last.accounts[a.id] ?? 0;
+                const start = (month ? prior?.accounts ?? data.openingAccounts : data.openingAccounts)?.[a.id] ?? first.accounts[a.id] ?? 0,
+                  end = (month ?? last).accounts[a.id] ?? 0;
                 return (
                   <tr key={a.id}>
                     <td>
@@ -201,9 +269,9 @@ export function NetWorth({ scope }: { scope: Scope }) {
             <tfoot>
               <tr>
                 <th>{t("Net worth")}</th>
-                <th className="num">{money(opening)}</th>
-                <th className="num">{money(last.netWorth)}</th>
-                <th className="num">{money(change)}</th>
+                <th className="num">{money(month ? startWorth : opening)}</th>
+                <th className="num">{money((month ?? last).netWorth)}</th>
+                <th className="num">{money(month ? month.netWorth - startWorth : change)}</th>
                 <th aria-hidden />
               </tr>
             </tfoot>
@@ -223,9 +291,20 @@ export function NetWorth({ scope }: { scope: Scope }) {
  */
 export function BalanceSheet({ scope }: { scope: Scope }) {
   const { budget, accounts } = scope;
-  const holds = holdingAccounts(budget).length > 0;
-  const portfolio = usePortfolio(budget, { from: scope.from, to: scope.to, accountIds: [...accounts] }, holds);
-  if (holds && !portfolio.data && !portfolio.error) return <Placeholder height={320} />;
+  const included = budget.accounts.filter(a => inNetWorth(a) && (!accounts.size || accounts.has(a.id)));
+  const includedIds = new Set(included.map(a => a.id));
+  const holds = holdingAccounts(budget).some(a => includedIds.has(a.id));
+  const accountIds = accounts.size ? [...accounts].filter(id => includedIds.has(id)) :
+    included.length === budget.accounts.length ? [] : included.map(a => a.id);
+  const portfolio = usePortfolio(budget, { from: scope.from, to: scope.to, accountIds }, holds);
+  // While the holdings are read again after an edit, the last report and holdings that belong
+  // together stay on the page (held), rather than every holding row folding into its account
+  // and coming back. Only for the same months and accounts.
+  const filterKey = JSON.stringify([scope.from, scope.to, accountIds]);
+  const pair = useRef<{ key: string; data: Scope["data"]; portfolio: Portfolio } | null>(null);
+  if (holds && portfolio.current && portfolio.data) pair.current = { key: filterKey, data: scope.data, portfolio: portfolio.data };
+  const kept = holds && !portfolio.current && pair.current?.key === filterKey ? pair.current : null;
+  if (holds && !kept && !portfolio.data && !portfolio.error) return <Placeholder height={320} />;
   return (
     <>
       <PageProgress active={holds && portfolio.slow} />
@@ -239,8 +318,9 @@ export function BalanceSheet({ scope }: { scope: Scope }) {
         </p>
       )}
       {/* Holdings of the budget before an edit can't be used until they're read again. */}
-      <Held when={holds && !portfolio.current}>
-        <BalanceStatement scope={scope} portfolio={portfolio.data ?? null} />
+      <Held when={!!kept || (holds && !portfolio.current && !portfolio.error)}>
+        <BalanceStatement scope={kept ? { ...scope, data: kept.data } : scope}
+          portfolio={kept ? kept.portfolio : holds && portfolio.current ? portfolio.data ?? null : null} refreshing={!!kept} />
       </Held>
     </>
   );
@@ -251,7 +331,7 @@ export function BalanceSheet({ scope }: { scope: Scope }) {
 const FOLD_AT = 9,
   FOLDED = 6;
 
-export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio: Portfolio | null }) {
+export function BalanceStatement({ scope, portfolio, refreshing = false }: { scope: Scope; portfolio: Portfolio | null; refreshing?: boolean }) {
   const { data, budget, accounts } = scope;
   const first = data.months[0],
     last = data.months[data.months.length - 1];
@@ -261,6 +341,16 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
   const now = last.month === today().slice(0, 7);
   const held = now && portfolio ? heldLines(sheet, portfolio) : new Map<string, HeldLine[]>();
   const [unfolded, setUnfolded] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [groupBy, setGroupBy] = useState<"kind" | "account">("kind");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [inspection, setInspection] = useState<{ key: string; id?: string } | null>(null);
+  const toggleGroup = (section: string) => {
+    const next = new Set(expanded);
+    if (next.has(section)) next.delete(section); else next.add(section);
+    setExpanded(next);
+    setPicked(next.has(section) ? section : null);
+  };
   const accountName = (id: string) => budget.accounts.find((a) => a.id === id)?.name ?? "";
   // Which account holds it is said only where there is more than one to tell apart.
   const several = (portfolio?.accounts.length ?? 0) > 1;
@@ -293,11 +383,34 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
   const net = { start: sheet.totals.assets.start - sheet.totals.debts.start, end: totals.assets - totals.debts };
   const inSection = (ls: SheetLine[], section: string) => ls.filter((l) => l.section === section);
   const liquid = sectionTotal(inSection(sheet.assets, LIQUID)).end;
+  const budgetCash = sum(sheet.assets.filter(l => l.section === LIQUID && l.a.kind === "cash" && l.part === "whole" && l.end > 0).map(l => l.end));
+  const brokerCash = sum(sheet.assets.filter(l => l.part === "cash").map(l => l.end));
   const monthlySpending = data.spending / Math.max(1, data.months.length);
+  const tracked = portfolio?.accounts.filter(x => budget.accounts.some(a => a.id === x.accountId && inNetWorth(a) && (!accounts.size || accounts.has(a.id)))) ?? [];
+  const trackedPut = sum(tracked.map(x => x.put));
+  const trackedGain = sum(tracked.map(x => x.gain));
+  const trackedChange = trackedPut + trackedGain;
+  const mixed = tracked.some(x => x.startParts && x.endParts && !!x.startParts.funds !== !!x.endParts.funds && x.startParts.byKind.some(k => ["Stocks", "Funds"].includes(k.key)));
+  const equityChange = sum(tracked.map(x => {
+    const amount = (parts: typeof x.startParts) => sum((parts?.byKind ?? []).filter(k => ["Stocks","Funds"].includes(k.key)).map(k => k.value));
+    return amount(x.endParts) - amount(x.startParts);
+  }));
+  const detail = portfolio?.holdings.find(h => h.key === inspection?.key);
+  const position = detail && inspection?.id ? positionIn(detail, inspection.id, totals.assets) : detail;
+  const assetLines = groupBy === "kind" ? sheet.assets : sheet.assets.map(l => ({...l,section:"account:" + l.a.id}));
+  const order = groupBy === "kind" ? ASSET_SECTIONS : [...new Set(assetLines.map(l => l.section))];
+  const groupName = (s: string) => s.startsWith("account:") ? accountName(s.slice(8)) : t(s);
   const sections = (order: string[], ls: SheetLine[]) =>
     order
-      .map((section) => ({ key: section, label: t(section), value: sectionTotal(inSection(ls, section)).end }))
-      .filter((s) => s.value > 0);
+      .map((section) => ({ key: section, label: groupName(section), value: sectionTotal(inSection(ls, section)).end, onSelect: () => toggleGroup(section) }))
+      .filter((s) => s.value !== 0);
+  const bars = sections(order, assetLines);
+  const debtBars = sections(DEBT_SECTIONS, sheet.debts);
+  const compact = !bars.length || !debtBars.length;
+  const signedBars = bars.some(r => r.value < 0);
+  const negative = Math.max(0, ...bars.map(r => -r.value));
+  const scale = Math.max(1, Math.max(0, ...bars.map(r => r.value)) + negative);
+  const debtScale = Math.max(1, ...debtBars.map(r => r.value));
   // A start that isn't known, and the change from it, are left empty: the row's share says what it is.
   const amount = (v: number | null) => (v === null ? "" : money(v));
   const cells = (start: number | null, end: number, of: number | null) => (
@@ -305,7 +418,7 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
       <td className="num">{amount(start)}</td>
       <td className="num">{money(end)}</td>
       <td className={`num ${start !== null && end - start < 0 ? "negative" : ""}`}>{amount(start === null ? null : end - start)}</td>
-      <td className="num">{of === null ? "" : share(end, of)}</td>
+      <td className="num">{of === null || of <= 0 ? "" : share(end, of)}</td>
       <td aria-hidden />
     </>
   );
@@ -323,8 +436,14 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
         .map((section) => {
           const lines = inSection(ls, section);
           const total = sectionTotal(lines);
+          const visible = expanded.has(section);
+          const accountId = section.startsWith("account:") ? lines[0].a.id : undefined;
+          if (accountId) total.start = (data.openingAccounts?.[accountId] ?? 0) + (data.openingMargin?.[accountId] ?? 0);
           // Today's holdings stand in for the accounts' lines of their kind; the rest stay.
-          const holdings = held.get(section) ?? [];
+          const holdings = accountId ? [...held.values()].flat().flatMap(r => {
+            const holding = positionIn(r.holding, accountId, totals.assets);
+            return holding ? [{...r,holding}] : [];
+          }) : held.get(section) ?? [];
           const folds = holdings.length >= FOLD_AT;
           const open = !folds || unfolded.has(section);
           const toggle = () =>
@@ -335,20 +454,24 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
               return next;
             });
           return [
-            <tr key={section} className="group-line">
-              <td>{t(section)}</td>
+            <tr key={section} className="group-line" data-picked={picked === section}>
+              <td><button className="link-button sheet-section" aria-expanded={visible} onClick={() => toggleGroup(section)}><ChevronRight size={14} aria-hidden />{groupName(section)}</button>
+              <span className={compact ? "section-bar" : "section-bar narrow"} aria-hidden="true">
+                {ls !== sheet.debts && signedBars && <span className="report-zero-axis" style={{left: negative / scale * 100 + "%"}} />}
+                <i style={{marginLeft:ls === sheet.debts ? 0 : (negative + Math.min(0,total.end)) / scale * 100 + "%", width:Math.abs(total.end) / (ls === sheet.debts ? debtScale : scale) * 100 + "%", background:total.end < 0 ? "var(--negative)" : ls === sheet.debts ? SERIES(1) : SERIES(0)}} />
+              </span></td>
               {cells(total.start, total.end, sums.end)}
             </tr>,
-            ...(open ? holdings : holdings.slice(0, FOLDED)).map((r) => (
-              <tr key={r.key} className="child-line">
+            ...(!visible ? [] : open ? holdings : holdings.slice(0, FOLDED)).map((r) => (
+              <tr key={r.key} className="child-line sheet-child">
                 <td title={[holdingTitle(r), holdingLine(r)].filter(Boolean).join(" · ")}>
-                  {holdingTitle(r)}
+                  <button className="link-button" onClick={() => setInspection({key:r.holding.key,id:accountId})}>{holdingTitle(r)}</button>
                   {holdingLine(r) && <small className="sub-line">{holdingLine(r)}</small>}
                 </td>
                 {cells(null, r.holding.value, sums.end)}
               </tr>
             )),
-            ...(folds
+            ...(visible && folds
               ? [
                   <tr key={`${section}:fold`} className="child-line fold-line">
                     <td colSpan={6}>
@@ -360,11 +483,11 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
                 ]
               : []),
             ...lines
-              .filter((l) => !holdings.length || l.part !== "kind")
+              .filter((l) => visible && (!holdings.length || l.part !== "kind" || (accountId && !held.has(sheet.assets.find(x => x.key === l.key)!.section))))
               .map((l) => (
-                <tr key={l.key} className="child-line">
+                <tr key={l.key} className="child-line sheet-child">
                   <td title={rowName(l) + about(l)}>
-                    {rowName(l)}
+                    {accountId && l.part === "kind" ? t(sheet.assets.find(x => x.key === l.key)!.section) : rowName(l)}
                     {about(l) && <span className="muted">{about(l)}</span>}
                     {subLine(l) && <small className="sub-line">{subLine(l)}</small>}
                   </td>
@@ -396,6 +519,21 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
             tone: net.end < 0 ? "negative" : undefined,
             note: t("{amount} in this period", { amount: signed(net.end - net.start) }),
           },
+        ]}
+      />
+      {position && <HoldingDetails h={position} budget={budget} portfolio={portfolio ?? undefined} denominator={totals.assets} basis={t("Total assets")} close={() => setInspection(null)} onOpenAccount={scope.onOpenAccount} />}
+      {inspection && !position && !refreshing && (
+        <p role="status" className="help">
+          {t("Not among current holdings")}{" "}
+          <button className="link-button" onClick={() => setInspection(null)}>{t("Close")}</button>
+        </p>
+      )}
+      <details className="report-disclosure"><summary>{t("Details")}</summary>
+        <Tiles items={[
+          { label:t("Budget cash"), value:fmt(budgetCash) },
+          { label:t("Broker cash"), value:fmt(brokerCash) },
+          { label:t("Other cash"), value:fmt(liquid - budgetCash - brokerCash) },
+          { label:t("Months of budget spending"), value:budgetCash > 0 && monthlySpending > 0 && !scope.someCategories ? tn(Number((budgetCash / monthlySpending).toFixed(1)), "{count} months of spending", "{count} months of spending", {count:(budgetCash / monthlySpending).toFixed(1)}) : "—" },
           {
             label: t("Debt to assets"),
             value: totals.assets > 0 ? share(totals.debts, totals.assets) : "—",
@@ -404,23 +542,21 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
           {
             label: t("Cash on hand"),
             value: fmt(liquid),
-            note:
-              monthlySpending > 0
-                ? tn(
-                    Number((liquid / monthlySpending).toFixed(1)),
-                    "{count} months of spending",
-                    "{count} months of spending",
-                    { count: (liquid / monthlySpending).toFixed(1) },
-                  )
-                : t("in cash and bank accounts"),
+            note: t("in cash and bank accounts"),
           },
         ]}
       />
-      <div className="report-pair">
+      </details>
+      <div className="report-points">
+        <Tabs<"kind" | "account"> label={t("What you own")} value={groupBy} onChange={v => {setGroupBy(v);setPicked(null);}}
+          tabs={[{id:"kind",label:t("Asset class")},{id:"account",label:t("Account")}]} />
+        {picked && <button className="link-button" onClick={e => e.currentTarget.closest(".report-body")?.querySelector<HTMLButtonElement>('tr[data-picked="true"] button')?.focus()}>{t("View rows")}</button>}
+      </div>
+      {!compact && <div className="report-pair sheet-charts">
         <Panel title={t("What you own")} aside={<strong>{fmt(totals.assets)}</strong>}>
-          {totals.assets > 0 ? (
+          {bars.length > 0 ? (
             <BarList
-              rows={sections(ASSET_SECTIONS, sheet.assets).map((s) => ({ ...s, detail: share(s.value, totals.assets) }))}
+              selected={picked} signed={signedBars} rows={bars.map((s) => ({ ...s, detail: signedBars ? "" : share(s.value, totals.assets) }))}
               color={SERIES(0)}
               format={fmt}
               label={t("Assets by type")}
@@ -432,7 +568,7 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
         <Panel title={t("What you owe")} aside={<strong>{fmt(totals.debts)}</strong>}>
           {totals.debts > 0 ? (
             <BarList
-              rows={sections(DEBT_SECTIONS, sheet.debts).map((s) => ({ ...s, detail: share(s.value, totals.debts) }))}
+              selected={picked} rows={debtBars.map((s) => ({ ...s, detail: share(s.value, totals.debts) }))}
               color={SERIES(1)}
               format={fmt}
               label={t("Liabilities by type")}
@@ -441,7 +577,8 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
             <p className="empty-state compact">{t("Nothing owed.")}</p>
           )}
         </Panel>
-      </div>
+      </div>}
+      {mixed && !sheet.startUnknown.length && !sheet.unsplit.length && <p className="help">{equityChange < 0 ? t("Stocks and funds together fell {amount}", {amount: money(-equityChange)}) : equityChange > 0 ? t("Stocks and funds together rose {amount}", {amount: money(equityChange)}) : [t("Stocks"), t("Funds"), money(0)].join(" · ")}</p>}
       <Panel
         title={t("Statement")}
         aside={
@@ -470,15 +607,24 @@ export function BalanceStatement({ scope, portfolio }: { scope: Scope; portfolio
               </tr>
             </thead>
             <tbody>
-              {part(t("Assets"), ASSET_SECTIONS, sheet.assets, t("Total assets"), sheet.totals.assets)}
+              {part(t("Assets"), order, assetLines, t("Total assets"), sheet.totals.assets)}
               {sheet.investments && (
                 <tr className="note-row">
                   <td colSpan={6}>
-                    {t("Investments changed by {change}: {put} put in, {gain} from markets.", {
-                      change: signed(sheet.investments.change),
-                      put: signed(sheet.investments.put),
-                      gain: signed(sheet.investments.gain),
-                    })}
+                    <details className="report-disclosure">
+                    <summary>{t("Investment change")} · {signed(trackedChange)}</summary>
+                    <p>{t("Start")} {money(sum(tracked.map(x => x.start)))} · {t("End")} {money(sum(tracked.map(x => x.end)))}</p>
+                    <p>{t("Investments changed by {change}: {put} put in, {gain} from markets.", {
+                      change: signed(trackedChange),
+                      put: signed(trackedPut),
+                      gain: signed(trackedGain),
+                    })}</p>
+                    {sheet.investments.change !== trackedChange && (
+                      <p>{t("Account balance")} · {t("Change")} {signed(sheet.investments.change)} · {t("Difference")} {signed(sheet.investments.change - trackedChange)}</p>
+                    )}
+                    {tracked.filter(a => a.joined >= firstDay(scope.from) && a.joined <= lastDay(scope.to)).map(a => <p key={a.accountId}>{accountName(a.accountId)} · {t("Starting value")} · {formatDate(a.joined)}</p>)}
+                    <PerformanceLink scope={scope} origin={t("From Balance sheet")} />
+                    </details>
                   </td>
                 </tr>
               )}
@@ -667,6 +813,7 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
   const { data } = scope;
   const months = data.months.map((m) => m.month);
   const values = months.map((m) => data.ageOfMoneyByMonth?.[m] ?? null);
+  const point = usePoint(months);
   const known = values.filter((v): v is number => v !== null);
   const firstKnown = known[0];
   const table = useReportColumns("age", 1);
@@ -692,7 +839,14 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
         ]}
       />
       <Panel title={t("Cash age at the end of each month")}>
-        <LineChart
+        <PointControls point={point}>{days(values[point.index])}{(() => {
+          // The change from the month before, as the tile above writes its own: "+3 days".
+          const now = values[point.index], before = values[point.index - 1];
+          if (now == null || before == null) return null;
+          const step = now - before;
+          return ` · ${t("Change")} ${tn(Math.abs(step), "{change} days", "{change} days", { change: `${step >= 0 ? "+" : ""}${step}` })}`;
+        })()}</PointControls>
+        <LineChart selection={point}
           months={months}
           values={values}
           color={SERIES(0)}
@@ -716,8 +870,8 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
             </thead>
             <tbody>
               {months.map((m, i) => (
-                <tr key={m}>
-                  <td>{monthName(m, "short")}</td>
+                <tr key={m} data-picked={point.selected === m}>
+                  <td><button className="link-button" onClick={() => point.onSelect(m)}>{monthName(m, "short")}</button></td>
                   <td className="num">{values[i] ?? "—"}</td>
                   <td aria-hidden />
                 </tr>

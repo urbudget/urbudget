@@ -106,11 +106,65 @@ struct ReportTopic: Identifiable, Hashable {
 }
 
 /// Where the reports' navigation goes: a report at one of its views, by the view's id (or one
-/// group of Spending by category), the transactions behind a figure, or an account's Holdings page.
+/// group of Spending by category), the transactions behind a figure, an account's Holdings page,
+/// one month's balance sheet, the performance behind a figure, or one holding. Every page a
+/// report opens is a value on the path, so Back always returns through each page in turn.
 enum ReportNav: Hashable {
     case report(String, group: String?)
     case drill(ReportDrillRequest)
     case holdings(String)
+    case statement(ReportStatementRequest)
+    case performance(ReportPerformanceLink)
+    case security(ReportSecurityLink)
+}
+
+/// One month's balance sheet, for the accounts the report it came from was filtered to. The page
+/// works out its own request when it loads, from the budget as it then stands.
+struct ReportStatementRequest: Hashable {
+    var month: String
+    var accounts: [String]
+}
+
+/// Performance for exactly the months and tracked accounts a figure counted, opened from that
+/// figure: it leaves the reports' shared period and filters untouched.
+struct ReportPerformanceLink: Hashable {
+    var scope: ReportPerformanceScope
+    var pin: String?
+    /// Where it was opened from ("Net worth"), said over its figures.
+    var origin: String
+}
+
+/// One holding's page; with `accounts`, only its positions in those accounts.
+struct ReportSecurityLink: Hashable {
+    var detail: SecurityDetail
+    var accounts: Set<String>? = nil
+}
+
+extension ReportMath {
+    /// The accounts the wealth reports ask the investments report for: those counted in net worth
+    /// among the ones chosen (all, when none are). None at all is `[""]`, never the API's "all".
+    static func wealthAccounts(_ budget: JSON?, chosen: Set<String>) -> [String] {
+        let ids = (budget?.rows("accounts") ?? []).filter {
+            $0.flag("netWorth", true) && (chosen.isEmpty || chosen.contains($0.text("id")))
+        }.map { $0.text("id") }
+        return ids.isEmpty ? [""] : ids.sorted()
+    }
+}
+
+/// A page a report opens that isn't a report: the same wherever the reports' stack is.
+private struct ReportNavPage: View {
+    var nav: ReportNav
+    var cache: ReportBudgetCache
+
+    var body: some View {
+        switch nav {
+        case .report, .drill: EmptyView()
+        case .holdings(let account): ReportHoldingsPage(accountId: account)
+        case .statement(let request): MonthlyStatement(request: request, cache: cache)
+        case .performance(let link): LinkedPerformance(link: link, cache: cache)
+        case .security(let link): SecurityPage(detail: link.detail, accounts: link.accounts)
+        }
+    }
 }
 
 /// An account's Holdings page, opened from the Performance report.
@@ -225,8 +279,8 @@ struct ReportsView: View {
                                 .id(nav)
                         case .drill(let request):
                             ReportDrillView(request: request, cache: cache)
-                        case .holdings(let account):
-                            ReportHoldingsPage(accountId: account)
+                        default:
+                            ReportNavPage(nav: nav, cache: cache)
                         }
                     }
             }
@@ -289,6 +343,8 @@ struct StandaloneReport: View {
 
     var body: some View {
         PushedReport(nav: .report(id, group: nil), filters: filters, cache: cache)
+            // What its rows link to: declared once, here, for every page opened from it.
+            .navigationDestination(for: ReportNav.self) { PushedReport(nav: $0, filters: filters, cache: cache) }
     }
 }
 
@@ -306,8 +362,8 @@ private struct PushedReport: View {
                 ReportPage(id: id, group: group, filters: filters, cache: cache) { next = $0 }
             case .drill(let request):
                 ReportDrillView(request: request, cache: cache)
-            case .holdings(let account):
-                ReportHoldingsPage(accountId: account)
+            default:
+                ReportNavPage(nav: nav, cache: cache)
             }
         }
         .navigationDestination(item: $next) { PushedReport(nav: $0, filters: filters, cache: cache) }
@@ -418,7 +474,7 @@ private struct ReportsOverview: View {
         // The holdings' figures for the same months, and the forecast the Forecast report reads:
         // a card whose figures can't be had is left out.
         var portfolio: JSON?
-        if ReportInfo.hasHoldings(budget) { portfolio = try? await store.query("investmentsReport", ["from": .string(from), "to": .string(month), "accountIds": []]) }
+        if ReportInfo.hasHoldings(budget) { portfolio = try? await store.query("investmentsReport", ["today": .string(today), "from": .string(from), "to": .string(month), "accountIds": []]) }
         let held = portfolio
         let ahead = try? await store.query("forecast", ["today": .string(today), "through": .string(ReportMath.addMonths(day: today, ReportMath.overviewMonthsAhead)),
                                                         "accountIds": []])
@@ -558,22 +614,25 @@ private struct ReportCardLink: View {
 
 // MARK: A report
 
-private struct ReportKey: Hashable, Sendable {
+struct ReportKey: Hashable, Sendable {
     var version: Int
+    var today: String
     var from: String
     var to: String
     var accounts: [String]
     var categories: [String]
     var attempt: Int
+    var wealthAccounts: [String]? = nil
 
     var filter: JSON { ["from": .string(from), "to": .string(to), "accountIds": JSON(accounts), "categoryIds": JSON(categories)] }
     /// The same months and accounts, as the engine's investments report takes them.
-    var portfolioFilter: JSON { ["from": .string(from), "to": .string(to), "accountIds": JSON(accounts)] }
+    var portfolioFilter: JSON { ["today": .string(today), "from": .string(from), "to": .string(to), "accountIds": JSON(wealthAccounts ?? accounts)] }
 
     /// The months and filters asked for, whatever the snapshot, as one number: what the headline
     /// figures and the ring move to when it changes (`reportFiguresFor`).
     var asked: Int {
         var hasher = Hasher()
+        hasher.combine(today)
         hasher.combine(from)
         hasher.combine(to)
         hasher.combine(accounts)
@@ -774,6 +833,7 @@ private struct ReportPage: View {
     /// The view shown: the id of one of the report bodies.
     @State private var id: String
     @State private var attempt = 0
+    @State private var reportDay = Dates.today
     @State private var context: ReportBudget?
     @State private var data: ReportScoped<ReportKey, ReportData>?
     @State private var failure: ReportScoped<ReportKey, String>?
@@ -841,7 +901,7 @@ private struct ReportPage: View {
     private var hasHoldings: Bool { ReportInfo.hasHoldings(store.budget) }
     /// The Investments reports are made of the engine's investments report, and the balance sheet
     /// groups what is owned with it.
-    private var wantsPortfolio: Bool { isInvestments || (id == "balance" && hasHoldings) }
+    private var wantsPortfolio: Bool { isInvestments || ((id == "balance" || id == "networth") && hasHoldings) }
     /// The months in force: those chosen, else the budget's month for a view with the strip of
     /// months over it, and the twelve ending with it for the rest.
     private var range: ReportRange { range(for: id) }
@@ -855,8 +915,8 @@ private struct ReportPage: View {
 
     /// The request for the strip's twelve months, under the report's own filters.
     private func stripKey(_ key: ReportKey) -> ReportKey {
-        let window = ReportMath.stripWindow(from: key.from, to: key.to, today: Dates.currentMonth)
-        return ReportKey(version: key.version, from: window.from, to: window.to, accounts: key.accounts, categories: key.categories, attempt: key.attempt)
+        let window = ReportMath.stripWindow(from: key.from, to: key.to, today: String(key.today.prefix(7)))
+        return ReportKey(version: key.version, today: key.today, from: window.from, to: window.to, accounts: key.accounts, categories: key.categories, attempt: key.attempt)
     }
 
     private func currentKey() -> ReportKey { dataKey(for: id) }
@@ -864,19 +924,22 @@ private struct ReportPage: View {
     /// The figures one of the report's views asks for. Reports that don't split by category
     /// ignore the Categories filter.
     private func dataKey(for view: String) -> ReportKey {
-        let thisMonth = Dates.currentMonth
+        let thisMonth = String(reportDay.prefix(7))
         let chosen = inForce
         // All dates has no months of its own: it runs from the first month with anything in it,
         // as the budget stands (read for this snapshot where it has been, else as last read), to
         // this month.
         let earliest = (cache.peek(version: store.version) ?? context)?.earliestMonth ?? thisMonth
         let months = ReportMath.months(of: range(for: view), earliest: earliest, today: thisMonth)
-        return ReportKey(version: store.version, from: months.from, to: months.to, accounts: chosen.accounts.sorted(),
-                         categories: ReportInfo.find(view).categories ? chosen.categories.sorted() : [], attempt: attempt)
+        // Wealth applies the net-worth exclusion before the engine merges positions.
+        // A missing intersection must not be encoded as the API's "all accounts".
+        let wealth: [String]? = view == "balance" || view == "networth" ? ReportMath.wealthAccounts(store.budget, chosen: chosen.accounts) : nil
+        return ReportKey(version: store.version, today: reportDay, from: months.from, to: months.to, accounts: chosen.accounts.sorted(),
+                         categories: ReportInfo.find(view).categories ? chosen.categories.sorted() : [], attempt: attempt, wealthAccounts: wealth)
     }
 
     private func scope(_ key: ReportKey) -> ReportScope {
-        ReportScope(from: key.from, to: key.to, accounts: Set(key.accounts), someCategories: !key.categories.isEmpty, today: Dates.today,
+        ReportScope(from: key.from, to: key.to, accounts: Set(key.accounts), someCategories: !key.categories.isEmpty, today: key.today,
                     weekStart: ReportMath.localeWeekStart())
     }
 
@@ -1012,6 +1075,8 @@ private struct ReportPage: View {
         .inlineTitle()
         .modifier(ReportTitleMenu(enabled: group == nil, current: topic.id, holdings: hasHoldings) { next in open(next) })
         .toolbar { toolbar(key: key, viewKey: viewKey) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in reportDay = Dates.today }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in reportDay = Dates.today }
         .onChange(of: viewKey, initial: true) { _, viewKey in showAtOnce(viewKey) }
         // The Forecast too: one kept from an earlier visit, or for the accounts just chosen, shows
         // at once, not after a frame of nothing.
@@ -1108,6 +1173,8 @@ private struct ReportPage: View {
                                    showNow { $0.flat = value }
                                }),
                                payees: payees(figures), payeeQuery: $payeeQuery)
+                    // The same view throughout, whatever the period, filters or snapshot: what was
+                    // pinned, picked or opened in it stays while it is still among the figures.
                     .opacity(report == nil ? 0 : 1)
                     .accessibilityHidden(report == nil)
                     .environment(\.reportUnseen, report == nil)
@@ -1257,6 +1324,8 @@ private struct ReportPage: View {
         ReportActions(
             drill: { .drill(drillRequest(key, $0)) },
             navigate: navigate,
+            // The page works its statement out when it opens, from the budget as it is then.
+            statement: { .statement(ReportStatementRequest(month: $0, accounts: key.accounts)) },
             toggleChart: { toggleChart($0, key: key) },
             scrollTo: { target in withAnimation { proxy.scrollTo(target, anchor: .top) } })
     }
@@ -1433,7 +1502,11 @@ private struct ReportPage: View {
         // views are fetched for them.
         for delta in takesRange ? [-1, 1] : [] {
             guard let next = ReportMath.stepPeriod(shown, by: delta, today: today, earliest: earliest) else { continue }
-            let nextKey = ReportKey(version: key.version, from: next.from, to: next.to, accounts: key.accounts, categories: key.categories, attempt: key.attempt)
+            // The same request but its months, the wealth reports' accounts included: a key
+            // without them is never the one asked for when the period is stepped.
+            var nextKey = key
+            nextKey.from = next.from
+            nextKey.to = next.to
             if !investments {
                 guard await fetch(nextKey) else { return }
             }
@@ -1472,6 +1545,7 @@ private struct ReportPage: View {
     /// The same for an investments report: fetched ahead and kept, unless it is in hand already.
     /// False once the page has moved on and the fetching is to stop.
     private func fetchPortfolio(_ key: ReportKey) async -> Bool {
+        guard key.wealthAccounts != [""] else { return true }
         let kept = portfolios
         guard kept[key] == nil else { return true }
         let json = try? await store.query("investmentsReport", key.portfolioFilter)
@@ -1495,6 +1569,10 @@ private struct ReportPage: View {
     /// The engine's investments report for these exact filters, as the forecast has its own figures.
     private func loadPortfolio(_ key: ReportKey) async {
         guard wantsPortfolio, portfolio?.scope != key, key.version == store.version, store.budget != nil else { return }
+        if key.wealthAccounts == [""] {
+            portfolio = ReportScoped(scope: key, value: ReportMath.parsePortfolio([:]))
+            return
+        }
         // In hand, fetched before or ahead: shown at once.
         if let held = portfolios[key] {
             portfolio = ReportScoped(scope: key, value: held)

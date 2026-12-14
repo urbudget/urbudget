@@ -10,6 +10,7 @@ export type Position = {
   name: string;
   /** STK, FUND, BOND, OPT or CRYPTO; empty when the file doesn't say. */
   kind: string;
+  subKind?: string;
   currency: string;
   quantity: string;
   price: string;
@@ -107,7 +108,8 @@ const KIND_NAMES = new Set<string>([
   msg("Put option"),
 ]);
 /** A kind of holding as the engine names it ("Stocks", "Stock", "ETF"), in the language in use; a name it doesn't know, as it is. */
-export const kindName = (key: string) => (KIND_NAMES.has(key) ? t(key) : key);
+export const kindName = (key: string) =>
+  key === "Balance only" ? t("Balance only") : key === "Difference" ? t("Difference") : KIND_NAMES.has(key) ? t(key) : key;
 /** What a holding is: its instrument where the engine gives one, else one of its kind ("Stock"). */
 export const whatItIs = (holding: { instrument?: string; one: string }) => kindName(holding.instrument || holding.one);
 

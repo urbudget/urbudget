@@ -1303,6 +1303,63 @@ pub fn merge_reviewed(
     merge_inner(base, local, remote, &Choices::new(), Some(choices))
 }
 
+/// Two devices can create distinct deposit IDs for the very same repayment.
+/// A choice may discard only new, dedicated deposits. Anything intertwined
+/// with existing records goes through the whole-version conflict below.
+fn review_repayments(
+    cx: &mut Cx, base: Option<&Budget>, local: &Budget, remote: &Budget, merged: &mut Budget,
+) -> Result<(), String> {
+    use crate::reimburse::{overpaid, reversal, Reversal};
+    let mut excess = overpaid(merged);
+    if excess.is_empty() { return Ok(()); }
+    for b in [local, remote] {
+        for known in overpaid(b) { excess.remove(&known); }
+    }
+    if excess.is_empty() { return Ok(()); }
+    let ids = |b: &Budget| b.transactions.iter().map(|t| t.id.clone()).collect::<HashSet<_>>();
+    let old = base.map(ids).unwrap_or_default();
+    let (left, right) = (ids(local), ids(remote));
+    let mut discard = HashSet::new();
+    for expense in &excess {
+        let purchase = merged.transactions.iter().find(|t| &t.id == expense).unwrap();
+        let (mut here, mut there) = (vec![], vec![]);
+        for t in &merged.transactions {
+            if old.contains(&t.id) || reversal(t, expense) != Reversal::Delete { continue; }
+            match (left.contains(&t.id), right.contains(&t.id)) {
+                (true, false) => here.push(t),
+                (false, true) => there.push(t),
+                _ => {}
+            }
+        }
+        if here.is_empty() || there.is_empty() {
+            return Err(t!("That's more than what's left to reimburse."));
+        }
+        let key = format!("reimbursement/{expense}");
+        let shown = |rows: &[&Transaction]| {
+            let accounts = rows.iter().map(|t| format!("{} · {}", cx.names.account(&t.account_id), t.date))
+                .collect::<Vec<_>>().join(", ");
+            json!({"account":accounts, "amount":rows.iter().map(|t| t.amount).sum::<i64>(), "lines":[]})
+        };
+        let choice = Conflict {
+            fingerprint: fingerprint(&key, &json!([purchase, here, there])),
+            key,
+            kind: "transaction",
+            field: Some("amount".into()),
+            label: format!("{} · {}", purchase.payee, t!("That reimbursement has been recorded already.")),
+            about: json!({"date":purchase.date, "account":cx.names.account(&purchase.account_id), "amount":purchase.amount}),
+            local: shown(&here),
+            remote: shown(&there),
+        };
+        let rejected = if cx.pick(choice) == Side::Remote { here } else { there };
+        discard.extend(rejected.into_iter().map(|t| t.id.clone()));
+    }
+    merged.transactions.retain(|t| !discard.contains(&t.id));
+    if !overpaid(merged).is_disjoint(&excess) {
+        return Err(t!("That's more than what's left to reimburse."));
+    }
+    Ok(())
+}
+
 fn merge_inner(
     base: Option<&Budget>,
     local: &Budget,
@@ -1405,7 +1462,9 @@ fn merge_inner(
         }
     }
     if cx.conflicts.is_empty() {
-        if let Err(error) = crate::domain::validate(&budget) {
+        let validation = crate::domain::validate(&budget)
+            .and_then(|_| review_repayments(&mut cx, base, local, remote, &mut budget));
+        if let Err(error) = validation {
             // Valid inputs can violate a cross-record invariant only after combining. Keep both
             // versions reviewable instead of permanently failing every future sync attempt.
             crate::domain::validate(local)?;

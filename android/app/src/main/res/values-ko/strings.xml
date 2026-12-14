@@ -163,6 +163,9 @@
     <string name="language_system">시스템</string>
     <string name="settings_preferences">환경설정</string>
     <string name="settings_preferences_detail">이 휴대폰의 모든 예산에 적용돼요.</string>
+    <string name="settings_target_bars">목표 진행률 막대 표시</string>
+    <string name="settings_target_bars_detail">상태 아이콘은 ‘사용 가능’에 계속 표시됩니다.</string>
+    <string name="target_progress_percent">목표 %1$s%% 배정 완료</string>
     <string name="settings_show_needed">목표 필요 금액 표시</string>
     <string name="settings_show_needed_detail">각 카테고리 이름 아래에 표시되는 금액(예: “120.00 필요”)</string>
     <string name="settings_new_cleared">새 거래를 정산됨 상태로 시작</string>
@@ -817,7 +820,7 @@
     <string name="report_positive_surplus_months">흑자 월</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">최고: %1$s</string>
-    <string name="report_surplus_help">예산 흑자는 수입과 지출을 비교해요. 추적 투자나 대출 계좌로의 카테고리 지정 이체는 흑자를 줄이므로, 자산 변화는 순자산 보고서에서 확인하세요.</string>
+    <string name="report_surplus_help">투자 계좌로 이체해도 예산 잉여금은 변하지 않습니다. 분류된 대출 상환액은 잉여금을 줄일 수 있습니다.</string>
     <string name="report_surplus_help_categories">수입은 그대로 유지되며, 지출은 선택한 카테고리만 반영해요.</string>
     <string name="report_chart_income_spending">월별 수입과 지출을 나란히 비교하고 예산 흑자를 선으로 표시</string>
     <string name="report_chart_surplus_rate">월별 수입 대비 예산 흑자 비율</string>
@@ -870,7 +873,6 @@
     <string name="report_owe_more_than_own">자산보다 부채가 더 많아요</string>
     <string name="report_owned_is_owed">자산 대비 부채 비율</string>
     <string name="report_cash_on_hand">보유 현금</string>
-    <string name="report_months_of_spending">%1$s개월 치 지출</string>
     <string name="report_in_cash_accounts">현금 및 은행 계좌 보유액</string>
     <string name="report_net_worth_on">%1$s 기준 순자산: %2$s</string>
     <string name="report_sheet_help">%1$s 초와 %2$s 말 기준 잔액이에요. 계좌 설정에서 유형을 변경하거나 순자산에서 제외할 수 있어요.</string>
@@ -975,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">자산, 부채 및 순자산</string>
     <string name="reports_change_each_month">월별 변동</string>
     <string name="reports_by_account">계좌별</string>
-    <string name="reports_what_you_own">자산 총액</string>
-    <string name="reports_no_assets">자산이 없어요.</string>
-    <string name="reports_what_you_owe">부채 총액</string>
-    <string name="reports_nothing_owed">부채가 없어요.</string>
     <string name="reports_statement">명세서</string>
     <string name="reports_balances_month_end">월말 잔액</string>
     <string name="reports_choose_accounts">차트에 표시할 계좌를 위에서 선택하세요.</string>
@@ -2237,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget은 여기에서 PDF를 읽을 수 없어요.</string>
     <string name="holdings_ask_assistant">어시스턴트에게 읽기 요청</string>
     <string name="holdings_cost">매입가 %1$s</string>
+    <string name="holdings_cost_label">매입 원가</string>
+    <string name="holdings_share_label">비중</string>
     <string name="holdings_prices_from">가격 기준일</string>
     <string name="holdings_balance_help">계좌 잔액이 이 금액으로 설정돼요. 앞으로 입출금 외의 잔액 변동은 시장 변동으로 기록돼요.</string>
     <string name="holdings_save">보유 종목 저장</string>
@@ -3116,4 +3116,29 @@
     <plurals name="widget_bills">
         <item quantity="other">청구서 %1$s건</item>
     </plurals>
+    <string name="inspect_all_holdings">모든 보유 종목</string>
+    <string name="inspect_whole_range">전체 기간</string>
+    <string name="inspect_cumulative">누적</string>
+    <string name="inspect_positive_balances">양수 잔액</string>
+    <string name="inspect_net_at_statement_dates">명세서 기준 순액</string>
+    <string name="inspect_account_balance">계좌 잔액</string>
+    <string name="inspect_difference">차액</string>
+    <string name="inspect_unattributed_dividends">종목 미지정 배당금</string>
+    <string name="inspect_not_among_current_holdings">현재 보유 종목에 없음</string>
+    <string name="inspect_view_performance">실적 보기</string>
+    <string name="inspect_budget_cash">예산 내 현금</string>
+    <string name="inspect_broker_cash">증권 계좌 현금</string>
+    <string name="inspect_months_of_budget_spending">예산 지출 충당 개월 수</string>
+    <string name="inspect_asset_class">자산군</string>
+    <string name="inspect_investment_change">투자 변동</string>
+    <string name="inspect_details">세부 정보</string>
+    <string name="inspect_type">유형</string>
+    <string name="inspect_statement">재무상태표 보기</string>
+    <string name="inspect_from_balance">재무상태표에서</string>
+    <string name="inspect_settings">보고서 설정 사용</string>
+    <string name="report_other_cash">기타 현금</string>
+    <string name="report_cost_incomplete">한 계좌의 매입가를 알 수 없어 취득원가, 손익, 수익률을 표시하지 않습니다.</string>
+    <string name="report_costs_only">거래 비용만</string>
+    <string name="report_share_of_group">%2$s의 %1$s</string>
+    <string name="section_balance_only">잔액만</string>
 </resources>

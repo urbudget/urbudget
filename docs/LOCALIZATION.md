@@ -41,6 +41,12 @@ or `john@example.com` never come out scrambled. The three apps also agree on the
 - **Unknown counts:** where a number arrives already formatted and can't pick a plural form,
   write "label: number" («المعاملات: 1,005»), never a noun after the number.
 
+The apps and home screen widgets omit the decimal mark and both zeros on whole budget amounts
+in the 16 currencies listed in `investment_stats::NO_DECIMALS`, including VND, JPY and KRW.
+For example, a VND budget with dot grouping and a trailing symbol shows `25.000 ₫`.
+If a split or calculation produces a fraction, the full amount stays visible as `25.000,50 ₫`.
+The keypad, stored hundredths, imports and exports keep their existing scale.
+
 Where the catalogs are:
 
 - desktop: `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts`, with `t()` and `tn()` in `desktop/src/i18n/index.ts`;

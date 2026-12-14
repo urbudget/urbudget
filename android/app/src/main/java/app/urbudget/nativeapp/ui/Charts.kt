@@ -1,6 +1,8 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.animateColorAsState
@@ -57,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -84,6 +87,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -127,6 +131,7 @@ import app.urbudget.nativeapp.SpendRow
 import app.urbudget.nativeapp.Tile
 import app.urbudget.nativeapp.Tone
 import app.urbudget.nativeapp.TreemapItem
+import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.XTick
 import app.urbudget.nativeapp.jsWeekday
 import app.urbudget.nativeapp.reportMonthName
@@ -273,29 +278,63 @@ internal fun ChartReadout(title: String, rows: List<Readout>, modifier: Modifier
  * neither side has room between the plot's [plotLeft] and the chart's [width].
  */
 @Composable
-private fun BoxScope.ChartBubble(title: String, rows: List<Readout>, x: Float, half: Float, plotLeft: Float, width: Int, markY: Float) {
+private fun BoxScope.ChartBubble(title: String, rows: List<Readout>, x: () -> Float, half: Float, plotLeft: Float, width: Int, markY: Float, labelled: Boolean = false) {
     val palette = reportPalette()
     var own by remember { mutableStateOf(IntSize.Zero) }
     val gap = with(LocalDensity.current) { 8.dp.toPx() }
-    val centered = (x - own.width / 2f).coerceIn(0f, max(0f, (width - own.width).toFloat()))
-    val before = x - half - gap - own.width
-    val after = x + half + gap
-    val (left, top) = when {
-        markY >= own.height + gap -> centered to 0f
-        before >= plotLeft -> before to 0f
-        after + own.width <= width -> after to 0f
-        else -> centered to markY + gap
+    // Placed as it's laid out, so it follows the pin as that glides to another month without composing again.
+    fun place(x: Float): Pair<Float, Float> {
+        val centered = (x - own.width / 2f).coerceIn(0f, max(0f, (width - own.width).toFloat()))
+        val before = x - half - gap - own.width
+        val after = x + half + gap
+        return when {
+            markY >= own.height + gap -> centered to 0f
+            before >= plotLeft -> before to 0f
+            after + own.width <= width -> after to 0f
+            else -> centered to markY + gap
+        }
     }
-    Column(Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { IntOffset(left.roundToInt(), top.roundToInt()) }.onSizeChanged { own = it }
+    Column(Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { place(x()).let { (left, top) -> IntOffset(left.roundToInt(), top.roundToInt()) } }.onSizeChanged { own = it }
         .widthIn(max = 220.dp).clip(RoundedCornerShape(10.dp)).background(ur.text).padding(horizontal = 9.dp, vertical = 5.dp)) {
         Text(title, color = ur.surface.copy(alpha = .72f), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         rows.take(2).forEach { r ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (r.color != null) { LegendKey(palette.color(r.color), r.line, r.dashed); Spacer(Modifier.width(5.dp)) }
+                // A comparison says what each figure is: what changed is more than one line's value.
+                if (labelled) Text(r.label + " ", color = ur.surface.copy(alpha = .72f), fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1)
                 Text(r.value, color = ur.surface, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
             }
         }
     }
+}
+
+/**
+ * Where a chart's pin is drawn, as a place along its keys (-1 for none): stepped to another month,
+ * by its arrows or a tap, it glides there; a first pin, and one a finger is dragging, are drawn
+ * where they are.
+ */
+@Composable
+private fun rememberPinGlide(picked: Int, dragging: Boolean): Animatable<Float, *> {
+    val at = remember { Animatable(picked.toFloat()) }
+    LaunchedEffect(picked, dragging) {
+        if (picked < 0 || at.targetValue < 0f || dragging) at.snapTo(picked.toFloat())
+        else at.animateTo(picked.toFloat(), tween(160, easing = FastOutSlowInEasing))
+    }
+    return at
+}
+
+/** The place to draw the pin of [picked] at: the glide's, once it has one, within the chart's [count] keys. */
+private fun pinPlace(picked: Int, glide: Float, count: Int): Float =
+    if (picked < 0) -1f else if (glide < 0f) picked.toFloat() else glide.coerceIn(0f, max(0, count - 1).toFloat())
+
+/** A line's value at a place between two of its points, on the straight line between them. */
+private fun valueBetween(place: Float, value: (Int) -> Double?): Double? {
+    val lo = floor(place).toInt()
+    val t = place - lo
+    val a = value(lo)
+    if (t < 1e-3f) return a
+    val b = value(lo + 1)
+    return if (a != null && b != null) a + (b - a) * t else value(place.roundToInt())
 }
 
 /** The tick labels of a y axis, measured once per model. */
@@ -329,15 +368,16 @@ private fun Density.plotFrame(size: Size, axis: AxisLabels, lo: Double, hi: Doub
 )
 
 /** Gridlines and their labels; while a scale moves, the ones outside the plot wait. */
-private fun DrawScope.drawAxes(frame: Frame, ticks: List<Double>, axis: AxisLabels, palette: ReportPalette) {
+private fun DrawScope.drawAxes(frame: Frame, ticks: List<Double>, axis: AxisLabels, palette: ReportPalette, alpha: Float = 1f) {
+    if (alpha <= 0f) return
     val gap = 6.dp.toPx()
     val slack = 2.dp.toPx()
     ticks.forEachIndexed { i, t ->
         val y = frame.y(t)
         if (y < frame.top - slack || y > frame.bottom + slack) return@forEachIndexed
-        drawLine(if (t == 0.0) palette.colors.borderStrong else palette.colors.border, Offset(frame.left, y), Offset(frame.right, y), 1f)
+        drawLine(if (t == 0.0) palette.colors.borderStrong else palette.colors.border, Offset(frame.left, y), Offset(frame.right, y), 1f, alpha = alpha)
         val label = axis.ticks.getOrNull(i) ?: return@forEachIndexed
-        drawText(label, topLeft = Offset(frame.left - gap - label.size.width, y - label.size.height / 2f))
+        drawText(label, topLeft = Offset(frame.left - gap - label.size.width, y - label.size.height / 2f), alpha = alpha)
     }
 }
 
@@ -440,17 +480,19 @@ private fun Density.soFarDash() = PathEffect.dashPathEffect(floatArrayOf(3.dp.to
 /**
  * What a chart draws while it moves, from what was on screen to its model: each series' values
  * (by key) and the scale. A first showing is drawn as it is; new figures over the same months (a
- * series hidden, by group or in total) move there; other months start again from zero.
+ * series hidden, by group or in total) move there; other months start again from zero. It takes
+ * new figures as they're composed ([retarget]), so the first frame that draws them starts from
+ * what was showing rather than drawing the old figures over the new months.
  */
 @Stable
-private class Morph(private var keys: List<String>, values: Map<String, List<Double?>>, lo: Double, hi: Double, shown: Boolean) {
-    private var from: Map<String, List<Double?>> = if (shown) values else values.zeroed()
+private class Morph(private var keys: List<String>, values: Map<String, List<Double?>>, lo: Double, hi: Double) {
+    private var from: Map<String, List<Double?>> = values
     private var to: Map<String, List<Double?>> = values
     private var fromLo = lo
     private var fromHi = hi
     private var toLo = lo
     private var toHi = hi
-    val progress = Animatable(if (shown) 1f else 0f)
+    var progress by mutableFloatStateOf(1f)
 
     private fun at(t: Float, key: String, i: Int): Double? {
         val b = to[key]?.getOrNull(i) ?: return null
@@ -459,19 +501,21 @@ private class Morph(private var keys: List<String>, values: Map<String, List<Dou
     }
 
     /** Reads the animation, so a drawing that asks is redrawn as it moves. */
-    fun value(key: String, i: Int): Double? = at(progress.value, key, i)
-    val lo: Double get() = fromLo + (toLo - fromLo) * progress.value
-    val hi: Double get() = fromHi + (toHi - fromHi) * progress.value
+    fun value(key: String, i: Int): Double? = at(progress, key, i)
+    val lo: Double get() = fromLo + (toLo - fromLo) * progress
+    val hi: Double get() = fromHi + (toHi - fromHi) * progress
 
-    suspend fun go(keys: List<String>, values: Map<String, List<Double?>>, lo: Double, hi: Double) {
-        val t = progress.value
+    /** Starts from what's showing towards new figures, and says how long to take; none when they're what it has. */
+    fun retarget(keys: List<String>, values: Map<String, List<Double?>>, lo: Double, hi: Double): Int? {
+        if (keys == this.keys && values == to && lo == toLo && hi == toHi) return null
+        val t = progress
         val same = keys == this.keys
         if (same) {
             from = to.mapValues { (k, v) -> v.indices.map { at(t, k, it) } }
             fromLo = fromLo + (toLo - fromLo) * t
             fromHi = fromHi + (toHi - fromHi) * t
         } else {
-            from = values.zeroed()
+            from = values.mapValues { (_, v) -> v.map { if (it == null) null else 0.0 } }
             fromLo = lo
             fromHi = hi
         }
@@ -479,22 +523,25 @@ private class Morph(private var keys: List<String>, values: Map<String, List<Dou
         to = values
         toLo = lo
         toHi = hi
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(if (same) 380 else 620, easing = FastOutSlowInEasing))
-    }
-
-    private companion object {
-        fun Map<String, List<Double?>>.zeroed() = mapValues { (_, v) -> v.map { if (it == null) null else 0.0 } }
+        progress = 0f
+        return if (same) 380 else 620
     }
 }
 
 /** The chart's moving figures: drawn as they are when the chart first shows, moving to each change after that. */
 @Composable
 private fun rememberMorph(keys: List<String>, values: Map<String, List<Double?>>, lo: Double, hi: Double): Morph {
-    val morph = remember { Morph(keys, values, lo, hi, shown = true) }
-    LaunchedEffect(keys, values, lo, hi) { morph.go(keys, values, lo, hi) }
+    // A disabled animator must draw the target on the very first frame.
+    val instant = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
+    if (instant) return remember(keys, values, lo, hi) { Morph(keys, values, lo, hi) }
+    val morph = remember { Morph(keys, values, lo, hi) }
+    val move = remember(keys, values, lo, hi) { Move(morph.retarget(keys, values, lo, hi)) }
+    LaunchedEffect(move) { move.millis?.let { millis -> animate(0f, 1f, animationSpec = tween(millis, easing = FastOutSlowInEasing)) { v, _ -> morph.progress = v } } }
     return morph
 }
+
+/** One move of a chart to new figures, over [millis]; none for a chart that already has them. A new one each time, so each starts its own animation. */
+private class Move(val millis: Int?)
 
 /** A light tick under the finger at each new month. */
 private fun HapticFeedback.tick() = performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -510,15 +557,25 @@ private fun toggled(hidden: Set<String>, label: String, legend: List<LegendItem>
  * chart are left out, for a page whose own figures say them: a picked month still has its bubble.
  */
 @Composable
-internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true) {
+internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true, pin: ChartPick? = null) {
     val palette = reportPalette()
     val measurer = rememberTextMeasurer()
     var hidden by remember(model.label) { mutableStateOf(emptySet<String>()) }
     val m = remember(model, hidden) { model.without(hidden) }
     val axis = rememberAxis(m.tickLabels, measurer, palette.axis)
     val count = m.keys.size
-    var selected by remember(m.label, m.keys) { mutableIntStateOf(-1) }
-    OnTapAway { selected = -1 }
+    var preview by remember(m.label, m.keys, pin) { mutableIntStateOf(-1) }
+    fun selection() = if (preview >= 0 || pin == null) preview else m.keys.indexOf(pin.month)
+    fun commit(index: Int) {
+        if (pin == null) preview = index
+        else {
+            pin.month = m.keys.getOrNull(index)
+            preview = -1
+        }
+    }
+    val selected = selection()
+    val glide = rememberPinGlide(selected.takeIf { it in 0 until count } ?: -1, pin == null || preview >= 0)
+    OnTapAway { if (pin == null) preview = -1 }
     val shown = if (selected in 0 until count) selected else m.opening
     val values = remember(m) { buildMap { m.series.forEach { put(it.key, it.values) }; m.line?.let { put("__line", it.values) } } }
     val morph = rememberMorph(m.keys, values, m.ticks.first(), m.ticks.last())
@@ -529,22 +586,22 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
         // Months run left to right in either language, as the chart is drawn.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(Modifier.fillMaxWidth().height(height).onSizeChanged { width = it.width }.semantics { contentDescription = m.label }
-            .pointerInput(count, axis.width) {
+            .pointerInput(m.keys, axis.width, pin) {
                 fun at(x: Float): Int {
                     val left = plotLeft(axis)
                     val band = (size.width - left - 6.dp.toPx()) / max(1, count)
                     return floor((x - left) / band).toInt().coerceIn(0, max(0, count - 1))
                 }
-                detectTapGestures { o -> val i = at(o.x); selected = if (i == selected) -1 else i.also { haptics.tick() } }
+                detectTapGestures { o -> val i = at(o.x); commit(if (i == selection()) -1 else i.also { haptics.tick() }) }
             }
-            .pointerInput(count, axis.width) {
+            .pointerInput(m.keys, axis.width, pin) {
                 fun at(x: Float): Int {
                     val left = plotLeft(axis)
                     val band = (size.width - left - 6.dp.toPx()) / max(1, count)
                     return floor((x - left) / band).toInt().coerceIn(0, max(0, count - 1))
                 }
-                fun pick(i: Int) { if (i != selected) { selected = i; haptics.tick() } }
-                detectHorizontalDragGestures(onDragStart = { pick(at(it.x)) }) { change, _ -> change.consume(); pick(at(change.position.x)) }
+                fun pick(i: Int) { if (i != selection()) { preview = i; haptics.tick() } }
+                detectHorizontalDragGestures(onDragEnd = { if (preview >= 0) commit(preview) }, onDragCancel = { preview = -1 }, onDragStart = { pick(at(it.x)) }) { change, _ -> change.consume(); pick(at(change.position.x)) }
             }
             .drawWithCache {
                 val frame = plotFrame(size, axis, morph.lo, morph.hi)
@@ -600,12 +657,15 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
                 val dash = soFarDash()
                 onDrawBehind {
                     drawAxes(frame, m.ticks, axis, palette)
+                    // Where the pin is drawn, gliding from the month it was on (read here, so the glide only draws again).
+                    val at = pinPlace(picked, glide.value, count)
+                    val px = frame.left + band * (at + 0.5f)
                     if (picked >= 0) {
                         // The picked month's column of the plot, washed with rounded ends as a press is.
                         val inset = minOf(2.dp.toPx(), band * .08f)
-                        drawRoundRect(palette.hover, Offset(x(picked) - band / 2 + inset, frame.top - 4.dp.toPx()), Size(band - inset * 2, frame.bottom - frame.top + 8.dp.toPx()),
+                        drawRoundRect(palette.hover, Offset(px - band / 2 + inset, frame.top - 4.dp.toPx()), Size(band - inset * 2, frame.bottom - frame.top + 8.dp.toPx()),
                             CornerRadius(minOf(8.dp.toPx(), band / 2)))
-                        drawLine(palette.colors.borderStrong, Offset(x(picked), 0f), Offset(x(picked), frame.top), 1f)
+                        drawLine(palette.colors.borderStrong, Offset(px, 0f), Offset(px, frame.top), 1f)
                     }
                     bars.forEach { b ->
                         val alpha = when {
@@ -628,8 +688,8 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
                             drawPath(it, palette.colors.surface, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                             drawPath(it, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
-                        val dot = if (picked >= 0) picked else lastLine
-                        if (dot >= 0) morph.value("__line", dot)?.let { endDot(Offset(x(dot), frame.y(it)), color, palette.colors.surface) }
+                        if (picked >= 0) valueBetween(at) { morph.value("__line", it) }?.let { endDot(Offset(px, frame.y(it)), color, palette.colors.surface) }
+                        else if (lastLine >= 0) morph.value("__line", lastLine)?.let { endDot(Offset(x(lastLine), frame.y(it)), color, palette.colors.surface) }
                     }
                     drawXLabels(labels, frame)
                 }
@@ -641,7 +701,8 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
                 fun at(s: app.urbudget.nativeapp.ColumnSeries) = s.values.getOrElse(selected) { 0.0 }
                 val highest = maxOf(0.0, if (m.grouped) m.series.maxOfOrNull(::at) ?: 0.0 else m.series.sumOf { max(0.0, at(it)) },
                     m.line?.values?.getOrNull(selected) ?: 0.0)
-                ChartBubble(m.titles[selected], m.readouts[selected], left + band * (selected + 0.5f), band / 2f, left, width, with(density) { markY(height, m.ticks, highest) })
+                ChartBubble(m.titles[selected], m.readouts[selected], { left + band * (pinPlace(selected, glide.value, count) + 0.5f) }, band / 2f, left, width,
+                    with(density) { markY(height, m.ticks, highest) })
             }
         }
         }
@@ -649,20 +710,38 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
     }
 }
 
-/** Lines over months or days on one axis that includes zero; a single line gets a 10% wash. [readout] as ColumnChart's. */
+/**
+ * Lines over months or days on one axis; a single line gets a 10% wash. [readout] as ColumnChart's.
+ * A model with a [LinesModel.span] also compares two days: with two fingers on the chart, the
+ * stretch between them is shaded and a bubble says how much changed from one to the other.
+ */
 @Composable
-internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true) {
+internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true, pin: ChartPick? = null) {
     val palette = reportPalette()
-    val measurer = rememberTextMeasurer()
+    // Room for every label a chart by the day can draw, so a moving pin or line measures none of them again.
+    val measurer = rememberTextMeasurer(cacheSize = 64)
     var hidden by remember(model.label) { mutableStateOf(emptySet<String>()) }
     val m = remember(model, hidden) { model.without(hidden) }
     val axis = rememberAxis(m.tickLabels, measurer, palette.axis)
     val count = m.keys.size
-    var selected by remember(m.label, m.keys) { mutableIntStateOf(-1) }
-    OnTapAway { selected = -1 }
+    var preview by remember(m.label, m.keys, pin) { mutableIntStateOf(-1) }
+    fun selection() = if (preview >= 0 || pin == null) preview else m.keys.indexOf(pin.month)
+    fun commit(index: Int) {
+        if (pin == null) preview = index
+        else {
+            pin.month = m.keys.getOrNull(index)
+            preview = -1
+        }
+    }
+    // Two days held under two fingers, earlier first; none once a finger lifts.
+    var span by remember(m.keys) { mutableStateOf<IntRange?>(null) }
+    val spans = m.span != null && count > 2
+    val selected = selection().takeIf { span == null } ?: -1
+    val glide = rememberPinGlide(selected.takeIf { it in 0 until count } ?: -1, pin == null || preview >= 0)
+    OnTapAway { if (pin == null) preview = -1 }
     val shown = if (selected in 0 until count) selected else m.opening
-    val values = remember(m) { m.series.associate { it.key to it.values } }
-    val morph = rememberMorph(m.keys, values, m.ticks.first(), m.ticks.last())
+    val values = remember(m) { m.series.map { it.values } }
+    val morph = rememberLineMorph(m.keys, m.series.map { it.key }, values, m.ticks.first(), m.ticks.last(), m.ticks, axis)
     val haptics = LocalHapticFeedback.current
     var width by remember { mutableIntStateOf(0) }
     fun Density.at(x: Float, width: Int): Int {
@@ -674,73 +753,269 @@ internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(
         if (readout && shown >= 0) ChartReadout(m.titles[shown], m.readouts[shown], unit = m.unit)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(Modifier.fillMaxWidth().height(height).onSizeChanged { width = it.width }.semantics { contentDescription = m.label }
-            .pointerInput(count, axis.width) { detectTapGestures { o -> val i = at(o.x, size.width); selected = if (i == selected) -1 else i.also { haptics.tick() } } }
-            .pointerInput(count, axis.width) {
-                fun pick(i: Int) { if (i != selected) { selected = i; haptics.tick() } }
-                detectHorizontalDragGestures(onDragStart = { pick(at(it.x, size.width)) }) { change, _ -> change.consume(); pick(at(change.position.x, size.width)) }
+            // Outermost, so two fingers take the chart from the one-finger pick under them, and from the page's scrolling.
+            .then(if (!spans) Modifier else Modifier.pointerInput(m.keys, axis.width) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val down = event.changes.filter { it.pressed }
+                        if (down.size >= 2) {
+                            val a = at(down[0].position.x, size.width)
+                            val b = at(down[1].position.x, size.width)
+                            val next = min(a, b)..max(a, b)
+                            if (next != span) { if (span != null) haptics.tick(); span = next }
+                            preview = -1
+                            event.changes.forEach { it.consume() }
+                        } else if (span != null) {
+                            span = null
+                            // The finger still down after the other lifts picks nothing until it lifts too.
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                }
+            })
+            .pointerInput(m.keys, axis.width, pin) { detectTapGestures { o -> val i = at(o.x, size.width); commit(if (i == selection()) -1 else i.also { haptics.tick() }) } }
+            .pointerInput(m.keys, axis.width, pin) {
+                fun pick(i: Int) { if (i != selection()) { preview = i; haptics.tick() } }
+                detectHorizontalDragGestures(onDragEnd = { if (preview >= 0) commit(preview) }, onDragCancel = { preview = -1 }, onDragStart = { pick(at(it.x, size.width)) }) { change, _ -> change.consume(); pick(at(change.position.x, size.width)) }
             }
             .drawWithCache {
-                val frame = plotFrame(size, axis, morph.lo, morph.hi)
-                val step = frame.width / max(1, count - 1)
-                val x = { i: Int -> frame.left + if (count == 1) frame.width / 2 else step * i }
-                val y0 = frame.y(0.0)
+                // What doesn't move with the figures, worked out once: where each day is across, and every label.
+                // The lines, their scale and the pin are read as they're drawn, so a moving chart only draws again.
+                val left = plotLeft(axis)
+                val plotWidth = size.width - 6.dp.toPx() - left
+                val step = plotWidth / max(1, count - 1)
+                val x = { i: Int -> left + if (count == 1) plotWidth / 2 else step * i }
                 val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
                 val soFar = soFarDash()
                 val partial = m.partial
                 val split = if (partial > 0) partial else count
-                val strokes = m.series.map { s -> linePath({ morph.value(s.key, it) }, count, x, frame, 0, split) }
-                // The month still under way: its stretch of line dashed.
-                val tails = m.series.map { s -> if (partial > 0) linePath({ morph.value(s.key, it) }, count, x, frame, partial - 1, partial + 1) else null }
-                val washes = if (!m.wash) emptyList() else m.series.map { s ->
-                    Path().apply {
-                        var start = -1
-                        var end = -1
-                        val path = this
-                        fun finish() { if (start >= 0) { path.lineTo(x(end), y0); path.lineTo(x(start), y0); path.close() } }
-                        for (i in 0 until count) {
-                            val v = morph.value(s.key, i)
-                            if (v == null) { finish(); start = -1 }
-                            else { if (start < 0) { start = i; moveTo(x(i), frame.y(v)) } else lineTo(x(i), frame.y(v)); end = i }
-                        }
-                        finish()
-                    }
-                }
-                val ends = m.series.mapIndexedNotNull { k, s ->
-                    val i = s.values.indexOfLast { it != null }
-                    if (i < 0) null else Triple(k, i, frame.y(morph.value(s.key, i) ?: 0.0))
-                }
                 val picked = selected.takeIf { it in 0 until count } ?: -1
-                val endLabels = if (picked >= 0) emptyList() else ends.mapNotNull { (k, i, py) -> m.endLabels.getOrNull(k)?.let { Triple(measurer.measure(it, palette.note), x(i), py - 10.dp.toPx()) } }
-                    .sortedBy { it.third }.toMutableList().also { list -> for (k in 1 until list.size) list[k] = list[k].copy(third = max(list[k].third, list[k - 1].third + 14.dp.toPx())) }
+                val lasts = m.series.map { s -> s.values.indexOfLast { it != null } }
+                val endLayouts = if (picked >= 0) emptyList() else m.series.indices.map { k -> m.endLabels.getOrNull(k)?.let { measurer.measure(it, palette.note) } }
+                val xFrame = plotFrame(size, axis, 0.0, 1.0)
                 val labels = xLabels(m.xTicks, x, measurer, palette, picked)
+                val stroke = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val dashed = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dash)
+                val tailStroke = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = soFar)
+                val shade = palette.colors.accent.copy(alpha = if (palette.colors.dark) .16f else .10f)
                 onDrawBehind {
-                    drawAxes(frame, m.ticks, axis, palette)
-                    if (picked >= 0) drawLine(palette.colors.borderStrong, Offset(x(picked), 0f), Offset(x(picked), frame.bottom), 1f)
+                    val frame = plotFrame(size, axis, morph.lo, morph.hi)
+                    val y0 = frame.y(0.0)
+                    // Another scale's labels give way to the new ones as the scale moves, rather than crowding in.
+                    val p = morph.progress
+                    val old = morph.oldTicks?.takeIf { p < 1f }
+                    if (old != null) drawAxes(frame, old.first, old.second, palette, alpha = 1f - p)
+                    drawAxes(frame, m.ticks, axis, palette, alpha = if (old != null) p else 1f)
+                    val between = span
+                    if (between != null) {
+                        drawRect(shade, Offset(x(between.first), frame.top), Size(x(between.last) - x(between.first), frame.bottom - frame.top))
+                        listOf(between.first, between.last).forEach { i -> drawLine(palette.colors.borderStrong, Offset(x(i), frame.top), Offset(x(i), frame.bottom), 1.dp.toPx()) }
+                    }
+                    // Where the pin is drawn, gliding along the line from the day or month it was on.
+                    val at = pinPlace(picked, glide.value, count)
+                    val px = left + if (count == 1) plotWidth / 2 else step * at
+                    if (picked >= 0) drawLine(palette.colors.borderStrong, Offset(px, 0f), Offset(px, frame.bottom), 1f)
+                    // While moving between periods the lines run through the move's own points; settled, through the model's days.
+                    val settled = morph.settled
+                    val n = if (settled) count else morph.count
+                    val along = if (settled) x else { i: Int -> left + if (n <= 1) plotWidth / 2 else plotWidth * i / (n - 1) }
                     m.series.forEachIndexed { k, s ->
                         val color = palette.color(s.color)
-                        washes.getOrNull(k)?.let { drawPath(it, color.copy(alpha = .1f)) }
-                        val style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (s.dashed) dash else null)
-                        drawPath(strokes[k], color, style = style)
-                        tails[k]?.let { drawPath(it, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = soFar)) }
+                        val value = { i: Int -> morph.value(k, i) }
+                        if (m.wash) drawPath(washPath(value, n, along, frame, y0), color.copy(alpha = .1f))
+                        drawPath(linePath(value, n, along, frame, 0, if (settled) split else n), color, style = if (s.dashed) dashed else stroke)
+                        if (partial > 0 && settled) drawPath(linePath(value, n, along, frame, partial - 1, partial + 1), color, style = tailStroke)
                     }
-                    if (picked >= 0) m.series.forEach { s -> morph.value(s.key, picked)?.let { endDot(Offset(x(picked), frame.y(it)), palette.color(s.color), palette.colors.surface, 5.dp) } }
-                    else ends.forEach { (k, i, py) -> endDot(Offset(x(i), py), palette.color(m.series[k].color), palette.colors.surface) }
-                    endLabels.forEach { (layout, px, top) -> haloText(layout, Offset(px - 8.dp.toPx() - layout.size.width, top - layout.size.height / 2f), palette.colors.surface) }
-                    drawXLabels(labels, frame)
+                    when {
+                        between != null -> m.series.forEachIndexed { k, s ->
+                            listOf(between.first, between.last).forEach { i -> morph.value(k, i)?.let { endDot(Offset(x(i), frame.y(it)), palette.color(s.color), palette.colors.surface, 5.dp) } }
+                        }
+                        picked >= 0 -> m.series.forEachIndexed { k, s -> valueBetween(at) { morph.value(k, it) }?.let { endDot(Offset(px, frame.y(it)), palette.color(s.color), palette.colors.surface, 5.dp) } }
+                        else -> {
+                            // The line's own figure by its end, nudged down where two would touch.
+                            var floor = Float.NEGATIVE_INFINITY
+                            val ends = if (settled) lasts else m.series.indices.map { k -> (n - 1 downTo 0).firstOrNull { morph.value(k, it) != null } ?: -1 }
+                            m.series.indices.filter { ends[it] >= 0 }.map { k -> k to frame.y(morph.value(k, ends[k]) ?: 0.0) }.sortedBy { it.second }.forEach { (k, py) ->
+                                endDot(Offset(along(ends[k]), py), palette.color(m.series[k].color), palette.colors.surface)
+                                endLayouts.getOrNull(k)?.let { layout ->
+                                    val top = max(py - 10.dp.toPx(), floor + 14.dp.toPx())
+                                    floor = top
+                                    haloText(layout, Offset(along(ends[k]) - 8.dp.toPx() - layout.size.width, top - layout.size.height / 2f), palette.colors.surface)
+                                }
+                            }
+                        }
+                    }
+                    drawXLabels(labels, xFrame)
                 }
             }) {
-            if (selected in 0 until count && width > 0) {
-                val density = LocalDensity.current
+            val density = LocalDensity.current
+            val between = span
+            if (between != null && width > 0) {
+                val left = with(density) { plotLeft(axis) }
+                val step = (width - left - with(density) { 6.dp.toPx() }) / max(1, count - 1)
+                val highest = m.series.flatMap { s -> between.mapNotNull { s.values.getOrNull(it) } }.maxOrNull() ?: 0.0
+                val from = left + step * between.first
+                val to = left + step * between.last
+                ChartBubble(Words[R.string.date_range, m.titles[between.first], m.titles[between.last]], m.span?.invoke(between.first, between.last).orEmpty(),
+                    { (from + to) / 2 }, (to - from) / 2, left, width, with(density) { markY(height, m.ticks, highest) }, labelled = true)
+            } else if (selected in 0 until count && width > 0) {
                 val left = with(density) { plotLeft(axis) }
                 val step = (width - left - with(density) { 6.dp.toPx() }) / max(1, count - 1)
                 val highest = m.series.mapNotNull { it.values.getOrNull(selected) }.maxOrNull() ?: 0.0
-                ChartBubble(m.titles[selected], m.readouts[selected], if (count == 1) left + (width - left) / 2 else left + step * selected,
+                ChartBubble(m.titles[selected], m.readouts[selected], { if (count == 1) left + (width - left) / 2 else left + step * pinPlace(selected, glide.value, count) },
                     with(density) { 6.dp.toPx() }, left, width, with(density) { markY(height, m.ticks, highest) })
             }
         }
         }
         if (legend.isNotEmpty()) ChartLegend(legend, hidden = hidden, onToggle = if (legend.size > 1) ({ label -> hidden = toggled(hidden, label, legend) }) else null)
     }
+}
+
+/** The wash under a line, down to zero, lifting where the line has gaps. */
+private fun washPath(values: (Int) -> Double?, count: Int, x: (Int) -> Float, frame: Frame, y0: Float): Path = Path().apply {
+    var start = -1
+    var end = -1
+    fun finish() { if (start >= 0) { lineTo(x(end), y0); lineTo(x(start), y0); close() } }
+    for (i in 0 until count) {
+        val v = values(i)
+        if (v == null) { finish(); start = -1 }
+        else { if (start < 0) { start = i; moveTo(x(i), frame.y(v)) } else lineTo(x(i), frame.y(v)); end = i }
+    }
+    finish()
+}
+
+/**
+ * [values] read at [count] places spread evenly along the same width, on the straight line between
+ * its points; a place between a point and a gap takes the nearer point. A line of another period
+ * starts from the one that was showing, read this way, so it reshapes rather than rising from zero.
+ */
+internal fun resampled(values: List<Double?>, count: Int): List<Double?> {
+    if (count <= 0) return emptyList()
+    if (values.isEmpty()) return List(count) { null }
+    val last = values.lastIndex
+    return List(count) { i ->
+        val place = if (count == 1) last.toDouble() else i.toDouble() * last / (count - 1)
+        val lo = floor(place).toInt().coerceIn(0, last)
+        val hi = min(last, lo + 1)
+        val t = place - lo
+        val a = values[lo]
+        val b = values[hi]
+        when {
+            a != null && b != null -> a + (b - a) * t
+            a != null && (t < .5 || b == null) -> a
+            b != null -> b
+            else -> null
+        }
+    }
+}
+
+/**
+ * What a line chart draws while it moves, from what was on screen to its model. New figures over
+ * the same days move there. Another period's days start from the line that was showing, read along
+ * the new days ([resampled]), as the scale moves from the old one to the new: the line reshapes
+ * into the new period's without ever leaving the plot, the old axis' labels fading as the new
+ * ones come. A series that wasn't there starts from the one in its place. It takes new figures as
+ * they're composed, so the first frame with the new days already starts from the old line.
+ */
+@Stable
+private class LineMorph(private var keys: List<String>, private var names: List<String>, values: List<List<Double?>>, lo: Double, hi: Double,
+                        private var ticks: List<Double>, private var axis: AxisLabels) {
+    private var from = values
+    private var to = values
+    private var fromLo = lo
+    private var fromHi = hi
+    private var toLo = lo
+    private var toHi = hi
+    /** The axis that was showing before this move, fading as the new one comes; none once it has gone. */
+    var oldTicks: Pair<List<Double>, AxisLabels>? = null
+        private set
+    var progress by mutableFloatStateOf(1f)
+
+    private fun at(t: Float, series: Int, i: Int): Double? {
+        val b = to.getOrNull(series)?.getOrNull(i) ?: return null
+        val a = from.getOrNull(series)?.getOrNull(i) ?: b
+        return a + (b - a) * t
+    }
+
+    /** The model's own figures, once a move between periods has settled on them. */
+    private var target = values
+    /**
+     * How many points the lines are drawn through, spread evenly across the plot: the model's days,
+     * and while moving between periods enough points for both periods' days, so neither line loses a corner.
+     */
+    var count by mutableIntStateOf(values.firstOrNull()?.size ?: 0)
+        private set
+
+    /** Reads the animation, so a drawing that asks is drawn again as it moves. */
+    fun value(series: Int, i: Int): Double? = at(progress, series, i)
+    val lo: Double get() = fromLo + (toLo - fromLo) * progress
+    val hi: Double get() = fromHi + (toHi - fromHi) * progress
+    /** Whether the lines are drawn through the model's own days, so its picks and dashes line up with them; read as it's drawn. */
+    var settled by mutableStateOf(true)
+        private set
+
+    /** Starts from what's showing towards new figures, and says how long to take; none when they're what it has. */
+    fun retarget(keys: List<String>, names: List<String>, values: List<List<Double?>>, lo: Double, hi: Double, ticks: List<Double>, axis: AxisLabels): Int? {
+        if (keys == this.keys && names == this.names && values == target && lo == toLo && hi == toHi) return null
+        val t = progress
+        val showing = to.indices.map { s -> to[s].indices.map { at(t, s, it) } }
+        val same = keys == this.keys && count == keys.size
+        val points = if (same) keys.size else sharedPoints(count, keys.size)
+        from = values.indices.map { s ->
+            val old = showing.getOrNull(this.names.indexOf(names[s]).takeIf { it >= 0 } ?: s) ?: showing.lastOrNull()
+            if (old == null) resampled(values[s], points) else if (same) old else resampled(old, points)
+        }
+        fromLo = fromLo + (toLo - fromLo) * t
+        fromHi = fromHi + (toHi - fromHi) * t
+        oldTicks = if (ticks != this.ticks) this.ticks to this.axis else null
+        this.keys = keys
+        this.names = names
+        this.ticks = ticks
+        this.axis = axis
+        target = values
+        to = if (same) values else values.map { resampled(it, points) }
+        count = points
+        settled = same
+        toLo = lo
+        toHi = hi
+        progress = 0f
+        return if (same) 380 else 460
+    }
+
+    /** Done moving: the lines are drawn through the model's own days again, looking just as they did. */
+    fun settle() {
+        if (settled) return
+        to = target
+        from = target
+        count = target.firstOrNull()?.size ?: keys.size
+        settled = true
+    }
+}
+
+/**
+ * Enough points spread across a plot to draw a line of [a] points and one of [b] exactly: a count
+ * whose steps both lines' steps divide, where that's not too many to draw, else the larger.
+ */
+internal fun sharedPoints(a: Int, b: Int): Int {
+    if (a <= 1 || b <= 1) return max(max(a, b), 1)
+    tailrec fun gcd(x: Int, y: Int): Int = if (y == 0) x else gcd(y, x % y)
+    val steps = (a - 1).toLong() / gcd(a - 1, b - 1) * (b - 1)
+    return if (steps <= 2048) steps.toInt() + 1 else max(a, b)
+}
+
+/** A line chart's moving figures: drawn as they are when the chart first shows, moving to each change after that. */
+@Composable
+private fun rememberLineMorph(keys: List<String>, names: List<String>, values: List<List<Double?>>, lo: Double, hi: Double, ticks: List<Double>, axis: AxisLabels): LineMorph {
+    val instant = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f
+    if (instant) return remember(keys, names, values, lo, hi, ticks, axis) { LineMorph(keys, names, values, lo, hi, ticks, axis) }
+    val morph = remember { LineMorph(keys, names, values, lo, hi, ticks, axis) }
+    val move = remember(keys, names, values, lo, hi) { Move(morph.retarget(keys, names, values, lo, hi, ticks, axis)) }
+    LaunchedEffect(move) {
+        move.millis?.let { millis -> animate(0f, 1f, animationSpec = tween(millis, easing = FastOutSlowInEasing)) { v, _ -> morph.progress = v } }
+        morph.settle()
+    }
+    return morph
 }
 
 /**
@@ -750,7 +1025,7 @@ internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(
  */
 @Composable
 internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: String, picked: String?, onPick: (String?) -> Unit, onOpen: ((String) -> Unit)?,
-                   modifier: Modifier = Modifier, size: Dp = 200.dp, openLabel: String = stringResource(R.string.chart_see_transactions)) {
+                   modifier: Modifier = Modifier, size: Dp = 200.dp, openLabel: String = stringResource(R.string.chart_see_transactions), fixedCenter: Boolean = false) {
     val palette = reportPalette()
     val haptics = LocalHapticFeedback.current
     val shown = remember(slices) { slices.filter { it.value > 0 } }
@@ -822,7 +1097,7 @@ internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: S
                 }
             }
         }, contentAlignment = Alignment.Center) {
-        DonutMiddle(shown.getOrNull(chosen), centerValue, centerLabel, size, onOpen != null, openLabel)
+        DonutMiddle(if (fixedCenter) null else shown.getOrNull(chosen), centerValue, centerLabel, size, onOpen != null, openLabel)
     }
 }
 
@@ -900,8 +1175,10 @@ private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: St
         BasicText(figure, Modifier.widthIn(max = widths[0]), style = Tabular.merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)),
             maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 17.sp, stepSize = 0.5.sp))
         Row(Modifier.widthIn(max = widths[1]), verticalAlignment = Alignment.CenterVertically) {
-            Text(slice?.let { Money.own(it.label) } ?: centerLabel, Modifier.weight(1f, fill = false), color = if (slice != null) ur.text2 else ur.muted, fontSize = 12.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            // A long name gets smaller to fit the hole before it's cut short.
+            BasicText(slice?.let { Money.own(it.label) } ?: centerLabel, Modifier.weight(1f, fill = false),
+                style = TextStyle(color = if (slice != null) ur.text2 else ur.muted, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp))
             if (share.isNotEmpty()) Text(" · $share", color = ur.muted, fontSize = 12.sp, maxLines = 1, style = Tabular)
         }
         if (link) BasicText(openLabel, Modifier.padding(top = 2.dp).widthIn(max = widths[2]),

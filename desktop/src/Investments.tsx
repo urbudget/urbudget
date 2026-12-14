@@ -1,3 +1,4 @@
+import { HoldingDetails } from "./reports/Inspection";
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   Banknote,
@@ -1084,11 +1085,19 @@ export function HoldingsHeader({
   const [chart, setChart] = useState<Chart>(() => (stored(CHART) === "gain" ? "gain" : "value"));
   // A positions file chosen for it, or its value being typed in.
   const [setup, setSetup] = useState<{ file: File } | "value" | null>(null);
+  // How the holdings are grouped, the part picked and the holding open. Before any return below:
+  // an account that gets holdings while open renders past it.
+  const [grouping, setGrouping] = useState<"kind" | "type" | "currency">("kind");
+  const [chosenPart, setPartKey] = useState<string | null>(null);
+  const [inspect, setInspect] = useState<string | null>(null);
   const latest = useRef(budget);
   latest.current = budget;
   useEffect(() => {
     setMessage("");
     setAll(false);
+    setGrouping("kind");
+    setPartKey(null);
+    setInspect(null);
   }, [account.id]);
   const page = useHoldingsPage(budget, account.id, !!held);
   // Another account's figures can't stand in while this one's are read: the room is kept.
@@ -1291,11 +1300,17 @@ export function HoldingsHeader({
   const paid = p.earned;
   const other = p.accrued;
   // What it's made of, among the parts worth something: a short option isn't a share of it.
-  const kinds = sums.byKind.filter((part) => part.value > 0);
-  const currencies = sums.byCurrency.filter((part) => part.value > 0);
+  const kinds = (grouping === "currency" ? sums.byCurrency : grouping === "type" ? sums.byInstrument ?? [] : sums.byKind).filter((part) => (part.positive ?? part.value) > 0);
+  // A part chosen before the figures changed (another account, an import) counts only while it is still there.
+  const partKey = chosenPart && kinds.some((part) => part.key === chosenPart) ? chosenPart : null;
+  const selectPart = (key: string) => setPartKey(key === partKey ? null : key);
+  const matchesPart = (key: string, currency: string) => !partKey || partKey === (grouping === "currency" ? currency : key);
+  const cashShown = p.cash.filter(c => matchesPart("Cash", c.currency));
+  const showAccrued = other !== 0 && matchesPart("Accrued", held.currency);
   // A part of the account; kept left to right, so "<1%" reads the same in Arabic.
   const share = (part: number | null) => (part === null ? null : <span dir="ltr">{percent(part)}</span>);
-  const ofTotal = (value: number) => (p.total > 0 && value > 0 ? value / p.total : null);
+  const positive = sums.byKind.reduce((total, part) => total + (part.positive ?? Math.max(0, part.value)), 0);
+  const ofTotal = (value: number) => (positive > 0 && value > 0 ? value / positive : null);
   // A gain's sign stays in front of its amount in a right-to-left language too.
   const signed = (amount: number) => (
     <span dir="ltr">
@@ -1304,7 +1319,7 @@ export function HoldingsHeader({
     </span>
   );
   const rate = (r: number | null) => (r === null ? null : <span dir="ltr">{percent(r, true)}</span>);
-  const sorted = [...p.holdings].sort((a, b) => {
+  const sorted = p.holdings.filter(h => !partKey || partKey === (grouping === "type" ? h.instrument || h.group : grouping === "currency" ? h.currency : h.group)).sort((a, b) => {
     const by =
       sort.key === "name"
         ? a.name.localeCompare(b.name)
@@ -1397,7 +1412,7 @@ export function HoldingsHeader({
   holdStats.push({
     label: t("Cash"),
     value: money(sums.cash),
-    note: p.total > 0 ? t("{share} of the account", { share: share(ofTotal(sums.cash)) ?? "0%" }) : undefined,
+    note: positive > 0 ? t("{share} of the account", { share: share(ofTotal(sums.byKind.find(k => k.key === "Cash")?.positive ?? sums.cash)) ?? "0%" }) : undefined,
   });
   if (p.biggest) holdStats.push({ label: t("Largest holding"), value: share(p.biggest.rate), note: p.biggest.name });
   if (p.best && p.worst) {
@@ -1418,6 +1433,8 @@ export function HoldingsHeader({
   const lacking = p.missing.map(lackOf).filter((text): text is string => !!text);
   // Each kind's colour, largest first, shared by the legend, the marks and the share bars.
   const kindColour = (group: string) => seriesColour(sums.byKind.findIndex((part) => part.key === group));
+  // A part of the ring by its place among the parts shown: currencies and types aren't kinds.
+  const partColour = (key: string) => (grouping === "kind" ? kindColour(key) : seriesColour(kinds.findIndex((part) => part.key === key)));
   const largest = Math.max(1, p.largest);
   const shareBar = (part: number | null, value: number, colour: string) =>
     part !== null ? (
@@ -1429,6 +1446,7 @@ export function HoldingsHeader({
       </span>
     ) : null;
   const positionKey = (h: HoldingsPage["holdings"][number]) => `${h.symbol}:${h.currency}:${h.one}`;
+  const detail = p.holdings.find(h => positionKey(h) === inspect);
   const charted = dates.length > 2;
   const pick = (next: Chart) => {
     store(CHART, next);
@@ -1609,27 +1627,36 @@ export function HoldingsHeader({
       </div>
       {/* What it holds: what it is made of and a few facts about it, then each holding. Nothing
           for an account whose value alone is known. */}
-      {p.holdings.length + p.cash.length > 0 && (
+      {(p.holdings.length + p.cash.length > 0 || other !== 0) && (
       <div className="holdings-card holdings-holds" inert={heldFigures || undefined} aria-busy={heldFigures || undefined}>
         <div className="holdings-holds-head">
           <h3>{t("What it holds")}</h3>
-          {p.holdings.length > 0 && <span className="holdings-label">{tn(p.holdings.length, "{count} holding", "{count} holdings")}</span>}
+          {p.holdings.length > 0 && <span className="holdings-label">{tn(sorted.length, "{count} holding", "{count} holdings")}</span>}
+        </div>
+        {detail && <HoldingDetails budget={budget} close={() => setInspect(null)} basis={t("Positive balances")} denominator={positive} h={{
+          ...detail,key:positionKey(detail),share:detail.share ?? 0,accounts:[account.id],cost:detail.cost ?? null,
+          byAccount:[{...detail,accountId:account.id,asOf:p.asOf,amount:detail.amount ?? null,cost:detail.cost ?? null}]
+        }} />}
+        <div className="report-points">
+          <Tabs<"kind" | "type" | "currency"> label={t("Show")} value={grouping} onChange={v => {setGrouping(v);setPartKey(null);}}
+            tabs={[{id:"kind",label:t("By kind")},...(sums.byInstrument?.length ? [{id:"type" as const,label:t("Type")}] : []),{id:"currency",label:t("By currency")}]} />
+          {partKey && <button className="link-button" onClick={() => setPartKey(null)}>{t("All holdings")}</button>}
         </div>
         <div className="holdings-alloc">
-          {kinds.length > 1 && (
+          {kinds.length > 0 && (
             <div className="holdings-ring">
-              <Donut
-                slices={kinds.map((part) => ({ key: part.key, label: kindName(part.key), value: part.value, color: kindColour(part.key) }))}
-                label={t("What the account is made of, by kind")}
+              {kinds.length > 1 && <Donut key={grouping} selected={partKey} onSelect={selectPart}
+                slices={kinds.map((part) => ({ key: part.key, label: kindName(part.key), value: part.positive ?? part.value, color: partColour(part.key) }))}
+                label={grouping === "kind" ? t("What the account is made of, by kind") : grouping === "type" ? t("Type") : t("By currency")}
                 format={(v) => money(v)}
                 center={{ value: percent(kinds[0].share), label: kindName(kinds[0].key) }}
                 size={124}
-              />
-              <ul className="holdings-kinds" aria-label={t("By kind")}>
+              />}
+              <ul className="holdings-kinds" aria-label={grouping === "kind" ? t("By kind") : grouping === "type" ? t("Type") : t("By currency")}>
                 {kinds.map((part) => (
                   <li key={part.key}>
-                    <i aria-hidden style={{ background: kindColour(part.key) }} />
-                    {kindName(part.key)} <span className="amount">{money(part.value)}</span> <span dir="ltr">{percent(Math.max(part.share, 0))}</span>
+                    <i aria-hidden style={{ background: partColour(part.key) }} />
+                    <button className="link-button" aria-pressed={partKey === part.key} onClick={() => selectPart(part.key)}>{kindName(part.key)}</button> <span className="amount">{money(part.value)}</span> <span dir="ltr">{percent(Math.max(part.share, 0))}</span>
                   </li>
                 ))}
               </ul>
@@ -1637,16 +1664,7 @@ export function HoldingsHeader({
           )}
           <Stats items={holdStats} className="facts" />
         </div>
-        {currencies.length > 1 && (
-          <ul className="holdings-kinds" aria-label={t("By currency")}>
-            {currencies.map((part) => (
-              <li key={part.key} dir="ltr">
-                {part.key} <span>{percent(Math.max(part.share, 0))}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {p.holdings.length + p.cash.length > 0 && (
+        {(sorted.length + cashShown.length > 0 || showAccrued) && (
           <table className="holdings-table">
             <thead>
               <tr>
@@ -1667,7 +1685,7 @@ export function HoldingsHeader({
                       <div className="holdings-holding">
                         <Badge group={group} symbol={h.symbol} colour={kindColour(group)} />
                         <div>
-                          <span className="holdings-name">{h.name}</span>
+                          <button className="holdings-name link-button" onClick={() => setInspect(positionKey(h))}>{h.name}</button>
                           <small>
                             {whatItIs(h) && `${whatItIs(h)} · `}
                             <span dir="ltr">
@@ -1702,7 +1720,7 @@ export function HoldingsHeader({
                   </td>
                 </tr>
               )}
-              {p.cash.map((c) => (
+              {cashShown.map((c) => (
                 <tr key={`cash:${c.currency}`}>
                   <td>
                     <div className="holdings-holding">
@@ -1723,7 +1741,7 @@ export function HoldingsHeader({
                   <td className="rate" />
                 </tr>
               ))}
-              {other !== 0 && (
+              {showAccrued && (
                 <tr>
                   <td>
                     <div className="holdings-holding">

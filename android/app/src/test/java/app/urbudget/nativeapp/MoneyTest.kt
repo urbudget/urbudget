@@ -9,6 +9,28 @@ import org.json.JSONObject
 class MoneyTest {
     @Before fun english() = EnglishWords.install()
     @Before @After fun resetFormat() { Money.configure(JSONObject().put("currency", "SAR")) }
+    @Test fun wholeCurrenciesHideOnlyEmptyFractions() {
+        val budget = JSONObject().put("currency", "VND").put("numberFormat",
+            JSONObject().put("decimal", ",").put("group", ".").put("symbol", "none"))
+        Money.configure(budget)
+        assertEquals("25.000", Money.format(2_500_000, "VND"))
+        assertEquals("0", Money.format(0, "VND"))
+        assertEquals("+25.000", Money.signed(2_500_000, "JPY"))
+        assertEquals("-25.000", Money.format(-2_500_000, "KRW"))
+        assertEquals("25.000,50", Money.format(2_500_050, "VND"))
+        assertEquals("25.000,00", Money.format(2_500_000, "USD"))
+        assertEquals("-92.233.720.368.547.758,08", Money.format(Long.MIN_VALUE, "VND"))
+        assertEquals("-25000", Money.editable(-2_500_000))
+        assertEquals("5,00", Money.editable(500, isRate = true))
+        assertEquals("25000 + 1,50", Money.expression("25000.00 + 1.50"))
+        assertEquals("VND · 1.234 · 2026-10-15", app.urbudget.nativeapp.ui.formatSummary(budget))
+        for (value in listOf(0L, 1L, -5L, -2_500_000L, 2_500_050L, 1_000_000_000_000L))
+            assertEquals(value, Money.parse(Money.editable(value)))
+        Money.configure(JSONObject().put("currency", "USD"))
+        assertEquals("25000.00", Money.editable(2_500_000))
+        assertEquals("25000.00 + 1.50", Money.expression("25000.00 + 1.50"))
+    }
+
     @Test fun desktopNumberPreferencesRoundTripWithoutAmbiguousSeparators() {
         Money.configure(JSONObject().put("currency", "EUR").put("dateFormat", "dmy").put("numberFormat", JSONObject().put("decimal", ",").put("group", ".").put("symbol", "after")))
         assertEquals(-123456L, Money.parse("-1.234,56"))

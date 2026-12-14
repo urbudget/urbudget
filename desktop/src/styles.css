@@ -1068,6 +1068,7 @@ tr.muted td {
 }
 .reimburse-so-far li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 6px 2px;
@@ -1076,6 +1077,32 @@ tr.muted td {
 }
 .reimburse-so-far li strong {
   font-weight: 500;
+}
+.reimburse-confirm {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reimburse-confirm strong {
+  margin-inline-end: auto;
+}
+.reimburse-account {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  color: var(--accent);
+  font-weight: 600;
+}
+.reimburse-account select {
+  width: 100%;
+  font-weight: 600;
 }
 .reimburse-done {
   display: flex;

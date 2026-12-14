@@ -128,7 +128,7 @@ it("shows how the investments did, by month and by account", () => {
   expect(tile("Return")).toContain("+31.0% a year");
   expect(tile("Money put in")).toContain("+$2,400.00");
   // Columns by account under the money put in: 9,000 at the start and 2,400 since.
-  const value = within(panel("Value")).getByRole("img", { name: "Value" });
+  const value = within(panel("Performance")).getByRole("group", { name: "Value" });
   const labels = [...value.querySelectorAll(".chart-hit")].map((hit) => hit.getAttribute("aria-label"));
   expect(labels[0]).toContain("Broker $9,300.00");
   expect(labels[0]).toContain("Money put in $9,200.00");
@@ -298,6 +298,21 @@ it("draws the engine's own report for its test budget", () => {
   const allocation = render(<Allocation portfolio={p} budget={budget} />);
   expect(tile("Holdings")).toContain("7");
   expect(tile("Largest holding")).toContain("37.5%");
+  const allocationPanel = panel("What it holds");
+  const ledger = allocationPanel.querySelector("details")!;
+  expect(ledger.querySelector("summary")?.textContent).toContain("$103,770.00 · 2026-11-17");
+  expect(ledger.textContent).toContain("Euro funds · Prices from 2026-10-30 · $15,070.00 → $15,270.00 · Transfers +$200.00");
+  expect(ledger.textContent).toContain("Net at statement dates $103,570.00 · Difference +$200.00");
+  fireEvent.click(screen.getByRole("tab", { name: "By account" }));
+  const bar = (label: string) => within(allocationPanel).getAllByRole("listitem")
+    .find(item => item.querySelector(".bar-list-label")?.textContent === label);
+  expect(bar("Long term")?.querySelector(".muted")?.textContent).toBe("51.4%");
+  fireEvent.click(screen.getByRole("tab", { name: "Type" }));
+  const etf = within(allocationPanel).getByText("ETF", { selector: ".bar-list-label span" });
+  expect(etf.textContent).toMatch(/% of Funds/);
+  expect(bar("Balance only")?.textContent).toContain("$23,000.00");
+  expect(bar("Cash")?.textContent).toContain("$5,850.00");
+  expect(bar("Accrued")?.textContent).toContain("$125.00");
   expect(holding(within(panel("Largest holdings")).getByRole("table"), "World fund")).toMatchObject({ line: "ETF · VWRA", cells: ["Long term, Trading", "$39,000.00", "37.5%", "+$5,500.00", "+16.4%"] });
   allocation.unmount();
 
@@ -314,28 +329,76 @@ it("draws the engine's own report for its test budget", () => {
   expect(cells(months, "Nov 2026")).toEqual(["$0.00", "$0.00", "$0.00", "$0.00", "-$0.90", "-$0.90"]);
   expect(cells(months, "Total")).toEqual(["+$92.00", "+$8.00", "-$13.80", "-$10.00", "-$4.20", "+$72.00"]);
   // They are a series on the chart too.
-  const chart = within(panel("By month")).getByRole("img", { name: "Income and costs" });
+  const chart = within(panel("By month")).getByRole("group", { name: "Income and costs" });
   expect(chart.querySelectorAll(".chart-hit")[9].getAttribute("aria-label")).toContain("Commissions on trades -$1.50");
-  // The tile's note is all of them: 4.20 by month and the other account's 23.50 for its statement.
-  expect(tile("Fees, tax and commissions")).toContain("-$51.50");
-  expect(tile("Fees, tax and commissions")).toContain("Commissions on trades -$27.70");
+  // Only commissions attributed to a month belong in the selected period.
+  expect(tile("Fees, tax and commissions")).toContain("-$28.00");
+  expect(tile("Fees, tax and commissions")).toContain("Commissions on trades -$4.20");
   expect(months.querySelectorAll("tbody tr").length).toBeLessThan(p.income.months.length);
   const accounts = within(panel("By account")).getByRole("table");
-  // 85.00 + 8.00 earned; 12.75 tax, 10.00 fees and 23.50 commissions paid.
-  expect(cells(accounts, "Long term")).toEqual(["+$93.00", "-$46.25", "+$46.75"]);
+  // 85.00 + 8.00 earned, 12.75 tax and 10.00 fees. The statement commission is separate.
+  expect(cells(accounts, "Long term")).toEqual(["+$93.00", "-$22.75", "+$70.25"]);
   // Trading's commissions are the months' 4.20, so the rows add up to the tiles' figures.
   expect(cells(accounts, "Trading")).toEqual(["+$7.00", "-$5.25", "+$1.75"]);
-  expect(cells(accounts, "Total")).toEqual(["+$100.00", "-$51.50", "+$48.50"]);
+  expect(cells(accounts, "Total")).toEqual(["+$100.00", "-$28.00", "+$72.00"]);
   const added = (pick: (a: (typeof p.income.byAccount)[number]) => number) => p.income.byAccount.reduce((n, a) => n + pick(a), 0);
   expect(added((a) => a.dividends + a.interest)).toBe(10_000);
   expect(added((a) => a.tax + a.fees + (a.commissions ?? 0))).toBe(-5_150);
-  expect(tile("Net")).toContain("+$48.50");
+  expect(tile("Net")).toContain("+$72.00");
   // Only the account whose commissions are one figure for its statement has a dated line for them.
   expect(screen.getByText(/^Long term · Commissions on trades -\$23\.50/)).toBeTruthy();
   expect(screen.queryByText(/^Trading · Commissions on trades/)).toBeNull();
   const holdings = within(panel("By holding")).getByRole("table");
   expect(within(holdings).getAllByRole("columnheader").map((h) => h.textContent).filter(Boolean)).toEqual(["Holding", "Dividends", "Tax withheld"]);
   expect(cells(holdings, "World fund · VWRA")).toEqual(["+$4.00", "-$0.60"]);
-  expect(cells(holdings, "Nvidia · NVDA")).toEqual(["+$1.00", "-$0.15"]);
+  expect(cells(holdings, "NvidiaNot among current holdings · NVDA")).toEqual(["+$1.00", "-$0.15"]);
   expect(screen.getByText("No income or costs reported: Pension, Euro funds.")).toBeTruthy();
+});
+
+it("pins a monthly split, keeps the range totals and clears with Escape", () => {
+  render(<Performance portfolio={engineReport} budget={engineBudget.budget as unknown as Budget} />);
+  const chart = screen.getByRole("group", { name: "Value" });
+  const aug = chart.querySelectorAll(".chart-hit")[7];
+  fireEvent.keyDown(aug, {key:"Enter"});
+  const table = within(panel("By account")).getByRole("table");
+  expect(cells(table, "Long term")?.[3]).toBe("-$300.00");
+  expect(cells(table, "Trading")?.[3]).toBe("+$300.00");
+  expect(cells(table, "Total")?.slice(1,4)).toEqual(["$84,550.00","+$10,000.00","$0.00"]);
+  expect(tile("Value now")).toContain("$103,770.00");
+  fireEvent.keyDown(aug, {key:"Escape"});
+  expect(cells(table, "Total")?.[5]).toBe("$103,770.00");
+});
+
+it("keeps negative-only groups visible without a ring or percentages and hides a balanced reconciliation", () => {
+  const p: Portfolio = {
+    ...engineReport,
+    holdings: engineReport.holdings.filter(h => h.value < 0),
+    allocation: { ...engineReport.allocation, components: engineReport.allocation.components.filter(c => c.value < 0),
+      count: 1, total: 0, positiveTotal: 0, largestShare: 0, topFiveShare: 0, cash: 0, accrued: 0,
+      net: -50_000, balance: -50_000, reconcile: [] },
+  };
+  render(<Allocation portfolio={p} budget={engineBudget.budget as unknown as Budget} />);
+  const view = panel("What it holds");
+  expect(view.querySelector("details")).toBeNull();
+  expect(view.textContent).toContain("Net at statement dates -$500.00");
+  expect(within(view).queryByRole("group", { name: "By kind" })).toBeNull();
+  const rows = within(view).getByRole("list", { name: "By kind" });
+  expect(rows.textContent).toContain("Options");
+  expect(rows.textContent).toContain("$500.00");
+  expect(rows.textContent).not.toContain("%");
+  expect(rows.querySelector(".report-zero-axis")).toBeTruthy();
+  expect(tile("Largest holding")).toContain("—");
+  expect(tile("Top five holdings")).toContain("—");
+  expect(screen.getByRole("button", { name: "SPY put" })).toBeTruthy();
+});
+
+it("shows only Trading's position and dated income when inspecting Trading", () => {
+  render(<Allocation portfolio={engineReport} budget={engineBudget.budget as unknown as Budget} />);
+  fireEvent.click(screen.getByText("By account", { selector:"button" }));
+  fireEvent.click(screen.getByText("Trading", {selector:".bar-list-label span"}));
+  fireEvent.click(screen.getByText("World fund", {selector:"button"}));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("$7,000.00");
+  expect(dialog.textContent).toContain("$4.00");
+  expect(dialog.textContent).not.toContain("$32,000.00");
 });

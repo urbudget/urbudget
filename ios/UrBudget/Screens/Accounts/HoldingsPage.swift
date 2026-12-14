@@ -206,6 +206,8 @@ enum HoldingsPage {
         case "CFDs": return String(localized: "CFDs")
         case "Cash": return String(localized: "Cash")
         case "Accrued": return String(localized: "Accrued")
+        case "Balance only": return String(localized: "Balance only")
+        case "Difference": return String(localized: "Difference")
         case "Stock": return String(localized: "Stock")
         case "Fund": return String(localized: "Fund")
         case "Bond": return String(localized: "Bond")
@@ -329,6 +331,16 @@ struct HoldingsLine: Identifiable, Equatable {
     /// How much of the bar is filled: its value against the account's largest line.
     var bar: Double = 0
     var color: Int = ReportColors.other
+    var detail: SecurityDetail? = nil
+    var allocationKind: String = ""
+    var allocationCurrency: String = ""
+
+    func matches(_ key: String?, grouping: String) -> Bool {
+        guard let key else { return true }
+        if grouping == "currency" { return key == (detail?.currency ?? allocationCurrency) }
+        if grouping == "type", let detail { return key == (detail.instrument.isEmpty ? detail.kind : detail.instrument) }
+        return key == (detail?.kind ?? allocationKind)
+    }
 }
 
 /// A line of what the account earned or was charged.
@@ -366,6 +378,8 @@ struct HoldingsPageModel {
     var kinds: [ReportSlice] = []
     /// Each kind's share of the account, by its key.
     var kindShares: [String: String] = [:]
+    var types: [ReportSlice] = []
+    var currenciesRing: [ReportSlice] = []
     var currencies: String?
     var holdStats: [HoldingsStat] = []
     var count = 0
@@ -379,7 +393,7 @@ struct HoldingsPageModel {
 }
 
 extension HoldingsPage {
-    private static func percentText(_ share: Double, signed: Bool = false) -> String { figure(percent(share, signed: signed)) }
+    static func percentText(_ share: Double, signed: Bool = false) -> String { figure(percent(share, signed: signed)) }
 
     /// The currency named beside the axis, when amounts are written with a sign or code of their own.
     private static func axisUnit(_ currency: String) -> String? {
@@ -524,12 +538,24 @@ extension HoldingsPage {
             guard let index = byKind.firstIndex(where: { $0.text("key") == key }), index <= 7 else { return ReportColors.other }
             return index
         }
-        for part in byKind where part.long("value") > 0 {
+        func weight(_ part: JSON) -> Int64 { part["positive"].isNull ? part.long("value") : part.long("positive") }
+        for part in byKind where weight(part) > 0 {
             let key = part.text("key")
-            view.kinds.append(ReportSlice(key: key, label: kindName(key), value: part.long("value"), valueText: money(part.long("value"), currency), color: kindColor(key)))
+            view.kinds.append(ReportSlice(key: key, label: kindName(key), value: weight(part), valueText: money(weight(part), currency), color: kindColor(key)))
             view.kindShares[key] = percentText(max(0, number(part, "share") ?? 0))
         }
-        let byCurrency = sums.rows("byCurrency").filter { $0.long("value") > 0 }
+        let byCurrency = sums.rows("byCurrency").filter { weight($0) > 0 }
+        func slices(_ rows: [JSON], type: Bool) -> [ReportSlice] {
+            rows.enumerated().compactMap { i, part in
+                let key = part.text("key")
+                let value = weight(part)
+                guard value > 0 else { return nil }
+                return ReportSlice(key: key, label: type ? instrumentName(key) : key, value: value,
+                    valueText: money(value, currency), color: i % 8)
+            }
+        }
+        view.types = slices(sums.rows("byInstrument"), type: true)
+        view.currenciesRing = slices(byCurrency, type: false)
         if byCurrency.count > 1 {
             view.currencies = AppLanguage.leftToRight(byCurrency.map { "\($0.text("key")) \(percent(max(0, number($0, "share") ?? 0)))" }.joined(separator: " · "))
         }
@@ -540,8 +566,10 @@ extension HoldingsPage {
                                                note: String(localized: "\(rate) on a cost of \(cost)"), tone: tone(unrealised)))
         }
         let cash = sums.long("cash")
+        let positive = byKind.map { max(0, weight($0)) }.reportSum
+        let cashWeight = byKind.first { $0.text("key") == "Cash" }.map(weight) ?? cash
         view.holdStats.append(HoldingsStat(label: String(localized: "Cash"), value: money(cash, currency),
-                                           note: total > 0 ? ofAccount(percentText(cash > 0 ? Double(cash) / Double(total) : 0)) : nil))
+                                           note: positive > 0 ? ofAccount(percentText(Double(max(0, cashWeight)) / Double(positive))) : nil))
         let biggest = page["biggest"]
         if biggest.isObject, let share = number(biggest, "rate") {
             view.holdStats.append(HoldingsStat(label: String(localized: "Largest holding"), value: percentText(share), note: biggest.text("name")))
@@ -563,23 +591,34 @@ extension HoldingsPage {
             let rowGain = amount(row, "gain")
             // What it is: the engine's instrument ("ETF"), else, from an older engine, its kind's singular.
             let what = row.text("instrument").isEmpty ? row.text("one") : row.text("instrument")
+            let symbol = row.text("symbol")
+            let label = row.text("name").isEmpty ? symbol : row.text("name")
+            let identity = [ReportMath.shownSymbol(symbol, title: label), what.isEmpty ? nil : instrumentName(what)]
+                .compactMap { $0 }.joined(separator: " · ")
+            var facts = [ReportFigureRow(key: "value", title: identity.isEmpty ? String(localized: "Value") : identity, value: money(row.long("value"), currency),
+                                          subtitle: [page.text("asOf"), line(row)].filter { !$0.isEmpty }.joined(separator: " · "))]
+            if let cost = amount(row, "cost") { facts.append(ReportFigureRow(key: "cost", title: String(localized: "Cost"), value: money(cost, currency))) }
+            if let gain = rowGain { facts.append(ReportFigureRow(key: "gain", title: String(localized: "Unrealised gain"), value: signed(gain))) }
+            if let rate = number(row, "rate") { facts.append(ReportFigureRow(key: "rate", title: String(localized: "Return on cost"), value: percentText(rate, signed: true))) }
+            if let share = number(row, "share") { facts.append(ReportFigureRow(key: "share", title: String(localized: "Positive balances"), value: percentText(share))) }
+            let detail = SecurityDetail(title: label, kind: row.text("group"), instrument: what, currency: row.text("currency"), rows: facts, positions: [], payments: [])
             return HoldingsLine(
                 id: "holding:\(place):\(row.text("symbol")):\(row.text("currency"))", name: row.text("name"),
                 // A source that doesn't say what a holding is leaves its kind out.
                 line: (what.isEmpty ? "" : "\(instrumentName(what)) · ") + AppLanguage.leftToRight(line(row)), value: money(row.long("value"), currency),
                 gain: rowGain.map(signed), rate: number(row, "rate").map { percentText($0, signed: true) }, sign: rowGain ?? 0,
                 mark: mark(symbol: row.text("symbol"), name: row.text("name")),
-                share: number(row, "share").map { percentText($0) }, bar: bar(row.long("value")), color: kindColor(row.text("group")))
+                share: number(row, "share").map { percentText($0) }, bar: bar(row.long("value")), color: kindColor(row.text("group")), detail: detail)
         }
         view.others = page.rows("cash").map { row -> HoldingsLine in
             HoldingsLine(id: "cash:\(row.text("currency"))", name: String(localized: "Cash"), line: Investments.cashLine(row), value: money(row.long("value"), currency),
-                         mark: row.text("currency").uppercased(), share: number(row, "share").map { percentText($0) }, bar: bar(row.long("value")), color: kindColor("Cash"))
+                         mark: row.text("currency").uppercased(), share: number(row, "share").map { percentText($0) }, bar: bar(row.long("value")), color: kindColor("Cash"), allocationKind: "Cash", allocationCurrency: row.text("currency"))
         }
         let accrued = page.long("accrued")
         if accrued != 0 {
             view.others.append(HoldingsLine(id: "accrued", name: String(localized: "Accrued"), line: String(localized: "Dividends and interest earned but not yet paid"),
-                                            value: money(accrued, currency), share: total > 0 && accrued > 0 ? percentText(Double(accrued) / Double(total)) : nil,
-                                            bar: bar(accrued), color: kindColor("Accrued")))
+                                            value: money(accrued, currency), share: positive > 0 && accrued > 0 ? percentText(Double(accrued) / Double(positive)) : nil,
+                                            bar: bar(accrued), color: kindColor("Accrued"), allocationKind: "Accrued", allocationCurrency: page.text("currency", currency)))
         }
 
         // What it earned and was charged.
@@ -657,6 +696,8 @@ struct HoldingsPageView: View {
     @State private var showAll = false
     @State private var showDays = false
     @State private var kind: String?
+    @State private var grouping = "kind"
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Whether the share bars have grown in: they do once, not each time the list comes back into view.
     @State private var grown = false
     /// Counts the times the page is asked to be read again (Try again).
@@ -872,14 +913,26 @@ struct HoldingsPageView: View {
 
     /// What it is made of: a ring by kind beside its key, then a few facts.
     private func madeOf(_ view: HoldingsPageModel) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if view.kinds.count > 1 {
+        let groups = grouping == "type" ? view.types : grouping == "currency" ? view.currenciesRing : view.kinds
+        let total = groups.map(\.value).reduce(Int64(0), &+)
+        func weight(_ part: ReportSlice) -> String {
+            total > 0 ? HoldingsPage.percentText(Double(part.value) / Double(total)) : "—"
+        }
+        return VStack(alignment: .leading, spacing: 16) {
+            Picker("Show", selection: $grouping) {
+                Text("By kind").tag("kind")
+                if !view.types.isEmpty { Text("Type").tag("type") }
+                Text("By currency").tag("currency")
+            }.pickerStyle(.segmented).onChange(of: grouping) { kind = nil }
+            if let only = groups.first, groups.count == 1 { LabeledContent(only.label, value: only.valueText) }
+            if kind != nil { Button("All holdings") { pick(nil) } }
+            if groups.count > 1 {
                 HStack(alignment: .center, spacing: 16) {
-                    ReportDonut(slices: view.kinds, centerValue: view.kindShares[view.kinds[0].key] ?? "", centerLabel: view.kinds[0].label,
-                                picked: kind, onPick: { kind = $0 }, openLabel: String(localized: "What the account is made of, by kind"), largest: 128)
+                    ReportDonut(slices: groups, centerValue: weight(groups[0]), centerLabel: groups[0].label,
+                                picked: kind, onPick: { pick($0) }, openLabel: String(localized: "What the account is made of, by kind"), largest: 128, clearOnTapAway: false)
                         .frame(width: 128)
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(view.kinds) { part in
+                        ForEach(groups) { part in
                             HStack(spacing: 8) {
                                 Circle().fill(ReportPalette.color(part.color)).frame(width: 10, height: 10)
                                 VStack(alignment: .leading, spacing: 1) {
@@ -887,16 +940,20 @@ struct HoldingsPageView: View {
                                     Text(part.valueText).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
                                 }
                                 Spacer(minLength: 4)
-                                Text(view.kindShares[part.key] ?? "").font(.subheadline.weight(.semibold)).monospacedDigit()
+                                Text(weight(part)).font(.subheadline.weight(.semibold)).monospacedDigit()
                             }
+                            .opacity(kind == nil || kind == part.key ? 1 : 0.45)
                             .accessibilityElement(children: .combine)
+                            .contentShape(Rectangle())
+                            .accessibilityAddTraits(kind == part.key ? [.isButton, .isSelected] : .isButton)
+                            .onTapGesture { pick(kind == part.key ? nil : part.key) }
                         }
                     }
                 }
                 Hairline()
             }
             HoldingsStatGrid(stats: view.holdStats)
-            if let currencies = view.currencies {
+            if grouping != "currency", let currencies = view.currencies {
                 Text(currencies).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary)
             }
         }
@@ -904,15 +961,22 @@ struct HoldingsPageView: View {
         .holdingsCard()
     }
 
+    /// A part picked or let go: the holdings under it narrow or widen in one short movement.
+    private func pick(_ part: String?) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { kind = part }
+    }
+
     /// Each holding, then cash and what's accrued, under how many there are and their order.
     private func holdings(_ view: HoldingsPageModel) -> some View {
-        let shown = showAll ? view.holdings : Array(view.holdings.prefix(HoldingsPage.first))
-        let more = view.holdings.count - HoldingsPage.first
+        let matched = view.holdings.filter { $0.matches(kind, grouping: grouping) }
+        let others = view.others.filter { $0.matches(kind, grouping: grouping) }
+        let shown = showAll ? matched : Array(matched.prefix(HoldingsPage.first))
+        let more = matched.count - HoldingsPage.first
         let grow = !grown
         return VStack(spacing: 0) {
             if view.count > 0 {
                 HStack {
-                    Text("\(view.count) holdings").font(.subheadline.weight(.semibold))
+                    Text("\(matched.count) holdings").font(.subheadline.weight(.semibold))
                     Spacer(minLength: 8)
                     if view.holdings.count > 1 { sortMenu }
                 }
@@ -922,7 +986,11 @@ struct HoldingsPageView: View {
                 .frame(minHeight: 44)
             }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, row in
-                HoldingsLineRow(row: row, grow: grow, divider: index < shown.count - 1 || more > 0 || !view.others.isEmpty)
+                NavigationLink {
+                    if let detail = row.detail { SecurityPage(detail: detail) }
+                } label: {
+                    HoldingsLineRow(row: row, grow: grow, divider: index < shown.count - 1 || more > 0 || !others.isEmpty)
+                }.buttonStyle(.plain)
             }
             if more > 0 {
                 Button(showAll ? String(localized: "Show fewer") : String(localized: "Show \(more) more holdings", locale: .app)) {
@@ -934,10 +1002,10 @@ struct HoldingsPageView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(Color.cardBackground)
-                if !view.others.isEmpty { Hairline() }
+                if !others.isEmpty { Hairline() }
             }
-            ForEach(Array(view.others.enumerated()), id: \.element.id) { index, row in
-                HoldingsLineRow(row: row, grow: grow, divider: index < view.others.count - 1)
+            ForEach(Array(others.enumerated()), id: \.element.id) { index, row in
+                HoldingsLineRow(row: row, grow: grow, divider: index < others.count - 1)
             }
         }
         .holdingsCard()

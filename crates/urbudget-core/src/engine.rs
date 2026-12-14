@@ -365,6 +365,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, retain_history: bool
                 } else { None };
                 let balance_target = payment_balance.or_else(||
                     cat.extra.get("goal").is_some_and(|g| g["goal_type"] == "TB").then_some(cat.target));
+                let funding = crate::targets::funding_with_available(cat, &m, assigned[c], available, carry[c], previous_available, &assignment_index, as_of);
                 let target_needed = if let Some(required) = payment_balance {
                     (required - available).max(0)
                 } else if crate::targets::undated_balance(cat) {
@@ -373,18 +374,31 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, retain_history: bool
                     0
                 } else {
                     // Explicit targets still obey their snooze/creation rules.
-                    crate::targets::needed_with_available(cat, &m, assigned[c], available, carry[c], previous_available, &assignment_index, as_of)
+                    funding.needed
                 };
-                let target_funding_required = if let Some(required) = balance_target { required } else {
-                    crate::targets::needed_with_available(cat, &m, 0, available - assigned[c], carry[c], previous_available, &assignment_index, as_of)
-                };
+                let target_funding_required = balance_target.unwrap_or(funding.required);
                 let target_funding_funded = if let Some(required) = balance_target { available.max(0).min(required) } else {
                     (target_funding_required - target_needed).clamp(0, target_funding_required)
                 };
                 // The month's cost, so neither carryover nor a card's balance counts: an undated
                 // balance has no monthly amount, and a refill asks for all of it.
-                let month_target = if crate::targets::undated_balance(cat) { 0 } else {
-                    crate::targets::needed_with_available(cat, &m, 0, available - assigned[c], 0, |_| 0, &assignment_index, as_of)
+                let month_target = funding.month_target;
+                let target_progress = funding.period.map(TargetPeriod::percent);
+                let upcoming = upcoming.get(&cat.id).copied().unwrap_or(0);
+                let available_indicator = if available < 0 {
+                    if overspent[c] >= -available { AvailableIndicator::Credit } else { AvailableIndicator::Cash }
+                } else if upcoming > available {
+                    AvailableIndicator::Scheduled
+                } else if cat.target > 0 && cat.extra.get("goal").and_then(|g| g["goal_snoozed_at"].as_str()).is_some_and(|d| d.starts_with(&m)) {
+                    AvailableIndicator::Snoozed
+                } else if payment_balance.is_some() && target_needed > 0 {
+                    AvailableIndicator::Payment
+                } else {
+                    match target_progress {
+                        Some(100) => AvailableIndicator::Met,
+                        Some(_) => AvailableIndicator::Progress,
+                        None => AvailableIndicator::None,
+                    }
                 };
                 CategorySummary {
                     id: cat.id.clone(),
@@ -393,13 +407,15 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, retain_history: bool
                     available,
                     carried: carry[c],
                     credit_overspending: overspent[c],
-                    upcoming: *upcoming.get(&cat.id).unwrap_or(&0),
+                    upcoming,
+                    available_indicator,
+                    target_progress,
+                    target_period: funding.period,
                     target_funding_required,
                     target_funding_funded,
                     month_target,
                     target_due: crate::targets::target_due(cat, &m),
-                    needed: target_needed
-                    .max((upcoming.get(&cat.id).copied().unwrap_or(0) - available).max(0)),
+                    needed: target_needed.max((upcoming - available).max(0)),
                 }
             })
             .collect();
@@ -868,11 +884,71 @@ mod review_regressions {
         }
     }
     #[test]
+    fn dated_balance_tracks_the_whole_balance_separately_from_this_month() {
+        let mut b = sample();
+        b.categories[0].target = 100_000;
+        b.categories[0].extra.insert("goal".into(), json!({"goal_type":"TBD",
+            "goal_creation_month":"2026-10-01", "goal_target_date":"2027-02-28"}));
+        let row = |b: &Budget, month| calculate_at(b, month, "2026-10").unwrap().categories.remove(0);
+        let oct = row(&b, "2026-10");
+        assert_eq!((oct.needed, oct.target_funding_funded, oct.target_funding_required), (0, 20_000, 20_000));
+        assert_eq!(oct.available_indicator, AvailableIndicator::Progress);
+        let json = serde_json::to_value(oct).unwrap();
+        assert_eq!(json["targetProgress"], 20);
+        assert_eq!(json["targetPeriod"], json!({"funded": 20_000, "total": 100_000}));
+        assert_eq!(json["availableIndicator"], "progress");
+        assert_eq!(row(&b, "2026-09").target_progress, None);
+        assert_eq!(row(&b, "2027-03").available_indicator, AvailableIndicator::None);
+        assert_eq!(row(&b, "2026-11").needed, 20_000);
+        b.transactions.push(purchase());
+        assert_eq!(row(&b, "2026-10").target_progress, Some(15));
+    }
+    #[test]
+    fn set_aside_counts_assignments_even_after_spending_and_restarts_each_cycle() {
+        let mut b = sample();
+        b.categories[0].target = 40_000;
+        b.categories[0].extra.insert("goal".into(), json!({"goal_type":"NEED", "goal_cadence":1,
+            "goal_cadence_frequency":2, "goal_creation_month":"2026-10-01", "goal_target_date":"2026-11-30"}));
+        b.transactions.push(purchase());
+        let row = |b: &Budget, month| calculate_at(b, month, "2026-12").unwrap().categories.remove(0);
+        assert_eq!(row(&b, "2026-10").target_progress, Some(50));
+        b.assignments.push(Assignment { month: "2026-11".into(), amount: 19_999, ..b.assignments[0].clone() });
+        let nov = row(&b, "2026-11");
+        assert_eq!((nov.needed, nov.target_progress, nov.available_indicator), (1, Some(99), AvailableIndicator::Progress));
+        b.assignments[1].amount += 1;
+        assert_eq!(row(&b, "2026-11").available_indicator, AvailableIndicator::Met);
+        assert_eq!(row(&b, "2026-12").target_progress, Some(0));
+        b.categories[0].extra.get_mut("goal").unwrap()["goal_needs_whole_amount"] = json!(false);
+        assert_eq!(row(&b, "2026-12").target_progress, Some(87));
+        // The future cannot rely on this month's unspent carry.
+        assert_eq!(calculate_at(&b, "2026-12", "2026-11").unwrap().categories[0].target_progress, Some(0));
+    }
+    #[test]
+    fn available_prioritizes_overspending_then_bills_then_snooze() {
+        let mut b = sample();
+        let row = |b: &Budget| calculate_at(b, "2026-10", "2026-10").unwrap().categories.remove(0);
+        b.assignments.clear();
+        b.categories[0].extra.insert("goal".into(), json!({"goal_type":"NEED", "goal_snoozed_at":"2026-10-01"}));
+        assert_eq!((row(&b).available_indicator, row(&b).target_progress), (AvailableIndicator::Snoozed, None));
+        let bill = purchase();
+        b.extra.insert("schedules".into(), json!([crate::schedules::Schedule {
+            extra: Default::default(), id: "bill".into(), next_date: Some(bill.date.clone()),
+            anchor_date: bill.date.clone(), frequency: "never".into(), paused: false, transaction: bill.clone(),
+        }]));
+        assert_eq!(row(&b).available_indicator, AvailableIndicator::Scheduled);
+        b.transactions.push(bill);
+        assert_eq!(row(&b).available_indicator, AvailableIndicator::Credit);
+        b.transactions.push(Transaction { id: "cash-tx".into(), account_id: "cash".into(), ..purchase() });
+        assert_eq!(row(&b).available_indicator, AvailableIndicator::Cash);
+    }
+    #[test]
     fn target_progress_has_monthly_units_for_weekly_and_yearly_goals() {
         let mut b = sample(); b.categories[0].target = 10000; b.assignments[0].amount = 10000;
         b.categories[0].extra.insert("goal".into(), json!({"goal_type":"NEED", "goal_cadence":2, "goal_day":0}));
         let row = calculate(&b, "2026-10").unwrap().categories.remove(0);
         assert_eq!((row.target_funding_required,row.target_funding_funded,row.needed), (40000,10000,30000));
+        assert_eq!(row.target_progress, Some(25));
+        assert_eq!(row.target_period, Some(TargetPeriod { funded: 10_000, total: 40_000 }));
         b.categories[0].target = 120000; b.assignments[0].amount = 0;
         b.categories[0].extra.insert("goal".into(),json!({"goal_type":"NEED","goal_cadence":13,"goal_target_date":"2027-09-30","goal_creation_month":"2026-10-01"}));
         let row = calculate(&b,"2026-10").unwrap().categories.remove(0);
@@ -922,6 +998,8 @@ mod review_regressions {
         // Funding still deducts the refill's carryover and this month's assignment, and the card's balance.
         assert_eq!((row("food").target_funding_required, row("food").needed), (15000, 14000));
         assert_eq!(row("payment").target_funding_required, 10000);
+        assert_eq!(row("payment").available_indicator, AvailableIndicator::Payment);
+        assert_eq!(row("food").target_progress, Some(30));
         let due = |id: &str| row(id).target_due.clone().map(|d| (d.date, d.monthly));
         assert_eq!(due("food"), Some(("2026-10-31".into(), true)));
         assert_eq!(due("trip"), Some(("2026-10-20".into(), false)));

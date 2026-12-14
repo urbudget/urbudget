@@ -98,6 +98,7 @@ export function balanceSheet(
   const first = data.months[0],
     last = data.months[data.months.length - 1];
   const opening = data.openingAccounts ?? {};
+  const held = new Map<string, PortfolioAccount>((portfolio?.accounts ?? []).map((p) => [p.accountId, p]));
   const whole: AccountLine[] = accounts
     .filter((a) => (!chosen.size || chosen.has(a.id)) && a.id in last.accounts)
     .map((a) => {
@@ -108,7 +109,10 @@ export function balanceSheet(
       const type = accountType(a, end);
       // The balance decides the side, as it does for net worth: an overdrawn bank account is a
       // debt and a loan in credit is an asset. Debts read as what's owed; assets as what's held.
-      const debt = end === 0 ? isLiability(type) : end < 0;
+      // Short positions stay in their asset class even if they outweigh all long positions.
+      // Negative broker cash has already been split off as margin.
+      const short = held.get(a.id)?.endParts?.byKind.some(k => k.value < 0);
+      const debt = end === 0 ? isLiability(type) : end < 0 && !short;
       const section = debt === isLiability(type) ? sectionOf(type) : debt ? OVERDRAWN : IN_CREDIT;
       const sign = debt ? -1 : 1;
       return { a, section, debt, start: start * sign, end: end * sign, margin };
@@ -117,7 +121,6 @@ export function balanceSheet(
   const counted = whole.filter((l) => inNetWorth(l.a));
   const owned = counted.filter((l) => !l.debt),
     owed = counted.filter((l) => l.debt);
-  const held = new Map<string, PortfolioAccount>((portfolio?.accounts ?? []).map((p) => [p.accountId, p]));
   const startUnknown: Account[] = [],
     unsplit: Account[] = [];
   const one = (l: AccountLine, section = l.section): SheetLine => ({ key: l.a.id, a: l.a, section, part: "whole", start: l.start, end: l.end });
@@ -132,6 +135,10 @@ export function balanceSheet(
     // One whose value alone is known has nothing to be spread over.
     if (!p.endParts.byKind.some((kind) => kind.value) && !p.endParts.cash && !p.endParts.accrued) return [one(l, OTHER_INVESTMENTS)];
     const end = pieces(p.endParts, l.end);
+    // A historic stock total may contain ETFs which have since been sold.
+    // Only the combined stock and fund change can be compared in that case.
+    const mixed = p.startParts && !!p.startParts.funds !== !!p.endParts.funds &&
+      p.startParts.byKind.some(k => k.key === "Stocks" || k.key === "Funds");
     // With no record of the start, it is known only for an account that held nothing before the range.
     const start = p.startParts
       ? pieces(p.startParts, l.start)
@@ -147,7 +154,7 @@ export function balanceSheet(
         section: at.section,
         part: at.part,
         asOf: at.asOf,
-        start: start ? (start.get(key)?.value ?? 0) : null,
+        start: start && !(mixed && ["Stocks", "Funds"].includes(at.section)) ? (start.get(key)?.value ?? 0) : null,
         end: end.get(key)?.value ?? 0,
       };
     });
@@ -163,9 +170,9 @@ export function balanceSheet(
     start: l.margin.start || !startUnknown.includes(l.a) ? l.margin.start : null,
     end: l.margin.end,
   }));
-  const invested = owned.filter((l) => held.has(l.a.id));
+  const invested = counted.filter((l) => held.has(l.a.id));
   // The accounts' own change, which borrowing to buy doesn't add to.
-  const change = sum(invested.map((l) => l.end - l.margin.end - (l.start - l.margin.start)));
+  const change = sum(invested.map((l) => (l.debt ? -1 : 1) * (l.end - l.start) - l.margin.end + l.margin.start));
   const gain = sum(invested.map((l) => held.get(l.a.id)!.gain));
   const total = (ls: AccountLine[], key: "start" | "end") => sum(ls.map((l) => l[key]));
   const owing = (key: "start" | "end") => sum(borrowed.map((l) => l.margin[key]));
@@ -204,7 +211,9 @@ export function heldLines(sheet: Sheet, portfolio: Portfolio): Map<string, HeldL
   }
   for (const [section, rows] of [...out]) {
     const lines = sheet.assets.filter((l) => l.section === section && l.part === "kind");
-    if (unsure.has(section) || sum(lines.map((l) => l.end)) !== sum(rows.map((r) => r.holding.value))) out.delete(section);
+    const mismatch = rows.every(r => r.holding.byAccount) && lines.some(l =>
+      sum(rows.flatMap(r => r.holding.byAccount!.filter(x => x.accountId === l.a.id).map(x => x.value))) !== l.end);
+    if (mismatch || unsure.has(section) || sum(lines.map((l) => l.end)) !== sum(rows.map((r) => r.holding.value))) out.delete(section);
   }
   return out;
 }

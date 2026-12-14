@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Spark } from "../charts/Charts";
-import { formatDate, shiftDate, shiftMonth } from "../format";
+import { formatDate, monthName, shiftDate, shiftMonth } from "../format";
 import { t } from "../i18n";
 import { today, type Budget } from "../types";
 import { balanceSheet } from "./balanceSheet";
@@ -15,7 +15,7 @@ import { openingNetWorth } from "./Wealth";
 /** A report as its card names it. */
 export type Card<K extends string> = { id: K; label: string; question: string; icon: LucideIcon };
 /** What a card shows of its report: one figure, a few words about it, and a small picture. */
-type Headline = { figure: string; tone?: "negative" | "positive"; note: string; chart: ReactNode };
+type Headline = { figure: string; tone?: "negative" | "positive"; note: string; chart: ReactNode; points?: { key: string; text: string }[] };
 /** How far ahead the forecast's card looks, as the report does when it opens. */
 const AHEAD = 6;
 
@@ -74,16 +74,22 @@ export function Overview<K extends string>({
   const forecast = useForecast(budget, spendable, start, through);
   const months = data?.months ?? [];
   const last = months[months.length - 1];
-  const lines = (values: number[]) => <Spark kind="lines" series={[{ color: SERIES(0), values }]} />;
+  // `spoken`: the point was stepped to with the keyboard, so its figure is read out once; a
+  // pointer sweeping over a chart shows its figures without a stream of announcements.
+  const [preview, setPreview] = useState<{ id: string; key: string; spoken?: boolean } | null>(null);
+  const lines = (values: number[], index?: number) => <Spark selected={index} kind="lines" series={[{ color: SERIES(0), values }]} />;
 
   const headline = (id: string): Headline | null => {
+    const active = preview?.id === id ? preview.key : null;
+    const index = active ? months.findIndex(m => m.month === active) : -1;
     switch (id) {
       case "spending":
         return last
           ? {
               figure: fmt(last.spending),
               note: `${t("This month")} · ${t("Monthly average")} ${fmt(Math.round(sum(months.map((m) => m.spending)) / months.length))}`,
-              chart: <Spark kind="columns" series={[{ color: SERIES(0), values: months.map((m) => m.spending) }]} />,
+              points: months.map(m => ({ key: m.month, text: fmt(m.spending) })),
+              chart: <Spark selected={index} kind="columns" series={[{ color: SERIES(0), values: months.map((m) => m.spending) }]} />,
             }
           : null;
       case "income": {
@@ -93,8 +99,10 @@ export function Overview<K extends string>({
           figure: signed(left),
           tone: left < 0 ? "negative" : left > 0 ? "positive" : undefined,
           note: t("Last 6 months"),
+          points: months.map(m => ({ key: m.month, text: t("Income") + " " + fmt(m.income) + " · " + t("Spending") + " " + fmt(m.spending) })),
           chart: (
             <Spark
+              selected={index}
               kind="columns"
               series={[
                 { color: SERIES(0), values: months.map((m) => m.income) },
@@ -111,7 +119,8 @@ export function Overview<K extends string>({
           figure: fmt(last.netWorth),
           tone: last.netWorth < 0 ? "negative" : undefined,
           note: `${signed(last.netWorth - before)} · ${t("Last 6 months")}`,
-          chart: lines(months.map((m) => m.netWorth)),
+          points: months.map(m => ({ key: m.month, text: fmt(m.netWorth) })),
+          chart: lines(months.map((m) => m.netWorth), index),
         };
       }
       case "balance": {
@@ -132,7 +141,8 @@ export function Overview<K extends string>({
       case "investments": {
         const p = portfolio.data;
         return p
-          ? { figure: fmt(p.total.end), note: `${t("Gain")} ${signed(p.total.gain)}`, chart: lines(p.months.map((m) => m.value)) }
+          ? { figure: fmt(p.total.end), note: `${t("Gain")} ${signed(p.total.gain)}`, points: p.months.map(m => ({ key: m.month, text: fmt(m.value) })),
+              chart: lines(p.months.map(m => m.value), p.months.findIndex(m => m.month === active)) }
           : null;
       }
       case "forecast": {
@@ -144,7 +154,8 @@ export function Overview<K extends string>({
           figure: fmt(line[low]),
           tone: line[low] < 0 ? "negative" : undefined,
           note: `${t("Lowest balance ahead")} · ${low === 0 ? t("today") : formatDate(ahead.days[low])}`,
-          chart: lines(line),
+          points: ahead.days.map((day, i) => ({ key: day, text: fmt(line[i]) })),
+          chart: lines(line, active ? ahead.days.indexOf(active) : -1),
         };
       }
       default:
@@ -175,10 +186,34 @@ export function Overview<K extends string>({
       <PageProgress active={(portfolio.slow && !!portfolio.data) || (forecast.slow && !!forecast.data)} />
       {cards.map((card) => {
         const shown = headline(card.id);
+        const points = shown?.points ?? [];
+        const index = preview?.id === card.id ? points.findIndex(p => p.key === preview.key) : -1;
+        const point = points[index];
+        const date = (key: string) => key.length === 7 ? monthName(key, "short") : formatDate(key);
+        const span = points.length ? [date(points[0].key), date(points[points.length - 1].key)].join(" – ") : formatDate(start);
+        const inspect = (i: number, spoken = false) => {
+          if (i === index) return;
+          setPreview(points[i] ? { id: card.id, key: points[i].key, spoken } : null);
+        };
         return (
-          <article key={card.id} className="report-card">
+          <article key={card.id} className="report-card"
+            onPointerLeave={() => inspect(-1)}
+            onPointerMove={event => {
+              if (!points.length || event.pointerType === "touch") return;
+              const rect = event.currentTarget.querySelector(".spark")?.getBoundingClientRect();
+              if (!rect?.width || event.clientY < rect.top || event.clientY > rect.bottom) return inspect(-1);
+              const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+              inspect(Math.min(points.length - 1, Math.floor(fraction * points.length)));
+            }}>
             <h2>
-              <button onClick={() => open(card.id)}>
+              <button onClick={() => open(card.id)} onBlur={() => inspect(-1)}
+                onKeyDown={event => {
+                  if (event.key === "Escape") return inspect(-1);
+                  if (!points.length || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+                  event.preventDefault();
+                  const next = event.key === "ArrowLeft" ? (index < 0 ? points.length - 1 : index - 1) : index + 1;
+                  inspect(Math.max(0, Math.min(points.length - 1, next)), true);
+                }}>
                 <card.icon size={15} aria-hidden />
                 {t(card.label)}
               </button>
@@ -189,6 +224,9 @@ export function Overview<K extends string>({
                 <p className={`report-card-figure ${shown.tone ?? ""}`}>{shown.figure}</p>
                 {problem(card.id) ?? <p className="report-card-note">{shown.note}</p>}
                 {shown.chart}
+                <output className="report-card-note report-preview" aria-live={point && preview?.spoken ? "polite" : "off"}>
+                  {point ? date(point.key) + " · " + point.text : span}
+                </output>
               </div>
             ) : (
               // Room for the figure, its words and its chart, laid out as they will be, so the card

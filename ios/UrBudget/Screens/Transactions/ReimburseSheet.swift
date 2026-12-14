@@ -11,8 +11,12 @@ struct ReimburseSheet: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let expenseId: String
+    let onDeleted: (String) -> Void
 
-    init(expenseId: String) { self.expenseId = expenseId }
+    init(expenseId: String, onDeleted: @escaping (String) -> Void = { _ in }) {
+        self.expenseId = expenseId
+        self.onDeleted = onDeleted
+    }
 
     /// The engine's `reimbursement`: what has come back, what's left, and money in that could be it.
     @State private var details: JSON?
@@ -36,6 +40,7 @@ struct ReimburseSheet: View {
     @State private var candidate = ""
     @State private var error: String?
     @State private var saving = false
+    @State private var confirming: JSON?
     @State private var route: [ReimburseRoute] = []
     /// The desktop's "New transactions start cleared" (Settings), as the transaction editor has it.
     @AppStorage("newCleared") private var newCleared = false
@@ -115,6 +120,7 @@ struct ReimburseSheet: View {
         if !started {
             started = true
             account = value.text("accountId")
+            from = expense?.text("payee") ?? ""
             // A deposit for exactly what's left is most likely it.
             if let first = value.rows("candidates").first, first.flag("exact") { candidate = first.text("transactionId") }
             // Debug builds open it on a part, or on money already in (`-open reimbursePartial`,
@@ -145,6 +151,7 @@ struct ReimburseSheet: View {
                     Notice(text: String(localized: "Reimbursed in full"), tone: "positive", icon: "checkmark.circle.fill")
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 } else {
+                    destination
                     amountSections(currency)
                     moneyIn(currency)
                 }
@@ -169,6 +176,17 @@ struct ReimburseSheet: View {
             }
         }
         .lockedWhileSaving(saving)
+        .confirmationDialog("Delete transaction?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible, presenting: confirming) { back in
+            Button("Delete transaction", role: .destructive) { reverse(back.reimbursedBy, delete: true) }
+            if back.text("reversal") == "choose" {
+                Button("Unlink") { reverse(back.reimbursedBy, delete: false) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { back in
+            Text([back.text("payee"), accountName(back.text("accountId")), Money.date(back.text("date")),
+                  money(back.long("amount"), currency)].filter { !$0.isEmpty }.joined(separator: " · "))
+        }
         .safeAreaInset(edge: .bottom) {
             if keypad {
                 AmountKeypad(pad: pad) { keypad = false }
@@ -235,7 +253,6 @@ struct ReimburseSheet: View {
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
             ForEach(details.rows("reimbursements"), id: \.reimbursedBy) { back in
-                let id = back.text("transactionId")
                 let account = accountName(back.text("accountId"))
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -248,12 +265,8 @@ struct ReimburseSheet: View {
                         .monospacedDigit().fontWeight(.semibold).foregroundStyle(Color.urPositive).lineLimit(1).layoutPriority(1)
                 }
                 .accessibilityElement(children: .combine)
-                .swipeActions(edge: .trailing) {
-                    Button { unlink(id) } label: { Label("Unlink", systemImage: "minus.circle") }.tint(.urNegative)
-                }
-                .contextMenu {
-                    Button { unlink(id) } label: { Label("Unlink", systemImage: "minus.circle") }
-                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) { reverseButton(back).tint(.urNegative) }
+                .contextMenu { reverseButton(back) }
             }
         } header: {
             Text("Reimbursed so far")
@@ -261,6 +274,17 @@ struct ReimburseSheet: View {
     }
 
     // MARK: The form
+
+    @ViewBuilder private func reverseButton(_ back: JSON) -> some View {
+        switch back.text("reversal") {
+        case "delete":
+            Button(role: .destructive) { confirming = back } label: { Label("Delete", systemImage: "trash") }
+        case "choose":
+            Button { confirming = back } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+        default:
+            Button { reverse(back.reimbursedBy, delete: false) } label: { Label("Unlink", systemImage: "minus.circle") }
+        }
+    }
 
     @ViewBuilder private func amountSections(_ currency: String) -> some View {
         Section {
@@ -318,7 +342,7 @@ struct ReimburseSheet: View {
         }
     }
 
-    @ViewBuilder private func moneyIn(_ currency: String) -> some View {
+    @ViewBuilder private var destination: some View {
         if !candidates.isEmpty {
             Section {
                 Picker("Money in", selection: $existing) {
@@ -332,6 +356,23 @@ struct ReimburseSheet: View {
                 Text("Money in")
             }
         }
+        if !existing {
+            Section {
+                NavigationLink(value: ReimburseRoute.account) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Into account").font(.subheadline).foregroundStyle(.secondary)
+                            Text(account.isEmpty ? String(localized: "Choose account") : accountName(account))
+                                .font(.body.weight(.semibold)).foregroundStyle(Color.urAccent)
+                        }
+                    } icon: { Image(systemName: "building.columns").foregroundStyle(Color.urAccent) }
+                }
+                .listRowBackground(Color.urAccent.opacity(0.12))
+            }
+        }
+    }
+
+    @ViewBuilder private func moneyIn(_ currency: String) -> some View {
         if existing {
             Section {
                 ForEach(candidates, id: \.reimbursedBy) { candidateRow($0, currency) }
@@ -358,10 +399,6 @@ struct ReimburseSheet: View {
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
             Section {
-                NavigationLink(value: ReimburseRoute.account) {
-                    PlanningPickerRow(icon: "building.columns", label: String(localized: "Account"), value: account.isEmpty ? nil : accountName(account),
-                                      placeholder: String(localized: "Choose account"))
-                }
                 DayField(iso: $date, latest: Dates.today) {
                     Label("Date", systemImage: "calendar")
                 }
@@ -454,11 +491,12 @@ struct ReimburseSheet: View {
         }
     }
 
-    /// Takes a deposit's lines off this expense: the money and its category stay.
-    private func unlink(_ transaction: String) {
+    private func reverse(_ transaction: String, delete: Bool) {
         attempt($error, saving: $saving) {
-            try await store.committing("unreimburse", ["transactionId": .string(transaction), "expenseId": .string(expenseId)])
-            store.showToast(String(localized: "Unlinked the reimbursement."), undo: true)
+            try await store.committing("unreimburse", ["transactionId": .string(transaction), "expenseId": .string(expenseId),
+                                                       "deleteTransaction": .bool(delete)])
+            if delete { onDeleted(transaction) }
+            store.showToast(delete ? String(localized: "Deleted the transaction.") : String(localized: "Unlinked the reimbursement."), undo: true)
         }
     }
 }

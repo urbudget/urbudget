@@ -51,7 +51,7 @@ pub struct FileSettings {
     pub columns: Option<Columns>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date_format: Option<String>,
-    /// Someone confirmed that date order, for files whose dates don't settle it.
+    /// Someone confirmed that order. Conflicting dates need individual review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date_confirmed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -478,6 +478,16 @@ pub(crate) fn records(b: &Budget, account: &str, content: &str, o: &Options) -> 
         blocks.dedup();
         let distinct: HashSet<&&str> = blocks.iter().collect();
         let first = *values.first()?;
+        // Even a single or short block can contradict a remembered account.
+        // Require stronger evidence only when detecting sections for the first time.
+        if o.source.is_some() && !values.contains(&"") {
+            let mut seen = HashSet::new();
+            let mut counts = HashMap::new();
+            for v in &values { *counts.entry(*v).or_insert(0usize) += 1; }
+            let choices = values.iter().filter(|v| seen.insert(**v))
+                .map(|v| (v.to_string(), counts[v])).collect::<Vec<_>>();
+            return Some((i, choices));
+        }
         let ok = !values.contains(&"") && distinct.len() == blocks.len() && blocks.len() >= 2 && blocks.len() * 2 <= values.len()
             && values.iter().filter(|v| **v == first).count() >= 2;
         ok.then(|| (i, blocks.iter().map(|b| (b.to_string(), values.iter().filter(|v| *v == b).count())).collect::<Vec<_>>()))

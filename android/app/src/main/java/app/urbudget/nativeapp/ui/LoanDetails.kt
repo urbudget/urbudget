@@ -32,7 +32,7 @@ internal data class RateRow(val month: String, val rate: String, val source: JSO
 internal data class LoanDraft(val rate: String = "", val payment: String = "", val fees: String = "", val category: String = "", val rates: List<RateRow> = emptyList())
 
 internal fun loanDraft(saved: JSONObject?): LoanDraft = if (saved == null) LoanDraft() else LoanDraft(
-    rate = amountText(saved.optLong("annualRateBasisPoints")).takeIf { saved.optLong("annualRateBasisPoints") > 0 }.orEmpty(),
+    rate = Money.editable(saved.optLong("annualRateBasisPoints"), isRate = true).takeIf { saved.optLong("annualRateBasisPoints") > 0 }.orEmpty(),
     payment = saved.optLong("monthlyPayment").takeIf { it > 0 }?.let(::amountText).orEmpty(),
     fees = saved.optLong("monthlyFees").takeIf { it > 0 }?.let(::amountText).orEmpty(),
     category = saved.text("categoryId"),

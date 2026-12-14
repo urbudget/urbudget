@@ -86,6 +86,8 @@ export type Split = {
   source?: Record<string, unknown>;
   /** The expense this line pays back, by its id: money that came back for it (reimbursements.ts). */
   reimburses?: string | null;
+  /** True for money recorded as a new reimbursement, false for an existing deposit. */
+  reimbursementDeposit?: boolean;
 };
 export type Transaction = {
   id: string;
@@ -338,10 +340,13 @@ export type HoldingsPage = {
     unrealisedRate: number | null;
     cash: number;
     /** By kind (the engine's group names, "Cash", "Accrued") and by currency, largest first. */
+    byInstrument?: PortfolioPart[];
     byKind: PortfolioPart[];
     byCurrency: PortfolioPart[];
   };
   holdings: {
+    key?: string;
+    cost?: number | null;
     symbol: string;
     /** Its name, or its symbol when the source gives none. */
     name: string;
@@ -391,7 +396,7 @@ export type HoldingsPage = {
  * A named part of a whole, and its share of the positive parts' total (0.31 is 31%). A currency's
  * part also has what it comes to in that currency, as a decimal; null when some of it isn't known.
  */
-export type PortfolioPart = { key: string; value: number; share: number; amount?: string | null };
+export type PortfolioPart = { parent?: string; positive?: number; negative?: number; key: string; value: number; share: number; amount?: string | null };
 /** Cash in one currency: as the source wrote it in that currency, and its value in the budget's. */
 export type CashAmount = { currency: string; amount: string; value: number };
 /**
@@ -399,6 +404,9 @@ export type CashAmount = { currency: string; amount: string; value: number };
  * income, and `rest`, what the balance has moved since those prices. They add up to the balance.
  */
 export type PortfolioParts = {
+  funds?: boolean;
+  coverage?: string;
+  moved?: number;
   month: string;
   asOf: string;
   byKind: { key: string; value: number }[];
@@ -434,6 +442,7 @@ export type PortfolioAccount = {
 };
 /** A holding as all the accounts hold it together. */
 export type PortfolioHolding = {
+  byAccount?: {accountId: string; asOf: string; amount: string | null; currency: string; value: number; cost: number | null; gain: number | null}[];
   key: string;
   symbol: string;
   name: string;
@@ -462,10 +471,20 @@ export type Portfolio = {
   to: string;
   total: { start: number; end: number; put: number; gain: number; rate: number | null; yearly: number | null; days: number; realised: number | null };
   /** One row per month of the range; `byAccount` lists an account from the month it joins. */
-  months: { month: string; value: number; gain: number; put: number; realised: number | null; byAccount: Partial<Record<string, number>> }[];
+  months: { month: string; rate?: number | null; split?: Partial<Record<string, { start: number; put: number; gain: number }>>; value: number; gain: number; put: number; realised: number | null; byAccount: Partial<Record<string, number>> }[];
   accounts: PortfolioAccount[];
   /** Today's positions across the accounts, whatever the range. */
   allocation: {
+    net?: number;
+    balance?: number;
+    balanceOn?: string;
+    latest?: string;
+    reconcile?: { accountId: string; asOf: string; statement: number; ledger: number; moved: number }[];
+    positiveTotal?: number;
+    margin?: number;
+    shortValue?: number;
+    valueOnly?: number;
+    components?: {accountId: string; holdingKey: string | null; kind: string; instrument: string; currency: string; source: string; value: number}[];
     asOf: string;
     total: number;
     count: number;
@@ -476,6 +495,7 @@ export type Portfolio = {
     unrealisedRate: number | null;
     largestShare: number | null;
     topFiveShare: number | null;
+    byInstrument?: PortfolioPart[];
     byKind: PortfolioPart[];
     byAccount: PortfolioPart[];
     byCurrency: PortfolioPart[];
@@ -486,13 +506,14 @@ export type Portfolio = {
     /** `commissions` are the month's commissions on trades, null where they aren't known by month. */
     months: { month: string; dividends: number; interest: number; tax: number; fees: number; other: number; commissions: number | null }[];
     /** Dividends in the range by holding, largest first; `value` is today's where it is still held. */
-    byHolding: { key: string; symbol: string; name: string; dividends: number; tax: number; value: number | null; yield: number | null }[];
+    untied?: number;
+    byHolding: { payments?: {accountId: string; month: string; dividends: number; tax: number}[]; key: string; symbol: string; name: string; dividends: number; tax: number; value: number | null; yield: number | null }[];
     /**
      * The same over the range by account: one row for each of `reporting`, in its order.
      * `commissions` are its trades' in the range: by month where known, else its statement's
      * total, else null.
      */
-    byAccount: { accountId: string; dividends: number; interest: number; tax: number; fees: number; other: number; commissions: number | null }[];
+    byAccount: { months?: Portfolio["income"]["months"]; incomeReported?: boolean; untied?: number; accountId: string; dividends: number; interest: number; tax: number; fees: number; other: number; commissions: number | null }[];
     dividends: number;
     interest: number;
     tax: number;
@@ -622,6 +643,10 @@ export type Summary = {
     needed?: number;
     targetFundingRequired?: number;
     targetFundingFunded?: number;
+    /** Whole active period, separate from this month's funding requirement. */
+    targetProgress?: number;
+    targetPeriod?: { funded: number; total: number };
+    availableIndicator?: "none" | "cash" | "credit" | "scheduled" | "snoozed" | "payment" | "progress" | "met";
     /** What the target asks for this month before carryover and this month's assignment. */
     monthTarget?: number;
     /** When this month's target funding is due: every month on this day ("by the 31st"), or a

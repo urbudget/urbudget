@@ -163,6 +163,9 @@
     <string name="language_system">Sistema</string>
     <string name="settings_preferences">Preferências</string>
     <string name="settings_preferences_detail">Aplicam-se neste telefone, a todos os orçamentos.</string>
+    <string name="settings_target_bars">Mostrar barras de progresso das metas</string>
+    <string name="settings_target_bars_detail">Os ícones de status continuam visíveis em “Disponível”.</string>
+    <string name="target_progress_percent">Meta %1$s%% financiada</string>
     <string name="settings_show_needed">Mostrar o que ainda falta nas metas</string>
     <string name="settings_show_needed_detail">O valor abaixo do nome de cada categoria, como “120,00 necessários”</string>
     <string name="settings_new_cleared">Novas transações começam compensadas</string>
@@ -817,7 +820,7 @@
     <string name="report_positive_surplus_months">Meses com superávit positivo</string>
     <string name="report_x_of_y">%1$s de %2$s</string>
     <string name="report_best_month">melhor: %1$s</string>
-    <string name="report_surplus_help">O superávit do orçamento compara receita com gastos. Transferências categorizadas para investimentos e empréstimos de acompanhamento o reduzem; use Patrimônio líquido para ver mudanças na riqueza.</string>
+    <string name="report_surplus_help">Transferências para contas de investimento não alteram o superávit. Pagamentos de empréstimos categorizados podem reduzi-lo.</string>
     <string name="report_surplus_help_categories">A receita continua incluída; os gastos refletem as categorias escolhidas.</string>
     <string name="report_chart_income_spending">Receita e gastos lado a lado por mês, com o superávit do orçamento em linha</string>
     <string name="report_chart_surplus_rate">Superávit do orçamento por mês, em porcentagem da receita</string>
@@ -870,7 +873,6 @@
     <string name="report_owe_more_than_own">você deve mais do que possui</string>
     <string name="report_owned_is_owed">do que você possui é devido</string>
     <string name="report_cash_on_hand">Dinheiro disponível</string>
-    <string name="report_months_of_spending">%1$s meses de gastos</string>
     <string name="report_in_cash_accounts">em dinheiro e contas bancárias</string>
     <string name="report_net_worth_on">Patrimônio líquido em %1$s: %2$s</string>
     <string name="report_sheet_help">Saldos no início de %1$s e no fim de %2$s. Defina o tipo de uma conta, ou retire-a do patrimônio líquido, nas configurações dela.</string>
@@ -975,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">Ativos, dívidas e patrimônio líquido</string>
     <string name="reports_change_each_month">Variação por mês</string>
     <string name="reports_by_account">Por conta</string>
-    <string name="reports_what_you_own">O que você tem</string>
-    <string name="reports_no_assets">Nenhum ativo.</string>
-    <string name="reports_what_you_owe">O que você deve</string>
-    <string name="reports_nothing_owed">Nada devido.</string>
     <string name="reports_statement">Extrato</string>
     <string name="reports_balances_month_end">Saldos ao final de cada mês</string>
     <string name="reports_choose_accounts">Escolha contas acima para exibir no gráfico.</string>
@@ -2237,6 +2235,8 @@
     <string name="holdings_file_pdf">O UrBudget não lê PDF aqui.</string>
     <string name="holdings_ask_assistant">Pedir ao assistente para ler</string>
     <string name="holdings_cost">custo %1$s</string>
+    <string name="holdings_cost_label">Custo</string>
+    <string name="holdings_share_label">Participação</string>
     <string name="holdings_prices_from">Preços de</string>
     <string name="holdings_balance_help">O saldo da conta passa a ser este valor. Daqui em diante, a variação além do dinheiro que você coloca ou retira é registrada como Variação de mercado.</string>
     <string name="holdings_save">Salvar posições</string>
@@ -3292,4 +3292,29 @@
         <item quantity="one">%1$s conta</item>
         <item quantity="other">%1$s contas</item>
     </plurals>
+    <string name="inspect_all_holdings">Todas as posições</string>
+    <string name="inspect_whole_range">Todo o período</string>
+    <string name="inspect_cumulative">Acumulado</string>
+    <string name="inspect_positive_balances">Saldos positivos</string>
+    <string name="inspect_net_at_statement_dates">Líquido nas datas dos extratos</string>
+    <string name="inspect_account_balance">Saldo da conta</string>
+    <string name="inspect_difference">Diferença</string>
+    <string name="inspect_unattributed_dividends">Dividendos não atribuídos</string>
+    <string name="inspect_not_among_current_holdings">Fora da carteira atual</string>
+    <string name="inspect_view_performance">Ver desempenho</string>
+    <string name="inspect_budget_cash">Dinheiro no orçamento</string>
+    <string name="inspect_broker_cash">Dinheiro na corretora</string>
+    <string name="inspect_months_of_budget_spending">Meses de despesas do orçamento</string>
+    <string name="inspect_asset_class">Classe de ativo</string>
+    <string name="inspect_investment_change">Variação dos investimentos</string>
+    <string name="inspect_details">Detalhes</string>
+    <string name="inspect_type">Tipo</string>
+    <string name="inspect_statement">Ver balanço</string>
+    <string name="inspect_from_balance">Do balanço</string>
+    <string name="inspect_settings">Usar configurações do relatório</string>
+    <string name="report_other_cash">Outro dinheiro</string>
+    <string name="report_cost_incomplete">Custo, ganho e retorno não aparecem: uma conta não sabe quanto pagou.</string>
+    <string name="report_costs_only">Somente custos de negociação</string>
+    <string name="report_share_of_group">%1$s de %2$s</string>
+    <string name="section_balance_only">Somente saldo</string>
 </resources>

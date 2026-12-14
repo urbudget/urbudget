@@ -163,6 +163,9 @@
     <string name="language_system">Sistem</string>
     <string name="settings_preferences">Tercihler</string>
     <string name="settings_preferences_detail">Bunlar bu telefondaki tüm bütçeler için geçerlidir.</string>
+    <string name="settings_target_bars">Hedef ilerleme çubuklarını göster</string>
+    <string name="settings_target_bars_detail">Durum simgeleri “Kullanılabilir” sütununda görünmeye devam eder.</string>
+    <string name="target_progress_percent">Hedef %%%1$s fonlandı</string>
     <string name="settings_show_needed">Hedefler için gereken tutarı göster</string>
     <string name="settings_show_needed_detail">Her kategorinin adının altındaki tutar, örneğin “120,00 gereken”</string>
     <string name="settings_new_cleared">Yeni işlemler işlendi olarak başlasın</string>
@@ -817,7 +820,7 @@
     <string name="report_positive_surplus_months">Fazla veren aylar</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">en iyi: %1$s</string>
-    <string name="report_surplus_help">Bütçe fazlası geliri harcamayla karşılaştırır. Takip yatırımlarına ve kredilere yapılan kategorize transferler bu tutarı azaltır; servet değişimini görmek için Net varlık raporunu kullanın.</string>
+    <string name="report_surplus_help">Yatırım hesaplarına aktarımlar bütçe fazlasını değiştirmez. Kategorilere ayrılmış kredi ödemeleri bunu azaltabilir.</string>
     <string name="report_surplus_help_categories">Gelir dahil kalır; harcama seçilen kategorileri yansıtır.</string>
     <string name="report_chart_income_spending">Her ay yan yana gelir ve harcama, çizgi olarak bütçe fazlası</string>
     <string name="report_chart_surplus_rate">Gelirin yüzdesi olarak aylık bütçe fazlası</string>
@@ -870,7 +873,6 @@
     <string name="report_owe_more_than_own">borcunuz varlıklarınızdan fazla</string>
     <string name="report_owned_is_owed">varlıklarınızın borç oranı</string>
     <string name="report_cash_on_hand">Eldeki nakit</string>
-    <string name="report_months_of_spending">%1$s aylık harcama</string>
     <string name="report_in_cash_accounts">nakit ve banka hesaplarında</string>
     <string name="report_net_worth_on">%1$s net varlığı: %2$s</string>
     <string name="report_sheet_help">%1$s başındaki ve %2$s sonundaki bakiyeler. Bir hesabın türünü veya net varlık dışında bırakılmasını hesap ayarlarından belirleyin.</string>
@@ -975,10 +977,6 @@
     <string name="reports_assets_debts_net_worth">Varlıklar, borçlar ve net varlık</string>
     <string name="reports_change_each_month">Aylık değişim</string>
     <string name="reports_by_account">Hesaba göre</string>
-    <string name="reports_what_you_own">Varlıklarınız</string>
-    <string name="reports_no_assets">Varlık yok.</string>
-    <string name="reports_what_you_owe">Borçlarınız</string>
-    <string name="reports_nothing_owed">Borç yok.</string>
     <string name="reports_statement">Hesap özeti</string>
     <string name="reports_balances_month_end">Her ay sonundaki bakiyeler</string>
     <string name="reports_choose_accounts">Grafikte görmek için yukarıdan hesap seçin.</string>
@@ -2237,6 +2235,8 @@
     <string name="holdings_file_pdf">UrBudget burada PDF okuyamaz.</string>
     <string name="holdings_ask_assistant">Asistandan okumasını iste</string>
     <string name="holdings_cost">maliyet %1$s</string>
+    <string name="holdings_cost_label">Maliyet</string>
+    <string name="holdings_share_label">Pay</string>
     <string name="holdings_prices_from">Fiyat tarihi</string>
     <string name="holdings_balance_help">Hesabın bakiyesi bu değer olur. Bundan sonra yatırdığınız veya çektiğiniz para dışındaki değişim Piyasa değişimi olarak kaydedilir.</string>
     <string name="holdings_save">Varlıkları kaydet</string>
@@ -3291,4 +3291,29 @@
         <item quantity="one">%1$s fatura</item>
         <item quantity="other">%1$s fatura</item>
     </plurals>
+    <string name="inspect_all_holdings">Tüm varlıklar</string>
+    <string name="inspect_whole_range">Tüm dönem</string>
+    <string name="inspect_cumulative">Birikimli</string>
+    <string name="inspect_positive_balances">Pozitif bakiyeler</string>
+    <string name="inspect_net_at_statement_dates">Ekstre tarihlerindeki net değer</string>
+    <string name="inspect_account_balance">Hesap bakiyesi</string>
+    <string name="inspect_difference">Fark</string>
+    <string name="inspect_unattributed_dividends">İlişkilendirilmemiş temettüler</string>
+    <string name="inspect_not_among_current_holdings">Güncel portföyde yok</string>
+    <string name="inspect_view_performance">Performansı görüntüle</string>
+    <string name="inspect_budget_cash">Bütçedeki nakit</string>
+    <string name="inspect_broker_cash">Aracı kurumdaki nakit</string>
+    <string name="inspect_months_of_budget_spending">Bütçe harcaması (ay)</string>
+    <string name="inspect_asset_class">Varlık sınıfı</string>
+    <string name="inspect_investment_change">Yatırım değişimi</string>
+    <string name="inspect_details">Ayrıntılar</string>
+    <string name="inspect_type">Tür</string>
+    <string name="inspect_statement">Bilançoyu görüntüle</string>
+    <string name="inspect_from_balance">Bilançodan</string>
+    <string name="inspect_settings">Rapor ayarlarını kullan</string>
+    <string name="report_other_cash">Diğer nakit</string>
+    <string name="report_cost_incomplete">Maliyet, kazanç ve getiri gösterilmiyor: bir hesap ödediği tutarı bilmiyor.</string>
+    <string name="report_costs_only">Yalnızca işlem maliyetleri</string>
+    <string name="report_share_of_group">%2$s içinde %1$s</string>
+    <string name="section_balance_only">Yalnızca bakiye</string>
 </resources>

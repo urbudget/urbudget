@@ -27,6 +27,7 @@ internal object HoldingsPage {
         "Stock" to R.string.ibkr_one_stock, "Fund" to R.string.ibkr_one_fund, "Bond" to R.string.ibkr_one_bond, "Option" to R.string.ibkr_one_option,
         "Future" to R.string.ibkr_one_future, "Currency" to R.string.ibkr_one_currency, "Commodity" to R.string.ibkr_one_commodity, "CFD" to R.string.ibkr_one_cfd,
         "Other" to R.string.ibkr_one_other, "Holdings" to R.string.ibkr_holdings_title,
+        "Balance only" to R.string.section_balance_only, "Difference" to R.string.inspect_difference,
     )
     /** What the engine calls a kind of holding ("Stocks", "Stock"), in the interface's language. */
     fun kindName(key: String): String = Words[KINDS[key] ?: R.string.ibkr_kind_other]
@@ -174,6 +175,17 @@ internal object HoldingsPage {
      */
     fun mark(symbol: String, name: String): String =
         symbol.ifBlank { name }.trim().split(' ', '.', '/').firstOrNull { it.isNotBlank() }.orEmpty().take(6).uppercase(Locale.ROOT)
+
+    /**
+     * The letters on an account's tile, as its initials: the first letters of its first two words
+     * ("LT" for Long term), or the first two of a one-word name ("PE" for Pension), so the tile never
+     * shows a name cut short.
+     */
+    fun initials(name: String): String {
+        val words = name.trim().split(' ', '-', '_', '.', '/').filter { it.isNotBlank() }
+        val letters = if (words.size >= 2) words.take(2).joinToString("") { it.take(1) } else words.firstOrNull().orEmpty().take(2)
+        return letters.uppercase(Locale.getDefault())
+    }
 
     /**
      * A holding's symbol where it adds to its title: not when it is the title (a bond's name is its

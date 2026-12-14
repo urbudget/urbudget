@@ -28,6 +28,7 @@ final class LibraryTests: XCTestCase {
 
     func testExampleMatchesTheAppsMoneyFormat() {
         let budgets: [JSON] = [
+            ["currency": "VND", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]],
             ["currency": "USD"],
             ["currency": "SAR"],
             ["currency": "EUR", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]],

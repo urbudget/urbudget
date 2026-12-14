@@ -139,6 +139,7 @@ targets:
     platform: iOS
     sources:
       - path: UrBudgetWidgets
+      - path: UrBudget/Core/CurrencyText.swift
       - path: UrBudget/Widgets/WidgetModel.swift
       - path: UrBudget/Widgets/WidgetViews.swift
       - path: UrBudget/Widgets/WidgetIntents.swift
@@ -177,6 +178,12 @@ targets:
       - path: UrBudgetTests
       # The patch cases Rust, Kotlin and TypeScript apply too (BudgetPatchTests).
       - path: ../shared/fixtures/patch-cases.json
+        buildPhase: resources
+      - path: ../shared/fixtures/investments-report.json
+        buildPhase: resources
+      - path: ../shared/fixtures/investments-report-expected.json
+        buildPhase: resources
+      - path: ../shared/fixtures/investments-report-legacy.json
         buildPhase: resources
     dependencies:
       - target: UrBudget

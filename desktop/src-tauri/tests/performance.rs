@@ -109,6 +109,45 @@ fn measure<T: Serialize>(scenario: &str, operation: &str, mut run: impl FnMut() 
     digest
 }
 
+// An independent check of the fixture's ledger, unaffected by the
+// presentation fields included in the JSON fingerprints.
+fn check_balances(b: &Budget, to: &str, filter: &reports::Filter) {
+    let mut expected: BTreeMap<&str, i64> = b.accounts.iter()
+        .map(|a| (a.id.as_str(), a.opening_balance)).collect();
+    for t in &b.transactions {
+        *expected.get_mut(t.account_id.as_str()).unwrap() += t.amount;
+        if let Some(id) = &t.transfer_account_id {
+            *expected.get_mut(id.as_str()).unwrap() -= t.amount;
+        }
+        for s in &t.splits {
+            if let Some(id) = s.extra.get("transferAccountId").and_then(|v| v.as_str()) {
+                *expected.get_mut(id).unwrap() -= s.amount;
+            }
+        }
+    }
+    let selected = engine::calculate_at(b, to, to).unwrap();
+    let history = engine::calculate_history(b, to).unwrap();
+    for summary in [&selected, &history[to]] {
+        assert_eq!(summary.accounts.len(), expected.len());
+        for account in &summary.accounts {
+            assert_eq!(account.balance, expected[account.id.as_str()], "{}", account.id);
+            assert_eq!(account.cleared + account.uncleared, account.balance);
+        }
+        assert_eq!(summary.net_worth, expected.values().sum::<i64>());
+    }
+    // The fixture has no investments. Category filters leave income intact.
+    let filtered = reports::calculate(b, filter).unwrap();
+    let accounts = reports::calculate(b, &reports::Filter {
+        account_ids: filter.account_ids.clone(), from: filter.from.clone(),
+        to: filter.to.clone(), category_ids: vec![],
+    }).unwrap();
+    assert_eq!(filtered.months.len(), accounts.months.len());
+    for (narrow, all) in filtered.months.iter().zip(&accounts.months) {
+        assert_eq!(narrow.income, all.income, "{}", all.month);
+        assert_eq!(narrow.inflow - narrow.outflow, narrow.income - narrow.spending, "{}", all.month);
+    }
+}
+
 #[test]
 #[ignore = "deterministic synthetic engine/report benchmark; run explicitly with --ignored --nocapture"]
 fn synthetic_engine_and_report_performance() {
@@ -126,29 +165,26 @@ fn synthetic_engine_and_report_performance() {
         hashes.insert(format!("{name}/reports"), measure(name, "reports", || reports::calculate(black_box(&b), &filter).unwrap()));
         filter.account_ids = vec!["cash".into(), "card".into()];
         filter.category_ids = (0..10).map(|n| format!("c{n}")).chain(["__uncategorized".into()]).collect();
+        check_balances(&b, &filter.to, &filter);
         hashes.insert(format!("{name}/filtered-reports"), measure(name, "filtered-reports", || reports::calculate(black_box(&b), &filter).unwrap()));
     }
     println!("output hashes: {}", serde_json::to_string(&hashes).unwrap());
-    // Engine fingerprints retain the pre-optimization baseline. Report fingerprints
-    // include the intentional Stage 4 correction: Age of Money counts original saved
-    // cash outflows, netting each parent's splits/refunds instead of counting its legs.
-    // The original report hashes remain in reports/engine-stages-20261020/
-    // stage3-native-performance.json; all twelve matched throughout Stage 3.
-    // The six report fingerprints were recorded again when each month gained `market`
-    // (what markets did to net worth).
+    // Summaries include target progress, period and availability indicators.
+    // Reports include margin, and category filters retain unassigned income.
+    // The independent balance and cash-flow assertions above guard the amounts.
     let expected: BTreeMap<String, String> = serde_json::from_value(json!({
-        "long-history/filtered-reports":"9188bd4b04a47760512d945b67c6dfa52898802f7953b9e3817bc3237a3121cb",
-        "long-history/history":"c40bdc57f23a6090ef5c34809db5d06198659dbc2b498e18d478178cacec63b8",
-        "long-history/reports":"dfab6ffa500f5bd6fc8cb112dbad79b4d606e65e352704ca9355b45f9310f819",
-        "long-history/selected":"4d65c651a0e0146bf537befcbabd391fc9b25df9eb971c7ab4707cb0903f22bd",
-        "representative/filtered-reports":"0abd449f333761b9d4c1b547ad623beb8491e97731fef162b9ce2b01d6096004",
-        "representative/history":"d7c020c7f7eb28b8832e8a87b979946b8518c8b61e04d727ce676e7f096a658b",
-        "representative/reports":"e61c3cc87b4f7b203010f53d8876439353ae160bf2a50f6fc47e7e64728d1316",
-        "representative/selected":"46d79f4f78db53bb61b263a014b0ec3cfba18591739b2fdec8a22322f3162ba1",
-        "schedule-heavy/filtered-reports":"d673d82b84c83aa949f45cfd17f5f2d05e53e8e6aa898c5a1ed203395e483b98",
-        "schedule-heavy/history":"9c488f8faf4bfc7d66cc0e113403a95e46f89b2db2a0e12e9e8ebd5be4a536a8",
-        "schedule-heavy/reports":"5b14b547a6d9eece5ee9c59077ccac66814eb9b8038e7add1008674f75e0231e",
-        "schedule-heavy/selected":"a426d193d91c5a5c1fb9e6e56c89e5e15d3ba62088584e14416a044c51f47216"
+        "long-history/filtered-reports":"8616466aa771ee3593c1309d2da518d4f82d3c0ab27974bdd1ff9c03d5095478",
+        "long-history/history":"1fb743a367dc60a2da978b02314093760d84febfc032b8341f8df33d5f88b623",
+        "long-history/reports":"19639745e91275ad56f939c85479694f4ab0c8f525f1178251f60c527d199db1",
+        "long-history/selected":"7615165fe3d4aa0240cccd93b2052e05062fee7382c2abcced56b80db8ae4a72",
+        "representative/filtered-reports":"91c56bfc01450058f625fbcca6077f2dc707e20fb2fe0f82d75de06d42c2e4f4",
+        "representative/history":"5e413cf5834d3069f0792f5e765e9a18e4f4c7036149410a2a58740fc42ac323",
+        "representative/reports":"2b484f73edd1d99204d41ed1cd321bfbcce21d741c81ba5d02e03b5c0372f399",
+        "representative/selected":"a1277d3296cb7a76bfa17941833c67a6cadb6bcc331be8699f7a0ee925dfe2e7",
+        "schedule-heavy/filtered-reports":"482449da0b2bbe16b2871183d5e723dd87ba28d201e5c3f531966b6a1fcf9743",
+        "schedule-heavy/history":"1d60debc16db41d08319c7c7a775dddb7fd564825c399b958878fbc7cb603029",
+        "schedule-heavy/reports":"e32d578606a404af0d1762218397c51e2d70f04e4ad232e473c51455d24f53de",
+        "schedule-heavy/selected":"1627aad8333b17677ad35ff35d5a63dc936855ab0167cd1866fe0feeddb37b5e"
     })).unwrap();
     assert_eq!(hashes, expected, "synthetic accounting outputs changed");
 }

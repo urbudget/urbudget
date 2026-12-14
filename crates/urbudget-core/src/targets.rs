@@ -154,45 +154,81 @@ pub fn needed_indexed_at(
     c: &Category, month: &str, assigned: i64, available: i64, carry: i64,
     history: &BTreeMap<String, Summary>, assignments: &AssignmentIndex, as_of: &str,
 ) -> i64 {
-    needed_with_available(c, month, assigned, available, carry, |previous| {
+    funding_with_available(c, month, assigned, available, carry, |previous| {
         history.get(previous).and_then(|s| s.categories.iter().find(|x| x.id == c.id))
             .map(|x| x.available).unwrap_or(0)
-    }, assignments, as_of)
+    }, assignments, as_of).needed
+}
+
+/// The next assignment and progress over the entire active target period are different
+/// measures. Keep them together so both use exactly the same recurrence and refill rules.
+#[derive(Default)]
+pub(crate) struct Funding {
+    pub needed: i64,
+    /// Monthly requirement before assigning, with and without eligible rollover.
+    pub required: i64,
+    pub month_target: i64,
+    pub period: Option<TargetPeriod>,
+}
+impl Funding {
+    fn monthly(total: i64, assigned: i64, carry: i64) -> Self {
+        let funded = assigned + carry;
+        Self {
+            needed: (total - funded).max(0),
+            required: (total - carry).max(0),
+            month_target: total,
+            period: (total > 0).then(|| TargetPeriod { funded: funded.clamp(0, total), total }),
+        }
+    }
+
+    /// Calculate all three monthly amounts from the same history lookup. Balance
+    /// goals pass their net balance before assignment in place of past contributions.
+    fn dated(total: i64, assigned: i64, prior: i64, inherited: i64, months: i64) -> Self {
+        let share = |amount: i64| ((total - amount).max(0) + months - 1) / months;
+        let required = share(prior + inherited);
+        let funded = (prior + inherited + assigned).clamp(0, total);
+        Self {
+            needed: (required - assigned).max(0),
+            required,
+            month_target: share(prior),
+            period: Some(TargetPeriod { funded, total }),
+        }
+    }
 }
 
 /// Target history only needs a category's closing availability, not account balances,
 /// other category rows, or previously evaluated targets. The engine supplies its
 /// compact month/category index; existing callers can keep using full summaries.
-pub(crate) fn needed_with_available(
+pub(crate) fn funding_with_available(
     c: &Category, month: &str, assigned: i64, available: i64, carry: i64,
     previous_available: impl Fn(&str) -> i64, assignments: &AssignmentIndex, as_of: &str,
-) -> i64 {
+) -> Funding {
     // Moving carried money out is not a funding obligation when there is no target.
     // The engine separately accounts for overspending, schedules, and card debt.
-    if c.target <= 0 { return 0; }
+    if c.target <= 0 { return Funding::default(); }
     let Some(g) = c.extra.get("goal").filter(|g| !g.is_null()) else {
-        return (c.target - assigned).max(0);
+        return Funding::monthly(c.target, assigned, 0);
     };
     if g["goal_snoozed_at"]
         .as_str()
         .is_some_and(|d| d.starts_with(month))
     {
-        return 0;
+        return Funding::default();
     }
-    let Some(date) = month_date(month) else { return 0 };
+    let Some(date) = month_date(month) else { return Funding::default() };
     let created = g["goal_creation_month"]
         .as_str()
         .and_then(month_date)
         .unwrap_or(date);
     if date < created {
-        return 0;
+        return Funding::default();
     }
     let kind = g["goal_type"].as_str().unwrap_or("MF");
     if kind == "TB" {
-        return (c.target - available).max(0);
+        return Funding { month_target: 0, ..Funding::monthly(c.target, available, 0) };
     }
     if kind == "MF" || kind == "DEBT" {
-        return (c.target - assigned).max(0);
+        return Funding::monthly(c.target, assigned, 0);
     }
     let cadence = g["goal_cadence"].as_i64().unwrap_or(1);
     let frequency = g["goal_cadence_frequency"]
@@ -203,7 +239,7 @@ pub(crate) fn needed_with_available(
     let refill = g["goal_needs_whole_amount"].as_bool() == Some(false) && month <= as_of;
     if kind == "NEED" && cadence == 2 {
         let count = weekly_dates(g, date, created).len() as i64;
-        return (c.target * count - assigned - if refill { carry } else { 0 }).max(0);
+        return Funding::monthly(c.target * count, assigned, if refill { carry } else { 0 });
     }
     let repeat = match cadence {
         1 => frequency,
@@ -218,25 +254,24 @@ pub(crate) fn needed_with_available(
         .and_then(month_date);
     let mut due = target.unwrap_or(date);
     if kind == "TBD" {
-        if date > due { return 0; }
+        if date > due { return Funding::default(); }
         let months = (span(date, due) + 1).max(1);
-        return (((c.target - (available - assigned)).max(0) + months - 1) / months - assigned)
-            .max(0);
+        return Funding::dated(c.target, assigned, available - assigned, 0, months);
     }
     // A monthly target's first due month can fall after its creation month. YNAB then
     // spreads that first amount over every month up to and including the due month
     // (created 2025-02, due 2025-03-01: 2 months to budget), like the cadences below.
     if repeat == 1 && !target.is_some_and(|t| t > created && t >= date) {
-        return (c.target - assigned - if refill { carry } else { 0 }).max(0);
+        return Funding::monthly(c.target, assigned, if refill { carry } else { 0 });
     }
     let mut start = created;
     if date > due {
         if repeat == 0 {
-            return 0;
+            return Funding::default();
         }
         let cycles = (span(due, date) as u32 + repeat - 1) / repeat;
-        let Some(next_start) = due.checked_add_months(Months::new((cycles - 1) * repeat + 1)) else { return 0 };
-        let Some(next_due) = due.checked_add_months(Months::new(cycles * repeat)) else { return 0 };
+        let Some(next_start) = due.checked_add_months(Months::new((cycles - 1) * repeat + 1)) else { return Funding::default() };
+        let Some(next_due) = due.checked_add_months(Months::new(cycles * repeat)) else { return Funding::default() };
         start = next_start;
         due = next_due;
     }
@@ -253,7 +288,7 @@ pub(crate) fn needed_with_available(
         0
     };
     let months = (span(date, due) + 1).max(1);
-    (((c.target - funded - inherited).max(0) + months - 1) / months - assigned).max(0)
+    Funding::dated(c.target, assigned, funded, inherited, months)
 }
 
 /// The applicable due date in the selected month/cycle, for quick-assign priority.

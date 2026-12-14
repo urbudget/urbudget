@@ -555,21 +555,8 @@ struct WidgetNudge: Identifiable {
 enum WidgetMoney {
     /// Cents as text, exactly as Money.plain writes them: no floating point, the budget's marks.
     static func format(_ amount: Int64, _ style: WidgetFormat) -> String {
-        var digits = String(amount.magnitude)
-        while digits.count < 3 { digits = "0" + digits }
-        let whole = Array(digits.dropLast(2))
-        var grouped = ""
-        for (index, digit) in whole.enumerated() {
-            if index > 0 && (whole.count - index) % 3 == 0 { grouped += style.group }
-            grouped.append(digit)
-        }
-        let number = grouped + style.decimal + digits.suffix(2)
-        let sign = amount < 0 ? "-" : ""
-        switch style.symbolPlacement {
-        case "before": return sign + style.symbol + (style.symbol == style.currency ? " " : "") + number
-        case "none": return sign + number
-        default: return sign + number + " " + style.symbol
-        }
+        CurrencyText.format(amount, currency: style.currency, decimal: style.decimal, group: style.group,
+                            placement: style.symbolPlacement, symbol: style.symbol)
     }
 
     /// Whole units only, for a ring's centre ("$96", "1.2K").

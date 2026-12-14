@@ -648,6 +648,20 @@ fn reading(b: &Budget, account: &str, content: &str, session: &Session) -> Resul
         }).collect();
         batches = read.batches;
     }
+    // The parser needs a section to discover the file layout. Never expose
+    // its fallback rows as candidates for a different saved account.
+    if !statement.sources.is_empty() && s.source.as_ref().is_some_and(|saved| {
+        !statement.sources.iter().any(|choice| &choice.label == saved)
+    }) {
+        statement.source = None;
+        statement.currency = None;
+        statement.lines.clear();
+        statement.batches.clear();
+        statement.date_order = None;
+        statement.signs = None;
+        extra.clear();
+        batches.clear();
+    }
     // Non-CSV readers have no budget context; validate their explicit account choices here.
     for (line, detail) in statement.lines.iter_mut().zip(&mut extra) {
         if line.status == Status::Ready {
@@ -677,7 +691,7 @@ fn remembered(statement: &Statement) -> FileSettings {
         date_confirmed: Some(s.date_order.confirmed),
         flip_signs: table.then_some(s.flip_signs),
         sheet: s.sheet.clone(),
-        source: statement.source.filter(|_| statement.sources.len() > 1).and_then(|i| statement.sources.get(i)).map(|s| s.label.clone()),
+        source: statement.source.filter(|_| statement.sources.len() > 1 || s.source.is_some()).and_then(|i| statement.sources.get(i)).map(|s| s.label.clone()),
     }
 }
 /// The aliases of the lines `wanted`: each line as the file writes it, and how many identical
@@ -1424,6 +1438,14 @@ mod tests {
         assert_eq!(s.structure.date_order, DateOrder { order: "dmy".into(), confirmed: true });
         assert!(!statement(&b, "cash", &next, &s).unwrap().date_order.unwrap().unconfirmed);
 
+        let conflict = format!("{next}12/31/2026,Outlier,-1.00\n");
+        let s = start(&b, "cash", &conflict, "mixed", "budget", None).unwrap();
+        let preview = preview_statement(&b, "cash", &conflict, &s).unwrap();
+        assert_eq!(preview.statement.remember.date_format.as_deref(), Some("dmy"));
+        assert_eq!(preview.statement.counts.attention, 1);
+        assert_eq!(preview.review.items.iter().map(|i| i.row.date.as_str()).collect::<Vec<_>>(),
+            ["2026-02-01", "2026-04-03"]);
+
         // Columns chosen by a name two columns share aren't kept by that name; others are.
         let twice = "Date,Text,Text,Amount\n2026-10-01,Shop,Note,-3.00\n";
         let columns = Columns { date: Some("Date".into()), payee: Some("Text".into()), amount: Some("Amount".into()), ..Columns::default() };
@@ -1446,6 +1468,30 @@ mod tests {
         bank_csv::remember(&mut b, "cash", st.remember).unwrap();
         let s = start(&b, "cash", both, "s4", "budget", None).unwrap();
         assert_eq!(statement(&b, "cash", both, &s).unwrap().source, Some(1));
+
+        let short = "Account,Date,Payee,Amount\nA1,2026-10-01,Shop,-3.00\n";
+        let s = start(&b, "cash", short, "one", "budget", None).unwrap();
+        let preview = preview_statement(&b, "cash", short, &s).unwrap();
+        assert_eq!(preview.statement.sources.len(), 1);
+        assert_eq!(preview.statement.source, None);
+        assert!(preview.review.items.is_empty());
+        let chosen = Structure { source: Some("A1".into()), ..s.structure.clone() };
+        let picked = applied(&b, short, &s, &fixes(&s, |f| f.structure = Some(chosen)));
+        let preview = preview_statement(&b, "cash", short, &picked).unwrap();
+        assert_eq!(preview.statement.remember.source.as_deref(), Some("A1"));
+        assert_eq!(preview.review.items.len(), 1);
+
+        let changed = both.replace("B2", "C3");
+        let s = start(&b, "cash", &changed, "s5", "budget", None).unwrap();
+        let preview = preview_statement(&b, "cash", &changed, &s).unwrap();
+        assert_eq!(preview.statement.source, None);
+        assert_eq!(preview.statement.remember.source, None);
+        assert!(preview.review.items.is_empty() && preview.statement.lines.is_empty());
+        let first = Structure { source: Some("A1".into()), ..s.structure.clone() };
+        let s = applied(&b, &changed, &s, &fixes(&s, |f| f.structure = Some(first)));
+        let selected = preview_statement(&b, "cash", &changed, &s).unwrap();
+        assert_eq!(selected.statement.remember.source.as_deref(), Some("A1"));
+        assert_eq!(selected.review.items.len(), 2);
     }
 
     #[test]

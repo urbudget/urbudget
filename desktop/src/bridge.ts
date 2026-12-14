@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { apply, diff, type Patch } from "./patch";
+import { today } from "./types";
 import { getPref } from "./prefs";
 import { engineLanguageSet, getLanguage, type Language } from "./i18n";
 import type {
@@ -360,9 +361,8 @@ export const api = {
     read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),
   /** Money back for an expense, as a new deposit or out of one recorded already. */
   reimburse: (budget: Budget, request: ReimburseRequest) => change(budget, "reimburse_transaction", { request }),
-  /** Takes a deposit's lines off the expense they paid back; the money and its category stay. */
-  unreimburse: (budget: Budget, transactionId: string, expenseId: string) =>
-    change(budget, "unreimburse_transaction", { transactionId, expenseId }),
+  unreimburse: (budget: Budget, transactionId: string, expenseId: string, deleteTransaction: boolean) =>
+    change(budget, "unreimburse_transaction", { transactionId, expenseId, deleteTransaction }),
   /**
    * What every quick-assign option would change for these categories, in one call: per option,
    * the categories whose Assigned changes, or null for an option that can't run.
@@ -386,10 +386,10 @@ export const api = {
     read<HoldingsPage | null>(budget, "investment_page", { accountId }, signal),
   /** The investment accounts together over the filter's months and accounts; its categories don't apply. */
   investmentsReport: (budget: Budget, filter: ReportFilter, signal?: AbortSignal) =>
-    read<Portfolio>(budget, "investments_report", { filter }, signal),
+    read<Portfolio>(budget, "investments_report", { filter, today: today() }, signal),
   /** Saves the investments report as CSV: its months, today's holdings, and the income by month. */
   exportInvestments: (budget: Budget, filter: ReportFilter) =>
-    read<string | null>(budget, "export_investments", { filter }),
+    read<string | null>(budget, "export_investments", { filter, today: today() }),
   previewSchedules: (
     budget: Budget,
     through: string,

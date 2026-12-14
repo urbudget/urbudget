@@ -422,6 +422,35 @@ mod tests {
     }
 
     #[test]
+    fn clearing_one_row_matches_full_totals_and_survives_undo_and_redo() {
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        let check = |reply: &Value, month: &str| {
+            let b: domain::Budget = serde_json::from_value(saved_budget(&runtime)).unwrap();
+            let full = engine::calculate_at(&b, month, "2026-10").unwrap();
+            assert_eq!(reply["summary"], value(full).unwrap());
+            assert_eq!(reply["patch"]["transactions"]["upsert"].as_array().unwrap().len(), 1);
+        };
+        let first = call(&runtime, "edit_budget", status_edit("tx", "uncleared", &token)).unwrap();
+        check(&first, "2026-10");
+        let before = saved_budget(&runtime);
+        let second = call(&runtime, "edit_budget", status_edit("tx", "cleared", &first["token"])).unwrap();
+        check(&second, "2026-10");
+        let after = saved_budget(&runtime);
+        assert!(call(&runtime, "edit_budget", status_edit("tx", "uncleared", &first["token"])).unwrap_err().contains("CONFLICT"));
+        assert_eq!(after, saved_budget(&runtime));
+        let undone = patch_step(&runtime, "undo_budget", &second["token"]).unwrap();
+        check(&undone, "2026-10");
+        assert_eq!(before, saved_budget(&runtime));
+        let redone = patch_step(&runtime, "redo_budget", &undone["token"]).unwrap();
+        check(&redone, "2026-10");
+        assert_eq!(after, saved_budget(&runtime));
+        let mut changed = status_edit("tx", "uncleared", &redone["token"]);
+        changed["month"] = json!("2026-11");
+        check(&call(&runtime, "edit_budget", changed).unwrap(), "2026-11");
+    }
+
+    #[test]
     fn undo_redo_patch() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, token) = budget_with_a_purchase(folder.path());
@@ -1013,15 +1042,11 @@ impl Runtime {
         let expected = field::<String>(p, "expectedToken")?;
         let month = field::<String>(p, "month")?;
         let as_of = optional::<String>(p, "asOfMonth")?;
-        let mut steps = field::<Vec<commands::Step>>(p, "steps")?;
+        let steps = field::<Vec<commands::Step>>(p, "steps")?;
         // One guard from the token check to the reply. Sync can close the budget at any moment.
         let mut store = self.db.store()
             .map_err(|_| t!("CONFLICT: The budget changed. Reload it before saving your edit."))?;
-        store.prepare_edit(&expected)?;
-        store.restore_steps(&mut steps)?;
-        // Totals run before the commit, so totals that fail save nothing.
-        let (edit, summary) = store.edit(&expected, |budget| commands::apply_steps(budget, steps),
-            |after| totals(after, &month, as_of.as_deref()))?;
+        let (edit, summary) = store.edit_steps(&expected, steps, &month, as_of.as_deref())?;
         let changed = !edit.patch.is_empty();
         let (undo, redo) = self.record(&store, &expected, changed.then_some(edit.inverse), &edit.status);
         let mut reply = Self::ack(&edit.status, undo, redo);

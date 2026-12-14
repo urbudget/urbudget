@@ -5,6 +5,7 @@ import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateBounds
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -50,6 +51,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +64,10 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.ColumnModel
 import app.urbudget.nativeapp.ColumnSeries
 import app.urbudget.nativeapp.HoldingsPage
+import app.urbudget.nativeapp.inPart
+import app.urbudget.nativeapp.FigureRow
+import app.urbudget.nativeapp.SecurityInfo
+import app.urbudget.nativeapp.holdingFacts
 import app.urbudget.nativeapp.Investments
 import app.urbudget.nativeapp.LegendItem
 import app.urbudget.nativeapp.LineSeries
@@ -98,7 +105,7 @@ import java.util.Locale
  */
 
 /** A figure with its name, and a line of detail under it. */
-private data class Stat(val label: String, val value: String, val note: String? = null, val tone: Tone = Tone.None)
+internal data class Stat(val label: String, val value: String, val note: String? = null, val tone: Tone = Tone.None)
 
 /**
  * One thing the account holds, as its row shows it. [mark] is the few letters on its tile (a symbol,
@@ -115,7 +122,7 @@ private class PageView(
     val total: String, val asOf: String, val stale: Boolean, val gainLabel: String, val gain: String, val gainTone: Tone, val rate: String?,
     val valueChart: LinesModel?, val gainChart: LinesModel?, val periodStats: List<Stat>,
     val lacking: List<String>, val estimated: String?, val estimatedDays: List<Pair<String, String>>,
-    val kinds: List<SliceModel>, val currencies: String?, val holdStats: List<Stat>,
+    val types: List<SliceModel>, val currencySlices: List<SliceModel>, val kinds: List<SliceModel>, val currencies: String?, val holdStats: List<Stat>,
     val count: Int, val holdings: List<HoldingLine>, val others: List<HoldingLine>,
     val months: ColumnModel?, val incomeTitle: String?, val incomeStats: List<Stat>, val income: List<IncomeLine>,
     val footnote: String,
@@ -168,7 +175,22 @@ private fun valueChart(series: HoldingsPage.Series, label: String, currency: Str
     }
     // No wash under the line: the axis doesn't reach zero, where a wash would end.
     return LinesModel(label, series.days, lines, false, ticks, ticks.map { compactMoney(it) }, axisUnit(currency), dayTicks(series.days),
-        series.days.map(Money::date), readouts, lines.map { null })
+        series.days.map(Money::date), readouts, lines.map { null }, span = span(series, currency, Readout(value.label, "", value.color, line = true), null))
+}
+
+/**
+ * What changed from one day of the period to a later one, as two fingers on the chart compare them:
+ * the value, with what that is of the value on the first day, and the gain made in between, each
+ * keyed as the chart draws it ([value], [gain]).
+ */
+private fun span(series: HoldingsPage.Series, currency: String, value: Readout, gain: Readout?): (Int, Int) -> List<Readout> = { a, b ->
+    val was = series.values[a]
+    val moved = series.values[b] - was
+    val rate = if (was > 0) " · " + percent(moved.toDouble() / was, signed = true) else ""
+    val made = Money.signed(series.gains[b] - series.gains[a], currency)
+    val gained = gain?.copy(value = made) ?: Readout(Words[R.string.ibkr_gain], made, null)
+    val valued = value.copy(label = Words[R.string.ibkr_value], value = Money.signed(moved, currency) + rate)
+    if (gain != null) listOf(gained, valued) else listOf(valued, gained)
 }
 
 /** The gain so far on each day of the period, from nothing: green when it ends up, red when it ends down. */
@@ -178,7 +200,8 @@ private fun gainChart(series: HoldingsPage.Series, label: String, currency: Stri
     val model = linesModel(label, series.days, listOf(LineSeries("gain", Words[R.string.ibkr_gain], color, series.gains.map { it.toDouble() })),
         { Money.signed(Math.round(it), currency) }, { compactMoney(it) }, axisUnit(currency), xTick = { _, i -> ticks[i] }, title = Money::date, wash = true, current = null)
     return model.copy(endLabels = listOf(null),
-        readouts = model.readouts.mapIndexed { i, row -> row + Readout(Words[R.string.ibkr_value], Money.format(series.values[i], currency), null) })
+        readouts = model.readouts.mapIndexed { i, row -> row + Readout(Words[R.string.ibkr_value], Money.format(series.values[i], currency), null) },
+        span = span(series, currency, Readout(Words[R.string.ibkr_value], "", null), Readout(Words[R.string.ibkr_gain], "", color, line = true)))
 }
 
 /** Each month's gain as a column, up or down. */
@@ -223,12 +246,15 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
 
     // What it's made of, among the parts worth something: a short option isn't a share of it.
     val sums = page.optJSONObject("totals") ?: JSONObject()
+    fun JSONObject.weight() = optLong("positive", optLong("value"))
     val byKind = sums.rows("byKind")
     fun kindColor(key: String) = byKind.indexOfFirst { it.optString("key") == key }.let { if (it in 0..7) it else ReportColors.OTHER }
-    val kinds = byKind.filter { it.optLong("value") > 0 }.map { part ->
-        SliceModel(part.optString("key"), kindName(part.optString("key")), part.optLong("value"), kindColor(part.optString("key")), money(part.optLong("value")), percent(maxOf(0.0, part.optDouble("share"))))
+    val kinds = byKind.filter { it.weight() > 0 }.map { part ->
+        SliceModel(part.optString("key"), kindName(part.optString("key")), part.weight(), kindColor(part.optString("key")), money(part.weight()), percent(maxOf(0.0, part.optDouble("share"))))
     }
-    val byCurrency = sums.rows("byCurrency").filter { it.optLong("value") > 0 }
+    val positive = byKind.sumOf { maxOf(0L, it.weight()) }
+    val cashWeight = byKind.firstOrNull { it.optString("key") == "Cash" }?.weight() ?: sums.optLong("cash")
+    val byCurrency = sums.rows("byCurrency").filter { it.weight() > 0 }
     val currencies = if (byCurrency.size > 1) Money.ltr(byCurrency.joinToString(" · ") { "${it.optString("key")} ${HoldingsPage.percent(maxOf(0.0, it.optDouble("share")))}" }) else null
 
     val holdStats = buildList {
@@ -237,7 +263,7 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
                 Words[R.string.ibkr_rate_on_cost, HoldingsPage.rate(sums, "unrealisedRate")?.let { percent(it, true) } ?: "—", money(sums.optLong("cost"))], toned(unrealised)))
         }
         val cash = sums.optLong("cash")
-        add(Stat(Words[R.string.ibkr_cash], money(cash), if (total > 0) ofAccount(if (cash > 0) percent(cash.toDouble() / total) else percent(0.0)) else null))
+        add(Stat(Words[R.string.ibkr_cash], money(cash), if (positive > 0) ofAccount(percent(maxOf(0L, cashWeight).toDouble() / positive)) else null))
         page.optJSONObject("biggest")?.let { add(Stat(Words[R.string.ibkr_largest_holding], percent(it.optDouble("rate")), Money.own(it.optString("name")))) }
         page.optJSONObject("best")?.let { add(Stat(Words[R.string.ibkr_best_performer], percent(it.optDouble("rate"), true), Money.own(it.optString("name")), toned(Math.round(it.optDouble("rate") * 1e6)))) }
         page.optJSONObject("worst")?.let { add(Stat(Words[R.string.ibkr_worst_performer], percent(it.optDouble("rate"), true), Money.own(it.optString("name")), toned(Math.round(it.optDouble("rate") * 1e6)))) }
@@ -251,20 +277,30 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
     val place = java.util.IdentityHashMap<JSONObject, Int>().apply { positions.forEachIndexed { i, row -> put(row, i) } }
     val holdings = HoldingsPage.sorted(positions, sort).map { row ->
         val rowGain = HoldingsPage.amount(row, "gain")
+        val what = HoldingsPage.instrument(row).orEmpty()
+        val facts = holdingFacts(rowGain, HoldingsPage.amount(row, "cost"), HoldingsPage.rate(row, "rate"), null, null, ::money, ::signed)
+        val title = row.text("name").ifEmpty { row.text("symbol") }
         HoldingLine("holding:${place[row]}:${row.optString("symbol")}:${row.optString("currency")}", row.optString("name"),
             // What it is (an ETF, a put option), else its kind; a source that doesn't say leaves it out.
             Money.joined(listOfNotNull(HoldingsPage.instrument(row)?.let(HoldingsPage::instrumentName), Money.ltr(HoldingsPage.line(row)))), money(row.optLong("value")),
             rowGain?.let(::signed), HoldingsPage.rate(row, "rate")?.let { percent(it, true) }, rowGain ?: 0L,
             HoldingsPage.rate(row, "share")?.let { percent(it) }, bar(row.optLong("value")), kindColor(row.optString("group")),
-            HoldingsPage.mark(row.optString("symbol"), row.optString("name")))
+            HoldingsPage.mark(row.optString("symbol"), row.optString("name")),
+            detail = SecurityInfo(title, row.text("group"), what, row.text("currency"), facts, emptyList(), emptyList(),
+                what = Money.joined(listOfNotNull(HoldingsPage.shownSymbol(row.text("symbol"), title)?.let { Money.ltr(it) }, what.ifBlank { null }?.let(HoldingsPage::instrumentName))),
+                value = money(row.optLong("value")), asOf = page.text("asOf").ifEmpty { null }?.let { Words[R.string.ibkr_prices_from_date, Money.date(it)] },
+                mark = HoldingsPage.mark(row.optString("symbol"), row.optString("name")), color = kindColor(row.optString("group")),
+                note = Money.joined(listOfNotNull(HoldingsPage.rate(row, "share")?.let { ofAccount(percent(it)) }, Money.ltr("${Investments.plain(row.optString("quantity"))} × ${Investments.plain(row.optString("price"))} ${row.optString("currency")}"))).ifEmpty { null }),
+            // Under the same keys as the ring's parts (the totals' byKind, byInstrument and byCurrency), so picking a part finds its rows.
+            groups = mapOf("kind" to row.text("group"), "type" to row.text("instrument").trim().ifEmpty { row.text("group") }, "currency" to row.text("currency")))
     }
     val others = page.rows("cash").map { row ->
         HoldingLine("cash:${row.optString("currency")}", Words[R.string.ibkr_cash], Money.ltr("${Investments.plain(row.optString("amount"), 2)} ${row.optString("currency")}"),
             money(row.optLong("value")), null, null, 0L, HoldingsPage.rate(row, "share")?.let { percent(it) }, bar(row.optLong("value")), kindColor("Cash"),
-            row.optString("currency").uppercase(Locale.ROOT))
+            row.optString("currency").uppercase(Locale.ROOT), groups = mapOf("kind" to "Cash", "type" to "Cash", "currency" to row.text("currency")))
     } + listOfNotNull(page.optLong("accrued").takeIf { it != 0L }?.let { accrued ->
         HoldingLine("accrued", Words[R.string.ibkr_accrued], Words[R.string.ibkr_accrued_detail], money(accrued), null, null, 0L,
-            if (total > 0 && accrued > 0) percent(accrued.toDouble() / total) else null, bar(accrued), kindColor("Accrued"), null)
+            if (positive > 0 && accrued > 0) percent(accrued.toDouble() / positive) else null, bar(accrued), kindColor("Accrued"), null, groups = mapOf("kind" to "Accrued", "type" to "Accrued", "currency" to page.optString("currency", currency)))
     })
 
     // What it earned and was charged.
@@ -303,6 +339,12 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
         lacking = page.optJSONArray("missing")?.let { list -> (0 until list.length()).mapNotNull { HoldingsPage.lackName(list.optString(it)) } }.orEmpty(),
         estimated = if (estimated.isEmpty()) null else Words.count(R.plurals.ibkr_estimated_days, estimated.size.toLong()),
         estimatedDays = estimated.map { Money.date(it.optString("date")) to signed(it.optLong("amount")) },
+        types = sums.rows("byInstrument").filter { it.weight() > 0 }.mapIndexed { i, part ->
+            SliceModel(part.text("key"), HoldingsPage.instrumentName(part.text("key")), part.weight(), i % 8, money(part.weight()), percent(part.optDouble("share", 0.0)))
+        },
+        currencySlices = byCurrency.mapIndexed { i, part ->
+            SliceModel(part.text("key"), part.text("key"), part.weight(), i % 8, money(part.weight()), percent(part.optDouble("share", 0.0)))
+        },
         kinds = kinds, currencies = currencies, holdStats = holdStats,
         count = positions.size, holdings = holdings, others = others,
         months = if (months.size > 1) monthsChart(months, currency) else null,
@@ -318,7 +360,7 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
 @Stable
 private class PageChoices(
     period: MutableState<String>, chart: MutableState<String>, sort: MutableState<String>,
-    all: MutableState<Boolean>, days: MutableState<Boolean>, kind: MutableState<String?>,
+    all: MutableState<Boolean>, days: MutableState<Boolean>, kind: MutableState<String?>, grouping: MutableState<String>, selected: MutableState<String?>,
 ) {
     var period by period
     var chart by chart
@@ -326,6 +368,8 @@ private class PageChoices(
     var all by all
     var days by days
     var kind by kind
+    var grouping by grouping
+    var selected by selected
 }
 
 /** From this much room the page stands in two columns. */
@@ -341,7 +385,8 @@ internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetV
     val choices = PageChoices(
         rememberSaveable(accountId) { mutableStateOf("1y") }, rememberSaveable(accountId) { mutableStateOf("value") },
         rememberSaveable(accountId) { mutableStateOf("value") }, rememberSaveable(accountId) { mutableStateOf(false) },
-        rememberSaveable(accountId) { mutableStateOf(false) }, remember(accountId) { mutableStateOf(null) })
+        rememberSaveable(accountId) { mutableStateOf(false) }, rememberSaveable(accountId) { mutableStateOf(null) },
+        rememberSaveable(accountId) { mutableStateOf("kind") }, rememberSaveable(accountId) { mutableStateOf(null) })
     // Kept, so the page opens on what it showed. Read again when the budget changes under it (a sync
     // brings new days and prices), once for each snapshot; a new period or order is worked out from
     // that read, the last view standing in (taking no taps) meanwhile.
@@ -351,6 +396,12 @@ internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetV
         read.takeIf { it.has("periods") }?.let { buildView(it, choices.period, choices.sort, currency) }
     }
     val view = holdings.value
+    if (holdings.current && view != null && view.types.isEmpty() && choices.grouping == "type") {
+        SideEffect {
+            choices.kind = null
+            choices.grouping = "kind"
+        }
+    }
     val error = holdings.error
     // Each layout's lists keep their place while the phone folds and unfolds and comes back; opened
     // again, the page starts at its top (the choices above are kept).
@@ -428,6 +479,11 @@ internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetV
                 }
             }
         }
+    }
+    // A holding's details, over the page whichever way it's laid out: held here rather than in the list's row, so it stays
+    // open as the list scrolls it away or the phone folds.
+    view?.holdings?.firstOrNull { it.key == choices.selected }?.detail?.let {
+        HoldingDetails(it, null, null) { choices.selected = null }
     }
     } }
 }
@@ -633,7 +689,7 @@ internal fun RatePill(rate: String, tone: Tone) {
 
 /** Figures two to a row: each one's name, its amount, and a line of detail under it. */
 @Composable
-private fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier) {
+internal fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         stats.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -654,28 +710,52 @@ private fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier) {
 /** What the account is made of: a ring by kind beside its key, then a few facts. */
 @Composable
 private fun MadeOf(view: PageView, choices: PageChoices, modifier: Modifier = Modifier) {
-    OnTapAway { choices.kind = null }
     ListCard(modifier) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            if (view.kinds.size > 1) {
-                val palette = reportPalette()
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Donut(view.kinds, view.kinds[0].share, view.kinds[0].label, choices.kind, { choices.kind = it }, null, size = 128.dp, openLabel = stringResource(R.string.ibkr_by_kind))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        view.kinds.forEach { part ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(palette.color(part.color)))
-                                Column(Modifier.padding(start = 8.dp).weight(1f)) {
-                                    Text(part.label, style = MaterialTheme.typography.bodyMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(part.valueText, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 1)
+            Segmented(buildList {
+                add("kind" to stringResource(R.string.reports_by_kind))
+                if (view.types.isNotEmpty()) add("type" to stringResource(R.string.inspect_type))
+                add("currency" to stringResource(R.string.reports_by_currency))
+            }, choices.grouping, { choices.kind = null; choices.grouping = it })
+            // Another grouping's ring and key give way to it rather than morphing one set of parts into another.
+            Crossfade(choices.grouping, Modifier.animateContentSize(tween(160)), tween(140), label = "grouping") { grouping ->
+                val parts = when (grouping) {
+                    "type" -> view.types
+                    "currency" -> view.currencySlices
+                    else -> view.kinds
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    parts.singleOrNull()?.let { PanelTitle(it.label, it.valueText) }
+                    if (parts.size > 1) {
+                        val palette = reportPalette()
+                        val show = stringResource(R.string.common_show)
+                        val all = stringResource(R.string.inspect_all_holdings)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Donut(parts, parts[0].share, parts[0].label, choices.kind, { choices.kind = it }, null, size = 128.dp, openLabel = stringResource(R.string.ibkr_by_kind))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                parts.forEach { part ->
+                                    // A part of the key picks its holdings, as its slice of the ring does; again, it shows them all.
+                                    val chosen = part.key == choices.kind
+                                    val wash by animateColorAsState(if (chosen) ur.accentSoft else Color.Transparent, tween(110), label = "legend")
+                                    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(wash)
+                                        .clickable(role = Role.Button, onClickLabel = if (chosen) all else show) { choices.kind = part.key.takeUnless { chosen } }
+                                        .semantics { selected = chosen }.heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(10.dp).clip(CircleShape).background(palette.color(part.color)))
+                                        Column(Modifier.padding(start = 8.dp).weight(1f)) {
+                                            Text(part.label, style = MaterialTheme.typography.bodyMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(part.valueText, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 1)
+                                        }
+                                        Text(part.share, style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
-                                Text(part.share, style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2, fontWeight = FontWeight.SemiBold)
                             }
                         }
+                        Hairline()
                     }
                 }
-                Hairline()
             }
+            if (choices.kind != null) TextButton({ choices.kind = null }) { Text(stringResource(R.string.inspect_all_holdings)) }
             StatGrid(view.holdStats)
             view.currencies?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted) }
         }
@@ -690,29 +770,32 @@ private fun MadeOf(view: PageView, choices: PageChoices, modifier: Modifier = Mo
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun HoldingsList(view: PageView, choices: PageChoices, modifier: Modifier = Modifier) {
-    val shown = if (choices.all) view.holdings else view.holdings.take(HoldingsPage.FIRST)
-    val more = view.holdings.size - HoldingsPage.FIRST
+    // The rows of the part picked on the ring, by the same keys as its slices: cash and interest owed too, under Cash and Accrued.
+    val matched = view.holdings.inPart(choices.grouping, choices.kind)
+    val others = view.others.inPart(choices.grouping, choices.kind)
+    val shown = if (choices.all) matched else matched.take(HoldingsPage.FIRST)
+    val more = matched.size - HoldingsPage.FIRST
     val seen = rememberSaveable { mutableStateOf(false) }
     val grow = !seen.value
     LaunchedEffect(Unit) { seen.value = true }
     ListCard(modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
         if (view.count > 0) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(countText(R.plurals.ibkr_holdings, view.count), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = ur.text)
-            if (view.holdings.size > 1) SortMenu(choices.sort) { choices.sort = it } else Spacer(Modifier.height(40.dp))
+            Text(countText(R.plurals.ibkr_holdings, matched.size), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = ur.text)
+            if (view.holdings.size > 1) SortMenu(choices.sort) { choices.sort = it } else Spacer(Modifier.height(48.dp))
         }
         LookaheadScope {
             val moves = Modifier.animateBounds(this, boundsTransform = BoundsTransform { _, _ -> spring(dampingRatio = .88f, stiffness = Spring.StiffnessMediumLow) })
             Column {
                 shown.forEachIndexed { i, row ->
-                    key(row.key) { HoldingRow(row, divider = i < shown.lastIndex || more > 0 || view.others.isNotEmpty(), grow, moves) }
+                    key(row.key) { HoldingRow(row, divider = i < shown.lastIndex || more > 0 || others.isNotEmpty(), grow, moves, onClick = { choices.selected = row.key }) }
                 }
                 if (more > 0) Column(moves) {
                     Text(if (choices.all) stringResource(R.string.ibkr_show_fewer) else countText(R.plurals.ibkr_show_more, more),
                         Modifier.fillMaxWidth().clickable(role = Role.Button) { choices.all = !choices.all }.padding(horizontal = 16.dp, vertical = 14.dp),
                         style = MaterialTheme.typography.bodyMedium, color = ur.accent, fontWeight = FontWeight.SemiBold)
-                    if (view.others.isNotEmpty()) Hairline()
+                    if (others.isNotEmpty()) Hairline()
                 }
-                view.others.forEachIndexed { i, row -> key(row.key) { HoldingRow(row, divider = i < view.others.lastIndex, grow, moves) } }
+                others.forEachIndexed { i, row -> key(row.key) { HoldingRow(row, divider = i < others.lastIndex, grow, moves) } }
             }
         }
     }
@@ -720,14 +803,21 @@ private fun HoldingsList(view: PageView, choices: PageChoices, modifier: Modifie
 
 /** The order the holdings are listed in, as a small menu by their count. */
 @Composable
-private fun SortMenu(sort: String, onSort: (String) -> Unit) {
-    val options = listOf("value" to stringResource(R.string.ibkr_value), "gain" to stringResource(R.string.ibkr_gain),
-        "rate" to stringResource(R.string.ibkr_return), "name" to stringResource(R.string.ibkr_holding))
+private fun SortMenu(sort: String, onSort: (String) -> Unit) = SortMenu(listOf("value" to stringResource(R.string.ibkr_value), "gain" to stringResource(R.string.ibkr_gain),
+    "rate" to stringResource(R.string.ibkr_return), "name" to stringResource(R.string.ibkr_holding)), sort, onSort)
+
+/**
+ * The order a list is in, as a small menu at its heading's end: the order's name in the accent beside
+ * the sort mark, and the [options] under it, the chosen one ticked.
+ */
+@Composable
+internal fun SortMenu(options: List<Pair<String, String>>, sort: String, onSort: (String) -> Unit, modifier: Modifier = Modifier) {
     val label = stringResource(R.string.sort_label)
     var open by remember { mutableStateOf(false) }
-    Box {
-        Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClickLabel = label) { open = true }.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+    val enabled = !LocalStale.current
+    Box(modifier) {
+        Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).clickable(enabled = enabled, role = Role.Button, onClickLabel = label) { open = true }
+            .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Outlined.Sort, label, Modifier.size(18.dp), tint = ur.accent)
             Spacer(Modifier.width(6.dp))
             Text(options.firstOrNull { it.first == sort }?.second.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -758,12 +848,7 @@ internal fun HoldingRow(row: app.urbudget.nativeapp.HoldingRowModel, divider: Bo
     Column(modifier.background(if (LocalSheet.current) ur.surface2 else ur.surface)) {
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
         .padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
-        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = if (ur.dark) .2f else .14f)).padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center) {
-            if (row.mark != null) BasicText(Money.own(row.mark), style = TextStyle(color = tint, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center), maxLines = 1,
-                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp, stepSize = .5.sp))
-            else Icon(Icons.Outlined.Schedule, null, Modifier.size(20.dp), tint = tint)
-        }
+        HoldingTile(row.mark, tint)
         Column(Modifier.padding(start = 12.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

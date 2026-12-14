@@ -273,6 +273,42 @@ class EngineEditUiTest {
         finish("U6")
     }
 
+    @Test fun reimburseCardPurchaseAndReverseItsDeposit() {
+        tab(1)
+        val original = budget().rows("transactions").first {
+            Edits.plain(it) && it.text("accountId") == "visa" && it.getLong("amount") < 0 && it.rows("splits").single().text("categoryId").isNotEmpty()
+        }
+        val id = original.text("id")
+        fun balance() = vm.state.value.summary!!.row("accounts", "visa")!!.getLong("balance")
+        val before = balance()
+        reach(id)
+        compose.onNodeWithTag("tx:$id").performClick()
+        fun openReimburse() {
+            waitForTag("tx-reimburse")
+            compose.onNodeWithTag("tx-reimburse").performScrollTo().performClick()
+        }
+        openReimburse()
+        waitForTag("reimburse-account")
+        compose.onNodeWithTag("reimburse-account").assert(hasAnyDescendant(hasText("Visa", substring = true)))
+        compose.onNodeWithTag("reimburse-from").assert(hasAnyDescendant(hasText(original.text("payee"), substring = true)))
+        press(words(R.string.reimburse_record))
+        finish("Reimburse card purchase")
+        val back = budget().rows("transactions").single { t -> t.rows("splits").any { it.text("reimburses") == id } }
+        assertEquals("visa", back.text("accountId"))
+        assertEquals(original.text("payee"), back.text("payee"))
+        assertEquals(original.rows("splits").single().text("categoryId"), back.rows("splits").single().text("categoryId"))
+        assertEquals(before - original.getLong("amount"), balance())
+        openReimburse()
+        waitForTag("reimbursement:${back.text("id")}")
+        press(words(R.string.common_delete))
+        waitForTag("reimburse-delete")
+        compose.onNodeWithTag("reimburse-delete").performClick()
+        finish("Delete reimbursement deposit")
+        assertNull(row(back.text("id")))
+        assertNotNull(row(id))
+        assertEquals(before, balance())
+    }
+
     @Test fun u07SplittingARow() {
         tab(1)
         val line = budget().rows("transactions").filter(Edits::plain).filter { it.getLong("amount") <= -2_000 }.maxBy { it.text("date") }

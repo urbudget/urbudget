@@ -365,11 +365,19 @@ pub struct CategorySummary {
     pub needed: i64,
     #[serde(default)]
     pub upcoming: i64,
-    /// Like-for-like funding amounts for the target meter (monthly funding, or TB balance).
+    /// Like-for-like amounts for monthly funding and quick assign (or TB balance).
     #[serde(default)]
     pub target_funding_required: i64,
     #[serde(default)]
     pub target_funding_funded: i64,
+    /// Percentage of the whole target period. Absent for inactive or snoozed targets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_progress: Option<u8>,
+    /// Exact amounts behind the meter. Monthly funding can be complete well before this period ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_period: Option<TargetPeriod>,
+    #[serde(default)]
+    pub available_indicator: AvailableIndicator,
     /// What the target asks for in this month before carryover and this month's assignments:
     /// a refill's whole amount, a weekly target's weeks, a dated target's monthly share. The
     /// month's targets total these, for comparing with expected income.
@@ -378,6 +386,34 @@ pub struct CategorySummary {
     /// When this month's target funding is due, for the target text ("needed by the 31st").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_due: Option<TargetDue>,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TargetPeriod {
+    pub funded: i64,
+    pub total: i64,
+}
+impl TargetPeriod {
+    pub fn percent(self) -> u8 {
+        // Floor the ratio so the last cent still matters.
+        if self.total <= 0 { return 0; }
+        (i128::from(self.funded.clamp(0, self.total)) * 100 / i128::from(self.total)) as u8
+    }
+}
+
+/// The primary reason for the Available pill. A warning can take the place of the
+/// target icon without erasing the target's progress or changing funding amounts.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AvailableIndicator {
+    #[default]
+    None,
+    Cash,
+    Credit,
+    Scheduled,
+    Snoozed,
+    Payment,
+    Progress,
+    Met,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -433,7 +469,8 @@ impl Summary {
         let accounts_safe = self.accounts.iter().all(|a| [a.balance, a.cleared, a.uncleared].into_iter().all(safe));
         let categories_safe = self.categories.iter().all(|c| [c.assigned, c.activity, c.available, c.carried,
             c.credit_overspending, c.needed, c.upcoming, c.target_funding_required, c.target_funding_funded,
-            c.month_target].into_iter().all(safe));
+            c.month_target].into_iter().all(safe)
+            && c.target_period.is_none_or(|p| safe(p.funded) && safe(p.total)));
         // These columns are also summed in the inspector. Individually safe rows are
         // insufficient when several large obligations share a month.
         let columns_safe = [
