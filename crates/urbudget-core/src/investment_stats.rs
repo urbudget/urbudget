@@ -292,14 +292,14 @@ pub fn instrument(code: &str, sub_kind: &str, put_call: &str) -> &'static str {
     let sub = sub_kind.trim().to_ascii_uppercase();
     let side = put_call.trim().to_ascii_uppercase();
     match code {
+        "STK" | "FUND" if sub == "ETF" => "ETF",
+        "STK" | "FUND" if matches!(sub.as_str(), "CLOSED-END FUND" | "CEF") => "Closed-end fund",
         "STK" => match sub.as_str() {
-            "ETF" => "ETF",
             "ETN" => "Exchange-traded note",
             "REIT" => "REIT",
             "ADR" | "GDR" => "Depositary receipt",
             "PREFERRED" => "Preferred share",
             "RIGHT" => "Right",
-            "CLOSED-END FUND" => "Closed-end fund",
             _ => "Stock",
         },
         "BILL" => "Treasury bill",
@@ -313,6 +313,8 @@ pub fn instrument(code: &str, sub_kind: &str, put_call: &str) -> &'static str {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Part {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub key: String,
     pub value: i64,
     pub share: f64,
@@ -327,7 +329,7 @@ fn parts(sums: Vec<(String, i64)>) -> Vec<Part> {
     let mut out: Vec<Part> = sums
         .into_iter()
         .filter(|(_, value)| *value != 0)
-        .map(|(key, value)| Part { key, value, share: if total > 0 { value as f64 / total as f64 } else { 0.0 }, amount: None })
+        .map(|(key, value)| Part { parent: None, key, value, share: if total > 0 { value as f64 / total as f64 } else { 0.0 }, amount: None })
         .collect();
     out.sort_by(|a, b| b.value.cmp(&a.value));
     out
@@ -338,11 +340,17 @@ fn add(sums: &mut Vec<(String, i64)>, key: &str, value: i64) {
         None => sums.push((key.to_string(), value)),
     }
 }
+fn class(p: &Holding) -> (&'static str, &'static str) {
+    match instrument(&p.kind, &p.sub_kind, &p.put_call) {
+        "ETF" | "Closed-end fund" => kind("FUND"),
+        _ => kind(&p.kind),
+    }
+}
 /// Holdings' values added up by kind, under the group names of `kind`, in the order first met.
 pub fn kinds(positions: &[Holding]) -> Vec<(String, i64)> {
     let mut sums = vec![];
     for p in positions {
-        add(&mut sums, kind(&p.kind).0, p.value);
+        add(&mut sums, class(p).0, p.value);
     }
     sums
 }
@@ -366,6 +374,7 @@ fn accrued(held: &Holdings) -> i64 {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Totals {
+    pub by_instrument: Vec<Part>,
     /// What the positions cost and have gained, over the ones the broker gives a cost for,
     /// and that gain as a share of the cost.
     pub cost: Option<i64>,
@@ -375,6 +384,21 @@ pub struct Totals {
     /// The account by kind of holding (the group keys of `kind`, "Cash", "Accrued") and by currency.
     pub by_kind: Vec<Part>,
     pub by_currency: Vec<Part>,
+}
+fn instruments<'a>(positions: impl Iterator<Item = &'a Holding>) -> Vec<Part> {
+    let mut sums = vec![];
+    let mut parents = HashMap::new();
+    for p in positions {
+        let (group, _) = class(p);
+        let label = instrument(&p.kind, &p.sub_kind, &p.put_call);
+        let label = if label.is_empty() { group } else { label };
+        add(&mut sums, label, p.value);
+        parents.insert(label, group);
+    }
+    parts(sums).into_iter().map(|mut p| {
+        p.parent = parents.get(p.key.as_str()).map(|s| s.to_string());
+        p
+    }).collect()
 }
 pub fn totals(held: &Holdings) -> Totals {
     let priced: Vec<(i64, i64)> = held.positions.iter().filter_map(|p| Some((p.cost?, p.gain?))).collect();
@@ -392,6 +416,7 @@ pub fn totals(held: &Holdings) -> Totals {
         add(&mut by_kind, "Accrued", held.other);
     }
     Totals {
+        by_instrument: instruments(held.positions.iter()),
         cost: (!priced.is_empty()).then_some(cost),
         unrealised: (!priced.is_empty()).then_some(unrealised),
         unrealised_rate: (!priced.is_empty() && cost > 0).then(|| unrealised as f64 / cost as f64),
@@ -446,6 +471,8 @@ pub struct Period {
 /// A holding as the page lists it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Row {
+    pub key: String,
+    pub cost: Option<i64>,
     pub symbol: String,
     pub name: String,
     /// What a group of its kind is called, and one of them ("Stocks", "Stock").
@@ -534,10 +561,12 @@ pub fn page(b: &Budget, account: &str) -> Option<Page> {
         .positions
         .iter()
         .map(|p| Row {
+            key: holding_key(&p.isin, &p.conid, &p.symbol, &p.name, &p.currency),
+            cost: p.cost,
             symbol: p.symbol.clone(),
             name: name(p),
-            group: kind(&p.kind).0,
-            one: kind(&p.kind).1,
+            group: class(p).0,
+            one: class(p).1,
             instrument: instrument(&p.kind, &p.sub_kind, &p.put_call),
             currency: p.currency.clone(),
             quantity: p.quantity.clone(),
@@ -604,7 +633,16 @@ pub struct Span {
 /// One month of the range: the accounts' balances at its end, as Net worth has them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MonthlySplit {
+    pub start: i64,
+    pub put: i64,
+    pub gain: i64,
+}
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MonthValue {
+    pub rate: Option<f64>,
+    pub split: BTreeMap<String, MonthlySplit>,
     pub month: String,
     pub value: i64,
     /// The accounts' market changes in the month, and the rest of what the value moved by.
@@ -624,6 +662,8 @@ pub struct Slice {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Parts {
+    pub funds: bool,
+    pub coverage: &'static str,
     pub month: String,
     /// The day the split is from.
     pub as_of: String,
@@ -668,7 +708,27 @@ pub struct AccountSpan {
 /// What the accounts hold today, added up.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Component {
+    pub account_id: String,
+    pub holding_key: Option<String>,
+    pub kind: String,
+    pub instrument: String,
+    pub currency: String,
+    pub source: &'static str,
+    pub value: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Allocation {
+    pub net: i64,
+    pub balance: i64,
+    pub positive_total: i64,
+    pub margin: i64,
+    pub short_value: i64,
+    pub value_only: i64,
+    pub by_instrument: Vec<Part>,
+    pub components: Vec<Component>,
     /// The oldest day any account's prices are from.
     pub as_of: String,
     /// The positive parts by kind added up: what the holdings' shares are of.
@@ -690,7 +750,20 @@ pub struct Allocation {
 }
 /// A holding across the accounts that have it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionValue {
+    pub account_id: String,
+    pub value: i64,
+    pub amount: Option<String>,
+    pub currency: String,
+    pub cost: Option<i64>,
+    pub gain: Option<i64>,
+    pub as_of: String,
+}
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Merged {
+    pub by_account: Vec<PositionValue>,
     /// Its ISIN, else the broker's id for it, else its symbol and currency.
     pub key: String,
     pub symbol: String,
@@ -724,6 +797,9 @@ pub struct Paid {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountIncome {
+    pub income_reported: bool,
+    pub untied: i64,
+    pub months: Vec<EarnedMonth>,
     pub account_id: String,
     pub dividends: i64,
     pub interest: i64,
@@ -749,7 +825,16 @@ pub struct EarnedMonth {
 }
 /// What one holding paid over the range, across the accounts that had it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Payout {
+    pub account_id: String,
+    pub month: String,
+    pub dividends: i64,
+    pub tax: i64,
+}
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HoldingEarned {
+    pub payments: Vec<Payout>,
     /// As `holding_key` names it, so it is the holding's key among `Portfolio::holdings`.
     pub key: String,
     pub symbol: String,
@@ -765,6 +850,7 @@ pub struct HoldingEarned {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Income {
+    pub untied: i64,
     /// Every month of the range.
     pub months: Vec<EarnedMonth>,
     /// Dividends by holding, largest first, from the accounts whose statements name them.
@@ -807,18 +893,20 @@ pub struct Portfolio {
 /// or what it holds now for a month from its prices' on with no snapshot after it. None for a
 /// month whose holdings weren't kept.
 fn made_of(held: &Holdings, month: &str, balance: i64) -> Option<Parts> {
-    let split = |as_of: &str, kinds: Vec<(String, i64)>, cash: i64, accrued: i64| {
+    let split = |funds: bool, as_of: &str, kinds: Vec<(String, i64)>, cash: i64, accrued: i64| {
         let known = kinds.iter().map(|(_, value)| value).sum::<i64>() + cash + accrued;
         let mut by_kind: Vec<Slice> = kinds.into_iter().filter(|(_, value)| *value != 0).map(|(key, value)| Slice { key, value }).collect();
         by_kind.sort_by(|a, b| b.value.cmp(&a.value).then_with(|| a.key.cmp(&b.key)));
-        Parts { month: month.to_string(), as_of: as_of.to_string(), by_kind, cash, accrued, rest: balance - known }
+        let coverage = if by_kind.is_empty() && cash == 0 && accrued == 0 { "balanceOnly" }
+            else if known != balance { "difference" } else { "priced" };
+        Parts { funds, coverage, month: month.to_string(), as_of: as_of.to_string(), by_kind, cash, accrued, rest: balance - known }
     };
-    if let Some(kept) = held.snapshots.iter().find(|s| s.month == month) {
-        return Some(split(&kept.as_of, kept.by_kind.iter().map(|(key, value)| (key.clone(), *value)).collect(), kept.cash, kept.other));
+    if let Some(kept) = held.snapshots.iter().find(|s| s.month == month && (s.as_of != held.as_of || s.total != held.total || s.funds)) {
+        return Some(split(kept.funds, &kept.as_of, kept.by_kind.iter().map(|(key, value)| (key.clone(), *value)).collect(), kept.cash, kept.other));
     }
     let newest = held.snapshots.iter().map(|s| s.month.as_str()).max().unwrap_or("");
     let priced = held.as_of.get(..7).unwrap_or(&held.as_of);
-    (month > newest && month >= priced).then(|| split(&held.as_of, kinds(&held.positions), held.cash.iter().map(|c| c.value).sum(), held.other))
+    (month >= newest && month >= priced).then(|| split(true, &held.as_of, kinds(&held.positions), held.cash.iter().map(|c| c.value).sum(), held.other))
 }
 
 /// What an account owed its broker at a month's end: its cash there when that is below zero, a
@@ -862,16 +950,17 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
     let place: HashMap<&str, usize> = held.iter().enumerate().map(|(i, h)| (h.account_id.as_str(), i)).collect();
     let slot: HashMap<&str, usize> = months.iter().enumerate().map(|(i, m)| (m.as_str(), i)).collect();
     let mut balance: Vec<i64> = held.iter().map(|h| b.accounts.iter().find(|a| a.id == h.account_id).map_or(0, |a| a.opening_balance)).collect();
+    let mut current = balance.clone();
     let mut moved = vec![vec![0_i64; held.len()]; months.len()];
     let mut market = moved.clone();
     for t in ledger::transactions(b) {
         let month = t.date.get(..7).unwrap_or("");
-        if month > last {
-            continue;
-        }
+
         let at = slot.get(month).copied();
         for (account, amount) in [(Some(t.account_id.as_str()), t.amount), (t.transfer_account_id.as_deref(), -t.amount)] {
             let Some(i) = account.and_then(|id| place.get(id)).copied() else { continue };
+            current[i] += amount;
+            if month > last { continue; }
             match at {
                 Some(m) => moved[m][i] += amount,
                 None => balance[i] += amount,
@@ -903,8 +992,9 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
     let mut last_value = start;
     let mut by_month = vec![];
     for (m, month) in months.iter().enumerate() {
-        let mut row = MonthValue { month: month.clone(), value: 0, gain: 0, put: 0, realised: realised_in[m], by_account: BTreeMap::new() };
+        let mut row = MonthValue { rate: None, split: BTreeMap::new(), month: month.clone(), value: 0, gain: 0, put: 0, realised: realised_in[m], by_account: BTreeMap::new() };
         for (i, h) in held.iter().enumerate() {
+            let opening = if joined[i].get(..7).is_some_and(|d| d < month.as_str()) { running[i] } else { 0 };
             running[i] += moved[m][i];
             if joined[i].get(..7).is_none_or(|began| began > month.as_str()) {
                 continue;
@@ -912,6 +1002,7 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
             row.value += running[i];
             row.gain += market[m][i];
             gains[i] += market[m][i];
+            row.split.insert(h.account_id.clone(), MonthlySplit { start: opening, put: running[i] - opening - market[m][i], gain: market[m][i] });
             row.by_account.insert(h.account_id.clone(), running[i]);
         }
         row.put = row.value - last_value - row.gain;
@@ -965,6 +1056,19 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
     }
     let (end, gain): (i64, i64) = (accounts.iter().map(|a| a.end).sum(), gains.iter().sum());
     let rate = began.zip(ended).and_then(|(from, to)| dietz(start, gain, put_in.iter().map(|(day, amount)| (day.as_str(), *amount)), from, to));
+    // Reuse the dated flows and the last actual valuation available at each
+    // cutoff. A month with no prices must not silently lengthen the period.
+    let mut cumulative = 0;
+    for row in &mut by_month {
+        cumulative += row.gain;
+        let through_month = |d: &str| d.get(..7).is_some_and(|m| m <= row.month.as_str());
+        let last_price = held.iter().filter_map(|h| {
+            let count = h.values.partition_point(|(day, _)| through_month(day));
+            Some(h.values.get(count.checked_sub(1)?)?.0.as_str())
+        }).max();
+        row.rate = began.zip(last_price).and_then(|(from, to)| dietz(start, cumulative,
+            put_in.iter().filter(|(day, _)| through_month(day)).map(|(day, a)| (day.as_str(), *a)), from, to));
+    }
     // A yearly rate is over the days the return is measured on.
     let measured: Vec<(&str, i64)> = put_in.iter().map(|(day, amount)| (day.as_str(), *amount)).collect();
     let length = began.zip(ended).map_or(0, |(from, to)| (days(to) - days(at_work_from(start, &measured, from))).max(0));
@@ -985,6 +1089,17 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
     let (mut cash, mut accrued) = (0, 0);
     let (mut cost, mut unrealised): (Option<i64>, Option<i64>) = (None, None);
     let mut merged: Vec<Merged> = vec![];
+    let mut components = vec![];
+    let mut margin = 0;
+    // Keep persisted payer keys compatible, but never join an ISIN, a contract
+    // and a currency-qualified ticker that happen to have identical text.
+    let identity = |p: &Holding| if !p.isin.is_empty() { "isin" } else if !p.conid.is_empty() { "contract" } else { "symbol" };
+    let mut sources = HashMap::new();
+    for p in held.iter().flat_map(|h| &h.positions) {
+        let key = holding_key(&p.isin, &p.conid, &p.symbol, &p.name, &p.currency);
+        let source = sources.entry(key).or_insert(identity(p));
+        if *source != identity(p) { *source = "mixed"; }
+    }
     // What each currency's part is in that currency, while every piece of it is known: a
     // holding's or cash's own amount, or, in the budget's currency, its value.
     let mut in_currency: Vec<(String, Option<String>)> = vec![];
@@ -997,6 +1112,10 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
     };
     for h in &held {
         let sums = totals(h);
+        margin += (-sums.cash).max(0);
+        let mut component = |holding_key, kind: &str, instrument: &str, currency: &str, source, value| {
+            components.push(Component { account_id: h.account_id.clone(), holding_key, kind: kind.into(), instrument: instrument.into(), currency: currency.into(), source, value });
+        };
         let invested: i64 = h.positions.iter().map(|p| p.value).sum();
         for (key, value) in kinds(&h.positions) {
             add(&mut by_kind, &key, value);
@@ -1006,6 +1125,7 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
             add_in(&p.currency, &p.amount, p.value);
         }
         for c in &h.cash {
+            component(None, "Cash", "Cash", &c.currency, "cash", c.value);
             add(&mut by_kind, "Cash", c.value);
             add(&mut by_currency, &c.currency, c.value);
             add_in(&c.currency, &c.amount, c.value);
@@ -1013,6 +1133,8 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
         let rest = h.total - invested - sums.cash - h.other;
         for (key, value) in [("Accrued", h.other), (kind("").0, rest)] {
             if value != 0 {
+                let source = if key == "Accrued" { "accrued" } else if h.positions.is_empty() && h.cash.is_empty() { "balanceOnly" } else { "difference" };
+                component(None, key, key, &h.currency, source, value);
                 add(&mut by_kind, key, value);
                 add(&mut by_currency, &h.currency, value);
                 // Accrued income is in the account's own currency: its value turned back with
@@ -1030,12 +1152,19 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
         }
         for p in &h.positions {
             let key = holding_key(&p.isin, &p.conid, &p.symbol, &p.name, &p.currency);
-            let both = |a: Option<i64>, b: Option<i64>| if a.is_none() && b.is_none() { None } else { Some(a.unwrap_or(0) + b.unwrap_or(0)) };
+            let key = if sources[&key] == "mixed" { format!("{}:{key}", identity(p)) } else { key };
+            component(Some(key.clone()), class(p).0, instrument(&p.kind, &p.sub_kind, &p.put_call), &p.currency, "position", p.value);
+            let position = PositionValue {
+                account_id: h.account_id.clone(), value: p.value, currency: p.currency.clone(),
+                amount: (!p.amount.is_empty()).then(|| p.amount.clone()), cost: p.cost, gain: p.gain, as_of: h.as_of.clone(),
+            };
+            let both = |a: Option<i64>, b: Option<i64>| Some(a? + b?);
             let amount = (!p.amount.is_empty()).then(|| p.amount.clone());
             match merged.iter_mut().find(|row| row.key == key) {
                 Some(row) => {
                     // Added up only while every account's is known and in the same currency.
                     row.amount = row.amount.as_deref().zip(amount.as_deref()).filter(|_| row.currency == p.currency).and_then(|(a, b)| crate::flex::add_plain(a, b));
+                    row.by_account.push(position);
                     row.value += p.value;
                     row.cost = both(row.cost, p.cost);
                     row.gain = both(row.gain, p.gain);
@@ -1044,11 +1173,12 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
                     }
                 }
                 None => merged.push(Merged {
+                    by_account: vec![position],
                     key,
                     symbol: p.symbol.clone(),
                     name: if p.name.is_empty() { p.symbol.clone() } else { p.name.clone() },
-                    group: kind(&p.kind).0,
-                    one: kind(&p.kind).1,
+                    group: class(p).0,
+                    one: class(p).1,
                     instrument: instrument(&p.kind, &p.sub_kind, &p.put_call),
                     currency: p.currency.clone(),
                     value: p.value,
@@ -1064,17 +1194,27 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
     }
     // Largest first, each a share of the list's positive parts; what is owed is listed and is no share.
     let shares = |sums: Vec<(String, i64)>| parts(sums).into_iter().map(|part| Part { share: part.share.max(0.0), ..part }).collect::<Vec<_>>();
-    let whole: i64 = by_kind.iter().map(|(_, value)| *value).filter(|value| *value > 0).sum();
+    let legacy: i64 = by_kind.iter().map(|(_, value)| *value).filter(|value| *value > 0).sum();
+    let whole: i64 = components.iter().map(|c| c.value.max(0)).sum();
     let share = |value: i64| if whole > 0 && value > 0 { value as f64 / whole as f64 } else { 0.0 };
     merged.sort_by(|a, b| b.value.cmp(&a.value).then_with(|| a.key.cmp(&b.key)));
     for row in &mut merged {
+        if row.cost.is_none() { row.gain = None; }
         row.rate = row.gain.zip(row.cost.filter(|cost| *cost != 0)).map(|(gain, cost)| gain as f64 / cost.abs() as f64);
         row.share = share(row.value);
         row.amount = row.amount.as_deref().map(|amount| in_minor_units(amount, &row.currency));
     }
     let allocation = Allocation {
         as_of: held.iter().map(|h| h.as_of.as_str()).min().unwrap_or("").to_string(),
-        total: whole,
+        total: legacy,
+        net: components.iter().map(|c| c.value).sum(),
+        balance: current.iter().sum(),
+        positive_total: whole,
+        margin,
+        short_value: components.iter().filter(|c| c.source == "position").map(|c| (-c.value).max(0)).sum(),
+        value_only: components.iter().filter(|c| c.source == "balanceOnly").map(|c| c.value).sum(),
+        by_instrument: instruments(held.iter().flat_map(|h| h.positions.iter())),
+        components,
         count: merged.len(),
         cash,
         accrued,
@@ -1097,10 +1237,11 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
     // month, when the statement's period meets the range.
     let one_figure = |h: &Holdings| h.commissions.clone().filter(|paid| h.trades.is_empty() && paid.from.as_str() <= through && paid.to.as_str() > before);
     let mut by_account: Vec<AccountIncome> = vec![];
-    for h in held.iter().filter(|h| !h.income.is_empty()) {
+    for h in &held {
         let by_month = h.trades.iter().filter(|row| slot.contains_key(row.month.as_str())).map(|row| row.commissions).reduce(|sum, paid| sum + paid);
         let commissions = by_month.or_else(|| one_figure(h).map(|paid| paid.amount));
-        let mut own = AccountIncome { account_id: h.account_id.clone(), commissions, ..AccountIncome::default() };
+        if h.income.is_empty() && commissions.is_none() { continue; }
+        let mut own = AccountIncome { income_reported: !h.income.is_empty(), account_id: h.account_id.clone(), commissions, ..AccountIncome::default() };
         for row in &h.income {
             let Some(sum) = slot.get(row.month.as_str()).map(|m| &mut earned[*m]) else { continue };
             sum.dividends += row.dividends;
@@ -1114,19 +1255,29 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
             own.fees += row.fees;
             own.other += row.other;
         }
+        for month in &months {
+            let income = h.income.iter().find(|r| r.month == *month);
+            let commissions = h.trades.iter().find(|r| r.month == *month).map(|r| r.commissions);
+            if income.is_none() && commissions.is_none() { continue; }
+            let r = income.cloned().unwrap_or_default();
+            own.months.push(EarnedMonth { month: month.clone(), commissions, dividends: r.dividends, tax: r.tax, interest: r.interest, fees: r.fees, other: r.other });
+        }
+        own.untied = own.dividends - h.income_by.iter().filter(|r| slot.contains_key(r.month.as_str())).map(|r| r.dividends).sum::<i64>();
         by_account.push(own);
     }
     // By holding, with what each is worth today where it is still among the holdings.
     let mut by_holding: Vec<HoldingEarned> = vec![];
-    for row in held.iter().flat_map(|h| &h.income_by).filter(|row| slot.contains_key(row.month.as_str())) {
+    for (h, row) in held.iter().filter(|h| !h.income.is_empty()).flat_map(|h| h.income_by.iter().map(move |r| (h,r))).filter(|(_, row)| slot.contains_key(row.month.as_str())) {
+        let payment = Payout { account_id: h.account_id.clone(), month: row.month.clone(), dividends: row.dividends, tax: row.tax };
         match by_holding.iter_mut().find(|sum| sum.key == row.key) {
             Some(sum) => {
+                sum.payments.push(payment);
                 sum.dividends += row.dividends;
                 sum.tax += row.tax;
             }
             None => {
                 let value = merged.iter().find(|h| h.key == row.key).map(|h| h.value);
-                by_holding.push(HoldingEarned { key: row.key.clone(), symbol: row.symbol.clone(), name: row.name.clone(), dividends: row.dividends, tax: row.tax, value, yielded: None });
+                by_holding.push(HoldingEarned { payments: vec![payment], key: row.key.clone(), symbol: row.symbol.clone(), name: row.name.clone(), dividends: row.dividends, tax: row.tax, value, yielded: None });
             }
         }
     }
@@ -1146,8 +1297,9 @@ pub fn portfolio(b: &Budget, f: &reports::Filter) -> Result<Portfolio, String> {
         })
         .collect();
     let average = if valued.is_empty() { 0.0 } else { valued.iter().sum::<i64>() as f64 / valued.len() as f64 };
-    let ids = |keep: bool| held.iter().filter(|h| reports_income(h) == keep).map(|h| h.account_id.clone()).collect::<Vec<_>>();
+    let ids = |keep: bool| held.iter().filter(|h| reports_income(h) == keep && (keep || !by_account.iter().any(|a| a.account_id == h.account_id))).map(|h| h.account_id.clone()).collect::<Vec<_>>();
     let income = Income {
+        untied: by_account.iter().map(|a| a.untied).sum(),
         dividends,
         interest,
         tax: sum(|m| m.tax),
@@ -1213,7 +1365,7 @@ pub fn csv(b: &Budget, report: &Portfolio) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
         }
     }
-    if !report.income.reporting.is_empty() {
+    if !report.income.by_account.is_empty() {
         w.write_record([""; 4]).map_err(|e| e.to_string())?;
         let mut header = vec!["Month", "Dividends", "Interest", "Tax", "Fees", "Other"];
         header.extend(commissions.then_some("Commissions"));
@@ -1275,8 +1427,8 @@ mod tests {
                 position("T", "Note", "BOND", "USD", 492_500, None, None),
             ],
             cash: vec![
-                CashHolding { currency: "USD".into(), amount: "820".into(), value: 82_000 },
-                CashHolding { currency: "SAR".into(), amount: "1500".into(), value: 40_000 },
+                CashHolding { extra: Default::default(), currency: "USD".into(), amount: "820".into(), value: 82_000 },
+                CashHolding { extra: Default::default(), currency: "SAR".into(), amount: "1500".into(), value: 40_000 },
             ],
             other: 1_250,
             values: series(&[("2025-12-31", 2_000_000), ("2026-09-30", 2_422_000), ("2026-10-30", 2_550_000), ("2026-11-12", 2_690_000), ("2026-11-13", 2_701_250)]),
@@ -1287,7 +1439,7 @@ mod tests {
                 MonthIncome { month: "2026-10".into(), interest: 120, fees: -1_000, ..Default::default() },
                 MonthIncome { month: "2026-11".into(), dividends: 650, tax: -98, ..Default::default() },
             ],
-            commissions: Some(Commissions { from: "2025-11-14".into(), to: "2026-11-13".into(), amount: -350 }),
+            commissions: Some(Commissions { extra: Default::default(), from: "2025-11-14".into(), to: "2026-11-13".into(), amount: -350 }),
             ..Default::default()
         }
     }
@@ -1539,8 +1691,8 @@ mod tests {
                 finer("", "P", "-500.00", Holding { conid: "700123456".into(), ..position("SPY 260116P00500000", "SPY put", "OPT", "USD", -50_000, Some(-40_000), Some(-10_000)) }),
             ],
             cash: vec![
-                CashHolding { currency: "USD".into(), amount: "4000".into(), value: 400_000 },
-                CashHolding { currency: "SAR".into(), amount: "1406.25".into(), value: 37_500 },
+                CashHolding { extra: Default::default(), currency: "USD".into(), amount: "4000".into(), value: 400_000 },
+                CashHolding { extra: Default::default(), currency: "SAR".into(), amount: "1406.25".into(), value: 37_500 },
             ],
             other: 12_500,
             values: series(&[
@@ -1556,12 +1708,14 @@ mod tests {
                 MonthIncome { month: "2026-06".into(), dividends: 4_500, tax: -675, ..Default::default() },
                 MonthIncome { month: "2026-09".into(), interest: 800, fees: -1_000, ..Default::default() },
             ],
-            commissions: Some(Commissions { from: "2025-11-18".into(), to: "2026-11-17".into(), amount: -2_350 }),
+            commissions: Some(Commissions { extra: Default::default(), from: "2025-11-18".into(), to: "2026-11-17".into(), amount: -2_350 }),
             synced_at: String::new(),
             missing: vec!["Transfers".into()],
             // What it held at the end of 2025 was kept; nothing in between was.
             snapshots: vec![
                 investments::MonthEnd {
+                    extra: Default::default(),
+                    funds: false,
                     month: "2025-12".into(),
                     as_of: "2025-12-31".into(),
                     total: 4_100_000,
@@ -1572,6 +1726,8 @@ mod tests {
                     unrealised: Some(350_000),
                 },
                 investments::MonthEnd {
+                    extra: Default::default(),
+                    funds: false,
                     month: "2026-11".into(),
                     as_of: "2026-11-17".into(),
                     total: 5_300_000,
@@ -1598,18 +1754,18 @@ mod tests {
                 // Its statement gave no value in its own currency for this one.
                 identified("US5949181045", position("MSFT", "Microsoft", "STK", "USD", 430_000, Some(400_000), Some(30_000))),
             ],
-            cash: vec![CashHolding { currency: "USD".into(), amount: "1200".into(), value: 120_000 }],
+            cash: vec![CashHolding { extra: Default::default(), currency: "USD".into(), amount: "1200".into(), value: 120_000 }],
             values: series(&[("2026-08-03", 1_000_000), ("2026-08-31", 1_030_000), ("2026-09-30", 1_010_000), ("2026-10-30", 1_060_000), ("2026-11-17", 1_250_000)]),
             flows: Some(series(&[("2026-08-03", 1_000_000), ("2026-11-03", 150_000)])),
             income: vec![MonthIncome { month: "2026-10".into(), dividends: 700, tax: -105, ..Default::default() }],
-            commissions: Some(Commissions { from: "2026-08-03".into(), to: "2026-11-17".into(), amount: -420 }),
+            commissions: Some(Commissions { extra: Default::default(), from: "2026-08-03".into(), to: "2026-11-17".into(), amount: -420 }),
             // Its statements list its trades and name the holding each dividend was paid on;
             // Long term's do neither. One of the three has been sold since.
             trades: [("2026-08", 0, -120, 2), ("2026-09", -8_000, -60, 1), ("2026-10", 25_000, -150, 3), ("2026-11", 0, -90, 1)]
-                .map(|(month, realised, commissions, count)| investments::MonthTrades { month: month.into(), realised, commissions, count })
+                .map(|(month, realised, commissions, count)| investments::MonthTrades { extra: Default::default(), month: month.into(), realised, commissions, count })
                 .to_vec(),
             income_by: [("IE00BK5BQT80", "VWRA", "World fund", 400, -60), ("US5949181045", "MSFT", "Microsoft", 200, -30), ("US67066G1040", "NVDA", "Nvidia", 100, -15)]
-                .map(|(key, symbol, name, dividends, tax)| investments::HoldingIncome { month: "2026-10".into(), key: key.into(), symbol: symbol.into(), name: name.into(), dividends, tax })
+                .map(|(key, symbol, name, dividends, tax)| investments::HoldingIncome { extra: Default::default(), month: "2026-10".into(), key: key.into(), symbol: symbol.into(), name: name.into(), dividends, tax })
                 .to_vec(),
             ..Default::default()
         };
@@ -1767,7 +1923,7 @@ mod tests {
             ("FOP", "", "P", "Put option"),
             ("WAR", "", "c", "Call option"),
             ("OPT", "", "", "Option"),
-            ("FUND", "ETF", "", "Fund"),
+            ("FUND", "ETF", "", "ETF"),
             ("FUT", "", "", "Future"),
             ("CASH", "", "", "Currency"),
             ("CRYPTO", "", "", "Crypto"),
@@ -1887,7 +2043,7 @@ mod tests {
             ("ETF", Some("32000.00")), ("Stock", Some("9000.00")), ("Government bond", Some("8000.00")), ("Put option", Some("-500.00")),
         ]);
         let row = serde_json::to_value(&page.holdings[0]).unwrap();
-        assert_eq!((row["instrument"].as_str(), row["amount"].as_str(), row["one"].as_str()), (Some("ETF"), Some("32000.00"), Some("Stock")));
+        assert_eq!((row["instrument"].as_str(), row["amount"].as_str(), row["one"].as_str()), (Some("ETF"), Some("32000.00"), Some("Fund")));
         // An entry stored before these were kept reads, and says what it is from its kind alone.
         let mut old = crate::test_support::sample();
         let mut entry = serde_json::to_value(held()).unwrap();
@@ -1911,7 +2067,7 @@ mod tests {
         let pairs = |parts: &[Part]| parts.iter().map(|p| (p.key.as_str().to_owned(), p.value)).collect::<Vec<_>>();
         let named = |rows: &[(&str, i64)]| rows.iter().map(|(key, value)| (key.to_string(), *value)).collect::<Vec<_>>();
         // A value nothing breaks down (Pension's) is holdings of no known kind.
-        assert_eq!(pairs(&held.by_kind), named(&[("Stocks", 5_230_000), ("Holdings", 2_300_000), ("Funds", 1_144_000), ("Bonds", 1_135_500), ("Cash", 585_000), ("Accrued", 12_500), ("Options", -50_000)]));
+        assert_eq!(pairs(&held.by_kind), named(&[("Funds", 5_044_000), ("Holdings", 2_300_000), ("Stocks", 1_330_000), ("Bonds", 1_135_500), ("Cash", 585_000), ("Accrued", 12_500), ("Options", -50_000)]));
         assert_eq!(pairs(&held.by_account), named(&[("broker", 5_300_000), ("pension", 2_300_000), ("euro", 1_507_000), ("trading", 1_250_000)]));
         assert_eq!(pairs(&held.by_currency), named(&[("USD", 8_812_500), ("EUR", 1_507_000), ("SAR", 37_500)]));
         // Every list adds up to the accounts' values, and its shares to the whole of its positive parts.
@@ -1938,7 +2094,7 @@ mod tests {
             ("700123456", "SPY 260116P00500000", -50_000, vec!["broker"]),
         ]);
         let fund = &report.holdings[0];
-        assert_eq!((fund.name.as_str(), fund.group, fund.one, fund.currency.as_str(), fund.cost, fund.gain), ("World fund", "Stocks", "Stock", "USD", Some(3_350_000), Some(550_000)));
+        assert_eq!((fund.name.as_str(), fund.group, fund.one, fund.currency.as_str(), fund.cost, fund.gain), ("World fund", "Funds", "Fund", "USD", Some(3_350_000), Some(550_000)));
         assert!(close(fund.rate, 550_000.0 / 3_350_000.0) && close(Some(fund.share), 3_900_000.0 / 10_407_000.0));
         assert_eq!((report.holdings[3].cost, report.holdings[3].rate, report.holdings[6].share), (None, None, 0.0));
         assert!(close(held.largest_share, 3_900_000.0 / 10_407_000.0) && close(held.top_five_share, 7_174_000.0 / 10_407_000.0));
@@ -2005,7 +2161,7 @@ mod tests {
         let start = broker.start_parts.as_ref().unwrap();
         assert_eq!((start.as_of.as_str(), kinds(start), start.cash, start.accrued, start.rest), ("2025-12-31", vec![("Stocks".to_string(), 3_250_000), ("Bonds".into(), 500_000)], 340_000, 10_000, 0));
         let end = broker.end_parts.as_ref().unwrap();
-        assert_eq!((end.as_of.as_str(), kinds(end), end.cash, end.accrued, end.rest), ("2026-11-17", vec![("Stocks".to_string(), 4_100_000), ("Bonds".into(), 800_000), ("Options".into(), -50_000)], 437_500, 12_500, 0));
+        assert_eq!((end.as_of.as_str(), kinds(end), end.cash, end.accrued, end.rest), ("2026-11-17", vec![("Funds".to_string(), 3_200_000), ("Stocks".to_string(), 900_000), ("Bonds".into(), 800_000), ("Options".into(), -50_000)], 437_500, 12_500, 0));
         // A typed value breaks nothing down: all of it is the rest.
         let typed = pension.start_parts.as_ref().unwrap();
         assert_eq!((kinds(typed), typed.cash, typed.rest), (vec![], 0, 2_000_000));
@@ -2013,7 +2169,7 @@ mod tests {
         assert_eq!((&trading.start_parts, &euro.start_parts), (&None, &None));
         // No snapshot for November: what Trading holds now, from the prices in hand.
         let now = trading.end_parts.as_ref().unwrap();
-        assert_eq!((now.as_of.as_str(), kinds(now), now.cash, now.rest), ("2026-11-17", vec![("Stocks".to_string(), 1_130_000)], 120_000, 0));
+        assert_eq!((now.as_of.as_str(), kinds(now), now.cash, now.rest), ("2026-11-17", vec![("Funds".to_string(), 700_000), ("Stocks".to_string(), 430_000)], 120_000, 0));
         // The euro account's prices are October's: what the balance moved by since is the rest.
         let since = euro.end_parts.as_ref().unwrap();
         assert_eq!((since.as_of.as_str(), kinds(since), since.cash, since.rest), ("2026-10-30", vec![("Funds".to_string(), 1_144_000), ("Bonds".into(), 335_500)], 27_500, 20_000));
@@ -2180,15 +2336,15 @@ mod tests {
         let read = crate::commands::read(&b, "investmentsReport", &params).unwrap();
         assert_eq!(read, serde_json::to_value(portfolio(&b, &fixture_range()).unwrap()).unwrap());
         assert_eq!((read["total"]["put"].as_i64(), read["months"][1]["byAccount"]["euro"].as_i64(), read["accounts"][2]["startParts"].is_null()), (Some(3_255_000), Some(1_375_000), true));
-        assert_eq!((read["accounts"][0]["endParts"]["byKind"][0]["key"].as_str(), read["accounts"][0]["estimatedDays"].as_i64(), read["income"]["yield"].is_f64()), (Some("Stocks"), Some(1), true));
-        assert_eq!((read["allocation"]["topFiveShare"].is_f64(), read["holdings"][0]["one"].as_str(), read["total"]["yearly"].is_null()), (true, Some("Stock"), true));
+        assert_eq!((read["accounts"][0]["endParts"]["byKind"][0]["key"].as_str(), read["accounts"][0]["estimatedDays"].as_i64(), read["income"]["yield"].is_f64()), (Some("Funds"), Some(1), true));
+        assert_eq!((read["allocation"]["topFiveShare"].is_f64(), read["holdings"][0]["one"].as_str(), read["total"]["yearly"].is_null()), (true, Some("Fund"), true));
         assert!(crate::commands::read(&b, "investmentsReport", &json!({"from": "2026-01"})).is_err());
         let file = crate::commands::read(&b, "investmentsCsv", &params).unwrap();
         let lines: Vec<&str> = file.as_str().unwrap().lines().collect();
         assert_eq!(lines[0], "Month,Value,Money put in,Gain,Realised gain,Long term,Pension,Trading,Euro funds");
         // An account's column is empty until it joins, and what trades realised where no statement listed them.
         assert_eq!((lines[1], lines[11]), ("2026-01,61800.00,0.00,800.00,,41800.00,20000.00,,", "2026-11,103770.00,1700.00,3700.00,0.00,53000.00,23000.00,12500.00,15270.00"));
-        assert_eq!(&lines[12..15], [",,,", "Holding,Symbol,Kind,Currency,Value,Cost,Unrealised gain,Share,Accounts", "World fund,VWRA,Stocks,USD,39000.00,33500.00,5500.00,37.5%,\"Long term, Trading\""]);
+        assert_eq!(&lines[12..15], [",,,", "Holding,Symbol,Kind,Currency,Value,Cost,Unrealised gain,Share,Accounts", "World fund,VWRA,Funds,USD,39000.00,33500.00,5500.00,37.5%,\"Long term, Trading\""]);
         assert_eq!(&lines[21..24], [",,,", "Month,Dividends,Interest,Tax,Fees,Other,Commissions", "2026-01,0.00,0.00,0.00,0.00,0.00,"]);
         assert_eq!((lines[25], lines[32]), ("2026-03,40.00,0.00,-6.00,0.00,0.00,", "2026-10,7.00,0.00,-1.05,0.00,0.00,-1.50"));
         assert_eq!(&lines[34..38], [",,,", "Account,Dividends,Interest,Tax,Fees,Other,Commissions", "Long term,85.00,8.00,-12.75,-10.00,0.00,-23.50", "Trading,7.00,0.00,-1.05,0.00,0.00,-4.20"]);
@@ -2240,5 +2396,45 @@ mod tests {
             (Object(x), Object(y)) => x.len() == y.len() && x.iter().all(|(key, x)| y.get(key).is_some_and(|y| same(x, y))),
             _ => a == b,
         }
+    }
+
+    #[test]
+    fn each_pin_ties_to_the_same_report_cut_off_at_that_month() {
+        let b = fixture();
+        let report = portfolio(&b, &fixture_range()).unwrap();
+        for m in &report.months {
+            let partial = portfolio(&b, &range("2026-01", &m.month, &[])).unwrap();
+            assert_eq!(partial.total.rate, m.rate);
+            assert_eq!(partial.allocation.balance, 10_377_000);
+            assert_eq!(m.split.len(), m.by_account.len());
+            for (id, s) in &m.split { assert_eq!(s.start + s.put + s.gain, m.by_account[id]); }
+            assert_eq!(m.split.values().map(|s| s.put).sum::<i64>(), m.put);
+            assert_eq!(m.split.values().map(|s| s.gain).sum::<i64>(), m.gain);
+        }
+        assert_eq!(report.months[7].split["broker"].gain, -30_000);
+        assert_eq!(report.months[7].split["trading"].gain, 30_000);
+        let a = report.allocation;
+        // Margin and short_value are magnitudes. Both are already in net.
+        assert_eq!((a.net, a.positive_total, a.short_value, a.margin), (10_357_000, 10_407_000, 50_000, 0));
+        assert_eq!(report.income.untied, 8500);
+        assert_eq!(report.holdings[0].by_account[1].value, 700_000);
+    }
+
+    #[test]
+    fn older_snapshots_are_not_reclassified_and_costs_require_full_coverage() {
+        let file: serde_json::Value = serde_json::from_str(include_str!("../../../shared/fixtures/investments-report-legacy.json")).unwrap();
+        let mut b: Budget = serde_json::from_value(file["budget"].clone()).unwrap();
+        let trading = b.extra.get_mut(investments::KEY).unwrap().as_array_mut().unwrap().iter_mut().find(|h| h["accountId"]=="trading").unwrap();
+        trading["positions"][0]["cost"] = json!(null);
+        trading["income"] = json!([]);
+        let r = portfolio(&b, &fixture_range()).unwrap();
+        let h = &r.holdings[0];
+        assert_eq!((h.value, h.cost, h.gain, h.rate), (3_900_000, None, None, None));
+        assert_eq!(h.by_account[0].cost, Some(2_700_000));
+        assert_eq!(r.income.by_account[1].commissions, Some(-420));
+        assert!(!r.income.by_account[1].income_reported);
+        assert!(!r.income.silent.contains(&"trading".into()));
+        assert!(!r.accounts[0].start_parts.as_ref().unwrap().funds);
+        assert!(r.accounts[0].end_parts.as_ref().unwrap().funds);
     }
 }

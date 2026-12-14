@@ -171,7 +171,7 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "get_investments_report",
-            description: "How the user's investment accounts did together between two months, the figures Reports shows under Investments: the value at the start and end, the money put in, the gain and the return (the gain over the money at work, each deposit counted for the time it was there; a yearly rate too when the range is longer than a year), the same month by month and for each account, what they hold today by kind, account and currency (with what each currency's part is in that currency, amountInThatCurrency, null when not all of it is known), the 25 largest holdings with one held in two accounts counted once (each with what it is, instrument, and its value in its own currency, valueInItsCurrency, null unless every account gave it), and the dividends, interest, tax withheld and fees by month and by account with the yield. Where the broker's statements list the trades, it also gives what they realised (realisedGain, a part of the gain and not on top of it), the commissions by month, and the dividends by holding with today's value where still held; where they don't (an account's statementLeavesOut then names Trades, a section the user can add to the Flex Query), those are left out or null and tradeCommissions is one figure for each statement's period. Values are the accounts' balances at each month's end, as net worth has them, and the gain is their market changes, so money put in or taken out is never a gain. An account counts from the first day it was valued, and its value that day counts as money put in. One valued only when updated (a positions file or a typed value) shows its gain in the month of the next update. What they hold is today's whatever the range: what was held on past days isn't kept. Only Interactive Brokers reports income and costs. Amounts are in the budget's currency; returns and shares are percentages. get_holdings has one account's detail. Asked how the investments did, lead with the gain and the return over the range, then what moved them. Describe and add up what they hold. Don't say what to buy, sell or keep.",
+            description: "How the user's investment accounts did together between two months, the figures Reports shows under Investments: the value at the start and end, the money put in, the gain and the return (the gain over the money at work, each deposit counted for the time it was there; a yearly rate too when the range is longer than a year), the same month by month and for each account, what they hold today by kind, instrument, account and currency (netAtStatementDates includes shorts and margin, ledgerBalance is independent of the period, weights use positive components), cumulative monthly returns and account splits (with what each currency's part is in that currency, amountInThatCurrency, null when not all of it is known), the 25 largest holdings with one held in two accounts counted once (each with what it is, instrument, and its value in its own currency, valueInItsCurrency, null unless every account gave it), and the dividends, interest, tax withheld and fees by month and by account with the yield. Where the broker's statements list the trades, it also gives what they realised (realisedGain, a part of the gain and not on top of it), the commissions by month, and the dividends by holding with today's value where still held; where they don't (an account's statementLeavesOut then names Trades, a section the user can add to the Flex Query), those are left out or null and tradeCommissions is one figure for each statement's period. Values are the accounts' balances at each month's end, as net worth has them, and the gain is their market changes, so money put in or taken out is never a gain. An account counts from the first day it was valued, and its value that day counts as money put in. One valued only when updated (a positions file or a typed value) shows its gain in the month of the next update. What they hold is today's whatever the range: what was held on past days isn't kept. Only Interactive Brokers reports income and costs. Amounts are in the budget's currency; returns and shares are percentages. get_holdings has one account's detail. Asked how the investments did, lead with the gain and the return over the range, then what moved them. Describe and add up what they hold. Don't say what to buy, sell or keep.",
             parameters: object(
                 json!({
                     "from": { "type": "string", "description": "First month, YYYY-MM. Defaults to eleven months before to." },
@@ -410,6 +410,7 @@ fn listed() -> Vec<Spec> {
                         "items": object(json!({
                             "symbol": { "type": "string" },
                             "name": { "type": "string" },
+                            "subKind": { "type": "string", "description": "Explicit subtype such as ETF, only when stated." },
                             "kind": { "type": "string", "enum": ["stock", "fund", "bond", "option", "crypto", "other"] },
                             "quantity": { "type": "number" },
                             "price": { "type": "number" },
@@ -1550,6 +1551,10 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
         },
         "months": r.months.iter().rev().take(MONTHS).rev().map(|m| {
             let mut row = json!({ "month": m.month, "value": money(m.value), "moneyPutIn": money(m.put), "gain": money(m.gain) });
+            row["cumulativeReturnPercent"] = json!(m.rate.map(percent));
+            row["split"] = json!(m.split.iter().map(|(id, s)| json!({
+                "account": names.account(id), "start": money(s.start), "moneyPutIn": money(s.put), "gain": money(s.gain), "end": money(m.by_account[id])
+            })).collect::<Vec<_>>());
             if let Some(realised) = m.realised {
                 row["realisedGain"] = json!(money(realised));
             }
@@ -1585,6 +1590,12 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
         "allocation": {
             "pricesFrom": r.allocation.as_of,
             "total": money(r.allocation.total),
+            "positiveTotal": money(r.allocation.positive_total),
+            "netAtStatementDates": money(r.allocation.net),
+            "ledgerBalance": money(r.allocation.balance),
+            "margin": money(r.allocation.margin),
+            "shortValue": money(r.allocation.short_value),
+            "byInstrument": parts(&r.allocation.by_instrument, &plain),
             "holdings": r.allocation.count,
             "cash": money(r.allocation.cash),
             "accruedNotYetPaid": money(r.allocation.accrued),
@@ -1605,6 +1616,7 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
             "accounts": h.accounts.iter().map(|id| names.account(id)).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "income": {
+            "unattributedDividends": money(r.income.untied),
             "dividends": money(r.income.dividends),
             "interest": money(r.income.interest),
             "taxWithheld": money(r.income.tax),
@@ -1626,7 +1638,7 @@ fn get_investments_report(args: &Value, ctx: &Context) -> Result<Outcome, String
                 "valueToday": h.value.map(money), "yieldPercent": h.yielded.map(percent),
             })).collect::<Vec<_>>(),
             "byAccount": r.income.by_account.iter().map(|a| json!({
-                "account": names.account(&a.account_id), "dividends": money(a.dividends), "interest": money(a.interest),
+                "account": names.account(&a.account_id), "incomeReported": a.income_reported, "dividends": money(a.dividends), "interest": money(a.interest),
                 "taxWithheld": money(a.tax), "fees": money(a.fees), "other": money(a.other),
                 "tradeCommissions": a.commissions.map(money),
             })).collect::<Vec<_>>(),
@@ -2305,7 +2317,7 @@ fn propose_holdings(args: &Value, ctx: &Context) -> Result<Outcome, String> {
             Some("crypto") => "CRYPTO",
             _ => "",
         };
-        positions.push(crate::investments::Position { symbol, name, kind: kind.into(), currency: String::new(), quantity: figure(&h["quantity"]), price: figure(&h["price"]), value, cost: figure(&h["cost"]) });
+        positions.push(crate::investments::Position { symbol, name, kind: kind.into(), sub_kind: h["subKind"].as_str().unwrap_or_default().into(), currency: String::new(), quantity: figure(&h["quantity"]), price: figure(&h["price"]), value, cost: figure(&h["cost"]) });
     }
     let (cash, total) = (figure(&args["cash"]), figure(&args["total"]));
     let snapshot = crate::investments::Snapshot {

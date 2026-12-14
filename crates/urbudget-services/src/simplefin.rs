@@ -480,7 +480,7 @@ fn holdings_of<Tz: TimeZone>(sf: &SfAccount, fetched: i64, tz: &Tz) -> Option<in
     let positions = merged
         .into_iter()
         .map(|(symbol, name, currency, shares, value, cost)| investments::Position {
-            symbol,
+            sub_kind: String::new(),            symbol,
             name,
             kind: String::new(),
             currency: if is_code(&currency) { currency } else { String::new() },

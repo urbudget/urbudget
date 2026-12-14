@@ -57,6 +57,8 @@ const NEAR_PARTS: (i64, i64) = (3, 100);
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Holding {
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
     pub symbol: String,
     pub name: String,
     /// The broker's asset category (STK, FUND, BOND, OPT).
@@ -92,6 +94,8 @@ pub struct Holding {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CashHolding {
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
     pub currency: String,
     pub amount: String,
     pub value: i64,
@@ -101,6 +105,8 @@ pub struct CashHolding {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MonthIncome {
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
     pub month: String,
     #[serde(default)]
     pub dividends: i64,
@@ -121,6 +127,8 @@ pub struct MonthIncome {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MonthTrades {
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
     pub month: String,
     pub realised: i64,
     pub commissions: i64,
@@ -130,6 +138,8 @@ pub struct MonthTrades {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HoldingIncome {
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
     pub month: String,
     /// The holding, as `investment_stats::holding_key` names it.
     pub key: String,
@@ -142,6 +152,8 @@ pub struct HoldingIncome {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Commissions {
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
     pub from: String,
     pub to: String,
     pub amount: i64,
@@ -150,6 +162,8 @@ pub struct Commissions {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Movement {
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
     /// The broker's id for it, or empty when its statement gives none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
@@ -186,6 +200,8 @@ impl Movement {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Position {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sub_kind: String,
     pub symbol: String,
     pub name: String,
     /// STK, FUND, BOND, OPT or CRYPTO; empty when the source doesn't say.
@@ -229,6 +245,10 @@ pub const SOURCES: [&str; 3] = ["simplefin", "file", "manual"];
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MonthEnd {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub funds: bool,
+    #[serde(default, flatten)]
+    pub extra: Map<String, Value>,
     /// The month (2026-11), and the day in it the figures are from.
     pub month: String,
     pub as_of: String,
@@ -358,6 +378,41 @@ pub fn invested_accounts(b: &Budget) -> HashSet<&str> {
 pub fn find(b: &Budget, account: &str) -> Option<Holdings> {
     read(b).into_iter().find(|h| h.account_id == account)
 }
+// A new statement owns its figures. Carry forward unknown metadata only on
+// unambiguous matches, never by array index or across a change of broker.
+fn preserve_nested(next: &mut Holdings, old: &Holdings) {
+    if next.account_id != old.account_id || next.source != old.source { return; }
+    macro_rules! retain {
+        ($rows:ident, $id:expr) => {{
+            let id = $id;
+            let mut known = HashMap::new();
+            for row in &old.$rows {
+                known.entry(id(row)).and_modify(|v| *v = None).or_insert(Some(&row.extra));
+            }
+            for row in &mut next.$rows {
+                if let Some(Some(extra)) = known.get(&id(row)) {
+                    for (key, value) in *extra {
+                        row.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+            }
+        }};
+    }
+    retain!(snapshots, |r: &MonthEnd| r.month.clone());
+    if next.source == "ibkr" && next.source_account != old.source_account { return; }
+    retain!(positions, |r: &Holding| (r.isin.is_empty(), r.conid.is_empty() && r.isin.is_empty(), crate::investment_stats::holding_key(&r.isin, &r.conid, &r.symbol, &r.name, &r.currency)));
+    retain!(cash, |r: &CashHolding| r.currency.clone());
+    retain!(income, |r: &MonthIncome| r.month.clone());
+    retain!(trades, |r: &MonthTrades| r.month.clone());
+    retain!(income_by, |r: &HoldingIncome| (r.month.clone(), r.key.clone()));
+    retain!(movements, |r: &Movement| (r.id.clone(), r.date.clone(), r.currency.clone(), r.amount.clone()));
+    if let (Some(a), Some(b)) = (&mut next.commissions, &old.commissions) {
+        if a.from == b.from && a.to == b.to {
+            for (key, value) in &b.extra { a.extra.entry(key.clone()).or_insert_with(|| value.clone()); }
+        }
+    }
+}
+
 fn store(b: &mut Budget, holdings: Holdings) {
     let list = b.extra.entry(KEY).or_insert_with(|| json!([]));
     if !list.is_array() {
@@ -545,6 +600,7 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
             None => cost.map(|c| value - c),
         };
         positions.push(Holding {
+            extra: Map::new(),
             symbol: p.symbol.clone(),
             name: p.name.clone(),
             kind: p.kind.clone(),
@@ -568,11 +624,11 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
     let each: Option<Vec<CashHolding>> = s
         .cash
         .iter()
-        .map(|c| Some(CashHolding { currency: c.currency.clone(), amount: c.amount.text(), value: convert.money(c.amount, &c.currency, None, &day)? }))
+        .map(|c| Some(CashHolding { extra: Default::default(), currency: c.currency.clone(), amount: c.amount.text(), value: convert.money(c.amount, &c.currency, None, &day)? }))
         .collect();
     let mut cash = match (each, s.cash_base) {
         (Some(each), _) if !each.is_empty() || s.cash_base.is_none() => each,
-        (_, Some(all)) if !all.is_zero() => vec![CashHolding { currency: s.base.clone(), amount: all.text(), value: all.times(rate).cents() }],
+        (_, Some(all)) if !all.is_zero() => vec![CashHolding { extra: Default::default(), currency: s.base.clone(), amount: all.text(), value: all.times(rate).cents() }],
         _ => vec![],
     };
     cash.sort_by(|a, b| b.value.cmp(&a.value));
@@ -610,6 +666,7 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
         }
         if amount != 0 {
             movements.push(Movement {
+                extra: Map::new(),
                 id: f.id.clone(),
                 date: f.date.clone(),
                 currency: f.currency.clone(),
@@ -813,7 +870,7 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
                     .or_else(|| known.as_ref().and_then(|k| k.income_by.iter().find(|row| row.key == key)).map(|row| row.name.clone()))
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| if symbol.is_empty() { paid_on.description.clone() } else { symbol.clone() });
-                income_by.push(HoldingIncome { month: month.clone(), key, symbol, name, dividends: 0, tax: 0 });
+                income_by.push(HoldingIncome { extra: Default::default(), month: month.clone(), key, symbol, name, dividends: 0, tax: 0 });
                 income_by.len() - 1
             }
         };
@@ -838,7 +895,7 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
             let mut month = if valid_date(from) { Some(from[..7].to_owned()) } else { None };
             while let Some(current) = month.filter(|current| current.as_str() <= &to[..7]) {
                 if !(current.as_str() < whole_from.as_str() && had(&current)) {
-                    by_month.entry(current.clone()).or_insert_with(|| MonthTrades { month: current.clone(), ..MonthTrades::default() });
+                    by_month.entry(current.clone()).or_insert_with(|| MonthTrades { extra: Default::default(), month: current.clone(), ..MonthTrades::default() });
                 }
                 month = shifted(&current, 1);
             }
@@ -847,7 +904,7 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
                 if month.as_str() < whole_from.as_str() && had(&month) {
                     continue;
                 }
-                let row = by_month.entry(month.clone()).or_insert_with(|| MonthTrades { month, ..MonthTrades::default() });
+                let row = by_month.entry(month.clone()).or_insert_with(|| MonthTrades { extra: Default::default(), month, ..MonthTrades::default() });
                 row.count += 1;
                 // A figure with no rate to bring it into the budget's currency is left out.
                 if let Some(realised) = t.realised.and_then(|amount| convert.money(amount, &t.currency, t.fx, &t.date)) {
@@ -863,7 +920,7 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
         }
     };
     let commissions = match s.commissions {
-        Some(paid) => Some(Commissions { from: s.from.clone(), to: s.to.clone(), amount: paid.times(rate).cents() }),
+        Some(paid) => Some(Commissions { extra: Default::default(), from: s.from.clone(), to: s.to.clone(), amount: paid.times(rate).cents() }),
         None => known.as_ref().and_then(|k| k.commissions.clone()),
     };
     let mut next = Holdings {
@@ -901,6 +958,8 @@ fn holdings(b: &Budget, account: &str, s: &flex::Account, manual: Option<&str>, 
 fn month_end(held: &Holdings) -> MonthEnd {
     let sums = crate::investment_stats::totals(held);
     MonthEnd {
+        extra: Map::new(),
+        funds: true,
         month: held.as_of.get(..7).unwrap_or(&held.as_of).to_owned(),
         as_of: held.as_of.clone(),
         total: held.total,
@@ -964,6 +1023,11 @@ fn thin(values: BTreeMap<String, i64>, latest: &str) -> Vec<(String, i64)> {
 /// their history. A broker statement's days come with the deposits, movements and income of
 /// the same days, which only bringing the statement in again puts together (`holdings`).
 pub fn with_values_of(mut kept: Value, base: Option<&Value>, other: &Value) -> Value {
+    if let (Ok(mut current), Ok(previous)) = (serde_json::from_value::<Holdings>(kept.clone()), serde_json::from_value::<Holdings>(other.clone())) {
+        let original = current.clone();
+        preserve_nested(&mut current, &previous);
+        if current != original { kept = json!(current); }
+    }
     let days = |v: &Value| -> Option<BTreeMap<String, i64>> {
         v.get("values")?.as_array()?.iter().map(|pair| Some((pair.get(0)?.as_str()?.to_owned(), pair.get(1)?.as_i64()?))).collect()
     };
@@ -1209,6 +1273,7 @@ pub fn apply(mut b: Budget, account: &str, s: &flex::Account, manual: Option<&st
     // A statement that says what the last one did leaves the budget exactly as it was, so a
     // sync that brings nothing new isn't a change to save, undo or upload.
     if let Some(known) = find(&b, account) {
+        preserve_nested(&mut next, &known);
         if (Holdings { synced_at: known.synced_at.clone(), extra: known.extra.clone(), ..next.clone() }) == known {
             next = known;
         }
@@ -1282,6 +1347,7 @@ pub fn record(mut b: Budget, account: &str, snap: Snapshot) -> Result<Budget, St
             symbol,
             name,
             kind: p.kind.trim().to_ascii_uppercase(),
+            sub_kind: flex::clean(&p.sub_kind),
             // The value as written is in its own currency only when that is the figures' currency.
             amount: if own == currency { flex::plain(&p.value).unwrap_or_default() } else { String::new() },
             currency: own,
@@ -1309,7 +1375,7 @@ pub fn record(mut b: Budget, account: &str, snap: Snapshot) -> Result<Budget, St
     let cash = if cash_value == 0 {
         vec![]
     } else {
-        vec![CashHolding { currency: currency.clone(), amount: decimal(cash_value).over(rate).unwrap_or(Dec::ZERO).text(), value: cash_value }]
+        vec![CashHolding { extra: Default::default(), currency: currency.clone(), amount: decimal(cash_value).over(rate).unwrap_or(Dec::ZERO).text(), value: cash_value }]
     };
     let mut values: BTreeMap<String, i64> = known.as_ref().map(|k| k.values.iter().cloned().collect()).unwrap_or_default();
     values.insert(snap.as_of.clone(), total);
@@ -1353,6 +1419,7 @@ pub fn record(mut b: Budget, account: &str, snap: Snapshot) -> Result<Budget, St
     // Figures that say what the last ones did leave the budget exactly as it was, so a sync
     // that brings nothing new isn't a change to save, undo or upload.
     if let Some(k) = known {
+        preserve_nested(&mut next, &k);
         if (Holdings { synced_at: k.synced_at.clone(), ..next.clone() }) == k {
             next = k;
         }
@@ -1622,7 +1689,7 @@ mod tests {
             MonthIncome { month: "2026-10".into(), interest: 120, fees: -1_000, ..MonthIncome::default() },
             MonthIncome { month: "2026-11".into(), dividends: 650, tax: -98, ..MonthIncome::default() },
         ]);
-        assert_eq!(h.commissions, Some(Commissions { from: "2026-09-01".into(), to: "2026-11-13".into(), amount: -350 }));
+        assert_eq!(h.commissions, Some(Commissions { extra: Default::default(), from: "2026-09-01".into(), to: "2026-11-13".into(), amount: -350 }));
         // A later statement that starts partway through November keeps November as it was,
         // adds December, and leaves the earlier deposit alone.
         let mut later = statement();
@@ -2279,6 +2346,8 @@ mod tests {
         // what is accrued, and what the holdings cost and have gained.
         let b = apply(budget("USD"), "broker", &statement(), None).unwrap();
         assert_eq!(find(&b, "broker").unwrap().snapshots, vec![MonthEnd {
+            extra: Map::new(),
+            funds: true,
             month: "2026-11".into(),
             as_of: "2026-11-13".into(),
             total: 2_701_250,
@@ -2312,6 +2381,8 @@ mod tests {
         let b = record(budget("USD"), "broker", file("2026-11-13", "17100")).unwrap();
         let first = find(&b, "broker").unwrap().snapshots;
         assert_eq!(first, vec![MonthEnd {
+            extra: Map::new(),
+            funds: true,
             month: "2026-11".into(),
             as_of: "2026-11-13".into(),
             total: 2_284_500,
@@ -2354,7 +2425,7 @@ mod tests {
         let traded = flex::parse(&flex::tests::with_trades()).unwrap().accounts.remove(0);
         let b = apply(budget("USD"), "broker", &traded, None).unwrap();
         let h = find(&b, "broker").unwrap();
-        let month = |month: &str, realised: i64, commissions: i64, count: u32| MonthTrades { month: month.into(), realised, commissions, count };
+        let month = |month: &str, realised: i64, commissions: i64, count: u32| MonthTrades { extra: Default::default(), month: month.into(), realised, commissions, count };
         // Every month of the statement's period, each trade once: two sales of one order in
         // October, a purchase in riyals in November at the row's own rate, and in September a
         // trade whose figures didn't read.
@@ -2364,7 +2435,7 @@ mod tests {
         assert!(h.missing.is_empty());
         // Dividends and their tax by holding, each under the key it has among the holdings:
         // the row's symbol or broker's id finds the position, and one since sold keeps its own.
-        let paid = |month: &str, key: &str, symbol: &str, name: &str, dividends: i64, tax: i64| HoldingIncome { month: month.into(), key: key.into(), symbol: symbol.into(), name: name.into(), dividends, tax };
+        let paid = |month: &str, key: &str, symbol: &str, name: &str, dividends: i64, tax: i64| HoldingIncome { extra: Default::default(), month: month.into(), key: key.into(), symbol: symbol.into(), name: name.into(), dividends, tax };
         assert_eq!(h.income_by, vec![
             paid("2026-10", "SA14TG012N13", "2222", "SAUDI ARABIAN OIL CO", 2_667, -133),
             paid("2026-10", "US5949181045", "MSFT", "MSFT", 300, 0),
@@ -2869,5 +2940,25 @@ mod tests {
         let mut freed = filled;
         unlink(&mut freed, "broker");
         assert!(record(freed, "broker", typed("2026-11-30", "30000")).is_ok());
+    }
+
+    #[test]
+    fn nested_metadata_survives_read_reimport_and_sync() {
+        let mut b = apply(budget("USD"), "broker", &statement(), None).unwrap();
+        let mut previous = b.extra[KEY][0].clone();
+        for field in ["positions", "cash", "snapshots", "movements", "income"] {
+            if previous[field][0].is_object() { previous[field][0]["future"] = json!({"revision": 4}); }
+        }
+        previous["commissions"]["future"] = json!(true);
+        b.extra.get_mut(KEY).unwrap()[0] = previous.clone();
+        let decoded = find(&b, "broker").unwrap();
+        assert_eq!(json!(decoded), previous);
+        let updated = apply(b, "broker", &statement(), None).unwrap();
+        let again = json!(find(&updated, "broker").unwrap());
+        assert_eq!(again, previous);
+        let clean = apply(budget("USD"), "broker", &statement(), None).unwrap();
+        let merged = with_values_of(clean.extra[KEY][0].clone(), None, &previous);
+        assert_eq!(merged["positions"][0]["future"]["revision"], 4);
+        assert_eq!(merged["snapshots"][0]["future"]["revision"], 4);
     }
 }
