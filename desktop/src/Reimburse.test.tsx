@@ -87,6 +87,22 @@ it("records the whole amount as a new deposit by default", async () => {
   });
 });
 
+it("keeps the chosen account when reimbursement details refresh", async () => {
+  const budget = demoBudget();
+  const expense = dinner(budget);
+  const view = (remaining: number) => (
+    <ReimburseForm budget={{ ...budget, transactions: [...budget.transactions] }} expense={expense}
+      load={async () => details({ remaining })} record={vi.fn()} reverse={vi.fn()} close={vi.fn()} />
+  );
+  const { rerender } = render(view(18500));
+  const account = await screen.findByRole("combobox", { name: "Into account" });
+  expect(account).toHaveProperty("value", expense.accountId);
+  fireEvent.change(account, { target: { value: "checking" } });
+  rerender(view(12500));
+  await screen.findByRole("button", { name: "Record 125.00 SAR" });
+  expect(screen.getByRole("combobox", { name: "Into account" })).toHaveProperty("value", "checking");
+});
+
 it("picks who paid it back from the payees, as the transaction form does", async () => {
   const budget = demoBudget();
   const expense = dinner(budget);

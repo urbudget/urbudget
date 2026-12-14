@@ -34,11 +34,21 @@ export function ReimburseForm({
 }) {
   const [details, setDetails] = useState<ReimbursementDetails | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [account, setAccount] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const initialized = useRef(false);
   // Read again whenever the transactions change (an unlink here, a sync), from the budget as it is.
   useEffect(() => {
     const controller = new AbortController();
     load(controller.signal).then(
       (d) => {
+        if (controller.signal.aborted) return;
+        // Show the first result with its defaults already selected. Later reads keep manual choices.
+        if (!initialized.current) {
+          initialized.current = true;
+          setAccount(d.accountId);
+          if (d.candidates[0]?.exact) setChosen(d.candidates[0].transactionId);
+        }
         setDetails(d);
         setLoadError("");
       },
@@ -62,23 +72,18 @@ export function ReimburseForm({
   const [mode, setMode] = useState<"full" | "partial">("full");
   const [partial, setPartial] = useState("");
   const [source, setSource] = useState<"new" | "recorded">("new");
-  const [account, setAccount] = useState<string | null>(null);
   const [date, setDate] = useState(today());
   const [from, setFrom] = useState(expense.payee);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [memo, setMemo] = useState("");
-  const [chosen, setChosen] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retrySave, setRetrySave] = useState<(() => Promise<void>) | null>(null);
-  // The first read picks the original account when open and suggests a matching deposit.
-  const primed = useRef(false);
+  const focused = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (!details || primed.current) return;
-    primed.current = true;
-    setAccount(details.accountId);
-    if (details.candidates[0]?.exact) setChosen(details.candidates[0].transactionId);
+    if (!details || focused.current) return;
+    focused.current = true;
     // The dialog opened before its form was there to focus: start in it once it is.
     requestAnimationFrame(() => {
       const active = document.activeElement;
