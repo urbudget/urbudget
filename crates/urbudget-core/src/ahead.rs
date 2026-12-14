@@ -8,6 +8,7 @@
 //! Forecast; those are kept in the budget (`forecastEveryday`, `expectedIncome`, `payday`), so
 //! every device shows the same forecast.
 use crate::domain::*;
+use crate::i18n::{tr_in, Language};
 use crate::reports::{ForecastEvent, Month};
 use crate::{ledger, schedules, targets};
 use chrono::{Datelike, Months, NaiveDate};
@@ -15,6 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::OnceLock;
 
 /// A bill from a target on its due date, or income on payday.
 #[derive(Serialize, Debug, PartialEq)]
@@ -82,10 +84,27 @@ pub(crate) struct Known<'a> {
     pub entries: &'a [Cow<'a, Transaction>],
 }
 
-/// A group whose plain targets are money set aside, not spent: the templates' "Savings", the
-/// sample's "Saving for later", or any group named for saving, in English or Arabic.
+/// Words for saving that people name a group with, lowercase, beyond the names the apps give:
+/// ones that can't also name a group of spending (not "reserva", a booking too, or "spar",
+/// as in "Spargel").
+const SAVING_WORDS: [&str; 25] = [
+    "saving", "ادخار", "مدخرات", "توفير", "ahorro", "poupan", "épargne", "epargne", "économies",
+    "risparmi", "sparen", "erspar", "rücklage", "tasarruf", "birikim", "oszczęd", "накоплен",
+    "сбережен", "貯蓄", "貯金", "저축", "储蓄", "儲蓄", "积蓄", "積蓄",
+];
+
+/// A group whose plain targets are money set aside, not spent: the templates' "Savings" or the
+/// sample's "Saving for later" in any of the apps' languages, whichever the budget was made in,
+/// or any group named for saving.
 fn savings(group: &str) -> bool {
-    group.to_lowercase().contains("saving") || ["ادخار", "مدخرات", "توفير"].iter().any(|word| group.contains(word))
+    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        std::iter::once(Language::English).chain(Language::ALL_TRANSLATED)
+            .flat_map(|lang| [tr_in(lang, "Savings"), tr_in(lang, "Saving for later")])
+            .map(str::to_lowercase).collect()
+    });
+    let group = group.to_lowercase();
+    SAVING_WORDS.iter().any(|word| group.contains(word)) || names.iter().any(|name| group.contains(name.as_str()))
 }
 
 fn hidden(c: &Category) -> bool {
@@ -535,17 +554,49 @@ mod tests {
 
     #[test]
     fn money_set_aside_in_a_savings_group_is_not_spending() {
-        for group in ["Savings", "Saving for later", "My savings goals", "المدخرات", "ادخار للمستقبل"] {
+        use crate::i18n::{tr_in, Language};
+        let languages = || std::iter::once(Language::English).chain(Language::ALL_TRANSLATED);
+        for group in [
+            "Savings", "Saving for later", "My savings goals", "المدخرات", "ادخار للمستقبل",
+            // The templates' "Savings" and the sample's "Saving for later" in other languages.
+            "Poupança", "Guardando para depois", "Épargne", "Ahorros", "Risparmio", "Sparkonto", "Rücklagen",
+            "Tasarruf hesabı", "Konto oszczędnościowe", "Накопительный счёт", "На будущее", "貯蓄預金", "将来の貯蓄",
+            "저축 계좌", "储蓄账户", "儲蓄帳戶",
+            // And names people give one themselves.
+            "Ersparnisse", "Sparen", "Mes économies", "Poupanca", "Oszczędności", "Накопления", "Сбережения",
+            "Birikim", "貯金", "저축", "储蓄",
+        ] {
             assert!(super::savings(group), "{group}");
         }
-        for group in ["Bills", "Wants", "Everyday joys", "فواتير"] {
+        for language in languages() {
+            for name in ["Savings", "Saving for later"] {
+                assert!(super::savings(tr_in(language, name)), "{language:?}: {}", tr_in(language, name));
+            }
+        }
+        for group in ["Bills", "Wants", "Everyday joys", "فواتير", "Reservas de viaje", "Spargel"] {
             assert!(!super::savings(group), "{group}");
         }
+        // Every other group the templates and the sample give, in every language, is spending.
+        for language in languages() {
+            for name in ["Bills", "Needs", "Wants", "Home", "Kids", "Family time", "School", "Living", "Fun", "Business", "Essentials", "Everyday joys"] {
+                assert!(!super::savings(tr_in(language, name)), "{language:?}: {}", tr_in(language, name));
+            }
+        }
         // The sample budget, made today: its spending is all this month, so its targets are the
-        // plan, less the two in "Saving for later".
+        // plan, less the two in "Saving for later". So in whichever language it was made.
         let b = crate::guide::practice::sample_budget("2026-12", Some("2026-12-06"), None, None).unwrap();
         let a = forecast(&b, "2026-12-06", "2027-03-06").unwrap().ahead;
         assert_eq!((a.history_months, a.everyday, a.everyday_source), (0, 995_000, "targets"));
+        for language in languages() {
+            let mut b = b.clone();
+            for c in &mut b.categories {
+                if let Some(name) = ["Essentials", "Everyday joys", "Saving for later"].into_iter().find(|n| c.group == *n) {
+                    c.group = tr_in(language, name).into();
+                }
+            }
+            let a = forecast(&b, "2026-12-06", "2027-03-06").unwrap().ahead;
+            assert_eq!(a.everyday, 995_000, "{language:?}");
+        }
     }
 
     #[test]

@@ -1,11 +1,13 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
@@ -35,6 +37,18 @@ internal fun Modifier.cardSegment(index: Int, count: Int, fill: Color): Modifier
 /** A card's fill: white on the grey page, grey on a sheet's white. */
 @Composable
 internal fun cardFill(): Color = if (LocalSheet.current) ur.surface2 else ur.surface
+
+/**
+ * The mark a row shows while choosing rows: an empty ring, or filled with a tick once it's chosen.
+ * The row itself is what's tapped, so the mark only shows its state.
+ */
+@Composable
+internal fun ChoiceMark(chosen: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.size(24.dp).clip(CircleShape).background(if (chosen) ur.accent else Color.Transparent)
+        .border(1.5.dp, if (chosen) ur.accent else ur.borderStrong, CircleShape), contentAlignment = Alignment.Center) {
+        if (chosen) Icon(Icons.Outlined.Check, null, Modifier.size(15.dp), tint = ur.surface)
+    }
+}
 
 /** A count in a small accent pill, as the desktop's account badges show transactions to approve. */
 @Composable
