@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">흑자 월</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">최고: %1$s</string>
-    <string name="report_surplus_help">예산 흑자는 수입과 지출을 비교해요. 추적 투자나 대출 계좌로의 카테고리 지정 이체는 흑자를 줄이므로, 자산 변화는 순자산 보고서에서 확인하세요.</string>
+    <string name="report_surplus_help">투자 계좌로 이체해도 예산 잉여금은 변하지 않습니다. 분류된 대출 상환액은 잉여금을 줄일 수 있습니다.</string>
     <string name="report_surplus_help_categories">수입은 그대로 유지되며, 지출은 선택한 카테고리만 반영해요.</string>
     <string name="report_chart_income_spending">월별 수입과 지출을 나란히 비교하고 예산 흑자를 선으로 표시</string>
     <string name="report_chart_surplus_rate">월별 수입 대비 예산 흑자 비율</string>
@@ -3119,4 +3119,21 @@
     <plurals name="widget_bills">
         <item quantity="other">청구서 %1$s건</item>
     </plurals>
+    <string name="inspect_all_holdings">모든 보유 종목</string>
+    <string name="inspect_whole_range">전체 기간</string>
+    <string name="inspect_cumulative">누적</string>
+    <string name="inspect_positive_balances">양수 잔액</string>
+    <string name="inspect_net_at_statement_dates">명세서 기준 순액</string>
+    <string name="inspect_account_balance">계좌 잔액</string>
+    <string name="inspect_difference">차액</string>
+    <string name="inspect_unattributed_dividends">종목 미지정 배당금</string>
+    <string name="inspect_not_among_current_holdings">현재 보유 종목에 없음</string>
+    <string name="inspect_view_performance">실적 보기</string>
+    <string name="inspect_budget_cash">예산 내 현금</string>
+    <string name="inspect_broker_cash">증권 계좌 현금</string>
+    <string name="inspect_months_of_budget_spending">예산 지출 충당 개월 수</string>
+    <string name="inspect_asset_class">자산군</string>
+    <string name="inspect_investment_change">투자 변동</string>
+    <string name="inspect_details">세부 정보</string>
+    <string name="inspect_type">유형</string>
 </resources>

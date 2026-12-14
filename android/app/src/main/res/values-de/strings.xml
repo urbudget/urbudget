@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">Monate mit Überschuss</string>
     <string name="report_x_of_y">%1$s von %2$s</string>
     <string name="report_best_month">Bestwert: %1$s</string>
-    <string name="report_surplus_help">Der Budgetüberschuss vergleicht Einkommen mit Ausgaben. Kategorisierte Umbuchungen auf Tracking-Anlagen und Kredite verringern ihn; nutze „Nettovermögen“, um Vermögensänderungen zu sehen.</string>
+    <string name="report_surplus_help">Überweisungen auf Anlagekonten ändern den Budgetüberschuss nicht. Kategorisierte Kreditraten können ihn verringern.</string>
     <string name="report_surplus_help_categories">Einkommen bleibt enthalten; Ausgaben zeigen die gewählten Kategorien.</string>
     <string name="report_chart_income_spending">Einkommen und Ausgaben monatlich nebeneinander, mit dem Budgetüberschuss als Linie</string>
     <string name="report_chart_surplus_rate">Budgetüberschuss pro Monat in Prozent des Einkommens</string>
@@ -3294,4 +3294,21 @@
         <item quantity="one">%1$s Rechnung</item>
         <item quantity="other">%1$s Rechnungen</item>
     </plurals>
+    <string name="inspect_all_holdings">Alle Positionen</string>
+    <string name="inspect_whole_range">Gesamter Zeitraum</string>
+    <string name="inspect_cumulative">Kumuliert</string>
+    <string name="inspect_positive_balances">Positive Salden</string>
+    <string name="inspect_net_at_statement_dates">Netto laut Auszügen</string>
+    <string name="inspect_account_balance">Kontostand</string>
+    <string name="inspect_difference">Differenz</string>
+    <string name="inspect_unattributed_dividends">Nicht zugeordnete Dividenden</string>
+    <string name="inspect_not_among_current_holdings">Nicht im aktuellen Bestand</string>
+    <string name="inspect_view_performance">Wertentwicklung ansehen</string>
+    <string name="inspect_budget_cash">Budgetguthaben</string>
+    <string name="inspect_broker_cash">Guthaben beim Broker</string>
+    <string name="inspect_months_of_budget_spending">Monate an Budgetausgaben</string>
+    <string name="inspect_asset_class">Anlageklasse</string>
+    <string name="inspect_investment_change">Veränderung der Anlagen</string>
+    <string name="inspect_details">Details</string>
+    <string name="inspect_type">Typ</string>
 </resources>

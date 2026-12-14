@@ -385,7 +385,7 @@ class InvestmentReportsTest {
         // One account reporting is the totals already: it has no row of its own.
         assertTrue(view.accounts.isEmpty())
         // When no account reports income, the note is all there is to say.
-        val silent = investIncomeView(portfolio { it.getJSONObject("income").put("reporting", JSONArray()).put("silent", JSONArray(listOf("ib", "fd"))) }, ctx)!!
+        val silent = investIncomeView(portfolio { it.getJSONObject("income").put("reporting", JSONArray()).put("commissions", JSONArray()).put("silent", JSONArray(listOf("ib", "fd"))) }, ctx)!!
         assertTrue(silent.tiles.isEmpty() && silent.chart == null && silent.lines.isEmpty())
         assertEquals("No income or costs reported: Brokerage, Fund platform.", silent.notes.single().text)
     }
@@ -424,7 +424,18 @@ class InvestmentReportsTest {
         assertEquals(p.income.dividends + p.income.interest + p.income.tax + p.income.fees + p.income.other,
             p.income.byAccount.sumOf { it.dividends + it.interest + it.tax + it.fees + it.other })
         assertEquals(p.income.reporting.map { "a:$it" }, income.accounts.filter { it.style != RowStyle.Child }.map { it.key })
-        assertEquals(p.income.commissions.size, income.accounts.count { it.style == RowStyle.Child })
+        assertEquals(p.income.commissions.size, income.accounts.count { it.key.startsWith("c:") })
+        assertEquals("85.00", income.accounts.single { it.key == "untied:broker" }.value)
+        val august = performance.monthRows.getValue("2026-08")
+        assertEquals(-30000L, august.single { it.key == "broker" }.sign)
+        assertEquals(30000L, august.single { it.key == "trading" }.sign)
+        assertEquals(1000000L, p.months.single { it.month == "2026-08" }.put)
+        assertEquals(10357000L, p.allocation.net)
+        assertEquals(10377000L, p.allocation.balance)
+        val fund = allocation.securities.values.single { it.facts.first().title.contains("VWRA") }
+        assertEquals("7,000.00", fund.positions.single { it.key == "trading" }.value)
+        assertEquals("37.5%", fund.facts.single { it.key == "share" }.value)
+        assertTrue(allocationView(p, ctx, "type", today)!!.bars.any { it.key == "ETF" })
         assertEquals(1, income.lines.count { it.key == "commissions" })
         // The fixture's trading account lists its trades: realised gains, commissions by month and dividends by holding.
         assertEquals(p.months.mapNotNull { it.realised }.sum(), p.total.realised)
@@ -432,10 +443,13 @@ class InvestmentReportsTest {
         val byMonth = p.income.months.sumOf { it.commissions ?: 0L }
         assertTrue(byMonth != 0L)
         assertEquals(p.income.months.map { (it.commissions ?: 0L).toDouble() }, income.chart!!.series.first { it.label == "Commissions on trades" }.values)
-        assertEquals(ctx.signed(byMonth + p.income.commissions.sumOf { it.amount }), income.lines.first { it.key == "commissions" }.value)
+        assertEquals(ctx.signed(byMonth), income.lines.first { it.key == "commissions" }.value)
         assertEquals(p.income.byHolding.map { it.name }, income.holdings.map { it.title })
         // Each account's row carries its own commissions, so the rows add up to the report's net.
-        val nets = p.income.byAccount.map { it.dividends + it.interest + it.tax + it.fees + it.other + (it.commissions ?: 0L) }
+        val nets = p.income.byAccount.map { a ->
+            a.dividends + a.interest + a.tax + a.fees + a.other + if (p.income.commissions.any { it.accountId == a.accountId }) 0L else a.commissions ?: 0L
+        }
+        assertEquals(7200L, nets.sum())
         assertEquals(byMonth + p.income.commissions.sumOf { it.amount }, p.income.byAccount.sumOf { it.commissions ?: 0L })
         assertEquals(nets.map { ctx.signed(it) }, income.accounts.filter { it.style != RowStyle.Child }.map { it.value })
         assertEquals(ctx.signed(nets.sum()), income.lines.first { it.key == "__net" }.value)
@@ -455,7 +469,19 @@ class InvestmentReportsTest {
         // A value typed in says nothing of what's in it: the account is one line, under Other investments.
         val typed = p.accounts.first { it.source == "manual" }
         assertEquals(listOf("a:${typed.accountId}" to "Other investments"), owned.parts.filter { it.account.id == typed.accountId }.map { it.key to it.section })
-        val sheet = balanceSheetView(balances, ctx, emptySet(), p)
+        val sheet = balanceSheetView(balances, ctx, emptySet(), p, LocalDate.of(2026, 11, 15))
+        val merged = sheet.statement.single { it.security != null && it.subtitle.orEmpty().contains("VWRA") }
+        assertEquals("39,000.00", merged.value)
+        val byAccount = sheet.byAccount.filter { it.security == merged.security }
+        assertEquals("7,000.00", byAccount.single { it.positionAccount == "trading" }.value)
+        assertEquals("32,000.00", byAccount.single { it.positionAccount == "broker" }.value)
+        assertEquals("-500.00", sheet.statement.single { it.key == "s:Assets:Options" }.value)
+        assertTrue(sheet.bars.getValue("s:Assets:Options") < 0f)
+        val past = balanceSheetView(balances, ctx, emptySet(), p, LocalDate.of(2026, 12, 14))
+        assertTrue(past.byAccount.none { it.security != null })
+        assertTrue(past.securities.isEmpty())
+        val netWorth = netWorthView(balances, ctx, emptySet(), p)
+        assertTrue(netWorth.monthRows.getValue(last.month).any { it.key == "trading" })
         assertEquals(balanceSheetView(balances, ctx, emptySet()).tiles.take(4), sheet.tiles.take(4))
         assertEquals(ctx.money(lines.sumOf { it.end }), sheet.statement.first { it.key == "t:Assets" }.value)
         assertEquals(ctx.money(p.accounts.sumOf { it.endParts?.cash ?: 0L }), sheet.statement.first { it.key == "s:Assets:Cash and bank" }.value)

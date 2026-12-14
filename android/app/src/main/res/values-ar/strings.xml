@@ -1113,7 +1113,7 @@
     <!-- A part of a whole: "%1$s of %2$s", as in "3 of 12". -->
     <string name="report_x_of_y">\u2068%1$s\u2069 من \u2068%2$s\u2069</string>
     <string name="report_best_month">الأفضل: \u2068%1$s\u2069</string>
-    <string name="report_surplus_help">يقارن فائض الميزانية الدخل بالإنفاق. وتُنقصه التحويلات المصنَّفة إلى حسابات تتبُّع الاستثمارات والقروض؛ استخدم تقرير «صافي الثروة» لرؤية التغيرات في الثروة.</string>
+    <string name="report_surplus_help">لا تغيّر التحويلات إلى حسابات الاستثمار فائض الميزانية. وقد تقلّله دفعات القروض المصنّفة.</string>
     <string name="report_surplus_help_categories">يبقى الدخل مُضمَّنًا؛ ويعكس الإنفاق الفئات المختارة.</string>
     <string name="report_chart_income_spending">الدخل والإنفاق جنبًا إلى جنب كل شهر، مع فائض الميزانية خطًّا</string>
     <string name="report_chart_surplus_rate">فائض الميزانية كل شهر، نسبةً مئوية من الدخل</string>
@@ -4133,4 +4133,21 @@
         <item quantity="many">\u2068%1$s\u2069 فاتورة</item>
         <item quantity="other">\u2068%1$s\u2069 فاتورة</item>
     </plurals>
+    <string name="inspect_all_holdings">كل الحيازات</string>
+    <string name="inspect_whole_range">الفترة كاملة</string>
+    <string name="inspect_cumulative">تراكمي</string>
+    <string name="inspect_positive_balances">الأرصدة الموجبة</string>
+    <string name="inspect_net_at_statement_dates">الصافي في تواريخ الكشوف</string>
+    <string name="inspect_account_balance">رصيد الحساب</string>
+    <string name="inspect_difference">الفرق</string>
+    <string name="inspect_unattributed_dividends">أرباح موزعة غير منسوبة لأوراق مالية</string>
+    <string name="inspect_not_among_current_holdings">ليست ضمن الحيازات الحالية</string>
+    <string name="inspect_view_performance">عرض الأداء</string>
+    <string name="inspect_budget_cash">النقد ضمن الميزانية</string>
+    <string name="inspect_broker_cash">النقد لدى الوسيط</string>
+    <string name="inspect_months_of_budget_spending">عدد أشهر الإنفاق من الميزانية</string>
+    <string name="inspect_asset_class">فئة الأصول</string>
+    <string name="inspect_investment_change">التغير في الاستثمارات</string>
+    <string name="inspect_details">التفاصيل</string>
+    <string name="inspect_type">النوع</string>
 </resources>

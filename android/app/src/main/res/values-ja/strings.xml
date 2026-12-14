@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">黒字月数</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">最高: %1$s</string>
-    <string name="report_surplus_help">予算余剰は収入と支出を比較します。投資やローンの追跡口座へのカテゴリ付き振替は余剰を減らします。資産全体の推移は純資産レポートをご覧ください。</string>
+    <string name="report_surplus_help">投資口座への振替は予算の黒字額に影響しません。分類されたローン返済で黒字額が減ることがあります。</string>
     <string name="report_surplus_help_categories">収入は含まれたまま、支出は選択したカテゴリを反映します。</string>
     <string name="report_chart_income_spending">毎月の収入と支出を並べて表示し、予算余剰を折れ線で示します</string>
     <string name="report_chart_surplus_rate">収入に対する毎月の予算余剰の割合</string>
@@ -3119,4 +3119,21 @@
     <plurals name="widget_bills">
         <item quantity="other">%1$s件の支払い</item>
     </plurals>
+    <string name="inspect_all_holdings">すべての保有銘柄</string>
+    <string name="inspect_whole_range">全期間</string>
+    <string name="inspect_cumulative">累計</string>
+    <string name="inspect_positive_balances">プラスの残高</string>
+    <string name="inspect_net_at_statement_dates">明細書日付時点の純額</string>
+    <string name="inspect_account_balance">口座残高</string>
+    <string name="inspect_difference">差額</string>
+    <string name="inspect_unattributed_dividends">銘柄不明の配当金</string>
+    <string name="inspect_not_among_current_holdings">現在の保有銘柄にありません</string>
+    <string name="inspect_view_performance">運用成績を見る</string>
+    <string name="inspect_budget_cash">予算内の現金</string>
+    <string name="inspect_broker_cash">証券口座の現金</string>
+    <string name="inspect_months_of_budget_spending">予算支出の何か月分か</string>
+    <string name="inspect_asset_class">資産クラス</string>
+    <string name="inspect_investment_change">投資額の増減</string>
+    <string name="inspect_details">詳細</string>
+    <string name="inspect_type">種類</string>
 </resources>

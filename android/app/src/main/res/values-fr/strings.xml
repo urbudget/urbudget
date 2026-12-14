@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">Mois avec excédent positif</string>
     <string name="report_x_of_y">%1$s sur %2$s</string>
     <string name="report_best_month">meilleur : %1$s</string>
-    <string name="report_surplus_help">L\'excédent budgétaire compare les revenus aux dépenses. Les virements catégorisés vers des comptes de suivi d\'investissement ou de prêt le réduisent ; utilisez Patrimoine net pour suivre l\'évolution de votre richesse.</string>
+    <string name="report_surplus_help">Les virements vers des comptes de placement ne modifient pas l’excédent budgétaire. Les remboursements de prêt catégorisés peuvent le réduire.</string>
     <string name="report_surplus_help_categories">Les revenus restent inclus ; les dépenses reflètent les catégories choisies.</string>
     <string name="report_chart_income_spending">Revenus et dépenses côte à côte chaque mois, avec l\'excédent budgétaire en courbe</string>
     <string name="report_chart_surplus_rate">Excédent budgétaire mensuel, en pourcentage des revenus</string>
@@ -3295,4 +3295,21 @@
         <item quantity="one">%1$s facture</item>
         <item quantity="other">%1$s factures</item>
     </plurals>
+    <string name="inspect_all_holdings">Toutes les positions</string>
+    <string name="inspect_whole_range">Toute la période</string>
+    <string name="inspect_cumulative">Cumulé</string>
+    <string name="inspect_positive_balances">Soldes positifs</string>
+    <string name="inspect_net_at_statement_dates">Net aux dates des relevés</string>
+    <string name="inspect_account_balance">Solde du compte</string>
+    <string name="inspect_difference">Écart</string>
+    <string name="inspect_unattributed_dividends">Dividendes non attribués</string>
+    <string name="inspect_not_among_current_holdings">Hors portefeuille actuel</string>
+    <string name="inspect_view_performance">Voir la performance</string>
+    <string name="inspect_budget_cash">Liquidités du budget</string>
+    <string name="inspect_broker_cash">Liquidités chez le courtier</string>
+    <string name="inspect_months_of_budget_spending">Mois de dépenses du budget</string>
+    <string name="inspect_asset_class">Classe d’actifs</string>
+    <string name="inspect_investment_change">Variation des placements</string>
+    <string name="inspect_details">Détails</string>
+    <string name="inspect_type">Type</string>
 </resources>

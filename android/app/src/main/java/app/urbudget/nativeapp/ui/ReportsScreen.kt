@@ -547,7 +547,8 @@ private fun ReportPage(
     val forecast = info.id == "forecast"
     // The Investments report's views read the portfolio in place of the report; the Balance sheet reads both, to split what the investment accounts hold.
     val investing = place.id == INVESTMENTS_REPORT
-    val needsPortfolio = investing || (info.id == "balance" && holdings)
+    val wealth = info.id == "balance" || info.id == "networth"
+    val needsPortfolio = investing || (wealth && holdings)
     val thisMonth = YearMonth.from(today).toString()
     // The months in force: those chosen, else the budget's month for a view with the strip of months over it, and the twelve ending with it for the rest.
     val strips = showsStrip(info.id)
@@ -603,13 +604,33 @@ private fun ReportPage(
         vm.await("reports", stripKey.filter()).onSuccess { json -> strip = ScopedResult(stripKey, withContext(Dispatchers.Default) { parseReport(json).months }) }
     }
     var portfolio by remember { mutableStateOf<ScopedResult<Portfolio>?>(null) }
-    LaunchedEffect(key, needsPortfolio) {
+    val portfolioKey = key to wealth
+    var portfolioFailure by remember(portfolioKey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(portfolioKey, needsPortfolio) {
         if (!needsPortfolio) return@LaunchedEffect
-        vm.await("investmentsReport", key.filter()).fold(
-            { json -> portfolio = ScopedResult(key, withContext(Dispatchers.Default) { parsePortfolio(json) }) },
-            { error = ScopedResult(key, it.message ?: Words[R.string.reports_failed_one]) })
+        val filter = key.filter()
+        if (wealth) {
+            val ids = withContext(Dispatchers.Default) {
+                cache.get(key.budget, today).accounts.filter { it.inNetWorth && (key.accounts.isEmpty() || it.id in key.accounts) }.map { it.id }
+            }
+            // An empty list means all accounts to the engine.
+            if (ids.isEmpty()) {
+                portfolio = ScopedResult(portfolioKey, parsePortfolio(JSONObject()))
+                return@LaunchedEffect
+            }
+            filter.put("accountIds", JSONArray(ids))
+        }
+        vm.await("investmentsReport", filter).fold(
+            { json -> portfolio = ScopedResult(portfolioKey, withContext(Dispatchers.Default) { parsePortfolio(json) }) },
+            {
+                val message = it.message ?: Words[R.string.reports_failed_one]
+                if (wealth) {
+                    portfolioFailure = message
+                    portfolio = ScopedResult(portfolioKey, parsePortfolio(JSONObject()))
+                } else error = ScopedResult(key, message)
+            })
     }
-    val held = portfolio?.takeIf { it.scope == key }
+    val held = portfolio?.takeIf { it.scope == portfolioKey && needsPortfolio }
 
     // A report's own choices start afresh when another report opens, as the desktop's do.
     var group by rememberSaveable(info.id) { mutableStateOf<String?>(null) }
@@ -800,9 +821,8 @@ private fun ReportPage(
             setUpHoldings = if (setUpHoldings != null) ({ account -> setUpHoldingsNow?.invoke(account) }) else null,
         )
     }
-    // Nothing stays picked once the figures change.
-    val pick = remember(key, info.id, shown?.value) { ChartPick() }
-    OnTapAway { pick.key = null }
+    val pick = rememberSaveable(key, info.id, allocationBy, ahead, saver = ChartPick.Saver) { ChartPick() }
+    OnTapAway { if (info.id != "allocation") pick.key = null }
     val views = reportOfView(info.id)?.views.orEmpty()
     // Another view's report is what the page last showed: this one's is still to come.
     val switching = view != null && shown == null
@@ -814,6 +834,7 @@ private fun ReportPage(
             actions.setFlat)
     }
 
+    if (!stale && failed == null) ReportInspection(shown?.value, pick, bodyActions, expanded)
     GlassTop(Modifier.fillMaxSize(), top = {
         PhoneTopBar(stringResource(place.name), onBack = back, actions = bar)
         PageProgress(heldFor(if (forecast) forecastLoading else failed == null && !ready))
@@ -853,6 +874,10 @@ private fun ReportPage(
                             onAction = { drill = DrillRequest(key, DrillTarget(needsCategory, "category", UNCATEGORIZED_BUCKET)) })
                     }
                 }
+                portfolioFailure?.let { message -> item(key = "portfolio-error") {
+                    FormError(message)
+                    SecondaryButton(stringResource(R.string.reports_retry), { attempt++ })
+                } }
                 if (failed != null && !forecast) item(key = "error", contentType = "error") {
                     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FormError(failed)
@@ -861,7 +886,7 @@ private fun ReportPage(
                 }
                 exportError?.let { message -> item(key = "exportError", contentType = "error") { Box(Modifier.padding(top = 10.dp)) { FormError(message) } } }
                 if (forecast) forecastBody(forecastShown?.value, ahead, { ahead = it }, forecastFailed, { attempt++ }, { everydayOpen = true }, { setForecast("everyday" to null) }, { incomeOpen = true },
-                    "fold:forecast" in expanded) { actions.toggleExpand("fold:forecast") }
+                    "fold:forecast" in expanded, pick) { actions.toggleExpand("fold:forecast") }
                 else if (failed == null) {
                     val body = shown?.value
                     if (body != null) reportBody(body, bodyActions, expanded, payeeQuery, { payeeQuery = it }, filteredPayees ?: payeeView?.rows.orEmpty(), pick)

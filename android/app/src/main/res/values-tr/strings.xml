@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">Fazla veren aylar</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">en iyi: %1$s</string>
-    <string name="report_surplus_help">Bütçe fazlası geliri harcamayla karşılaştırır. Takip yatırımlarına ve kredilere yapılan kategorize transferler bu tutarı azaltır; servet değişimini görmek için Net varlık raporunu kullanın.</string>
+    <string name="report_surplus_help">Yatırım hesaplarına aktarımlar bütçe fazlasını değiştirmez. Kategorilere ayrılmış kredi ödemeleri bunu azaltabilir.</string>
     <string name="report_surplus_help_categories">Gelir dahil kalır; harcama seçilen kategorileri yansıtır.</string>
     <string name="report_chart_income_spending">Her ay yan yana gelir ve harcama, çizgi olarak bütçe fazlası</string>
     <string name="report_chart_surplus_rate">Gelirin yüzdesi olarak aylık bütçe fazlası</string>
@@ -3294,4 +3294,21 @@
         <item quantity="one">%1$s fatura</item>
         <item quantity="other">%1$s fatura</item>
     </plurals>
+    <string name="inspect_all_holdings">Tüm varlıklar</string>
+    <string name="inspect_whole_range">Tüm dönem</string>
+    <string name="inspect_cumulative">Birikimli</string>
+    <string name="inspect_positive_balances">Pozitif bakiyeler</string>
+    <string name="inspect_net_at_statement_dates">Ekstre tarihlerindeki net değer</string>
+    <string name="inspect_account_balance">Hesap bakiyesi</string>
+    <string name="inspect_difference">Fark</string>
+    <string name="inspect_unattributed_dividends">İlişkilendirilmemiş temettüler</string>
+    <string name="inspect_not_among_current_holdings">Güncel portföyde yok</string>
+    <string name="inspect_view_performance">Performansı görüntüle</string>
+    <string name="inspect_budget_cash">Bütçedeki nakit</string>
+    <string name="inspect_broker_cash">Aracı kurumdaki nakit</string>
+    <string name="inspect_months_of_budget_spending">Bütçe harcaması (ay)</string>
+    <string name="inspect_asset_class">Varlık sınıfı</string>
+    <string name="inspect_investment_change">Yatırım değişimi</string>
+    <string name="inspect_details">Ayrıntılar</string>
+    <string name="inspect_type">Tür</string>
 </resources>

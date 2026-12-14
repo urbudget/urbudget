@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">Miesiące z dodatnią nadwyżką</string>
     <string name="report_x_of_y">%1$s z %2$s</string>
     <string name="report_best_month">najlepszy: %1$s</string>
-    <string name="report_surplus_help">Nadwyżka budżetowa porównuje przychód z wydatkami. Skategoryzowane przelewy na śledzone inwestycje i pożyczki ją pomniejszają; użyj Wartości netto, aby śledzić zmiany majątku.</string>
+    <string name="report_surplus_help">Przelewy na rachunki inwestycyjne nie zmieniają nadwyżki budżetowej. Skategoryzowane spłaty kredytów mogą ją zmniejszyć.</string>
     <string name="report_surplus_help_categories">Przychód pozostaje uwzględniony; wydatki odzwierciedlają wybrane kategorie.</string>
     <string name="report_chart_income_spending">Przychód i wydatki obok siebie w każdym miesiącu z linią nadwyżki budżetowej</string>
     <string name="report_chart_surplus_rate">Nadwyżka budżetowa co miesiąc jako procent przychodu</string>
@@ -3644,4 +3644,21 @@
         <item quantity="many">%1$s rachunków</item>
         <item quantity="other">%1$s rachunków</item>
     </plurals>
+    <string name="inspect_all_holdings">Wszystkie pozycje</string>
+    <string name="inspect_whole_range">Cały okres</string>
+    <string name="inspect_cumulative">Narastająco</string>
+    <string name="inspect_positive_balances">Dodatnie salda</string>
+    <string name="inspect_net_at_statement_dates">Netto na dzień wyciągów</string>
+    <string name="inspect_account_balance">Saldo konta</string>
+    <string name="inspect_difference">Różnica</string>
+    <string name="inspect_unattributed_dividends">Nieprzypisane dywidendy</string>
+    <string name="inspect_not_among_current_holdings">Poza bieżącym portfelem</string>
+    <string name="inspect_view_performance">Zobacz wyniki</string>
+    <string name="inspect_budget_cash">Gotówka w budżecie</string>
+    <string name="inspect_broker_cash">Gotówka u brokera</string>
+    <string name="inspect_months_of_budget_spending">Miesiące wydatków z budżetu</string>
+    <string name="inspect_asset_class">Klasa aktywów</string>
+    <string name="inspect_investment_change">Zmiana inwestycji</string>
+    <string name="inspect_details">Szczegóły</string>
+    <string name="inspect_type">Typ</string>
 </resources>

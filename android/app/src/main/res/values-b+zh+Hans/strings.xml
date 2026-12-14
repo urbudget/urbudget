@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">正结余月份</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">最佳：%1$s</string>
-    <string name="report_surplus_help">预算结余对比您的收入与支出。转往跟踪投资账户或贷款的已分类转账会减少结余；如需查看财富整体变化，请使用“净资产”。</string>
+    <string name="report_surplus_help">转入投资账户不影响预算结余。已分类的贷款还款可能减少结余。</string>
     <string name="report_surplus_help_categories">收入完整计入；支出仅反映所选类别。</string>
     <string name="report_chart_income_spending">按月并列显示收入与支出，并以折线标示预算结余</string>
     <string name="report_chart_surplus_rate">每月预算结余占收入的百分比</string>
@@ -3119,4 +3119,21 @@
     <plurals name="widget_bills">
         <item quantity="other">%1$s 笔账单</item>
     </plurals>
+    <string name="inspect_all_holdings">全部持仓</string>
+    <string name="inspect_whole_range">整个期间</string>
+    <string name="inspect_cumulative">累计</string>
+    <string name="inspect_positive_balances">正余额</string>
+    <string name="inspect_net_at_statement_dates">对账单日期净值</string>
+    <string name="inspect_account_balance">账户余额</string>
+    <string name="inspect_difference">差额</string>
+    <string name="inspect_unattributed_dividends">未归属股息</string>
+    <string name="inspect_not_among_current_holdings">不在当前持仓中</string>
+    <string name="inspect_view_performance">查看表现</string>
+    <string name="inspect_budget_cash">预算内现金</string>
+    <string name="inspect_broker_cash">券商现金</string>
+    <string name="inspect_months_of_budget_spending">可覆盖的预算支出月数</string>
+    <string name="inspect_asset_class">资产类别</string>
+    <string name="inspect_investment_change">投资变动</string>
+    <string name="inspect_details">详情</string>
+    <string name="inspect_type">类型</string>
 </resources>

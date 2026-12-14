@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">Mesi con avanzo positivo</string>
     <string name="report_x_of_y">%1$s di %2$s</string>
     <string name="report_best_month">migliore: %1$s</string>
-    <string name="report_surplus_help">L\'avanzo di budget confronta entrate e spese. I trasferimenti categorizzati verso investimenti e prestiti di monitoraggio lo riducono; usa Patrimonio netto per vedere le variazioni della ricchezza.</string>
+    <string name="report_surplus_help">I trasferimenti verso conti di investimento non cambiano l’avanzo di bilancio. Le rate di prestito categorizzate possono ridurlo.</string>
     <string name="report_surplus_help_categories">Le entrate restano incluse; le spese riflettono le categorie scelte.</string>
     <string name="report_chart_income_spending">Entrate e spese affiancate ogni mese, con l\'avanzo di budget come linea</string>
     <string name="report_chart_surplus_rate">Avanzo di budget ogni mese, in percentuale delle entrate</string>
@@ -3294,4 +3294,21 @@
         <item quantity="one">%1$s bolletta</item>
         <item quantity="other">%1$s bollette</item>
     </plurals>
+    <string name="inspect_all_holdings">Tutte le posizioni</string>
+    <string name="inspect_whole_range">Intero periodo</string>
+    <string name="inspect_cumulative">Cumulativo</string>
+    <string name="inspect_positive_balances">Saldi positivi</string>
+    <string name="inspect_net_at_statement_dates">Netto alle date degli estratti</string>
+    <string name="inspect_account_balance">Saldo del conto</string>
+    <string name="inspect_difference">Differenza</string>
+    <string name="inspect_unattributed_dividends">Dividendi non attribuiti</string>
+    <string name="inspect_not_among_current_holdings">Fuori dal portafoglio attuale</string>
+    <string name="inspect_view_performance">Vedi rendimento</string>
+    <string name="inspect_budget_cash">Liquidità nel budget</string>
+    <string name="inspect_broker_cash">Liquidità presso il broker</string>
+    <string name="inspect_months_of_budget_spending">Mesi di spese a budget</string>
+    <string name="inspect_asset_class">Classe di attività</string>
+    <string name="inspect_investment_change">Variazione investimenti</string>
+    <string name="inspect_details">Dettagli</string>
+    <string name="inspect_type">Tipo</string>
 </resources>

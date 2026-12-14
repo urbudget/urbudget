@@ -1022,7 +1022,7 @@
     <!-- A part of a whole: "%1$s of %2$s", as in "3 of 12". -->
     <string name="report_x_of_y">%1$s of %2$s</string>
     <string name="report_best_month">best: %1$s</string>
-    <string name="report_surplus_help">Budget surplus compares income with spending. Categorized transfers to tracking investments and loans reduce it; use Net worth to see changes in wealth.</string>
+    <string name="report_surplus_help">Transfers to investment accounts leave budget surplus unchanged. Categorized loan payments can reduce it.</string>
     <string name="report_surplus_help_categories">Income stays included; spending reflects the chosen categories.</string>
     <string name="report_chart_income_spending">Income and spending side by side each month, with budget surplus as a line</string>
     <string name="report_chart_surplus_rate">Budget surplus each month, as a percentage of income</string>
@@ -3546,4 +3546,21 @@
         <item quantity="one">%1$s bill</item>
         <item quantity="other">%1$s bills</item>
     </plurals>
+    <string name="inspect_all_holdings">All holdings</string>
+    <string name="inspect_whole_range">Whole range</string>
+    <string name="inspect_cumulative">Cumulative</string>
+    <string name="inspect_positive_balances">Positive balances</string>
+    <string name="inspect_net_at_statement_dates">Net at statement dates</string>
+    <string name="inspect_account_balance">Account balance</string>
+    <string name="inspect_difference">Difference</string>
+    <string name="inspect_unattributed_dividends">Unattributed dividends</string>
+    <string name="inspect_not_among_current_holdings">Not among current holdings</string>
+    <string name="inspect_view_performance">View performance</string>
+    <string name="inspect_budget_cash">Budget cash</string>
+    <string name="inspect_broker_cash">Broker cash</string>
+    <string name="inspect_months_of_budget_spending">Months of budget spending</string>
+    <string name="inspect_asset_class">Asset class</string>
+    <string name="inspect_investment_change">Investment change</string>
+    <string name="inspect_details">Details</string>
+    <string name="inspect_type">Type</string>
 </resources>

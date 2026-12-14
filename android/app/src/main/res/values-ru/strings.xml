@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">Месяцев с профицитом</string>
     <string name="report_x_of_y">%1$s из %2$s</string>
     <string name="report_best_month">лучший: %1$s</string>
-    <string name="report_surplus_help">Профицит бюджета сравнивает доход с расходами. Переводы с категорией на инвестиционные и кредитные счета отслеживания уменьшают его; чтобы увидеть изменение благосостояния, откройте «Чистый капитал».</string>
+    <string name="report_surplus_help">Переводы на инвестиционные счета не меняют профицит бюджета. Платежи по кредитам с указанной категорией могут его уменьшить.</string>
     <string name="report_surplus_help_categories">Доход остаётся включённым; расходы отражают выбранные категории.</string>
     <string name="report_chart_income_spending">Доход и расходы рядом по месяцам с линией профицита бюджета</string>
     <string name="report_chart_surplus_rate">Профицит бюджета по месяцам в процентах от дохода</string>
@@ -3645,4 +3645,21 @@
         <item quantity="many">%1$s счетов к оплате</item>
         <item quantity="other">%1$s счёта к оплате</item>
     </plurals>
+    <string name="inspect_all_holdings">Все позиции</string>
+    <string name="inspect_whole_range">Весь период</string>
+    <string name="inspect_cumulative">Накопительно</string>
+    <string name="inspect_positive_balances">Положительные остатки</string>
+    <string name="inspect_net_at_statement_dates">Итого на даты выписок</string>
+    <string name="inspect_account_balance">Остаток на счёте</string>
+    <string name="inspect_difference">Разница</string>
+    <string name="inspect_unattributed_dividends">Дивиденды без привязки к бумаге</string>
+    <string name="inspect_not_among_current_holdings">Нет в текущем портфеле</string>
+    <string name="inspect_view_performance">Показать доходность</string>
+    <string name="inspect_budget_cash">Деньги в бюджете</string>
+    <string name="inspect_broker_cash">Деньги у брокера</string>
+    <string name="inspect_months_of_budget_spending">Месяцев бюджетных расходов</string>
+    <string name="inspect_asset_class">Класс активов</string>
+    <string name="inspect_investment_change">Изменение инвестиций</string>
+    <string name="inspect_details">Подробности</string>
+    <string name="inspect_type">Тип</string>
 </resources>

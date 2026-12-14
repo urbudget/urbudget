@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">正盈餘月份</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">最佳：%1$s</string>
-    <string name="report_surplus_help">預算盈餘比較您的收入與支出。轉往追蹤投資帳戶或貸款的已分類轉帳會減少盈餘；若要查看財富總體變化，請使用「淨資產」。</string>
+    <string name="report_surplus_help">轉入投資帳戶不影響預算結餘。已分類的貸款還款可能減少結餘。</string>
     <string name="report_surplus_help_categories">收入保持完整計入；支出僅反映所選類別。</string>
     <string name="report_chart_income_spending">按月並列顯示收入與支出，並以折線標示預算盈餘</string>
     <string name="report_chart_surplus_rate">每月預算盈餘占收入的百分比</string>
@@ -3119,4 +3119,21 @@
     <plurals name="widget_bills">
         <item quantity="other">%1$s 筆帳單</item>
     </plurals>
+    <string name="inspect_all_holdings">全部持倉</string>
+    <string name="inspect_whole_range">整個期間</string>
+    <string name="inspect_cumulative">累計</string>
+    <string name="inspect_positive_balances">正餘額</string>
+    <string name="inspect_net_at_statement_dates">對帳單日期淨值</string>
+    <string name="inspect_account_balance">帳戶餘額</string>
+    <string name="inspect_difference">差額</string>
+    <string name="inspect_unattributed_dividends">未歸屬股息</string>
+    <string name="inspect_not_among_current_holdings">不在目前持倉中</string>
+    <string name="inspect_view_performance">查看績效</string>
+    <string name="inspect_budget_cash">預算內現金</string>
+    <string name="inspect_broker_cash">券商現金</string>
+    <string name="inspect_months_of_budget_spending">可支應的預算支出月數</string>
+    <string name="inspect_asset_class">資產類別</string>
+    <string name="inspect_investment_change">投資變動</string>
+    <string name="inspect_details">詳細資料</string>
+    <string name="inspect_type">類型</string>
 </resources>

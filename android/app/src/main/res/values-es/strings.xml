@@ -820,7 +820,7 @@
     <string name="report_positive_surplus_months">Meses con superávit positivo</string>
     <string name="report_x_of_y">%1$s de %2$s</string>
     <string name="report_best_month">mejor: %1$s</string>
-    <string name="report_surplus_help">El superávit del presupuesto compara ingresos con gasto. Las transferencias categorizadas a inversiones de seguimiento y préstamos lo reducen; usa Patrimonio neto para ver cambios en tu riqueza.</string>
+    <string name="report_surplus_help">Las transferencias a cuentas de inversión no alteran el superávit. Los pagos de préstamos categorizados pueden reducirlo.</string>
     <string name="report_surplus_help_categories">Los ingresos siguen incluidos; el gasto refleja las categorías elegidas.</string>
     <string name="report_chart_income_spending">Ingresos y gasto lado a lado cada mes, con el superávit del presupuesto como línea</string>
     <string name="report_chart_surplus_rate">Superávit del presupuesto cada mes, como porcentaje de los ingresos</string>
@@ -3294,4 +3294,21 @@
         <item quantity="one">%1$s factura</item>
         <item quantity="other">%1$s facturas</item>
     </plurals>
+    <string name="inspect_all_holdings">Todas las posiciones</string>
+    <string name="inspect_whole_range">Todo el período</string>
+    <string name="inspect_cumulative">Acumulado</string>
+    <string name="inspect_positive_balances">Saldos positivos</string>
+    <string name="inspect_net_at_statement_dates">Neto a fecha de los extractos</string>
+    <string name="inspect_account_balance">Saldo de la cuenta</string>
+    <string name="inspect_difference">Diferencia</string>
+    <string name="inspect_unattributed_dividends">Dividendos sin asignar</string>
+    <string name="inspect_not_among_current_holdings">No está en la cartera actual</string>
+    <string name="inspect_view_performance">Ver rendimiento</string>
+    <string name="inspect_budget_cash">Efectivo del presupuesto</string>
+    <string name="inspect_broker_cash">Efectivo en el bróker</string>
+    <string name="inspect_months_of_budget_spending">Meses de gasto del presupuesto</string>
+    <string name="inspect_asset_class">Clase de activo</string>
+    <string name="inspect_investment_change">Variación de inversiones</string>
+    <string name="inspect_details">Detalles</string>
+    <string name="inspect_type">Tipo</string>
 </resources>

@@ -510,15 +510,24 @@ private fun toggled(hidden: Set<String>, label: String, legend: List<LegendItem>
  * chart are left out, for a page whose own figures say them: a picked month still has its bubble.
  */
 @Composable
-internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true) {
+internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true, pin: ChartPick? = null) {
     val palette = reportPalette()
     val measurer = rememberTextMeasurer()
     var hidden by remember(model.label) { mutableStateOf(emptySet<String>()) }
     val m = remember(model, hidden) { model.without(hidden) }
     val axis = rememberAxis(m.tickLabels, measurer, palette.axis)
     val count = m.keys.size
-    var selected by remember(m.label, m.keys) { mutableIntStateOf(-1) }
-    OnTapAway { selected = -1 }
+    var preview by remember(m.label, m.keys, pin) { mutableIntStateOf(-1) }
+    fun selection() = if (preview >= 0 || pin == null) preview else m.keys.indexOf(pin.month)
+    fun commit(index: Int) {
+        if (pin == null) preview = index
+        else {
+            pin.month = m.keys.getOrNull(index)
+            preview = -1
+        }
+    }
+    val selected = selection()
+    OnTapAway { if (pin == null) preview = -1 }
     val shown = if (selected in 0 until count) selected else m.opening
     val values = remember(m) { buildMap { m.series.forEach { put(it.key, it.values) }; m.line?.let { put("__line", it.values) } } }
     val morph = rememberMorph(m.keys, values, m.ticks.first(), m.ticks.last())
@@ -529,22 +538,22 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
         // Months run left to right in either language, as the chart is drawn.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(Modifier.fillMaxWidth().height(height).onSizeChanged { width = it.width }.semantics { contentDescription = m.label }
-            .pointerInput(count, axis.width) {
+            .pointerInput(m.keys, axis.width, pin) {
                 fun at(x: Float): Int {
                     val left = plotLeft(axis)
                     val band = (size.width - left - 6.dp.toPx()) / max(1, count)
                     return floor((x - left) / band).toInt().coerceIn(0, max(0, count - 1))
                 }
-                detectTapGestures { o -> val i = at(o.x); selected = if (i == selected) -1 else i.also { haptics.tick() } }
+                detectTapGestures { o -> val i = at(o.x); commit(if (i == selection()) -1 else i.also { haptics.tick() }) }
             }
-            .pointerInput(count, axis.width) {
+            .pointerInput(m.keys, axis.width, pin) {
                 fun at(x: Float): Int {
                     val left = plotLeft(axis)
                     val band = (size.width - left - 6.dp.toPx()) / max(1, count)
                     return floor((x - left) / band).toInt().coerceIn(0, max(0, count - 1))
                 }
-                fun pick(i: Int) { if (i != selected) { selected = i; haptics.tick() } }
-                detectHorizontalDragGestures(onDragStart = { pick(at(it.x)) }) { change, _ -> change.consume(); pick(at(change.position.x)) }
+                fun pick(i: Int) { if (i != selection()) { preview = i; haptics.tick() } }
+                detectHorizontalDragGestures(onDragEnd = { if (preview >= 0) commit(preview) }, onDragCancel = { preview = -1 }, onDragStart = { pick(at(it.x)) }) { change, _ -> change.consume(); pick(at(change.position.x)) }
             }
             .drawWithCache {
                 val frame = plotFrame(size, axis, morph.lo, morph.hi)
@@ -651,15 +660,24 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
 
 /** Lines over months or days on one axis that includes zero; a single line gets a 10% wash. [readout] as ColumnChart's. */
 @Composable
-internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true) {
+internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true, pin: ChartPick? = null) {
     val palette = reportPalette()
     val measurer = rememberTextMeasurer()
     var hidden by remember(model.label) { mutableStateOf(emptySet<String>()) }
     val m = remember(model, hidden) { model.without(hidden) }
     val axis = rememberAxis(m.tickLabels, measurer, palette.axis)
     val count = m.keys.size
-    var selected by remember(m.label, m.keys) { mutableIntStateOf(-1) }
-    OnTapAway { selected = -1 }
+    var preview by remember(m.label, m.keys, pin) { mutableIntStateOf(-1) }
+    fun selection() = if (preview >= 0 || pin == null) preview else m.keys.indexOf(pin.month)
+    fun commit(index: Int) {
+        if (pin == null) preview = index
+        else {
+            pin.month = m.keys.getOrNull(index)
+            preview = -1
+        }
+    }
+    val selected = selection()
+    OnTapAway { if (pin == null) preview = -1 }
     val shown = if (selected in 0 until count) selected else m.opening
     val values = remember(m) { m.series.associate { it.key to it.values } }
     val morph = rememberMorph(m.keys, values, m.ticks.first(), m.ticks.last())
@@ -674,10 +692,10 @@ internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(
         if (readout && shown >= 0) ChartReadout(m.titles[shown], m.readouts[shown], unit = m.unit)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(Modifier.fillMaxWidth().height(height).onSizeChanged { width = it.width }.semantics { contentDescription = m.label }
-            .pointerInput(count, axis.width) { detectTapGestures { o -> val i = at(o.x, size.width); selected = if (i == selected) -1 else i.also { haptics.tick() } } }
-            .pointerInput(count, axis.width) {
-                fun pick(i: Int) { if (i != selected) { selected = i; haptics.tick() } }
-                detectHorizontalDragGestures(onDragStart = { pick(at(it.x, size.width)) }) { change, _ -> change.consume(); pick(at(change.position.x, size.width)) }
+            .pointerInput(m.keys, axis.width, pin) { detectTapGestures { o -> val i = at(o.x, size.width); commit(if (i == selection()) -1 else i.also { haptics.tick() }) } }
+            .pointerInput(m.keys, axis.width, pin) {
+                fun pick(i: Int) { if (i != selection()) { preview = i; haptics.tick() } }
+                detectHorizontalDragGestures(onDragEnd = { if (preview >= 0) commit(preview) }, onDragCancel = { preview = -1 }, onDragStart = { pick(at(it.x, size.width)) }) { change, _ -> change.consume(); pick(at(change.position.x, size.width)) }
             }
             .drawWithCache {
                 val frame = plotFrame(size, axis, morph.lo, morph.hi)
@@ -750,7 +768,7 @@ internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(
  */
 @Composable
 internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: String, picked: String?, onPick: (String?) -> Unit, onOpen: ((String) -> Unit)?,
-                   modifier: Modifier = Modifier, size: Dp = 200.dp, openLabel: String = stringResource(R.string.chart_see_transactions)) {
+                   modifier: Modifier = Modifier, size: Dp = 200.dp, openLabel: String = stringResource(R.string.chart_see_transactions), fixedCenter: Boolean = false) {
     val palette = reportPalette()
     val haptics = LocalHapticFeedback.current
     val shown = remember(slices) { slices.filter { it.value > 0 } }
@@ -822,7 +840,7 @@ internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: S
                 }
             }
         }, contentAlignment = Alignment.Center) {
-        DonutMiddle(shown.getOrNull(chosen), centerValue, centerLabel, size, onOpen != null, openLabel)
+        DonutMiddle(if (fixedCenter) null else shown.getOrNull(chosen), centerValue, centerLabel, size, onOpen != null, openLabel)
     }
 }
 
