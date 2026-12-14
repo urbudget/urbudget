@@ -161,6 +161,38 @@ final class MoneyTests: XCTestCase {
 }
 
 final class CategoryStatusTests: XCTestCase {
+    func testCompactCategoryKeepsProgressAndOverspending() {
+        let budget: JSON = ["currency": "USD", "categories": [
+            ["id": "a", "group": "Home", "name": "Savings", "target": 10_000, "goal": ["goal_type": "TBD"]],
+            ["id": "b", "group": "Home", "name": "Repairs"]
+        ]]
+        let summary: JSON = ["categories": [
+            ["id": "a", "assigned": 2500, "available": 2500, "needed": 0, "targetProgress": 25, "availableIndicator": "progress"],
+            ["id": "b", "available": -300, "availableIndicator": "cash"]
+        ]]
+        let rows = buildBudgetModel(budget: budget, summary: summary, month: "2026-10").groups.flatMap(\.rows)
+        let partial = rows.first { $0.id == "a" }
+        XCTAssertEqual(partial?.detail, "On track")
+        XCTAssertEqual(partial?.progress, 25)
+        XCTAssertEqual(partial?.needs, true)
+        let overspent = rows.first { $0.id == "b" }
+        XCTAssertEqual(overspent?.indicator, "cash")
+        XCTAssertEqual(overspent?.needs, false)
+    }
+
+    func testMonthlyShareCanBeFundedWithMoreLeftToSave() {
+        let category: JSON = ["target": 10_000, "goal": ["goal_type": "TBD"]]
+        let s: JSON = ["assigned": 2500, "available": 2500, "needed": 0, "targetFundingRequired": 2500,
+                       "targetFundingFunded": 2500, "targetProgress": 25, "availableIndicator": "progress"]
+        let state = CategoryStatus(category: category, summary: s, month: "2026-10")
+        XCTAssertEqual(state.progress, 25)
+        XCTAssertEqual(state.status, "positive")
+        XCTAssertEqual(state.targetWords(category: category, summary: s, monthFirst: false)?.words, "On track")
+        let inactive = CategoryStatus(category: category, summary: ["availableIndicator": "none", "needed": 0], month: "2026-09")
+        XCTAssertNil(inactive.progress)
+        XCTAssertNil(inactive.targetWords(category: category, summary: nil, monthFirst: false))
+    }
+
     func testStatusesFollowTheDesktopRules() {
         let category: JSON = ["id": "food", "target": 10_000]
         XCTAssertEqual(CategoryStatus(category: category, summary: ["available": -500, "assigned": 0], month: "2026-10").status, "negative")

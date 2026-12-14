@@ -277,8 +277,17 @@ struct CategorySheet: View {
                             .foregroundStyle(state.status == "underfunded" ? Color.urWarning : state.eventually > 0 ? .secondary : Color.urPositive)
                             .padding(.top, 4)
                     }
-                    if let progress = state.progress, !state.snoozed {
-                        TargetBar(progress: progress, status: state.status).frame(maxWidth: 220).padding(.top, 8)
+                    if let progress = state.progress {
+                        Text("Target \(progress)% funded").font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
+                        if progress < 100, let period = total?["targetPeriod"], period.isObject {
+                            let funded = money(period.long("funded"), currency)
+                            let amount = money(period.long("total"), currency)
+                            Text("\(funded) of \(amount)").font(.subheadline).monospacedDigit().multilineTextAlignment(.center)
+                        }
+                        TargetBar(progress: progress, status: state.status, optionalBalance: state.eventually > 0)
+                            .frame(maxWidth: 220).accessibilityHidden(true)
+                    } else if state.indicator == "snoozed" {
+                        Text("Snoozed").font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
                     }
                 }
                 .frame(maxWidth: .infinity)

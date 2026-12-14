@@ -163,6 +163,9 @@
     <string name="language_system">Sistema</string>
     <string name="settings_preferences">Preferencias</string>
     <string name="settings_preferences_detail">Se aplican en este teléfono a todos los presupuestos.</string>
+    <string name="settings_target_bars">Mostrar barras de progreso de los objetivos</string>
+    <string name="settings_target_bars_detail">Los iconos de estado siguen visibles en «Disponible».</string>
+    <string name="target_progress_percent">Objetivo financiado al %1$s%%</string>
     <string name="settings_show_needed">Mostrar lo que aún necesitan los objetivos</string>
     <string name="settings_show_needed_detail">El importe bajo el nombre de cada categoría, como «120,00 necesario»</string>
     <string name="settings_new_cleared">Las nuevas transacciones comienzan conciliadas</string>

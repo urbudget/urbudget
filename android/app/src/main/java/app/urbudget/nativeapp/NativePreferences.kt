@@ -20,6 +20,9 @@ class NativePreferences(context: Context) {
     var showNeeded: Boolean
         get() = preferences.getBoolean("showNeeded", true)
         set(value) { preferences.edit().putBoolean("showNeeded", value).apply() }
+    var showTargetBars: Boolean
+        get() = preferences.getBoolean("showTargetBars", true)
+        set(value) { preferences.edit().putBoolean("showTargetBars", value).apply() }
     var showUpcoming: Boolean
         get() = preferences.getBoolean("showUpcoming", true)
         set(value) { preferences.edit().putBoolean("showUpcoming", value).apply() }

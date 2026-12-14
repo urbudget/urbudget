@@ -16,6 +16,7 @@ export type Prefs = {
   flagColumn: boolean;
   /** Categories show how much their target still needs. */
   showNeeded: boolean;
+  showTargetBars: boolean;
   /** The budget summary shows the cash age. */
   showAgeOfMoney: boolean;
   /** Back up the budget when the app closes. */
@@ -40,6 +41,7 @@ export const DEFAULT_PREFS: Prefs = {
   runningBalance: true,
   flagColumn: true,
   showNeeded: true,
+  showTargetBars: true,
   showAgeOfMoney: true,
   backupOnClose: false,
   keepBackups: 0,

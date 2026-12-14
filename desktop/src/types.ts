@@ -622,6 +622,10 @@ export type Summary = {
     needed?: number;
     targetFundingRequired?: number;
     targetFundingFunded?: number;
+    /** Whole active period, separate from this month's funding requirement. */
+    targetProgress?: number;
+    targetPeriod?: { funded: number; total: number };
+    availableIndicator?: "none" | "cash" | "credit" | "scheduled" | "snoozed" | "payment" | "progress" | "met";
     /** What the target asks for this month before carryover and this month's assignment. */
     monthTarget?: number;
     /** When this month's target funding is due: every month on this day ("by the 31st"), or a

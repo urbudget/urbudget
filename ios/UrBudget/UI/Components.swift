@@ -6,11 +6,37 @@ struct AvailablePill: View {
     var status: String
     /// The figure's size: 14 in the budget's column, where SF's digits run wider than Android's.
     var size: CGFloat = 15
+    var indicator: String? = nil
+    var progress: Int? = nil
+
+    @ViewBuilder private var mark: some View {
+        switch indicator ?? (status == "credit" ? "credit" : "none") {
+        case "progress":
+            ZStack {
+                Circle().strokeBorder(lineWidth: 1.4)
+                Circle().trim(from: 0, to: CGFloat(progress ?? 0) / 100)
+                    .stroke(style: StrokeStyle(lineWidth: 4.4, lineCap: .butt))
+                    .frame(width: 4.4, height: 4.4)
+                    .rotationEffect(.degrees(-90))
+            }.frame(width: 14, height: 14)
+        case "met": Image(systemName: "checkmark.circle")
+        case "scheduled": Image(systemName: "calendar")
+        case "snoozed": Image(systemName: "moon.zzz.fill")
+        case "cash": Image(systemName: "exclamationmark.circle")
+        case "payment": Image(systemName: "creditcard")
+        case "credit":
+            HStack(spacing: 1) {
+                Image(systemName: "creditcard")
+                Image(systemName: "exclamationmark")
+            }.font(.system(size: 9, weight: .bold))
+        default: EmptyView()
+        }
+    }
 
     var body: some View {
         let colors = StatusColors(status)
         HStack(spacing: 4) {
-            if status == "credit" { Image(systemName: "creditcard.fill").font(.system(size: 11, weight: .bold)) }
+            mark.font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
             Text(text).font(.sized(size, weight: .bold)).monospacedDigit().lineLimit(1)
         }
         .foregroundStyle(colors.content)
@@ -25,9 +51,16 @@ struct AvailablePill: View {
 struct TargetBar: View {
     var progress: Int
     var status: String
+    var optionalBalance = false
+
+    private var fill: Color {
+        if status == "negative" { return .urNegative }
+        if optionalBalance && (status == "positive" || status == "zero") { return .secondary }
+        if status == "positive" || status == "zero" { return .urPositive.opacity(0.55) }
+        return .urWarning
+    }
 
     var body: some View {
-        let fill: Color = status == "negative" ? .urNegative : progress >= 100 ? .urPositive.opacity(0.55) : .urWarning
         Capsule().fill(Color.primary.opacity(0.08))
             .frame(height: 4)
             .overlay(alignment: .leading) {
@@ -35,6 +68,7 @@ struct TargetBar: View {
                     Capsule().fill(fill).frame(width: proxy.size.width * CGFloat(min(100, max(0, progress))) / 100)
                 }
             }
+            .environment(\.layoutDirection, .leftToRight)
             .accessibilityLabel("Target \(progress)% funded")
     }
 }

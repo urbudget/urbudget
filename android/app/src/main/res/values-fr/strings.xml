@@ -163,6 +163,9 @@
     <string name="language_system">Système</string>
     <string name="settings_preferences">Préférences</string>
     <string name="settings_preferences_detail">Ces réglages s\'appliquent sur ce téléphone, à tous les budgets.</string>
+    <string name="settings_target_bars">Afficher les barres de progression des objectifs</string>
+    <string name="settings_target_bars_detail">Les icônes d’état restent visibles dans « Disponible ».</string>
+    <string name="target_progress_percent">Objectif financé à %1$s %%</string>
     <string name="settings_show_needed">Afficher ce qu\'il manque aux objectifs</string>
     <string name="settings_show_needed_detail">Le montant sous le nom de chaque catégorie, comme « 120,00 nécessaires »</string>
     <string name="settings_new_cleared">Les nouvelles transactions sont pointées par défaut</string>

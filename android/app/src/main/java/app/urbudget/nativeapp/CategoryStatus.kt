@@ -9,8 +9,9 @@ import java.time.LocalDate
  */
 data class CategoryStatus(
     val needed: Long, val eventually: Long, val snoozed: Boolean, val credit: Boolean,
-    /** 0–100 when the category has a target. */
+    /** Whole active target period, independent of this month's shortfall. */
     val progress: Int?,
+    val indicator: String,
     /** credit, negative, underfunded, positive or zero. */
     val status: String,
 )
@@ -27,22 +28,37 @@ object CategoryStatuses {
     fun of(category: JSONObject, summary: JSONObject?, month: String): CategoryStatus {
         val s = summary ?: JSONObject()
         val goal = category.optJSONObject("goal")
-        val snoozed = goal?.let { if (it.isNull("goal_snoozed_at")) null else it.optString("goal_snoozed_at") }?.startsWith(month) == true
+        val snoozed = category.long("target") > 0 && goal?.optString("goal_snoozed_at")?.startsWith(month) == true
         val balanceTarget = goal?.optString("goal_type") == "TB"
         val available = s.long("available")
         val target = category.long("target")
         val commitments = maxOf(0L, -available, s.long("upcoming") - available)
         // Snoozing suppresses the target, not scheduled payments or money already overspent. An
         // undated balance asks for nothing this month: what it lacks is `eventually`.
-        val needed = if (snoozed || balanceTarget) commitments else maxOf(commitments, if (s.has("needed")) s.long("needed") else target - s.long("assigned"))
+        val needed = if (snoozed || balanceTarget) commitments else maxOf(commitments, if (s.has("needed")) s.long("needed") else if (target > 0) target - s.long("assigned") else 0L)
         val creditOverspending = s.long("creditOverspending")
-        val credit = creditOverspending > 0 && creditOverspending >= -available
+        val credit = available < 0 && creditOverspending >= -available
         val required = s.long("targetFundingRequired")
         val funded = s.long("targetFundingFunded")
-        val eventually = if (balanceTarget && !snoozed) maxOf(0L, required - maxOf(0L, funded)) else 0L
-        val progress = if (target > 0) {
-            if (required > 0) (funded.toDouble() / required * 100).coerceIn(0.0, 100.0).toInt() else if (needed > 0) 0 else 100
-        } else null
+        val progress = when {
+            target <= 0 || snoozed -> null
+            !s.isNull("targetProgress") -> s.optInt("targetProgress").coerceIn(0, 100)
+            // Older summaries have only this month's amounts.
+            !s.has("availableIndicator") && required > 0 -> (funded.toDouble() * 100 / required).coerceIn(0.0, 100.0).toInt()
+            else -> null
+        }
+        val eventually = if (balanceTarget && progress != null) maxOf(0L, required - maxOf(0L, funded)) else 0L
+        val indicator = s.optString("availableIndicator").ifEmpty {
+            when {
+                credit -> "credit"
+                available < 0 -> "cash"
+                commitments > 0 -> "scheduled"
+                snoozed -> "snoozed"
+                progress == null -> "none"
+                progress == 100 -> "met"
+                else -> "progress"
+            }
+        }
         val status = when {
             credit -> "credit"
             available < 0 -> "negative"
@@ -50,7 +66,7 @@ object CategoryStatuses {
             available > 0 -> "positive"
             else -> "zero"
         }
-        return CategoryStatus(needed, eventually, snoozed, credit, progress, status)
+        return CategoryStatus(needed, eventually, snoozed, credit, progress, indicator, status)
     }
 
     /**
@@ -61,7 +77,7 @@ object CategoryStatuses {
         val s = summary ?: JSONObject()
         val available = s.long("available")
         if (state.status == "underfunded") {
-            val due = if (state.snoozed) null else s.optJSONObject("targetDue")
+            val due = if (state.indicator == "scheduled") null else s.optJSONObject("targetDue")
             val more = available > 0 || (if (s.has("targetFundingFunded")) s.long("targetFundingFunded") else s.long("assigned")) > 0
             val words = when {
                 due == null -> Words[if (more) R.string.target_more_needed_this_month else R.string.target_needed_this_month]
@@ -73,7 +89,8 @@ object CategoryStatuses {
         }
         if (state.status == "negative" || state.status == "credit") return null
         if (state.eventually > 0) return TargetWords(state.eventually, Words[if (available > 0) R.string.target_more_needed_eventually else R.string.target_needed_eventually])
-        if (category.long("target") <= 0 || state.snoozed || (state.progress ?: 0) < 100) return null
+        if (category.long("target") <= 0 || state.snoozed || state.progress == null) return null
+        if (state.progress < 100) return TargetWords(null, Words[R.string.widget_status_on_track])
         if (available > 0) return TargetWords(null, Words[R.string.target_funded])
         return if (s.long("activity") < 0) TargetWords(null, Words[R.string.target_fully_spent]) else null
     }

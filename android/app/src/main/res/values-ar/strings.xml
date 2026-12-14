@@ -175,6 +175,9 @@
     <string name="language_system">لغة النظام</string>
     <string name="settings_preferences">التفضيلات</string>
     <string name="settings_preferences_detail">تنطبق على هذا الهاتف وعلى كل الميزانيات.</string>
+    <string name="settings_target_bars">إظهار أشرطة تقدّم الأهداف</string>
+    <string name="settings_target_bars_detail">تبقى رموز الحالة ظاهرة في «المتاح».</string>
+    <string name="target_progress_percent">الهدف مموَّل بنسبة %1$s%%</string>
     <string name="settings_show_needed">إظهار ما تحتاجه الأهداف</string>
     <string name="settings_show_needed_detail">المبلغ تحت اسم كل فئة، مثل «120.00 مطلوب»</string>
     <string name="settings_new_cleared">المعاملات الجديدة مُقيَّدة من البداية</string>

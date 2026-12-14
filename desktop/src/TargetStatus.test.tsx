@@ -25,6 +25,42 @@ function renderRow(c: Category, s: CategorySummary) {
 }
 
 describe("target status", () => {
+  it("puts the overall fraction in the pill and meter even when this month's share is complete", () => {
+    const c = { ...category, goal: { goal_type: "TBD", goal_target_date: "2027-01-31" } };
+    const s = { ...row, targetFundingRequired: 1000, targetFundingFunded: 1000, targetProgress: 25,
+      targetPeriod: { funded: 2500, total: 10000 }, availableIndicator: "progress" as const };
+    const { container } = renderRow(c, s);
+    const pill = screen.getByRole("button", { name: /available in Savings/ });
+    expect(pill.classList.contains("positive")).toBe(true);
+    expect(pill.querySelector(".sector")?.getAttribute("stroke-dasharray")).toBe("25 100");
+    expect(pill.getAttribute("aria-description")).toContain("25% of target balance");
+    expect(pill.title).toContain("25.00 SAR of 100.00 SAR");
+    expect(container.querySelector(".target-bar i")).toHaveProperty("style.width", "25%");
+    expect(container.querySelector(".row-status")?.textContent).toBe("On track");
+    const details = inspector([c], [s], [c]);
+    expect(details.container.textContent).toContain("25% of target balance");
+    expect(details.container.querySelector(".target-figures dd")?.textContent).toBe("25.00 SAR of 100.00 SAR");
+    expect(details.container.querySelector(".target-status")?.textContent).toBe("On track");
+  });
+
+  it.each([
+    ["met", 100, "Fully spent"], ["progress", 0, "100.00 SAR needed this month"], ["none", undefined, ""],
+  ] as const)("renders %s for a zero balance without inferring completion from the amount", (availableIndicator, targetProgress, words) => {
+    const { container } = renderRow({ ...category, goal: null }, {
+      ...row, available: 0, activity: targetProgress === 100 ? -10000 : 0,
+      needed: targetProgress === 0 ? 10000 : 0, assigned: 0, targetFundingFunded: 0, targetProgress, availableIndicator,
+    });
+    expect(container.querySelector(".available [data-indicator]")?.getAttribute("data-indicator") ?? "none").toBe(availableIndicator);
+    expect(container.querySelector(".row-status")?.textContent).toBe(words);
+    expect(!!container.querySelector(".target-bar i")).toBe(targetProgress !== undefined);
+  });
+
+  it("keeps snooze distinct from a completed target", () => {
+    const { container } = renderRow({ ...category, goal: { goal_type: "NEED", goal_snoozed_at: month } }, row);
+    expect(container.querySelector('.available [data-indicator="snoozed"]')).toBeTruthy();
+    expect(container.querySelector(".target-bar i")).toBeNull();
+  });
+
   it.each([["Cash Reserve", 2_000_000], ["Budget Margin", 200_000]] as const)("shows no funding warning for %s after moving its balance out", (name, amount) => {
     const c = { ...category, name, target: 0, goal: null };
     const s = { ...row, assigned: -amount, carried: amount, available: 0, needed: 0, targetFundingRequired: 0, targetFundingFunded: 0 };
@@ -45,10 +81,21 @@ describe("target status", () => {
     expect(container.textContent).not.toMatch(/needed (this month|by)/);
   });
 
+  it("distinguishes the immediate bill gap from a larger overall need", () => {
+    const { container } = renderRow({ ...category, goal: null }, { ...row, upcoming: 4000, needed: 7500,
+      targetProgress: 25, targetPeriod: { funded: 2500, total: 10000 }, availableIndicator: "scheduled" });
+    const available = screen.getByRole("button", { name: /available in Savings/ });
+    expect(available.title).toContain("Scheduled transaction · 15.00 SAR more needed this month");
+    expect(container.querySelector(".row-status")?.textContent).toBe("75.00 SAR more needed this month");
+    expect(container.querySelector(".target-bar i")).toHaveProperty("style.width", "25%");
+  });
+
   it("shows scheduled shortfall even when the target is snoozed", () => {
     const { container } = renderRow({ ...category, goal: { goal_type: "NEED", goal_snoozed_at: `${month}-01` } }, { ...row, needed: 3500, upcoming: 6000 });
     const available = screen.getByRole("button", { name: /available in Savings/ });
     expect(available.classList.contains("underfunded")).toBe(true);
+    expect(available.querySelector('[data-indicator="scheduled"]')).toBeTruthy();
+    expect(available.title).toContain("Scheduled transaction");
     expect(container.textContent).toMatch(/35\.00 SAR (more )?needed/);
     expect(screen.queryByText("Snoozed")).toBeNull();
   });
@@ -58,6 +105,7 @@ describe("target status", () => {
       { ...row, available: -500, needed: 500, creditOverspending: credit ? 500 : 0 });
     expect(screen.getByRole("button", { name: /available in Savings/ }).classList.contains(credit ? "credit" : "negative")).toBe(true);
     expect(container.textContent).toMatch(/[Oo]verspent/);
+    expect(container.querySelector(".available [data-indicator]")?.getAttribute("data-indicator")).toBe(credit ? "credit" : "cash");
     expect(screen.queryByText("Snoozed")).toBeNull();
   });
 });

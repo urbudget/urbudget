@@ -10,6 +10,8 @@ import {
   Info,
   Pencil,
   Plus,
+  Rows2,
+  Rows3,
   Target,
   Trash2,
   TriangleAlert,
@@ -210,6 +212,8 @@ export function BudgetPage({
   const [activity, setActivity] = useState<{ category: Category; anchor: RefObject<HTMLElement | null> } | null>(null);
   const [moves, setMoves] = useState<{ category: Category; anchor: Anchor } | null>(null);
   const [showAgeOfMoney] = usePref("showAgeOfMoney");
+  const [showTargetBars, setShowTargetBars] = usePref("showTargetBars");
+  const [showNeeded] = usePref("showNeeded");
   const ageOfMoney = useAgeOfMoney(budget, month, showAgeOfMoney);
   const [drop, setDrop] = useState<{ kind: "category" | "group"; id: string; where: Drop } | null>(null);
 
@@ -298,8 +302,8 @@ export function BudgetPage({
     }
     // Over every category, not just the view's, so choosing a view doesn't move the columns.
     // Only the extremes need measuring: tabular digits have equal width. Leave room for
-    // cell padding, the Assigned history button, and the Available credit-card icon.
-    const padding = { assigned: 48, activity: 28, available: 52 };
+    // cell padding, the Assigned history button, and the Available status icon.
+    const padding = { assigned: 48, activity: 28, available: 54 };
     return Object.fromEntries(keys.map((key) => [
       `--${key}-width`,
       `${Math.max(textWidth(money(low[key]), 13, 650, true), textWidth(money(high[key]), 13, 650, true)) + padding[key]}px`,
@@ -792,6 +796,15 @@ export function BudgetPage({
             <MonthNote budget={budget} month={month} edit={edit} />
             <span className="toolbar-buttons">
               <button
+                className="icon-button target-bars-toggle"
+                title={showTargetBars ? t("Hide target progress bars") : t("Show target progress bars")}
+                aria-label={t("Show target progress bars")}
+                aria-pressed={showTargetBars}
+                onClick={() => setShowTargetBars(!showTargetBars)}
+              >
+                {showTargetBars ? <Rows2 size={16} /> : <Rows3 size={16} />}
+              </button>
+              <button
                 className="secondary"
                 title={folded ? t("Show every group's categories") : t("Show only group totals")}
                 onClick={foldAll}
@@ -826,7 +839,7 @@ export function BudgetPage({
               <span className="category-name">
                 <span className="name">{t("Category")}</span>
                 <span />
-                <span className="row-status">{t("Target")}</span>
+                {showNeeded && <span className="row-status">{t("Target")}</span>}
               </span>
             </span>
             <span role="columnheader" className="num">
@@ -897,6 +910,8 @@ export function BudgetPage({
                     <div key={c.id} data-category={c.id}>
                       <CategoryRow
                         category={c}
+                        showTargetBars={showTargetBars}
+                          showNeeded={showNeeded}
                         summary={summaries.get(c.id) ?? blank(c)}
                         month={month}
                         selected={selected.includes(c.id)}

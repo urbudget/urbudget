@@ -163,6 +163,9 @@
     <string name="language_system">Sistema</string>
     <string name="settings_preferences">Preferenze</string>
     <string name="settings_preferences_detail">Si applicano su questo telefono a ogni budget.</string>
+    <string name="settings_target_bars">Mostra le barre di avanzamento degli obiettivi</string>
+    <string name="settings_target_bars_detail">Le icone di stato restano visibili in «Disponibile».</string>
+    <string name="target_progress_percent">Obiettivo finanziato al %1$s%%</string>
     <string name="settings_show_needed">Mostra quanto manca agli obiettivi</string>
     <string name="settings_show_needed_detail">L\'importo sotto il nome di ogni categoria, come “120,00 necessari”</string>
     <string name="settings_new_cleared">Nuove transazioni già contabilizzate</string>

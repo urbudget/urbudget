@@ -366,8 +366,12 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
     let mut categories = Vec::with_capacity(b.categories.len());
     for c in &b.categories {
         let total = totals.get(c.id.as_str()).copied();
-        let state = Status::of(c.target, &c.extra, total, &month);
+        let period = total.and_then(|s| s.target_period);
         let available = total.map_or(0, |s| s.available);
+        let needed = total.map_or(0, |s| s.needed);
+        let status = if available < 0 {
+            if total.is_some_and(|s| s.credit_overspending >= -available) { "credit" } else { "negative" }
+        } else if needed > 0 { "underfunded" } else if available > 0 { "positive" } else { "zero" };
         let spent_month = spent.get(c.id.as_str()).copied().unwrap_or(0).max(0);
         let bought = purchases.get(c.id.as_str()).map_or(&[][..], Vec::as_slice);
         let runs_out = (!payment.contains(c.id.as_str()))
@@ -389,9 +393,9 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
             assigned: total.map_or(0, |s| s.assigned),
             activity: total.map_or(0, |s| s.activity),
             available,
-            status: state.status.into(),
-            needed: if state.status == "underfunded" { state.needed } else { 0 },
-            progress: state.progress,
+            status: status.into(),
+            needed: if status == "underfunded" { needed } else { 0 },
+            progress: total.and_then(|s| s.target_progress),
             daily: (available > 0 && !payment.contains(c.id.as_str())).then(|| available / i64::from(days_left)),
             spent: spent_month,
             spent_week: spent_week.get(c.id.as_str()).copied().unwrap_or(0).max(0),
@@ -399,8 +403,8 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
             runs_out: runs_out.map(|d| d.to_string()),
             spent_today: spent_today.get(c.id.as_str()).copied().unwrap_or(0).max(0),
             everyday,
-            target_required: if c.target > 0 { total.map_or(0, |s| s.target_funding_required) } else { 0 },
-            target_funded: if c.target > 0 { total.map_or(0, |s| s.target_funding_funded.max(0)) } else { 0 },
+            target_required: period.map_or(0, |p| p.total),
+            target_funded: period.map_or(0, |p| p.funded),
         });
     }
 
@@ -623,55 +627,6 @@ fn running_out(day: NaiveDate, days_in_month: u32, available: i64, spent: i64, p
     let lasts = (available as f64 / pace).floor() as i64;
     let out = day + Duration::days(lasts);
     (out.month() == day.month() && out.day() + 2 <= days_in_month).then_some(out)
-}
-
-/// What Budget's Available pill says of a category (ios/UrBudget/Core/CategoryStatus.swift and
-/// its Android and desktop twins): the same rules, so a widget's colour is the app's.
-struct Status {
-    status: &'static str,
-    needed: i64,
-    progress: Option<u8>,
-}
-impl Status {
-    fn of(target: i64, extra: &serde_json::Map<String, Value>, s: Option<&CategorySummary>, month: &str) -> Self {
-        let goal = extra.get("goal").filter(|g| g.is_object());
-        let snoozed = goal
-            .and_then(|g| g.get("goal_snoozed_at"))
-            .and_then(Value::as_str)
-            .is_some_and(|at| at.starts_with(month));
-        let balance_target = goal.and_then(|g| g.get("goal_type")).and_then(Value::as_str) == Some("TB");
-        let (available, assigned, upcoming, needed_field, credit_over, required, funded) = s.map_or((0, 0, 0, None, 0, 0, 0), |s| {
-            (s.available, s.assigned, s.upcoming, Some(s.needed), s.credit_overspending, s.target_funding_required, s.target_funding_funded)
-        });
-        let commitments = 0.max(-available).max(upcoming - available);
-        let needed = if snoozed || balance_target {
-            commitments
-        } else {
-            commitments.max(needed_field.unwrap_or(target - assigned))
-        };
-        let credit = credit_over > 0 && credit_over >= -available;
-        let progress = (target > 0).then(|| {
-            if required > 0 {
-                ((funded.max(0) as f64 / required as f64) * 100.0).clamp(0.0, 100.0) as u8
-            } else if needed > 0 {
-                0
-            } else {
-                100
-            }
-        });
-        let status = if credit {
-            "credit"
-        } else if available < 0 {
-            "negative"
-        } else if needed > 0 {
-            "underfunded"
-        } else if available > 0 {
-            "positive"
-        } else {
-            "zero"
-        };
-        Status { status, needed, progress }
-    }
 }
 
 /// Which accounts are the budget's, for deciding what a line spends (ios/UrBudget/Core/Uncategorized.swift).
@@ -1340,6 +1295,21 @@ mod tests {
         value["transactions"] = json!([tx("i1", "2026-12-01", "checking", "Employer", 300000, None)]);
         let quiet = snapshot(&budget(value), "2026-12-17").unwrap();
         assert_eq!((quiet.spending.average, quiet.runway), (0, None));
+    }
+
+    #[test]
+    fn widget_progress_matches_the_full_goal_even_when_this_month_is_paid() {
+        let mut value = base();
+        value["schedules"] = json!([]);
+        value["categories"][3]["target"] = json!(20_000);
+        value["categories"][3]["goal"] = json!({"goal_type":"TBD","goal_creation_month":"2026-12-01","goal_target_date":"2027-03-31"});
+        let s = snapshot(&budget(value.clone()), "2026-12-17").unwrap();
+        let phone = category(&s, "phone");
+        assert_eq!((phone.needed, phone.target_funded, phone.target_required, phone.progress), (0, 5_000, 20_000, Some(25)));
+        value["categories"][3]["goal"]["goal_snoozed_at"] = json!("2026-12-01");
+        let s = snapshot(&budget(value), "2026-12-17").unwrap();
+        let phone = category(&s, "phone");
+        assert_eq!((phone.target_funded, phone.target_required, phone.progress), (0, 0, None));
     }
 
     #[test]

@@ -247,6 +247,7 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
         item { SectionTitle(stringResource(R.string.settings_preferences), stringResource(R.string.settings_preferences_detail)) }
         item {
             ListCard {
+                SwitchRow(stringResource(R.string.settings_target_bars), prefs.showTargetBars, prefs::setShowTargetBars, subtitle = stringResource(R.string.settings_target_bars_detail), divider = true)
                 SwitchRow(stringResource(R.string.settings_show_needed), prefs.showNeeded, prefs::setShowNeeded, subtitle = stringResource(R.string.settings_show_needed_detail), divider = true)
                 SwitchRow(stringResource(R.string.settings_new_cleared), prefs.newCleared, prefs::setNewCleared, subtitle = stringResource(R.string.settings_new_cleared_detail), divider = true)
                 SwitchRow(stringResource(R.string.settings_open_scheduled), prefs.showUpcoming, prefs::setShowUpcoming, subtitle = stringResource(R.string.settings_open_scheduled_detail), divider = true)

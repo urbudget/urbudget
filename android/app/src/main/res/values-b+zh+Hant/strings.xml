@@ -163,6 +163,9 @@
     <string name="language_system">系統</string>
     <string name="settings_preferences">偏好設定</string>
     <string name="settings_preferences_detail">這些設定會套用至此手機上的所有預算。</string>
+    <string name="settings_target_bars">顯示目標進度條</string>
+    <string name="settings_target_bars_detail">「可用餘額」中仍會顯示狀態圖示。</string>
+    <string name="target_progress_percent">目標已達成 %1$s%%</string>
     <string name="settings_show_needed">顯示目標尚需金額</string>
     <string name="settings_show_needed_detail">顯示於各類別名稱下方的金額，例如「尚需 120.00」</string>
     <string name="settings_new_cleared">新增交易預設為已入帳</string>

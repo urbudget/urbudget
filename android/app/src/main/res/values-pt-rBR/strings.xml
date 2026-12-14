@@ -163,6 +163,9 @@
     <string name="language_system">Sistema</string>
     <string name="settings_preferences">Preferências</string>
     <string name="settings_preferences_detail">Aplicam-se neste telefone, a todos os orçamentos.</string>
+    <string name="settings_target_bars">Mostrar barras de progresso das metas</string>
+    <string name="settings_target_bars_detail">Os ícones de status continuam visíveis em “Disponível”.</string>
+    <string name="target_progress_percent">Meta %1$s%% financiada</string>
     <string name="settings_show_needed">Mostrar o que ainda falta nas metas</string>
     <string name="settings_show_needed_detail">O valor abaixo do nome de cada categoria, como “120,00 necessários”</string>
     <string name="settings_new_cleared">Novas transações começam compensadas</string>

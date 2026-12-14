@@ -11,6 +11,7 @@ struct SettingsView: View {
     /// Read by the transaction editor, as the desktop's preference of the same name.
     @AppStorage("newCleared") private var newCleared = false
     @AppStorage("showNeeded") private var showNeeded = true
+    @AppStorage("showTargetBars") private var showTargetBars = true
     @AppStorage("showUpcoming") private var showUpcoming = true
     @AppStorage("startPage") private var startPage = "budget"
     /// Read by UsageCounts each time the app comes to the front.
@@ -187,6 +188,12 @@ struct SettingsView: View {
     private var preferencesSection: some View {
         // The same preferences, in the same order, as Android's Settings.
         Section {
+            Toggle(isOn: $showTargetBars) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Show target progress bars")
+                    Text("Status icons stay visible in Available.").font(.footnote).foregroundStyle(Color.secondary)
+                }
+            }
             Toggle(isOn: $showNeeded) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Show what targets still need")

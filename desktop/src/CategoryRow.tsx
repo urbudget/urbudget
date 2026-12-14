@@ -1,7 +1,6 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CreditCard, GripVertical, History, MoonStar, MoreHorizontal, Plus } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CreditCard, GripVertical, History, MoonStar, MoreHorizontal, Plus } from "lucide-react";
 import { deadline, editableAmount, evaluateAmount, money, ordinal } from "./format";
-import { usePref } from "./prefs";
 import type { Category, Summary } from "./types";
 import { NEEDS_CATEGORY } from "./uncategorized";
 import { HIDDEN_GROUP } from "./categories";
@@ -18,23 +17,23 @@ export type Dnd = {
   end: () => void;
 };
 
-/** What a category needs this month, as YNAB shows it. */
+/** Colour follows this month's commitments. The sector follows the entire target. */
 export function categoryState(c: Category, s: CategorySummary, month: string) {
-  const snoozed = String(c.goal?.goal_snoozed_at ?? "").startsWith(month);
+  const snoozed = c.target > 0 && String(c.goal?.goal_snoozed_at ?? "").startsWith(month);
   const balanceTarget = c.goal?.goal_type === "TB";
   const commitments = Math.max(0, -s.available, (s.upcoming ?? 0) - s.available);
   // Snoozing suppresses the target, not scheduled payments or money already overspent. An
   // undated balance asks for nothing this month either, as YNAB says: what it still lacks is
   // `eventually` ("2,000.00 more needed eventually"), and Underfunded leaves it out.
   const needed = snoozed || balanceTarget ? commitments : Math.max(commitments, s.needed ?? (c.target > 0 ? c.target - s.assigned : 0));
-  const credit = (s.creditOverspending ?? 0) > 0 && (s.creditOverspending ?? 0) >= -s.available;
-  // Native summaries report like-for-like funding for this month (or the balance for TB).
-  // Older imported snapshots can omit it; use their assignment plus shortfall, never divide
-  // a monthly shortfall by a weekly or annual target amount.
+  const credit = s.available < 0 && (s.creditOverspending ?? 0) >= -s.available;
+  // Older snapshots have only the month's funding amounts. A new summary with no
+  // progress means the target is inactive, not 100% funded.
   const required = s.targetFundingRequired ?? (balanceTarget ? c.target : Math.max(0, s.assigned) + needed);
   const funded = s.targetFundingFunded ?? (balanceTarget ? s.available : Math.max(0, s.assigned));
-  const eventually = balanceTarget && !snoozed ? Math.max(0, required - Math.max(0, funded)) : 0;
-  const progress = c.target > 0 ? (required > 0 ? Math.min(100, Math.max(0, funded / required * 100)) : needed > 0 ? 0 : 100) : null;
+  const progress = c.target <= 0 || snoozed ? null : s.targetProgress ??
+    (s.availableIndicator || required <= 0 ? null : Math.floor(Math.min(100, Math.max(0, funded * 100 / required))));
+  const eventually = balanceTarget && progress !== null ? Math.max(0, required - Math.max(0, funded)) : 0;
   const status = credit
     ? "credit"
     : s.available < 0
@@ -44,7 +43,49 @@ export function categoryState(c: Category, s: CategorySummary, month: string) {
         : s.available > 0
           ? "positive"
           : "zero";
-  return { needed, eventually, snoozed, credit, progress, status };
+  const indicator: NonNullable<CategorySummary["availableIndicator"]> = s.availableIndicator ?? (credit ? "credit" : s.available < 0 ? "cash"
+    : commitments > 0 ? "scheduled" : snoozed ? "snoozed" : progress === null ? "none" : progress >= 100 ? "met" : "progress");
+  return { needed, eventually, snoozed, credit, progress, status, indicator };
+}
+
+type RowState = ReturnType<typeof categoryState>;
+
+/** A single, non-interactive mark inside the existing Move funds button. */
+export function AvailableMark({ indicator, progress }: Pick<RowState, "indicator" | "progress">) {
+  if (indicator === "none") return null;
+  const mark = () => {
+    switch (indicator) {
+      case "cash": return <CircleAlert size={14} />;
+      case "payment": return <CreditCard size={14} />;
+      case "credit": return (
+        <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+          <rect x="1" y="3" width="11" height="10" rx="1.6" />
+          <path d="M1 6.5h11M16 3v6m0 3.5v.2" />
+        </svg>
+      );
+      case "scheduled": return <CalendarDays size={14} />;
+      case "snoozed": return <MoonStar size={14} />;
+      case "met": return <CircleCheck size={14} />;
+      case "progress": return (
+        <svg width="14" height="14" viewBox="0 0 16 16" className="available-progress" fill="none" stroke="currentColor">
+          <circle cx="8" cy="8" r="7" strokeWidth="1.6" />
+          <circle className="sector" cx="8" cy="8" r="2.5" strokeWidth="5" pathLength="100" strokeDasharray={`${progress ?? 0} 100`} />
+        </svg>
+      );
+    }
+  };
+  return <span className="available-indicator" aria-hidden="true" data-indicator={indicator}>{mark()}</span>;
+}
+
+export function progressAmounts(period: NonNullable<CategorySummary["targetPeriod"]>) {
+  return t("{done} of {total}", { done: money(period.funded), total: money(period.total) });
+}
+
+export function progressLabel(c: Category, s: CategorySummary, progress: number) {
+  if (c.goal?.goal_type === "TB" || (c.goal?.goal_type === "TBD" && s.targetProgress !== undefined))
+    return progress >= 100 ? t("Target balance reached") : t("{percent}% of target balance", { percent: progress });
+  if (s.targetProgress !== undefined) return t("Target {percent}% funded", { percent: progress });
+  return progress >= 100 ? t("This month's target funding is complete") : t("{percent}% of this month's target funding", { percent: progress });
 }
 
 /** A target's sentence: an English key with `{amount}` (unless `amount` is null) and its other values. */
@@ -64,7 +105,7 @@ export function targetText(
 ): TargetText | null {
   if (state.status === "underfunded") {
     // A snoozed target asks for nothing, so what's needed is scheduled spending this month.
-    const due = state.snoozed ? undefined : s.targetDue;
+    const due = state.indicator === "scheduled" ? undefined : s.targetDue;
     const more = s.available > 0 || (s.targetFundingFunded ?? s.assigned) > 0;
     const amount = state.needed;
     if (!due) return { amount, text: more ? msg("{amount} more needed this month") : msg("{amount} needed this month"), values: {} };
@@ -83,7 +124,8 @@ export function targetText(
       text: s.available > 0 ? msg("{amount} more needed eventually") : msg("{amount} needed eventually"),
       values: {},
     };
-  if (c.target <= 0 || state.snoozed || (state.progress ?? 0) < 100) return null;
+  if (c.target <= 0 || state.snoozed || state.progress === null) return null;
+  if (state.progress < 100) return { amount: null, text: msg("On track"), values: {} };
   if (s.available > 0) return { amount: null, text: msg("Funded"), values: {} };
   return s.activity < 0 ? { amount: null, text: msg("Fully spent"), values: {} } : null;
 }
@@ -237,6 +279,8 @@ const moveFocus = (e: KeyboardEvent<HTMLElement>, delta: number) => {
 
 export const CategoryRow = memo(function CategoryRow({
   category,
+  showTargetBars = true,
+  showNeeded = true,
   summary: s,
   month,
   selected,
@@ -257,6 +301,8 @@ export const CategoryRow = memo(function CategoryRow({
   onStep,
 }: {
   category: Category;
+  showTargetBars?: boolean;
+  showNeeded?: boolean;
   summary: CategorySummary;
   month: string;
   selected: boolean;
@@ -283,7 +329,20 @@ export const CategoryRow = memo(function CategoryRow({
   useLanguage();
   const state = categoryState(category, s, month);
   const target = targetText(category, s, state);
-  const [showNeeded] = usePref("showNeeded");
+  const progressText = state.progress === null ? "" : [
+    progressLabel(category, s, state.progress),
+    s.targetPeriod && state.progress < 100 && progressAmounts(s.targetPeriod),
+  ].filter(Boolean).join(" · ");
+  const scheduledGap = (s.upcoming ?? 0) - s.available;
+  const reason = state.indicator === "scheduled" ? [
+    t("Scheduled transaction"),
+    scheduledGap > 0 && scheduledGap < state.needed && t("{amount} more needed this month", { amount: money(scheduledGap) }),
+  ].filter(Boolean).join(" · ")
+    : state.indicator === "payment" ? t("set aside for the card")
+    : state.indicator === "snoozed" ? t("Target snoozed this month")
+    : state.indicator === "cash" ? t("Overspent: cover it from another category")
+    : state.indicator === "credit" ? t("Overspent on a credit card: this becomes card debt unless you cover it") : "";
+  const description = [reason, progressText, target && targetSentence(target)].filter(Boolean).join("\n");
   // Set on every press in the row, so a press on the checkbox never starts a drag.
   const pressedBox = useRef(false);
   const menu = (e: MouseEvent) => {
@@ -309,9 +368,9 @@ export const CategoryRow = memo(function CategoryRow({
     <span className={`row-status${state.status === "underfunded" ? "" : " later"}`} title={targetSentence(target)}>
       {targetLine(target, <b>{money(target.amount)}</b>)}
     </span>
-  ) : state.snoozed ? (
+  ) : showNeeded && state.indicator === "snoozed" ? (
     <span className="snoozed" title={t("Target snoozed this month")}>
-      <MoonStar size={11} /> {t("Snoozed")}
+      {t("Snoozed")}
     </span>
   ) : showNeeded && target ? (
     <span className="row-status">{targetSentence(target)}</span>
@@ -389,14 +448,14 @@ export const CategoryRow = memo(function CategoryRow({
                 onMenu(category, startEdge(r), r.bottom);
               }
             }}
-            title={category.note ?? category.name}
+            title={category.note ? `${category.name}\n${category.note}` : category.name}
           >
             <span className="name">{category.name}</span>
             {/* Meters line up across targets; without a meter the name can use its space. */}
-            {state.progress !== null ? (
+            {showTargetBars && state.progress !== null ? (
               <span
-                className={`target-bar${state.status === "negative" ? " over" : state.progress >= 100 ? " funded" : ""}`}
-                title={category.goal?.goal_type === "TB" ? (state.progress >= 100 ? t("Target balance reached") : t("{percent}% of target balance", { percent: Math.round(state.progress) })) : (state.progress >= 100 ? t("This month's target funding is complete") : t("{percent}% of this month's target funding", { percent: Math.round(state.progress) }))}
+                className={`target-bar${state.status === "negative" ? " over" : state.needed ? "" : state.eventually ? " optional" : " funded"}`}
+                title={progressText}
               >
                 <i style={{ width: `${state.progress}%` }} />
               </span>
@@ -451,21 +510,14 @@ export const CategoryRow = memo(function CategoryRow({
                 ? t("{amount} available in {name}, {target}. Move funds", { amount: money(s.available), name: category.name, target: targetSentence(target) })
                 : t("{amount} available in {name}. Move funds", { amount: money(s.available), name: category.name })
           }
-          title={
-            state.status === "credit"
-              ? t("Overspent on a credit card: this becomes card debt unless you cover it")
-              : state.status === "negative"
-                ? t("Overspent: cover it from another category")
-                : state.status === "underfunded" && target
-                  ? targetSentence(target)
-                  : t("Move funds")
-          }
+          aria-description={state.status === "underfunded" ? [reason, progressText].filter(Boolean).join(" · ") || undefined : description || undefined}
+          title={description ? `${description}\n${t("Move funds")}` : t("Move funds")}
           onClick={(e) => {
             e.stopPropagation();
             onMoveMoney(category, e.currentTarget);
           }}
         >
-          {state.status === "credit" && <CreditCard size={12} />}
+          <AvailableMark indicator={state.indicator} progress={state.progress} />
           {money(s.available)}
         </button>
       </div>

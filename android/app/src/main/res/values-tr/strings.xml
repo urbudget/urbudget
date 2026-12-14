@@ -163,6 +163,9 @@
     <string name="language_system">Sistem</string>
     <string name="settings_preferences">Tercihler</string>
     <string name="settings_preferences_detail">Bunlar bu telefondaki tüm bütçeler için geçerlidir.</string>
+    <string name="settings_target_bars">Hedef ilerleme çubuklarını göster</string>
+    <string name="settings_target_bars_detail">Durum simgeleri “Kullanılabilir” sütununda görünmeye devam eder.</string>
+    <string name="target_progress_percent">Hedef %%%1$s fonlandı</string>
     <string name="settings_show_needed">Hedefler için gereken tutarı göster</string>
     <string name="settings_show_needed_detail">Her kategorinin adının altındaki tutar, örneğin “120,00 gereken”</string>
     <string name="settings_new_cleared">Yeni işlemler işlendi olarak başlasın</string>

@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp
 
+import app.urbudget.nativeapp.ui.buildBudgetModel
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -47,5 +49,39 @@ class CategoryStatusTest {
         val state = CategoryStatuses.of(c, summary(0, needed = 8000, required = 8000), month)
         assertEquals(true, state.snoozed)
         assertEquals("zero", state.status)
+        assertEquals("snoozed", state.indicator)
+        assertNull(state.progress)
+    }
+
+    @Test fun onTrackIsNotCompletedAndARealBillTakesPriority() {
+        val c = category(10000, JSONObject().put("goal_type", "TBD"))
+        val s = summary(2500, assigned = 2500, required = 2500, funded = 2500)
+            .put("targetProgress", 25).put("availableIndicator", "progress")
+        val state = CategoryStatuses.of(c, s, month)
+        assertEquals(25, state.progress)
+        assertEquals("On track", CategoryStatuses.targetWords(c, s, state, false)?.words)
+        s.put("availableIndicator", "scheduled").put("upcoming", 3000)
+        val short = CategoryStatuses.of(c, s, month)
+        assertEquals("scheduled", short.indicator)
+        assertEquals(500L, short.needed)
+        assertEquals(25, short.progress)
+    }
+
+    @Test fun compactRowsCanHideTargetTextButRetainProgressAndWarnings() {
+        val c = category(10000, JSONObject().put("goal_type", "TBD")).put("id", "save").put("name", "Savings").put("group", "Home")
+        val s = summary(2500, assigned = 2500).put("id", "save").put("targetProgress", 25).put("availableIndicator", "progress")
+        fun row() = buildBudgetModel(
+            JSONObject().put("currency", "USD").put("categories", JSONArray().put(c)),
+            JSONObject().put("categories", JSONArray().put(s)), month
+        ).groups.flatMap { it.rows }.single()
+        val partial = row()
+        assertEquals("On track", partial.detail)
+        assertEquals(25, partial.progress)
+        assertEquals(true, partial.needs)
+        s.put("available", -300).put("availableIndicator", "cash")
+        val overspent = row()
+        assertEquals("Overspent", overspent.detail)
+        assertEquals(false, overspent.needs)
+        assertEquals("cash", overspent.indicator)
     }
 }

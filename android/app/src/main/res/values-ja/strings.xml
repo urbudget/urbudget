@@ -163,6 +163,9 @@
     <string name="language_system">システム</string>
     <string name="settings_preferences">環境設定</string>
     <string name="settings_preferences_detail">このスマートフォンのすべての予算に適用されます。</string>
+    <string name="settings_target_bars">目標の進捗バーを表示</string>
+    <string name="settings_target_bars_detail">「残高」には引き続きステータスアイコンが表示されます。</string>
+    <string name="target_progress_percent">目標 %1$s%% 達成</string>
     <string name="settings_show_needed">目標の必要額を表示</string>
     <string name="settings_show_needed_detail">各カテゴリ名の下に表示される「120.00 必要」などの金額</string>
     <string name="settings_new_cleared">新しい取引を精算済みで開始</string>

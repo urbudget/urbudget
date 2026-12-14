@@ -163,6 +163,9 @@
     <string name="language_system">시스템</string>
     <string name="settings_preferences">환경설정</string>
     <string name="settings_preferences_detail">이 휴대폰의 모든 예산에 적용돼요.</string>
+    <string name="settings_target_bars">목표 진행률 막대 표시</string>
+    <string name="settings_target_bars_detail">상태 아이콘은 ‘사용 가능’에 계속 표시됩니다.</string>
+    <string name="target_progress_percent">목표 %1$s%% 배정 완료</string>
     <string name="settings_show_needed">목표 필요 금액 표시</string>
     <string name="settings_show_needed_detail">각 카테고리 이름 아래에 표시되는 금액(예: “120.00 필요”)</string>
     <string name="settings_new_cleared">새 거래를 정산됨 상태로 시작</string>

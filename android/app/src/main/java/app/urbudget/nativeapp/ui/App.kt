@@ -1042,9 +1042,7 @@ private fun TabRail(tab: Int, onTab: (Int) -> Unit, modifier: Modifier, add: (()
 }
 
 /**
- * A tab of the dock or the rail: its icon over its name, on a tint while it's the one open. In the
- * narrow rail ([compact]) a long name (Transactions, at a large text size) steps down to fit rather
- * than being cut.
+ * A tab of the dock or the rail. Both can be narrow with larger text or a long translated label.
  */
 @Composable
 private fun TabButton(index: Int, active: Boolean, onTab: (Int) -> Unit, modifier: Modifier, compact: Boolean = false) {
@@ -1056,10 +1054,11 @@ private fun TabButton(index: Int, active: Boolean, onTab: (Int) -> Unit, modifie
         .clickable(role = Role.Tab, onClickLabel = label) { onTab(index) },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(icon, null, Modifier.size(22.dp), tint = tint)
-        if (compact) androidx.compose.foundation.text.BasicText(label, Modifier.padding(horizontal = 2.dp),
-            style = androidx.compose.ui.text.TextStyle(color = tint, fontWeight = FontWeight.SemiBold, fontSize = 11.sp), maxLines = 1,
-            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 8.5.sp, maxFontSize = 11.sp, stepSize = .5.sp))
-        else Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1)
+        val size = if (compact) 11.sp else 11.5.sp
+        androidx.compose.foundation.text.BasicText(label, Modifier.padding(horizontal = 2.dp),
+            style = androidx.compose.ui.text.TextStyle(color = tint, fontWeight = FontWeight.SemiBold, fontSize = size),
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 8.5.sp, maxFontSize = size, stepSize = .5.sp))
     }
 }
 

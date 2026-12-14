@@ -163,6 +163,9 @@
     <string name="language_system">Системный</string>
     <string name="settings_preferences">Параметры</string>
     <string name="settings_preferences_detail">Применяются на этом телефоне ко всем бюджетам.</string>
+    <string name="settings_target_bars">Показывать шкалы прогресса целей</string>
+    <string name="settings_target_bars_detail">Значки состояния останутся в столбце «Доступно».</string>
+    <string name="target_progress_percent">Цель профинансирована на %1$s%%</string>
     <string name="settings_show_needed">Показывать, сколько ещё требуется по целям</string>
     <string name="settings_show_needed_detail">Сумма под названием каждой категории, например «требуется 120.00»</string>
     <string name="settings_new_cleared">Новые транзакции сразу проведённые</string>

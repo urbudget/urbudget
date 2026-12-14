@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -462,15 +463,16 @@ internal fun AvailablePill(amount: Long, currency: String, status: String, modif
 
 /** A target's 4dp bar: amber while short, a lighter green once funded, red when overspent. */
 @Composable
-internal fun TargetBar(progress: Int, status: String, modifier: Modifier = Modifier) {
+internal fun TargetBar(progress: Int, status: String, modifier: Modifier = Modifier, optionalBalance: Boolean = false) {
     // Another month's progress grows or shrinks the bar, and its colour fades to the new one.
     val fill by androidx.compose.animation.animateColorAsState(when {
         status == "negative" -> ur.negative
-        progress >= 100 -> ur.positive.copy(alpha = .55f)
+        optionalBalance && (status == "positive" || status == "zero") -> ur.muted
+        status == "positive" || status == "zero" -> ur.positive.copy(alpha = .55f)
         else -> ur.warning
     }, androidx.compose.animation.core.tween(220), label = "target")
     val reach by androidx.compose.animation.core.animateFloatAsState(progress.coerceIn(0, 100) / 100f, androidx.compose.animation.core.tween(320), label = "target")
-    Box(modifier.height(4.dp).clip(RoundedCornerShape(2.dp)).background(ur.text.copy(alpha = .08f))) {
+    Box(modifier.height(4.dp).clip(RoundedCornerShape(2.dp)).background(ur.text.copy(alpha = .08f)), contentAlignment = AbsoluteAlignment.CenterLeft) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(reach).clip(RoundedCornerShape(2.dp)).background(fill))
     }
 }

@@ -507,6 +507,11 @@ export function SettingsPage({
             <h2>{t("Budget")}</h2>
             <div className="setting-list">
               <Toggle
+                pref="showTargetBars"
+                title={t("Show target progress bars")}
+                help={t("Status icons stay visible in Available.")}
+              />
+              <Toggle
                 pref="showNeeded"
                 title={t("Show what targets still need")}
                 help={t("The amount beside each category's name, e.g. “120.00 needed”.")}

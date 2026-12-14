@@ -163,6 +163,9 @@
     <string name="language_system">System</string>
     <string name="settings_preferences">Preferencje</string>
     <string name="settings_preferences_detail">Dotyczą tego telefonu i każdego budżetu.</string>
+    <string name="settings_target_bars">Pokazuj paski postępu celów</string>
+    <string name="settings_target_bars_detail">Ikony stanu pozostaną widoczne w kolumnie „Dostępne”.</string>
+    <string name="target_progress_percent">Cel sfinansowany w %1$s%%</string>
     <string name="settings_show_needed">Pokazuj, ile brakuje do celów</string>
     <string name="settings_show_needed_detail">Kwota pod nazwą każdej kategorii, np. „120,00 potrzebne”</string>
     <string name="settings_new_cleared">Nowe transakcje zaczynają jako rozliczone</string>

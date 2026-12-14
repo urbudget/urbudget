@@ -25,6 +25,8 @@ struct CategoryRowModel: Identifiable, Equatable, Sendable {
     var tone: Tone
     var snoozed: Bool
     var progress: Int?
+    var indicator = "none"
+    var optionalBalance = false
     var status: String
     var assigned: Int64
     var assignedText: String
@@ -180,7 +182,7 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
         let state = CategoryStatus(category: category, summary: total, month: month)
         let available = total?.long("available") ?? 0
         let assigned = total?.long("assigned") ?? 0
-        let words = state.status == "underfunded" || state.eventually > 0
+        let words = state.status == "underfunded" || state.eventually > 0 || state.indicator == "progress"
             ? state.targetWords(category: category, summary: total, monthFirst: monthFirst) : nil
         let detail: String?
         if state.status == "credit" { detail = String(localized: "Overspent on a card") }
@@ -188,12 +190,17 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
         else if let words { detail = words.amount.map { "\(money($0, currency)) \(words.words)" } ?? words.words }
         else if state.snoozed { detail = String(localized: "Snoozed") }
         else { detail = nil }
-        let tone: Tone = ["negative", "credit"].contains(state.status) ? .negative : state.status == "underfunded" ? .warning : .muted
+        let tone: Tone
+        if state.status == "negative" || state.status == "credit" { tone = .negative }
+        else if state.status == "underfunded" { tone = .warning }
+        else if let words, words.amount == nil { tone = .positive }
+        else { tone = .muted }
         return CategoryRowModel(
             id: id, name: category.text("name"), group: category.text("group", "Everyday"), hidden: category.flag("hidden"),
             payment: !category.text("paymentAccountId").isEmpty, detail: detail,
-            needs: state.status != "credit" && state.status != "negative" && words != nil, tone: tone, snoozed: state.snoozed,
-            progress: state.progress, status: state.status, assigned: assigned, assignedText: money(assigned, currency),
+            needs: state.status != "credit" && state.status != "negative" && detail != nil, tone: tone, snoozed: state.snoozed,
+            progress: state.progress, indicator: state.indicator, optionalBalance: state.eventually > 0,
+            status: state.status, assigned: assigned, assignedText: money(assigned, currency),
             available: available, availableText: money(available, currency), underfunded: state.status == "underfunded",
             overfunded: category.long("target") > 0 && available > category.long("target"), moved: moved.contains(id),
             note: category.text("note").trimmingCharacters(in: .whitespacesAndNewlines))

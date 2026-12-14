@@ -129,6 +129,7 @@ struct BudgetView: View {
     @State private var asks = BudgetRowAsks()
     /// Settings can hide what targets still need. Read here for every row, not by each row.
     @AppStorage("showNeeded") private var showNeeded = true
+    @AppStorage("showTargetBars") private var showTargetBars = true
     /// The tip this budget is at today (Guide.swift), and what's kept about tips on this device.
     @State private var tip: GuideTip?
     @AppStorage(Guide.seenKey) private var guideSeen = ""
@@ -569,8 +570,8 @@ struct BudgetView: View {
         let visible = visibleGroups(model)
         let overspent = counts(model)["overspent"] ?? 0
         // Columns as wide as the widest figure: with tabular digits only the longest strings matter.
-        let assignedWidth = max(68, figureWidth(model.widestAssigned, size: 14, bold: true) + 2)
-        let availableWidth = max(80, figureWidth(model.widestAvailable, size: 14, bold: true) + 22)
+        let assignedWidth = max(68, figureWidth(model.widestAssigned, size: 14, bold: true) + 10)
+        let availableWidth = max(80, figureWidth(model.widestAvailable, size: 14, bold: true) + 44)
         let current = Dates.currentMonth
         let sample = store.budget.map(StarterBudget.isSample) ?? false
         let practice = practice
@@ -750,7 +751,7 @@ struct BudgetView: View {
     /// A category's row, as close to its neighbours as Android's. The category open beside the
     /// budget is marked in it, as are those an assistant's card showed.
     private func line(_ row: CategoryRowModel, _ assignedWidth: CGFloat, _ availableWidth: CGFloat, guide: Bool = false) -> some View {
-        CategoryLine(row: row, assignedWidth: assignedWidth, availableWidth: availableWidth, guide: guide, showNeeded: showNeeded,
+        CategoryLine(row: row, assignedWidth: assignedWidth, availableWidth: availableWidth, guide: guide, showNeeded: showNeeded, showTargetBars: showTargetBars,
                      marked: wide && docked?.shown == row.id || marked.contains(row.id), asks: asks)
     }
 
@@ -1097,18 +1098,16 @@ private struct GroupHeader: View, Equatable {
                 column("Available", money(available, currency), available < 0 ? .urNegative : .primary, nil)
             }
         }
-        Group {
-            // The totals stand over the rows' own columns, and a long name takes a second line
-            // beside them, as on Android. At the largest text sizes they go under the name.
-            if typeSize.isAccessibilitySize {
-                stacked
-            } else {
+        ViewThatFits(in: .horizontal) {
+            // Match the rows' minimum name width, even when the amounts are very long.
+            if !typeSize.isAccessibilitySize {
                 HStack(spacing: 6) {
-                    title(wraps: true).frame(maxWidth: .infinity, alignment: .leading)
+                    title(wraps: true).frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
                     column("Assigned", money(assigned, currency), .primary, assignedWidth)
                     column("Available", money(available, currency), available < 0 ? .urNegative : .primary, availableWidth)
                 }
             }
+            stacked
         }
         .listBand(minHeight: 48)
     }
@@ -1175,6 +1174,7 @@ private struct CategoryLine: View, Equatable {
     var guide = false
     /// Settings can hide what targets still need.
     var showNeeded: Bool
+    var showTargetBars: Bool
     /// Open beside the budget, or one an assistant's card showed.
     var marked: Bool
     var asks: BudgetRowAsks
@@ -1182,7 +1182,7 @@ private struct CategoryLine: View, Equatable {
 
     nonisolated static func == (a: CategoryLine, b: CategoryLine) -> Bool {
         a.row == b.row && a.assignedWidth == b.assignedWidth && a.availableWidth == b.availableWidth && a.guide == b.guide
-            && a.showNeeded == b.showNeeded && a.marked == b.marked && a.asks === b.asks
+            && a.showNeeded == b.showNeeded && a.showTargetBars == b.showTargetBars && a.marked == b.marked && a.asks === b.asks
     }
 
     private func open() { asks.ask(.open(row.id)) }
@@ -1192,22 +1192,26 @@ private struct CategoryLine: View, Equatable {
     var body: some View {
         // One view at the root whichever way it's laid out, so the list can tell its rows apart
         // without laying each one out first.
-        VStack(alignment: .leading, spacing: 0) {
-            // At the largest text sizes the figures go under the name, which keeps its width.
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    names
+        ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize {
+                HStack(spacing: 6) {
+                    names.frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
+                    assignedButton(width: assignedWidth)
+                    pillButton(width: availableWidth)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                names
+                ViewThatFits(in: .horizontal) {
                     HStack {
                         assignedButton(width: nil)
                         Spacer(minLength: 8)
                         pillButton(width: nil)
                     }
-                }
-            } else {
-                HStack(spacing: 6) {
-                    names.frame(maxWidth: .infinity, alignment: .leading)
-                    assignedButton(width: assignedWidth)
-                    pillButton(width: availableWidth)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        assignedButton(width: nil)
+                        pillButton(width: nil)
+                    }.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }
@@ -1234,15 +1238,13 @@ private struct CategoryLine: View, Equatable {
             }
             // Settings can hide what targets still need; overspending always shows.
             if let detail = row.needs && !showNeeded ? nil : row.detail {
-                HStack(spacing: 3) {
-                    if row.snoozed && row.status != "negative" { Image(systemName: "moon.zzz.fill") }
-                    Text(detail).lineLimit(2).minimumScaleFactor(0.9)
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(row.tone.color)
+                Text(detail).lineLimit(2).minimumScaleFactor(0.9)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(row.tone.color)
             }
-            if let progress = row.progress, !row.snoozed {
-                TargetBar(progress: progress, status: row.status).padding(.top, 3)
+            if let progress = row.progress, showTargetBars {
+                TargetBar(progress: progress, status: row.status, optionalBalance: row.optionalBalance)
+                    .padding(.top, 3).accessibilityHidden(true)
             }
         }
     }
@@ -1264,11 +1266,27 @@ private struct CategoryLine: View, Equatable {
         .accessibilityLabel("Assign to \(row.name), \(row.assignedText)")
     }
 
+    private var pillDescription: String {
+        let reason: String?
+        switch row.indicator {
+        case "scheduled": reason = String(localized: "Scheduled transaction")
+        case "payment": reason = String(localized: "Set aside for the card")
+        case "met": reason = String(localized: "Funded")
+        default: reason = nil
+        }
+        let percent = row.progress.map { String(localized: "Target \($0)% funded") }
+        return [reason, row.detail, percent].compactMap { $0 }.joined(separator: ", ")
+    }
+
     private func pillButton(width: CGFloat?) -> some View {
-        Button(action: move) { AvailablePill(text: row.availableText, status: row.status, size: 14).guideTarget(.available, guide) }
+        Button(action: move) {
+            AvailablePill(text: row.availableText, status: row.status, size: 14, indicator: row.indicator, progress: row.progress)
+                .guideTarget(.available, guide)
+        }
             .buttonStyle(.plain)
             .frame(width: width, alignment: .trailing)
             .accessibilityLabel("Move money for \(row.name), \(row.availableText) available")
+            .accessibilityValue(Text(pillDescription))
     }
 }
 
@@ -1282,15 +1300,24 @@ private struct UncategorizedLine: View {
     var review: () -> Void
 
     var body: some View {
+        let name = VStack(alignment: .leading, spacing: 2) {
+            Text("Uncategorized").font(.body.weight(.medium)).foregroundStyle(Color.primary)
+            Text("Needs a category").font(.footnote.weight(.semibold)).foregroundStyle(Color.urNegative)
+        }
+        let amounts = HStack(spacing: 6) {
+            Text(money(0, currency)).font(.sized(14)).monospacedDigit().foregroundStyle(Color.secondary).frame(maxWidth: assignedWidth, alignment: .trailing)
+            AvailablePill(text: money(activity, currency), status: credit ? "credit" : "negative", size: 14).frame(maxWidth: availableWidth, alignment: .trailing)
+        }
         Button(action: review) {
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Uncategorized").font(.body.weight(.medium)).foregroundStyle(Color.primary)
-                    Text("Needs a category").font(.footnote.weight(.semibold)).foregroundStyle(Color.urNegative)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    name.frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
+                    amounts.frame(width: assignedWidth + availableWidth + 6)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Text(money(0, currency)).font(.sized(14)).monospacedDigit().foregroundStyle(Color.secondary).frame(width: assignedWidth, alignment: .trailing)
-                AvailablePill(text: money(activity, currency), status: credit ? "credit" : "negative", size: 14).frame(width: availableWidth, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 6) {
+                    name
+                    amounts.frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
         }
         .buttonStyle(.plain)

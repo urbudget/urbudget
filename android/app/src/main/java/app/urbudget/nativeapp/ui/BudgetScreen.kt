@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,12 +25,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -39,6 +46,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -213,7 +221,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val widths = remember(model?.widestAssigned, model?.widestAvailable, density) {
         val style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
         fun widest(values: List<String>?) = values.orEmpty().maxOfOrNull { measurer.measure(it, style).size.width } ?: 0
-        with(density) { maxOf(84.dp, widest(model?.widestAssigned).toDp() + 4.dp) to maxOf(96.dp, widest(model?.widestAvailable).toDp() + 28.dp) }
+        with(density) { maxOf(84.dp, widest(model?.widestAssigned).toDp() + 12.dp) to maxOf(96.dp, widest(model?.widestAvailable).toDp() + 42.dp) }
     }
     // A month with longer figures widens the columns gently, rather than at a jump.
     val assignedWidth by animateDpAsState(widths.first, tween(300), label = "assigned column")
@@ -846,6 +854,32 @@ private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilte
     }
 }
 
+/** Preserve a readable name when larger text, long amounts or split view crowd the row.
+ * Measure the actual pane, including during a resize. The same layout serves headers and
+ * rows so a group's labels always line up with its amounts. */
+@Composable
+private fun BudgetColumns(modifier: Modifier, assignedWidth: Dp, availableWidth: Dp, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { cells, constraints ->
+        val width = constraints.maxWidth
+        val amounts = assignedWidth.roundToPx() + availableWidth.roundToPx()
+        val stacked = width - amounts < maxOf(108.dp.roundToPx(), 96.sp.roundToPx())
+        val separate = amounts > width
+        val gap = 5.dp.roundToPx()
+        val title = cells[0].measure(Constraints.fixedWidth(if (stacked) width else width - amounts))
+        val assigned = cells[1].measure(Constraints.fixedWidth(minOf(width, assignedWidth.roundToPx())))
+        val available = cells[2].measure(Constraints.fixedWidth(minOf(width, availableWidth.roundToPx())))
+        val figuresHeight = if (separate) assigned.height + available.height else maxOf(assigned.height, available.height)
+        val height = maxOf(constraints.minHeight, if (stacked) title.height + gap + figuresHeight else maxOf(title.height, figuresHeight))
+        layout(width, height) {
+            title.placeRelative(0, if (stacked) 0 else (height - title.height) / 2)
+            val top = if (stacked) height - figuresHeight else 0
+            val rowHeight = height - top
+            assigned.placeRelative(if (stacked) 0 else title.width, if (separate) top else top + (rowHeight - assigned.height) / 2)
+            available.placeRelative(width - available.width, if (separate) height - available.height else top + (rowHeight - available.height) / 2)
+        }
+    }
+}
+
 /** A group as a band across the screen, with its Assigned and Available totals for the rows shown. */
 @Composable
 private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>, currency: String, assignedWidth: Dp, availableWidth: Dp,
@@ -854,10 +888,10 @@ private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>,
     val totals = remember(rows) { rows.sumOf { it.assigned } to rows.sumOf { it.available } }
     Column(Modifier.background(ur.surface2)) {
         Hairline()
-        Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) stringResource(R.string.fold_collapse, name) else stringResource(R.string.fold_expand, name), onClick = toggle)
-            .heightIn(min = 56.dp).padding(start = 8.dp, end = Gutter), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(22.dp), tint = ur.text2)
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        BudgetColumns(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) stringResource(R.string.fold_collapse, name) else stringResource(R.string.fold_expand, name), onClick = toggle)
+            .heightIn(min = 56.dp).padding(horizontal = Gutter, vertical = 5.dp), assignedWidth, availableWidth) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(22.dp), tint = ur.text2)
                 Text(Money.own(name), Modifier.weight(1f, fill = false).padding(start = 4.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ur.text,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp)
                 if (menu != null) Box {
@@ -875,11 +909,11 @@ private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>,
                     }
                 }
             }
-            Column(Modifier.width(assignedWidth), horizontalAlignment = Alignment.End) {
+            Column(horizontalAlignment = Alignment.End) {
                 Text(stringResource(R.string.budget_assigned), fontSize = 12.sp, color = ur.muted, fontWeight = FontWeight.Medium)
                 Text(money(totals.first, currency), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ur.text, style = Tabular, maxLines = 1)
             }
-            Column(Modifier.width(availableWidth), horizontalAlignment = Alignment.End) {
+            Column(horizontalAlignment = Alignment.End) {
                 Text(stringResource(R.string.budget_available), fontSize = 12.sp, color = ur.muted, fontWeight = FontWeight.Medium)
                 Text(money(totals.second, currency), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (totals.second < 0) ur.negative else ur.text, style = Tabular, maxLines = 1)
             }
@@ -896,25 +930,26 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
     val detail = if (row.needs && !LocalPreferences.current.showNeeded) null else row.detail
     // The category docked beside the budget is tinted, as the open transaction is beside the register.
     Column(Modifier.chosenWash(chosen, ur.accentSoft, ur.surface)) {
-        Row(Modifier.fillMaxWidth().testTag("category:${row.id}").clickable(onClickLabel = stringResource(R.string.common_open_named, row.name), onClick = open).heightIn(min = 58.dp).padding(start = Gutter, end = Gutter, top = 9.dp, bottom = 9.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        BudgetColumns(Modifier.fillMaxWidth().testTag("category:${row.id}").clickable(onClickLabel = stringResource(R.string.common_open_named, row.name), onClick = open)
+            .heightIn(min = 58.dp).padding(horizontal = Gutter, vertical = 9.dp), assignedWidth, availableWidth) {
             // What it needs comes and goes from month to month: the row eases to its new height.
-            Column(Modifier.weight(1f).padding(end = 8.dp).animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.padding(end = 8.dp).animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(Money.own(row.name), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (detail != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (row.snoozed && row.status != "negative") Icon(Icons.Outlined.Bedtime, null, Modifier.size(12.dp).padding(end = 2.dp), tint = ur.muted)
+                if (detail != null) {
                     Text(detail, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
                         color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted })
                 }
-                if (row.progress != null && !row.snoozed) TargetBar(row.progress, row.status, Modifier.fillMaxWidth().padding(top = 3.dp))
+                if (row.progress != null && LocalPreferences.current.showTargetBars) {
+                    TargetBar(row.progress, row.status, Modifier.fillMaxWidth().padding(top = 3.dp), row.optionalBalance)
+                }
             }
-            Row(Modifier.width(assignedWidth).tourTarget(TourStops.assigned(row.id)).clip(RoundedCornerShape(8.dp)).testTag("assign:${row.id}").clickable(role = Role.Button, onClickLabel = stringResource(R.string.category_assign_to, row.name), onClick = assign).padding(vertical = 8.dp),
+            Row(Modifier.tourTarget(TourStops.assigned(row.id)).clip(RoundedCornerShape(8.dp)).testTag("assign:${row.id}").clickable(role = Role.Button, onClickLabel = stringResource(R.string.category_assign_to, row.name), onClick = assign).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 if (row.moved) Box(Modifier.padding(end = 4.dp).size(6.dp).clip(CircleShape).background(ur.accent))
                 Text(row.assignedText, fontSize = 15.sp, color = if (row.assigned == 0L) ur.muted else ur.text2, style = Tabular, maxLines = 1)
             }
-            Box(Modifier.width(availableWidth), contentAlignment = Alignment.CenterEnd) {
-                PillText(row.availableText, row.status, move, stringResource(R.string.category_move_money_for, row.name), Modifier.tourTarget(TourStops.available(row.id)))
+            Box(contentAlignment = Alignment.CenterEnd) {
+                PillText(row, move, Modifier.tourTarget(TourStops.available(row.id)))
             }
         }
         if (!last) Hairline(start = Gutter)
@@ -923,16 +958,61 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
 
 /** The Available pill from text already formatted in the model. */
 @Composable
-private fun PillText(text: String, status: String, onClick: () -> Unit, label: String, modifier: Modifier = Modifier) {
-    val colors = statusColors(status)
+private fun PillText(row: CategoryRowModel, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = statusColors(row.status)
+    val label = stringResource(R.string.category_move_money_for, row.name)
+    val reason = when (row.indicator) {
+        "scheduled" -> stringResource(R.string.schedule_unnamed)
+        "payment" -> stringResource(R.string.card_set_aside)
+        "met" -> stringResource(R.string.target_funded)
+        else -> null
+    }
+    val percent = if (row.progress != null) stringResource(R.string.target_progress_percent, row.progress.toString()) else null
+    val description = listOfNotNull(reason, row.detail, percent).joinToString(", ")
     // A pill that turns red or green with the month fades to its colour.
     val fill by animateColorAsState(colors.fill, tween(220), label = "pill")
     val content by animateColorAsState(colors.content, tween(220), label = "pill text")
-    Row(modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(fill)
+    Row(modifier.semantics { if (description.isNotEmpty()) stateDescription = description }
+        .heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(fill)
         .clickable(role = Role.Button, onClickLabel = label, onClick = onClick).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (status == "credit") { Icon(Icons.Outlined.CreditCard, null, Modifier.size(13.dp), tint = content); Spacer(Modifier.width(4.dp)) }
-        Text(text, color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
+        if (row.indicator != "none") {
+            AvailabilityMark(row.indicator, row.progress, content)
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(row.availableText, color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
     }
+}
+
+@Composable
+private fun AvailabilityMark(indicator: String, progress: Int?, color: Color) {
+    if (indicator == "progress") {
+        val angle by androidx.compose.animation.core.animateFloatAsState((progress ?: 0) * 3.6f, tween(320), label = "target sector")
+        Canvas(Modifier.size(14.dp)) {
+            drawCircle(color, radius = size.width * .44f, style = Stroke(size.width * .1f))
+            drawArc(color, -90f, angle, true, topLeft = center * .37f, size = size * .63f)
+        }
+        return
+    }
+    if (indicator == "credit") {
+        Box(Modifier.size(14.dp), contentAlignment = AbsoluteAlignment.CenterLeft) {
+            Icon(Icons.Outlined.CreditCard, null, Modifier.size(11.dp), tint = color)
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                drawLine(color, Offset(.93f * w, .22f * w), Offset(.93f * w, .6f * w), .11f * w)
+                drawCircle(color, .067f * w, Offset(.93f * w, .75f * w))
+            }
+        }
+        return
+    }
+    val icon = when (indicator) {
+        "cash" -> Icons.Outlined.ErrorOutline
+        "payment" -> Icons.Outlined.CreditCard
+        "scheduled" -> Icons.Outlined.CalendarMonth
+        "snoozed" -> Icons.Outlined.Bedtime
+        "met" -> Icons.Outlined.CheckCircle
+        else -> return
+    }
+    Icon(icon, null, Modifier.size(14.dp), tint = color)
 }
 
 /** YNAB's Uncategorized row: this month's spending with no category. */
@@ -941,13 +1021,13 @@ private fun UncategorizedLine(activity: Long, credit: Boolean, currency: String,
     val status = if (credit) "credit" else "negative"
     Column(Modifier.background(ur.surface)) {
         Hairline()
-        Row(Modifier.fillMaxWidth().clickable(onClick = review).heightIn(min = 58.dp).padding(horizontal = Gutter, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+        BudgetColumns(Modifier.fillMaxWidth().clickable(onClick = review).heightIn(min = 58.dp).padding(horizontal = Gutter, vertical = 8.dp), assignedWidth, availableWidth) {
+            Column {
                 Text(stringResource(R.string.category_uncategorized), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
                 Text(stringResource(R.string.category_needed), style = MaterialTheme.typography.bodySmall, color = ur.negative, fontWeight = FontWeight.SemiBold)
             }
-            Text(money(0, currency), Modifier.width(assignedWidth), textAlign = TextAlign.End, color = ur.muted, fontSize = 15.sp, style = Tabular)
-            Box(Modifier.width(availableWidth), contentAlignment = Alignment.CenterEnd) {
+            Text(money(0, currency), textAlign = TextAlign.End, color = ur.muted, fontSize = 15.sp, style = Tabular)
+            Box(contentAlignment = Alignment.CenterEnd) {
                 AvailablePill(activity, currency, status, onClick = review, label = stringResource(R.string.uncategorized_show))
             }
         }

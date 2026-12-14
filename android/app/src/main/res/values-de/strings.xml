@@ -163,6 +163,9 @@
     <string name="language_system">System</string>
     <string name="settings_preferences">Einstellungen</string>
     <string name="settings_preferences_detail">Diese gelten auf diesem Smartphone für jedes Budget.</string>
+    <string name="settings_target_bars">Fortschrittsbalken für Ziele anzeigen</string>
+    <string name="settings_target_bars_detail">Die Statussymbole bleiben unter „Verfügbar“ sichtbar.</string>
+    <string name="target_progress_percent">Ziel zu %1$s%% finanziert</string>
     <string name="settings_show_needed">Fehlende Zielbeträge anzeigen</string>
     <string name="settings_show_needed_detail">Der Betrag unter jedem Kategorienamen, z. B. „120,00 benötigt“</string>
     <string name="settings_new_cleared">Neue Buchungen direkt als verbucht anlegen</string>

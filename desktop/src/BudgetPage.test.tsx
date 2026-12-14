@@ -16,6 +16,7 @@ import { checkinReturn, guideList, onGuideOpen, practice, type Journey } from ".
 import { requestBudgetAction } from "./Guide";
 import { categoryActivity } from "./ActivityPopover";
 import { demoBudget } from "./demo";
+import { getPref, setPref } from "./prefs";
 import { editableAmount, money } from "./format";
 import { ToastProvider } from "./ui";
 import { today, type Budget, type Summary } from "./types";
@@ -75,6 +76,30 @@ function setup(initial: Budget = demoBudget(), more: Partial<Summary> = {}) {
   const view = render(page());
   return { edit, result: () => budget, groceries, onOpenRegister };
 }
+
+it("can hide bars and target text independently without losing the available indicator", () => {
+  onTestFinished(() => { setPref("showTargetBars", true); setPref("showNeeded", true); });
+  setup();
+  const toggle = screen.getByRole("button", { name: "Show target progress bars" });
+  expect(toggle.title).toBe("Hide target progress bars");
+  const row = screen.getByRole("button", { name: /available in Groceries/ }).closest(".budget-row")!;
+  expect(row.querySelector(".target-bar i")).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(getPref("showTargetBars")).toBe(false);
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(toggle.title).toBe("Show target progress bars");
+  expect(row.querySelector(".target-bar i")).toBeNull();
+  expect(row.querySelector(".row-status")?.textContent).toContain("needed");
+  act(() => setPref("showNeeded", false));
+  expect(document.querySelector(".budget-head .row-status")).toBeNull();
+  expect(row.querySelector(".row-status")?.textContent).toBe("");
+  expect(row.querySelector('.available [data-indicator="progress"]')).toBeTruthy();
+  expect(row.querySelector(".available")?.getAttribute("aria-label")).toContain("needed");
+  fireEvent.click(toggle);
+  expect(row.querySelector(".target-bar i")).toBeTruthy();
+  act(() => setPref("showNeeded", true));
+  expect(document.querySelector(".budget-head .row-status")?.textContent).toBe("Target");
+});
 
 it("filters the plan to underfunded or overspent categories", () => {
   setup();
