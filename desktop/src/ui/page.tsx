@@ -365,7 +365,8 @@ function ProgressLine({ on, label }: { on: boolean; label?: string }) {
  */
 export function PageProgress({ active: wanted, label }: { active: boolean; label?: string }) {
   const slotted = useContext(SlotContext);
-  const active = wanted && !useContext(PageHidden);
+  const hidden = useContext(PageHidden);
+  const active = wanted && !hidden;
   const token = useRef(Symbol("page"));
   useEffect(() => {
     if (!slotted || !active) return;

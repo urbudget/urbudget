@@ -115,6 +115,27 @@ it("goes back with Alt+Left and the mouse's back button, and not while typing", 
   expect((screen.getByTestId("reports") as HTMLElement).hidden).toBe(false);
 });
 
+it("keeps the transaction draft until the editor closes, even if focus leaves the field", () => {
+  openReports();
+  fireEvent.click(screen.getByRole("button", { name: "Open Savings" }));
+  fireEvent.click(document.querySelector('[data-tour="transactions-add"]')!);
+  const editor = within(document.querySelector<HTMLElement>(".reg-editor")!);
+  const memo = editor.getByLabelText("Memo") as HTMLInputElement;
+  memo.focus();
+  fireEvent.change(memo, { target: { value: "Still editing" } });
+  fireEvent.mouseDown(memo, { button: 3 });
+  fireEvent.mouseUp(memo, { button: 3 });
+  expect(memo.isConnected).toBe(true);
+
+  memo.blur();
+  fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+  expect((back() as HTMLButtonElement).disabled).toBe(true);
+  expect(editor.getByDisplayValue("Still editing").isConnected).toBe(true);
+  fireEvent.click(editor.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(back()!);
+  expect(screen.getByRole("button", { name: "Pressed 1" })).toBeTruthy();
+});
+
 it("shows no way back on an account opened from the sidebar, and drops it on leaving for another page", () => {
   openReports();
   fireEvent.click(sidebarAccount("Savings"));

@@ -316,6 +316,8 @@ export default function App() {
     if (fromReport && !childOfReport) setFromReport(null);
   }, [fromReport, childOfReport]);
   const backToReport = () => {
+    // Keep handling Back while editing so the webview can't navigate away from the draft.
+    if (planningEditor) return;
     setFromReport(null);
     setPage("reports");
   };
@@ -913,7 +915,12 @@ export default function App() {
     ) : page === "transactions" ? (
       <>
       {childOfReport && (
-        <button className="header-button header-back" title={`${t("Back to {name}", { name: childOfReport.back })} (${backShortcut()})`} onClick={backToReport}>
+        <button
+          className="header-button header-back"
+          disabled={planningEditor}
+          title={planningEditor ? t("Resolve unsaved changes before continuing.") : `${t("Back to {name}", { name: childOfReport.back })} (${backShortcut()})`}
+          onClick={backToReport}
+        >
           <ChevronLeft size={16} aria-hidden />
           <span className="header-label">{t("Back to {name}", { name: childOfReport.back })}</span>
         </button>

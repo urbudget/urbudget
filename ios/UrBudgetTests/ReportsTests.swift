@@ -430,7 +430,13 @@ final class ReportsTests: XCTestCase {
     func testBudgetCashCoverageIsWordedByHowLongItLasts() {
         XCTAssertNil(ReportMath.coverageText(0, monthlySpending: 100))
         XCTAssertNil(ReportMath.coverageText(1_000, monthlySpending: 0))
+        XCTAssertNil(ReportMath.coverageText(2, monthlySpending: 100))
+        XCTAssertEqual(ReportMath.coverageText(40, monthlySpending: 100), "Budget cash covers 0.4 months of budget spending.")
+        XCTAssertEqual(ReportMath.coverageText(96, monthlySpending: 100), "Budget cash covers 1 month of budget spending.")
+        XCTAssertEqual(ReportMath.coverageText(100, monthlySpending: 100), "Budget cash covers 1 month of budget spending.")
+        XCTAssertEqual(ReportMath.coverageText(200, monthlySpending: 100), "Budget cash covers 2 months of budget spending.")
         XCTAssertEqual(ReportMath.coverageText(250, monthlySpending: 100), "Budget cash covers 2.5 months of budget spending.")
+        XCTAssertEqual(ReportMath.coverageText(997, monthlySpending: 100), "Budget cash covers 10 months of budget spending.")
         XCTAssertEqual(ReportMath.coverageText(2_440, monthlySpending: 100), "Budget cash covers 24 months of budget spending.")
         XCTAssertEqual(ReportMath.coverageText(12_000, monthlySpending: 100), "Budget cash covers 120 months of budget spending.")
         XCTAssertEqual(ReportMath.coverageText(12_100, monthlySpending: 100), "Budget cash covers more than 10 years of budget spending.")

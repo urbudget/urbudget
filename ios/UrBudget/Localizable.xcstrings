@@ -266620,7 +266620,7 @@
       }
     },
     "Budget cash covers %@ months of budget spending.": {
-      "comment": "How many months of the budget's spending the budget's own cash would last, under the balance sheet's Cash. The number may have one decimal (2.5) or be whole (24).",
+      "comment": "How many months of the budget's spending the budget's own cash would last, under the balance sheet's Cash. Used for fractional months, such as 2.5.",
       "localizations": {
         "ar": {
           "stringUnit": {
@@ -266698,6 +266698,287 @@
           "stringUnit": {
             "state": "translated",
             "value": "預算內現金可支應 %@ 個月的預算支出。"
+          }
+        }
+      }
+    },
+    "Budget cash covers %lld months of budget spending.": {
+      "comment": "Whole months of budget spending covered by cash on the balance sheet.",
+      "localizations": {
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "لا يغطي النقد ضمن الميزانية أي شهر من إنفاق الميزانية."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغطي النقد ضمن الميزانية شهرًا واحدًا من إنفاق الميزانية."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغطي النقد ضمن الميزانية شهرين من إنفاق الميزانية."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغطي النقد ضمن الميزانية ⁨%lld⁩ أشهر من إنفاق الميزانية."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغطي النقد ضمن الميزانية ⁨%lld⁩ شهرًا من إنفاق الميزانية."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يغطي النقد ضمن الميزانية ⁨%lld⁩ شهر من إنفاق الميزانية."
+                }
+              }
+            }
+          }
+        },
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Das Budgetguthaben reicht für %lld Monat an Budgetausgaben."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Das Budgetguthaben reicht für %lld Monate an Budgetausgaben."
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Budget cash covers %lld month of budget spending."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Budget cash covers %lld months of budget spending."
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "El efectivo del presupuesto cubre %lld mes de gasto del presupuesto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "El efectivo del presupuesto cubre %lld meses de gasto del presupuesto."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Les liquidités du budget couvrent %lld mois de dépenses du budget."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Les liquidités du budget couvrent %lld mois de dépenses du budget."
+                }
+              }
+            }
+          }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "La liquidità nel budget copre %lld mese di spese a budget."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "La liquidità nel budget copre %lld mesi di spese a budget."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "予算内の現金で予算支出の%lldか月分をまかなえます。"
+                }
+              }
+            }
+          }
+        },
+        "ko": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "예산 내 현금으로 예산 지출 %lld개월분을 충당할 수 있습니다."
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gotówka w budżecie wystarczy na %lld miesiąc wydatków z budżetu."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gotówka w budżecie wystarczy na %lld miesiące wydatków z budżetu."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gotówka w budżecie wystarczy na %lld miesięcy wydatków z budżetu."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gotówka w budżecie wystarczy na %lld miesiąca wydatków z budżetu."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "O dinheiro no orçamento cobre %lld mês de despesas do orçamento."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "O dinheiro no orçamento cobre %lld meses de despesas do orçamento."
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Деньги в бюджете покрывают %lld месяц бюджетных расходов."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Деньги в бюджете покрывают %lld месяца бюджетных расходов."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Деньги в бюджете покрывают %lld месяцев бюджетных расходов."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Деньги в бюджете покрывают %lld месяца бюджетных расходов."
+                }
+              }
+            }
+          }
+        },
+        "tr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Bütçedeki nakit, bütçe harcamasının %lld ayını karşılıyor."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Bütçedeki nakit, bütçe harcamasının %lld ayını karşılıyor."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "预算内现金可覆盖 %lld 个月的预算支出。"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "預算內現金可支應 %lld 個月的預算支出。"
+                }
+              }
+            }
           }
         }
       }
