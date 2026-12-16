@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Download } from "lucide-react";
 import { Modal } from "../forms";
 import { api } from "../bridge";
 import { Performance } from "./Investing";
@@ -9,12 +9,13 @@ import { errorText, formatDate, money, monthName } from "../format";
 import { cashByCurrency, holdingLine as aboutHolding } from "../holdings";
 import { inNetWorth } from "../accounts";
 import { today, type Account, type Portfolio } from "../types";
-import { list, ltr, t, tn } from "../i18n";
+import { formatCount, list, ltr, t, tn } from "../i18n";
 import { textWidth } from "../ui/columns";
 import { Tabs, Held, PageProgress, Placeholder } from "../ui";
 import { ASSET_SECTIONS, DEBT_SECTIONS, LIQUID, balanceSheet, heldLines, sectionTotal, type HeldLine, type SheetLine } from "./balanceSheet";
 import { holdingAccounts, usePortfolio } from "./portfolio";
 import {
+  FigureRows,
   Panel,
   ReportTable,
   SERIES,
@@ -26,6 +27,7 @@ import {
   share,
   signed,
   sum,
+  toned,
   useReportColumns,
   type ReportData,
   type Scope,
@@ -78,21 +80,31 @@ function PerformanceLink({ scope, month, origin }: { scope: Scope; month?: strin
     }
   };
   if (!ids.length) return null;
+  // Accounts with holdings that are left out of net worth are only in the report's own settings.
+  const outside = selected.length > ids.length;
   return <>
     <button className="link-button" onClick={() => { setUseSettings(false); setError(""); setExported(null); setOpen(true); }}>{t("View performance")}</button>
-    {open && <Modal title={t("Performance")} close={() => setOpen(false)} wide>
-      <div className="report-points">{useSettings ? t("Investments") : origin} · {monthName(scope.from)} – {monthName(scope.to)}
-        {!useSettings && (
+    {open && <Modal title={t("Performance")} close={() => setOpen(false)} wide className="report-dialog">
+      {/* Where it was opened from and the months it covers, as a dialog of a figure's transactions says its dates. */}
+      <p className="muted txn-dialog-range">
+        {useSettings ? t("Investments") : origin} · {monthName(scope.from)} – {monthName(scope.to)}
+        {outside && !useSettings && (
           <button className="link-button" onClick={() => { setError(""); setExported(null); setUseSettings(true); }}>{t("Use report settings")}</button>
         )}
-        <button className="link-button" onClick={() => setOpen(false)}>{t("Back")}</button>
-        {page.current && <button className="link-button" disabled={exporting} onClick={() => void exportCsv()}>{t("Export CSV")}</button>}
-      </div>
+      </p>
       {exported && <p role="status">{t("Report exported.")} <button className="link-button"
         onClick={() => void api.reveal(exported).catch(e => setError(errorText(e)))}>{t("Show in folder")}</button></p>}
-      {error && <p role="alert">{error}</p>}
-      {page.error && <p role="alert">{page.error} <button onClick={page.retry}>{t("Retry report")}</button></p>}
-      {page.data ? <Held when={!page.current}><Performance key={JSON.stringify([useSettings, accountIds])} budget={scope.budget} portfolio={page.data} initialMonth={useSettings ? undefined : month} onOpenAccount={scope.onOpenAccount} /></Held> : !page.error && <Placeholder />}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {page.error && <p className="form-error" role="alert">{page.error} <button className="link-button" onClick={page.retry}>{t("Retry report")}</button></p>}
+      {page.data ? <Held when={!page.current}><div className="report-body"><Performance key={JSON.stringify([useSettings, accountIds])} budget={scope.budget} portfolio={page.data} initialMonth={useSettings ? undefined : month}
+        // Back from an account comes to this dialog, as it was.
+        onOpenAccount={scope.onOpenAccount && ((id) => scope.onOpenAccount!(id, t("Performance")))} /></div></Held> : !page.error && <Placeholder />}
+      <div className="modal-actions">
+        <button className="secondary" disabled={!page.current || exporting} onClick={() => void exportCsv()}>
+          <Download size={15} /> {t("Export CSV")}
+        </button>
+        <button className="primary" onClick={() => setOpen(false)}>{t("Done")}</button>
+      </div>
     </Modal>}
   </>;
 }
@@ -151,14 +163,20 @@ export function NetWorth({ scope }: { scope: Scope }) {
         ]}
       />
       <Panel title={t("Assets, debts and net worth")}>
-        <PointControls point={point}>{month && <>
-          {t("Start")} {money(startWorth)} · {t("From markets")} {signed(changes[point.index].market)} · {t("Everything else")} {signed(changes[point.index].rest)} · {t("End")} {money(month.netWorth)}
-        </>}</PointControls>
-        <div className="report-points">
+        {/* The pages for the month chosen (or the whole range), at the end of the row that chooses it. */}
+        <PointControls point={point} links={<>
           <PerformanceLink scope={scope} month={month?.month} origin={t("From {report}", { report: t("Net worth") })} />
           {month && <button className="link-button" onClick={() => setStatement(true)}>{t("View balance sheet")}</button>}
-        </div>
-        {statement && monthScope && <Modal title={t("Balance sheet")} close={() => setStatement(false)} wide><BalanceSheet scope={monthScope} /></Modal>}
+        </>}>{month && <>
+          {t("Start")} {money(startWorth)} · {t("From markets")} {signed(changes[point.index].market)} · {t("Everything else")} {signed(changes[point.index].rest)} · {t("End")} {money(month.netWorth)}
+        </>}</PointControls>
+        {statement && monthScope && <Modal title={t("Balance sheet")} close={() => setStatement(false)} wide className="report-dialog">
+          <p className="muted txn-dialog-range">{t("From {report}", { report: t("Net worth") })} · {monthName(monthScope.from)}</p>
+          <div className="report-body"><BalanceSheet scope={monthScope} /></div>
+          <div className="modal-actions">
+            <button className="primary" onClick={() => setStatement(false)}>{t("Done")}</button>
+          </div>
+        </Modal>}
         <ColumnChart selection={point}
           months={months}
           series={[
@@ -336,6 +354,7 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
   const first = data.months[0],
     last = data.months[data.months.length - 1];
   const sheet = balanceSheet(data, budget.accounts, accounts, portfolio);
+  const holds = holdingAccounts(budget).length > 0;
   // A range that ends this month ends with what is held today: the holdings themselves are
   // listed in their sections, and cash at a broker by currency. Earlier ranges keep the accounts.
   const now = last.month === today().slice(0, 7);
@@ -395,6 +414,44 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
     const amount = (parts: typeof x.startParts) => sum((parts?.byKind ?? []).filter(k => ["Stocks","Funds"].includes(k.key)).map(k => k.value));
     return amount(x.endParts) - amount(x.startParts);
   }));
+  // The investments' change has a card where an account the Performance report follows is in net worth.
+  const changed = !!sheet.investments && tracked.length > 0;
+  // Under the investment change's rows: accounts first valued in the range (their value then
+  // counts as money put in), and how far the statement's balances moved apart from it.
+  const firstValued = tracked.filter((a) => a.joined >= firstDay(scope.from) && a.joined <= lastDay(scope.to));
+  const investmentNote = [
+    ...(firstValued.length
+      ? [t("First valued in this period, with that value counted as money put in: {accounts}.", {
+          accounts: list(firstValued.map((a) => `${accountName(a.accountId)} (${formatDate(a.joined)})`)),
+        })]
+      : []),
+    ...(sheet.investments && sheet.investments.change !== trackedChange
+      ? [t("In the statement their balances changed by {change}, a difference of {difference}.", {
+          change: signed(sheet.investments.change),
+          difference: signed(sheet.investments.change - trackedChange),
+        })]
+      : []),
+  ];
+  // Cash on hand, by where it is, and how many months of the budget's spending its own cash would cover.
+  const otherCash = liquid - budgetCash - brokerCash;
+  const months = monthlySpending > 0 && !scope.someCategories ? budgetCash / monthlySpending : 0;
+  // One decimal under ten months ("2.4"), whole months up to ten years.
+  const covered = months < 10 ? Math.round(months * 10) / 10 : Math.round(months);
+  const cash = {
+    rows: [
+      { label: t("Budget cash"), value: money(budgetCash) },
+      ...(holds || brokerCash !== 0 ? [{ label: t("Broker cash"), value: money(brokerCash) }] : []),
+      ...(otherCash !== 0 ? [{ label: t("Other cash"), value: money(otherCash) }] : []),
+    ],
+    covers:
+      budgetCash <= 0 || covered <= 0
+        ? null
+        : months > 120
+          ? t("Budget cash covers more than 10 years of budget spending.")
+          : tn(covered, "Budget cash covers {count} month of budget spending.", "Budget cash covers {count} months of budget spending.", {
+              count: formatCount(covered),
+            }),
+  };
   const detail = portfolio?.holdings.find(h => h.key === inspection?.key);
   const position = detail && inspection?.id ? positionIn(detail, inspection.id, totals.assets) : detail;
   const assetLines = groupBy === "kind" ? sheet.assets : sheet.assets.map(l => ({...l,section:"account:" + l.a.id}));
@@ -465,7 +522,7 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
             ...(!visible ? [] : open ? holdings : holdings.slice(0, FOLDED)).map((r) => (
               <tr key={r.key} className="child-line sheet-child">
                 <td title={[holdingTitle(r), holdingLine(r)].filter(Boolean).join(" · ")}>
-                  <button className="link-button" onClick={() => setInspection({key:r.holding.key,id:accountId})}>{holdingTitle(r)}</button>
+                  <button className="link-button cell-link" onClick={() => setInspection({key:r.holding.key,id:accountId})}>{holdingTitle(r)}</button>
                   {holdingLine(r) && <small className="sub-line">{holdingLine(r)}</small>}
                 </td>
                 {cells(null, r.holding.value, sums.end)}
@@ -509,15 +566,20 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
   const named = (some: Account[]) => list(some.map((a) => a.name));
   return (
     <>
+      {/* Net worth leads; what is owed says what share of what is owned it is, as on Net worth. */}
       <Tiles
         items={[
-          { label: t("Total assets"), value: fmt(totals.assets) },
-          { label: t("Total liabilities"), value: fmt(totals.debts) },
           {
             label: t("Net worth"),
             value: fmt(net.end),
             tone: net.end < 0 ? "negative" : undefined,
             note: t("{amount} in this period", { amount: signed(net.end - net.start) }),
+          },
+          { label: t("Total assets"), value: fmt(totals.assets) },
+          {
+            label: t("Total liabilities"),
+            value: fmt(totals.debts),
+            note: totals.assets > 0 ? t("{share} of assets", { share: share(totals.debts, totals.assets) }) : undefined,
           },
         ]}
       />
@@ -528,25 +590,6 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
           <button className="link-button" onClick={() => setInspection(null)}>{t("Close")}</button>
         </p>
       )}
-      <details className="report-disclosure"><summary>{t("Details")}</summary>
-        <Tiles items={[
-          { label:t("Budget cash"), value:fmt(budgetCash) },
-          { label:t("Broker cash"), value:fmt(brokerCash) },
-          { label:t("Other cash"), value:fmt(liquid - budgetCash - brokerCash) },
-          { label:t("Months of budget spending"), value:budgetCash > 0 && monthlySpending > 0 && !scope.someCategories ? tn(Number((budgetCash / monthlySpending).toFixed(1)), "{count} months of spending", "{count} months of spending", {count:(budgetCash / monthlySpending).toFixed(1)}) : "—" },
-          {
-            label: t("Debt to assets"),
-            value: totals.assets > 0 ? share(totals.debts, totals.assets) : "—",
-            note: totals.debts > totals.assets ? t("you owe more than you own") : t("of what you own is owed"),
-          },
-          {
-            label: t("Cash on hand"),
-            value: fmt(liquid),
-            note: t("in cash and bank accounts"),
-          },
-        ]}
-      />
-      </details>
       <div className="report-points">
         <Tabs<"kind" | "account"> label={t("What you own")} value={groupBy} onChange={v => {setGroupBy(v);setPicked(null);}}
           tabs={[{id:"kind",label:t("Asset class")},{id:"account",label:t("Account")}]} />
@@ -578,7 +621,6 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
           )}
         </Panel>
       </div>}
-      {mixed && !sheet.startUnknown.length && !sheet.unsplit.length && <p className="help">{equityChange < 0 ? t("Stocks and funds together fell {amount}", {amount: money(-equityChange)}) : equityChange > 0 ? t("Stocks and funds together rose {amount}", {amount: money(equityChange)}) : [t("Stocks"), t("Funds"), money(0)].join(" · ")}</p>}
       <Panel
         title={t("Statement")}
         aside={
@@ -608,26 +650,6 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
             </thead>
             <tbody>
               {part(t("Assets"), order, assetLines, t("Total assets"), sheet.totals.assets)}
-              {sheet.investments && (
-                <tr className="note-row">
-                  <td colSpan={6}>
-                    <details className="report-disclosure">
-                    <summary>{t("Investment change")} · {signed(trackedChange)}</summary>
-                    <p>{t("Start")} {money(sum(tracked.map(x => x.start)))} · {t("End")} {money(sum(tracked.map(x => x.end)))}</p>
-                    <p>{t("Investments changed by {change}: {put} put in, {gain} from markets.", {
-                      change: signed(trackedChange),
-                      put: signed(trackedPut),
-                      gain: signed(trackedGain),
-                    })}</p>
-                    {sheet.investments.change !== trackedChange && (
-                      <p>{t("Account balance")} · {t("Change")} {signed(sheet.investments.change)} · {t("Difference")} {signed(sheet.investments.change - trackedChange)}</p>
-                    )}
-                    {tracked.filter(a => a.joined >= firstDay(scope.from) && a.joined <= lastDay(scope.to)).map(a => <p key={a.accountId}>{accountName(a.accountId)} · {t("Starting value")} · {formatDate(a.joined)}</p>)}
-                    <PerformanceLink scope={scope} origin={t("From Balance sheet")} />
-                    </details>
-                  </td>
-                </tr>
-              )}
               {part(t("Liabilities (owed)"), DEBT_SECTIONS, sheet.debts, t("Total liabilities"), sheet.totals.debts)}
               {row(t("Net worth"), net.start, net.end, "net-row")}
               {sheet.apart.length > 0 && (
@@ -669,7 +691,45 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
             {t("Not broken down, because what was held then isn't kept: {names}.", { names: named(sheet.unsplit) })}
           </p>
         )}
+        {/* Where an account's holdings are split by kind at one end only, what stocks and funds did together. */}
+        {mixed && !sheet.startUnknown.length && !sheet.unsplit.length && (
+          <p className="help">
+            {equityChange < 0
+              ? t("Stocks and funds together fell {amount}", { amount: money(-equityChange) })
+              : equityChange > 0
+                ? t("Stocks and funds together rose {amount}", { amount: money(equityChange) })
+                : [t("Stocks"), t("Funds"), money(0)].join(" · ")}
+          </p>
+        )}
       </Panel>
+      {(changed || cash.rows.length > 0) && (
+        <div className="report-pair">
+          {changed && (
+            <Panel title={t("Investment change")} aside={<strong className={toned(trackedChange)}>{signed(trackedChange)}</strong>}>
+              {/* In the Performance report's words, which "View performance" opens on. */}
+              <FigureRows
+                label={t("Investment change")}
+                rows={[
+                  { label: t("Start"), value: money(sum(tracked.map((x) => x.start))) },
+                  { label: t("Money put in"), value: signed(trackedPut) },
+                  { label: t("Gain"), value: signed(trackedGain), tone: toned(trackedGain) },
+                ]}
+                total={{ label: t("End"), value: money(sum(tracked.map((x) => x.end))) }}
+              />
+              {investmentNote.length > 0 && <p className="help report-note">{investmentNote.join(" ")}</p>}
+              <p className="report-note">
+                <PerformanceLink scope={scope} origin={t("From Balance sheet")} />
+              </p>
+            </Panel>
+          )}
+          {cash.rows.length > 0 && (
+            <Panel title={t("Cash")} aside={<strong>{fmt(liquid)}</strong>}>
+              <FigureRows label={t("Cash")} rows={cash.rows} />
+              {cash.covers && <p className="help report-note">{cash.covers}</p>}
+            </Panel>
+          )}
+        </div>
+      )}
     </>
   );
 }

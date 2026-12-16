@@ -17,8 +17,10 @@ export function usePoint(keys: string[], initial?: string, scope = "") {
   return { selected, onSelect, keys, index: selected ? keys.indexOf(selected) : -1 };
 }
 
-export function PointControls({ point, children, daily = false }: {
+export function PointControls({ point, children, daily = false, links }: {
   point: PointSelection & { keys: string[]; index: number }; children?: ReactNode; daily?: boolean;
+  /** Ways from here to a page of what the chart shows (Net worth's "View performance"), at the row's end. */
+  links?: ReactNode;
 }) {
   const { keys, selected, index, onSelect } = point;
   if (!keys.length) return null;
@@ -47,6 +49,7 @@ export function PointControls({ point, children, daily = false }: {
       {/* Read out once for each point chosen; keyed, so each one's figures fade in. */}
       <span role="status" key={selected ?? ""} className="point-readout">{selected && children}</span>
       {selected && <button className="link-button" onClick={() => onSelect(null)}>{t("Whole range")}</button>}
+      {links && <span className="point-links">{links}</span>}
     </div>
   );
 }
@@ -63,7 +66,7 @@ export function positionIn(h: PortfolioHolding, accountId: string, total: number
 
 export function HoldingDetails({ h, budget, portfolio, basis, denominator, close, onOpenAccount, month }: {
   h: PortfolioHolding; budget: Budget; portfolio?: Portfolio; basis: string; denominator: number;
-  close: () => void; onOpenAccount?: (id: string) => void; month?: string | null;
+  close: () => void; onOpenAccount?: (id: string, back?: string) => void; month?: string | null;
 }) {
   const name = (id: string) => budget.accounts.find(a => a.id === id)?.name ?? id;
   const payments = portfolio?.income.byHolding.find(x => x.key === h.key)?.payments?.filter(x => h.accounts.includes(x.accountId) && (!month || x.month === month)) ?? [];
@@ -72,7 +75,8 @@ export function HoldingDetails({ h, budget, portfolio, basis, denominator, close
   const tone = (n: number) => (n < 0 ? "negative" : n > 0 ? "positive" : undefined);
   const figures = [
     { label: t("Value"), value: money(h.value), note: own(h) },
-    ...(denominator > 0 && h.value > 0 ? [{ label: basis, value: share(h.value, denominator), note: money(denominator) }] : []),
+    // Its share, and of what: "Share 5.9%" over "Total assets $153,670.00".
+    ...(denominator > 0 && h.value > 0 ? [{ label: t("Share"), value: share(h.value, denominator), note: `${basis} ${money(denominator)}` }] : []),
     ...(h.cost != null ? [{ label: t("Cost"), value: money(h.cost) }] : []),
     ...(h.cost != null && h.gain != null ? [{ label: t("Unrealised gain"), value: signed(h.gain), tone: tone(h.gain) }] : []),
     ...(h.cost != null && h.rate != null ? [{ label: t("Return on cost"), value: ltr(percent(h.rate, true)), tone: tone(h.rate) }] : []),
@@ -101,7 +105,8 @@ export function HoldingDetails({ h, budget, portfolio, basis, denominator, close
                 {accounts.map((row, i) => (
                   <tr key={row.accountId + i}>
                     <td>
-                      {onOpenAccount ? <button className="link-button" onClick={() => onOpenAccount(row.accountId)}>{name(row.accountId)}</button> : name(row.accountId)}
+                      {/* Back from the account comes to this dialog, as it was. */}
+                      {onOpenAccount ? <button className="link-button" onClick={() => onOpenAccount(row.accountId, h.name || h.symbol)}>{name(row.accountId)}</button> : name(row.accountId)}
                       <small>{[`${t("Prices from")} ${formatDate(row.asOf)}`, own(row)].filter(Boolean).join(" · ")}</small>
                     </td>
                     {accounts.length > 1 && (

@@ -19,6 +19,7 @@ export { TooltipLayer } from "./Tooltip";
 export { useVirtualRows } from "./virtual";
 export { usePinned } from "./pinned";
 export { HeaderSlot, HeaderSlotElements } from "./headerSlot";
+export { backShortcut, isBackKey, useBack } from "./back";
 export { Reveal, moving, useExit } from "./Reveal";
 export { growFrom } from "./grow";
 export { useFlip } from "./flip";
@@ -27,6 +28,7 @@ export {
   BusyLabel,
   BusySpinner,
   Held,
+  PageHidden,
   PageProgress,
   PageProgressSlot,
   Placeholder,

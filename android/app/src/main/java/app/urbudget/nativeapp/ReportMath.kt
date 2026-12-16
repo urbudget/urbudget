@@ -1031,11 +1031,32 @@ internal fun sheetBars(amounts: Map<String, Long>): Map<String, SheetBar> {
 
 @Immutable
 data class BalanceSheetView(
+    /** Net worth with its change in the period, then the total assets and liabilities, the liabilities' share of the assets as their note. */
     val tiles: List<Tile>, val ownTotal: String, val own: List<BarRowModel>, val oweTotal: String, val owe: List<BarRowModel>,
-    val statementAside: String, val dates: String, val statement: List<FigureRow>, val help: String,
+    val dates: String, val statement: List<FigureRow>, val help: String,
     val securities: Map<String, SecurityInfo> = emptyMap(), val performance: PerformanceView? = null,
+    /** How the tracked investments changed: their start, money put in, gain and value, with [changeTotal] their change and [changeNote] what the figures can't say. */
     val change: List<FigureRow> = emptyList(), val bars: Map<String, SheetBar> = emptyMap(), val byAccount: List<FigureRow> = emptyList(),
+    val changeTotal: String = "", val changeNote: String? = null,
+    val cash: SheetCash = SheetCash("", emptyList(), null),
 ) : ReportView { override val id get() = "balance" }
+
+/** The Balance sheet's cash: on hand in all, what of it is in the budget, at brokers and elsewhere, and how long the budget's would last. */
+@Immutable data class SheetCash(val total: String, val rows: List<FigureRow>, val note: String?)
+
+/**
+ * How many months of the budget's spending its cash covers, as a footnote: a tenth of a month under
+ * ten, whole months up to ten years, and only "more than 10 years" past that. Nothing where it rounds
+ * to nothing or can't be said.
+ */
+fun cashCoverage(months: Double): String? {
+    if (months.isNaN() || months.isInfinite() || months <= 0) return null
+    if (months > 120) return Words[R.string.report_cash_covers_years]
+    val tenths = fixed(months, 1)
+    if (months < 10 && !tenths.endsWith(".0")) return Words[R.string.report_cash_covers_part, tenths]
+    val whole = Math.round(months)
+    return if (whole == 0L) null else Words.count(R.plurals.report_cash_covers, whole)
+}
 
 @Immutable data class AccountChip(val id: String, val name: String, val slot: Int?, val enabled: Boolean)
 
@@ -1508,9 +1529,10 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
     val rows = shownAccounts.map { a ->
         val start = data.openingAccounts?.get(a.id) ?: first.accounts[a.id] ?: 0L
         val end = last.accounts[a.id] ?: 0L
-        FigureRow(a.id, accountTitle(a, outsideNetWorth = true), ctx.money(end - start),
-            Words[R.string.change_from_to, ctx.money(start), ctx.money(end)], if (end - start < 0) Tone.Negative else Tone.None, amount = end, change = end - start)
-    } + FigureRow("__networth", netWorth, ctx.money(change), Words[R.string.change_from_to, ctx.money(opening), ctx.money(last.netWorth)], style = RowStyle.Total)
+        // Each account's change, signed and coloured as a pinned month's rows are.
+        FigureRow(a.id, accountTitle(a, outsideNetWorth = true), ctx.signed(end - start),
+            Words[R.string.change_from_to, ctx.money(start), ctx.money(end)], toned(end - start), amount = end, change = end - start)
+    } + FigureRow("__networth", netWorth, ctx.signed(change), Words[R.string.change_from_to, ctx.money(opening), ctx.money(last.netWorth)], style = RowStyle.Total)
     // With investments, each month's change is what markets did and everything else (saving, debt paid down).
     val split = data.months.any { it.market != 0L }
     val markets = data.months.sumOf { it.market }
@@ -1539,6 +1561,7 @@ fun netWorthView(data: ReportData, ctx: ReportBudget, accounts: Set<String>, por
             else Words[R.string.report_since_began, reportMonthName(first.month)],
             if (change < 0) Tone.Negative else Tone.Positive),
         Tile(assets, ctx.money(last.assets)),
+        // What's owed as a share of what's owned, in the Balance sheet's words.
         Tile(debts, ctx.money(last.debt), if (last.assets > 0) Words[R.string.report_of_assets, share(last.debt, last.assets)] else null),
         // A share only where markets and the change went the same way: "-40% of the change" says nothing.
         if (split) Tile(Words[R.string.report_from_markets], ctx.signed(markets),
@@ -1817,16 +1840,36 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
     }
     val budgetCash = assets.filter { it.account.onBudget && it.account.kind == "cash" && it.end > 0 }.sumOf { it.end }
     val brokerCash = owned.parts.filter { it.key.endsWith(":cash") }.sumOf { it.end }
+    val otherCash = liquid - budgetCash - brokerCash
+    // The cash on hand, part by part: cash at a broker only where there are investments to hold it, the rest only where there's some.
+    val cash = SheetCash(ctx.money(liquid), listOfNotNull(
+        FigureRow("cash:budget", Words[R.string.inspect_budget_cash], ctx.money(budgetCash)),
+        if (brokerCash != 0L || invested.isNotEmpty()) FigureRow("cash:broker", Words[R.string.inspect_broker_cash], ctx.money(brokerCash)) else null,
+        if (otherCash != 0L) FigureRow("cash:other", Words[R.string.report_other_cash], ctx.money(otherCash)) else null,
+    ), if (budgetCash > 0L && monthlySpending > 0) cashCoverage(budgetCash / monthlySpending) else null)
     val scoped = portfolio?.takeIf { it.accounts.isNotEmpty() && it.accounts.size == invested.size }
+    val changeTotal = scoped?.total?.let { ctx.signed(it.end - it.start) }.orEmpty()
+    // Start, money put in and the gain, adding up to the value as a statement's total does, in the Performance report's words.
     val changeRows = scoped?.total?.let { t ->
+        listOf(FigureRow("start", Words[R.string.report_start], ctx.money(t.start)), FigureRow("put", Words[R.string.ibkr_money_put_in], ctx.signed(t.put)),
+            FigureRow("gain", Words[R.string.ibkr_gain], ctx.signed(t.gain), tone = toned(t.gain)),
+            FigureRow("end", Words[R.string.report_end], ctx.money(t.end), style = RowStyle.Total))
+    }.orEmpty()
+    // What the figures don't say by themselves, in one footnote: accounts first valued during the period (their value
+    // then counts as money put in), and where the accounts' balances moved by other than the investments' figures.
+    val changeNote = scoped?.total?.let { t ->
+        val from = firstDay(first.month)
+        val through = lastDay(last.month)
+        val joined = scoped.accounts.filter { it.joined.isNotEmpty() && it.joined >= from && it.joined <= through }.sortedBy { it.joined }
         val moved = invested.sumOf { (line, _) -> (if (line.debt) line.start - line.end else line.end - line.start) + line.marginStart - line.marginEnd }
         val delta = moved - t.put - t.gain
-        // Start, what was put in and the gain, adding up to the value, as a statement's total does.
-        listOfNotNull(FigureRow("start", Words[R.string.report_start], ctx.money(t.start)), FigureRow("put", Words[R.string.report_put_in], ctx.signed(t.put)),
-            FigureRow("gain", Words[R.string.ibkr_gain], ctx.signed(t.gain), tone = toned(t.gain)),
-            FigureRow("end", Words[R.string.ibkr_value], ctx.money(t.end), style = RowStyle.Total),
-            if (delta != 0L) FigureRow("difference", Words[R.string.inspect_difference], ctx.signed(delta), style = RowStyle.Muted) else null)
-    }.orEmpty()
+        listOfNotNull(
+            if (joined.isEmpty()) null else Words[R.string.report_change_first_tracked,
+                // Each "name (date)" kept on one line.
+                joined.joinToString(Words[R.string.list_separator]) { Words[R.string.report_account_on_date, Money.own(ctx.accountName(it.accountId)), Money.date(it.joined)].replace(' ', '\u00A0') }],
+            if (delta != 0L) Words[R.string.report_change_ledger, ctx.signed(moved), ctx.signed(delta)] else null,
+        ).joinToString(" ").ifEmpty { null }
+    }
     fun bars(prefix: String, list: List<SheetPart>) =
         sheetBars(list.groupBy { prefix + it.section }.mapValues { (_, rows) -> rows.sumOf { it.end } })
     val byAccountBars = sheetBars(assets.associate { "group:" + it.account.id to it.end })
@@ -1856,25 +1899,17 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
         addAll(statement.dropWhile { it.style != RowStyle.Total })
     }
     return BalanceSheetView(listOf(
-        Tile(Words[R.string.report_total_assets], ctx.money(totalAssets)),
-        Tile(Words[R.string.report_total_liabilities], ctx.money(totalDebts)),
         Tile(netWorth, ctx.money(netEnd), Words[R.string.report_in_this_period, ctx.signed(netEnd - netStart)], if (netEnd < 0) Tone.Negative else Tone.None),
-        Tile(Words[R.string.report_debt_to_assets], if (totalAssets > 0) share(totalDebts, totalAssets) else "—",
-            Words[if (totalDebts > totalAssets) R.string.report_owe_more_than_own else R.string.report_owned_is_owed]),
-        Tile(Words[R.string.report_cash_on_hand], ctx.money(liquid),
-            Words[R.string.report_in_cash_accounts]),
-        Tile(Words[R.string.inspect_budget_cash], ctx.money(budgetCash)),
-        Tile(Words[R.string.inspect_broker_cash], ctx.money(brokerCash)),
-        Tile(Words[R.string.report_other_cash], ctx.money(liquid - budgetCash - brokerCash)),
-        Tile(Words[R.string.inspect_months_of_budget_spending], if (budgetCash > 0L && monthlySpending > 0) fixed(budgetCash / monthlySpending, 1) else "—"),
+        Tile(Words[R.string.report_total_assets], ctx.money(totalAssets)),
+        // What's owed as a share of what's owned (the debt-to-assets ratio), where anything is owned.
+        Tile(Words[R.string.report_total_liabilities], ctx.money(totalDebts), if (totalAssets > 0) Words[R.string.report_of_assets, share(totalDebts, totalAssets)] else null),
     ), ctx.money(totalAssets), sections(AssetSections, owned.parts, totalAssets),
         ctx.money(totalDebts), if (totalDebts > 0) sections(DebtSections, owed, totalDebts) else emptyList(),
-        Words[R.string.report_net_worth_on, Money.date(lastDay(last.month)), ctx.money(netEnd)],
         Words[R.string.report_balances_on, Money.date(firstDay(first.month)), Money.date(lastDay(last.month))], statement,
         Words[R.string.report_sheet_help, reportMonthName(first.month), reportMonthName(last.month)] +
             (if (lines.any { it.section == OVERDRAWN || it.section == IN_CREDIT }) " " + Words[R.string.report_sheet_help_sides] else ""),
         if (current && scoped != null) securityDetails(scoped, ctx, totalAssets) else emptyMap(), scoped?.let { performanceView(it, ctx, today) },
-        changeRows, bars("s:Assets:", owned.parts) + bars("s:Liabilities:", owed) + byAccountBars, byAccount)
+        changeRows, bars("s:Assets:", owned.parts) + bars("s:Liabilities:", owed) + byAccountBars, byAccount, changeTotal, changeNote, cash)
 }
 
 /** Accounts that can be charted: chosen, with balances in the range, closed ones only if they held money. */
@@ -2212,8 +2247,11 @@ private fun securityDetails(p: Portfolio, ctx: ReportBudget, assets: Long? = nul
             if (first != last && last != null) Words[R.string.ibkr_from_to, Money.date(first), Money.date(last)]
             else Words[R.string.ibkr_prices_from_date, Money.date(first)]
         }
+        // An account's row names the day its price is from only where the accounts' days differ: the card above says it once otherwise.
+        val mixed = dates.values.distinct().size > 1
         val positions = h.positions.map { r ->
-            val line = Money.joined(listOfNotNull(Money.date(r.date), HoldingsPage.ownAmount(r.amount, r.currency, ctx.currency),
+            val line = Money.joined(listOfNotNull(r.date.takeIf { mixed && it.isNotEmpty() }?.let { Words[R.string.ibkr_prices_from_date, Money.date(it)] },
+                HoldingsPage.ownAmount(r.amount, r.currency, ctx.currency),
                 r.cost?.let { Words[R.string.holdings_cost_label] + " " + ctx.money(it) }, r.gain?.takeIf { r.cost != null }?.let { Words[R.string.ibkr_gain] + " " + ctx.signed(it) }))
             FigureRow(r.accountId, ctx.accountName(r.accountId), ctx.money(r.value), line)
         }
@@ -2286,7 +2324,8 @@ fun performanceView(p: Portfolio, ctx: ReportBudget, today: LocalDate): Performa
     val rows = p.accounts.map { a ->
         val name = ctx.accountName(a.accountId)
         HoldingRowModel(a.accountId, name,
-            Money.joined(listOfNotNull(Investments.sourceName(a.source), "${Words[R.string.report_start]} ${ctx.money(a.start)}", "${Words[R.string.report_put_in]} ${ctx.signed(a.put)}",
+            // Each part kept whole, so a narrow row breaks its line between them, never inside a figure.
+            unbrokenParts(listOfNotNull(Investments.sourceName(a.source), "${Words[R.string.report_start]} ${ctx.money(a.start)}", "$putIn ${ctx.signed(a.put)}",
                 if (a in stale) Words[R.string.ibkr_prices_from_date, Money.date(a.asOf)] else null)),
             ctx.money(a.end), ctx.signed(a.gain), a.rate?.let { percentText(it, true) }, a.gain, null, 0f, colors[a.accountId] ?: ReportColors.OTHER,
             HoldingsPage.initials(name), open = a.accountId, amount = a.end, rateValue = a.rate)
@@ -2305,7 +2344,7 @@ fun performanceView(p: Portfolio, ctx: ReportBudget, today: LocalDate): Performa
         month.month to rows.mapNotNull { row ->
             val split = month.split[row.key] ?: return@mapNotNull null
             val end = month.byAccount[row.key] ?: return@mapNotNull null
-            row.copy(line = Money.joined(listOf(Words[R.string.report_start] + " " + ctx.money(split.start), putIn + " " + ctx.signed(split.put))),
+            row.copy(line = unbrokenParts(listOf(Words[R.string.report_start] + " " + ctx.money(split.start), putIn + " " + ctx.signed(split.put))),
                 value = ctx.money(end), gain = ctx.signed(split.gain), rate = null, sign = split.gain, amount = end, rateValue = null)
         }
     }
@@ -2619,6 +2658,15 @@ fun incomeLead(months: List<ReportMonth>): String {
  * The overview, over the months of [data] (six, ending at the budget's month): a card for each
  * report with its headline figure, a short note and a small chart.
  */
+/**
+ * [Money.joined] with each part kept whole, so a narrow line breaks after a separator, never inside a
+ * figure: no-break spaces, and a word joiner after a sign ("+$4,000.00" would otherwise break after the "+").
+ */
+internal fun unbrokenParts(parts: List<String>) =
+    parts.joinToString("\u00A0· ") { Money.own(it.replace(' ', '\u00A0').replace(SIGN_BEFORE_FIGURE, "$1\u2060")) }
+
+private val SIGN_BEFORE_FIGURE = Regex("([+\\-\u2212])(?=[^\\s\u00A0\u2060])")
+
 fun overviewModel(data: ReportData, ctx: ReportBudget, portfolio: Portfolio? = null, forecast: ForecastData? = null, today: LocalDate = LocalDate.now()): OverviewModel? {
     val months = data.months
     val last = months.lastOrNull() ?: return null

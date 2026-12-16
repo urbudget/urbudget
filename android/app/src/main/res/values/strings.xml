@@ -1075,12 +1075,6 @@
     <string name="report_total_liabilities">Total liabilities</string>
     <string name="report_not_counted">Not counted in net worth</string>
     <string name="report_in_this_period">%1$s in this period</string>
-    <string name="report_debt_to_assets">Debt to assets</string>
-    <string name="report_owe_more_than_own">you owe more than you own</string>
-    <string name="report_owned_is_owed">of what you own is owed</string>
-    <string name="report_cash_on_hand">Cash on hand</string>
-    <string name="report_in_cash_accounts">in cash and bank accounts</string>
-    <string name="report_net_worth_on">Net worth on %1$s: %2$s</string>
     <string name="report_sheet_help">Balances at the start of %1$s and the end of %2$s. Set an account\'s type, or leave it out of net worth, in its settings.</string>
     <string name="report_sheet_help_sides">Accounts below zero count as owed and loans or cards above zero as owned, whatever their type.</string>
     <string name="report_chart_balances">Balance of each chosen account at the end of each month</string>
@@ -3143,7 +3137,6 @@
     <string name="reports_by_kind">By kind</string>
     <string name="reports_by_currency">By currency</string>
     <string name="report_start">Start</string>
-    <string name="report_put_in">Put in</string>
     <string name="report_top_five_holdings">Top five holdings</string>
     <string name="reports_largest_holdings">Largest holdings</string>
     <string name="report_unrealised_gain">Unrealised gain</string>
@@ -3555,15 +3548,31 @@
     <string name="inspect_view_performance">View performance</string>
     <string name="inspect_budget_cash">Budget cash</string>
     <string name="inspect_broker_cash">Broker cash</string>
-    <string name="inspect_months_of_budget_spending">Months of budget spending</string>
     <string name="inspect_asset_class">Asset class</string>
     <string name="inspect_investment_change">Investment change</string>
     <string name="inspect_details">Details</string>
     <string name="inspect_type">Type</string>
     <string name="inspect_statement">View balance sheet</string>
     <string name="inspect_from_balance">From Balance sheet</string>
+    <string name="inspect_from_net_worth">From Net worth</string>
     <string name="inspect_settings">Use report settings</string>
     <string name="report_other_cash">Other cash</string>
+    <!-- The last row of the Balance sheet's Investment change card: the investments' value at the end of the period, after Start, Money put in and Gain. -->
+    <string name="report_end">End</string>
+    <!-- A footnote under the Balance sheet's Cash card: how many whole months of budget spending the budget's cash would cover. -->
+    <plurals name="report_cash_covers">
+        <item quantity="one">Budget cash covers %1$s month of budget spending.</item>
+        <item quantity="other">Budget cash covers %1$s months of budget spending.</item>
+    </plurals>
+    <!-- As report_cash_covers, for a count with a decimal (2.5): the form a fraction takes. -->
+    <string name="report_cash_covers_part">Budget cash covers %1$s months of budget spending.</string>
+    <string name="report_cash_covers_years">Budget cash covers more than 10 years of budget spending.</string>
+    <!-- A footnote under the Balance sheet's Investment change card: the investment accounts first valued during the period (each "name (date)"), whose value then counts as money put in. -->
+    <string name="report_change_first_tracked">First valued in this period, with that value counted as money put in: %1$s.</string>
+    <!-- An account and a date in a list: "Trading (08/03/2026)". -->
+    <string name="report_account_on_date">%1$s (%2$s)</string>
+    <!-- A footnote under the Balance sheet's Investment change card: how the investment accounts' balances in the statement above changed (%1$s) and how far that is from the change in this card (%2$s). -->
+    <string name="report_change_ledger">In the statement their balances changed by %1$s, a difference of %2$s.</string>
     <string name="report_cost_incomplete">Cost, gain and return aren\'t shown: an account doesn\'t know what it paid.</string>
     <string name="report_costs_only">Trade costs only</string>
     <string name="report_share_of_group">%1$s of %2$s</string>

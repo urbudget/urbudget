@@ -585,6 +585,8 @@ extension HoldingsPage {
         let largest = max(1, page.long("largest"))
         func bar(_ value: Int64) -> Double { value > 0 ? min(1, max(0.02, Double(value) / Double(largest))) : 0 }
         let positions = page.rows("holdings")
+        // The prices' day, in the budget's own date format, over each holding's figures.
+        let asOfDate = page.text("asOf").isEmpty ? "" : Money.date(page.text("asOf"))
         view.count = positions.count
         view.holdings = order(positions, by: sort).map { place -> HoldingsLine in
             let row = positions[place]
@@ -596,11 +598,18 @@ extension HoldingsPage {
             let identity = [ReportMath.shownSymbol(symbol, title: label), what.isEmpty ? nil : instrumentName(what)]
                 .compactMap { $0 }.joined(separator: " · ")
             var facts = [ReportFigureRow(key: "value", title: identity.isEmpty ? String(localized: "Value") : identity, value: money(row.long("value"), currency),
-                                          subtitle: [page.text("asOf"), line(row)].filter { !$0.isEmpty }.joined(separator: " · "))]
+                                          subtitle: [asOfDate, line(row)].filter { !$0.isEmpty }.joined(separator: " · "))]
+            // Its share next, then what it cost and has gained, in the order a report's holding has them.
+            if let share = number(row, "share") {
+                facts.append(ReportFigureRow(key: "share", title: String(localized: "reports.share", defaultValue: "Share", comment: "A holding's part of everything held, before its percentage."),
+                                             value: percentText(share), subtitle: String(localized: "Positive balances")))
+            }
             if let cost = amount(row, "cost") { facts.append(ReportFigureRow(key: "cost", title: String(localized: "Cost"), value: money(cost, currency))) }
-            if let gain = rowGain { facts.append(ReportFigureRow(key: "gain", title: String(localized: "Unrealised gain"), value: signed(gain))) }
-            if let rate = number(row, "rate") { facts.append(ReportFigureRow(key: "rate", title: String(localized: "Return on cost"), value: percentText(rate, signed: true))) }
-            if let share = number(row, "share") { facts.append(ReportFigureRow(key: "share", title: String(localized: "Positive balances"), value: percentText(share))) }
+            if let gain = rowGain { facts.append(ReportFigureRow(key: "gain", title: String(localized: "Unrealised gain"), value: signed(gain), tone: tone(gain))) }
+            if let rate = number(row, "rate") {
+                facts.append(ReportFigureRow(key: "rate", title: String(localized: "Return on cost"), value: percentText(rate, signed: true),
+                                             tone: rate > 0 ? .positive : rate < 0 ? .negative : .none))
+            }
             let detail = SecurityDetail(title: label, kind: row.text("group"), instrument: what, currency: row.text("currency"), rows: facts, positions: [], payments: [])
             return HoldingsLine(
                 id: "holding:\(place):\(row.text("symbol")):\(row.text("currency"))", name: row.text("name"),
@@ -824,9 +833,9 @@ struct HoldingsPageView: View {
             .padding(.horizontal, 4)
     }
 
-    /// The account's value and its gain over the period as two tabs over the chart: the chosen one
-    /// sits in the card's colour over an accent line, joined to the chart it draws, and the two
-    /// slide across when the other is chosen. Under them the chart, its key and the periods.
+    /// The account's value and its gain over the period as two tiles side by side at the card's top,
+    /// each choosing what the chart under them draws: the chosen one tinted in the accent, the other
+    /// quiet. Under them the chart, its key and the periods.
     private func performance(_ view: HoldingsPageModel, chartHeight: CGFloat) -> some View {
         let charted = view.valueChart != nil
         let gain = charted && chart == "gain"
@@ -834,30 +843,14 @@ struct HoldingsPageView: View {
             charted ? { withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { chart = which } } : nil
         }
         return VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
+            HStack(alignment: .top, spacing: 8) {
                 HoldingsMetric(label: String(localized: "Value"), value: view.total, tone: .none, chosen: charted && !gain, pick: pick("value"),
                                note: view.asOf, noteColor: view.stale ? .urWarning : .secondary)
                 HoldingsMetric(label: view.gainLabel, value: view.gain, tone: view.gainTone, chosen: gain, pick: pick("gain"), pill: view.rate)
             }
-            .background {
-                // The other tab on the field colour.
-                if charted {
-                    GeometryReader { box in
-                        Color.insetBackground.frame(width: box.size.width / 2)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: gain ? .leading : .trailing)
-                    }
-                }
-            }
-            .overlay {
-                // The chosen one over the accent line.
-                if charted {
-                    GeometryReader { box in
-                        Color.urAccent.frame(width: box.size.width / 2, height: 2)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: gain ? .bottomTrailing : .bottomLeading)
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
             VStack(alignment: .leading, spacing: 10) {
                 if let model = gain ? view.gainChart : view.valueChart {
                     ReportLinesChart(model: model, height: chartHeight, readout: false)
@@ -1115,15 +1108,23 @@ private struct HoldingsMetric: View {
             if let note { Text(note).font(.footnote).foregroundStyle(noteColor).lineLimit(1).minimumScaleFactor(0.8) }
             if let pill { HoldingsRatePill(rate: pill, tone: tone).contentTransition(.numericText()) }
         }
-        .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 12))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
         if let pick {
-            Button(action: pick) { figures }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(chosen ? [.isSelected] : [])
+            // A tile that chooses the chart: tinted in the accent while chosen, quiet otherwise.
+            let tile = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            Button(action: pick) {
+                figures
+                    .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(chosen ? Color.urAccent.opacity(0.12) : .clear, in: tile)
+                    .overlay { tile.strokeBorder(chosen ? Color.urAccent.opacity(0.45) : Color.urHairline, lineWidth: 1) }
+                    .contentShape(tile)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(chosen ? [.isSelected] : [])
         } else {
             figures
+                .padding(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

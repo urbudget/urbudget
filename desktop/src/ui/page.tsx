@@ -340,6 +340,11 @@ const slowPages = new Set<symbol>();
 const slowListeners = new Set<() => void>();
 const tellSlow = () => slowListeners.forEach((listener) => listener());
 const SlotContext = createContext(false);
+/**
+ * A page kept out of sight, as it was, under another opened from it (Reports, under an account
+ * opened from a report): nothing in it says it's slow, or takes the page header.
+ */
+export const PageHidden = createContext(false);
 
 function ProgressLine({ on, label }: { on: boolean; label?: string }) {
   return (
@@ -358,8 +363,9 @@ function ProgressLine({ on, label }: { on: boolean; label?: string }) {
  * has already waited SLOW_MS). Under the App shell's slot it's drawn there, as the window's one
  * line; elsewhere it draws its own, over the top of what contains it.
  */
-export function PageProgress({ active, label }: { active: boolean; label?: string }) {
+export function PageProgress({ active: wanted, label }: { active: boolean; label?: string }) {
   const slotted = useContext(SlotContext);
+  const active = wanted && !useContext(PageHidden);
   const token = useRef(Symbol("page"));
   useEffect(() => {
     if (!slotted || !active) return;

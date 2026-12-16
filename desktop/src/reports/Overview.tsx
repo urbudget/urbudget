@@ -128,7 +128,8 @@ export function Overview<K extends string>({
         const { assets, debts } = balanceSheet(data, budget.accounts, accounts, null).totals;
         return {
           figure: fmt(assets.end),
-          note: `${t("Total liabilities")} ${fmt(debts.end)}`,
+          // The figure is what is owned, which the note says, with what is owed beside it.
+          note: `${t("Total assets")} · ${t("Total liabilities")} ${fmt(debts.end)}`,
           // One bar, split into what is owned and what is owed.
           chart: (
             <div className="split-bar" aria-hidden>
@@ -141,7 +142,7 @@ export function Overview<K extends string>({
       case "investments": {
         const p = portfolio.data;
         return p
-          ? { figure: fmt(p.total.end), note: `${t("Gain")} ${signed(p.total.gain)}`, points: p.months.map(m => ({ key: m.month, text: fmt(m.value) })),
+          ? { figure: fmt(p.total.end), note: `${t("Gain")} ${signed(p.total.gain)} · ${t("Last 6 months")}`, points: p.months.map(m => ({ key: m.month, text: fmt(m.value) })),
               chart: lines(p.months.map(m => m.value), p.months.findIndex(m => m.month === active)) }
           : null;
       }

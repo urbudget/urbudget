@@ -869,12 +869,6 @@
     <string name="report_total_liabilities">Pasivos totales</string>
     <string name="report_not_counted">No incluido en el patrimonio neto</string>
     <string name="report_in_this_period">%1$s en este periodo</string>
-    <string name="report_debt_to_assets">Deuda sobre activos</string>
-    <string name="report_owe_more_than_own">debes más de lo que tienes</string>
-    <string name="report_owned_is_owed">de lo que tienes se debe</string>
-    <string name="report_cash_on_hand">Efectivo disponible</string>
-    <string name="report_in_cash_accounts">en efectivo y cuentas bancarias</string>
-    <string name="report_net_worth_on">Patrimonio neto el %1$s: %2$s</string>
     <string name="report_sheet_help">Saldos al principio de %1$s y al final de %2$s. Cambia el tipo de una cuenta o exclúyela del patrimonio neto en sus ajustes.</string>
     <string name="report_sheet_help_sides">Las cuentas bajo cero cuentan como deuda y los préstamos o tarjetas sobre cero como activo, sea cual sea su tipo.</string>
     <string name="report_chart_balances">Saldo de cada cuenta elegida al final de cada mes</string>
@@ -2263,7 +2257,6 @@
     <string name="reports_by_kind">Por tipo</string>
     <string name="reports_by_currency">Por moneda</string>
     <string name="report_start">Inicio</string>
-    <string name="report_put_in">Aportado</string>
     <string name="report_top_five_holdings">Cinco mayores posiciones</string>
     <string name="reports_largest_holdings">Mayores posiciones</string>
     <string name="report_unrealised_gain">Ganancia no realizada</string>
@@ -3303,15 +3296,25 @@
     <string name="inspect_view_performance">Ver rendimiento</string>
     <string name="inspect_budget_cash">Efectivo del presupuesto</string>
     <string name="inspect_broker_cash">Efectivo en el bróker</string>
-    <string name="inspect_months_of_budget_spending">Meses de gasto del presupuesto</string>
     <string name="inspect_asset_class">Clase de activo</string>
     <string name="inspect_investment_change">Variación de inversiones</string>
     <string name="inspect_details">Detalles</string>
     <string name="inspect_type">Tipo</string>
     <string name="inspect_statement">Ver balance</string>
     <string name="inspect_from_balance">Desde el balance</string>
+    <string name="inspect_from_net_worth">Desde el patrimonio neto</string>
     <string name="inspect_settings">Usar la configuración del informe</string>
     <string name="report_other_cash">Otro efectivo</string>
+    <string name="report_end">Fin</string>
+    <plurals name="report_cash_covers">
+        <item quantity="one">El efectivo del presupuesto cubre %1$s mes de gasto del presupuesto.</item>
+        <item quantity="other">El efectivo del presupuesto cubre %1$s meses de gasto del presupuesto.</item>
+    </plurals>
+    <string name="report_cash_covers_part">El efectivo del presupuesto cubre %1$s meses de gasto del presupuesto.</string>
+    <string name="report_cash_covers_years">El efectivo del presupuesto cubre más de 10 años de gasto del presupuesto.</string>
+    <string name="report_change_first_tracked">Valoradas por primera vez en este período, con ese valor contado como dinero aportado: %1$s.</string>
+    <string name="report_account_on_date">%1$s (%2$s)</string>
+    <string name="report_change_ledger">En el extracto, sus saldos cambiaron %1$s, una diferencia de %2$s.</string>
     <string name="report_cost_incomplete">No se muestran coste, ganancia ni rentabilidad: una cuenta no sabe lo que pagó.</string>
     <string name="report_costs_only">Solo costes de operaciones</string>
     <string name="report_share_of_group">%1$s de %2$s</string>

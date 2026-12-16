@@ -47,7 +47,7 @@ import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
 import { groupNames } from "./categories";
-import { HeaderSlotElements, Menu, MonthPicker, PageProgressSlot, SlowSpinner, keepPagesFor, useToast } from "./ui";
+import { HeaderSlotElements, Menu, MonthPicker, PageProgressSlot, SlowSpinner, backShortcut, keepPagesFor, useBack, useToast } from "./ui";
 import { useTheme } from "./theme";
 import { useLearnPayee } from "./useLearnPayee";
 import { useSteady } from "./useSteady";
@@ -303,6 +303,23 @@ export default function App() {
   };
   const [accountId, setAccountId] = useState("all");
   const [registerFilter, setRegisterFilter] = useState<RegisterFilter | undefined>();
+  /**
+   * A page opened from a report: an account's, or the register on a figure's transactions. It is
+   * the report's child: the report stays as it was, out of sight (and of the budget as it was, so
+   * nothing is worked out for it meanwhile), the sidebar keeps Reports chosen, and Back (the
+   * header's button, Alt+Left, ⌘[, the mouse's back button) returns to it. Going anywhere else
+   * leaves it behind. `back` names what Back returns to.
+   */
+  const [fromReport, setFromReport] = useState<{ accountId: string; back: string; budget: Budget } | null>(null);
+  const childOfReport = fromReport && page === "transactions" && accountId === fromReport.accountId ? fromReport : null;
+  useEffect(() => {
+    if (fromReport && !childOfReport) setFromReport(null);
+  }, [fromReport, childOfReport]);
+  const backToReport = () => {
+    setFromReport(null);
+    setPage("reports");
+  };
+  useBack(childOfReport ? backToReport : null);
   const layout = useSidebarLayout();
   // A computer's page header: slots for a page's own controls (HeaderSlot), after the title and
   // beside undo and redo.
@@ -433,6 +450,7 @@ export default function App() {
   useEffect(() => {
     setPage(startPage());
     setImporting(null);
+    setFromReport(null);
     setAccountId("all");
     setRegisterFilter(undefined);
     setMonth(today().slice(0, 7));
@@ -672,9 +690,17 @@ export default function App() {
   const formatKey = configureFormat(budget);
   const currentAccount = budget.accounts.find((a) => a.id === accountId);
   const navigateAccount = (account: string) => {
+    setFromReport(null);
     setAccountId(account);
     setPage("transactions");
     setRegisterFilter(undefined);
+  };
+  /** Opens an account's page, or with a filter the register, as a child of the report open now. */
+  const openFromReport = (account: string, back: string, filter?: RegisterFilter) => {
+    setFromReport({ accountId: account, back, budget });
+    setAccountId(account);
+    setRegisterFilter(filter);
+    setPage("transactions");
   };
   const thisMonth = model.calculationMonth ?? today().slice(0, 7);
   // An edit made while the month's totals are worked out again (an amount typed just after the
@@ -885,6 +911,13 @@ export default function App() {
         )}
       </div>
     ) : page === "transactions" ? (
+      <>
+      {childOfReport && (
+        <button className="header-button header-back" title={`${t("Back to {name}", { name: childOfReport.back })} (${backShortcut()})`} onClick={backToReport}>
+          <ChevronLeft size={16} aria-hidden />
+          <span className="header-label">{t("Back to {name}", { name: childOfReport.back })}</span>
+        </button>
+      )}
       <div className="title-stack">
         <h1>{currentAccount?.name ?? t("All transactions")}</h1>
         <span>
@@ -895,6 +928,7 @@ export default function App() {
             : tn(budget.accounts.length, "{count} accounts", "{count} accounts")}
         </span>
       </div>
+      </>
     ) : (
       <h1>{t(titles[page])}</h1>
     );
@@ -944,7 +978,8 @@ export default function App() {
         budget={budget}
         budgetId={budgetId}
         balances={balances}
-        page={page}
+        // A page opened from a report is inside Reports.
+        page={childOfReport ? "reports" : page}
         accountId={accountId}
         layout={layout}
         edit={edit}
@@ -1105,18 +1140,15 @@ export default function App() {
               onAddDialog={(transaction, repeat) => setDialog({ type: "transaction", transaction, isNew: true, repeat })}
             />
           )}
-          {page === "reports" && (
+          {(page === "reports" || fromReport) && (
             <Reports
-              budget={budget}
+              budget={page !== "reports" && fromReport ? fromReport.budget : budget}
               budgetId={budgetId}
               month={month}
-              onInspect={(filter) => {
-                setAccountId("all");
-                setRegisterFilter(filter);
-                setPage("transactions");
-              }}
-              onOpenAccount={navigateAccount}
+              onInspect={(filter, back) => openFromReport("all", back, filter)}
+              onOpenAccount={(account, back) => openFromReport(account, back)}
               edit={edit}
+              away={page !== "reports"}
             />
           )}
           {page === "payees" && <Payees budgetId={budgetId} budget={budget} edit={edit} transform={model.transform} undo={model.undo} />}

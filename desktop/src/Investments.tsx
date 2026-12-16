@@ -1554,7 +1554,7 @@ export function HoldingsHeader({
         </p>
       )}
       {p.estimated.length > 0 && (
-        <details className="holdings-earned">
+        <details className="holdings-earned report-disclosure">
           <summary>{t("The days counted as money moved")}</summary>
           <table className="holdings-table">
             <tbody>

@@ -828,8 +828,6 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                     vm = vm, bar = common)
                 else -> ReportsScreen(budget, state.reports, state.summary, state.month, vm::selectMonth, vm, common,
                     openRegister = { target -> openRegister(target, 3) },
-                    // An account's Holdings page stands in its register's place, so Back from it returns here by way of the register.
-                    openHoldings = { account -> openRegister(RegisterTarget(account = account), 3); holdingsFor = account },
                     setUpHoldings = { account -> if (account.isEmpty()) openPage("Investments") else holdingsSetup.choose(account) }) { openEditor("transaction", it) }
             } }
             }

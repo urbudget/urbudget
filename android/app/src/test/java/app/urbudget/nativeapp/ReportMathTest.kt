@@ -336,14 +336,30 @@ class ReportMathTest {
             "a5" to "Other investments", "a7" to "Other assets"), lines.map { it.account.id to it.section })
         assertEquals(SheetLine(lines[1].account, "Overdrawn accounts", true, -100, 200), lines[1])
         val view = balanceSheetView(report, ctx, emptySet())
-        assertEquals(listOf("53.00", "17.00", "36.00", "32.1%", "50.00", "50.00", "0.00", "0.00", "2.5"), view.tiles.map { it.value })
-        assertEquals("+5.00 in this period", view.tiles[2].note)
-        assertEquals("Months of budget spending", view.tiles[8].label)
+        // Net worth leads, its change its note; what's owed says its share of what's owned.
+        assertEquals(listOf("Net worth", "Total assets", "Total liabilities"), view.tiles.map { it.label })
+        assertEquals(listOf("36.00", "53.00", "17.00"), view.tiles.map { it.value })
+        assertEquals(listOf("+5.00 in this period", null, "32.1% of assets"), view.tiles.map { it.note })
+        // The cash, part by part: nothing at a broker without investments, and no other cash where there's none.
+        assertEquals(SheetCash("50.00", listOf(FigureRow("cash:budget", "Budget cash", "50.00")), "Budget cash covers 2.5 months of budget spending."), view.cash)
         assertEquals(listOf("Cash and bank", "Accounts in credit"), view.own.map { it.label })
         assertEquals(listOf("94.3%", "5.7%"), view.own.map { it.detail })
         assertEquals(listOf("Credit cards", "Overdrawn accounts"), view.owe.map { it.label })
         assertTrue(view.statement.any { it.title == "Invest · other investments" })
         assertTrue(view.help.endsWith("whatever their type."))
+    }
+
+    @Test fun cashCoverageSaysTenthsUnderTenMonthsWholeMonthsToTenYearsAndNoMore() {
+        assertEquals("Budget cash covers 2.5 months of budget spending.", cashCoverage(2.46))
+        assertEquals("Budget cash covers 1 month of budget spending.", cashCoverage(.96))
+        assertEquals("Budget cash covers 0.4 months of budget spending.", cashCoverage(.4))
+        assertEquals("Budget cash covers 10 months of budget spending.", cashCoverage(9.97))
+        assertEquals("Budget cash covers 37 months of budget spending.", cashCoverage(36.6))
+        assertEquals("Budget cash covers 120 months of budget spending.", cashCoverage(120.0))
+        assertEquals("Budget cash covers more than 10 years of budget spending.", cashCoverage(1676.0))
+        assertNull(cashCoverage(0.02))
+        assertNull(cashCoverage(0.0))
+        assertNull(cashCoverage(Double.NaN))
     }
 
     @Test fun signedBarsUseEachListsFullExtentAndAnIndependentZero() {

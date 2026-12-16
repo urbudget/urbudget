@@ -1,5 +1,5 @@
 import { PageHelpButton } from "./Guide";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ChartPie,
   ChartSpline,
@@ -19,7 +19,7 @@ import { errorText, money, shiftMonth } from "./format";
 import { UNCATEGORIZED_CATEGORY } from "./accounting";
 import { NEEDS_CATEGORY } from "./uncategorized";
 import { groupNames } from "./categories";
-import { HeaderSlot, Placeholder, PageProgress, Popover, Tabs, useKeptRoom, usePageData, useToast, warmPage, type WarmOptions } from "./ui";
+import { HeaderSlot, PageHidden, Placeholder, PageProgress, Popover, Tabs, useBack, useKeptRoom, usePageData, useToast, warmPage, type WarmOptions } from "./ui";
 import { today, type Budget } from "./types";
 import type { RegisterFilter } from "./Register";
 import { OTHER, SERIES, firstDay, fmt, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
@@ -505,17 +505,23 @@ export function Reports({
   onInspect,
   onOpenAccount,
   edit,
+  away = false,
 }: {
   budget: Budget;
   /** Keys what the reports leave out, which each budget remembers. */
   budgetId: string;
   month: string;
-  /** Opens the register on these transactions. */
-  onInspect: (filter: RegisterFilter) => void;
-  /** Opens an account's own page: its Holdings view, for one with holdings. */
-  onOpenAccount?: (accountId: string) => void;
+  /** Opens the register on these transactions; `back` names where Back returns to (a report, or a dialog in it). */
+  onInspect: (filter: RegisterFilter, back: string) => void;
+  /** Opens an account's own page, its Holdings view for one with holdings; `back` as for onInspect. */
+  onOpenAccount?: (accountId: string, back: string) => void;
   /** Changes the budget: what the Forecast assumes is kept with it. */
   edit?: (fn: (b: Budget) => void) => void;
+  /**
+   * Out of sight under a page opened from it: kept just as it was (the report, its view, what is
+   * open in it and any dialog), to come back to with its scroll positions and focus.
+   */
+  away?: boolean;
 }) {
   const toast = useToast();
   const language = useLanguage();
@@ -545,8 +551,17 @@ export function Reports({
   // A report remembered from a budget with holdings isn't there in one without.
   const report = reports.find((r) => r.id === at.place) ?? null;
   const view = report && (report.views.find((v) => v.id === at.views[report.id]) ?? report.views[0]);
-  const go = (place: Place, to?: ViewId) => {
+  const root = useRef<HTMLDivElement>(null);
+  const main = () => root.current?.querySelector<HTMLElement>(".report-main") ?? null;
+  // Each place keeps where it was scrolled to while Reports is open; one opened afresh starts at its top.
+  const scrolled = useRef(new Map<Place, number>());
+  // A report opened from the overview's card goes back to the overview (Back), scrolled as it was.
+  const [cameFrom, setCameFrom] = useState<Place | null>(null);
+  const go = (place: Place, to?: ViewId, from?: Place) => {
     const views = to && place !== "overview" ? { ...at.views, [place]: to } : at.views;
+    const scroller = main();
+    if (scroller) scrolled.current.set(at.place, scroller.scrollTop);
+    if (place !== at.place) setCameFrom(from ?? null);
     setAt({ place, views });
     try {
       const opened = REPORTS.find((r) => r.id === place);
@@ -556,6 +571,40 @@ export function Reports({
       // Remembered for this visit only.
     }
   };
+  useLayoutEffect(() => {
+    const scroller = main();
+    if (scroller) scroller.scrollTop = scrolled.current.get(at.place) ?? 0;
+  }, [at.place]);
+  useBack(!away && report && cameFrom ? () => go(cameFrom) : null);
+
+  // What was in view when a page was opened from here (the scroll of the report, a dialog and a
+  // wide table, and the control the keyboard was on), put back when Back returns.
+  const left = useRef<{ scrolls: [Element, number, number][]; focus: Element | null } | null>(null);
+  const leave = (open: () => void) => {
+    const el = root.current;
+    left.current = el
+      ? {
+          scrolls: [el, ...el.querySelectorAll("*")].filter((n) => n.scrollTop || n.scrollLeft).map((n) => [n, n.scrollTop, n.scrollLeft]),
+          focus: document.activeElement,
+        }
+      : null;
+    open();
+  };
+  useLayoutEffect(() => {
+    if (away || !left.current) return;
+    const { scrolls, focus } = left.current;
+    left.current = null;
+    for (const [n, top, start] of scrolls) {
+      if (!n.isConnected) continue;
+      n.scrollTop = top;
+      n.scrollLeft = start;
+    }
+    if (focus instanceof HTMLElement && focus.isConnected && root.current?.contains(focus)) focus.focus({ preventScroll: true });
+  }, [away]);
+  // Back from a page opened here names the report, or the dialog in it the page was opened from.
+  const here = report ? t(report.label) : t("Reports");
+  const openAccount = onOpenAccount && ((id: string, back?: string) => leave(() => onOpenAccount(id, back ?? here)));
+
   const investing = report?.id === "investments";
   const forecasting = view?.id === "forecast";
   // The overview's first cards are of spending by category too, over its own six months.
@@ -641,8 +690,8 @@ export function Reports({
     const i = spendingGroups.indexOf(group);
     return i >= 0 && i < 7 ? SERIES(i) : OTHER;
   };
-  const inspect = (f: RegisterFilter) =>
-    onInspect({ ...f, from: f.from ?? firstDay(filter.from), to: f.to ?? lastDay(filter.to) });
+  const inspect = (f: RegisterFilter, back?: string) =>
+    leave(() => onInspect({ ...f, from: f.from ?? firstDay(filter.from), to: f.to ?? lastDay(filter.to) }, back ?? here));
   // The figure whose transactions are listed in a dialog, and the query that finds them.
   const [selection, setSelection] = useState<{ budget: Budget; key: string; figure: Figure } | null>(null);
   const figure = data && view && !own && selection?.budget === budget && selection.key === key ? selection.figure : null;
@@ -668,7 +717,7 @@ export function Reports({
   };
 
   const scope: Scope | null = data && {
-    onOpenAccount,
+    onOpenAccount: openAccount,
     data,
     budget,
     from: filter.from,
@@ -737,7 +786,8 @@ export function Reports({
   );
 
   return (
-    <div className="page reports-page">
+    <PageHidden.Provider value={away}>
+    <div className="page reports-page" ref={root} hidden={away}>
       {/* Figures being worked out again in place, when that's slow; with none yet, the spinner is where they go. */}
       <PageProgress active={(figures.slow && !!data) || (strip.slow && !!strip.data)} />
       <div className="reports-layout">
@@ -764,7 +814,7 @@ export function Reports({
               to={filter.to}
               accounts={accounts}
               hidden={hidden.accounts}
-              open={(id) => go(id)}
+              open={(id) => go(id, undefined, "overview")}
             />
           </div>
         ) : (
@@ -843,10 +893,8 @@ export function Reports({
             title={figure.title}
             query={lineQuery}
             onClose={() => setFigure(null)}
-            onOpenRegister={() => {
-              setFigure(null);
-              inspect({ reportQuery: lineQuery, from: lineQuery.from, to: lineQuery.to });
-            }}
+            // The dialog stays open under the register, for Back to return to.
+            onOpenRegister={() => inspect({ reportQuery: lineQuery, from: lineQuery.from, to: lineQuery.to }, figure.title)}
           />
         )}
         {forecasting ? (
@@ -857,7 +905,7 @@ export function Reports({
               report={view.id as InvestmentsReport}
               budget={budget}
               filter={{ from: filter.from, to: filter.to, accountIds: filter.accountIds }}
-              onOpenAccount={onOpenAccount}
+              onOpenAccount={openAccount}
             />
           ) : !scope ? (
             // Room for the figures, the size the last ones took, with a spinner once they're slow.
@@ -880,5 +928,6 @@ export function Reports({
         )}
       </div>
     </div>
+    </PageHidden.Provider>
   );
 }

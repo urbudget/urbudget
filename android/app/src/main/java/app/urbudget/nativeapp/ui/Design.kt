@@ -741,9 +741,11 @@ internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> 
  * A screen of its own opened from deep inside a page (arranging the budget's categories): a window of
  * its own, so it covers the whole app (the app's side beside the assistant), drawn under the system
  * bars in the app's theme. Back calls [onDismiss]; its own sheets and dialogs still rise over it.
+ * It keeps the pages' readable width, centred, unless it's [wide]: a page that lays itself out for a
+ * large screen (an account's Holdings page, in two columns or either side of a hinge).
  */
 @Composable
-internal fun ScreenWindow(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, content: @Composable () -> Unit) {
     val dark = ur.dark
     PanelWindow(LocalAppArea.current) {
         val view = androidx.compose.ui.platform.LocalView.current
@@ -757,7 +759,7 @@ internal fun ScreenWindow(onDismiss: () -> Unit, content: @Composable () -> Unit
             androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 6 } +
                 androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200))) {
                 Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = ReadableWidth).fillMaxSize()) { content() }
+                    Box(Modifier.then(if (wide) Modifier else Modifier.widthIn(max = ReadableWidth)).fillMaxSize()) { content() }
                 }
             }
         }

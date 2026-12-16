@@ -869,12 +869,6 @@
     <string name="report_total_liabilities">Toplam yükümlülük</string>
     <string name="report_not_counted">Net varlığa dahil değil</string>
     <string name="report_in_this_period">Bu dönemde %1$s</string>
-    <string name="report_debt_to_assets">Borç / varlık oranı</string>
-    <string name="report_owe_more_than_own">borcunuz varlıklarınızdan fazla</string>
-    <string name="report_owned_is_owed">varlıklarınızın borç oranı</string>
-    <string name="report_cash_on_hand">Eldeki nakit</string>
-    <string name="report_in_cash_accounts">nakit ve banka hesaplarında</string>
-    <string name="report_net_worth_on">%1$s net varlığı: %2$s</string>
     <string name="report_sheet_help">%1$s başındaki ve %2$s sonundaki bakiyeler. Bir hesabın türünü veya net varlık dışında bırakılmasını hesap ayarlarından belirleyin.</string>
     <string name="report_sheet_help_sides">Türü ne olursa olsun sıfırın altındaki hesaplar borç, sıfırın üstündeki krediler veya kartlar varlık sayılır.</string>
     <string name="report_chart_balances">Seçilen her hesabın her ay sonundaki bakiyesi</string>
@@ -2263,7 +2257,6 @@
     <string name="reports_by_kind">Türüne göre</string>
     <string name="reports_by_currency">Para birimine göre</string>
     <string name="report_start">Başlangıç</string>
-    <string name="report_put_in">Yatırılan</string>
     <string name="report_top_five_holdings">En büyük beş varlık</string>
     <string name="reports_largest_holdings">En büyük varlıklar</string>
     <string name="report_unrealised_gain">Gerçekleşmemiş kazanç</string>
@@ -3303,15 +3296,25 @@
     <string name="inspect_view_performance">Performansı görüntüle</string>
     <string name="inspect_budget_cash">Bütçedeki nakit</string>
     <string name="inspect_broker_cash">Aracı kurumdaki nakit</string>
-    <string name="inspect_months_of_budget_spending">Bütçe harcaması (ay)</string>
     <string name="inspect_asset_class">Varlık sınıfı</string>
     <string name="inspect_investment_change">Yatırım değişimi</string>
     <string name="inspect_details">Ayrıntılar</string>
     <string name="inspect_type">Tür</string>
     <string name="inspect_statement">Bilançoyu görüntüle</string>
     <string name="inspect_from_balance">Bilançodan</string>
+    <string name="inspect_from_net_worth">Net varlıktan</string>
     <string name="inspect_settings">Rapor ayarlarını kullan</string>
     <string name="report_other_cash">Diğer nakit</string>
+    <string name="report_end">Bitiş</string>
+    <plurals name="report_cash_covers">
+        <item quantity="one">Bütçedeki nakit, bütçe harcamasının %1$s ayını karşılıyor.</item>
+        <item quantity="other">Bütçedeki nakit, bütçe harcamasının %1$s ayını karşılıyor.</item>
+    </plurals>
+    <string name="report_cash_covers_part">Bütçedeki nakit, bütçe harcamasının %1$s ayını karşılıyor.</string>
+    <string name="report_cash_covers_years">Bütçedeki nakit, bütçe harcamasının 10 yıldan fazlasını karşılıyor.</string>
+    <string name="report_change_first_tracked">İlk kez bu dönemde değerlendi ve bu değer yatırılan para sayılıyor: %1$s.</string>
+    <string name="report_account_on_date">%1$s (%2$s)</string>
+    <string name="report_change_ledger">Hesap özetinde bakiyeleri %1$s değişti; fark %2$s.</string>
     <string name="report_cost_incomplete">Maliyet, kazanç ve getiri gösterilmiyor: bir hesap ödediği tutarı bilmiyor.</string>
     <string name="report_costs_only">Yalnızca işlem maliyetleri</string>
     <string name="report_share_of_group">%2$s içinde %1$s</string>
