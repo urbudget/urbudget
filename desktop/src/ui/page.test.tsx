@@ -5,6 +5,7 @@ import {
   BusyLabel,
   BusySpinner,
   Held,
+  PageHidden,
   PageProgress,
   PageProgressSlot,
   SLOW_MS,
@@ -256,6 +257,27 @@ it("a page opened while its data is worked out ahead waits for that read rather 
   await settle();
   expect(load).toHaveBeenCalledTimes(1);
   expect(page.result.current).toMatchObject({ data: "shared", current: true });
+});
+
+it("keeps the same hooks when progress starts and hides while its page is away", () => {
+  const errors = vi.spyOn(console, "error");
+  try {
+    const progress = (active: boolean, hidden: boolean) => (
+      <PageHidden.Provider value={hidden}>
+        <PageProgress active={active} />
+      </PageHidden.Provider>
+    );
+    const { container, rerender, unmount } = render(progress(false, false));
+    rerender(progress(true, false));
+    expect(container.querySelector(".page-progress.on")).toBeTruthy();
+    rerender(progress(true, true));
+    expect(container.querySelector(".page-progress.on")).toBeNull();
+    rerender(progress(false, false));
+    expect(errors).not.toHaveBeenCalled();
+    unmount();
+  } finally {
+    errors.mockRestore();
+  }
 });
 
 it("draws one progress line in the slot, however many pages are slow", () => {

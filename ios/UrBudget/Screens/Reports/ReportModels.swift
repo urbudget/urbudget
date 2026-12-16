@@ -2015,8 +2015,17 @@ extension ReportMath {
         let months = Double(budgetCash) / monthlySpending
         guard months.isFinite else { return nil }
         if months > 120 { return String(localized: "Budget cash covers more than 10 years of budget spending.") }
-        let count = AppLanguage.leftToRight(months < 10 ? fixed(months, 1) : String(jround(months)))
-        return String(localized: "Budget cash covers \(count) months of budget spending.")
+        if months < 10 {
+            let tenths = fixed(months, 1)
+            if !tenths.hasSuffix(".0") {
+                let count = AppLanguage.leftToRight(tenths)
+                return String(localized: "Budget cash covers \(count) months of budget spending.")
+            }
+        }
+        // Let the catalog choose the plural form for whole months, including rounded counts.
+        let whole = jround(months)
+        guard whole > 0 else { return nil }
+        return String(localized: "Budget cash covers \(whole) months of budget spending.", locale: .app)
     }
 
     private static func rateTone(_ rate: Double?) -> ReportTone {
