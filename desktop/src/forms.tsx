@@ -121,8 +121,9 @@ export function Modal({
     (initial.find((el) => el.hasAttribute("data-autofocus")) ??
       initial.find((el) => el.matches("input,select,textarea")) ?? initial[0])?.focus();
     const key = (e: KeyboardEvent) => {
-      // A dialog opened from this one (a new category, say) handles its own keys.
-      const open = document.querySelectorAll(".modal");
+      // A dialog opened from this one (a new category, say) handles its own keys, and one on a
+      // page kept out of sight (a report's, under an account opened from it) none.
+      const open = [...document.querySelectorAll(".modal")].filter((m) => !m.closest("[hidden]"));
       if (open[open.length - 1] !== ref.current) return;
       if (e.key === "Escape") closeRef.current();
       if (e.key === "Tab") {

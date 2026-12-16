@@ -869,12 +869,6 @@
     <string name="report_total_liabilities">Total de passivos</string>
     <string name="report_not_counted">Não incluído no patrimônio líquido</string>
     <string name="report_in_this_period">%1$s neste período</string>
-    <string name="report_debt_to_assets">Dívida sobre ativos</string>
-    <string name="report_owe_more_than_own">você deve mais do que possui</string>
-    <string name="report_owned_is_owed">do que você possui é devido</string>
-    <string name="report_cash_on_hand">Dinheiro disponível</string>
-    <string name="report_in_cash_accounts">em dinheiro e contas bancárias</string>
-    <string name="report_net_worth_on">Patrimônio líquido em %1$s: %2$s</string>
     <string name="report_sheet_help">Saldos no início de %1$s e no fim de %2$s. Defina o tipo de uma conta, ou retire-a do patrimônio líquido, nas configurações dela.</string>
     <string name="report_sheet_help_sides">Contas abaixo de zero contam como dívidas e empréstimos ou cartões acima de zero como ativos, independentemente do tipo.</string>
     <string name="report_chart_balances">Saldo de cada conta escolhida ao final de cada mês</string>
@@ -2263,7 +2257,6 @@
     <string name="reports_by_kind">Por tipo</string>
     <string name="reports_by_currency">Por moeda</string>
     <string name="report_start">Início</string>
-    <string name="report_put_in">Aportado</string>
     <string name="report_top_five_holdings">Cinco maiores posições</string>
     <string name="reports_largest_holdings">Maiores posições</string>
     <string name="report_unrealised_gain">Ganho não realizado</string>
@@ -3304,15 +3297,25 @@
     <string name="inspect_view_performance">Ver desempenho</string>
     <string name="inspect_budget_cash">Dinheiro no orçamento</string>
     <string name="inspect_broker_cash">Dinheiro na corretora</string>
-    <string name="inspect_months_of_budget_spending">Meses de despesas do orçamento</string>
     <string name="inspect_asset_class">Classe de ativo</string>
     <string name="inspect_investment_change">Variação dos investimentos</string>
     <string name="inspect_details">Detalhes</string>
     <string name="inspect_type">Tipo</string>
     <string name="inspect_statement">Ver balanço</string>
     <string name="inspect_from_balance">Do balanço</string>
+    <string name="inspect_from_net_worth">Do patrimônio líquido</string>
     <string name="inspect_settings">Usar configurações do relatório</string>
     <string name="report_other_cash">Outro dinheiro</string>
+    <string name="report_end">Fim</string>
+    <plurals name="report_cash_covers">
+        <item quantity="one">O dinheiro no orçamento cobre %1$s mês de despesas do orçamento.</item>
+        <item quantity="other">O dinheiro no orçamento cobre %1$s meses de despesas do orçamento.</item>
+    </plurals>
+    <string name="report_cash_covers_part">O dinheiro no orçamento cobre %1$s meses de despesas do orçamento.</string>
+    <string name="report_cash_covers_years">O dinheiro no orçamento cobre mais de 10 anos de despesas do orçamento.</string>
+    <string name="report_change_first_tracked">Avaliadas pela primeira vez neste período, com esse valor contado como dinheiro aportado: %1$s.</string>
+    <string name="report_account_on_date">%1$s (%2$s)</string>
+    <string name="report_change_ledger">No extrato, os saldos variaram %1$s, uma diferença de %2$s.</string>
     <string name="report_cost_incomplete">Custo, ganho e retorno não aparecem: uma conta não sabe quanto pagou.</string>
     <string name="report_costs_only">Somente custos de negociação</string>
     <string name="report_share_of_group">%1$s de %2$s</string>

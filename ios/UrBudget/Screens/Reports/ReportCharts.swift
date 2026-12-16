@@ -1438,25 +1438,37 @@ struct ReportTileCard: View {
     }
 }
 
-/// The headline figures, two to a row (one at the largest text sizes).
+/// The headline figures, two to a row (one at the largest text sizes). An odd one out stands
+/// across the page rather than beside a gap: the last, or with `lead` the first, over the others.
 struct ReportTilesView: View {
     var tiles: [ReportTile]
+    var lead = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let columns = typeSize.isAccessibilitySize ? 1 : 2
-        let rows = stride(from: 0, to: tiles.count, by: columns).map { Array(tiles[$0..<min($0 + columns, tiles.count)]) }
+        let rows = ReportTilesView.rows(tiles, columns: columns, lead: lead)
         // Each row is as tall as its taller tile at the width it really has. (A grid sized its
         // rows before a note wrapped, and the figure above a two-line note was squeezed smaller.)
         VStack(spacing: 10) {
             ForEach(rows.indices, id: \.self) { index in
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(Array(rows[index].enumerated()), id: \.offset) { _, tile in ReportTileCard(tile: tile) }
-                    if rows[index].count < columns { Color.clear.frame(maxWidth: .infinity).frame(height: 1) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// The tiles in rows of `columns`; an odd one out has a row of its own, first with `lead`.
+    nonisolated static func rows<Tile>(_ tiles: [Tile], columns: Int, lead: Bool) -> [[Tile]] {
+        guard columns > 1, tiles.count % columns != 0 else {
+            return stride(from: 0, to: tiles.count, by: max(1, columns)).map { Array(tiles[$0..<min($0 + columns, tiles.count)]) }
+        }
+        let alone = lead ? 0 : tiles.count - 1
+        let rest = tiles.enumerated().filter { $0.offset != alone }.map(\.element)
+        let pairs = stride(from: 0, to: rest.count, by: columns).map { Array(rest[$0..<min($0 + columns, rest.count)]) }
+        return lead ? [[tiles[alone]]] + pairs : pairs + [[tiles[alone]]]
     }
 }
 
@@ -1481,7 +1493,7 @@ struct ReportFigureRowView: View {
                     Text(row.title).font(child ? .subheadline : .body).fontWeight(strong ? .semibold : .regular)
                         .foregroundStyle(row.style == .muted ? Color.secondary : ink).lineLimit(2)
                     if let subtitle = row.subtitle {
-                        Text(subtitle).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(3)
+                        Text(ReportFigureRowView.signsKept(subtitle)).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(3)
                     }
                 }
                 Spacer(minLength: 8)
@@ -1496,6 +1508,14 @@ struct ReportFigureRowView: View {
             }
             .accessibilityElement(children: .combine)
         }
+    }
+}
+
+extension ReportFigureRowView {
+    /// A sign stays on the line of the amount after it: "Change -$15,650.00" wraps before the
+    /// amount, never between its minus and its currency sign.
+    nonisolated static func signsKept(_ text: String) -> String {
+        text.replacingOccurrences(of: "-", with: "-\u{2060}").replacingOccurrences(of: "+", with: "+\u{2060}")
     }
 }
 

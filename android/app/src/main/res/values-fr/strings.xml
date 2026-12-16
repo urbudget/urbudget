@@ -869,12 +869,6 @@
     <string name="report_total_liabilities">Total des passifs</string>
     <string name="report_not_counted">Exclu du patrimoine net</string>
     <string name="report_in_this_period">%1$s sur cette période</string>
-    <string name="report_debt_to_assets">Dettes / actifs</string>
-    <string name="report_owe_more_than_own">vous devez plus que vous ne possédez</string>
-    <string name="report_owned_is_owed">de ce que vous possédez est dû</string>
-    <string name="report_cash_on_hand">Liquidités disponibles</string>
-    <string name="report_in_cash_accounts">sur les comptes espèces et banque</string>
-    <string name="report_net_worth_on">Patrimoine net au %1$s : %2$s</string>
     <string name="report_sheet_help">Soldes au début de %1$s et à la fin de %2$s. Définissez le type d\'un compte ou excluez-le du patrimoine net dans ses réglages.</string>
     <string name="report_sheet_help_sides">Les comptes négatifs comptent comme des dettes et les prêts ou cartes positifs comme des actifs, quel que soit leur type.</string>
     <string name="report_chart_balances">Solde de chaque compte choisi à la fin de chaque mois</string>
@@ -2263,7 +2257,6 @@
     <string name="reports_by_kind">Par type</string>
     <string name="reports_by_currency">Par devise</string>
     <string name="report_start">Début</string>
-    <string name="report_put_in">Apports</string>
     <string name="report_top_five_holdings">Cinq principales positions</string>
     <string name="reports_largest_holdings">Principales positions</string>
     <string name="report_unrealised_gain">Gain latent</string>
@@ -3304,15 +3297,25 @@
     <string name="inspect_view_performance">Voir la performance</string>
     <string name="inspect_budget_cash">Liquidités du budget</string>
     <string name="inspect_broker_cash">Liquidités chez le courtier</string>
-    <string name="inspect_months_of_budget_spending">Mois de dépenses du budget</string>
     <string name="inspect_asset_class">Classe d’actifs</string>
     <string name="inspect_investment_change">Variation des placements</string>
     <string name="inspect_details">Détails</string>
     <string name="inspect_type">Type</string>
     <string name="inspect_statement">Voir le bilan</string>
     <string name="inspect_from_balance">Depuis le bilan</string>
+    <string name="inspect_from_net_worth">Depuis le patrimoine net</string>
     <string name="inspect_settings">Utiliser les réglages du rapport</string>
     <string name="report_other_cash">Autres liquidités</string>
+    <string name="report_end">Fin</string>
+    <plurals name="report_cash_covers">
+        <item quantity="one">Les liquidités du budget couvrent %1$s mois de dépenses du budget.</item>
+        <item quantity="other">Les liquidités du budget couvrent %1$s mois de dépenses du budget.</item>
+    </plurals>
+    <string name="report_cash_covers_part">Les liquidités du budget couvrent %1$s mois de dépenses du budget.</string>
+    <string name="report_cash_covers_years">Les liquidités du budget couvrent plus de 10 ans de dépenses du budget.</string>
+    <string name="report_change_first_tracked">Évalués pour la première fois pendant cette période, cette valeur comptant comme argent investi : %1$s.</string>
+    <string name="report_account_on_date">%1$s (%2$s)</string>
+    <string name="report_change_ledger">Dans le relevé, leurs soldes ont varié de %1$s, soit un écart de %2$s.</string>
     <string name="report_cost_incomplete">Coût, gain et rendement ne sont pas affichés : un compte ignore ce qu\'il a payé.</string>
     <string name="report_costs_only">Frais de transaction uniquement</string>
     <string name="report_share_of_group">%1$s de %2$s</string>

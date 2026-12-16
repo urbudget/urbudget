@@ -869,12 +869,6 @@
     <string name="report_total_liabilities">总负债</string>
     <string name="report_not_counted">不计入净资产</string>
     <string name="report_in_this_period">此期间为 %1$s</string>
-    <string name="report_debt_to_assets">资产负债率</string>
-    <string name="report_owe_more_than_own">您的负债大于资产</string>
-    <string name="report_owned_is_owed">负债占总资产比例</string>
-    <string name="report_cash_on_hand">手头现金</string>
-    <string name="report_in_cash_accounts">位于现金与银行账户中</string>
-    <string name="report_net_worth_on">%1$s 净资产：%2$s</string>
     <string name="report_sheet_help">%1$s 初与 %2$s 底的余额。您可在账户设置中更改账户类型，或将其排除在净资产之外。</string>
     <string name="report_sheet_help_sides">无论账户类型为何，余额低于零均计为负债，高于零的贷款或信用卡则计为资产。</string>
     <string name="report_chart_balances">所选各账户在每月底的余额</string>
@@ -2263,7 +2257,6 @@
     <string name="reports_by_kind">按类型</string>
     <string name="reports_by_currency">按币种</string>
     <string name="report_start">期初</string>
-    <string name="report_put_in">投入资金</string>
     <string name="report_top_five_holdings">前五大持仓</string>
     <string name="reports_largest_holdings">最大持仓</string>
     <string name="report_unrealised_gain">未实现损益</string>
@@ -3128,15 +3121,24 @@
     <string name="inspect_view_performance">查看表现</string>
     <string name="inspect_budget_cash">预算内现金</string>
     <string name="inspect_broker_cash">券商现金</string>
-    <string name="inspect_months_of_budget_spending">可覆盖的预算支出月数</string>
     <string name="inspect_asset_class">资产类别</string>
     <string name="inspect_investment_change">投资变动</string>
     <string name="inspect_details">详情</string>
     <string name="inspect_type">类型</string>
     <string name="inspect_statement">查看资产负债表</string>
     <string name="inspect_from_balance">来自资产负债表</string>
+    <string name="inspect_from_net_worth">来自净资产</string>
     <string name="inspect_settings">使用报表设置</string>
     <string name="report_other_cash">其他现金</string>
+    <string name="report_end">期末</string>
+    <plurals name="report_cash_covers">
+        <item quantity="other">预算内现金可覆盖 %1$s 个月的预算支出。</item>
+    </plurals>
+    <string name="report_cash_covers_part">预算内现金可覆盖 %1$s 个月的预算支出。</string>
+    <string name="report_cash_covers_years">预算内现金可覆盖 10 年以上的预算支出。</string>
+    <string name="report_change_first_tracked">在此期间首次估值，该价值计为投入资金：%1$s。</string>
+    <string name="report_account_on_date">%1$s（%2$s）</string>
+    <string name="report_change_ledger">明细表中的余额变动了 %1$s，相差 %2$s。</string>
     <string name="report_cost_incomplete">未显示成本、收益和回报：有账户不知道其买入成本。</string>
     <string name="report_costs_only">仅交易成本</string>
     <string name="report_share_of_group">占%2$s的 %1$s</string>

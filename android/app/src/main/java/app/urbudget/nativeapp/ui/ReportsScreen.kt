@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -212,13 +213,14 @@ private val IdSetSaver = listSaver<Set<String>, String>({ it.toList() }, { it.to
 
 /**
  * The report a "Use report settings" left, as it was: its view, what was pinned and open there
- * ([ChartPick.snapshot]) and its lists opened out. Back from the report it opened comes back to it.
+ * ([ChartPick.snapshot]), its lists opened out, and where its list was scrolled to ([item] and
+ * [offset]). Back from the report it opened comes back to it.
  */
-private class ReportOrigin(val view: String, val pick: List<String>, val expanded: Set<String>)
+private class ReportOrigin(val view: String, val pick: List<String>, val expanded: Set<String>, val item: Int = 0, val offset: Int = 0)
 private const val PICK_PARTS = 7
 private val OriginSaver = listSaver<ReportOrigin?, String>(
-    { it?.let { o -> listOf(o.view) + o.pick + o.expanded } ?: emptyList() },
-    { if (it.size <= PICK_PARTS) null else ReportOrigin(it[0], it.subList(1, PICK_PARTS + 1), it.drop(PICK_PARTS + 1).toSet()) },
+    { it?.let { o -> listOf(o.view, o.item.toString(), o.offset.toString()) + o.pick + o.expanded } ?: emptyList() },
+    { if (it.size <= PICK_PARTS + 2) null else ReportOrigin(it[0], it.subList(3, PICK_PARTS + 3), it.drop(PICK_PARTS + 3).toSet(), it[1].toIntOrNull() ?: 0, it[2].toIntOrNull() ?: 0) },
 )
 
 /** A report request: the budget snapshot (by identity), the filter, and the retry attempt. */
@@ -265,7 +267,7 @@ private class FigureCache {
  */
 @Composable
 internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSONObject?, month: String, onMonth: (String) -> Unit, vm: BudgetViewModel,
-                           bar: @Composable RowScope.() -> Unit, openRegister: ((RegisterTarget) -> Unit)? = null, openHoldings: ((String) -> Unit)? = null,
+                           bar: @Composable RowScope.() -> Unit, openRegister: ((RegisterTarget) -> Unit)? = null,
                            setUpHoldings: ((String) -> Unit)? = null, editTransaction: (JSONObject) -> Unit) {
     // The open view, by its id: one of the reports there were, so a place saved before still lands on its view.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
@@ -292,6 +294,13 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     }
     // The Investments report is there only while an account has holdings; left open, it goes with them.
     val holdings = remember(budget) { holdingAccountIds(budget).isNotEmpty() }
+    // An account's Holdings page, opened from a report (an account's row, or one on a holding's page):
+    // a page of Reports' own, over the report, which stays just as it was under it (its place in the
+    // list, what's pinned and open, the page it was opened on), so Back comes straight back to it.
+    var holdingsOf by rememberSaveable { mutableStateOf("") }
+    val openHoldings: (String) -> Unit = { holdingsOf = it }
+    // The overview keeps its place while a report is open, so Back from one comes back to the card it was opened from.
+    val overviewList = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val place = open?.let(::reportPlace)?.takeIf { (id, _) -> id != INVESTMENTS_REPORT || holdings }
     val info = place?.let { (id, _) -> ReportList.firstOrNull { it.id == id } }
     // The open report, made once here and placed in whichever pane shows it: folding or unfolding the
@@ -308,7 +317,7 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     ListDetail(
         single = {
             BackHandler(open != null) { goBack() }
-            if (info == null || place == null) ReportsOverview(budget, month, onMonth, vm, bar, cache, today, openReport, holdings)
+            if (info == null || place == null) ReportsOverview(budget, month, onMonth, vm, bar, cache, today, openReport, holdings, overviewList)
             else reportPage(shownPage)
         },
         // Side by side the list is the overview and the six reports by name, and the wide side shows
@@ -317,10 +326,20 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
         list = { ReportsIndex(info?.id, openReport, holdings, overview) },
         detail = {
             BackHandler(open != null) { goBack() }
-            if (info == null || place == null) ReportsOverview(budget, month, onMonth, vm, bar, cache, today, openReport, holdings, title = stringResource(R.string.reports_overview))
+            if (info == null || place == null) ReportsOverview(budget, month, onMonth, vm, bar, cache, today, openReport, holdings, overviewList,
+                title = stringResource(R.string.reports_overview))
             else reportPage(shownPage)
         },
     )
+    // Over the report and whatever it has open, as the report's other pages are; an account that's gone closes it.
+    if (holdingsOf.isNotEmpty()) {
+        val account = budget.row("accounts", holdingsOf)
+        if (account == null) LaunchedEffect(Unit) { holdingsOf = "" }
+        else ScreenWindow({ holdingsOf = "" }, wide = true) {
+            // Its bar has no assistant or menu: what they open belongs to the app's page under this one.
+            HoldingsScreen(account, budget, vm, onBack = { holdingsOf = "" }, bar = {}, docked = false)
+        }
+    }
 }
 
 /** Reports' list beside the open report on a large screen: the overview, then the six reports, the one open marked. */
@@ -388,7 +407,7 @@ internal fun warmReportsOverview(vm: BudgetViewModel, budget: JSONObject, month:
 
 @Composable
 private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String) -> Unit, vm: BudgetViewModel, bar: @Composable RowScope.() -> Unit,
-                            cache: ReportBudgetCache, today: LocalDate, onOpen: (String) -> Unit, holdings: Boolean,
+                            cache: ReportBudgetCache, today: LocalDate, onOpen: (String) -> Unit, holdings: Boolean, list: LazyListState,
                             title: String = stringResource(R.string.tab_reports)) {
     // The cards last worked out for this month stand in while this snapshot's are, so the page opens on
     // them rather than blank; another month's never do. The months either side are worked out ahead.
@@ -409,7 +428,7 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
                 val across = if (maxWidth >= TwoCards) 2 else 1
                 // Nothing here is held back: the month, and a card's way into its report, act on nothing the
                 // cards say; a card's own taps on its chart wait for current figures (LocalStale).
-                PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
+                PageContent(page) { PageList(Modifier.fillMaxSize(), list, PaddingValues(start = Gutter, end = Gutter, bottom = DockRoom)) {
                     item(key = "month", contentType = "month") {
                         Row(Modifier.fillMaxWidth()) { Box(Modifier.tourTarget(pageTarget(PageHelp.REPORTS, "range"))) { MonthSelector(month, onMonth) } }
                     }
@@ -683,7 +702,12 @@ private fun ReportPage(
     val pick = rememberSaveable(info.id, key.from, key.to, key.accounts, key.categories, allocationBy, ahead, saver = ChartPick.Saver) {
         returning?.let { ChartPick.from(it.pick) } ?: ChartPick()
     }
-    SideEffect { if (returning != null) restored() }
+    // Where the list goes back to once the report is on the page: where the report a "Use report settings" came from was,
+    // or, coming back from another tab (the register a figure opened), where it was left. Until the figures are in again
+    // the list is too short to hold its place, so it's put back then.
+    val listState = rememberLazyListState()
+    var scrollBack by remember { mutableStateOf(listState.firstVisibleItemIndex.takeIf { it > 0 }?.let { it to listState.firstVisibleItemScrollOffset }) }
+    SideEffect { if (returning != null) { scrollBack = returning.item to returning.offset; restored() } }
     // Back leaves a group drilled into before it leaves the report.
     BackHandler(info.id == "categories" && group != null) { group = null; pick.key = null }
     // The week starts where the phone's region starts it, whatever language the app is in.
@@ -764,7 +788,23 @@ private fun ReportPage(
 
     // The transactions behind a figure, for this exact report.
     var drill by remember { mutableStateOf<DrillRequest?>(null) }
-    val listState = rememberLazyListState()
+    // A report's views share the list's place, so switching between them keeps it. Another report opened in this
+    // one's place (beside the list of reports, or by "Use report settings") starts at its top; Back to the report a
+    // "Use report settings" came from goes back to where that one was.
+    var placed by remember { mutableStateOf(place.id) }
+    val onPage = if (forecast) forecastShown?.value != null else shown?.value?.id == info.id
+    LaunchedEffect(place.id, scrollBack, onPage) {
+        val back = scrollBack
+        if (back != null) {
+            if (!onPage) return@LaunchedEffect
+            listState.scrollToItem(back.first, back.second)
+            scrollBack = null
+            placed = place.id
+        } else if (placed != place.id) {
+            placed = place.id
+            listState.scrollToItem(0)
+        }
+    }
     val coroutines = rememberCoroutineScope()
     val payeeView = shown?.value as? PayeeView
     // The payees a search finds, found on a worker. With nothing typed the list is the report's own rows, there in the
@@ -889,7 +929,7 @@ private fun ReportPage(
     // The details opened over the report stay open while new figures come, on the last ones, dimmed and waiting.
     if (failed == null) CompositionLocalProvider(LocalStale provides stale, LocalDim provides dim) {
         // "Use report settings" opens the Performance report; Back from there comes back here, as it was.
-        val useSettings = { openFrom(ReportOrigin(info.id, pick.snapshot(), expanded), "performance") }
+        val useSettings = { openFrom(ReportOrigin(info.id, pick.snapshot(), expanded, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset), "performance") }
         ReportInspection(shown?.value, pick, bodyActions, expanded, actions.toggleExpand, useSettings, { exportCsv(it) }, exportError)
         val pinned = pick.month
         if (info.id == "networth" && pick.statement && pinned != null) {

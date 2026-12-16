@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { PageHidden } from "./page";
 
 /**
  * The page header has two slots for a page's own controls: one just after its title (the
@@ -14,6 +15,8 @@ export const HeaderSlotElements = createContext<HeaderSlots | undefined>(undefin
  * with no header around it, in place. */
 export function HeaderSlot({ children, actions = false }: { children: ReactNode; actions?: boolean }) {
   const slots = useContext(HeaderSlotElements);
+  // A page kept out of sight leaves the header to the one in front.
+  if (useContext(PageHidden)) return null;
   if (slots === undefined) return <>{children}</>;
   const slot = actions ? slots.actions : slots.title;
   return slot ? createPortal(children, slot) : null;

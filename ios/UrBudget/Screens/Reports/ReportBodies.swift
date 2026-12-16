@@ -1,20 +1,30 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A card's title over the list section, with an optional line under it.
+/// A card's title over the list section, with an optional line under it. With `figure`, the
+/// section's own total stands across from the title, as the Accounts page's sections have theirs.
 struct ReportSectionHeader: View {
     var title: String
     var aside: String? = nil
+    var figure: String? = nil
+    var tone: ReportTone = .none
     @Environment(\.reportUnseen) private var unseen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.headline).foregroundStyle(Color.primary)
-            // A month pinned or stepped to rolls its name in; with Reduce Motion it is simply there.
-            if let aside {
-                Text(aside).font(.footnote).foregroundStyle(Color.secondary)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).foregroundStyle(Color.primary)
+                // A month pinned or stepped to rolls its name in; with Reduce Motion it is simply there.
+                if let aside {
+                    Text(aside).font(.footnote).foregroundStyle(Color.secondary)
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                }
+            }
+            if let figure {
+                Spacer(minLength: 8)
+                Text(figure).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(tone == .negative ? Color.urNegative : tone == .positive ? Color.urPositive : Color.primary)
             }
         }
         .opacity(unseen ? 0 : 1)
@@ -78,14 +88,16 @@ extension View {
     func hiddenWhileUnseen() -> some View { modifier(ReportHiddenWhileUnseen()) }
 }
 
-/// The headline figures as their own section, on the grouped background.
+/// The headline figures as their own section, on the grouped background. With `lead`, the
+/// first stands across the page over the others.
 struct ReportTilesSection: View {
     var tiles: [ReportTile]
+    var lead = false
 
     var body: some View {
         if !tiles.isEmpty {
             Section {
-                ReportTilesView(tiles: tiles)
+                ReportTilesView(tiles: tiles, lead: lead)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
@@ -780,19 +792,22 @@ struct MonthlyStatement: View {
 
     var body: some View {
         let waiting = statement == nil && failure == nil
-        List {
+        AppList {
             if let statement { ReportBalanceSheetBody(model: statement) }
             else if let failure {
-                Text(failure)
-                Button("Retry report") {
-                    self.failure = nil
-                    attempt += 1
+                Section {
+                    Text(failure)
+                    Button("Retry report") {
+                        self.failure = nil
+                        attempt += 1
+                    }
                 }
-            } else if slow { ProgressRow(text: nil) }
+            } else if slow { Section { ProgressRow(text: nil) } }
         }
+        .groupedList()
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: statement == nil)
         .navigationTitle("Balance sheet")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .whenSlow(waiting, $slow)
         .task(id: ReportPageLoad(version: store.version, attempt: attempt)) { await load() }
     }
@@ -854,12 +869,14 @@ struct LinkedPerformance: View {
 
     var body: some View {
         let waiting = model == nil && loadFailure == nil
-        List {
+        AppList {
+            // Where these figures came from and the months they cover, with the way to the report
+            // itself and the export of exactly these accounts and months.
             Section {
                 NavigationLink(value: ReportNav.report("performance", group: nil)) { Text("Use report settings") }
-                Button("Export CSV") { export() }.disabled(exportRunning)
+                Button { export() } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }.disabled(exportRunning)
                 if let failure { Text(failure).foregroundStyle(Color.secondary) }
-            } header: { Text(model.map { link.origin + " · " + $0.dates } ?? link.origin) }
+            } header: { ReportSectionHeader(title: link.origin, aside: model?.dates) }
             if let model {
                 ReportPerformanceBody(model: model, pin: link.pin)
             } else if let loadFailure {
@@ -874,9 +891,10 @@ struct LinkedPerformance: View {
                 Section { ProgressRow(text: nil) }
             }
         }
+        .groupedList()
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model == nil)
         .navigationTitle("Performance")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .whenSlow(waiting, $slow)
         .task(id: ReportPageLoad(version: store.version, attempt: attempt)) { await load() }
         .fileExporter(isPresented: $exporting, document: file, contentType: .commaSeparatedText, defaultFilename: "urbudget-investments.csv") {
@@ -1008,19 +1026,24 @@ struct SecurityPage: View {
             guard let accounts else { return true }
             return row.positionAccount.map(accounts.contains) ?? false
         }
-        List {
+        AppList {
             Section { ForEach(detail.summary(for: accounts)) { ReportFigureRowView(row: $0) } }
             if !positions.isEmpty {
-                Section("By account") {
+                Section {
                     ForEach(positions) { row in
                         NavigationLink(value: ReportNav.holdings(row.key)) { ReportFigureRowView(row: row) }
                     }
-                }
+                } header: { ReportSectionHeader(title: String(localized: "By account")) }
             }
             if !payments.isEmpty {
-                Section("Dividends") { ForEach(payments) { ReportFigureRowView(row: $0) } }
+                Section {
+                    ForEach(payments) { ReportFigureRowView(row: $0) }
+                } header: { ReportSectionHeader(title: String(localized: "Dividends")) }
             }
-        }.navigationTitle(detail.title).navigationBarTitleDisplayMode(.inline)
+        }
+        .groupedList()
+        .navigationTitle(detail.title)
+        .inlineTitle()
     }
 }
 
@@ -1029,21 +1052,21 @@ private struct ReportBalanceSheetBody: View {
     @State private var byAccount = false
 
     var body: some View {
-        ReportTilesSection(tiles: Array(model.tiles.prefix(3)))
-        Section {
-            DisclosureGroup("Details") {
-                ForEach(model.tiles.dropFirst(3), id: \.label) { tile in
-                    LabeledContent(tile.label, value: tile.value)
-                }
-                Text(model.help).font(.footnote).foregroundStyle(.secondary)
-            }
-            Picker("Show", selection: $byAccount) {
-                Text("Asset class").tag(false)
-                Text("By account").tag(true)
-            }.pickerStyle(.segmented)
-        } header: { Text(model.dates).hiddenWhileUnseen() }
-        ForEach(reportRowSections(byAccount ? model.byAccount : model.statement, key: "statement")) { section in
+        // Net worth leads, over what is owned and what is owed.
+        ReportTilesSection(tiles: model.tiles, lead: true)
+        // The statement: its sections, the switch between asset classes and accounts at the top of
+        // the first (Assets), the dates under its title, and what to know about it under the last.
+        let sections = reportRowSections(byAccount ? model.byAccount : model.statement, key: "statement")
+        ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
             Section {
+                if index == 0 {
+                    Picker("Show", selection: $byAccount) {
+                        Text("Asset class").tag(false)
+                        Text("By account").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowSeparator(.hidden)
+                }
                 ForEach(Array(section.rows.enumerated()), id: \.element.id) { i, row in
                     if row.style == .group {
                         let children = Array(section.rows.dropFirst(i+1).prefix { $0.style == .child })
@@ -1074,16 +1097,42 @@ private struct ReportBalanceSheetBody: View {
                                 }
                             }
                         }
-                    } else if row.style == .note, let scope = model.performance {
-                        DisclosureGroup("Investment change") {
-                            ForEach(model.investmentRows) { ReportFigureRowView(row: $0) }
-                            NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: nil, origin: String(localized: "From Balance sheet")))) {
-                                Text("View performance")
-                            }
-                        }
                     } else if row.style != .child { ReportFigureRowView(row: row) }
                 }
-            } header: { if let title = section.title { Text(title).hiddenWhileUnseen() } }
+            } header: {
+                if let title = section.title { ReportSectionHeader(title: title, aside: index == 0 ? model.dates : nil) }
+            } footer: {
+                if index == sections.count - 1 { Text(model.help).hiddenWhileUnseen() }
+            }
+        }
+        // How the tracked investments changed, and the way to their performance.
+        if let change = model.investmentChange {
+            ReportFigureCardSection(card: change) {
+                if let scope = model.performance {
+                    NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: nil, origin: String(localized: "From Balance sheet")))) {
+                        Text("View performance")
+                    }
+                }
+            }
+        }
+        if let cash = model.cash { ReportFigureCardSection(card: cash) { EmptyView() } }
+    }
+}
+
+/// A report's card of figures: its title with its headline figure across from it, its rows, an
+/// optional last row that opens more, and its footnote.
+private struct ReportFigureCardSection<Link: View>: View {
+    var card: ReportFigureCard
+    @ViewBuilder var link: () -> Link
+
+    var body: some View {
+        Section {
+            ForEach(card.rows) { ReportFigureRowView(row: $0) }
+            link()
+        } header: {
+            ReportSectionHeader(title: card.title, figure: card.figure, tone: card.tone)
+        } footer: {
+            if let footnote = card.footnote { Text(footnote).hiddenWhileUnseen() }
         }
     }
 }
@@ -1337,6 +1386,9 @@ private struct ReportAllocationBody: View {
                 }
             } header: {
                 ReportSectionHeader(title: String(localized: "Largest holdings"))
+            } footer: {
+                // What to know about these figures, as the other reports say it: under the last card.
+                if model.reconciliation.isEmpty { ReportNotes(notes: model.notes).hiddenWhileUnseen() }
             }
         }
         if let summary = model.reconciliation.first {
@@ -1347,10 +1399,11 @@ private struct ReportAllocationBody: View {
                     }
                     LabeledContent("Net at statement dates", value: model.total)
                 } label: { Text(summary).monospacedDigit() }
+            } footer: {
+                ReportNotes(notes: model.notes).hiddenWhileUnseen()
             }
-        }
-        if !model.notes.isEmpty {
-            Section { ReportNotes(notes: model.notes).hiddenWhileUnseen() }
+        } else if model.holdings.isEmpty && !model.notes.isEmpty {
+            Section {} footer: { ReportNotes(notes: model.notes).hiddenWhileUnseen() }
         }
     }
 

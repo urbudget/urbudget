@@ -104,13 +104,17 @@ it("breaks spending down by group, then by category, then opens the register", a
   // A category lists its transactions first; the register is one more click away.
   const dialog = screen.getByRole("dialog", { name: rent.name });
   fireEvent.click(within(dialog).getByRole("button", { name: /Open in register/ }));
+  // The register opens with a way back to this list, named for it; the list stays open under it.
   expect(onInspect).toHaveBeenCalledWith(
     expect.objectContaining({
       reportQuery: expect.objectContaining({ categoryIds: new Set([rent.id]) }),
       from: expect.stringMatching(/-01$/),
       to: expect.any(String),
     }),
+    rent.name,
   );
+  expect(screen.getByRole("dialog", { name: rent.name })).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -215,7 +219,7 @@ it("opens a payee's transactions from the payee treemap", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: /Open in register/ }));
   expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({
     reportQuery: expect.objectContaining({ payee: "Lulu" }),
-  }));
+  }), "Lulu");
   // 40.00 over 7 transactions.
   expect(screen.getByText("Average per transaction").parentElement!.textContent).toContain("5.71");
 });

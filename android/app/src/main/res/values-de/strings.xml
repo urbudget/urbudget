@@ -869,12 +869,6 @@
     <string name="report_total_liabilities">Gesamtverbindlichkeiten</string>
     <string name="report_not_counted">Nicht im Nettovermögen eingerechnet</string>
     <string name="report_in_this_period">%1$s in diesem Zeitraum</string>
-    <string name="report_debt_to_assets">Schulden zu Vermögen</string>
-    <string name="report_owe_more_than_own">du schuldest mehr, als du besitzt</string>
-    <string name="report_owned_is_owed">deines Vermögens sind Schulden</string>
-    <string name="report_cash_on_hand">Verfügbare Barmittel</string>
-    <string name="report_in_cash_accounts">auf Bargeld- und Bankkonten</string>
-    <string name="report_net_worth_on">Nettovermögen am %1$s: %2$s</string>
     <string name="report_sheet_help">Salden zu Beginn von %1$s und Ende von %2$s. Lege die Kontoart fest oder schließe ein Konto in seinen Einstellungen vom Nettovermögen aus.</string>
     <string name="report_sheet_help_sides">Konten unter null zählen als Schulden und Kredite oder Karten über null als Guthaben – unabhängig vom Kontotyp.</string>
     <string name="report_chart_balances">Saldo jedes gewählten Kontos am Ende jedes Monats</string>
@@ -2263,7 +2257,6 @@
     <string name="reports_by_kind">Nach Art</string>
     <string name="reports_by_currency">Nach Währung</string>
     <string name="report_start">Start</string>
-    <string name="report_put_in">Eingezahlt</string>
     <string name="report_top_five_holdings">Top 5 Positionen</string>
     <string name="reports_largest_holdings">Größte Positionen</string>
     <string name="report_unrealised_gain">Unrealisierter Gewinn</string>
@@ -3303,15 +3296,25 @@
     <string name="inspect_view_performance">Wertentwicklung ansehen</string>
     <string name="inspect_budget_cash">Budgetguthaben</string>
     <string name="inspect_broker_cash">Guthaben beim Broker</string>
-    <string name="inspect_months_of_budget_spending">Monate an Budgetausgaben</string>
     <string name="inspect_asset_class">Anlageklasse</string>
     <string name="inspect_investment_change">Veränderung der Anlagen</string>
     <string name="inspect_details">Details</string>
     <string name="inspect_type">Typ</string>
     <string name="inspect_statement">Bilanz anzeigen</string>
     <string name="inspect_from_balance">Aus der Bilanz</string>
+    <string name="inspect_from_net_worth">Aus dem Nettovermögen</string>
     <string name="inspect_settings">Berichtseinstellungen verwenden</string>
     <string name="report_other_cash">Sonstiges Bargeld</string>
+    <string name="report_end">Ende</string>
+    <plurals name="report_cash_covers">
+        <item quantity="one">Das Budgetguthaben reicht für %1$s Monat an Budgetausgaben.</item>
+        <item quantity="other">Das Budgetguthaben reicht für %1$s Monate an Budgetausgaben.</item>
+    </plurals>
+    <string name="report_cash_covers_part">Das Budgetguthaben reicht für %1$s Monate an Budgetausgaben.</string>
+    <string name="report_cash_covers_years">Das Budgetguthaben reicht für mehr als 10 Jahre an Budgetausgaben.</string>
+    <string name="report_change_first_tracked">In diesem Zeitraum erstmals bewertet, wobei dieser Wert als eingezahltes Geld zählt: %1$s.</string>
+    <string name="report_account_on_date">%1$s (%2$s)</string>
+    <string name="report_change_ledger">Im Kontoauszug änderten sich ihre Salden um %1$s, eine Differenz von %2$s.</string>
     <string name="report_cost_incomplete">Einstand, Gewinn und Rendite fehlen: Ein Konto kennt seinen Kaufpreis nicht.</string>
     <string name="report_costs_only">Nur Handelskosten</string>
     <string name="report_share_of_group">%1$s von %2$s</string>

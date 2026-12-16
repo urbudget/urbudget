@@ -89,8 +89,9 @@ it("reads the investments report for the accounts with holdings, and opens an ac
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(sent().accountIds).toEqual(["broker"]));
 
+  // The account opens with a way back to this report, named for it.
   fireEvent.click(await screen.findByRole("button", { name: "Broker" }));
-  expect(open).toHaveBeenCalledWith("broker");
+  expect(open).toHaveBeenCalledWith("broker", "Investments");
 });
 
 it("shows today's holdings with no months to choose, and exports the investments' own file", async () => {
@@ -118,8 +119,8 @@ it("shows how the investments did, by month and by account", () => {
   const p = portfolio();
   p.total.yearly = 0.31;
   render(<Performance portfolio={p} budget={investingBudget()} onOpenAccount={open} />);
-  expect(tile("Value now")).toContain("$12,100.00");
-  expect(tile("Value now")).toContain("end of November 2026");
+  expect(tile("Value")).toContain("$12,100.00");
+  expect(tile("Value")).toContain("end of November 2026");
   expect(tile("Gain")).toContain("+$700.00");
   expect(tile("Gain")).toContain("since September 2026 began");
   // No trades are known, so nothing is said of what was realised.
@@ -136,9 +137,10 @@ it("shows how the investments did, by month and by account", () => {
   expect(labels[2]).toContain("Total $12,100.00");
   expect(labels[2]).toContain("Money put in $11,400.00");
   const table = within(panel("By account")).getByRole("table");
-  expect(cells(table, "Broker")).toEqual(["Interactive Brokers", "$9,000.00", "+$400.00", "+$600.00", "+6.5%", "$10,000.00"]);
-  expect(cells(table, "Pension")).toEqual(["Positions file", "$0.00", "+$2,000.00", "+$100.00", "+5.0%", "$2,100.00"]);
-  expect(cells(table, "Total")).toEqual(["", "$9,000.00", "+$2,400.00", "+$700.00", "+6.8%", "$12,100.00"]);
+  // What keeps each account up to date is under its name.
+  expect(holding(table, "Broker")).toEqual({ line: "Interactive Brokers", cells: ["$9,000.00", "+$400.00", "+$600.00", "+6.5%", "$10,000.00"] });
+  expect(holding(table, "Pension")).toEqual({ line: "Positions file", cells: ["$0.00", "+$2,000.00", "+$100.00", "+5.0%", "$2,100.00"] });
+  expect(cells(table, "Total")).toEqual(["$9,000.00", "+$2,400.00", "+$700.00", "+6.8%", "$12,100.00"]);
   fireEvent.click(within(table).getByRole("button", { name: "Pension" }));
   expect(open).toHaveBeenCalledWith("pension");
   // What the figures rest on: sparse values, estimated days, missing sections, and accounts nothing fills.
@@ -285,13 +287,13 @@ it("draws the engine's own report for its test budget", () => {
   const p: Portfolio = engineReport;
   const budget = engineBudget.budget as unknown as Budget;
   const performance = render(<Performance portfolio={p} budget={budget} />);
-  expect(tile("Value now")).toContain("$103,770.00");
+  expect(tile("Value")).toContain("$103,770.00");
   // One account has trades, so what they realised is known.
   expect(tile("Gain")).toContain("Realised +$170.00");
   expect(tile("Return")).toContain("+12.6%");
   const byAccount = within(panel("By account")).getByRole("table");
-  expect(cells(byAccount, "Long term")).toEqual(["Interactive Brokers", "$41,000.00", "+$4,000.00", "+$8,000.00", "+18.1%", "$53,000.00"]);
-  expect(cells(byAccount, "Pension")?.[0]).toBe("Value you type in");
+  expect(holding(byAccount, "Long term")).toEqual({ line: "Interactive Brokers", cells: ["$41,000.00", "+$4,000.00", "+$8,000.00", "+18.1%", "$53,000.00"] });
+  expect(holding(byAccount, "Pension")?.line).toBe("Value you type in");
   expect(screen.getByText(/^Not counted here, because nothing keeps them up to date: Old workplace plan\.$/)).toBeTruthy();
   performance.unmount();
 
@@ -350,8 +352,8 @@ it("draws the engine's own report for its test budget", () => {
   expect(screen.queryByText(/^Trading · Commissions on trades/)).toBeNull();
   const holdings = within(panel("By holding")).getByRole("table");
   expect(within(holdings).getAllByRole("columnheader").map((h) => h.textContent).filter(Boolean)).toEqual(["Holding", "Dividends", "Tax withheld"]);
-  expect(cells(holdings, "World fund · VWRA")).toEqual(["+$4.00", "-$0.60"]);
-  expect(cells(holdings, "NvidiaNot among current holdings · NVDA")).toEqual(["+$1.00", "-$0.15"]);
+  expect(holding(holdings, "World fund")).toEqual({ line: "VWRA", cells: ["+$4.00", "-$0.60"] });
+  expect(holding(holdings, "Nvidia")).toEqual({ line: "NVDA · Not among current holdings", cells: ["+$1.00", "-$0.15"] });
   expect(screen.getByText("No income or costs reported: Pension, Euro funds.")).toBeTruthy();
 });
 
@@ -361,12 +363,12 @@ it("pins a monthly split, keeps the range totals and clears with Escape", () => 
   const aug = chart.querySelectorAll(".chart-hit")[7];
   fireEvent.keyDown(aug, {key:"Enter"});
   const table = within(panel("By account")).getByRole("table");
-  expect(cells(table, "Long term")?.[3]).toBe("-$300.00");
-  expect(cells(table, "Trading")?.[3]).toBe("+$300.00");
-  expect(cells(table, "Total")?.slice(1,4)).toEqual(["$84,550.00","+$10,000.00","$0.00"]);
-  expect(tile("Value now")).toContain("$103,770.00");
+  expect(holding(table, "Long term")?.cells[2]).toBe("-$300.00");
+  expect(holding(table, "Trading")?.cells[2]).toBe("+$300.00");
+  expect(cells(table, "Total")?.slice(0,3)).toEqual(["$84,550.00","+$10,000.00","$0.00"]);
+  expect(tile("Value")).toContain("$103,770.00");
   fireEvent.keyDown(aug, {key:"Escape"});
-  expect(cells(table, "Total")?.[5]).toBe("$103,770.00");
+  expect(cells(table, "Total")?.[4]).toBe("$103,770.00");
 });
 
 it("keeps negative-only groups visible without a ring or percentages and hides a balanced reconciliation", () => {

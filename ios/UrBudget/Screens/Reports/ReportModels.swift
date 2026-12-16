@@ -303,12 +303,29 @@ struct ReportSheetScale {
     }
 }
 
+/// A card of figures under a report's statement, as the app's other sections are: its title with
+/// its headline figure across from it, its rows (the last may be a total), and one footnote under them.
+struct ReportFigureCard: Hashable, Sendable {
+    var title: String
+    var figure: String
+    var tone: ReportTone = .none
+    var rows: [ReportFigureRow]
+    var footnote: String? = nil
+}
+
 struct ReportBalanceSheetModel: Hashable, Sendable {
     var byAccount: [ReportFigureRow] = []
     var securities: [String: SecurityDetail] = [:]
     /// Where Performance can be opened from the investment change: its tracked accounts and months.
     var performance: ReportPerformanceScope? = nil
-    var investmentRows: [ReportFigureRow] = []
+    /// How the tracked investments changed: where they started, the money put in, the gain and where
+    /// they ended, as the Performance report words them. Nil without tracked investments.
+    var investmentChange: ReportFigureCard? = nil
+    /// The cash on hand, split into the budget's, the brokers' and any other, and how long the
+    /// budget's would last.
+    var cash: ReportFigureCard? = nil
+    /// Net worth, with its change in the period; then total assets, and total liabilities with
+    /// their share of the assets.
     var tiles: [ReportTile]
     var ownTotal: String
     var own: [ReportBarRow]
@@ -1746,7 +1763,7 @@ extension ReportMath {
         let periodChange = ctx.signed(netEnd &- netStart)
         let budgetCash = assets.filter { $0.account.onBudget && $0.account.kind == "cash" && $0.end > 0 }.map(\.end).reportSum
         let brokerCash = owned.filter { $0.key.hasSuffix(":cash") }.map(\.end).reportSum
-        let months = budgetCash > 0 && monthlySpending > 0 ? fixed(Double(budgetCash) / monthlySpending, 1) : "—"
+        let otherCash = liquidTotal &- budgetCash &- brokerCash
         let endDate = Money.date(lastDay(last.month))
         let netText = ctx.money(netEnd)
         let startDate = Money.date(firstDay(first.month))
@@ -1776,22 +1793,26 @@ extension ReportMath {
             if change > 0 { help += " " + String(localized: "Stocks and funds together rose \(amount)") }
             if change < 0 { help += " " + String(localized: "Stocks and funds together fell \(amount)") }
         }
+        // Net worth leads, with its change; what is owed says what share of what is owned it is
+        // (the debt to assets ratio), as the Net worth report's Debts does.
+        let debtShare = share(totalDebts, totalAssets)
         var result = ReportBalanceSheetModel(tiles: [
-            ReportTile(label: totalAssetsLabel, value: ctx.money(totalAssets)),
-            ReportTile(label: totalDebtsLabel, value: ctx.money(totalDebts)),
             ReportTile(label: netWorth, value: netText, note: String(localized: "\(periodChange) in this period"), tone: netEnd < 0 ? .negative : .none),
-            ReportTile(label: String(localized: "Debt to assets"), value: totalAssets > 0 ? share(totalDebts, totalAssets) : "—",
-                       note: totalDebts > totalAssets ? String(localized: "you owe more than you own") : String(localized: "of what you own is owed")),
-            ReportTile(label: String(localized: "Cash on hand"), value: ctx.money(liquidTotal),
-                       note: String(localized: "in cash and bank accounts")),
-            ReportTile(label: String(localized: "Budget cash"), value: ctx.money(budgetCash)),
-            ReportTile(label: String(localized: "Broker cash"), value: ctx.money(brokerCash)),
-            ReportTile(label: String(localized: "Other cash"), value: ctx.money(liquidTotal &- budgetCash &- brokerCash)),
-            ReportTile(label: String(localized: "Months of budget spending"), value: months),
+            ReportTile(label: totalAssetsLabel, value: ctx.money(totalAssets)),
+            ReportTile(label: totalDebtsLabel, value: ctx.money(totalDebts), note: totalAssets > 0 ? String(localized: "\(debtShare) of assets") : nil),
         ], ownTotal: ctx.money(totalAssets), own: sections(assetSections, owned, of: totalAssets),
            oweTotal: ctx.money(totalDebts), owe: totalDebts > 0 ? sections(debtSections, owed, of: totalDebts) : [],
            statementAside: String(localized: "Net worth on \(endDate): \(netText)"),
            dates: String(localized: "Balances on \(startDate) and \(endDate)"), statement: statement, help: help)
+        // The cash on hand (the Cash and bank section, so the cash at brokers too), and how many
+        // months of the budget's spending in these months its own cash would last.
+        var cashRows = [
+            ReportFigureRow(key: "budget", title: String(localized: "Budget cash"), value: ctx.money(budgetCash)),
+            ReportFigureRow(key: "broker", title: String(localized: "Broker cash"), value: ctx.money(brokerCash)),
+        ]
+        if otherCash != 0 { cashRows.append(ReportFigureRow(key: "other", title: String(localized: "Other cash"), value: ctx.money(otherCash))) }
+        result.cash = ReportFigureCard(title: String(localized: "Cash"), figure: ctx.money(liquidTotal), tone: liquidTotal < 0 ? .negative : .none,
+                                       rows: cashRows, footnote: coverageText(budgetCash, monthlySpending: monthlySpending))
         let accountScale = ReportSheetScale(assets.map(\.end))
         let grouped = Dictionary(grouping: owned, by: { $0.account ?? "" })
         var positions: [String: [String: [ReportFigureRow]]] = [:]
@@ -1829,23 +1850,37 @@ extension ReportMath {
         if let portfolio, !portfolio.accounts.isEmpty, portfolio.accounts.allSatisfy({ included.contains($0.accountId) }) {
             let total = portfolio.total
             result.performance = ReportPerformanceScope(from: first.month, to: last.month, accounts: performanceAccounts(portfolio))
-            result.investmentRows = [
+            // Worded as the Performance report words them, the end the total of the rest.
+            let rows = [
                 ReportFigureRow(key: "start", title: String(localized: "Start"), value: ctx.money(total.start)),
-                ReportFigureRow(key: "put", title: String(localized: "Put in"), value: ctx.signed(total.put)),
-                ReportFigureRow(key: "gain", title: String(localized: "Gain"), value: ctx.signed(total.gain)),
-                ReportFigureRow(key: "end", title: String(localized: "End"), value: ctx.money(total.end))
+                ReportFigureRow(key: "put", title: String(localized: "Money put in"), value: ctx.signed(total.put)),
+                ReportFigureRow(key: "gain", title: String(localized: "Gain"), value: ctx.signed(total.gain), tone: HoldingsPage.tone(total.gain)),
+                ReportFigureRow(key: "end", title: String(localized: "End"), value: ctx.money(total.end), style: .total)
             ]
+            // What needs saying about them goes in one footnote: the accounts first tracked in these
+            // months, and how far their balances' own change is from the start, put in and gain.
+            var notes: [String] = []
             let joined = portfolio.accounts.filter { $0.joined >= firstDay(first.month) && $0.joined <= lastDay(last.month) }
             if !joined.isEmpty {
                 let names = nameList(joined.map { accountLabel(ctx, $0.accountId) })
-                result.investmentRows.append(ReportFigureRow(key: "first_tracked", title: String(localized: "First tracked in this period, so the value that day counts as money added: \(names)."), style: .muted))
+                notes.append(String(localized: "First tracked in this period, so the value that day counts as money added: \(names)."))
             }
             let tracked = Set(portfolio.accounts.map(\.accountId))
             let moved = counted.filter { tracked.contains($0.account.id) }.map {
                 ($0.debt ? $0.start &- $0.end : $0.end &- $0.start) &+ $0.marginStart &- $0.marginEnd
             }.reportSum
             let delta = moved &- total.put &- total.gain
-            if delta != 0 { result.investmentRows.append(ReportFigureRow(key: "difference", title: String(localized: "Difference"), value: ctx.signed(delta))) }
+            if delta != 0 {
+                let balances = ctx.signed(moved)
+                let difference = ctx.signed(delta)
+                notes.append(String(localized: "The accounts' balances changed by \(balances), a difference of \(difference)."))
+            }
+            let change = total.end &- total.start
+            result.investmentChange = ReportFigureCard(title: String(localized: "Investment change"), figure: ctx.signed(change), tone: HoldingsPage.tone(change),
+                                                       rows: rows, footnote: notes.isEmpty ? nil : notes.joined(separator: " "))
+            // The card says it in full, so the sentence under the assets goes.
+            result.statement.removeAll { $0.style == .note }
+            result.byAccount.removeAll { $0.style == .note }
             if today { result.securities = securityDetails(portfolio, ctx, assets: totalAssets) }
         }
         return result
@@ -1972,6 +2007,18 @@ extension ReportMath {
         HoldingsPage.figure(HoldingsPage.percent(Swift.max(0, share)))
     }
 
+    /// How many months of the budget's spending its cash would last, said under the cash: one decimal
+    /// under ten months, whole months up to ten years, and no more than that past them. Nothing
+    /// without cash or spending to compare.
+    static func coverageText(_ budgetCash: Int64, monthlySpending: Double) -> String? {
+        guard budgetCash > 0, monthlySpending > 0 else { return nil }
+        let months = Double(budgetCash) / monthlySpending
+        guard months.isFinite else { return nil }
+        if months > 120 { return String(localized: "Budget cash covers more than 10 years of budget spending.") }
+        let count = AppLanguage.leftToRight(months < 10 ? fixed(months, 1) : String(jround(months)))
+        return String(localized: "Budget cash covers \(count) months of budget spending.")
+    }
+
     private static func rateTone(_ rate: Double?) -> ReportTone {
         guard let rate else { return .none }
         return rate > 0 ? .positive : rate < 0 ? .negative : .none
@@ -2008,14 +2055,19 @@ extension ReportMath {
     static func securityRows(_ title: String, value: Int64, cost: Int64?, gain: Int64?, rate: Double?,
                              currency: String, basis: Int64, label: String) -> [ReportFigureRow] {
         var rows = [ReportFigureRow(key: "value", title: title, value: Money.format(value, currency: currency))]
-        if basis > 0 && value > 0 { rows.append(ReportFigureRow(key: "weight", title: label, value: share(value, basis), subtitle: Money.format(basis, currency: currency))) }
+        // Its share, with what it is a share of under it: "Total assets $153,670.00".
+        if basis > 0 && value > 0 {
+            let whole = Money.format(basis, currency: currency)
+            rows.append(ReportFigureRow(key: "weight", title: String(localized: "reports.share", defaultValue: "Share", comment: "A holding's part of everything held, before its percentage."),
+                                        value: share(value, basis), subtitle: "\(label) \(whole)"))
+        }
         guard let cost else {
             rows.append(ReportFigureRow(key: "coverage", title: String(localized: "What it cost isn't known for every account holding it, so its gain and return aren't shown."), style: .muted))
             return rows
         }
         rows.append(ReportFigureRow(key: "cost", title: String(localized: "Cost"), value: Money.format(cost, currency: currency)))
-        if let gain { rows.append(ReportFigureRow(key: "gain", title: String(localized: "Unrealised gain"), value: ReportBudget.signed(gain, currency: currency))) }
-        if let rate { rows.append(ReportFigureRow(key: "rate", title: String(localized: "Return on cost"), value: rateText(rate))) }
+        if let gain { rows.append(ReportFigureRow(key: "gain", title: String(localized: "Unrealised gain"), value: ReportBudget.signed(gain, currency: currency), tone: HoldingsPage.tone(gain))) }
+        if let rate { rows.append(ReportFigureRow(key: "rate", title: String(localized: "Return on cost"), value: rateText(rate), tone: rateTone(rate))) }
         return rows
     }
 
@@ -2132,7 +2184,7 @@ extension ReportMath {
             details[id] = [
                 ReportFigureRow(key: "\(id):source", title: String(localized: "Kept up to date by"), value: source, style: .child),
                 ReportFigureRow(key: "\(id):start", title: String(localized: "Start"), value: ctx.money(account.start), style: .child),
-                ReportFigureRow(key: "\(id):put", title: String(localized: "Put in"), value: ctx.signed(account.put), style: .child),
+                ReportFigureRow(key: "\(id):put", title: String(localized: "Money put in"), value: ctx.signed(account.put), style: .child),
                 ReportFigureRow(key: "\(id):gain", title: gainLabel, value: gained, tone: HoldingsPage.tone(account.gain), style: .child),
                 ReportFigureRow(key: "\(id):end", title: String(localized: "End"), value: ctx.money(account.end), style: .child),
             ]

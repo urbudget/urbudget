@@ -1543,19 +1543,24 @@ internal fun SegmentBar(rows: List<SpendRow>, modifier: Modifier = Modifier) {
     }
 }
 
-/** A report's headline figure. */
+/**
+ * A report's headline figure. A [lead] figure, the report's first across the page, is larger, as
+ * Accounts' net worth is. A figure too long for its tile steps down in size rather than being cut short.
+ */
 @Composable
-internal fun TileCard(tile: Tile, modifier: Modifier = Modifier) {
+internal fun TileCard(tile: Tile, modifier: Modifier = Modifier, lead: Boolean = false) {
     val shape = RoundedCornerShape(16.dp)
     Column(modifier.clip(shape).background(ur.surface).then(if (ur.dark) Modifier.border(1.dp, ur.border, shape) else Modifier)
-        .padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(tile.label, color = ur.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        .padding(horizontal = if (lead) 16.dp else 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(tile.label, color = ur.muted, fontSize = if (lead) 14.sp else 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         // A new figure fades in over the last one.
         Crossfade(tile.value to tile.tone, animationSpec = tween(220), label = "tile") { (value, tone) ->
-            Text(value, color = when (tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> ur.text },
-                fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val size = if (lead) 26.sp else 18.sp
+            BasicText(value, style = TextStyle(color = when (tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> ur.text },
+                fontSize = size, fontWeight = if (lead) FontWeight.ExtraBold else FontWeight.SemiBold, fontFeatureSettings = "tnum"), maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = size, stepSize = 1.sp))
         }
-        tile.note?.let { note -> Crossfade(note, animationSpec = tween(220), label = "note") { Text(it, color = ur.muted, fontSize = 12.sp, lineHeight = 16.sp) } }
+        tile.note?.let { note -> Crossfade(note, animationSpec = tween(220), label = "note") { Text(it, color = ur.muted, fontSize = if (lead) 13.sp else 12.sp, lineHeight = 16.sp) } }
     }
 }
 

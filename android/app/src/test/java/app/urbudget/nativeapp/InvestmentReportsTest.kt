@@ -176,13 +176,25 @@ class InvestmentReportsTest {
         fun row(view: BalanceSheetView, key: String) = view.statement.first { it.key == key }
 
         // The totals are the accounts', so they are what they were, and what Net worth says.
-        assertEquals(listOf("2,510.00", "50.00", "2,460.00"), view.tiles.take(3).map { it.value })
-        assertEquals(whole.tiles.take(4), view.tiles.take(4))
+        assertEquals(listOf("2,460.00", "2,510.00", "50.00"), view.tiles.map { it.value })
+        assertEquals(whole.tiles, view.tiles)
         assertEquals(row(whole, "t:Assets"), row(view, "t:Assets"))
         assertEquals(row(whole, "__net"), row(view, "__net"))
         assertEquals(whole.owe, view.owe)
         // Cash on hand is the Cash and bank section, the cash at brokers with it.
-        assertEquals("600.00" to "920.00", whole.tiles[4].value to view.tiles[4].value)
+        assertEquals("600.00" to "920.00", whole.cash.total to view.cash.total)
+        assertEquals(listOf("Budget cash", "Broker cash"), view.cash.rows.map { it.title })
+        assertEquals(listOf("Budget cash"), whole.cash.rows.map { it.title })
+
+        // How the investments changed, in the Performance report's words, adding up to their value; the fund platform
+        // was first tracked in September, so its value then counts as money put in, and the footnote says so.
+        assertEquals(listOf("Start" to "1,000.00", "Money put in" to "+300.00", "Gain" to "+200.00", "End" to "1,500.00"),
+            view.change.map { it.title to it.value })
+        assertEquals(listOf(Tone.None, Tone.None, Tone.Positive, Tone.None), view.change.map { it.tone })
+        assertEquals(RowStyle.Total, view.change.last().style)
+        assertEquals("+500.00", view.changeTotal)
+        assertEquals("First valued in this period, with that value counted as money put in: Fund\u00A0platform\u00A0(2026-09-05).", view.changeNote)
+        assertTrue(whole.change.isEmpty() && whole.changeNote == null)
 
         // An account is split across the sections, and its lines add up to its balance at each end.
         val assets = balanceSheetLines(report, ctx, emptySet()).filter { !it.debt }
@@ -229,7 +241,7 @@ class InvestmentReportsTest {
         fun row(view: BalanceSheetView, key: String) = view.statement.first { it.key == key }
 
         // Both sides are larger by the loan, and net worth is what it was.
-        assertEquals(listOf("2,710.00", "250.00", "2,460.00"), view.tiles.take(3).map { it.value })
+        assertEquals(listOf("2,460.00", "2,710.00", "250.00"), view.tiles.map { it.value })
         assertEquals("From 1,900.00 · Change 810.00", row(view, "t:Assets").subtitle)
         assertEquals("From 100.00 · Change 150.00", row(view, "t:Liabilities").subtitle)
         assertEquals(row(balanceSheetView(report, ctx, emptySet(), portfolio()), "__net"), row(view, "__net"))
@@ -237,7 +249,7 @@ class InvestmentReportsTest {
         assertEquals(Triple("Margin loan at Brokerage", "200.00", "From 0.00 · Change 200.00 · 80.0%"), row(view, "a:ib:margin").let { Triple(it.title, it.value, it.subtitle) })
         assertEquals("Lines of credit" to "200.00", row(view, "s:Liabilities:Lines of credit").let { it.title to it.value })
         assertEquals("0.00" to "From 80.00 · Change -80.00 · 0.0%", row(view, "a:ib:cash").let { it.value to it.subtitle })
-        assertEquals("620.00", view.tiles[4].value)
+        assertEquals("620.00", view.cash.total)
         assertEquals(listOf("Credit cards", "Lines of credit"), view.owe.map { it.label })
         // What it holds adds up to its balance and the loan.
         val owned = sheetAssets(balanceSheetLines(lent, ctx, emptySet()).filter { !it.debt }, borrowing())
@@ -247,7 +259,7 @@ class InvestmentReportsTest {
 
         // The same totals without the portfolio, and what was owed at the start where the report says so.
         val whole = balanceSheetView(lent.copy(openingMargin = mapOf("ib" to 5000L)), ctx, emptySet())
-        assertEquals(listOf("2,710.00", "250.00", "2,460.00"), whole.tiles.take(3).map { it.value })
+        assertEquals(listOf("2,460.00", "2,710.00", "250.00"), whole.tiles.map { it.value })
         assertEquals("1,480.00" to "From 1,050.00 · Change 430.00 · 54.6%", row(whole, "a:ib").let { it.value to it.subtitle })
         assertEquals("From 50.00 · Change 150.00 · 80.0%", row(whole, "a:ib:margin").subtitle)
         assertEquals("From 150.00 · Change 100.00", row(whole, "t:Liabilities").subtitle)
@@ -302,7 +314,7 @@ class InvestmentReportsTest {
         assertTrue(view.statement.indexOf(fund) > other && view.statement.none { it.key == "s:Assets:Funds" })
         assertEquals("700.00", view.statement[other].value)
         assertEquals("Not broken down, because what was held then isn't kept: Fund platform.", view.statement.last { it.style == RowStyle.Note }.title)
-        assertEquals("2,510.00", view.tiles[0].value)
+        assertEquals("2,510.00", view.tiles[1].value)
         // Without the portfolio (a budget with no holdings), an investment account is one line there too.
         assertEquals("Other investments", balanceSheetLines(report, ctx, emptySet()).first { it.account.id == "ib" }.section)
     }
@@ -320,9 +332,9 @@ class InvestmentReportsTest {
         assertEquals(listOf("Brokerage", "Fund platform", "Money put in"), view.valueLegend.map { it.label })
         assertEquals(listOf("+100.00" to "Gain"), view.gains!!.readouts[0].map { it.value to it.label })
         val (broker, file) = view.accounts
-        assertEquals("Interactive Brokers · Start 1,000.00 · Put in +100.00", broker.line)
+        assertEquals("Interactive\u00A0Brokers\u00A0· Start\u00A01,000.00\u00A0· Money\u00A0put\u00A0in\u00A0+\u2060100.00", broker.line)
         assertEquals(listOf("1,280.00", "+180.00", "+17.0%", "ib"), listOf(broker.value, broker.gain, broker.rate, broker.open))
-        assertEquals("Positions file · Start 0.00 · Put in +200.00", file.line)
+        assertEquals("Positions\u00A0file\u00A0· Start\u00A00.00\u00A0· Money\u00A0put\u00A0in\u00A0+\u2060200.00", file.line)
         assertNull(file.rate)
         assertEquals(listOf(0, 1), view.accounts.map { it.color })
         assertEquals(listOf("lacking", "estimated", "sparse", "unfilled"), view.notes.map { it.key })
@@ -534,7 +546,7 @@ class InvestmentReportsTest {
         assertEquals(10377000L, p.allocation.balance)
         val fund = allocation.securities.values.single { it.what.contains("VWRA") }
         assertEquals("7,000.00", fund.positions.single { it.key == "trading" }.value)
-        assertEquals("Cost 6,500.00", fund.positions.single { it.key == "trading" }.subtitle!!.split(" · ")[1])
+        assertEquals("Cost 6,500.00", fund.positions.single { it.key == "trading" }.subtitle!!.split(" · ").single { it.startsWith("Cost") })
         assertEquals("37.5%", fund.facts.single { it.key == "share" }.value)
         assertTrue(fund.facts.single { it.key == "share" }.subtitle!!.startsWith("Positive balances "))
         assertEquals("gain", fund.facts.first().key)

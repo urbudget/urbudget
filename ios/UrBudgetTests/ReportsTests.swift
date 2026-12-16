@@ -386,7 +386,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(view.biggest[0].drill, ReportDrillTarget(title: "Thursday 2026-10-01", dimension: "day", key: "2026-10-01", from: "2026-10-01", to: "2026-10-01"))
     }
 
-    func testBalanceSheetSidesFollowTheBalance() {
+    func testBalanceSheetSidesFollowTheBalance() throws {
         let ctx = ReportMath.parseBudget(budget(accounts: [
             account("a1", "Checking", "cash", type: "checking"), account("a2", "Savings", "cash", type: "savings"), account("a3", "Visa", "credit"),
             account("a4", "Amex", "credit"), account("a5", "Invest", "tracking", type: "investment", netWorth: false),
@@ -400,9 +400,19 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(lines.map(\.section), ["Cash and bank", "Overdrawn accounts", "Credit cards", "Accounts in credit", "Other investments", "Other assets"])
         XCTAssertEqual(lines[1], ReportSheetLine(account: lines[1].account, section: "Overdrawn accounts", debt: true, start: -100, end: 200))
         let view = ReportMath.balanceSheetView(report, ctx, accounts: [])
-        XCTAssertEqual(view.tiles.map(\.value), ["53.00", "17.00", "36.00", "32.1%", "50.00", "50.00", "0.00", "0.00", "2.5"])
-        XCTAssertEqual(view.tiles[2].note, "+5.00 in this period")
-        XCTAssertEqual(view.tiles[8].label, "Months of budget spending")
+        // Net worth leads, over what is owned and what is owed; the debt to assets ratio is the debts' note.
+        XCTAssertEqual(view.tiles.map(\.label), ["Net worth", "Total assets", "Total liabilities"])
+        XCTAssertEqual(view.tiles.map(\.value), ["36.00", "53.00", "17.00"])
+        XCTAssertEqual(view.tiles[0].note, "+5.00 in this period")
+        XCTAssertEqual(view.tiles[2].note, "32.1% of assets")
+        // The cash on hand is a card of its own: no other cash to speak of, so no row for it.
+        let cash = try XCTUnwrap(view.cash)
+        XCTAssertEqual(cash.title, "Cash")
+        XCTAssertEqual(cash.figure, "50.00")
+        XCTAssertEqual(cash.rows.map(\.title), ["Budget cash", "Broker cash"])
+        XCTAssertEqual(cash.rows.map(\.value), ["50.00", "0.00"])
+        XCTAssertEqual(cash.footnote, "Budget cash covers 2.5 months of budget spending.")
+        XCTAssertNil(view.investmentChange)
         XCTAssertEqual(view.own.map(\.label), ["Cash and bank", "Accounts in credit"])
         XCTAssertEqual(view.own.map(\.detail), ["94.3%", "5.7%"])
         XCTAssertEqual(view.owe.map(\.label), ["Credit cards", "Overdrawn accounts"])
@@ -410,9 +420,28 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(card?.barColor, 1)
         XCTAssertEqual(card?.barOrigin, 0)
         let withoutCash = ReportMath.balanceSheetView(report, ctx, accounts: ["a3"])
-        XCTAssertEqual(withoutCash.tiles[8].value, "—")
+        XCTAssertNil(withoutCash.cash?.footnote)
+        XCTAssertEqual(withoutCash.tiles[2].note, nil)
         XCTAssertTrue(view.statement.contains { $0.title == "Invest · other investments" })
         XCTAssertTrue(view.help.hasSuffix("whatever their type."))
+    }
+
+    /// How long the budget's cash lasts: a decimal under ten months, whole months to ten years, then no more.
+    func testBudgetCashCoverageIsWordedByHowLongItLasts() {
+        XCTAssertNil(ReportMath.coverageText(0, monthlySpending: 100))
+        XCTAssertNil(ReportMath.coverageText(1_000, monthlySpending: 0))
+        XCTAssertEqual(ReportMath.coverageText(250, monthlySpending: 100), "Budget cash covers 2.5 months of budget spending.")
+        XCTAssertEqual(ReportMath.coverageText(2_440, monthlySpending: 100), "Budget cash covers 24 months of budget spending.")
+        XCTAssertEqual(ReportMath.coverageText(12_000, monthlySpending: 100), "Budget cash covers 120 months of budget spending.")
+        XCTAssertEqual(ReportMath.coverageText(12_100, monthlySpending: 100), "Budget cash covers more than 10 years of budget spending.")
+    }
+
+    /// An odd tile out stands across the page instead of beside a gap: the first when it leads.
+    func testAnOddTileStandsAcrossThePage() {
+        XCTAssertEqual(ReportTilesView.rows([1, 2, 3], columns: 2, lead: true), [[1], [2, 3]])
+        XCTAssertEqual(ReportTilesView.rows([1, 2, 3, 4, 5], columns: 2, lead: false), [[1, 2], [3, 4], [5]])
+        XCTAssertEqual(ReportTilesView.rows([1, 2, 3, 4], columns: 2, lead: true), [[1, 2], [3, 4]])
+        XCTAssertEqual(ReportTilesView.rows([1, 2, 3], columns: 1, lead: true), [[1], [2], [3]])
     }
 
     func testTheForecastListsTheBillsAndIncomeItPlansAndAddsWhatItAssumesToTheLine() {
@@ -1271,12 +1300,15 @@ final class ReportsTests: XCTestCase {
         // A range that ended before this month keeps the accounts' lines.
         let view = ReportMath.balanceSheetView(report, ctx, accounts: [], portfolio: held, current: "2026-11")
         // The totals are the accounts' own, so they don't move.
-        XCTAssertEqual(view.tiles.prefix(4).map(\.value), ["316,000.00", "2,000.00", "314,000.00", "0.6%"])
-        XCTAssertEqual(view.tiles.prefix(4).map(\.value), before.tiles.prefix(4).map(\.value))
+        XCTAssertEqual(view.tiles.map(\.value), ["314,000.00", "316,000.00", "2,000.00"])
+        XCTAssertEqual(view.tiles[2].note, "0.6% of assets")
+        XCTAssertEqual(view.tiles, before.tiles)
         XCTAssertEqual(view.ownTotal, before.ownTotal)
         // Cash on hand counts the cash at the broker.
-        XCTAssertEqual(before.tiles[4].value, "5,000.00")
-        XCTAssertEqual(view.tiles[4].value, "6,000.00")
+        XCTAssertEqual(before.cash?.figure, "5,000.00")
+        XCTAssertEqual(view.cash?.figure, "6,000.00")
+        XCTAssertEqual(view.cash?.rows.map(\.title), ["Budget cash", "Broker cash"])
+        XCTAssertEqual(view.cash?.rows.map(\.value), ["5,000.00", "1,000.00"])
         XCTAssertEqual(view.own.map(\.label), ["Cash and bank", "Stocks", "Bonds", "Other investments", "Property", "Receivables"])
         func subtitle(_ key: String) -> String? { view.statement.first { $0.key == key }?.subtitle }
         // A line whose start isn't known says only its share of what is owned, as does a section holding it.
@@ -1288,8 +1320,20 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(subtitle("a:pen"), "From 0.00 · Change 1,000.00 · 0.3%")
         XCTAssertEqual(subtitle("s:Assets:Property"), "From 300,000.00 · Change 0.00 · 94.9%")
         XCTAssertEqual(subtitle("t:Assets"), "From 313,000.00 · Change 3,000.00")
-        XCTAssertEqual(view.statement.first { $0.key == "note:Assets" }?.title, "Investments changed by +2,000.00: +1,500.00 put in, +500.00 from markets.")
-        XCTAssertEqual(view.statement.first { $0.key == "note:Assets" }?.style, .note)
+        // How the tracked investments changed is a card of its own, worded as Performance words it,
+        // with the sentence under the assets gone; the pension, first tracked in these months, is its footnote.
+        let change = try XCTUnwrap(view.investmentChange)
+        XCTAssertEqual(change.title, "Investment change")
+        XCTAssertEqual(change.figure, "+2,000.00")
+        XCTAssertEqual(change.tone, .positive)
+        XCTAssertEqual(change.rows.map(\.title), ["Start", "Money put in", "Gain", "End"])
+        XCTAssertEqual(change.rows.map(\.value), ["9,000.00", "+1,500.00", "+500.00", "11,000.00"])
+        XCTAssertEqual(change.rows.map(\.tone), [.none, .none, .positive, .none])
+        XCTAssertEqual(change.rows.last?.style, .total)
+        XCTAssertEqual(change.footnote, "First tracked in this period, so the value that day counts as money added: Pension.")
+        XCTAssertNil(view.statement.first { $0.key == "note:Assets" })
+        XCTAssertFalse(view.byAccount.contains { $0.style == .note })
+        XCTAssertNil(before.investmentChange)
         XCTAssertTrue(view.help.contains("Start and change not shown by type, because what was held then isn't kept: Broker."))
         XCTAssertTrue(view.help.hasSuffix("Not broken down, because what was held then isn't kept: Pension."))
         XCTAssertNil(before.statement.first { $0.key == "note:Assets" })
@@ -1345,7 +1389,7 @@ final class ReportsTests: XCTestCase {
         func row(_ view: ReportBalanceSheetModel, _ key: String) -> ReportFigureRow? { view.statement.first { $0.key == key } }
 
         // Both sides are larger by the loan, and net worth is what it was.
-        XCTAssertEqual(view.tiles.prefix(3).map(\.value), ["317,000.00", "3,000.00", "314,000.00"])
+        XCTAssertEqual(view.tiles.map(\.value), ["314,000.00", "317,000.00", "3,000.00"])
         XCTAssertEqual(row(view, "__net"), row(plain, "__net"))
         XCTAssertEqual(row(view, "t:Liabilities (owed)")?.subtitle, "From 1,000.00 · Change 2,000.00")
         // The loan is a line among the debts, and the account has no cash among the assets.
@@ -1353,7 +1397,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(row(view, "a:inv:margin")?.value, "1,000.00")
         XCTAssertEqual(row(view, "s:Liabilities (owed):Lines of credit")?.value, "1,000.00")
         XCTAssertNil(row(view, "a:inv:cash"))
-        XCTAssertEqual(view.tiles[4].value, "5,000.00")
+        XCTAssertEqual(view.cash?.figure, "5,000.00")
         XCTAssertEqual(view.owe.map(\.label), ["Credit cards", "Lines of credit"])
         // What it held at the start isn't kept, so neither is what it owed: the line says its share of what is owed.
         XCTAssertEqual(row(view, "a:inv:margin")?.subtitle, "33.3% of liabilities")
@@ -1362,12 +1406,12 @@ final class ReportsTests: XCTestCase {
         let assets = ReportMath.balanceSheetLines(report, ctx, accounts: []).filter { !$0.debt }
         XCTAssertEqual(ReportMath.balanceSheetParts(assets, portfolio: held).parts.filter { $0.key.hasPrefix("a:inv") }.map(\.end).reduce(0, +), 1_100_000)
         // Borrowing to buy is no money put in: the accounts' own change is.
-        XCTAssertEqual(row(view, "note:Assets")?.title, row(plain, "note:Assets")?.title)
+        XCTAssertEqual(view.investmentChange, plain.investmentChange)
 
         // The same totals without the investments report, and what was owed at the start where the report says so.
         report.openingMargin = ReportAmounts(["inv": 50_000])
         let whole = ReportMath.balanceSheetView(report, ctx, accounts: [], current: "2026-11")
-        XCTAssertEqual(whole.tiles.prefix(3).map(\.value), ["317,000.00", "3,000.00", "314,000.00"])
+        XCTAssertEqual(whole.tiles.map(\.value), ["314,000.00", "317,000.00", "3,000.00"])
         XCTAssertEqual(row(whole, "a:inv")?.value, "11,000.00")
         XCTAssertEqual(row(whole, "a:inv:margin")?.subtitle, "From 500.00 · Change 500.00 · 33.3%")
         XCTAssertEqual(row(whole, "t:Liabilities (owed)")?.subtitle, "From 1,500.00 · Change 1,500.00")
@@ -1620,7 +1664,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(options.bar), 0)
         XCTAssertGreaterThan(options.barOrigin, 0)
         XCTAssertLessThan(options.barOrigin, 0.5)
-        XCTAssertTrue(sheet.investmentRows.contains { $0.key == "first_tracked" })
+        XCTAssertTrue(sheet.investmentChange?.footnote?.hasPrefix("First tracked in this period") == true)
         XCTAssertTrue(sheet.help.contains("Stocks and funds together rose 31,240.00"))
 
         p.holdings = []
@@ -1756,7 +1800,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(performance.accounts.map(\.title), ["Broker", "Pension"])
         XCTAssertEqual(performance.accounts.map(\.value), ["10,000.00", "1,000.00"])
         XCTAssertEqual(performance.accounts.map(\.subtitle), ["Gain +400.00 · Return +4.3%", "Gain +100.00 · Return —"])
-        XCTAssertEqual(performance.details["inv"]?.map(\.title), ["Kept up to date by", "Start", "Put in", "Gain", "End"])
+        XCTAssertEqual(performance.details["inv"]?.map(\.title), ["Kept up to date by", "Start", "Money put in", "Gain", "End"])
         XCTAssertEqual(performance.details["inv"]?.map(\.value), ["Interactive Brokers", "9,000.00", "+600.00", "+400.00", "10,000.00"])
         XCTAssertEqual(performance.notes.count, 3)
         XCTAssertTrue(performance.notes[0].hasPrefix("Broker: On 2 days the value jumped"))

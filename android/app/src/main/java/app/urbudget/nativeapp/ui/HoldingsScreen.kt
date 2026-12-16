@@ -11,7 +11,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,6 +19,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,14 +41,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LookaheadScope
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -235,7 +229,8 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
             moves.optJSONObject("best")?.let { add(Stat(Words[R.string.ibkr_best_day], signed(it.optLong("amount")), Money.date(it.optString("date")), Tone.Positive)) }
             moves.optJSONObject("worst")?.let { add(Stat(Words[R.string.ibkr_worst_day], signed(it.optLong("amount")), Money.date(it.optString("date")), Tone.Negative)) }
             moves.optJSONObject("drop")?.let { drop ->
-                val span = Words[R.string.ibkr_from_to, Money.date(drop.optString("from")), Money.date(drop.optString("to"))]
+                // Each date kept whole, so a narrow tile breaks the line between them rather than inside one.
+                val span = Words[R.string.ibkr_from_to, Money.date(drop.optString("from")).replace(' ', '\u00A0'), Money.date(drop.optString("to")).replace(' ', '\u00A0')]
                 add(Stat(Words[R.string.ibkr_largest_drop], signed(drop.optLong("amount")), Money.joined(listOfNotNull(HoldingsPage.rate(drop, "rate")?.let { percent(it, true) }, span)), Tone.Negative))
             }
             val moved = moves.optInt("moved")
@@ -379,7 +374,7 @@ private val TwoColumns = 700.dp
 private val ColumnGap = 16.dp
 
 @Composable
-internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetViewModel, onBack: () -> Unit, bar: @Composable RowScope.() -> Unit) {
+internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetViewModel, onBack: () -> Unit, bar: @Composable RowScope.() -> Unit, docked: Boolean = true) {
     val accountId = account.text("id")
     val currency = budget.text("currency")
     val choices = PageChoices(
@@ -425,7 +420,7 @@ internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetV
         Box(Modifier.width(hinge.start).fillMaxHeight()) {
             GlassTop(Modifier.fillMaxSize(), top = topBar) {
                 val room = glassRoom(start)
-                LazyColumn(Modifier.fillMaxSize(), start, PaddingValues(start = Gutter, end = Gutter, top = room + 4.dp, bottom = DockRoom),
+                LazyColumn(Modifier.fillMaxSize(), start, PaddingValues(start = Gutter, end = Gutter, top = room + 4.dp, bottom = if (docked) DockRoom else footRoom()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     status(error, waiting, holdings.retry)
                     if (view != null) { performance(view, choices, 240.dp); months(view) }
@@ -471,7 +466,7 @@ internal fun HoldingsScreen(account: JSONObject, budget: JSONObject, vm: BudgetV
                 }
                 else -> {
                     val room = glassRoom(single)
-                    LazyColumn(Modifier.fillMaxSize(), single, PaddingValues(start = Gutter, end = Gutter, top = room + 4.dp, bottom = if (wideWindow()) footRoom() else DockRoom),
+                    LazyColumn(Modifier.fillMaxSize(), single, PaddingValues(start = Gutter, end = Gutter, top = room + 4.dp, bottom = if (docked && !wideWindow()) DockRoom else footRoom()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         status(error, waiting, holdings.retry)
                         if (view != null) { performance(view, choices, 220.dp); holds(view, choices); months(view); income(view); footnote(view) }
@@ -593,29 +588,18 @@ private fun LazyListScope.footnote(view: PageView) {
 internal fun toneColor(tone: Tone): Color = when (tone) { Tone.Positive -> ur.positive; Tone.Negative -> ur.negative; Tone.None -> ur.text }
 
 /**
- * The account's value and its gain over the period as two tabs over the chart: the chosen one sits in
- * the card's colour over an accent line, joined to the chart it draws, and the two slide across when
- * the other is chosen. Under them the chart, and (unless they're kept for the flat half of a phone on
- * a table) its key and the periods. With no [chartHeight] the chart takes what the card leaves it.
+ * The account's value and its gain over the period as two tiles side by side at the card's top, each
+ * choosing what the chart under them draws: the chosen one tinted in the accent, the other quiet.
+ * Under them the chart, and (unless they're kept for the flat half of a phone on a table) its key and
+ * the periods. With no [chartHeight] the chart takes what the card leaves it.
  */
 @Composable
 private fun PerformanceCard(view: PageView, choices: PageChoices, chartHeight: Dp?, modifier: Modifier = Modifier, controls: Boolean = true) {
     val charted = view.valueChart != null
     val gain = charted && choices.chart == "gain"
-    val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
-    val at by animateFloatAsState(if (gain) 1f else 0f, spring(dampingRatio = .9f, stiffness = Spring.StiffnessMediumLow), label = "tab")
-    val accent = ur.accent
     ListCard(modifier) {
-        Row(Modifier.fillMaxWidth().drawBehind {
-            if (!charted) return@drawBehind
-            // The chosen figure over a rounded accent bar the width of its words' column, sliding to the other.
-            val half = size.width / 2
-            val thick = 3.dp.toPx()
-            val start = 16.dp.toPx()
-            val width = half - start - 12.dp.toPx()
-            val x = half * at + start
-            drawRoundRect(accent, Offset(if (ltr) x else size.width - x - width, size.height - thick - 2.dp.toPx()), Size(width, thick), CornerRadius(thick / 2))
-        }) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 12.dp, end = 12.dp, top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Metric(stringResource(R.string.ibkr_value), view.total, Tone.None, charted && !gain, if (charted) ({ choices.chart = "value" }) else null, Modifier.weight(1f),
                 note = view.asOf, noteColor = if (view.stale) ur.warning else ur.muted)
             Metric(view.gainLabel, view.gain, view.gainTone, gain, if (charted) ({ choices.chart = "gain" }) else null, Modifier.weight(1f), pill = view.rate)
@@ -647,16 +631,22 @@ private fun ChartControls(view: PageView, choices: PageChoices, modifier: Modifi
 }
 
 /**
- * One of the two figures over the chart; with a chart under it, tapping it chooses what the chart
- * draws. The figure shrinks to fit rather than be cut short, as a long amount in SAR would be on a
- * cover screen. A new period's name, figure and return roll in over the old ones.
+ * One of the two figures over the chart; with a chart under it, it's a tile that chooses what the
+ * chart draws, tinted in the accent while chosen. The figure shrinks to fit rather than be cut short,
+ * as a long amount in SAR would be on a cover screen. A new period's name, figure and return roll in
+ * over the old ones.
  */
 @Composable
 private fun Metric(label: String, value: String, tone: Tone, chosen: Boolean, onClick: (() -> Unit)?, modifier: Modifier,
                    note: String? = null, noteColor: Color = ur.muted, pill: String? = null) {
     val labelInk by animateColorAsState(if (chosen) ur.accent else ur.muted, label = "tab label")
-    Column(modifier.then(if (onClick != null) Modifier.selectable(chosen, role = Role.Tab, onClick = onClick) else Modifier)
-        .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    val fill by animateColorAsState(if (chosen) ur.accentSoft else ur.accentSoft.copy(alpha = 0f), label = "tab fill")
+    val edge by animateColorAsState(if (chosen) ur.accent.copy(alpha = .45f) else ur.border, label = "tab edge")
+    val tile = RoundedCornerShape(14.dp)
+    Column(modifier.fillMaxHeight()
+        .then(if (onClick != null) Modifier.clip(tile).background(fill).border(1.dp, edge, tile).selectable(chosen, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp) else Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp)),
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
         Rolling(label) { Text(it, style = MaterialTheme.typography.bodySmall, color = labelInk, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Rolling(value to tone) { (figure, ink) ->
@@ -808,10 +798,11 @@ private fun SortMenu(sort: String, onSort: (String) -> Unit) = SortMenu(listOf("
 
 /**
  * The order a list is in, as a small menu at its heading's end: the order's name in the accent beside
- * the sort mark, and the [options] under it, the chosen one ticked.
+ * the sort mark, and the [options] under it, the chosen one ticked. Without [nameDefault], the first
+ * order (the list's own) says only "Sort", where its name would repeat another control's.
  */
 @Composable
-internal fun SortMenu(options: List<Pair<String, String>>, sort: String, onSort: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun SortMenu(options: List<Pair<String, String>>, sort: String, onSort: (String) -> Unit, modifier: Modifier = Modifier, nameDefault: Boolean = true) {
     val label = stringResource(R.string.sort_label)
     var open by remember { mutableStateOf(false) }
     val enabled = !LocalStale.current
@@ -820,7 +811,8 @@ internal fun SortMenu(options: List<Pair<String, String>>, sort: String, onSort:
             .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Outlined.Sort, label, Modifier.size(18.dp), tint = ur.accent)
             Spacer(Modifier.width(6.dp))
-            Text(options.firstOrNull { it.first == sort }?.second.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(if (!nameDefault && sort == options.firstOrNull()?.first) label else options.firstOrNull { it.first == sort }?.second.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         UrMenu(open, { open = false }) {
             Text(label, Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = ur.muted)
@@ -853,8 +845,8 @@ internal fun HoldingRow(row: app.urbudget.nativeapp.HoldingRowModel, divider: Bo
             Row {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(Money.own(row.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    // Three lines, for an account's row in the reports: how it's kept up to date, then two figures.
-                    row.line?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                    // Up to four lines, for an account's row in the reports: how it's kept up to date, two figures and how old its prices are.
+                    row.line?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                 }
                 Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(row.value, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)

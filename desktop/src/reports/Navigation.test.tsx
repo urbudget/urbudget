@@ -140,8 +140,8 @@ it("shows a card for each report over the last six months", async () => {
   expect(text("Spending")).toEqual(["Where did my money go?", "$30.00", "This month · Monthly average $20.00"]);
   expect(text("Income")).toEqual(["Am I spending less than I earn?", "+$1,140.00", "Last 6 months"]);
   expect(text("Net worth")).toEqual(["What am I worth, and why did it change?", "$47,500.00", "+$3,200.00 · Last 6 months"]);
-  expect(text("Balance sheet")).toEqual(["What do I own and owe?", "$47,800.00", "Total liabilities $300.00"]);
-  expect(text("Investments")).toEqual(["How are my investments doing?", "$12,100.00", "Gain +$700.00"]);
+  expect(text("Balance sheet")).toEqual(["What do I own and owe?", "$47,800.00", "Total assets · Total liabilities $300.00"]);
+  expect(text("Investments")).toEqual(["How are my investments doing?", "$12,100.00", "Gain +$700.00 · Last 6 months"]);
   // 4,900.00 today in the budget accounts, less the 1,000.00 bill in ten days.
   expect(text("Forecast")).toEqual(["What's coming up?", "$3,900.00", `Lowest balance ahead · ${shiftDate(today(), 10)}`]);
   // Each has its small chart: columns, lines, or the one bar of owned and owed.
@@ -362,4 +362,42 @@ it("says how much money moved into or out of investments Spending and Income lea
   open();
   await screen.findByText("Accounts left out:");
   expect(screen.queryByText(/investments isn't counted here/)).toBeNull();
+});
+
+it("goes back from a report opened on the overview to the overview, with Alt+Left", async () => {
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Net worth" }));
+  expect(selected("Net worth")).toBe(true);
+  fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+  expect(selected("Overview")).toBe(true);
+  // Back only follows a card: a report chosen from the tabs has nowhere to go back to.
+  fireEvent.click(tab("Balance sheet"));
+  fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+  expect(selected("Balance sheet")).toBe(true);
+});
+
+it("names the report and the dialog an account is opened from, and keeps them while it is away", async () => {
+  const held = portfolio();
+  held.holdings[1].byAccount = [{ accountId: "broker", asOf: "2026-11-17", amount: null, currency: "USD", value: 400_000, cost: 400_000, gain: 0 }];
+  read.mockImplementation(async (_budget: unknown, command: string) => (command === "investments_report" ? held : report()));
+  const opened = vi.fn();
+  const props = { budget: investingBudget(), budgetId: "test", month: today().slice(0, 7), onInspect: vi.fn(), onOpenAccount: opened };
+  const { rerender } = render(<Reports {...props} />);
+  fireEvent.click(tab("Investments"));
+  // An account's row names the report.
+  fireEvent.click(await screen.findByRole("button", { name: "Broker" }));
+  expect(opened).toHaveBeenLastCalledWith("broker", "Investments");
+  // A holding's dialog names the holding; Back from its account comes to it.
+  fireEvent.click(tab("Allocation"));
+  fireEvent.click(await screen.findByRole("button", { name: "Apple Inc" }));
+  const dialog = screen.getByRole("dialog", { name: "Apple Inc" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Broker" }));
+  expect(opened).toHaveBeenLastCalledWith("broker", "Apple Inc");
+  // While the account shows, the report is out of sight with its dialog, and its tabs leave the header.
+  rerender(<Reports {...props} away />);
+  expect(screen.getByRole("dialog", { hidden: true, name: "Apple Inc" }).closest("[hidden]")).toBeTruthy();
+  expect(screen.queryByRole("tablist", { name: "Reports" })).toBeNull();
+  rerender(<Reports {...props} />);
+  expect(screen.getByRole("dialog", { name: "Apple Inc" })).toBeTruthy();
+  expect(selected("Allocation")).toBe(true);
 });

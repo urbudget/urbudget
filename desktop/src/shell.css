@@ -346,6 +346,22 @@ nav > .nav-reveal {
   background: var(--hover);
   color: var(--text);
 }
+/* Back to the report a page was opened from (App's childOfReport), before the page's own title
+   and set off from it by a rule. */
+.header-back {
+  flex: none;
+  margin-inline-start: -8px;
+  padding-inline: 4px 9px;
+  gap: 2px;
+}
+[dir="rtl"] .header-back svg {
+  transform: scaleX(-1);
+}
+.header-back + .title-stack {
+  margin-inline-start: 6px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border);
+}
 .sync-status {
   display: inline-flex;
   align-items: center;

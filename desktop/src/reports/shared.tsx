@@ -61,7 +61,8 @@ export type ReportData = {
 
 /** Everything a report needs: the data, the budget, the filters and a way into the register. */
 export type Scope = {
-  onOpenAccount?: (id: string) => void;
+  /** Opens an account's own page; `back` names where Back returns to when that isn't the report (a dialog in it). */
+  onOpenAccount?: (id: string, back?: string) => void;
   data: ReportData;
   budget: Budget;
   /** The range, as months. */
@@ -92,6 +93,8 @@ export const sum = (values: number[]) => values.reduce((n, v) => n + v, 0);
 export const share = (n: number, total: number) => (total > 0 ? ltr(`${((n / total) * 100).toFixed(1)}%`) : "—");
 // The sign stays with the amount in Arabic too.
 export const signed = (n: number) => ltr(`${n > 0 ? "+" : ""}${money(n)}`);
+/** How a signed figure is tinted: gains and growth green, losses red. */
+export const toned = (n: number) => (n < 0 ? "negative" : n > 0 ? "positive" : undefined);
 export const firstDay = (month: string) => `${month}-01`;
 export const lastDay = (month: string) => {
   const [y, m] = month.split("-").map(Number);
@@ -219,6 +222,34 @@ export function Tiles({ items }: { items: Tile[] }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+export type FigureRow = { label: string; value: ReactNode; tone?: "negative" | "positive" };
+/**
+ * A panel's few figures as the rows of a small table, each a name and its amount, as a report's
+ * tables have them; `total` last, as their total rows are (bold, over a rule).
+ */
+export function FigureRows({ label, rows, total }: { label: string; rows: FigureRow[]; total?: FigureRow }) {
+  return (
+    <div className="report-table figure-rows">
+      <table aria-label={label}>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.label}>
+              <td>{r.label}</td>
+              <td className={`num${r.tone ? ` ${r.tone}` : ""}`}>{r.value}</td>
+            </tr>
+          ))}
+          {total && (
+            <tr className="total-row">
+              <td>{total.label}</td>
+              <td className={`num${total.tone ? ` ${total.tone}` : ""}`}>{total.value}</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

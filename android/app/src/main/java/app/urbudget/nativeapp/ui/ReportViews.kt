@@ -359,7 +359,7 @@ internal fun ReportInspection(
         val child = rememberSaveable(saver = ChartPick.Saver) { ChartPick().apply { month = pick.month } }
         // New figures keep the month picked in here while they still have it.
         LaunchedEffect(performance) { child.keepTo(performance) }
-        DetailScreen(stringResource(R.string.reports_performance), stringResource(if (view is BalanceSheetView) R.string.inspect_from_balance else R.string.net_worth),
+        DetailScreen(stringResource(R.string.reports_performance), stringResource(if (view is BalanceSheetView) R.string.inspect_from_balance else R.string.inspect_from_net_worth),
             { pick.performance = false }, actions = {
                 // The report it opens is left as it is now, the performance open, so Back comes back to it.
                 InspectionMenu(!stale, { useSettings(); pick.performance = false }, { export(performance.accounts.map { it.key }) })
@@ -463,12 +463,15 @@ internal class Folds(private val expanded: Set<String>, private val toggle: (Str
 /** A report's choice ([Folds.choice]): what's chosen, and how to choose another. */
 internal class Choice(val value: String, val set: (String) -> Unit)
 
-/** A report list's heading with the order it's in beside it ([SortMenu]). */
+/**
+ * A report list's heading with the order it's in beside it ([SortMenu]). Where the list's own order
+ * would only repeat the heading ("By account", "Account"), [nameDefault] false has it say "Sort".
+ */
 @Composable
-internal fun SortedTitle(title: String, aside: String?, options: List<Pair<String, String>>, order: Choice) {
+internal fun SortedTitle(title: String, aside: String?, options: List<Pair<String, String>>, order: Choice, nameDefault: Boolean = true) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { PanelTitle(title, aside) }
-        SortMenu(options, order.value, order.set, Modifier.padding(start = 8.dp))
+        SortMenu(options, order.value, order.set, Modifier.padding(start = 8.dp), nameDefault)
     }
 }
 
@@ -509,18 +512,22 @@ private fun FoldText(text: String, toggle: () -> Unit, start: Dp = 16.dp) {
         color = ur.accent, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
 }
 
-/** The headline figures, two to a row. */
-internal fun LazyListScope.tileRows(key: String, tiles: List<Tile>) {
-    tiles.chunked(2).forEachIndexed { i, pair ->
-        item(key = "$key:tiles:$i", contentType = "tiles") {
+/** The headline figures, two to a row; with [lead], the first across the row on its own, larger, the rest two to a row under it. */
+internal fun LazyListScope.tileRows(key: String, tiles: List<Tile>, lead: Boolean = false) {
+    tileRowsOf(tiles, lead).forEachIndexed { i, pair ->
+        item(key = "$key:tiles:$i", contentType = if (lead && i == 0) "lead" else "tiles") {
             val dim = LocalDim.current
-            TilePair(pair, reportItem().padding(top = if (i == 0) 12.dp else 10.dp).graphicsLayer { alpha = dim.value })
+            val modifier = reportItem().padding(top = if (i == 0) 12.dp else 10.dp).graphicsLayer { alpha = dim.value }
+            if (lead && i == 0) TileCard(pair.single(), modifier.fillMaxWidth(), lead = true) else TilePair(pair, modifier)
         }
     }
 }
 
+private fun tileRowsOf(tiles: List<Tile>, lead: Boolean) =
+    if (lead && tiles.isNotEmpty()) listOf(tiles.take(1)) + tiles.drop(1).chunked(2) else tiles.chunked(2)
+
 /** The number of lazy items [tileRows] emits. */
-internal fun tileRowCount(tiles: List<Tile>) = (tiles.size + 1) / 2
+internal fun tileRowCount(tiles: List<Tile>, lead: Boolean = false) = tileRowsOf(tiles, lead).size
 
 /**
  * A row of a report's list: its title over a detail line, and its figure. A row that opens its own
@@ -910,7 +917,7 @@ private fun LazyListScope.netWorthBody(v: NetWorthView, folds: Folds, pick: Char
     val order = folds.choice("networth:order", listOf(RowOrder.LISTED, RowOrder.VALUE, RowOrder.CHANGE, RowOrder.NAME), RowOrder.LISTED)
     val rows = orderedRows(month?.let { v.monthRows[it] } ?: v.accounts, order.value)
     card("networth:accounts", rows, { it.key }, "figure", fold = folds.of("networth:accounts"),
-        head = { SortedTitle(stringResource(R.string.reports_by_account), pinnedTitle(v.chart.keys, v.chart.titles, month) ?: v.dates, accountOrders(), order) }) { row, divider ->
+        head = { SortedTitle(stringResource(R.string.reports_by_account), pinnedTitle(v.chart.keys, v.chart.titles, month) ?: v.dates, accountOrders(), order, nameDefault = false) }) { row, divider ->
         FigureRowView(row, null, divider)
     }
 }
@@ -920,11 +927,12 @@ private fun performanceLine(p: PerformanceView): String? =
     Money.joined(listOfNotNull(p.tiles.getOrNull(1)?.let { it.label + " " + it.value }, p.tiles.getOrNull(2)?.value)).ifEmpty { null }
 
 /**
- * The Balance sheet: its four headline figures, the statement (by asset class or by account, in
- * the order chosen), the cash figures, and what the investments did, with their performance a tap away.
+ * The Balance sheet: net worth across the page, what's owned and owed under it, the statement (by
+ * asset class or by account, in the order chosen), how the investments changed, with their
+ * performance a tap away, and the cash, each a card of its own.
  */
 internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, pick: ChartPick) {
-    tileRows("balance", v.tiles.take(4))
+    tileRows("balance", v.tiles, lead = true)
     var visible = true
     val grouping = folds.of("balance:account")
     val order = folds.choice("balance:order", listOf(RowOrder.LISTED, RowOrder.VALUE, RowOrder.CHANGE, RowOrder.NAME), RowOrder.LISTED)
@@ -939,10 +947,10 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
     // A section's "Show all" is one of its rows, on the line that joins them to it.
     val after = nextStyles(statement).mapValues { (_, style) -> if (style == RowStyle.More) RowStyle.Child else style }
     card("balance:statement", statement, { it.key }, "figure", head = {
-        SortedTitle(stringResource(R.string.reports_statement), v.statementAside, if (grouping.open) accountOrders() else listOf(
+        // Listed in the statement's own order, the sort says only that it sorts: the switch under it names the grouping.
+        SortedTitle(stringResource(R.string.reports_statement), v.dates, if (grouping.open) accountOrders() else listOf(
             RowOrder.LISTED to stringResource(R.string.inspect_asset_class), RowOrder.VALUE to stringResource(R.string.ibkr_value),
-            RowOrder.CHANGE to stringResource(R.string.report_change), RowOrder.NAME to stringResource(R.string.name_label)), order)
-        HelpText(v.dates)
+            RowOrder.CHANGE to stringResource(R.string.report_change), RowOrder.NAME to stringResource(R.string.name_label)), order, nameDefault = false)
         Segmented(listOf("kind" to stringResource(R.string.inspect_asset_class), "account" to stringResource(R.string.reports_by_account)),
             if (grouping.open) "account" else "kind", { if ((it == "account") != grouping.open) grouping.toggle() })
     },
@@ -959,19 +967,30 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
             FigureRowView(row, id?.takeIf { it in v.securities }?.let { { pick.account = row.positionAccount; pick.security = it } }, divider && row.style != RowStyle.Section, next = after[row.key])
         }
     }
-    // The cash figures, as rows of their own card rather than more tiles.
-    val cash = v.tiles.drop(4).mapIndexed { i, tile -> FigureRow("cash:$i", tile.label, tile.value, tile.note, tile.tone) }
-    if (cash.isNotEmpty()) card("balance:cash", cash, { it.key }, "figure", head = { PanelTitle(stringResource(R.string.ibkr_cash)) }) { row, divider ->
-        FigureRowView(row, null, divider)
-    }
+    // How the investments changed: start, money put in, gain and value, what the figures can't say under them, then
+    // the way to their performance, which gives the return.
     if (v.performance != null && v.change.isNotEmpty()) {
-        // The gain is a row above it, so the row to the performance gives the return.
         val rate = v.performance.tiles.getOrNull(2)?.let { it.label + " " + it.value }
-        val rows = v.change + FigureRow("performance", Words[R.string.inspect_view_performance], subtitle = rate)
-        card("balance:change", rows, { it.key }, "figure", head = { PanelTitle(stringResource(R.string.inspect_investment_change)) }) { row, divider ->
+        val rows = v.change + listOfNotNull(v.changeNote?.let { FigureRow("change:note", it, style = RowStyle.Note) }) +
+            FigureRow("performance", Words[R.string.inspect_view_performance], subtitle = rate)
+        card("balance:change", rows, { it.key }, "figure", head = { FigureTitle(stringResource(R.string.inspect_investment_change), v.changeTotal) }) { row, divider ->
             FigureRowView(row, if (row.key == "performance") ({ pick.performance = true }) else null, divider)
         }
     } else if (v.performance != null) linkCard("balance:performance", Words[R.string.inspect_view_performance], performanceLine(v.performance)) { pick.performance = true }
+    // The cash on hand, part by part, and how long the budget's would last.
+    if (v.cash.rows.isNotEmpty()) card("balance:cash", v.cash.rows, { it.key }, "figure", head = { FigureTitle(stringResource(R.string.ibkr_cash), v.cash.total) },
+        foot = v.cash.note?.let { note -> { HelpText(note) } }) { row, divider ->
+        FigureRowView(row, null, divider)
+    }
+}
+
+/** A card's title with its figure at the line's end, as a section of Accounts has its total. */
+@Composable
+internal fun FigureTitle(title: String, figure: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), color = ur.text, style = MaterialTheme.typography.titleMedium)
+        Text(figure, Modifier.padding(start = 12.dp), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold, maxLines = 1)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1071,7 +1090,7 @@ private fun LazyListScope.performanceBody(v: PerformanceView, a: ReportActions, 
     card("performance:accounts", rows, { it.key }, "holding", fold = folds.of("performance:accounts"),
         head = { SortedTitle(stringResource(R.string.reports_by_account), pinnedTitle(v.value.keys, v.value.titles, month), listOf(
             RowOrder.LISTED to stringResource(R.string.account_label), RowOrder.VALUE to stringResource(R.string.ibkr_value), RowOrder.GAIN to stringResource(R.string.ibkr_gain),
-            RowOrder.RATE to stringResource(R.string.ibkr_return), RowOrder.NAME to stringResource(R.string.name_label)), order) }) { row, divider ->
+            RowOrder.RATE to stringResource(R.string.ibkr_return), RowOrder.NAME to stringResource(R.string.name_label)), order, nameDefault = false) }) { row, divider ->
         HoldingRow(row, divider, grow = false, Modifier, onClick = live(row.open?.let { account -> a.openHoldings?.let { open -> { open(account) } } }))
     }
     reportNotes("performance", v.notes, a)
