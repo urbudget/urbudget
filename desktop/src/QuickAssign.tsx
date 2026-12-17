@@ -10,6 +10,8 @@ import type { Budget, Summary } from "./types";
 import { getLanguage, msg, t, tn } from "./i18n";
 import { PageProgress, Reveal, SlowSpinner, useOpenWhenReady, usePageData } from "./ui";
 import { useSelectionLimit, type UnderfundedPreview } from "./quickAssignLimit";
+import { MASK } from "./privacy";
+import { RevealButton, useMasked, useReveal } from "./ui/privacy";
 
 type Group = "fund" | "history" | "cleanup";
 export const AUTO_ASSIGN: { mode: string; label: string; group: Group; hint: string }[] = [
@@ -89,8 +91,11 @@ function useAutoAssignPreview(budget: Budget, month: string, ids: string[], limi
   return { preview: page.current ? page.data! : null, shown: page.data ?? null, slow: page.slow, error: !!page.error, retry: page.reload };
 }
 
-/** "+1,234.56" or "−1,234.56", with a real minus sign. */
-const signed = (n: number) => `${n < 0 ? "−" : "+"}${money(Math.abs(n))}`;
+/** "+1,234.56" or "−1,234.56", with a real minus sign; while amounts are hidden, the mask alone (the sign is hidden too). */
+const signed = (n: number, show: (cents: number) => string = money) => {
+  const amount = show(Math.abs(n));
+  return amount === MASK ? amount : `${n < 0 ? "−" : "+"}${amount}`;
+};
 
 export function QuickAssign({
   budget,
@@ -232,7 +237,7 @@ function explain(mode: string, month: string, all: boolean) {
 type Row = Change & { name: string; card: boolean; availableBefore: number; availableAfter: number };
 
 /** The biggest change, told as a sentence with its real amounts. */
-function example(mode: string, month: string, r: Row) {
+function example(mode: string, month: string, r: Row, money: (cents: number) => string) {
   const last = monthOnly(shiftMonth(month, -1));
   const now = monthOnly(month);
   // Each sentence whole, as the order of its parts differs between languages.
@@ -309,6 +314,11 @@ function QuickAssignDialog({
   if (outcome !== undefined) heldOutcome.current = outcome;
   const shownOutcome = outcome !== undefined ? outcome : heldOutcome.current;
   const underfunded = option.mode === "underfunded";
+  // Hide amounts (F16): the preview is a review of money; its eye shows this dialog's figures
+  // until it closes or the window is left.
+  const masked = useMasked();
+  const reveal = useReveal();
+  const shown = (cents: number) => money(cents, { exact: !masked || reveal.revealed });
   const [remember, setRemember] = useState(() => limitControl?.remembered != null);
   const result = usePageData<Summary>(
     "quickAssignResult",
@@ -408,22 +418,27 @@ function QuickAssignDialog({
         </Reveal>
         <Reveal open={!resultError && !!shownOutcome && !!after}>
           <div className="qa-result">
+            {masked && (
+              <div className="masked-block-bar">
+                <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts")} />
+              </div>
+            )}
             <div className="qa-stats">
               <div>
                 <span>{total >= 0 ? t("Assigns") : t("Returns")}</span>
-                <strong className={total > 0 ? "positive" : ""}>{money(Math.abs(total))}</strong>
+                <strong className={total > 0 ? "positive" : ""}>{shown(Math.abs(total))}</strong>
                 <small>{total >= 0 ? t("to categories") : t("from assignments")}</small>
               </div>
               <div>
                 <span>{t("Unassigned")}</span>
-                <strong className={unassignedAfter < 0 ? "negative" : ""}>{money(unassignedAfter)}</strong>
-                <small>{t("now {amount}", { amount: money(readyToAssign) })}</small>
+                <strong className={unassignedAfter < 0 ? "negative" : ""}>{shown(unassignedAfter)}</strong>
+                <small>{t("now {amount}", { amount: shown(readyToAssign) })}</small>
               </div>
               {figures ? (
                 <div>
                   <span>{t("Still needed")}</span>
-                  <strong>{money(figures.remainingNeed)}</strong>
-                  <small>{t("now {amount}", { amount: money(figures.neededBefore) })}</small>
+                  <strong>{shown(figures.remainingNeed)}</strong>
+                  <small>{t("now {amount}", { amount: shown(figures.neededBefore) })}</small>
                 </div>
               ) : (
                 <div>
@@ -436,15 +451,15 @@ function QuickAssignDialog({
             {figures && figures.protected > 0 && (
               <p className="qa-same">
                 {t("{protected} of Unassigned is held for what later months already have assigned, so {capacity} can be assigned safely now.", {
-                  protected: money(figures.protected),
-                  capacity: money(figures.capacity),
+                  protected: shown(figures.protected),
+                  capacity: shown(figures.capacity),
                 })}
               </p>
             )}
             {sample && (
               <p className="qa-example">
                 <span>{t("For example")}</span>
-                {example(option.mode, month, sample)}
+                {example(option.mode, month, sample, shown)}
               </p>
             )}
             {shortfalls.length > 0 && (
@@ -453,7 +468,7 @@ function QuickAssignDialog({
                 <span>
                   {t("Future funding still needs attention: {shortfalls}. Returned money covers these shortfalls before becoming Unassigned.", {
                     shortfalls: shortfalls
-                      .map((s) => t("{month} is short by {amount}", { month: monthOnly(s.month), amount: money(s.amount) }))
+                      .map((s) => t("{month} is short by {amount}", { month: monthOnly(s.month), amount: shown(s.amount) }))
                       .join(getLanguage() === "ar" ? "؛ " : getLanguage() === "ja" || getLanguage() === "zh-Hans" || getLanguage() === "zh-Hant" ? "、" : "; "),
                   })}
                 </span>
@@ -473,13 +488,13 @@ function QuickAssignDialog({
                       {r.name}
                     </span>
                     <span role="cell" className="num">
-                      <span className="muted">{money(r.before)} →</span> {money(r.after)}
+                      <span className="muted">{shown(r.before)} →</span> {shown(r.after)}
                     </span>
                     <span role="cell" className={`num ${r.after > r.before ? "positive" : "muted"}`}>
-                      {signed(r.after - r.before)}
+                      {signed(r.after - r.before, shown)}
                     </span>
                     <span role="cell" className={`num${r.availableAfter < 0 ? " negative" : ""}`}>
-                      {money(r.availableAfter)}
+                      {shown(r.availableAfter)}
                     </span>
                   </div>
                 ))}
@@ -494,7 +509,7 @@ function QuickAssignDialog({
               <p className="qa-warning" role="alert">
                 <AlertTriangle size={15} />
                 <span>
-                  {unassignedAfter < 0 && `${t("This assigns more than you have: Unassigned would be {amount}.", { amount: money(unassignedAfter) })} `}
+                  {unassignedAfter < 0 && `${t("This assigns more than you have: Unassigned would be {amount}.", { amount: shown(unassignedAfter) })} `}
                   {overspent > 0 &&
                     tn(overspent, "{count} category ends up overspent, with Available below 0.00.", "{count} categories end up overspent, with Available below 0.00.")}
                 </span>

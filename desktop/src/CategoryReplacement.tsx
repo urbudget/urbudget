@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
 import { CategoryPicker, Placeholder, READY_TO_ASSIGN } from "./ui";
-import { errorText, money, monthName } from "./format";
+import { errorText, monthName } from "./format";
 import { STALE_PREVIEW, engineCode } from "./engineCodes";
 import type { CategoryReplacementPreview, ReplacementFigures } from "./engineReads";
 import { formatCount, list, t, tn } from "./i18n";
 import { id, type Budget, type Category } from "./types";
+import { RevealButton, RevealScope, useMasked, useMoney, useReveal } from "./ui/privacy";
 
 type Loans = "move" | "unlink";
 /** A new subcategory's ID, as subcategories.rs takes them: `sc-` and an opaque rest. */
@@ -47,6 +48,8 @@ export function DeleteCategory({
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reread, setReread] = useState(0);
+  const masked = useMasked();
+  const reveal = useReveal();
   const replacement = target === READY_TO_ASSIGN ? null : target;
   const same = shown?.sameName ?? [];
   const active = same.find((s) => !s.archived);
@@ -213,6 +216,14 @@ export function DeleteCategory({
           </fieldset>
         )}
         {month && ready && used && (
+          // Hide amounts (F16): the figures to check before deleting are a review of money; its eye
+          // shows them until the dialog closes or the window is left.
+          <RevealScope revealed={reveal.revealed}>
+          {masked && (
+            <div className="masked-block-bar">
+              <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts")} />
+            </div>
+          )}
           <table className="data-table replace-figures" aria-label={t("Before and after, {month}", { month: monthName(month.month) })}>
             <thead>
               <tr>
@@ -228,6 +239,7 @@ export function DeleteCategory({
               <Row label={t("Set aside for card payments")} pick={(f) => f.reserved} before={month.before} after={month.after} />
             </tbody>
           </table>
+          </RevealScope>
         )}
         {changed && (
           <p className="form-error" role="alert">
@@ -263,6 +275,7 @@ function Row({
   before: ReplacementFigures;
   after: ReplacementFigures;
 }) {
+  const money = useMoney();
   return (
     <tr>
       <th scope="row">{label}</th>

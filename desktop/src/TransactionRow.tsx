@@ -30,7 +30,8 @@ import { keyLabel, os } from "./platform";
 import { msg, t, tn } from "./i18n";
 import { purchaseAccount } from "./accounts";
 import { childToSave, subcategoryIndex } from "./categories";
-import { PrivateAmountInput } from "./ui/privacy";
+import { PrivateAmountInput, useMasked } from "./ui/privacy";
+import { MASK } from "./privacy";
 
 /** The flags and their colors' names (translate a name with t() when showing it). */
 export const FLAGS: [string, string][] = [
@@ -305,7 +306,9 @@ export function TransactionEditor({
     [budget.transactions, budget.categories, budget.payees, budget.accounts],
   );
   const known = transfer ? undefined : habits?.get(payee.trim());
-  // Until an amount is typed, the payee's last one shows in the field its money usually goes to.
+  // Until an amount is typed, the payee's last one shows in the field its money usually goes to
+  // (the mask while amounts are hidden: it's still taken with Tab or →, then masked until chosen).
+  const masked = useMasked();
   const [amountTyped, setAmountTyped] = useState(false);
   const suggestion =
     known?.amount && !lines && !amountTyped && !outflow && !inflow
@@ -664,7 +667,7 @@ export function TransactionEditor({
   const suggested = (field: string) =>
     suggestion?.field === field
       ? {
-          placeholder: suggestion.text,
+          placeholder: masked ? MASK : suggestion.text,
           className: "num-input suggested",
         }
       : null;
