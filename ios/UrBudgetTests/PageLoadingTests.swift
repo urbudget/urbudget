@@ -305,12 +305,13 @@ import XCTest
         XCTAssertNil(NeedsCategoryKeep.counts(key, keep: keep))
     }
 
-    /// A month's list takes the count it's given, and reads the transactions only without one.
+    /// A month's list takes the engine's count it's given, and never counts the transactions
+    /// itself: without one, it says nothing rather than a count of its own.
     func testAMonthsListTakesTheCountItIsGiven() {
         let budget: JSON = ["currency": "USD", "accounts": [["id": "checking", "kind": "cash"]],
                             "transactions": [["id": "t", "date": "2020-01-15", "accountId": "checking", "amount": -500, "splits": [["amount": -500]]]]]
-        XCTAssertEqual(buildBudgetModel(budget: budget, summary: [:], month: "2020-01").needsCategory, Uncategorized.Counts(total: 1, amount: 500, byAccount: ["checking": 1]))
-        XCTAssertEqual(buildBudgetModel(budget: budget, summary: [:], month: "2020-01", needsCategory: Uncategorized.Counts(total: 7)).needsCategory.total, 7)
+        XCTAssertNil(buildBudgetModel(budget: budget, summary: [:], month: "2020-01").needsCategory)
+        XCTAssertEqual(buildBudgetModel(budget: budget, summary: [:], month: "2020-01", needsCategory: Uncategorized.Counts(total: 7)).needsCategory?.total, 7)
     }
 
     // MARK: Approving what waits

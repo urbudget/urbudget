@@ -34,6 +34,7 @@ import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.EditReview
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.accountBadges
 import app.urbudget.nativeapp.records
 import kotlinx.coroutines.launch
@@ -69,10 +70,10 @@ private data class AccountLine(val id: String, val account: JSONObject, val name
 
 private data class AccountSection(val key: String, val name: String, val lines: List<AccountLine>, val total: Long, val totalText: String)
 
-private suspend fun accountSections(budget: JSONObject, summary: JSONObject?, today: String): List<AccountSection> {
+private suspend fun accountSections(budget: JSONObject, summary: JSONObject?, needs: Uncategorized.Counts?): List<AccountSection> {
     val currency = budget.text("currency")
     val balances = summary?.rows("accounts")?.associate { it.text("id") to it.optLong("balance") }
-    val badges = accountBadges(budget, today)
+    val badges = accountBadges(budget, needs)
     val loans = budget.rows("loans").map { it.text("accountId") }.toSet()
     val all = budget.rows("accounts")
     fun line(account: JSONObject): AccountLine {
@@ -106,7 +107,7 @@ private const val AccountsPage = "accounts"
 /** Works the Accounts page out ahead while another is open (App.kt), as the page itself keeps it. */
 internal fun warmAccounts(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, language: Any?) {
     val today = LocalDate.now().toString()
-    vm.warm(AccountsPage, language to today, listOf(budget, summary)) { accountSections(budget, summary, today) }
+    vm.warm(AccountsPage, language to today, listOf(budget, summary)) { accountSections(budget, summary, vm.needsCategory(today)) }
 }
 
 /**
@@ -120,9 +121,9 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
     val identity = remember { vm.state.value.budgetIdentity.orEmpty() }
     var folded by remember(identity) { mutableStateOf(AccountSectionMemory.get(identity)) }
     // Opens on the accounts as last worked out (or as worked out ahead, App.kt), updated in place.
-    // As of a day: what's to approve and what needs a category are counted to today.
+    // As of a day: what needs a category is the engine's set through today.
     val today = LocalDate.now().toString()
-    val page = rememberPage(vm, AccountsPage, languageKey() to today, budget, summary) { accountSections(budget, summary, today) }
+    val page = rememberPage(vm, AccountsPage, languageKey() to today, budget, summary) { accountSections(budget, summary, vm.needsCategory(today)) }
     val sections = page.value
     val undo = stringResource(R.string.common_undo)
     val toasts = LocalToasts.current

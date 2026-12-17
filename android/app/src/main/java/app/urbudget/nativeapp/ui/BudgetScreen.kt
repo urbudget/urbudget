@@ -119,7 +119,16 @@ internal fun orderedGroups(budget: JSONObject, include: (JSONObject) -> Boolean 
  * category drill adds the subcategory choice it was on ([app.urbudget.nativeapp.SubcategoryChoice]).
  */
 internal data class RegisterTarget(val category: String = "", val account: String = "", val from: String = "", val through: String = "", val search: String = "",
-                                   val subcategory: String = "")
+                                   val subcategory: String = "") {
+    companion object {
+        /**
+         * Exactly what a Needs-a-category count counts on [day] (the engine's set): the chip, dated
+         * through the day. Searching for it without a date still finds what's dated later.
+         */
+        fun needsCategory(day: String = ""): RegisterTarget =
+            RegisterTarget(category = "__none", through = day.ifBlank { java.time.LocalDate.now().toString() })
+    }
+}
 
 /**
  * The budget on a phone, as YNAB's app lays it out: Unassigned as a solid banner, then each group a
@@ -204,7 +213,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // changes in one frame: never a month's name over an empty page, nor over another month's rows.
     // Totals that couldn't be had leave the month's last good model on screen, said to be so.
     val page = rememberPage(vm, BudgetPage, month to languageKey(), *budgetKeys(budget, summary), steps = ::sameLanguage) {
-        traced("ui.budgetModel") { buildBudgetModel(budget, summary ?: error(Words[R.string.budget_unavailable_detail]), month) }
+        val needs = vm.needsCategory()
+        traced("ui.budgetModel") { buildBudgetModel(budget, summary ?: error(Words[R.string.budget_unavailable_detail]), month, needs) }
     }
     // The month the page draws: [month] once its model is ready, the month being left until then.
     // Everything drawn from the model goes by it; what's asked of the engine (sheets, stepping on) goes by [month].
@@ -378,7 +388,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         buildSet {
             if (shownMonth != current) add("today")
             if (m.futureAssigned != 0L || m.shortfalls.isNotEmpty()) add("future")
-            if (m.needsCategory.total > 0) add("needs")
+            if ((m.needsCategory?.total ?: 0) > 0) add("needs")
             if ((counts["overspent"] ?: 0) > 0 && filter == "all") add("overspent")
             if (m.monthNote != null && filter == "all") add("note")
             if (m.uncategorized < 0 && (filter == "all" || filter == "overspent")) add("uncategorized")
@@ -473,7 +483,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // above it, the note steps aside, unless a later month is short (a warning the tip doesn't give).
         val futureNote = (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) && (shownTip?.id != "ahead" || shown.shortfalls.isNotEmpty())
         val leading = listOf(shownMonth != current, !noAccounts || shown.rta != 0L, futureNote,
-            shown.needsCategory.total > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
+            (shown.needsCategory?.total ?: 0) > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
             shownJourney != null, practicing)
         KeepAtTop(budgetList, leading)
         LazyColumn(Modifier.fillMaxSize().then(if (wide) Modifier.padding(horizontal = 10.dp) else Modifier).testTag("budget-list").tourTarget(TourStops.LIST), state = budgetList, contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
@@ -531,11 +541,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                 Notice(text, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp).animateContentSize(), tone = if (shown.shortfalls.isNotEmpty()) "negative" else "info",
                     icon = if (shown.shortfalls.isNotEmpty()) Icons.Outlined.WarningAmber else Icons.Outlined.Info)
             }
-            if (shown.needsCategory.total > 0) item(key = "needs", contentType = "notice") {
-                val n = shown.needsCategory.total
-                Notice(countText(R.plurals.needs_category_notice, n, money(shown.needsCategory.amount, currency)),
+            val needs = shown.needsCategory
+            if (needs != null && needs.total > 0) item(key = "needs", contentType = "notice") {
+                Notice(countText(R.plurals.needs_category_notice, needs.total, money(needs.amount, currency)),
                     pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp).animateContentSize(), tone = "attention", action = stringResource(R.string.common_review),
-                    onAction = { onTransactions(RegisterTarget(category = "__none")) })
+                    onAction = { onTransactions(RegisterTarget.needsCategory(needs.day)) })
             }
             val overspent = counts["overspent"] ?: 0
             if (overspent > 0 && filter == "all") item(key = "overspent", contentType = "notice") {
@@ -672,14 +682,16 @@ private fun budgetKeys(budget: JSONObject, summary: JSONObject?): Array<Any?> =
 internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, month: String, language: Any?, open: Boolean) {
     val shown = runCatching { YearMonth.parse(month) }.getOrNull() ?: return
     if (!open && summary != null) vm.warm(BudgetPage, month to language, budgetKeys(budget, summary).toList(), lane = "$BudgetPage:this") {
-        traced("ui.budgetModel") { buildBudgetModel(budget, summary, month) }
+        val needs = vm.needsCategory()
+        traced("ui.budgetModel") { buildBudgetModel(budget, summary, month, needs) }
     }
     for ((lane, next) in listOf("before" to shown.minusMonths(1), "after" to shown.plusMonths(1))) {
         val other = next.toString()
         vm.warm(BudgetPage, other to language, budgetKeys(budget, summary).toList(), lane = "$BudgetPage:$lane") {
             val today = java.time.LocalDate.now().toString()
             val totals = vm.await("calculate", JSONObject().put("month", other).put("asOfMonth", today.take(7)).put("asOfDate", today)).getOrThrow()
-            traced("ui.budgetModel") { buildBudgetModel(budget, totals, other) }
+            val needs = vm.needsCategory(today)
+            traced("ui.budgetModel") { buildBudgetModel(budget, totals, other, needs) }
         }
     }
 }

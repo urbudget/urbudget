@@ -27,6 +27,12 @@ struct RegisterTarget: Hashable {
     /// A status (`RegisterIndex.Filter.status`) or flag (`__any`) the register starts on.
     var status = ""
     var flag = ""
+
+    /// Exactly what a Needs-a-category count counts on `day` (the engine's set): the chip, dated
+    /// through the day. Searching for it without a date still finds what's dated later.
+    static func needsCategory(on day: String) -> RegisterTarget {
+        RegisterTarget(category: NeedsCategory, through: day.isEmpty ? Dates.today : day)
+    }
 }
 
 /// A request to move money: the category it starts from, and whether money goes to or comes from another.
@@ -98,18 +104,15 @@ extension PageWarm {
 }
 
 /// A month's list worked out off the main thread, from the budget as it was when asked for. What
-/// needs a category is the count kept for that snapshot; where there's none yet, it's counted
+/// needs a category is the engine's set kept for that snapshot; where there's none yet, it's read
 /// with this list and kept, so the next month opened has it.
 @MainActor private func loadBudgetModel(_ store: BudgetStore, budget: JSON, summary: JSON, month: String,
                                         counted key: NeedsCategoryKeep.Key) async -> BudgetModel {
-    let known = NeedsCategoryKeep.counts(key)
-    let model = await Task.detached(priority: .userInitiated) {
+    // Read for the snapshot this list is of: one that has moved on since keeps its own.
+    let known = key == NeedsCategoryKeep.key(store) ? await NeedsCategoryKeep.load(store) : NeedsCategoryKeep.counts(key)
+    return await Task.detached(priority: .userInitiated) {
         buildBudgetModel(budget: budget, summary: summary, month: month, needsCategory: known)
     }.value
-    // Kept while the budget still stands as it was counted: a count that arrives late doesn't
-    // take a newer one's place.
-    if known == nil, key == NeedsCategoryKeep.key(store) { NeedsCategoryKeep.keep(model.needsCategory, for: key) }
-    return model
 }
 
 /// The budget, as YNAB's app lays it out on a phone: Unassigned as a solid banner, then each group a
@@ -441,7 +444,7 @@ struct BudgetView: View {
             if let category { show(.category(category, assign: true)) } else { sheet = .unassigned }
         case "target":
             if let category { show(.categoryPage(category, .target)) }
-        case "categorize": path.append(RegisterTarget(category: NeedsCategory))
+        case "categorize": path.append(.needsCategory(on: Dates.today))
         case "reconcile":
             if let account { sheet = .reconcile(account) }
         // The first month's adds: the form's tour starts by itself the first time.
@@ -542,16 +545,12 @@ struct BudgetView: View {
 
     /// The month's list as the budget stands, worked out here and now: quick enough for a month's
     /// categories, so a new month opens on its own figures. What needs a category isn't the
-    /// month's: it's the count kept for the snapshot (`NeedsCategoryKeep`), which reading every
-    /// transaction for would hold the month's first frame back.
+    /// month's: it's the engine's set kept for the snapshot (`NeedsCategoryKeep`). Before it has
+    /// been read for this snapshot, the list is the load's, which reads it.
     private static func model(_ store: BudgetStore) -> BudgetModel? {
-        guard let budget = store.budget, let summary = store.summary else { return nil }
-        let key = NeedsCategoryKeep.key(store)
-        let known = NeedsCategoryKeep.counts(key)
-        let built = buildBudgetModel(budget: budget, summary: summary, month: store.month, needsCategory: known)
-        // Nothing has counted it for this snapshot yet: counted here this once, and kept.
-        if known == nil { NeedsCategoryKeep.keep(built.needsCategory, for: key) }
-        return built
+        guard let budget = store.budget, let summary = store.summary,
+              let known = NeedsCategoryKeep.counts(NeedsCategoryKeep.key(store)) else { return nil }
+        return buildBudgetModel(budget: budget, summary: summary, month: store.month, needsCategory: known)
     }
 
     @ViewBuilder private var content: some View {
@@ -642,9 +641,9 @@ struct BudgetView: View {
                     Notice(text: futureText(model, currency), tone: model.shortfalls.isEmpty ? "info" : "negative",
                            icon: model.shortfalls.isEmpty ? "info.circle.fill" : "exclamationmark.triangle.fill")
                 }
-                if model.needsCategory.total > 0 {
-                    Notice(text: needsCategoryText(model.needsCategory.total, money(model.needsCategory.amount, currency)),
-                           tone: "attention", icon: "tag.fill", action: String(localized: "Review")) { path.append(RegisterTarget(category: NeedsCategory)) }
+                if let needs = model.needsCategory, needs.total > 0 {
+                    Notice(text: needsCategoryText(needs.total, money(needs.amount, currency)),
+                           tone: "attention", icon: "tag.fill", action: String(localized: "Review")) { path.append(.needsCategory(on: needs.day)) }
                 }
                 if overspent > 0 && filter == "all" {
                     // The assistant opens with the request in its field, for the person to send.

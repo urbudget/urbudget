@@ -60,7 +60,8 @@ struct BudgetModel: Equatable, Sendable {
     var groups: [GroupModel]
     var uncategorized: Int64
     var uncategorizedCredit: Int64
-    var needsCategory: Uncategorized.Counts
+    /// The engine's Needs-a-category set through today, or nil until it has been read.
+    var needsCategory: Uncategorized.Counts?
     var shortfalls: [(month: String, amount: Int64)]
     var futureAssigned: Int64
     var futureReadyToAssign: Int64
@@ -128,10 +129,9 @@ func orderedGroups(_ budget: JSON, include: (JSON) -> Bool = { _ in true }) -> [
 }
 
 /// What needs a category in the whole budget, kept for the budget as it stands. Every month's
-/// list shows the same count, and counting it reads every transaction: kept, it's counted once
-/// for a snapshot rather than again with each month's list, so a month opened for the first time
-/// works out only its own categories. An edit is another snapshot, counted afresh; so is the next
-/// day, when a transaction dated ahead comes due.
+/// list shows the same count, the engine's one set (`needsCategory`): kept, it's read once for a
+/// snapshot rather than again with each month's list. An edit is another snapshot, read afresh;
+/// so is the next day, when a transaction dated ahead comes due.
 @MainActor enum NeedsCategoryKeep {
     /// What a count is for: the open budget, its snapshot and the day.
     struct Key: Equatable {
@@ -152,12 +152,23 @@ func orderedGroups(_ budget: JSON, include: (JSON) -> Bool = { _ in true }) -> [
     static func keep(_ counts: Uncategorized.Counts, for key: Key, in pages: PageKeep? = nil) {
         (pages ?? .shared).keep(name, scope: "", version: key.version, owner: key.owner, counts)
     }
+
+    /// The count for the budget as it stands today: kept, or read from the engine's one set
+    /// (`needsCategory`, attention.rs) through the local day and kept while the budget still
+    /// stands as it was read. Nil when the engine couldn't say: never counted any other way.
+    static func load(_ store: BudgetStore) async -> Uncategorized.Counts? {
+        let key = key(store)
+        if let known = counts(key) { return known }
+        guard let read = try? await store.query("needsCategory", ["asOfDate": .string(key.version.today)]) else { return nil }
+        let counts = Uncategorized.Counts(read: read)
+        if key == Self.key(store) { keep(counts, for: key) }
+        return counts
+    }
 }
 
 /// Builds the list's model off the main thread, once per budget snapshot and month.
-/// `needsCategory`: what needs a category in the whole budget, where it has already been counted
-/// for this snapshot (`NeedsCategoryKeep`). Counting it reads every transaction, which nothing
-/// else in a month's list does.
+/// `needsCategory`: what needs a category in the whole budget, the engine's set read for this
+/// snapshot (`NeedsCategoryKeep`), or nil when it hasn't been: the list never counts it itself.
 func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory: Uncategorized.Counts? = nil) -> BudgetModel {
     let currency = budget.text("currency")
     let monthFirst = budget.text("dateFormat") == "mdy"
@@ -221,7 +232,7 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
     return BudgetModel(
         readyToAssign: summary.long("readyToAssign"), groups: groups,
         uncategorized: summary.long("uncategorized"), uncategorizedCredit: summary.long("uncategorizedCredit"),
-        needsCategory: needsCategory ?? Uncategorized(budget: budget).counts(budget),
+        needsCategory: needsCategory,
         shortfalls: summary.rows("futureShortfalls").map { ($0.text("month"), $0.long("amount")) },
         futureAssigned: summary.long("futureAssigned"), futureReadyToAssign: summary.long("futureReadyToAssign"),
         monthNote: note?.isEmpty == false ? note : nil,

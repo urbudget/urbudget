@@ -32,6 +32,7 @@ import type { UnderfundedPreview } from "./quickAssignLimit";
 import type { ForecastTreatment } from "./forecastTreatment";
 import type { PayeeChoices } from "./payeeChoice";
 import type { SubcategoryRequest } from "./reports/subcategoryBreakdown";
+import type { Attention, ClientAttentionState, NeedsCategory } from "./needsCategory";
 export const desktop = isTauri();
 
 // The engine writes the templates in its language, so they're asked once it has the window's and
@@ -248,6 +249,12 @@ export const api = {
    * figures are (a loan minimum past due). */
   guideExplain: (budget: Budget, month: string, subject: ExplainSubject, signal?: AbortSignal) =>
     engineLanguageSet().then(() => read<Explanation>(budget, "guide_explain", { month, subject, asOfDate: today() }, signal)),
+  /** What needs a category through `asOfDate`, the local day: the one set every count uses (attention.rs). */
+  needsCategory: (budget: Budget, asOfDate: string, signal?: AbortSignal) =>
+    read<NeedsCategory>(budget, "needs_category", { asOfDate }, signal),
+  /** What needs attention on `asOfDate`, in groups that never add up (attention.rs); `client` adds this app's own. */
+  attention: (budget: Budget, asOfDate: string, params: { horizonDays?: number; client?: ClientAttentionState; budgetId?: string } = {}, signal?: AbortSignal) =>
+    engineLanguageSet().then(() => read<Attention>(budget, "attention", { asOfDate, params }, signal)),
   /** Which practice tasks the budget shows done (guide/practice.rs). */
   guideTasks: (budget: Budget, month: string, signal?: AbortSignal) => read<TaskState[]>(budget, "guide_tasks", { month }, signal),
   /** The first month's milestones, or null on a budget that isn't new (guide/journey.rs). */

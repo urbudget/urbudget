@@ -82,11 +82,45 @@ class UncategorizedTest {
 
     private fun lineUnassigned(t: JSONObject) = test.unassigned(t, t.getJSONArray("splits").getJSONObject(0))
 
-    @Test fun countsByBudgetAccount() {
-        val b = JSONObject(budget.toString()).put("transactions", JSONArray().put(tx("checking", -500, null)).put(tx("loan", 300, null, transfer = "card")).put(tx("checking", -100, "food")))
-        val counts = test.counts(b)
-        assertEquals(2, counts.total)
-        assertEquals(800L, counts.amount)
-        assertEquals(mapOf("checking" to 1, "card" to 1), counts.byAccount)
+    /**
+     * The engine's one set (shared/fixtures/needs-category.json, attention.rs): counts are read from
+     * its answer, and the row label's rule marks exactly its transactions and lines. The first seven
+     * cases are the search review's measured ones (S04).
+     */
+    @Test fun theRowLabelMarksExactlyTheEnginesSet() {
+        val fixture = JSONObject(java.io.File("../../shared/fixtures/needs-category.json").readText())
+        val day = fixture.getString("asOfDate")
+        val cases = fixture.getJSONArray("cases")
+        val counts = ArrayList<Int>()
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val name = case.getString("name")
+            val b = case.getJSONObject("budget")
+            val read = Uncategorized.Counts.of(case.getJSONObject("read"))
+            counts += read.total
+            assertEquals(name, day, read.day)
+            val rule = Uncategorized(b, day)
+            val transactions = b.getJSONArray("transactions")
+            val all = (0 until transactions.length()).map { transactions.getJSONObject(it) }
+            assertEquals(name, read.ids.sorted(), all.filter { rule.needs(it) }.map { it.getString("id") }.sorted())
+            val entries = case.getJSONObject("read").getJSONArray("transactions")
+            for (t in all) {
+                val entry = (0 until entries.length()).map { entries.getJSONObject(it) }.firstOrNull { it.getString("transactionId") == t.getString("id") }
+                val lines = entry?.getJSONArray("lines")?.let { l -> (0 until l.length()).map { l.getJSONObject(it).getInt("ordinal") } }.orEmpty()
+                val splits = t.getJSONArray("splits")
+                assertEquals(name, lines, (0 until splits.length()).filter { rule.needs(t, splits.getJSONObject(it)) })
+            }
+            // Its count by the budget account it spends is the engine's, as the account badges show it.
+            assertEquals(name, read.total, read.ids.size)
+        }
+        assertEquals(listOf(0, 0, 1, 1, 0, 1, 0), counts.take(7))
+        val several = Uncategorized.Counts.of(cases.getJSONObject(9).getJSONObject("read"))
+        assertEquals(mapOf("checking" to 1, "card" to 1), several.byAccount)
+        assertEquals(900L, several.amount)
+    }
+
+    @Test fun aCountOpensExactlyWhatItCounts() {
+        assertEquals(app.urbudget.nativeapp.ui.RegisterTarget(category = "__none", through = "2026-12-17"),
+            app.urbudget.nativeapp.ui.RegisterTarget.needsCategory("2026-12-17"))
     }
 }

@@ -4,12 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { today, type Budget, type LoanTerms } from "./types";
 import type { LoanRead } from "./loanQuote";
 
-/** The engine's quote for the loan (loanSummary), as loan_reads.rs gives it. */
+/** The engine's quote for the loan (loanSummary), as loan_reads.rs gives it: with nothing to repair, no `repairs` key. */
 const quote = (over: Partial<LoanRead> = {}): LoanRead => ({
   loanAccountId: "loan", asOfDate: today(), basis: "terms", state: "ready", balance: 1200000, owed: 1200000,
   estimate: { regularMonthly: 100000, firstDueDate: "2026-11-01", firstRemaining: 100000, payoffDate: "2027-10-01", paymentsLeft: 13,
     lastAmount: 41234, remainingInterest: 41234, remainingFees: 0 },
-  funded: null, remaining: null, reviews: [], repairs: [], ids: { loanAccountId: "loan" }, incomplete: false, previewKey: "lp1:x", ...over,
+  funded: null, remaining: null, reviews: [], ids: { loanAccountId: "loan" }, incomplete: false, previewKey: "lp1:x", ...over,
 });
 const api = vi.hoisted(() => ({ loanRead: vi.fn() }));
 vi.mock("./bridge", () => ({ api }));

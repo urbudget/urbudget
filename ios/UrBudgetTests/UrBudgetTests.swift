@@ -851,3 +851,95 @@ final class RegisterSidesTests: XCTestCase {
         XCTAssertFalse(TransactionsList.picksAtOnce(rows: 20_000))
     }
 }
+
+/// Needs a category is the engine's one set (attention.rs `needsCategory`): the count Budget's
+/// notice, the account badges and the register's drill-down all take. The search review's seven
+/// measured cases, read through the same command the app calls, and the row label's line rule
+/// agreeing with the set on every entered transaction (S04).
+final class NeedsCategorySetTests: XCTestCase {
+    private let today = "2026-12-17"
+
+    private func budget(_ transactions: [JSON], savings: String = "cash", foodName: String = "Groceries") -> JSON {
+        ["schemaVersion": 2, "name": "Test", "currency": "USD", "assignments": [],
+         "accounts": [["id": "checking", "name": "Checking", "kind": "cash", "openingBalance": 100000, "archived": false],
+                      ["id": "savings", "name": "Savings", "kind": .string(savings), "openingBalance": 0, "archived": false]],
+         "categories": [["id": "food", "name": .string(foodName), "group": "Everyday", "target": 0]],
+         "transactions": .array(transactions)]
+    }
+
+    private func small(date: String? = nil, category: JSON = .null, unassigned: Bool? = nil) -> JSON {
+        var split: JSON = ["categoryId": category, "amount": -2000]
+        if let unassigned { split["unassigned"] = .bool(unassigned) }
+        return ["id": "small", "date": .string(date ?? today), "accountId": "checking", "payee": "Maple Market", "memo": "",
+                "amount": -2000, "status": "cleared", "splits": [split]]
+    }
+
+    private let legs: JSON = ["id": "legs", "date": "2026-12-14", "accountId": "checking", "payee": "Move funds", "memo": "", "amount": -5000,
+                              "status": "cleared", "splits": [["categoryId": .null, "amount": -2000, "transferAccountId": "savings", "transferStatus": "cleared"],
+                                                              ["categoryId": .null, "amount": -3000, "transferAccountId": "savings", "transferStatus": "uncleared"]]]
+
+    private func read(_ b: JSON) throws -> Uncategorized.Counts {
+        Uncategorized.Counts(read: try NativeCore.engine("needsCategory", budget: b, params: ["asOfDate": .string(today)]))
+    }
+
+    func testTheSevenMeasuredCasesCountTheSameAsTheEngine() throws {
+        var tracked = small()
+        tracked["accountId"] = "savings"; tracked["amount"] = 2000; tracked["transferAccountId"] = "checking"; tracked["transferStatus"] = "cleared"
+        tracked["splits"] = [["categoryId": .null, "amount": 2000]]
+        let cases: [(String, JSON, Int)] = [
+            ("the two-leg Checking → Savings move with a categorized purchase", budget([legs, small(date: "2026-12-05", category: "food")]), 0),
+            ("only the two-leg move", budget([legs]), 0),
+            ("an outflow from Checking recorded on a tracking account", budget([tracked], savings: "tracking"), 1),
+            ("a placeholder named Uncategorized", budget([small(category: "food")], foodName: "Uncategorized"), 1),
+            ("missing a category tomorrow", budget([small(date: "2026-12-18")]), 0),
+            ("missing a category today", budget([small()]), 1),
+            ("left for Unassigned on purpose", budget([small(unassigned: true)]), 0),
+        ]
+        for (name, b, expected) in cases {
+            let set = try read(b)
+            XCTAssertEqual(set.total, expected, name)
+            XCTAssertEqual(set.day, today, name)
+            // The row's label says so for exactly the transactions in the set.
+            let rule = Uncategorized(budget: b, today: today)
+            let labelled = b.rows("transactions").filter { rule.needs($0) }.map { $0.text("id") }
+            XCTAssertEqual(labelled, set.ids, name)
+            // What the drill-down opens: the chip, dated through the day.
+            XCTAssertEqual(RegisterTarget.needsCategory(on: set.day), RegisterTarget(category: NeedsCategory, through: today), name)
+        }
+        // The tracking account's entry spends Checking: Checking's row carries the badge.
+        let badges = AccountBadges(budget: cases[2].1, needs: try read(cases[2].1))
+        XCTAssertEqual(badges.uncategorized, ["checking": 1])
+        XCTAssertEqual(try read(cases[5].1).amount, 2000)
+    }
+
+    /// Every case of shared/fixtures/needs-category.json: the engine still gives its answer, and the
+    /// row label's rule marks exactly its transactions and lines.
+    func testTheRowLabelMarksExactlyTheEnginesSetInTheSharedCases() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "needs-category", withExtension: "json"))
+        let fixture = try JSON.parse(Data(contentsOf: url))
+        let day = fixture.text("asOfDate")
+        var counts: [Int] = []
+        for c in fixture.rows("cases") {
+            let name = c.text("name"), b = c["budget"]
+            let answer = try NativeCore.engine("needsCategory", budget: b, params: ["asOfDate": .string(day)])
+            XCTAssertEqual(answer, c["read"], name)
+            let set = Uncategorized.Counts(read: c["read"])
+            counts.append(set.total)
+            let rule = Uncategorized(budget: b, today: day)
+            XCTAssertEqual(b.rows("transactions").filter { rule.needs($0) }.map { $0.text("id") }.sorted(), set.ids.sorted(), name)
+            for t in b.rows("transactions") {
+                let lines = c["read"].rows("transactions").first { $0.text("transactionId") == t.text("id") }?.rows("lines").map { Int($0.long("ordinal")) } ?? []
+                XCTAssertEqual(t.rows("splits").enumerated().filter { rule.needs(t, $0.element) }.map(\.offset), lines, name)
+            }
+        }
+        XCTAssertEqual(Array(counts.prefix(7)), [0, 0, 1, 1, 0, 1, 0])
+    }
+
+    func testAStartingBalanceNeverNeedsACategory() throws {
+        var opening = small()
+        opening["payee"] = "Starting Balance"; opening["startingBalance"] = true
+        let b = budget([opening])
+        XCTAssertEqual(try read(b).total, 0)
+        XCTAssertFalse(Uncategorized(budget: b, today: today).needs(opening))
+    }
+}

@@ -696,7 +696,7 @@ struct MainTabs: View {
             if link.route != .budget { actions.budgetRequest = link }
             tab = .budget
         case .uncategorized:
-            register = RegisterTarget(category: NeedsCategory)
+            register = .needsCategory(on: Dates.today)
             registerShown += 1
             tab = .transactions
         case .scheduled:

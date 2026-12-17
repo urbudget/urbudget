@@ -18,6 +18,8 @@ export type Filters = {
   terms: Term[];
   range: DateRange;
   reportQuery?: LineQuery;
+  /** Entered transactions only, no upcoming entries: the list a Needs-a-category count opens. */
+  entered?: boolean;
 };
 export const emptyFilters = (): Filters => ({
   text: "",

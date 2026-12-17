@@ -61,7 +61,7 @@ import { GuideHost } from "./Guide";
 import { LearnPage } from "./GuideLearn";
 import { PracticeBar } from "./GuideHabit";
 import { checkinReturn, GuideActionsContext, usePracticeId, type GuideActions, type PageTour } from "./guideState";
-import { uncategorizedCounts } from "./uncategorized";
+import { useNeedsCategory } from "./needsCategory";
 import { getPref, resetLayout, usePref } from "./prefs";
 import { TitleBar, customTitleBar } from "./WindowControls";
 import { keyLabel } from "./platform";
@@ -607,7 +607,7 @@ export default function App() {
   const guideActions: GuideActions = {
     categorize: () => {
       setAccountId("all");
-      setRegisterFilter({ uncategorized: true });
+      setRegisterFilter({ needsCategoryOn: today() });
       setPage("transactions");
       categorizing.current = true;
     },
@@ -636,9 +636,10 @@ export default function App() {
   }, [dialog?.type]);
   // Its Categorize: back once nothing needs a category, or on leaving the list of what does.
   const categorizing = useRef(false);
-  const waiting = useMemo(() => (budget ? uncategorizedCounts(budget).total : 0), [budget?.transactions, budget?.accounts, budget?.categories]);
+  // The one Needs-a-category set (needsCategory.ts); while it isn't known yet, nothing is done.
+  const waiting = useNeedsCategory(budget)?.count;
   useEffect(() => {
-    if (!categorizing.current || (page === "transactions" && accountId === "all" && waiting > 0)) return;
+    if (!categorizing.current || (page === "transactions" && accountId === "all" && (waiting ?? 1) > 0)) return;
     categorizing.current = false;
     checkinReturn.done();
   }, [page, accountId, waiting]);
