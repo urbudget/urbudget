@@ -53,6 +53,7 @@ internal object HoldingsPage {
      * the decimals the statement gave it, and left to right in an Arabic line too.
      */
     fun amountIn(amount: String, currency: String): String {
+        if (AmountPrivacy.hidden) return AmountPrivacy.MASK
         val code = currency.trim().uppercase(Locale.ROOT)
         val plain = amount.trim().toBigDecimalOrNull()?.toPlainString() ?: return Money.ltr("${amount.trim()} $code".trim())
         val parts = plain.removePrefix("-").split('.')
@@ -196,6 +197,8 @@ internal object HoldingsPage {
     /** A holding's own line: its symbol when that adds to its name, then "120.5 × 141.9087 USD". */
     fun line(row: JSONObject): String {
         val shown = shownSymbol(row.optString("symbol"), row.optString("name"))?.let { "$it · " }.orEmpty()
+        // Quantity times price is the holding's worth: while amounts are hidden, a mask (AmountPrivacy).
+        if (AmountPrivacy.hidden) return "$shown${AmountPrivacy.MASK}"
         return "$shown${Investments.plain(row.optString("quantity"))} × ${Investments.plain(row.optString("price"))} ${row.optString("currency")}"
     }
 }

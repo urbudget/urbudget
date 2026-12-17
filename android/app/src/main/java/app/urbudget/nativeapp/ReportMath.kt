@@ -86,6 +86,8 @@ private fun roundDiv(total: Long, n: Int): Long = Math.round(total.toDouble() / 
 
 /** Axis label for an amount in cents: 0, 950, 1.5K, 12K, 1.2M. */
 fun compactMoney(cents: Double, decimal: String = Money.decimalMark()): String {
+    // Hidden amounts (AmountPrivacy): an axis says nothing either; the chart itself is concealed.
+    if (AmountPrivacy.hidden) return AmountPrivacy.MASK
     val v = cents / 100 + 0.0
     val size = abs(v)
     fun part(n: Double, digits: Int) = fixed(n, digits).replace(Regex("\\.0+$"), "").replace(".", decimal)
@@ -341,7 +343,7 @@ class ReportBudget(
     fun colorOf(group: String): Int = spendingGroups.indexOf(group).let { if (it in 0..6) it else ReportColors.OTHER }
     fun accountName(id: String?): String = accountsById[id]?.name.orEmpty()
     /** The currency over a money axis, unless amounts are shown without one. */
-    val axisUnit: String? = Money.format(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
+    val axisUnit: String? = Money.exact(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
 }
 
 /** Groups in the budget's order, then in the order their first category appears. */

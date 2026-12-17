@@ -404,6 +404,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // may put the app away meanwhile: started again with a file chosen, it has nothing held, and makes
     // the export again from what the list shows once its lines are back.
     var csv by remember { mutableStateOf("") }
+    // Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         val made = csv
         if (uri != null) scope.launch {
@@ -526,7 +529,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                         FilterPill(stringResource(R.string.flag_flagged), flagFilter == "__any", { flagFilter = if (flagFilter == "__any") "" else "__any" }, Icons.Outlined.Flag)
                         // The export is of what the list shows: an account's own transactions, and with a search or a filter on, the lines it leaves.
                         FilterPill(stringResource(R.string.common_export), false, {
-                            vm.query("exportRegister", exportRequest(accountFilter, filter, visibleIds)) { csv = it.text("items"); exporter.launch("urbudget-register.csv") }
+                            vm.query("exportRegister", exportRequest(accountFilter, filter, visibleIds)) { csv = it.text("items"); realValues.ask(RealValues.Export) { exporter.launch("urbudget-register.csv") } }
                         }, Icons.Outlined.FileUpload)
                     }
                 }

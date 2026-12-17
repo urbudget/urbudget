@@ -90,6 +90,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BalancesView
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.MiniBarsModel
@@ -818,12 +819,12 @@ private fun ReportPage(
     val filteredPayees = if (payeeSearch.isEmpty()) null else foundPayees?.takeIf { it.first === payeeView }?.second
     val currency = budget.text("currency")
     val uncategorized = if (info.categories) current?.value?.categories?.get(UNCATEGORIZED_BUCKET) ?: 0L else 0L
-    val notice = remember(uncategorized, currency, language) {
+    val notice = remember(uncategorized, currency, language, AmountPrivacy.hidden) {
         if (uncategorized != 0L) Words[R.string.reports_uncategorized_notice, money(uncategorized, currency)] else null
     }
     // Money moved into or out of investments is neither spending nor income: Spending and Income say how much they leave out.
     val invested = current?.value?.invested ?: 0L
-    val investedText = remember(info.id, invested, currency, language) { investedNote(info.id, invested, currency) }
+    val investedText = remember(info.id, invested, currency, language, AmountPrivacy.hidden) { investedNote(info.id, invested, currency) }
 
     // Filters
     var filterOpen by remember { mutableStateOf(false) }
@@ -866,6 +867,9 @@ private fun ReportPage(
     var csv by remember { mutableStateOf("") }
     var exportError by remember { mutableStateOf<String?>(null) }
     val androidContext = LocalContext.current
+    // Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         val content = csv
         if (uri != null) coroutines.launch {
@@ -885,7 +889,7 @@ private fun ReportPage(
         exportError = null
         coroutines.launch {
             vm.await(if (investments) "investmentsCsv" else "reportCsv", parameters).fold(
-                { json -> if (exportKey == latestKey) { csv = json.text("items"); exporter.launch("urbudget-${if (investments) "investments" else "report"}-${rangeKey.from}-${rangeKey.to}.csv") } },
+                { json -> if (exportKey == latestKey) { csv = json.text("items"); realValues.ask(RealValues.Export) { exporter.launch("urbudget-${if (investments) "investments" else "report"}-${rangeKey.from}-${rangeKey.to}.csv") } } },
                 { if (exportKey == latestKey) exportError = it.message })
         }
     }

@@ -298,7 +298,7 @@ internal object BankTextsAssistant {
                 val now = smsCreditLimit(account)
                 Proposed(Words[R.string.bank_texts_title_limit],
                     listOf(row(Words[R.string.bank_texts_card_limit, account.text("name")],
-                        now?.let { Words[R.string.bank_texts_card_limit_now, Money.format(it, currency)] } ?: Words[R.string.bank_texts_card_limit_none], limit)),
+                        now?.let { Words[R.string.bank_texts_card_limit_now, Money.exact(it, currency)] } ?: Words[R.string.bank_texts_card_limit_none], limit)),
                     Words[R.string.bank_texts_card_limit_note], JSONObject().put("action", action).put("accountId", account.text("id")).put("limit", limit))
             }
             else -> error("Give an action: read, add, enter, change, remember or limit.")
@@ -799,7 +799,7 @@ internal fun bankTextsChangeRow(item: SmsItem, change: BankTextChange, names: Sm
     fun moved(id: String) = Words[R.string.transfer_to_account, names.accounts[id].orEmpty()]
     val what = when {
         item.splits.isNotEmpty() -> item.splits.map { line ->
-            val share = Money.format(abs(smsCents(line.text("amount")) ?: 0L), names.currency)
+            val share = Money.exact(abs(smsCents(line.text("amount")) ?: 0L), names.currency)
             val where = line.text("transferAccountId").ifBlank { null }?.let(::moved) ?: line.text("categoryId").ifBlank { null }?.let { names.categories[it] }
                 ?: Words[if (line.optBoolean("unassigned") || names.income(t.text("accountId"), smsCents(line.text("amount")))) R.string.category_unassigned else R.string.sms_uncategorized]
             "$where $share"

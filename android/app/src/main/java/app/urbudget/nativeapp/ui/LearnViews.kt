@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Checkin
 import app.urbudget.nativeapp.CheckinStep
@@ -152,7 +153,7 @@ internal fun monthName(month: String): String = runCatching { YearMonth.parse(mo
 @Composable
 internal fun phraseText(phrase: Phrase, currency: String, month: String? = null): AnnotatedString {
     val language = languageKey()
-    return remember(phrase, currency, month, language) {
+    return remember(phrase, currency, month, language, AmountPrivacy.hidden) {
         val parts = fillPhrase(phrase.text, phrase.amounts.map { money(it, currency) }, phrase.months.ifEmpty { listOfNotNull(month) }.map(::monthName))
         buildAnnotatedString {
             parts.forEach { part -> if (part.amount) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part.text) } else append(part.text) }

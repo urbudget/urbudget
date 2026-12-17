@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
@@ -260,7 +261,7 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
     val paymentId = remember { UUID.randomUUID().toString() }
     val balances = remember(summary) { summary?.rows("accounts")?.associate { it.text("id") to it.optLong("balance") }.orEmpty() }
     val sources = remember(budget) { budget.rows("accounts").filter { it.text("kind") == "cash" && !it.optBoolean("archived") && AccountTypes.onBudget(it) } }
-    val sourceChoices = remember(sources, balances) { sources.map { it.text("id") to "${it.text("name")} (${money(balances[it.text("id")] ?: 0L, currency)})" } }
+    val sourceChoices = remember(sources, balances, AmountPrivacy.hidden) { sources.map { it.text("id") to "${it.text("name")} (${money(balances[it.text("id")] ?: 0L, currency)})" } }
     val categoryNames = remember(budget) { budget.rows("categories").associate { it.text("id") to it.text("name") } }
     var from by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {

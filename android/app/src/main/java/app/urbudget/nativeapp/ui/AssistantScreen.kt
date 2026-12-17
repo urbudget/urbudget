@@ -1,5 +1,6 @@
 package app.urbudget.nativeapp.ui
 
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BankTextsAssistant
 import app.urbudget.nativeapp.PageRequests
 import android.content.Intent
@@ -324,6 +325,8 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
     }
     // A widget's Read a receipt opens the attach menu, to take a photo, choose one or choose a file.
     val picks by controller.pickRequests.collectAsStateWithLifecycle()
+    // Asks before real figures are copied or saved while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val data = pendingExport
         if (uri != null && data != null) scope.launch {
@@ -333,7 +336,7 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             pendingExport = null
         }
     }
-    fun saveBytes(name: String, bytes: ByteArray) { pendingExport = name to bytes; export.launch(name) }
+    fun saveBytes(name: String, bytes: ByteArray) { realValues.ask(RealValues.Export) { pendingExport = name to bytes; export.launch(name) } }
     fun savePath(path: String) { scope.launch {
         runCatching { withContext(Dispatchers.IO) { File(path).let { it.name to it.readBytes() } } }
             .onSuccess { saveBytes(it.first, it.second) }.onFailure { exportError = it.message }
@@ -527,7 +530,10 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                             folded = { following = false })
                         }
                     }
-                    AssistantEntryKind.Step -> AssistantSteps(row.second)
+                    // The engine's lines can say figures: kept off the screen whole while amounts are hidden.
+                    AssistantEntryKind.Step -> MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_steps_hidden), stringResource(R.string.privacy_show_steps)) {
+                        AssistantSteps(row.second)
+                    }
                     AssistantEntryKind.Stopped -> Text(stringResource(R.string.assistant_reply_stopped), style = MaterialTheme.typography.labelMedium, color = ur.muted)
                     // The user's words on the right, as a phone's messages are, and under them what went with them.
                     // One just sent rises into place from the field it was written in.
@@ -566,7 +572,9 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                     }
                     // The assistant's reply as text, with copying, reporting and rating it to hand: out under the
                     // latest reply, behind one button under an earlier one, and not there yet while its turn is still answered.
-                    AssistantEntryKind.Assistant -> Column(Modifier.fillMaxWidth()) {
+                    // Hidden amounts (AmountPrivacy): a reply is kept off the screen whole until its eye shows it.
+                    AssistantEntryKind.Assistant -> MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_reply_hidden), stringResource(R.string.privacy_show_reply)) {
+                    Column(Modifier.fillMaxWidth()) {
                         SelectionContainer { AssistantMarkdown(entry.text("text")) }
                         val tools = assistantReplyTools(row.first, entries, state.running)
                         var unfolded by rememberSaveable { mutableStateOf(false) }
@@ -579,7 +587,8 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                             // Copied, its button says so with a tick for a moment.
                             var copied by remember { mutableStateOf(false) }
                             LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
-                            IconButton({ clipboard.setText(AnnotatedString(entry.text("text"))); copied = true }) {
+                            // While amounts are hidden it asks first: what's copied has the real figures.
+                            IconButton({ realValues.ask(RealValues.Copy) { clipboard.setText(AnnotatedString(entry.text("text"))); copied = true } }) {
                                 Crossfade(copied, animationSpec = tween(180), label = "copied") { done ->
                                     if (done) Icon(Icons.Outlined.Check, stringResource(R.string.assistant_copy_reply), Modifier.size(18.dp), tint = ur.accent)
                                     else Icon(Icons.Outlined.ContentCopy, stringResource(R.string.assistant_copy_reply), Modifier.size(18.dp), tint = ur.muted)
@@ -596,6 +605,7 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
                             }
                         }
                         }
+                    }
                     }
                     // A kind of entry this app doesn't know: `assistantRows` leaves those out.
                     null -> {}
@@ -856,6 +866,7 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             }
         }
     }
+    realValues.Host()
     val error = exportError ?: state.error
     if (error != null) AlertDialog(onDismissRequest = { controller.dismissError(); exportError = null }, title = { Text(stringResource(R.string.assistant_error_title)) }, text = { Text(error) },
         confirmButton = { TextButton({ controller.dismissError(); exportError = null }) { Text(stringResource(R.string.common_ok)) } })
@@ -866,7 +877,10 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
 private fun AssistantLiveReply(controller: AssistantController) {
     val text by remember(controller) { controller.state.map { it.streaming }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(remember(controller) { controller.state.value.streaming })
-    if (text.isNotEmpty()) SelectionContainer { AssistantLiveMarkdown(text, Modifier.fillMaxWidth().testTag("assistant-live")) }
+    // Hidden amounts (AmountPrivacy): the reply being written is kept off the screen too.
+    if (text.isNotEmpty()) MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_reply_hidden), stringResource(R.string.privacy_show_reply)) {
+        SelectionContainer { AssistantLiveMarkdown(text, Modifier.fillMaxWidth().testTag("assistant-live")) }
+    }
 }
 
 /** The latest line of the model's thinking, labelled: one line, however long it thinks. */
@@ -878,7 +892,8 @@ private fun AssistantThinking(controller: AssistantController) {
     // so the reply under way doesn't hop a line.
     val last = remember(controller) { AssistantNotices() }
     if (line.isNotEmpty()) last.thinking = line
-    AnimatedVisibility(line.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+    // Its thinking can say figures: while amounts are hidden, it isn't shown.
+    AnimatedVisibility(line.isNotEmpty() && !AmountPrivacy.hidden, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         Text(stringResource(R.string.assistant_thinking, line.ifEmpty { last.thinking }), Modifier.testTag("assistant-thinking"),
             style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -1120,6 +1135,17 @@ internal fun AssistantProposalCard(proposal: JSONObject, currency: String, busy:
     cards: AssistantCards = remember { AssistantCards() }, choose: ((JSONObject) -> Unit)? = null, change: ((JSONObject) -> Unit)? = null,
     answer: ((String) -> Unit)? = null, canSend: Boolean = true, fixHere: Boolean = false, category: (String?) -> String = { it.orEmpty() },
     folded: () -> Unit = {}) {
+    // Hidden amounts (AmountPrivacy): the card, title and all, is kept off the screen until its eye
+    // shows it to review; under that reveal its figures are written exactly (revealedMoney).
+    MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_card_hidden), stringResource(R.string.privacy_show_card)) {
+        ProposalCardBody(proposal, currency, busy, act, undoable, cards, choose, change, answer, canSend, fixHere, category, folded)
+    }
+}
+
+@Composable
+private fun ProposalCardBody(proposal: JSONObject, currency: String, busy: Boolean, act: (ProposalAction) -> Unit, undoable: String?,
+    cards: AssistantCards, choose: ((JSONObject) -> Unit)?, change: ((JSONObject) -> Unit)?,
+    answer: ((String) -> Unit)?, canSend: Boolean, fixHere: Boolean, category: (String?) -> String, folded: () -> Unit) {
     val id = proposal.text("id")
     val card = proposal.optJSONObject("card") ?: JSONObject()
     val kind = proposal.text("kind")
@@ -1228,7 +1254,7 @@ internal fun AssistantProposalCard(proposal: JSONObject, currency: String, busy:
                     if (menu) CardMenu(!busy, Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-16).dp)) { act(ProposalAction.Remove) }
                 }
                 // What the card is about, quieter than its rows.
-                card.rows("stats").forEach { stat -> Text("${stat.text("label")}: ${if (stat.has("amount") && !stat.isNull("amount")) money(stat.optLong("amount"), currency) else stat.text("text")}", Modifier.fillMaxWidth(),
+                card.rows("stats").forEach { stat -> Text("${stat.text("label")}: ${if (stat.has("amount") && !stat.isNull("amount")) revealedMoney(stat.optLong("amount"), currency) else stat.text("text")}", Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodyMedium.card, color = ur.text2) }
                 if (kind == "question" && ProposalAction.Answer in actions) {
                     // Each answer is a button: pressing one sends its words as the user's message.
@@ -1395,7 +1421,7 @@ private fun ProposalRow(row: JSONObject, currency: String, busy: Boolean, toggle
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(label, Modifier.weight(1f), style = LocalTextStyle.current.card, fontWeight = if (strong) FontWeight.SemiBold else null,
                     textDecoration = if (skipped) TextDecoration.LineThrough else null)
-                if (row.has("amount")) Text(money(row.optLong("amount"), currency), fontWeight = FontWeight.SemiBold,
+                if (row.has("amount")) Text(revealedMoney(row.optLong("amount"), currency), fontWeight = FontWeight.SemiBold,
                     color = if (row.optBoolean("edited")) MaterialTheme.colorScheme.primary else Color.Unspecified)
             }
             // Under the row's name, quieter than it.
@@ -1403,7 +1429,7 @@ private fun ProposalRow(row: JSONObject, currency: String, busy: Boolean, toggle
             if (bar != null) Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(ur.border).testTag("assistant-figure-bar")) {
                 Box(Modifier.fillMaxWidth(bar).fillMaxHeight().background(ur.accent))
             }
-            if (row.has("before") || row.has("after")) Text(stringResource(R.string.change_from_to, money(row.optLong("before"), currency), money(row.optLong("after"), currency)), style = MaterialTheme.typography.bodySmall, color = ur.text2)
+            if (row.has("before") || row.has("after")) Text(stringResource(R.string.change_from_to, revealedMoney(row.optLong("before"), currency), revealedMoney(row.optLong("after"), currency)), style = MaterialTheme.typography.bodySmall, color = ur.text2)
             if (row.text("given").isNotEmpty()) Text(row.text("given"), style = MaterialTheme.typography.labelSmall.own, color = MaterialTheme.colorScheme.primary)
             if (row.text("badge").isNotEmpty()) Text(row.text("badge"), style = MaterialTheme.typography.labelSmall.own, color = if (row.text("tone") == "warn") ur.warning else MaterialTheme.colorScheme.primary)
         }
@@ -1456,11 +1482,11 @@ private fun conversationMarkdown(thread: JSONObject, currency: String): String =
             val proposal = entry.optJSONObject("proposal") ?: return@forEach
             append("## Proposal: ${proposal.text("title")} (${proposal.text("status")})\n\n")
             proposal.optJSONObject("card")?.let { card ->
-                card.rows("stats").forEach { append("- ${it.text("label")}: ${if (it.has("amount")) money(it.optLong("amount"), currency) else it.text("text")}\n") }
+                card.rows("stats").forEach { append("- ${it.text("label")}: ${if (it.has("amount")) Money.exact(it.optLong("amount"), currency) else it.text("text")}\n") }
                 (card.rows("rows") + listOfNotNull(card.optJSONObject("total"))).forEach { row ->
                     append("- ${row.text("label")}: ${row.text("detail")}")
-                    if (row.has("amount")) append(" ${money(row.optLong("amount"), currency)}")
-                    if (row.has("before") && row.has("after")) append(" (${money(row.optLong("before"), currency)} → ${money(row.optLong("after"), currency)})")
+                    if (row.has("amount")) append(" ${Money.exact(row.optLong("amount"), currency)}")
+                    if (row.has("before") && row.has("after")) append(" (${Money.exact(row.optLong("before"), currency)} → ${Money.exact(row.optLong("after"), currency)})")
                     if (row.text("badge").isNotBlank()) append(" · ${row.text("badge")}")
                     append("\n")
                 }
@@ -1477,6 +1503,10 @@ private fun conversationMarkdown(thread: JSONObject, currency: String): String =
 @Composable
 private fun AssistantReportDialog(report: JSONObject, close: () -> Unit, export: () -> Unit) {
     val context = LocalContext.current
+    // Opening the report is the reveal for reading it; while amounts are hidden, sharing or printing
+    // its real figures asks first (saving the text asks in saveBytes).
+    val realValues = rememberRealValues()
+    realValues.Host()
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         // A report reads at the pages' readable width, however wide the window.
         Surface(Modifier.widthIn(max = ReadableWidth).fillMaxSize().padding(12.dp), shape = MaterialTheme.shapes.large) {
@@ -1486,10 +1516,10 @@ private fun AssistantReportDialog(report: JSONObject, close: () -> Unit, export:
                 SelectionContainer(Modifier.weight(1f)) { AssistantMarkdownDocument(report.text("body"), Modifier.fillMaxSize()) }
                 Row(Modifier.fillMaxWidth()) {
                     TextButton(export, Modifier.weight(1f)) { Text(stringResource(R.string.assistant_save_text)) }
-                    TextButton({ context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, report.text("title")).putExtra(Intent.EXTRA_TEXT, report.text("body")), context.getString(R.string.assistant_share_report))) }, Modifier.weight(1f)) { Text(stringResource(R.string.assistant_share)) }
+                    TextButton({ realValues.ask(RealValues.Share) { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, report.text("title")).putExtra(Intent.EXTRA_TEXT, report.text("body")), context.getString(R.string.assistant_share_report))) } }, Modifier.weight(1f)) { Text(stringResource(R.string.assistant_share)) }
                 }
                 Row(Modifier.fillMaxWidth()) {
-                    TextButton({ printAssistantReport(context, report) }, Modifier.weight(1f)) { Text(stringResource(R.string.assistant_print)) }
+                    TextButton({ realValues.ask(RealValues.Export) { printAssistantReport(context, report) } }, Modifier.weight(1f)) { Text(stringResource(R.string.assistant_print)) }
                     TextButton(close, Modifier.weight(1f)) { Text(stringResource(R.string.common_done)) }
                 }
             }

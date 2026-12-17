@@ -60,7 +60,7 @@ private fun payoffChart(owed: Long, start: Long, base: JSONObject, then: JSONObj
         then?.let { LineSeries("changed", Words[R.string.loan_with_changes], 0, values(it, start)) })
     // Every month's name when there are few, else each new year.
     val many = keys.size > 25
-    val unit = Money.format(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
+    val unit = Money.exact(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
     // A plan ahead has no month under way.
     return linesModel(Words[R.string.loan_chart_label], keys, series, { Money.format(Math.round(it), currency) }, { compactMoney(it) }, unit, current = null,
         xTick = { key, _ ->

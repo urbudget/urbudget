@@ -171,6 +171,8 @@ class BudgetViewModel internal constructor(application: Application, private val
             if (snapshot.identity != mutableState.value.budgetIdentity || replacement) {
                 if (replacement) replacements++
                 pages.forget(); warmer.forget()
+                // Another budget ends every reveal of hidden amounts.
+                AmountPrivacy.remask()
                 // Whatever a message's Undo spoke of isn't what Undo takes back in this content.
                 edits.sending()
             }
