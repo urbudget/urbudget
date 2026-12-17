@@ -48,6 +48,16 @@ internal fun deleteAction(request: JSONObject, shown: JSONObject, keep: Boolean)
     else JSONObject().put("type", "deleteCategory").put("id", request.optString("id"))
 
 /**
+ * The month of [shown] whose figures the sheet shows: the engine's `summaryMonth` (this month, or a
+ * later one the delete moves). Not the last of `months`: that's the rollover after it, January on 17
+ * December (CategoryReplacement.tsx, CategorySheet.swift).
+ */
+internal fun replacementSummary(shown: JSONObject): JSONObject? {
+    val month = shown.text("summaryMonth").ifEmpty { return null }
+    return shown.rows("months").firstOrNull { it.text("month") == month }
+}
+
+/**
  * Deleting a category: its history moves to another category or to Unassigned, and it can stay on as
  * a subcategory of the one it moves to. The engine's `categoryReplacementPreview` says what uses it,
  * what moves and the month's figures before and after; the delete carries that preview's key, so a
@@ -140,7 +150,7 @@ internal fun DeleteCategorySheet(category: JSONObject, budget: JSONObject, vm: B
                                 if (loans == "move" && target == "other") CheckRow(stringResource(R.string.category_delete_loan_relink, destination), relink, { relink = it })
                                 if (loans == "move" && target == "loan") CheckRow(stringResource(R.string.category_delete_loan_shared, destination), shared, { shared = it })
                             }
-                            shown.optJSONArray("months")?.let { months -> months.optJSONObject(months.length() - 1) }?.takeIf { failed == null }?.let { month ->
+                            replacementSummary(shown)?.takeIf { failed == null }?.let { month ->
                                 Figures(month, destination.takeIf { replacement != Unassigned }, currency)
                             }
                             Text(stringResource(R.string.category_delete_help), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
