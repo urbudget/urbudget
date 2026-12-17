@@ -223,10 +223,13 @@ internal class LeftToSpendWidget : UrWidget() {
         }
     }
 
-    private fun WidgetScope.statusWord(status: String) = w[when (status) {
-        "negative" -> R.string.widget_status_overspent; "underfunded", "credit" -> R.string.widget_status_needs; "positive" -> R.string.widget_status_on_track
-        else -> R.string.widget_status_empty
-    }]
+    private fun WidgetScope.statusWord(status: String) = w[categoryStatusWord(status)]
+}
+
+/** How a category stands, in words, where its figures aren't shown: Left to spend's, and a shopping run's. */
+internal fun categoryStatusWord(status: String): Int = when (status) {
+    "negative" -> R.string.widget_status_overspent; "underfunded", "credit" -> R.string.widget_status_needs; "positive" -> R.string.widget_status_on_track
+    else -> R.string.widget_status_empty
 }
 
 // --- Envelopes -----------------------------------------------------------------------------------
