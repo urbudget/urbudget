@@ -19,7 +19,7 @@ const car = { id: "car", name: "Car loan", type: "loan", openingBalance: -100000
 const auto: Category = { id: "auto", name: "Auto", group: "Bills", target: 0, goal: { goal_type: "LOAN", loanAccountIds: ["car"] } };
 const effective = (over: Partial<EffectiveTarget> = {}): EffectiveTarget => ({
   kind: "loan", amount: 45000, loanIds: ["car"], active: true, snoozed: false, edit: "plan", paid: 0, arrears: 0, required: 35000,
-  scheduledExtra: 0, unscheduledExtra: 10000, otherScheduled: 0, heldForEarlier: 0, free: 0, unmetRequired: 15000, unmetOptional: 10000,
+  scheduledExtra: 0, unscheduledExtra: 10000, earlierScheduledExtra: 0, otherScheduled: 0, heldForEarlier: 0, free: 0, unmetRequired: 15000, unmetOptional: 10000,
   overdue: false, queue: [], loans: [], ...over,
 });
 const row = (over: Partial<CategorySummary> = {}): CategorySummary => ({
@@ -78,6 +78,31 @@ describe("a linked loan goal", () => {
     expect(container.textContent).toMatch(/450\.00 SAR held for .* · 50\.00 SAR free/);
   });
 
+  it("lists the plan's parts under it, adding up to it, and earlier months' unpaid installments on top (A6-F74)", () => {
+    // The review's shared category on December 17 (funding/tests.rs a6_f74_…): a 400.00 plan of
+    // 335.00 minimums and 65.00 scheduled extra, and November's missed 150.00 on top.
+    const shared = effective({ amount: 40000, paid: 0, required: 33500, scheduledExtra: 6500, unscheduledExtra: 0, arrears: 15000 });
+    const { container } = inspector(row({ effectiveTarget: shared, targetProgress: 42 }));
+    const figures = [...container.querySelectorAll(".detail-list > div")].map((d) => [d.querySelector("dt")?.textContent, d.querySelector("dd")?.textContent]);
+    const at = (label: string) => figures.findIndex(([dt]) => dt?.startsWith(label));
+    expect(figures[at("Minimum payment")][1]).toBe("335.00 SAR");
+    expect(figures[at("Scheduled extra")][1]).toBe("65.00 SAR");
+    expect(figures[at("Unpaid from earlier months")]).toEqual(["Unpaid from earlier monthsOn top of this month's plan", "150.00 SAR"]);
+    // The plan's parts come right under it; earlier months after them.
+    expect(at("Loan plan")).toBeLessThan(at("Minimum payment"));
+    expect(at("Scheduled extra")).toBeLessThan(at("Unpaid from earlier months"));
+    cleanup();
+
+    // Part paid, with an earlier month's open scheduled transfer: paid 100 + 235 + 65 = 400, and
+    // the 150 + 100 from earlier months on top.
+    const paid = effective({ amount: 40000, paid: 10000, required: 23500, scheduledExtra: 6500, unscheduledExtra: 0, arrears: 15000, earlierScheduledExtra: 10000 });
+    const second = inspector(row({ effectiveTarget: paid }));
+    const text = second.container.textContent ?? "";
+    expect(text).toContain("Paid this month100.00 SAR");
+    expect(text).toContain("Minimum payment235.00 SAR");
+    expect(text).toContain("On top of this month's plan250.00 SAR");
+  });
+
   it("edits its plan, never a stored amount", () => {
     const plan = vi.fn();
     inspector(row(), true, { record: noop, plan, details: noop });
@@ -91,5 +116,25 @@ describe("a linked loan goal", () => {
     expect(screen.queryByRole("button", { name: /Create target|Edit target/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit plan" }));
     expect(open).toHaveBeenCalledWith(true);
+  });
+
+  it("leaves Edit plan to the loan's card when the card is shown above it (A6-F39)", () => {
+    const actions = { record: noop, plan: vi.fn(), details: noop };
+    const budget = { ...demoBudget(), categories: [auto], accounts: [...demoBudget().accounts, car],
+      loans: [{ accountId: "car", categoryId: "auto" }] } as unknown as ReturnType<typeof demoBudget>;
+    const { rerender } = render(
+      <LoanActionsContext.Provider value={actions}>
+        <TargetEditor category={auto} budget={budget} edit={noop} open={false} onOpenChange={noop} onSaved={noop} />
+      </LoanActionsContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: "Edit plan" })).toBeNull();
+    // A loan without its card here (paid from another category): the target's own way in stays.
+    const elsewhere = { ...budget, loans: [{ accountId: "car", categoryId: "other" }] } as unknown as typeof budget;
+    rerender(
+      <LoanActionsContext.Provider value={actions}>
+        <TargetEditor category={auto} budget={elsewhere} edit={noop} open={false} onOpenChange={noop} onSaved={noop} />
+      </LoanActionsContext.Provider>,
+    );
+    expect(screen.getByRole("button", { name: "Edit plan" })).toBeTruthy();
   });
 });

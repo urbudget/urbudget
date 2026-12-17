@@ -57,6 +57,7 @@ type Action = {
   rule?: NonNullable<Budget["payeeRules"]>[number];
 };
 import { api } from "./bridge";
+import { isolate } from "./categories";
 import { demoBudget } from "./demo";
 import { Payees, payeeUsage, tidyPayees } from "./PayeesPage";
 import { payeeIndex } from "./payees";
@@ -309,7 +310,8 @@ it("saves a rule's and a payee's default subcategory with its category, and a ne
   expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "savePayee", record: { id: "p", name: "Electricity", subcategoryId: "sc-fruit" } });
 
   fireEvent.click(screen.getByRole("tab", { name: /Import rules/ }));
-  expect(screen.getByText("Groceries › Fruit")).toBeTruthy();
+  // The path as every other surface draws it, each name isolated (A6-F1).
+  expect(screen.getByText(`${isolate("Groceries")} › ${isolate("Fruit")}`)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit rule 1" }));
   const form = screen.getByRole("form", { name: "Edit rule" });
   expect((within(form).getByRole("combobox", { name: "Rule subcategory" }) as HTMLSelectElement).value).toBe("sc-fruit");
@@ -317,4 +319,38 @@ it("saves a rule's and a payee's default subcategory with its category, and a ne
   fireEvent.click(screen.getByRole("option", { name: /^Bills/ }));
   fireEvent.click(within(form).getByRole("button", { name: "Save rule" }));
   await waitFor(() => expect(budget().payeeRules![0]).toMatchObject({ categoryId: "bills", subcategoryId: null }));
+});
+
+// A6-F23, A6-F24, A6-F71: the rule's field says Subcategory, as the phones do; a default whose
+// child can't be chosen any more shows that child as chosen with its note, and No subcategory
+// settles it; recent transactions name a line's subcategory as the register does.
+it("shows a stale default subcategory as chosen, says Subcategory in a rule, and names recent lines by their path", async () => {
+  const b = demoBudget();
+  b.subcategories = [
+    { id: "sc-fruit", categoryId: "groceries", name: "Fruit" },
+    { id: "sc-old", categoryId: "groceries", name: "Old", archived: true },
+  ];
+  b.payees = [{ id: "p", name: "Electricity", categoryId: "groceries", subcategoryId: "sc-old" }];
+  const account = b.accounts[0].id;
+  b.transactions = [
+    { id: "t-fruit", accountId: account, date: "2026-10-03", payee: "Electricity", memo: "", amount: -1200, status: "cleared",
+      splits: [{ categoryId: "groceries", subcategoryId: "sc-fruit", amount: -1200 }], transferAccountId: null, transferStatus: null },
+  ];
+  b.payeeRules = [{ id: "a", match: "market", payee: "", categoryId: "groceries", subcategoryId: "sc-fruit" }];
+  const { budget } = harness(b, (p) => <Payees {...p} />);
+  fireEvent.click(screen.getByRole("option", { name: /^Electricity/ }));
+  const detail = screen.getByRole("region", { name: "Payee Electricity" });
+  const select = within(detail).getByRole("combobox", { name: "Default subcategory" }) as HTMLSelectElement;
+  expect(select.value).toBe("sc-old");
+  expect(select.selectedOptions[0].textContent).toBe("Old");
+  expect(select.selectedOptions[0].disabled).toBe(true);
+  expect(within(detail).getByText(`${isolate("Groceries")} › ${isolate("Fruit")}`)).toBeTruthy();
+  fireEvent.change(select, { target: { value: "" } });
+  await waitFor(() => expect(budget().payees![0].subcategoryId ?? null).toBeNull());
+
+  fireEvent.click(screen.getByRole("tab", { name: /Import rules/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit rule 1" }));
+  const form = screen.getByRole("form", { name: "Edit rule" });
+  const field = within(form).getByRole("combobox", { name: "Rule subcategory" });
+  expect(field.closest("label")!.querySelector("span")!.textContent).toBe("Subcategory");
 });

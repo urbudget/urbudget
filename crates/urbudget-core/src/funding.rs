@@ -129,11 +129,16 @@ pub struct EffectiveTarget {
     pub edit: EditAction,
     /// Credited to this month's installments.
     pub paid: i64,
-    /// Open amounts: earlier minimums, this month's minimums, scheduled and unscheduled extra.
+    /// Open amounts. This month's minimums, scheduled and unscheduled extra are the rest of
+    /// `amount`: `paid + required + scheduled_extra + unscheduled_extra` is the month's cost
+    /// (A6-F74). Earlier months' unpaid minimums (`arrears`) and the part of their still-open
+    /// scheduled payments beyond the minimum (`earlier_scheduled_extra`) are asked for on top.
     pub arrears: i64,
     pub required: i64,
     pub scheduled_extra: i64,
     pub unscheduled_extra: i64,
+    #[serde(default)]
+    pub earlier_scheduled_extra: i64,
     /// Scheduled outflows in the category that aren't the loans' payments.
     pub other_scheduled: i64,
     /// A later month: what its money holds for earlier months' commitments, the first of their
@@ -563,7 +568,10 @@ impl Loans {
         };
         effective.arrears = sum(&|q| q.part == Part::Arrears, &|q| q.amount);
         effective.required = sum(&|q| q.part == Part::Required, &|q| q.amount);
-        effective.scheduled_extra = sum(&|q| q.part == Part::ScheduledExtra, &|q| q.amount);
+        // An earlier month's open scheduled payment is that month's, not part of this one's cost.
+        let this_month = |q: &QueueItem| q.due_date.starts_with(month);
+        effective.scheduled_extra = sum(&|q| q.part == Part::ScheduledExtra && this_month(q), &|q| q.amount);
+        effective.earlier_scheduled_extra = sum(&|q| q.part == Part::ScheduledExtra && !this_month(q), &|q| q.amount);
         effective.unmet_required = sum(&|q| q.part.protected(), &|q| q.amount - q.reserved);
         effective.unmet_optional = sum(&|q| !q.part.protected(), &|q| q.amount - q.reserved);
         let reserved_now = sum(&|q| q.due_date.starts_with(month), &|q| q.reserved);

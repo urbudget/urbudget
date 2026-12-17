@@ -6,7 +6,7 @@ import type { LoanRead } from "./loanQuote";
 
 /** The engine's quote for the loan (loanSummary), as loan_reads.rs gives it: with nothing to repair, no `repairs` key. */
 const quote = (over: Partial<LoanRead> = {}): LoanRead => ({
-  loanAccountId: "loan", asOfDate: today(), basis: "terms", state: "ready", balance: 1200000, owed: 1200000,
+  loanAccountId: "loan", asOfDate: today(), basis: "terms", state: "ready", balance: 1200000, owed: 1200000, estimatedCharges: 0,
   estimate: { regularMonthly: 100000, firstDueDate: "2026-11-01", firstRemaining: 100000, payoffDate: "2027-10-01", paymentsLeft: 13,
     lastAmount: 41234, remainingInterest: 41234, remainingFees: 0 },
   funded: null, remaining: null, reviews: [], ids: { loanAccountId: "loan" }, incomplete: false, previewKey: "lp1:x", ...over,
@@ -211,6 +211,20 @@ it("explains a planned loan's next installment, its funding and what needs a loo
   await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanRematch", { transactionId: "t1", loanAccountId: "loan", match: "principal" }, expect.any(String)));
 });
 
+it("says which amount the set-aside figures are of when the month's transfer has an extra (A6-F41)", async () => {
+  api.loanRead.mockResolvedValue(quote({
+    basis: "plan",
+    firstOpen: { index: 0, dueDate: "2027-01-20", required: 18500, waived: 0, plannedExtra: 6500, creditedRequired: 0, creditedExtra: 0,
+      chargePosted: 0, chargeEstimated: 0, status: "open", overdue: false },
+    funded: 17000,
+    remaining: 8000,
+  }));
+  page(planned(), actions());
+  const header = screen.getByRole("region", { name: "Loan" });
+  await waitFor(() => expect(header.textContent).toContain("Next: 185.00 SAR due"));
+  expect(header.textContent).toContain("250.00 SAR planned this month: 170.00 SAR set aside · 80.00 SAR still needed");
+});
+
 it("answers the questions imports raise: a charge that says no month and a transfer a payment stood in for", async () => {
   api.loanRead.mockResolvedValue(quote({
     basis: "plan",
@@ -298,13 +312,24 @@ it("removes a still-needed estimate only with its part waived in the same change
   expect(api.loanRead).toHaveBeenCalledWith(expect.anything(), "loanRepairChoices", { loanAccountId: "loan", asOfDate: today(), transactionId: "loan-charge:x" }, expect.anything());
 });
 
+it("says a late installment in Pay in the warning colour, as the loan's card does (A6-F45)", async () => {
+  api.loanRead.mockImplementation(async () =>
+    quote({ basis: "plan", firstOpen: { index: 0, dueDate: "2026-11-20", required: 100000, waived: 0, plannedExtra: 0, creditedRequired: 0, creditedExtra: 0,
+      chargePosted: 0, chargeEstimated: 0, status: "open", overdue: true } }));
+  const b = planned();
+  render(<LoanPaymentForm budget={b} loan={b.accounts[1]} terms={terms}
+    balances={new Map([["loan", { balance: -1200000 }], ["cash", { balance: 500000 }]])} close={vi.fn()} record={vi.fn()} />);
+  const late = await screen.findByText(/^Late: 1,000\.00 SAR was due/);
+  expect(late.classList.contains("warning-text")).toBe(true);
+});
+
 it("asks at entry whether a payment made after this month's installment pays the next one (L03), else it's extra principal", async () => {
   // The month's installment is paid: the first open one is due next month.
   const [y, m] = today().split("-").map(Number);
   const nextDue = new Date(Date.UTC(y, m, 20)).toISOString().slice(0, 10);
   api.loanRead.mockImplementation(async (_b: Budget, method: string) =>
     method === "loanPaymentPreview"
-      ? quote({ basis: "plan", payment: { transactionId: "p", date: today(), amount: 100000, applied: { installments: {}, principal: 100000 }, reviews: [] } })
+      ? quote({ basis: "plan", payment: { transactionId: "p", date: today(), amount: 100000, applied: { installments: {}, principal: 100000 }, charges: 0, reviews: [] } })
       : quote({ basis: "plan", firstOpen: { index: 1, dueDate: nextDue, required: 100000, waived: 0, plannedExtra: 0, creditedRequired: 0, creditedExtra: 0,
           chargePosted: 0, chargeEstimated: 0, status: "open", overdue: false } }));
   const record = vi.fn().mockResolvedValue(undefined);
@@ -338,7 +363,7 @@ it("previews a planned payment and records it as extra principal with its intere
   api.loanRead.mockImplementation(async (_b: Budget, method: string) =>
     method === "loanPaymentPreview"
       ? quote({ basis: "plan", owed: 1100000, payment: { transactionId: "p", date: today(), amount: 100000,
-          applied: { installments: { "2027-01-20": [100000, 0] }, principal: 0 }, reviews: [] } })
+          applied: { installments: { "2027-01-20": [100000, 0] }, principal: 0 }, charges: 0, reviews: [] } })
       : quote({ basis: "plan" }));
   const record = vi.fn().mockResolvedValue(undefined);
   const b = planned();
@@ -353,4 +378,54 @@ it("previews a planned payment and records it as extra principal with its intere
   await waitFor(() => expect(record).toHaveBeenCalledWith(expect.objectContaining({
     amount: 100000, categoryId: "car", planned: true, match: "principal", costs: [{ component: "interest", amount: 6500 }],
   })));
+});
+
+// A6-F8: the visual review's Auto Loan on December 17 (loan_reads.rs `review_auto_loan`): the
+// register says 8,043.92, and October's 39.53 of interest is an estimate nothing saved yet.
+const reviewLoan = (over: Partial<LoanRead> = {}) =>
+  quote({ basis: "plan", balance: 804392, owed: 808345, estimatedCharges: 3953,
+    repairs: [{ kind: "missingCharge", dueDate: "2026-10-05", estimate: 3953 }], ...over });
+
+it("shows the engine's Owed on the header, the category card and Pay, naming the estimate it includes (A6-F8)", async () => {
+  api.loanRead.mockImplementation(async (_b: Budget, method: string) =>
+    method === "loanPaymentPreview"
+      ? reviewLoan({ owed: 780043, payment: { transactionId: "p", date: today(), amount: 32000,
+          applied: { installments: { "2026-12-05": [32000, 0] }, principal: 0 }, charges: 3698, reviews: [] } })
+      : reviewLoan());
+  const b = planned();
+  const note = "Includes 39.53 SAR of estimated interest and fees.";
+  page(b, actions());
+  const header = screen.getByRole("region", { name: "Loan" });
+  await waitFor(() => expect(within(header).getByText("Owed").nextElementSibling?.textContent).toBe("8,083.45 SAR"));
+  expect(header.textContent).toContain(note);
+  cleanup();
+
+  render(
+    <LoanActionsContext.Provider value={actions()}>
+      <CategoryLoans budget={b} category={b.categories[0]} balances={new Map([["loan", -804392]])} edit={vi.fn()} onSaved={vi.fn()} />
+    </LoanActionsContext.Provider>,
+  );
+  const card = screen.getByRole("region", { name: "Car loan loan" });
+  await waitFor(() => expect(within(card).getByText("Still owed").nextElementSibling?.textContent).toBe("8,083.45 SAR"));
+  expect(card.textContent).toContain(note);
+  cleanup();
+
+  // Pay starts from the same figure, not the register's 8,043.92, and says what the payment brings
+  // with it: 8,083.45 − 320.00 + 36.98 = 7,800.43.
+  render(<LoanPaymentForm budget={b} loan={b.accounts[1]} terms={{ ...terms, monthlyPayment: 32000 }}
+    balances={new Map([["loan", { balance: -804392 }], ["cash", { balance: 500000 }]])} close={vi.fn()} record={vi.fn()} />);
+  const dialog = screen.getByRole("dialog", { name: "Pay Car loan" });
+  await waitFor(() => expect(within(dialog).getByText("Owed on the loan").nextElementSibling?.textContent).toBe("8,083.45 SAR"));
+  expect(dialog.textContent).toContain(note);
+  const lines = await within(dialog).findByRole("status", { name: "Where this payment goes" });
+  await waitFor(() => expect(lines.textContent).toContain("Interest and fees added: 36.98 SAR"));
+  expect(lines.textContent).toContain("Owed after: 7,800.43 SAR");
+});
+
+it("says nothing more about Owed when no estimate is in it", async () => {
+  api.loanRead.mockResolvedValue(quote({ basis: "plan" }));
+  page(planned(), actions());
+  const header = screen.getByRole("region", { name: "Loan" });
+  await waitFor(() => expect(within(header).getByText("Paid off").nextElementSibling?.textContent).toBe("Oct 2027"));
+  expect(header.textContent).not.toContain("estimated interest");
 });

@@ -32,6 +32,25 @@ private func loanLines(budget: JSON, balances: [String: Int64], month: String) -
     }
 }
 
+/// A loan row's quote for today (loanSummary): when it's paid off, and what's owed (A6-F8: the
+/// engine's figure, the one the loan's own screens show) with the estimate it includes.
+struct LoanListQuote: Equatable {
+    var payoff: String?
+    var owed: Int64
+    var includes: String?
+
+    init(_ quote: JSON, currency: String) {
+        if quote.text("unavailable") == "paidOff" {
+            payoff = String(localized: "Paid off")
+        } else if quote["estimate"].isObject {
+            let month = Dates.shortMonthLabel(String(quote["estimate"].text("payoffDate").prefix(7)))
+            payoff = String(localized: "Paid off \(month)")
+        }
+        owed = max(0, LoanQuote.owed(quote, balance: 0))
+        includes = LoanQuote.owedIncludes(quote, currency)
+    }
+}
+
 /// An account to open in the loan editor, with its saved details for the form to start on, and
 /// whether it opens at the payoff plan.
 private struct LoanEditorRequest: Identifiable {
@@ -47,8 +66,8 @@ struct LoanPlannerView: View {
     @State private var editing: LoanEditorRequest?
     /// A new loan's account, from the empty planner's button.
     @State private var adding: AccountFormRequest?
-    /// When each loan is paid off, kept so the rows open with it rather than growing a line each.
-    @State private var payoffs = Loaded<[String: String]>()
+    /// Each loan's quote for today, kept so the rows open with it rather than growing a line each.
+    @State private var payoffs = Loaded<[String: LoanListQuote]>()
     @State private var comparing = false
 
     init() {}
@@ -65,7 +84,7 @@ struct LoanPlannerView: View {
                     .listRowBackground(Color.clear)
             } else {
                 Section {
-                    Figure(label: String(localized: "Owed on \(lines.count) loans", locale: .app), value: money(lines.reduce(0) { $0 + $1.owed }, currency))
+                    Figure(label: String(localized: "Owed on \(lines.count) loans", locale: .app), value: money(lines.reduce(0) { $0 + owed($1) }, currency))
                         .padding(.vertical, 4)
                 }
                 Section {
@@ -98,19 +117,27 @@ struct LoanPlannerView: View {
         .loadPage("loans", version: DayVersion(store.version), into: $payoffs) { await loadPayoffs(lines) }
     }
 
+    /// A6-F8: what the loan's own screens call "Owed", the quote's; the register's until it's in.
+    private func owed(_ line: LoanLine) -> Int64 { payoffs.value?[line.id]?.owed ?? line.owed }
+
     private func row(_ line: LoanLine, _ currency: String) -> some View {
-        HStack(spacing: 12) {
-            AccountIcon(account: line.account, balance: -line.owed)
+        let owed = owed(line)
+        let quoted = payoffs.value?[line.id]
+        return HStack(spacing: 12) {
+            AccountIcon(account: line.account, balance: -owed)
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.name).foregroundStyle(Color.primary)
                 Text(amounts: line.subtitle).font(.footnote).foregroundStyle(Color.secondary)
-                if let payoff = payoffs.value?[line.id] {
-                    Text(payoff).font(.footnote).foregroundStyle(line.owed == 0 ? Color.urPositive : .secondary)
+                if let payoff = quoted?.payoff {
+                    Text(payoff).font(.footnote).foregroundStyle(owed == 0 ? Color.urPositive : .secondary)
+                }
+                if let includes = quoted?.includes {
+                    Text(amounts: includes).font(.footnote).foregroundStyle(Color.secondary)
                 }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(amounts: money(line.owed, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold).foregroundStyle(Color.primary)
+                Text(amounts: money(owed, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold).foregroundStyle(Color.primary)
                 Text("Owed").font(.caption).foregroundStyle(Color.secondary)
             }
         }
@@ -118,19 +145,15 @@ struct LoanPlannerView: View {
     }
 
     /// When each loan with details is paid off, from its quote for today (loanSummary): "Paid off"
-    /// only once the quote says so.
-    private func loadPayoffs(_ lines: [LoanLine]) async -> [String: String] {
+    /// only once the quote says so; and what it says is owed, as the loan's own screens show.
+    private func loadPayoffs(_ lines: [LoanLine]) async -> [String: LoanListQuote] {
         let today = Dates.today
-        var found: [String: String] = [:]
+        let currency = store.currency
+        var found: [String: LoanListQuote] = [:]
         for line in lines where line.terms != nil {
             guard let quote = try? await store.query("loanSummary", LoanQuote.ask(line.id, today: today)) else { continue }
             guard !Task.isCancelled else { return found }
-            if quote.text("unavailable") == "paidOff" {
-                found[line.id] = String(localized: "Paid off")
-            } else if quote["estimate"].isObject {
-                let month = Dates.shortMonthLabel(String(quote["estimate"].text("payoffDate").prefix(7)))
-                found[line.id] = String(localized: "Paid off \(month)")
-            }
+            found[line.id] = LoanListQuote(quote, currency: currency)
         }
         return found
     }
@@ -337,6 +360,10 @@ struct LoanEditor: View {
     private var saved: JSON? { store.budget?.rows("loans").first { $0.text("accountId") == accountId } }
     private var balance: Int64 { store.planningBalance(accountId) ?? account?.long("openingBalance") ?? 0 }
     private var owed: Int64 { max(0, -balance) }
+    /// What every screen calls "Owed" (A6-F8): the quote's, with estimates not saved yet; `owed`,
+    /// the register's balance, until it's in. `owed` keys the plan, so the quote's arrival doesn't
+    /// work it out again.
+    private var quotedOwed: Int64 { max(0, LoanQuote.owed(quote, balance: balance)) }
     /// A mortgage's monthly charges are escrow; any other loan's are fees.
     private var mortgage: Bool { account.map { AccountTypes.infer($0, balance: balance) } == "mortgage" }
     private var feeLabel: String { mortgage ? String(localized: "Escrow") : String(localized: "Fees") }
@@ -616,6 +643,10 @@ struct LoanEditor: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
+            // A6-F8: "Owed" is more than the register while an estimate isn't saved; say by what.
+            if let includes = LoanQuote.owedIncludes(quote, currency) {
+                Text(amounts: includes).font(.footnote).foregroundStyle(Color.secondary)
+            }
             // The next installment: upcoming, part paid, paid, late or waived, with what's set aside.
             if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject {
                 let open = quote["firstOpen"]
@@ -897,7 +928,7 @@ struct LoanEditor: View {
             (String(localized: "Interest"), { money($0.long("totalInterest"), currency) }),
         ]
         if fees > 0 { rows.append((feeLabel, { money($0.long("totalFees"), currency) })) }
-        rows.append((String(localized: "Total cost"), { money(owed + $0.long("totalInterest") + $0.long("totalFees"), currency) }))
+        rows.append((String(localized: "Total cost"), { money(quotedOwed + $0.long("totalInterest") + $0.long("totalFees"), currency) }))
         return Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
             GridRow {
                 Color.clear.frame(height: 1)
@@ -1127,11 +1158,15 @@ struct LoanPaymentSheet: View {
             CompactForm {
                 Section {
                     HStack(alignment: .top) {
-                        Figure(label: String(localized: "Owed on the loan"), value: money(max(0, -balance), currency))
+                        // A6-F8: the figure the loan's header shows, so "Owed after" follows from it.
+                        Figure(label: String(localized: "Owed on the loan"), value: money(max(0, LoanQuote.owed(quote, balance: balance)), currency))
                         Spacer()
                         Figure(label: String(localized: "Monthly payment"), value: money(terms.long("monthlyPayment"), currency), alignment: .trailing)
                     }
                     .accessibilityElement(children: .combine)
+                    if let includes = LoanQuote.owedIncludes(quote, currency) {
+                        Text(amounts: includes).font(.footnote).foregroundStyle(Color.secondary)
+                    }
                 }
                 Section {
                     Button {
@@ -1170,6 +1205,9 @@ struct LoanPaymentSheet: View {
                 if planned { plannedSection(currency) }
                 if let error { FormErrorView(message: error) }
             }
+            // Every loan's quote, so "Owed on the loan" is the engine's (A6-F8) and a plan's
+            // choices have its next installment.
+            .task(id: DayVersion(store.version)) { quote = try? await store.query("loanSummary", LoanQuote.ask(loanId)) }
             .navigationTitle("Pay \(account.text("name"))")
             .inlineTitle()
             .toolbar {
@@ -1240,6 +1278,8 @@ struct LoanPaymentSheet: View {
                 if payment["applied"].long("principal") > 0 {
                     Text(amounts: String(localized: "\(money(payment["applied"].long("principal"), currency)) extra principal")).font(.footnote)
                 }
+                // A6-F8: what it brings with it, so "Owed after" follows from "Owed on the loan".
+                if let added = LoanQuote.chargesAdded(payment, currency) { Text(amounts: added).font(.footnote) }
                 Text(amounts: String(localized: "Owed after: \(money(max(0, applied.long("owed")), currency))")).font(.footnote)
                 // What the payment will ask about once saved (A5-06), as desktop and Android show.
                 ForEach(Array(payment.rows("reviews").enumerated()), id: \.offset) { _, review in
@@ -1253,7 +1293,6 @@ struct LoanPaymentSheet: View {
                 Text(amounts: String(localized: "The \(money(cost, currency)) of interest and fees is its own line, spending the category; the rest goes to the loan."))
             }
         }
-        .task(id: DayVersion(store.version)) { quote = try? await store.query("loanSummary", LoanQuote.ask(loanId)) }
         .task(id: previewAsk?.serialized() ?? "") {
             guard let ask = previewAsk else { applied = nil; return }
             try? await Task.sleep(for: .milliseconds(150))

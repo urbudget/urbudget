@@ -1380,6 +1380,11 @@ tr.muted td {
   background: var(--negative-soft);
   color: var(--negative);
 }
+/* Something to look at, not an error: the warning colour, as the loan card's "Late:" line (A6-F38). */
+.notice.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
 .alert span,
 .notice span {
   flex: 1;

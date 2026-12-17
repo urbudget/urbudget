@@ -75,11 +75,35 @@ class FundingFixturesTest {
             assertEquals(name, expected.getLong("needed"), state.needed)
             assertEquals(name, "underfunded", state.status)
             assertNotNull(name, state.progress)
-            assertEquals(name, expected.getLong("arrears"), EffectiveTargets.of(row)!!.getLong("arrears"))
+            val e = EffectiveTargets.of(row)!!
+            assertEquals(name, expected.getLong("arrears"), e.getLong("arrears"))
+            // A6-F74: the rows under the plan add up to it; earlier months come on top.
+            assertEquals(name, e.getLong("amount"), EffectiveTargets.planParts(e).sumOf { it.second })
+            assertEquals(name, e.getLong("arrears") + e.getLong("earlierScheduledExtra"), EffectiveTargets.earlier(e))
             assertFalse(name, EffectiveTargets.overfunded(category, row))
             seen += name to state.needed
         }
         assertEquals(listOf("unscheduled" to 60000L, "schedule350" to 60000L, "openSchedule450" to 70000L, "skipped450" to 60000L), seen)
+    }
+
+    /**
+     * A6-F74: the review's shared category on December 17 (funding/tests.rs a6_f74_…): a 400.00
+     * plan of 335.00 minimums and 65.00 scheduled extra, and November's missed 150.00 on top. The
+     * openSchedule450 variant of X14 asks January's open 100 on top as well.
+     */
+    @Test fun aLinkedGoalsPlanPartsAddUpToItAndEarlierMonthsComeOnTop() {
+        val shared = JSONObject().put("amount", 40_000).put("paid", 0).put("required", 33_500).put("scheduledExtra", 6_500)
+            .put("unscheduledExtra", 0).put("arrears", 15_000).put("earlierScheduledExtra", 0)
+        assertEquals(listOf("required" to 33_500L, "scheduledExtra" to 6_500L), EffectiveTargets.planParts(shared))
+        assertEquals(15_000L, EffectiveTargets.earlier(shared))
+        val partPaid = JSONObject(shared.toString()).put("paid", 10_000).put("required", 23_500)
+        assertEquals(listOf("paid" to 10_000L, "required" to 23_500L, "scheduledExtra" to 6_500L), EffectiveTargets.planParts(partPaid))
+
+        val variants = JSONObject(resource("loan-funding-x14.json")).getJSONArray("variants")
+        val open450 = (0 until variants.length()).map(variants::getJSONObject).first { it.getString("name") == "openSchedule450" }
+        val e = EffectiveTargets.of(open450.getJSONObject("row"))!!
+        assertEquals(listOf("required" to 35_000L, "scheduledExtra" to 10_000L), EffectiveTargets.planParts(e))
+        assertEquals(45_000L, EffectiveTargets.earlier(e))
     }
 
     @Test fun aLinkedGoalSnoozesOnlyItsExtraAndIsOverfundedOnlyByWhatIsRemovable() {

@@ -42,8 +42,11 @@
   background: var(--accent-soft);
   outline: none;
 }
+/* A danger item is a menu item in red, not the danger button: at the start, at the menu's weight (A6-F82). */
 .menu-item.danger {
+  justify-content: flex-start;
   color: var(--negative);
+  font-weight: inherit;
 }
 .menu-item kbd {
   margin-inline-start: auto;
@@ -73,6 +76,8 @@
   color: var(--text);
   font-size: 13px;
   font-weight: 400;
+  /* A choice too long for the field ends in "…"; the field's tooltip has it whole (A6-F17). */
+  text-overflow: ellipsis;
 }
 .combobox-caret {
   position: absolute;
@@ -674,6 +679,18 @@
 .combobox-expand:hover {
   color: var(--text);
   background: var(--accent-soft);
+}
+/* Rows without the button keep its room, so every row's amount ends in the same place; a row
+   with it is highlighted whole, button included (A6-F18). */
+.combobox-popover ul.expands > .combobox-option:not(.create) {
+  padding-inline-end: 36px;
+}
+.combobox-row.active {
+  border-radius: 5px;
+  background: var(--accent-soft);
+}
+.combobox-row.active > .combobox-option.active {
+  background: none;
 }
 .combobox-option.nested {
   padding-inline-start: 24px;

@@ -5,7 +5,7 @@ import { Modal } from "./forms";
 import { CategoryPicker, DateInput, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { owedOn } from "./Planning";
-import { installmentText, planOf, reviewText, useLoanQuote, type LoanRead } from "./loanQuote";
+import { installmentText, owedIncludesText, planOf, reviewText, useLoanQuote, type LoanRead } from "./loanQuote";
 import { accountType } from "./accounts";
 import { AppliedChangeError } from "./useBudget";
 import { id, today, type Account, type Budget, type LoanTerms, type Transaction } from "./types";
@@ -81,7 +81,8 @@ export function LoanPaymentForm({
     // Shown as 0.00 until the amount reads as money.
   }
   const source = sources.find((a) => a.id === from);
-  const { quote } = useLoanQuote(budget, loan.id, planned);
+  // Every loan's, so "Owed on the loan" is the figure its header shows (A6-F8).
+  const { quote } = useLoanQuote(budget, loan.id, true);
   const owed = quote ? Math.max(0, quote.owed) : owedOn(balances.get(loan.id)?.balance ?? loan.openingBalance);
   let cost = 0;
   try {
@@ -159,13 +160,17 @@ export function LoanPaymentForm({
           <div>
             <span>{t("Owed on the loan")}</span>
             <strong className="num">{money(owed)}</strong>
+            {owedIncludesText(quote) && <span>{owedIncludesText(quote)}</span>}
           </div>
           <div>
             <span>{t("Monthly payment")}</span>
             <strong className="num">{money(quote?.estimate?.regularMonthly ?? terms.monthlyPayment)}</strong>
           </div>
         </div>
-        {planned && quote?.firstOpen && <p className="loan-status">{installmentText(quote.firstOpen)}</p>}
+        {/* Late in the warning colour, as on the loan's card (A6-F45). */}
+        {planned && quote?.firstOpen && (
+          <p className={quote.firstOpen.overdue ? "loan-status warning-text" : "loan-status"}>{installmentText(quote.firstOpen)}</p>
+        )}
         <fieldset disabled={busy || !!retrySave} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "contents" }}>
         <div className="form-grid">
           <label>
@@ -242,6 +247,8 @@ export function LoanPaymentForm({
               </li>
             ))}
             {applied.payment.applied.principal > 0 && <li>{t("{amount} extra principal", { amount: money(applied.payment.applied.principal) })}</li>}
+            {/* A6-F8: what it brings with it, so "Owed after" follows from "Owed on the loan". */}
+            {applied.payment.charges > 0 && <li>{t("Interest and fees added: {amount}", { amount: money(applied.payment.charges) })}</li>}
             <li>{t("Owed after: {amount}", { amount: money(Math.max(0, applied.owed)) })}</li>
             {applied.payment.reviews.map((r, i) => <li key={i} className="warning-text">{reviewText(r)}</li>)}
           </ul>

@@ -137,6 +137,17 @@ enum EffectiveTarget {
         return category.long("target") > 0 && summary.long("available") > category.long("target")
     }
 
+    /// A6-F74: what this month's plan is made of, in order (paid, minimums, scheduled extra,
+    /// extra): with `amount` over them, they add up to it, less what an earlier month's transfer holds.
+    static func planParts(_ e: JSON) -> [(key: String, amount: Int64)] {
+        ["paid", "required", "scheduledExtra", "unscheduledExtra"].map { (key: $0, amount: e.long($0)) }.filter { $0.amount > 0 }
+    }
+
+    /// Earlier months' unpaid installments (minimums and still-open scheduled transfers), asked for on top of the plan.
+    static func earlier(_ e: JSON) -> Int64 {
+        e.long("arrears") + e.long("earlierScheduledExtra")
+    }
+
     /// The linked loans' account IDs.
     static func loanIds(_ category: JSON) -> [String] {
         category["goal"]["loanAccountIds"].array.map(\.string)

@@ -68,6 +68,10 @@
 .payee-detail .field {
   max-width: 460px;
 }
+/* The default subcategory ends where the default category's field does, before its Clear (A6-F83). */
+.payee-detail .child-select > label {
+  padding-inline-end: 32px;
+}
 .payee-detail .help {
   margin: 0;
   font-size: 12px;
@@ -157,6 +161,10 @@
   align-items: end;
   gap: 10px;
 }
+/* With a subcategory, four fields share the row and the buttons stay at its end (A6-F22). */
+.rule-editor:has(> .child-select) {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+}
 .rule-editor .form-error {
   grid-column: 1 / -1;
   margin: 0;
@@ -165,21 +173,33 @@
   display: flex;
   gap: 8px;
 }
-.rule-apply {
-  display: flex;
+/* The app's notice (A6-F58), its button at the end. */
+.notice.rule-apply {
   flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  margin: 0;
 }
 .rules-table td:first-child {
   width: 32px;
 }
+/* Edit and Delete stay in view when the table scrolls sideways (larger text, a narrow window: A6-F64). */
+.rules-table thead th:last-child,
+.rules-table td.row-actions {
+  position: sticky;
+  inset-inline-end: 0;
+  background: var(--surface);
+}
+.rules-table tbody tr:hover td.row-actions {
+  background: linear-gradient(var(--hover), var(--hover)), var(--surface);
+}
+.rules-table thead th:last-child {
+  z-index: 1;
+  background: var(--surface-2);
+}
 @media (max-width: 900px) {
-  .rule-editor {
+  .rule-editor,
+  .rule-editor:has(> .child-select) {
     grid-template-columns: minmax(0, 1fr);
   }
 }

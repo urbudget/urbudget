@@ -20,10 +20,11 @@ export function PrivacyPrompt() {
           : t("Amounts are hidden in the app, but the file you export has the real figures.")}
       </p>
       <div className="modal-actions">
-        <button className="secondary" onClick={() => ask.answer(false)}>
+        {/* Enter keeps the figures in: the safe choice has focus, as in the app's other risky confirms (A6-F28). */}
+        <button className="secondary" data-autofocus onClick={() => ask.answer(false)}>
           {t("Cancel")}
         </button>
-        <button className="primary" data-autofocus onClick={() => ask.answer(true)}>
+        <button className="primary" onClick={() => ask.answer(true)}>
           {copy ? t("Copy") : t("Export")}
         </button>
       </div>

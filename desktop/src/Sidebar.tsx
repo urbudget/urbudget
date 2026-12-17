@@ -183,6 +183,7 @@ function NavItem({
   count,
   collapsed,
   onClick,
+  long,
 }: {
   active: boolean;
   icon: ReactNode;
@@ -190,12 +191,14 @@ function NavItem({
   count?: number;
   collapsed: boolean;
   onClick: () => void;
+  /** Text that may not fit the sidebar (an account's name in it): cut with "…", whole in the tooltip. */
+  long?: boolean;
 }) {
   return (
     <button
       className={`nav-item${active ? " active" : ""}`}
       onClick={onClick}
-      title={collapsed ? children : undefined}
+      title={collapsed || long ? children : undefined}
       data-tooltip-side="right"
       aria-label={collapsed ? children : undefined}
       aria-current={active ? "page" : undefined}
@@ -442,7 +445,7 @@ export function Sidebar({
           </NavItem>
           {/* It opens and folds as an import starts and ends, rather than shoving the rest down. */}
           <Reveal open={importing !== undefined} className="nav-reveal">
-            <NavItem collapsed={collapsed} active={page === "import"} icon={<FileUp size={16} strokeWidth={1.75} />} onClick={() => onNavigate("import")}>
+            <NavItem collapsed={collapsed} long active={page === "import"} icon={<FileUp size={16} strokeWidth={1.75} />} onClick={() => onNavigate("import")}>
               {importing ? t("Importing into {account}", { account: importing }) : t("Importing a file")}
             </NavItem>
           </Reveal>

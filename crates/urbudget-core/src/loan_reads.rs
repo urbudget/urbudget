@@ -63,6 +63,10 @@ pub struct PaymentPreview {
     pub amount: i64,
     /// Due date → (required, extra) this payment would credit.
     pub applied: Applied,
+    /// The interest and fees that come with it: the estimates for the installments it is the
+    /// first to pay, which are saved with it (`loan_writes::generate`). The read's `owed` is what
+    /// is owed before it, less `amount`, plus these (A6-F8).
+    pub charges: i64,
     /// Reviews this payment would raise.
     pub reviews: Vec<Review>,
 }
@@ -74,10 +78,15 @@ pub struct LoanRead {
     pub as_of_date: String,
     pub basis: Basis,
     pub state: LoanState,
-    /// Owed from saved rows through the as-of day.
+    /// Owed from saved rows through the as-of day: the register's balance.
     pub balance: i64,
-    /// With estimates for credited periods that have no saved charge.
+    /// What is owed: `balance` plus `estimated_charges`. Every screen's "Owed" is this figure
+    /// (A6-F8): a loan isn't paid off while an estimate is still owed (A3-5).
     pub owed: i64,
+    /// Of `owed`: the interest and fees of paid installments that have no saved charge yet (what
+    /// a missing-charge review asks about), so a screen showing `owed` can say why it differs
+    /// from the register's balance.
+    pub estimated_charges: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimate: Option<Estimate>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -181,6 +190,7 @@ fn base(b: &Budget, loan: &str, as_of: &str, basis: Basis, key: String) -> LoanR
         state: LoanState::Ready,
         balance: 0,
         owed: 0,
+        estimated_charges: 0,
         estimate: None,
         unavailable: None,
         first_open: None,
@@ -217,6 +227,7 @@ impl LoanRead {
     fn fill(&mut self, t: &Timeline) {
         self.balance = t.balance;
         self.owed = t.owed();
+        self.estimated_charges = t.estimated_charges;
         // A loan with nothing owed is paid off: no installment is open and nothing is suggested,
         // so no screen can show a payment beside "Paid off".
         if t.owed() > 0 {
@@ -458,7 +469,8 @@ pub fn payment_preview(b: &Budget, p: &Value) -> Result<LoanRead, String> {
                 Review::NextInstallment { transaction_id, .. } | Review::LateScheduledExtra { transaction_id, .. } => transaction_id == &id,
                 _ => false,
             }).cloned().collect();
-            read.payment = applied.map(|applied| PaymentPreview { transaction_id: id.clone(), date: date.to_owned(), amount, applied, reviews });
+            let charges = t.installments.iter().filter(|i| i.first_credit.as_deref() == Some(id.as_str())).map(|i| i.charge_estimated).sum();
+            read.payment = applied.map(|applied| PaymentPreview { transaction_id: id.clone(), date: date.to_owned(), amount, applied, charges, reviews });
             match t.estimate(0) {
                 Ok(e) => {
                     read.projected = Some(Payoff::from(&e));
@@ -534,5 +546,53 @@ mod tests {
         assert!(payment_preview(&b, &p(json!("2027-01-21"))).is_err(), "not one of the plan's due dates");
         let principal = payment_preview(&b, &p(json!("principal"))).unwrap();
         assert_eq!(principal.payment.unwrap().applied.principal, 45000);
+    }
+
+    /// The visual review's Auto Loan (A6-F8, `scripts/screenshots/release-seed.mjs`): 9,600.00 at
+    /// 5.49% with a 320.00 payment on the 5th, paid July to November. Its plan starts with
+    /// October's installment, which was paid with no interest saved, so October's 39.53 is an
+    /// estimate (the missing-charge review); November's is the lender's statement row of 43.92.
+    pub(crate) fn review_auto_loan() -> Budget {
+        let mut b = planned(json!({"version": 1, "effectiveMonth": "2026-10", "firstDueDate": "2026-10-05", "dueDay": 5,
+            "mode": "required", "acceptedMonthly": 32000, "fundFromCategory": true, "sourceAccountId": "cash"}));
+        b.accounts.iter_mut().find(|a| a.id == "car").unwrap().opening_balance = -960_000;
+        let terms = &mut b.extra.get_mut("loans").unwrap()[0];
+        (terms["annualRateBasisPoints"], terms["monthlyPayment"]) = (json!(549), json!(32000));
+        for month in ["07", "08", "09", "10", "11"] {
+            b.transactions.push(transfer(&format!("pay-{month}"), &format!("2026-{month}-05"), 32000));
+        }
+        let mut statement = transfer("lender-nov", "2026-11-05", 4392);
+        (statement.account_id, statement.transfer_account_id, statement.transfer_status) = ("car".into(), None, None);
+        statement.splits[0].category_id = None;
+        statement.extra.insert(loan_records::keys::LOAN_CHARGE.into(), json!({"version": 1, "loanAccountId": "car",
+            "dueDate": "2026-11-05", "source": "statement", "interest": 4392}));
+        b.transactions.push(statement);
+        b
+    }
+
+    #[test]
+    fn a6_f8_owed_is_the_balance_with_its_estimate_and_pays_owed_after_follows_from_it() {
+        let b = review_auto_loan();
+        let quote = summary(&b, &json!({"accountId": "car", "asOfDate": "2026-12-17"})).unwrap();
+        // The register says 8,043.92; what's owed adds October's 39.53 that Needs a look asks about.
+        assert_eq!((quote.balance, quote.estimated_charges, quote.owed), (804_392, 3953, 808_345));
+        assert_eq!(quote.repairs, vec![Repair::MissingCharge { due_date: "2026-10-05".into(), estimate: 3953 }]);
+        // Paying 320.00 today brings December's interest (36.98 on 8,083.45): owed after is owed,
+        // less the payment, plus that, so Pay's figures follow from its own "Owed".
+        let ask = json!({"accountId": "car", "asOfDate": "2026-12-17", "amount": 32000, "date": "2026-12-17", "id": "dec", "from": "cash"});
+        let pay = payment_preview(&b, &ask).unwrap();
+        let charges = pay.payment.as_ref().unwrap().charges;
+        assert_eq!((charges, pay.owed), (3698, 780_043));
+        assert_eq!(pay.owed, quote.owed - 32000 + charges);
+        // The payment as Pay saves it: the charge it brought is saved with it, and what's owed is
+        // what the preview said.
+        let saved = crate::loan_writes::record_payment(b, &json!({"id": "dec", "loanAccountId": "car", "fromAccountId": "cash",
+            "amount": 32000, "date": "2026-12-17", "asOfDate": "2026-12-17"})).unwrap();
+        let after = summary(&saved, &json!({"accountId": "car", "asOfDate": "2026-12-17"})).unwrap();
+        assert_eq!((after.balance, after.estimated_charges, after.owed), (804_392 - 32000 + 3698, 3953, 780_043));
+        // A principal-only payment brings no charge.
+        let principal = payment_preview(&saved, &json!({"accountId": "car", "asOfDate": "2026-12-17", "amount": 10000,
+            "date": "2026-12-17", "id": "more", "from": "cash", "match": "principal"})).unwrap();
+        assert_eq!((principal.payment.unwrap().charges, principal.owed), (0, 780_043 - 10000));
     }
 }

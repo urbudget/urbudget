@@ -112,7 +112,7 @@ export function SubcategoryManager({
                 }
               }}
             />
-            <button type="submit" disabled={busy}>
+            <button type="submit" className="primary" disabled={busy}>
               {t("Save")}
             </button>
             <button type="button" className="secondary" onClick={() => setRenaming(null)}>

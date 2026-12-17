@@ -41,6 +41,16 @@ describe("deadline wording", () => {
     expect(sentence(rent, { ...unfunded, targetDue: { date: "2026-10-15", monthly: true } })).toBe(`${money(20000)} needed by the 15th`);
   });
 
+  it("says a linked loan target is past due once its earliest installment's date has gone by (A6-F12)", () => {
+    const loan = { ...rent, target: 23000 };
+    const late = { ...unfunded, needed: 23000, targetDue: { date: "2020-11-28", monthly: false }, effectiveTarget: { overdue: true } } as unknown as CategorySummary;
+    expect(sentence(loan, late)).toBe(`${money(23000)} needed, past due since ${deadline("2020-11-28")}`);
+    expect(sentence(loan, { ...late, assigned: 1000, available: 1000 } as CategorySummary)).toBe(`${money(23000)} more needed, past due since ${deadline("2020-11-28")}`);
+    // Not overdue, or a date still ahead: the deadline ahead, as before.
+    expect(sentence(loan, { ...late, effectiveTarget: { overdue: false } } as unknown as CategorySummary)).toBe(`${money(23000)} needed by ${deadline("2020-11-28")}`);
+    expect(sentence(loan, { ...late, targetDue: { date: "2999-01-05", monthly: false } })).toBe(`${money(23000)} needed by ${deadline("2999-01-05")}`);
+  });
+
   it("names a dated target's day in its month and spreads it over the months before", () => {
     const annual = { ...rent, goal: { goal_type: "NEED", goal_cadence: 13, goal_target_date: "2025-10-01" } };
     const due = { ...unfunded, assigned: 1000, available: 1000, needed: 19000, targetFundingFunded: 1000, targetDue: { date: "2026-10-01", monthly: false } };
