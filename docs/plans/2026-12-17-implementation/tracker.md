@@ -51,15 +51,15 @@ When a PR exists, add its link to each request's details.
 
 | Brief | Wave | Agent / branch | Status | Integrated at | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 01 storage, sync, F05 | 1, 2 | wave 1: format floor, storage protocol 4, adoption, update-required access, patches, edit review, F05 core. Wave 2a: sync_merge, cloud, import_sync, conflict views. Wave 2b: client prompts, F05 UI, guarded Undo, proposals | wave 1 and 2a merged; wave 2b running | 511d31d2, ebe1ed2f | Protocol 2 end to end and older published builds still to run. |
+| 01 storage, sync, F05 | 1, 2 | wave 1: format floor, storage protocol 4, adoption, update-required access, patches, edit review, F05 core. Wave 2a: sync_merge, cloud, import_sync, conflict views. Wave 2b: client prompts, F05 UI, guarded Undo, proposals | waves 1, 2a and 2b merged | 511d31d2, ebe1ed2f, 1c45906d | Protocol 2 end to end and older published builds still to run. |
 | 02 accounts | 1 | wave-1 agent: whole brief on all platforms | wave 1 merged; open items assigned: lifecycle impact engine (05 w2) and client display (01 w2b), card-payment revision from clients (01 w2b), competing-name review (01 w2a) | b68210d6 | |
 | 03a subcategories and entry | 1, 2 | wave 1: Rust core + client read models; B01/B04 provenance + editor split identity. Wave 2: management, one picker, editors write the child, register path, remaps | wave 1 merged; wave 2 running | 62c6b80b, a34aead3 | |
 | 03b rules, reimbursements, conversion | 2 | whole brief: payee/rule commands, contracts for 03a/04/09, reimbursements, replacement and conversion | running from `a34aead3` | — | |
 | 04 imports | 2 | B03, review UIs, reviewed SMS wrapper, rules/refund evidence, `assistant/sms.rs` | running from `a34aead3`; merges 03a/03b when told | — | |
 | 05 occurrences and loan posting | 1, 2 | wave 1: calendar context, loan records, charges/classifier, occurrences, timeline, reads. Wave 2: twelve typed loan writes, planned charges, lifecycle impact, `sections.loans` | waves 1 and 2 merged; client screens are 06 (wave 3) | fba40d08, b7d12107 | Callers must pass only new payment IDs to charge generation (no saved "estimate removed" marker). |
-| 06 payoff screens | 3 | — | not started | — | |
+| 06 payoff screens | 3 | whole brief on all clients, plus mobile Balance Sheet loan rows | running from `1c45906d`; merges 07 wave 2 when told | — | |
 | 07 funding and Forecast | 1, 2 | wave 1: F11/B06 and F08 on all platforms. Wave 2: context threading, effective target, reservations, Quick assign loan stages, B02 | wave 1 merged; wave 2 running | 4fb86624 | |
-| 08 reports, views, read tools | 1, 2 | wave 1: spending visitor and F07 saved views. Wave 2: breakdown, selector, CSV, report origin, assistant/MCP reads, `project_loan` | wave 1 merged; wave 2 running | 1dc77e4c | |
+| 08 reports, views, read tools | 1, 2 | wave 1: spending visitor and F07 saved views. Wave 2: breakdown, selector, CSV, report origin, assistant/MCP reads, `project_loan` | waves 1 and 2 merged; open: Activity by child (needs 03a sheets), phone pinned-month detail; mobile loan rows moved to 06 | 1dc77e4c, fbf2d483 | |
 | 09 widgets and reminders | 1 | wave-1 agent: F18, snapshot contract (F19, B08), phones | wave 1 merged; wave 2 after 07 wave 2 (funding) and 03a/03b (usual pair) | 7f6faf8b | |
 | 10 privacy | 1 | wave-1 agent: steps 1–4 on all platforms | wave 1 merged; sweep of new surfaces in wave 3 | b8201034 | |
 | UI references | 1 | baseline captures and reference map | merged (`ui-references.md`; 196 captures in `reports/release-2026-12/reference/`, git-ignored) | 02e5e81e | |
@@ -78,6 +78,8 @@ When a PR exists, add its link to each request's details.
 | 2026-12-17 | 03a part 2 wave 1 (`worktree-agent-a35a834c8b5c5ab88`, 7 commits) at `a34aead3` | `forms.tsx`: kept 03a's provenance block with 02's membership-based "needs a category" rule. `project.yml` build phase restored after union. Rust 1,196 (1 expected), desktop 1,294 (13 expected), Tauri clean, Android 667 run (1 expected), iOS 471 passed. Wave 2 for 03a, 03b and 04 started here. |
 | 2026-12-17 | 01 wave 2a (`worktree-agent-a06aa986049e78fee`, 5 commits) at `ebe1ed2f` | Conflicts in the three conflict viewers and Android strings: 01's new date and loan lines combined with 10's exact-figures-inside-reveal; loan lines switched to exact formatters. Rust 1,220 (1 expected), desktop 1,295 (13 expected), Tauri clean, Android 668 run (1 expected), iOS 471 passed. |
 | 2026-12-17 | 05 wave 2 (`worktree-agent-ae884c0ba553ddbf1`, 3 commits) at `b7d12107` | Clean merge, engine only. `uses_new_records` removed (format is the one floor). Loan-read `Review`/`Repair` variant fields now camelCase (no client read them). Rust 1,242 (1 expected, 3 new keys), Tauri clean. |
+| 2026-12-17 | 08 wave 2 (`worktree-agent-a69a7e9fb4500ce0f`, 9 commits) at `fbf2d483` | `Register.tsx`: 08's child search kept with 10's exact figures in search text; `bridge.ts`: new subcategory export also asks before writing real values while hidden. |
+| 2026-12-17 | 01 wave 2b (`worktree-agent-ad3eb7c8a6aa780c3`, 8 commits) at `1c45906d` | `App.tsx` (privacy prompt and the review dialogs both kept), `CardPayment.tsx` imports, inventory and strings (union). With 08: Rust 1,259 (1 expected), desktop 1,314 (13 expected), Tauri clean, Android 674 run (1 expected), iOS 476 passed. 06 started here. |
 | 2026-12-17 | 02 wave 1 (`worktree-agent-a6bbaa63f059725b8`, 6 commits) at `b68210d6` | Conflict only in Android default strings (kept both blocks). Agent: Rust 1,067 (1 expected i18n), desktop 1,205 (13 expected catalog), Android 622 (1 expected), iOS 423. Report `reports/02-wave1.md`. |
 | 2026-12-17 | 09 wave 1 (`worktree-agent-aa032231a450a3e41`, 8 commits) at `7f6faf8b` | Clean merge. Agent: Rust 1,064, iOS 423, Android 622 with 1 expected missing-translation failure (13 Brief 09 keys). Report `reports/09-wave1.md`. |
 
@@ -113,12 +115,12 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | A1 | 03a | passed | 62c6b80b (agent) | Rust, desktop, Android, iOS unit | Legacy budget loads, saves and calculates as before; shared fixture on all four. |
 | A2 | 03a | unexecuted | 62c6b80b (agent) | Rust | Engine part passed (46000/4000/4000; child-only change keeps every figure). Client pickers wave 2. |
 | A3 | 03a | unexecuted | 62c6b80b (agent) | Rust | Engine part passed (credit −1500 / reserve 5000; cash RTA 48500). Client surfaces wave 2. |
-| A4 | 08 | blocked | 1dc77e4c (agent) | Rust | Visitor groundwork passed (line keys and children on all dimensions); breakdown/CSV wave 2 (08). |
+| A4 | 08 | passed | fbf2d483 (agent) | Rust, services, desktop, Android, iOS | Rows, lines and selectors match `subcategories-expected.json`; breakdown on all three clients. |
 | A5 | 03b | unexecuted | — | — | Not started |
 | A6 | 03b | unexecuted | — | — | Not started |
-| A7 | 08 | blocked | 1dc77e4c (agent) | Rust | Split ordinals and transfer legs passed; child-only search and detail wave 2. |
+| A7 | 08 | unexecuted | fbf2d483 (agent) | Rust, desktop | Two equal lines under two parents select only their own (desktop test); phone parts not separately tested. |
 | A8 | 03a | unexecuted | 62c6b80b (agent) | Rust | Engine part passed (stable ID across rename/archive/restore, posts while archived). Client UI wave 2. |
-| A9 | 08 | unexecuted | — | — | Not started |
+| A9 | 08 | passed | fbf2d483 (agent) | Rust, desktop | Refund-only month −2000 / `-20.00`; net-zero rows kept; excluded parent gives header only. |
 | A10 | 03b | unexecuted | — | — | Not started |
 | A11 | 01 | passed | ebe1ed2f (agent) | Rust, services (protocol-1 engine) | Keyed definitions merge by ID with parent; labels reattach by `legId` or proven structure. |
 | A12 | 01 | unexecuted | ebe1ed2f (agent) | Rust | Merge side passed; import match parts with 04. |
@@ -130,20 +132,20 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | A18 | 04 | unexecuted | — | — | Not started |
 | A19 | 01 | blocked | 511d31d2 (agent) | Rust, services | Needs payee rules with subcategories (03b) and phone UIs; old-writer refusal covered. |
 | A20 | 03a | unexecuted | 62c6b80b (agent) | Rust | Engine part passed (templates lose a changed parent's child, `legId` not copied). Schedule editors wave 2. |
-| A21 | 08 | unexecuted | — | — | Not started |
+| A21 | 08 | unexecuted | fbf2d483 (agent) | desktop | Report → register → edit → Back keeps child and scope (desktop test). Phone and visual parts pending. |
 | A22 | 09 | unexecuted | — | — | Old-snapshot part passed; The usual/Quick add wait on 03a/03b. |
 | A23 | 03b | unexecuted | — | — | Not started |
-| A24 | 08 | unexecuted | — | — | Not started |
-| A25 | 08 | unexecuted | — | — | Not started |
+| A24 | 08 | passed | fbf2d483 (agent) | Rust, desktop | Zero split, equal purchase/refund, excluded accounts/parent; no read for a category without children. |
+| A25 | 08 | passed | fbf2d483 (agent) | Rust | JPY, formula-like names protected, duplicate names numbered, `-50.00`. |
 | A26 | 03a | unexecuted | 62c6b80b (agent) | Rust | Engine core passed (status fast path; stale choice cleared). Client parts wave 2. |
 | A27 | 03b | unexecuted | — | — | Not started |
 | A28 | 03b | unexecuted | — | — | Not started |
 | A29 | 01 | passed | ebe1ed2f (agent) | Rust, services | Payee category and child merge as one pair; crossed pair never saved. |
 | A30 | 03b | unexecuted | — | — | Not started |
 | A31 | 04 | unexecuted | — | — | Not started |
-| A32 | 08 | blocked | 1dc77e4c (agent) | Rust | Line keys and child IDs in place; archived/plain rows and multi-parent selectors wave 2. |
-| A33 | 08 | unexecuted | — | — | Not started |
-| A34 | 08 | unexecuted | — | — | Not started |
+| A32 | 08 | passed | fbf2d483 (agent) | Rust, desktop, Android, iOS (code level) | Category/payee/day details carry the path on all three clients. |
+| A33 | 08 | passed | fbf2d483 (agent) | services, MCP | Setup, report search and payee history give the A4 figures; MCP over JSON-RPC. |
+| A34 | 08 | passed | fbf2d483 (agent) | services, MCP | Malformed and denied scopes refused without naming a label. |
 | A35 | 01 | unexecuted | ebe1ed2f (agent) | Rust, services (protocol 1) | Automatic resolution with typed recovery list passed; restore through Backups and protocol 2 unexecuted. |
 | A36 | 03a | passed | 62c6b80b (agent) | Rust | IDs allocated, checked and retried without duplicates; readable older IDs load. |
 | C01 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | Shared fixture `shared/fixtures/accounts.json` c01 on all four. |
@@ -159,13 +161,13 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | L05 | 07 | unexecuted | — | — | Not started |
 | L06 | 07 | unexecuted | — | — | Not started |
 | L07 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine passed (gross → split → gross via `loanReshapePayment`). Editors: 03a/06. |
-| L08 | 01 | unexecuted | 511d31d2 (agent) | Rust, services | Newer file only read; library keeps it closed. Update-required UI: 01 wave 2b. |
-| L09 | 01 | unexecuted | 511d31d2 (agent) | Rust, services | Two budgets, adopt one, undo; rollback; protocol-1 refusal; restore floor passed. Sync/merge parts: 01 wave 2a. |
+| L08 | 01 | unexecuted | 1c45906d (agent) | Rust, services | Engine passed; clients hide Open for `updateRequired` (code); no newer file opened on a client. |
+| L09 | 01 | unexecuted | 1c45906d (agent) | Rust, services | Engine and protocol-1 parts passed; client adopt/undo/restore/second device unexecuted. |
 | L10 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine passed (damaged terms, repairs list). Screens: 06. |
 | L11 | 07 | unexecuted | — | — | Not started |
 | L12 | 06 | unexecuted | — | — | Not started |
-| X01 | 01 | unexecuted | 511d31d2 (agent) | Rust, services | Only the adopted budget changes; F11 alone stays 2/3; first adoption with verified backup passed. UI and sync parts wave 2. |
-| X02 | 01 | unexecuted | 511d31d2 (agent) | Rust, services | Old connection refused after adoption; protocol 1 refuses schema 3. Conflict screens and declined move wave 2. |
+| X01 | 01 | unexecuted | 1c45906d (agent) | Rust, services, iOS | Engine parts and one-prompt client part passed; two-budget sequence on clients unexecuted. |
+| X02 | 01 | unexecuted | 1c45906d (agent) | Rust, iOS, Android unit | Old-sync rule unit-tested; two-device case needs devices and a sync server. |
 | X03 | 01 | unexecuted | ebe1ed2f (agent) | Rust | Loan and subcategory merge units passed; third-device purchase/import case not run. |
 | X04 | 03b | unexecuted | — | — | Not started |
 | X05 | 04 | unexecuted | — | — | Not started |
@@ -174,19 +176,19 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | X08 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine part passed; client and sync parts with 03a/01. |
 | X09 | 09/08 | unexecuted | 1dc77e4c (agent) | desktop, Android, iOS unit | Saved-view part passed (08); travel, check-in and widget parts pending (09). |
 | X10 | 01 | unexecuted | ebe1ed2f (agent) | Rust, desktop, Android, iOS suites | Existing suites unchanged on every merge; older published builds not run. |
-| X11 | 08 | unexecuted | — | — | Not started |
-| X12 | 08 | unexecuted | — | — | Not started |
+| X11 | 08 | unexecuted | fbf2d483 (agent) | desktop | Select child → register → edit → Back keeps it with fresh figures (desktop). Phones and visual pending. |
+| X12 | 08 | unexecuted | fbf2d483 (agent) | desktop | Loan row opens its register; cards and Holdings unchanged. Mobile rows: 06. |
 | X13 | 05 | unexecuted | b7d12107 (agent) | Rust | Residual posting passed (`loanPostResidual`, schedules post only what is owed). |
 | X14 | 05/07 | unexecuted | b7d12107 (agent) | Rust | Engine gives 800/800/900; 600/600/700 after 07 subtracts the 200 carry (07 wave 2). |
 | X15 | 07 | unexecuted | — | — | Not started |
 | X16 | 04 | unexecuted | — | — | Not started |
 | X17 | 09 | unexecuted | — | — | Nine bills, fifth occurrence, window, old cache passed; funding parts wait on 07. |
-| X18 | 01 | passed | 511d31d2 (agent) | services | Undo/Redo of a protected change refused without approval in both replay forms; stacks unchanged; peek read-only. Desktop/phone UI: 01 wave 2b. |
+| X18 | 01 | unexecuted | 1c45906d (agent) | services, desktop, Android, iOS | Decline, stale and approve passed on every client; Redo after a protected Undo not exercised on phones. |
 | X19 | 01 | unexecuted | ebe1ed2f (agent) | Rust, services (protocol 1) | Engine and protocol-1 outcomes passed (exact chosen member set, local/cloud choice). Protocol 2 end to end unexecuted. |
 | X20 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | Type survives Fresh Start; screen capture unexecuted. |
 | X21 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine passed (planned charges, retries, deletion without evidence suppresses). Import paths with 04. |
 | X22 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine passed; screens 06. |
-| X23 | 01 | unexecuted | 511d31d2 (agent) | Rust, services | Later = no approval leaves everything unchanged. Prompt UI wave 2b. |
+| X23 | 01 | passed | 1c45906d (agent) | Rust, services, desktop, Android, iOS | Later leaves revision, schema and data unchanged on every client. |
 | B01 | 03a | passed | a34aead3 (agent) | Rust, desktop (incl. UI tests), Android, iOS (shared scenarios) | 24 shared payee-choice scenarios on every client; desktop pointer/keyboard/blur/Save & add another. Phone screens not driven. |
 | B02 | 07 | unexecuted | — | — | Not started |
 | B03 | 04 | unexecuted | — | — | Not started |
@@ -195,7 +197,7 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | B06 | 07 | passed | 4fb86624 (agent) | Rust, desktop, iOS, Android unit | `forecast_treatment::tests` rename/choices/deltas/reset; Automatic keeps the savings-group heuristic; reason text tests on three clients. Device capture unexecuted. |
 | B07 | 09 | unexecuted | — | — | Unknown case passed; known/partial wait on 07 reservations. |
 | B08 | 09 | passed | 7f6faf8b (agent) | Rust, iOS, Android unit | Rust 90 SAR Dec 18 case; iOS/Android decoding tests. Device rendering not checked. |
-| F05 | 01 | unexecuted | 511d31d2 (agent) | Rust, services | Engine and services passed (`reconciled::tests`, 300/90 → 112). Switch, review dialog and guarded Undo UI: 01 wave 2b. |
+| F05 | 01 | passed | 1c45906d (agent) | Rust, services, desktop, Android, iOS (automated) | Engine (300/90 → 112) and clients: switch asks to upgrade, Later keeps schema 2, review approves/declines. Device and visual unexecuted. |
 | F07 | 08 | passed | 1dc77e4c (agent) | desktop, Android JVM, iOS XCTest | `savedViews.test.tsx` 12/12, `SavedViewsTest` 13/13, `SavedViewsTests` 13/13. Device runs unexecuted. |
 | F08 | 07 | unexecuted | 4fb86624 (agent) | Rust, desktop, iOS; Android unit | 300 vs 500, 250 vs 100 with 150 protected, commit rechecks passed. Loan repeat waits on 07 wave 2. |
 | F11 | 07 | passed | 4fb86624 (agent) | Rust, desktop, iOS, Android unit | 11 Rust tests (history 0–3 months, typed total, schedules, weekly math, ineligible kinds, merge); F11 alone keeps schema 2 (01 X01 test). Device capture unexecuted. |
