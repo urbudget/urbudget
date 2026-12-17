@@ -161,13 +161,13 @@ pub fn join(units: &[String]) -> String {
 
 /// Whether every unit of `query` is found in `text` (both folded), in any order. Unspaced units
 /// match anywhere; spaced ones match whole words or word starts.
+/// Runs for every field of every transaction on each keystroke, so it allocates nothing.
 pub fn contains_all(text: &str, query: &[String]) -> bool {
-    let words: Vec<&str> = text.split(' ').collect();
     query.iter().all(|q| {
         if q.chars().next().is_some_and(unspaced) {
             text.contains(q.as_str())
         } else {
-            words.iter().any(|w| w.starts_with(q.as_str())) || (q.chars().count() >= 3 && text.contains(q.as_str()))
+            text.split(' ').any(|w| w.starts_with(q.as_str())) || (q.chars().count() >= 3 && text.contains(q.as_str()))
         }
     })
 }
@@ -178,12 +178,11 @@ pub fn prefix_of(text: &str, query: &[String]) -> bool {
     if !text.starts_with(first.as_str()) {
         return false;
     }
-    let words: Vec<&str> = text.split(' ').collect();
     query.iter().all(|q| {
         if q.chars().next().is_some_and(unspaced) {
             text.contains(q.as_str())
         } else {
-            words.iter().any(|w| w.starts_with(q.as_str()))
+            text.split(' ').any(|w| w.starts_with(q.as_str()))
         }
     })
 }
