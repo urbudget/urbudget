@@ -935,6 +935,7 @@ private struct SyncConflictSheet: View {
 
     /// A version's value in words, figures exact: shown only while amounts show or this review's eye holds.
     private func describe(_ value: JSON) -> String {
+        if value.text("type") == "categoryPath", let path = conflictCategory(value) { return path }
         if let loan = describeLoan(value) { return loan }
         if value.has("amount") && (value.has("lines") || value.has("transfer")) {
             func state(_ value: String) -> String {
@@ -945,7 +946,7 @@ private struct SyncConflictSheet: View {
             for line in value.rows("lines") {
                 let destination: String
                 if !line.text("transfer").isEmpty { let account = line.text("transfer"); destination = String(localized: "Transfer: \(account)") }
-                else { destination = line.text("category", String(localized: "Ready to Assign")) }
+                else { destination = conflictCategory(line["category"]) ?? String(localized: "Ready to Assign") }
                 parts.append(destination + ": " + Money.exact(line.long("amount"), currency: currency))
             }
             if !value.text("status").isEmpty { parts.append(state(value.text("status"))) }
@@ -988,6 +989,14 @@ private struct SyncConflictSheet: View {
 
 private extension JSON {
     var conflictKey: String { text("key") }
+}
+
+/// A category as the engine names it in a difference (sync_merge.rs): its name, or with a
+/// subcategory the two names, joined by the isolating path helper. Nil for anything else.
+func conflictCategory(_ value: JSON) -> String? {
+    if case .string(let name) = value { return name }
+    guard value.text("type") == "categoryPath" else { return nil }
+    return subcategoryPath(value.text("category"), value.text("subcategory"))
 }
 
 /// Deleting the account needs its email typed, as on Android.

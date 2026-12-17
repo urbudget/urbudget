@@ -343,24 +343,29 @@ impl Names {
     fn side(&self, side: Side) -> &SideNames {
         &self.sides[if side == Side::Local { 0 } else { 1 }]
     }
-    /// A category as one side calls it, with that side's subcategory: "Food › Coffee", an archived
-    /// one marked, and a name the category has twice told apart by its place in ID order.
-    fn path(&self, side: Side, category: &str, child: Option<&str>) -> String {
+    /// A category as one side calls it: its name, or with that side's subcategory the two names
+    /// for each client to join with its isolating path helper (`{"type": "categoryPath",
+    /// "category", "subcategory"}`, shown "Food › Coffee"; brief 03 wave 3), an archived child
+    /// marked and a name the category has twice told apart by its place in ID order.
+    fn path(&self, side: Side, category: &str, child: Option<&str>) -> Value {
         let names = self.side(side);
         let parent = names.categories.get(category).cloned().unwrap_or_else(|| self.category(category));
-        let Some(child) = child else { return parent };
+        let Some(child) = child else { return Value::String(parent) };
         let index = &names.subcategories;
-        let Some(d) = index.get(child).filter(|d| d.category_id == category) else {
-            return format!("{parent} › {}", t!("Subcategory unavailable"));
+        let name = match index.get(child).filter(|d| d.category_id == category) {
+            None => t!("Subcategory unavailable"),
+            Some(d) => {
+                let mut name = d.name.clone();
+                if index.children(category).filter(|o| crate::subcategories::name_key(&o.name) == crate::subcategories::name_key(&d.name)).count() > 1 {
+                    name = format!("{name} ({})", index.ordinal(d));
+                }
+                if d.archived {
+                    name = t!("{name} (archived)", name);
+                }
+                name
+            }
         };
-        let mut name = d.name.clone();
-        if index.children(category).filter(|o| crate::subcategories::name_key(&o.name) == crate::subcategories::name_key(&d.name)).count() > 1 {
-            name = format!("{name} ({})", index.ordinal(d));
-        }
-        if d.archived {
-            name = t!("{name} (archived)", name);
-        }
-        format!("{parent} › {name}")
+        json!({"type": "categoryPath", "category": parent, "subcategory": name})
     }
 }
 
@@ -450,8 +455,8 @@ impl Cx<'_> {
                 let category = match s.get("categoryId").and_then(Value::as_str) {
                     Some(id) => Some(self.names.path(side, id, s.get(crate::subcategories::REFERENCE).and_then(Value::as_str))),
                     None if s.get("transferAccountId").is_some_and(|v| !v.is_null()) => None,
-                    None if s["amount"].as_i64().unwrap_or(0) >= 0 || s["unassigned"] == true => Some(t!("Ready to Assign")),
-                    None => Some(t!("No category")),
+                    None if s["amount"].as_i64().unwrap_or(0) >= 0 || s["unassigned"] == true => Some(json!(t!("Ready to Assign"))),
+                    None => Some(json!(t!("No category"))),
                 };
                 json!({
                     "category": category,

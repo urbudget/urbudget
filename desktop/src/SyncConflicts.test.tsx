@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { BudgetSync, SyncConflict } from "./cloud";
 import { formatDate, money } from "./format";
 import { SyncConflicts, aboutText, shownValue } from "./SyncConflicts";
+import { subcategoryPath } from "./categories";
 
 afterEach(cleanup);
 
@@ -129,11 +130,18 @@ it("reads amounts in the conflicted budget's currency, which may not be the open
 });
 
 it("reads subcategory paths, payee pairs and loan decisions (Requests 35 and 36)", () => {
-  // Lines and payee pairs come as paths: "Food › Coffee".
-  const line = { ...conflicts[2], local: { amount: -1200, lines: [{ category: "Food › Coffee", transfer: null, amount: -1200 }], transfer: null } };
-  expect(shownValue(line, line.local)).toBe(`${money(-1200)} · Food › Coffee`);
-  const pair: SyncConflict = { key: "payee/p1/categoryId", kind: "payee", label: "Corner Café", about: {}, field: "categoryId", local: "Dining", remote: "Food › Bakery" };
-  expect(shownValue(pair, pair.remote)).toBe("Food › Bakery");
+  // Lines and payee pairs come as a path's two names, joined by the shared isolating helper
+  // (brief 03 wave 3): "Food › Coffee", each name isolated.
+  const coffee = { type: "categoryPath", category: "Food", subcategory: "Coffee" };
+  const line = { ...conflicts[2], local: { amount: -1200, lines: [{ category: coffee, transfer: null, amount: -1200 }], transfer: null } };
+  expect(shownValue(line, line.local)).toBe(`${money(-1200)} · \u2068Food\u2069 › \u2068Coffee\u2069`);
+  const split = { ...conflicts[2], local: { amount: -1500, lines: [{ category: coffee, transfer: null, amount: -1200 }, { category: "Rent", transfer: null, amount: -300 }], transfer: null } };
+  expect(shownValue(split, split.local)).toContain(`${subcategoryPath("Food", "Coffee")} ${money(-1200)}`);
+  expect(shownValue(split, split.local)).toContain(`Rent ${money(-300)}`);
+  const bakery = { type: "categoryPath", category: "Food", subcategory: "Bakery" };
+  const pair: SyncConflict = { key: "payee/p1/categoryId", kind: "payee", label: "Corner Café", about: {}, field: "categoryId", local: "Dining", remote: bakery };
+  expect(shownValue(pair, pair.remote)).toBe(subcategoryPath("Food", "Bakery"));
+  expect(shownValue(pair, pair.local)).toBe("Dining");
   // A loan payment's money, date and what it pays are one choice.
   const payment = { ...conflicts[2], local: { amount: -35000, date: "2027-01-16", account: "Checking", lines: [], transfer: "Car loan", loans: [{ loan: "Car loan", dueDate: "2027-01-20", amount: 35000, charge: null }] } };
   const paid = shownValue(payment, payment.local);

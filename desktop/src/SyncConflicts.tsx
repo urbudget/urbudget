@@ -8,6 +8,7 @@ import { BusySpinner, useToast } from "./ui";
 import { amountsHidden, MASK } from "./privacy";
 import { RevealButton, useMasked, useReveal } from "./ui/privacy";
 import { list, msg, msgc, t, tn } from "./i18n";
+import { subcategoryPath } from "./categories";
 
 export type Side = "local" | "cloud";
 
@@ -102,13 +103,21 @@ type Money = {
   /** A loan payment's date and what it pays, which go with its money (sync_merge.rs). */
   date?: string;
   loans?: { loan: string; dueDate: string | null; amount: number | null; charge: unknown }[];
-  lines?: { category: string | null; transfer: string | null; amount: number }[];
+  lines?: { category: CategoryName | null; transfer: string | null; amount: number }[];
   transfer?: string | null;
   payee?: string;
   account?: string;
   status?: string;
   transferStatus?: string;
 };
+/** A category as the engine names it (sync_merge.rs): its name, or with a subcategory both names. */
+type CategoryName = string | { type: "categoryPath"; category: string; subcategory: string };
+/** That name as shown: a path through the shared isolating helper. Null for any other value. */
+export function categoryName(v: unknown): string | null {
+  if (typeof v === "string") return v;
+  const path = v as { type?: string; category?: string; subcategory?: string } | null;
+  return path?.type === "categoryPath" ? subcategoryPath(path.category ?? "", path.subcategory ?? "") : null;
+}
 /** An amount of the budget the conflict is in, which may not be the one open: `currency` is
  *  that budget's, and the open budget's stands in when the report doesn't say. */
 const amountIn = (value: number, currency?: string, exact = false) => money(value, currency ? { currency, exact } : { exact });
@@ -117,8 +126,8 @@ const rawNumber = (value: unknown, exact: boolean) => (exact || !amountsHidden()
 
 /** A transaction's money: the amount, then where it went. */
 function moneyLine(m: Money, currency?: string, exact = false) {
-  const where = (l: { category: string | null; transfer: string | null }) =>
-    l.transfer ? t("Transfer: {account}", { account: l.transfer }) : (l.category ?? t("Ready to Assign"));
+  const where = (l: { category: CategoryName | null; transfer: string | null }) =>
+    l.transfer ? t("Transfer: {account}", { account: l.transfer }) : (categoryName(l.category) ?? t("Ready to Assign"));
   const lines = m.lines ?? [];
   const to = m.transfer
     ? t("Transfer: {account}", { account: m.transfer })
@@ -182,6 +191,7 @@ export function shownValue(c: SyncConflict, v: unknown, currency?: string, exact
     return v == null ? t("Deleted") : changed.length ? t("Edited: {fields}", { fields: list(changed.map(fieldLabel)) }) : t("Edited");
   }
   if (v == null) return c.field === "flag" ? t("No flag") : t("None");
+  if ((v as { type?: string }).type === "categoryPath") return categoryName(v)!;
   const loan = loanValue(v, currency, exact);
   if (loan != null) return loan;
   if (c.kind === "transaction" && c.field === "amount") return moneyLine(v as Money, currency, exact);

@@ -38,9 +38,15 @@ class SyncConflictSummaryTest {
     /** Requests 35 and 36: subcategory paths, payee pairs and loan decisions read as words. */
     @Test fun subcategoryPathsAndLoanDecisionsReadAsWords() {
         EnglishWords.install()
-        val line = JSONObject("""{"account":"Card","amount":-1200,"lines":[{"category":"Food › Coffee","transfer":null,"amount":-1200}],"transfer":null}""")
-        assertTrue(describeSyncConflict(line, "USD").contains("Food › Coffee: " + Money.format(-1200, "USD")))
-        assertEquals("Food › Bakery", describeSyncConflict("Food › Bakery"))
+        // Brief 03 wave 3: the engine sends a path's two names; the shared helper joins them, each isolated.
+        val coffee = """{"type":"categoryPath","category":"Food","subcategory":"Coffee"}"""
+        val line = JSONObject("""{"account":"Card","amount":-1200,"lines":[{"category":$coffee,"transfer":null,"amount":-1200},{"category":"Rent","transfer":null,"amount":-300}],"transfer":null}""")
+        val shown = describeSyncConflict(line, "USD")
+        assertTrue(shown, shown.contains("\u2068Food\u2069 › \u2068Coffee\u2069: " + Money.format(-1200, "USD")))
+        assertTrue(shown, shown.contains("Rent: " + Money.format(-300, "USD")))
+        assertFalse(shown, shown.contains("categoryPath"))
+        assertEquals(subcategoryPath("Food", "Bakery"), describeSyncConflict(JSONObject("""{"type":"categoryPath","category":"Food","subcategory":"Bakery"}""")))
+        assertEquals("Dining", describeSyncConflict("Dining"))
         val payment = JSONObject("""{"date":"2027-01-16","account":"Checking","amount":-35000,"lines":[],"transfer":"Car loan","loans":[{"loan":"Car loan","dueDate":"2027-01-20","amount":35000,"charge":null}]}""")
         val paid = describeSyncConflict(payment, "USD")
         assertTrue(paid.contains(Money.date("2027-01-16")))
