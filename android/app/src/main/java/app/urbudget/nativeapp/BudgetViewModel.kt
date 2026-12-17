@@ -558,6 +558,27 @@ class BudgetViewModel internal constructor(application: Application, private val
         }) }
     }
 
+    /**
+     * Brief 02: an account made or edited in the engine (accounts.rs `create` / `update`: a card's
+     * payment category with it, found by id, and a cleared limit taken away) and, when `loan` is
+     * given, its loan details, as one change that one Undo takes back. `loan` null with
+     * `removeLoan` takes them away.
+     */
+    fun saveAccountChange(method: String, params: JSONObject, loan: JSONObject? = null, removeLoan: Boolean = false, onSuccess: () -> Unit = {}) {
+        val shown = state.value
+        val request = JSONObject(params.toString())
+        val terms = loan?.toString()
+        val id = request.optString("id")
+        val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, method, request)
+        change(onSuccess) {
+            publish(repository.editThenCommands(guard, { budget ->
+                if (terms != null) budget.upsertRecord("loans", JSONObject(terms))
+                else if (removeLoan && budget.records("loans").any { it.optString("accountId") == id })
+                    budget.put("loans", JSONArray(budget.records("loans").filter { it.optString("accountId") != id }))
+            }, listOf(method to request)))
+        }
+    }
+
     /** A credit card's payment category, made with the card unless it has one. */
     private fun paymentCategory(budget: JSONObject, account: JSONObject) {
         val id = account.optString("id")

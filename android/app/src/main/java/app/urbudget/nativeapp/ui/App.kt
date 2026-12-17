@@ -935,7 +935,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     if (budget != null) when (editor) {
         // Over the screen, unless it opened beside the register (above).
         "transaction" -> if (!formBeside) transactionForm(budget, state.summary, if (formAtSide) FormHost.Side else FormHost.Screen)
-        "cardPayment" -> selected?.let { CardPaymentSheet(it.text("id"), budget, state.summary, vm) { editor = null } }
+        "cardPayment" -> selected?.let { CardPaymentSheet(it.text("id"), budget, state.summary, vm, addAccount = { openEditor("account") }) { editor = null } }
         "account" -> AccountDialog(selected, budget, vm, fromGuide = editorFromGuide) { editor = null }
         // A loan's details are in its account form; its payment and planner need them saved.
         "loanDetails" -> selected?.let { budget.row("accounts", it.text("id")) }?.let { AccountDialog(it, budget, vm, focusLoan = true) { editor = null } }

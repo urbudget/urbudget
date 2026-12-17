@@ -544,7 +544,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
                 if (account != null && summary != null) item(key = "summary", contentType = "summary") {
                     AccountSummaryCard(account, summary.rows("accounts").firstOrNull { it.text("id") == accountFilter }, currency,
-                        { reconcile(account) }, { editAccount(account) }, if (account.text("kind") == "credit") ({ payCard(account.text("id")) }) else null,
+                        { reconcile(account) }, { editAccount(account) }, if (AccountTypes.cardDestination(account, AccountTypes.paymentAccounts(budget))) ({ payCard(account.text("id")) }) else null,
                         pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
                 // A loan's figures and payoff planner (LoanHeader.kt), or a debt's prompt to add them.
@@ -1014,7 +1014,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val filled = prefill?.takeIf { original == null }
     val filledAccount = filled?.text("accountId")?.takeIf { id -> accounts.any { it.text("id") == id } }
     // What the transaction opened doesn't say (a new schedule's has no account or amount yet) starts as a new one's does: the usual account, money out.
-    var account by remember { mutableStateOf(original?.takeIf { it.has("accountId") }?.text("accountId") ?: filledAccount ?: initialAccount.ifBlank { accounts.firstOrNull { it.text("kind") != "tracking" }?.text("id") ?: accounts.firstOrNull()?.text("id") ?: "" }) }
+    // The usual account: an open register's, else the first budget account, Cash then Credit (AccountTypes.purchaseAccount); with none, chosen.
+    var account by remember { mutableStateOf(original?.takeIf { it.has("accountId") }?.text("accountId") ?: filledAccount ?: (AccountTypes.purchaseAccount(budget.rows("accounts"), scope = initialAccount) ?: "")) }
     var payee by remember { mutableStateOf(original?.text("payee") ?: filled?.text("payee") ?: "") }
     var date by remember { mutableStateOf(original?.text("date") ?: LocalDate.now().toString()) }
     var memo by remember { mutableStateOf(original?.text("memo") ?: "") }

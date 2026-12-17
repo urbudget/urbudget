@@ -78,6 +78,75 @@ internal object AccountTypes {
 
     fun moveAccount(accounts: JSONArray, id: String, neighbour: String, after: Boolean): JSONArray =
         JSONArray(moveAccount((0 until accounts.length()).mapNotNull(accounts::optJSONObject), id, neighbour, after))
+
+    // ---------- What an account is for (brief 02; crates/urbudget-core/src/accounts.rs is the reference) ----------
+
+    /** Where the accounts list shows an account: Closed when archived, else by its stored kind. */
+    fun section(account: JSONObject) = if (account.optBoolean("archived")) "closed" else account.str("kind")
+
+    /** An open account whose money is in the budget: where an ordinary purchase can start. */
+    fun purchaseEligible(account: JSONObject) = !account.optBoolean("archived") && onBudget(account)
+
+    /** An account a card can be paid from: open, cash and in the budget. */
+    fun paymentSource(account: JSONObject) = purchaseEligible(account) && account.str("kind") == "cash"
+
+    /** A card the payment shortcut can pay: open, credit, in the budget and with its payment category. */
+    fun cardDestination(account: JSONObject, paymentAccounts: Set<String>) =
+        purchaseEligible(account) && account.str("kind") == "credit" && account.str("id") in paymentAccounts
+
+    /** The accounts that have a payment category (by `paymentAccountId`). */
+    fun paymentAccounts(budget: JSONObject) = budget.records("categories").map { it.str("paymentAccountId") }.filter { it.isNotBlank() }.toSet()
+
+    /** The accounts a card can be paid from, in their saved order; none when the card can't take a payment. */
+    fun paymentSources(budget: JSONObject, card: JSONObject): List<JSONObject> =
+        if (!cardDestination(card, paymentAccounts(budget))) emptyList()
+        else budget.records("accounts").filter { paymentSource(it) && it.str("id") != card.str("id") }
+
+    /**
+     * The saved order with `id` moved next to `neighbour` (after it when `after`), changing only the
+     * places its own section's accounts hold. Null when it isn't a move: another section, an unknown
+     * account, itself, no change, or (with `shown`) a section whose order changed since the move began.
+     */
+    fun moveWithinSection(accounts: List<JSONObject>, id: String, neighbour: String, after: Boolean, shown: List<String>? = null): List<JSONObject>? {
+        if (id == neighbour) return null
+        val moving = accounts.firstOrNull { it.str("id") == id } ?: return null
+        val next = accounts.firstOrNull { it.str("id") == neighbour } ?: return null
+        val home = section(moving)
+        if (section(next) != home) return null
+        val slots = accounts.indices.filter { section(accounts[it]) == home }
+        val current = slots.map { accounts[it].str("id") }
+        if (shown != null && shown != current) return null
+        val order = current.filter { it != id }.toMutableList()
+        order.add(order.indexOf(neighbour) + if (after) 1 else 0, id)
+        if (order == current) return null
+        val byId = accounts.associateBy { it.str("id") }
+        val result = accounts.toMutableList()
+        slots.forEachIndexed { i, slot -> result[slot] = byId.getValue(order[i]) }
+        return result
+    }
+
+    /**
+     * The account an ordinary purchase starts in: the record's own, a valid draft's, an explicit
+     * scope's, then the one Save & add another just used; with none of those, the first open budget
+     * account as the sections show them, Cash then Credit. Null when none qualifies: the person
+     * chooses or adds one. Tracking, closed and off-budget accounts are never chosen silently.
+     */
+    fun purchaseAccount(accounts: List<JSONObject>, existing: String = "", draft: String = "", scope: String = "", previous: String = ""): String? {
+        if (existing.isNotBlank() && accounts.any { it.str("id") == existing }) return existing
+        fun open(id: String) = id.takeIf { id.isNotBlank() && accounts.any { it.str("id") == id && !it.optBoolean("archived") } }
+        return open(draft) ?: open(scope) ?: open(previous)
+            ?: (accounts.firstOrNull { it.str("kind") == "cash" && purchaseEligible(it) } ?: accounts.firstOrNull { it.str("kind") == "credit" && purchaseEligible(it) })?.str("id")
+    }
+
+    /**
+     * A new account's opening balance in signed cents from its typed size: owed is below zero and a
+     * positive balance above, whatever the typed sign; `signed` is as typed (accounts.rs signed_opening).
+     */
+    fun signedOpening(entered: Long, mode: String): Long = when (mode) {
+        "owed" -> -kotlin.math.abs(entered)
+        "positive" -> kotlin.math.abs(entered)
+        else -> entered
+    }
 }
 
 /** What an account row marks: transactions waiting for approval, and spending that needs a category. */
