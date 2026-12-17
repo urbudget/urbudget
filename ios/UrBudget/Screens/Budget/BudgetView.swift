@@ -126,6 +126,9 @@ struct BudgetView: View {
     @State private var span = WindowSpan()
     /// The category open beside the budget on a wide window, where a phone shows it as a sheet.
     @State private var docked: DockedCategory?
+    /// How far the list was scrolled, for the list made in its place when a category opens or closes
+    /// beside it under the iPad's floating tab bar (`madeBesideTopTabs`).
+    @State private var listScroll = KeptScroll()
     /// Categories an assistant's card named ("Show in the budget"): marked until one is opened or
     /// the tab is left.
     @State private var marked: Set<String> = []
@@ -197,6 +200,11 @@ struct BudgetView: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     /// A phone held upright: its bar has room for the month and two buttons beside it.
     private var phone: Bool { widthClass == .compact }
+    /// A category open beside the budget under the iPad's floating tab bar, which the budget's
+    /// navigation is made for (`madeBesideTopTabs`).
+    private var besideTopTabs: Bool {
+        WideLayout.besideTopTabs(split: wide && split?.hinge != true && docked != nil, pad: UIDevice.current.userInterfaceIdiom == .pad)
+    }
 
     /// Opens a category: beside the budget where there's room, else as a sheet. Everything else
     /// (Move money, Unassigned, the forms) is a sheet either way.
@@ -207,8 +215,10 @@ struct BudgetView: View {
         switch request {
         case .category(let id, let assign):
             docked = DockedCategory(opened: id, shown: id, assign: assign, count: (docked?.count ?? 0) + 1)
+            listScroll.row = id
         case .categoryPage(let id, let route):
             docked = DockedCategory(opened: id, shown: id, route: route, count: (docked?.count ?? 0) + 1)
+            listScroll.row = id
         default:
             sheet = request
         }
@@ -226,7 +236,7 @@ struct BudgetView: View {
                                   move: { sheet = .move(MoveRequest(category: $0, direction: $1)) },
                                   transactions: { target in self.docked = nil; path.append(target) },
                                   startRoute: docked.route,
-                                  close: { self.docked = nil }, shows: { self.docked?.shown = $0 })
+                                  close: { self.docked = nil }, shows: { self.docked?.shown = $0; listScroll.row = $0 })
                         .id(docked.count)
                 } else {
                     FoldSideHint()
@@ -353,6 +363,7 @@ struct BudgetView: View {
                 .overlay(alignment: .bottomTrailing) { AddTransactionButton(shrink: addShrink, guide: .add) }
                 .startPaneContent()
         }
+        .madeBesideTopTabs(besideTopTabs)
     }
 
     private func takeWidgetRequest(_ request: AppActions.Link?) {
@@ -730,6 +741,11 @@ struct BudgetView: View {
             mark(marking.categories, in: model, proxy: proxy)
         }
         .onDisappear { marked = [] }
+        // Made anew as a category opens or closes beside it, the list starts at the top: if it had
+        // been scrolled, the category comes back into view (`KeptScroll`).
+        .onAppear {
+            if let row = listScroll.start(beside: besideTopTabs) { proxy.scrollTo(row, anchor: .center) }
+        }
         .onChange(of: asks.count) { _, _ in
             if let ask = asks.last { answer(ask, model) }
         }
@@ -742,6 +758,7 @@ struct BudgetView: View {
         .contextMenu(forSelectionType: String.self) { categoryMenu($0, model) } primaryAction: { openCategory($0, model) }
         .pageGround()
         .shrinksAddButton(addShrink)
+        .notingScroll(listScroll, beside: besideTopTabs)
         // A phone's bar keeps its room for the month's arrows: finding a category is in the Views menu.
         .modifier(MenuSearch(text: $search, searching: $searching, inMenu: phone, prompt: "Find a category"))
         .refreshable {
