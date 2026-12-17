@@ -213,7 +213,7 @@ struct AccountsView: View {
             .startsGuideTour("accounts")
             .navigationDestination(item: $launchPage) { page in
                 switch page {
-                case .register(let id): TransactionsList(target: RegisterTarget(account: id))
+                case .register(let id): TransactionsList(target: RegisterTarget(account: id, search: LaunchRoute.registerSearch ?? ""))
                 case .netWorth: StandaloneReport(id: "networth")
                 }
             }
@@ -230,6 +230,7 @@ struct AccountsView: View {
                 case "reconcile": reconciling = sections.first?.lines.first?.account
                 case "pay": paying = store.budget?.rows("accounts").first { $0.text("kind") == "credit" }?.text("id")
                 case "loanDetails": loanFor = store.budget?.rows("accounts").first { $0.text("kind") == "tracking" }?.text("id")
+                case let route? where route.hasPrefix("register:"): launchPage = .register(String(route.dropFirst("register:".count)))
                 default: return
                 }
                 LaunchRoute.open = nil

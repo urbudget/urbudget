@@ -334,10 +334,13 @@ enum LaunchRoute {
     /// A JSON backup in the app's Documents folder that an empty library starts on, with no
     /// questions (`-seed budget.json`): a real-sized budget on a device, for profiling.
     static let seed: String? = value(after: "-seed")
+    /// Words an account's register opens searching for (`-open register:savings -registerSearch Reserve`).
+    static let registerSearch: String? = value(after: "-registerSearch")
     #else
     static var tab: AppTab? { nil }
     nonisolated(unsafe) static var open: String? = nil
     nonisolated(unsafe) static var file: String? = nil
+    static var registerSearch: String? { nil }
     #endif
 
     private static func value(after flag: String) -> String? {
