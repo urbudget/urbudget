@@ -58,7 +58,8 @@ fn practice_budget(month: String, today: String, currency: Option<String>) -> Re
 #[tauri::command]
 fn guide_explain(db: State<'_, Database>, patch: Option<Patch>, month: String, subject: urbudget_core::guide::explain::Subject,
     as_of_date: Option<String>) -> Result<urbudget_core::guide::explain::Explanation, String> {
-    urbudget_core::guide::explain::explain_on(&db.snapshot(patch)?, &month, &subject, as_of_date.as_deref())
+    let day = as_of_date.unwrap_or_else(urbudget_core::calendar::local_today);
+    urbudget_core::guide::explain::explain(&db.snapshot(patch)?, &urbudget_core::calendar::CalculationContext::new(&month, &day)?, &subject)
 }
 
 /// Which practice tasks the budget shows done (guide/practice.rs). `month` is today's.
@@ -77,6 +78,22 @@ fn guide_journey(db: State<'_, Database>, patch: Option<Patch>, today: String, t
 #[tauri::command]
 fn guide_checkin(db: State<'_, Database>, patch: Option<Patch>, today: String) -> Result<urbudget_core::guide::journey::Checkin, String> {
     urbudget_core::guide::journey::checkin(&db.snapshot(patch)?, &today)
+}
+
+/// Every transaction that needs a category through `as_of_date` (the local day), with its lines
+/// and budget-side accounts: the one set every count and list uses (attention.rs).
+#[tauri::command(async)]
+fn needs_category(db: State<'_, Database>, patch: Option<Patch>, as_of_date: String) -> Result<urbudget_core::attention::NeedsCategory, String> {
+    urbudget_core::attention::needs_category(&db.snapshot(patch)?, &as_of_date)
+}
+
+/// What needs attention on `as_of_date`, in separate groups (attention.rs). `params` are the
+/// read's own: `horizonDays`, `client` and `budgetId`.
+#[tauri::command(async)]
+fn attention(db: State<'_, Database>, patch: Option<Patch>, as_of_date: String, params: Option<serde_json::Value>) -> Result<urbudget_core::attention::Attention, String> {
+    let mut p = params.unwrap_or_else(|| serde_json::json!({}));
+    p["asOfDate"] = serde_json::json!(as_of_date);
+    urbudget_core::attention::attention_request(&db.snapshot(patch)?, &p)
 }
 
 /// The tip a new budget is at today, for the card on Budget (guide.rs). `seen` are the tips this
@@ -832,6 +849,8 @@ pub fn run() {
             guide_tasks,
             guide_journey,
             guide_checkin,
+            needs_category,
+            attention,
             setup_budget,
             setup_preview,
             upsert_transaction,

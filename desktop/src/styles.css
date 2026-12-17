@@ -1003,17 +1003,33 @@ tr.muted td {
 }
 
 /* ---------- Money back for an expense (Reimburse.tsx) ---------- */
+/* The expense, as a .pay-facts tile: a muted line saying what it was, then who and how much. */
 .reimburse-expense {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  gap: 2px;
   margin-bottom: 14px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-2);
 }
-.reimburse-expense > span,
+.reimburse-expense > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reimburse-expense > span {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.reimburse-expense strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
 .reimburse-so-far li > span,
 .reimburse .pay-option > span {
   display: flex;
@@ -1037,7 +1053,6 @@ tr.muted td {
 }
 .reimburse-expense b {
   font-size: 17px;
-  font-weight: 650;
 }
 .reimburse-so-far {
   margin-bottom: 14px;
@@ -1087,22 +1102,6 @@ tr.muted td {
 }
 .reimburse-confirm strong {
   margin-inline-end: auto;
-}
-.reimburse-account {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  color: var(--accent);
-  font-weight: 600;
-}
-.reimburse-account select {
-  width: 100%;
-  font-weight: 600;
 }
 .reimburse-done {
   display: flex;

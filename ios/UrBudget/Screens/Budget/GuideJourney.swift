@@ -246,7 +246,7 @@ struct GuideCheckinSheet: View {
         // The form's tour starts by itself the first time it's opened from here.
         case "add": editing = TransactionEditorRequest(guided: true)
         case "import": flow = .importFile
-        case "categorize": path.append(RegisterTarget(category: NeedsCategory))
+        case "categorize": path.append(.needsCategory(on: Dates.today))
         case "reconcile":
             if let id = step.accountId, let account = store.budget?.row("accounts", id: id) { flow = .reconcile(account) }
         case "cover":

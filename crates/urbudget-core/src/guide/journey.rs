@@ -7,10 +7,10 @@ use chrono::{Datelike, Days, NaiveDate};
 use serde::Serialize;
 
 use super::{action, is_new, Phrase, TipAction};
+use crate::calendar::CalculationContext;
 use crate::domain::{Budget, Cleared};
 use crate::engine;
 use crate::i18n::tr;
-use crate::ledger::{self, Flow};
 use crate::t;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -46,7 +46,7 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
         return Ok(None);
     }
     let month = today.get(..7).unwrap_or(today);
-    let summary = engine::calculate(budget, month)?;
+    let summary = engine::calculate_in(budget, month, &CalculationContext::new(month, today)?)?;
     let ticked = |id: &str| ticks.iter().any(|t| t == id);
     let months: BTreeSet<&str> = budget.assignments.iter().filter(|a| a.amount != 0).map(|a| a.month.as_str()).collect();
     let assigned_now = budget.assignments.iter().any(|a| a.month == month && a.amount != 0);
@@ -101,7 +101,7 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
         ),
     ];
     let all = milestones.iter().all(|m| m.done);
-    Ok(Some(Journey { summary: if all { first_month(budget, &months, month)? } else { None }, milestones }))
+    Ok(Some(Journey { summary: if all { first_month(budget, &months, month, today)? } else { None }, milestones }))
 }
 
 /// Spending is in the budget: something spent was added to a budget account, or a bank file was
@@ -121,9 +121,9 @@ fn spending_gets_in(budget: &Budget) -> bool {
 /// that month is still on, "So far in October …". What's left is planned less everything spent,
 /// spending with no category included, so the three add up: it's what the next month gets, what
 /// categories hold less the overspending its Unassigned covers.
-fn first_month(budget: &Budget, months: &BTreeSet<&str>, today: &str) -> Result<Option<Phrase>, String> {
+fn first_month(budget: &Budget, months: &BTreeSet<&str>, today: &str, as_of: &str) -> Result<Option<Phrase>, String> {
     let Some(first) = months.first().copied() else { return Ok(None) };
-    let s = engine::calculate(budget, first)?;
+    let s = engine::calculate_in(budget, first, &CalculationContext::new(first, as_of)?)?;
     let spending = |id: &str| budget.categories.iter().any(|c| c.id == id && c.payment_account().is_none());
     let spent: i64 = (-s.categories.iter().filter(|c| spending(&c.id)).map(|c| c.activity).sum::<i64>() - s.uncategorized).max(0);
     let left = (s.assigned - spent).max(0);
@@ -176,24 +176,6 @@ pub struct Step {
 /// How long since an account was checked against the bank before the check-in asks again.
 const RECONCILE_DAYS: i64 = 30;
 
-/// Transactions still waiting for a category: spending with none, and imports in the
-/// "Uncategorized" category bank imports make (bank_import.rs).
-pub fn needs_category(budget: &Budget) -> usize {
-    let budgeted = |id: &str| budget.accounts.iter().any(|a| a.id == id && a.on_budget());
-    let waiting = waiting_categories(budget);
-    budget
-        .transactions
-        .iter()
-        .filter(|t| budgeted(&t.account_id) && t.transfer_account_id.as_deref().is_none_or(|other| !budgeted(other)))
-        .filter(|t| {
-            t.splits.iter().any(|s| match s.category_id.as_deref() {
-                Some(id) => waiting.contains(id),
-                None => s.amount < 0 && ledger::classify(t, s, s.amount) == Flow::Uncategorized,
-            })
-        })
-        .count()
-}
-
 /// The person's day `t` was added on. `createdAt` is UTC and `today` is theirs, so its day can be
 /// a day either side: one after today is today (an evening west of UTC), and the day before is
 /// today when the entry is dated today (just after midnight east of UTC, with the date the form
@@ -207,13 +189,14 @@ fn entered_on<'a>(t: &'a crate::domain::Transaction, today: &'a str) -> &'a str 
     }
 }
 
-/// The categories bank imports hold spending in until it's given one: what they hold is waiting
-/// for a category (the check-in's second step), not overspending to cover.
+/// The placeholder categories, such as the "Uncategorized" bank imports make, that hold spending
+/// until it's given a category (`workflows::placeholder`, the rule Needs a category uses): what
+/// they hold is waiting for a category (the check-in's second step), not overspending to cover.
 pub fn waiting_categories(budget: &Budget) -> BTreeSet<&str> {
     budget
         .categories
         .iter()
-        .filter(|c| c.group == "Needs review" && (c.name == "Uncategorized" || c.name == "Uncategorized Transactions"))
+        .filter(|c| crate::workflows::placeholder(budget, &c.id))
         .map(|c| c.id.as_str())
         .collect()
 }
@@ -225,7 +208,8 @@ fn days_between(from: &str, to: &str) -> Option<i64> {
 
 pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
     let month = today.get(..7).unwrap_or(today);
-    let summary = engine::calculate(budget, month)?;
+    // Today's month, seen on today: the day funding, loans and occurrences use too.
+    let summary = engine::calculate_in(budget, month, &CalculationContext::new(month, today)?)?;
     let budgeted = |id: &str| budget.accounts.iter().any(|a| a.id == id && a.on_budget());
     let step = |id, title, detail, done, action| Step { id, title, detail, done, action, other: None, account_id: None, category_id: None };
 
@@ -257,7 +241,8 @@ pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
         )
     };
 
-    let waiting = needs_category(budget);
+    // The one Needs-a-category set every count uses (attention.rs): through today, each once.
+    let waiting = crate::attention::needs_category(budget, today)?.count;
     let categorize = step(
         "categorize",
         tr("Give everything a category"),

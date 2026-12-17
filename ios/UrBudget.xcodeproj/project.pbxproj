@@ -155,6 +155,7 @@
 		ED92809ECFDA86FD27605827 /* TransactionsList.swift in Sources */ = {isa = PBXBuildFile; fileRef = A07201A4CC0AFC5E489E91F3 /* TransactionsList.swift */; };
 		EECF11EBBE31DEE960E80CEF /* AssistantSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30ED1026F9F6F68ECC987F33 /* AssistantSettingsView.swift */; };
 		EF261E57E2238B95F7FB990C /* PayeeChoicesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4849F43A70BC927057A318E /* PayeeChoicesTests.swift */; };
+		EF68FA9B4B8C4B587A881FEF /* needs-category.json in Resources */ = {isa = PBXBuildFile; fileRef = 004DDF3061249E1E54800A22 /* needs-category.json */; };
 		F01D1F2B4A63B0C7982C912A /* ReportsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7851B3DD07B81609A9952E /* ReportsView.swift */; };
 		F1E8E35F09C6B8671D3A247C /* MoveMoneySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE84C1E0A913660AE476CE4B /* MoveMoneySheet.swift */; };
 		F4096588D2285FBC4572850F /* GuideJourney.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9588CB074577C67986DC0EB9 /* GuideJourney.swift */; };
@@ -199,6 +200,7 @@
 
 /* Begin PBXFileReference section */
 		002D4E0AD8A314CFBE0272F4 /* UsualPurchases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsualPurchases.swift; sourceTree = "<group>"; };
+		004DDF3061249E1E54800A22 /* needs-category.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "needs-category.json"; sourceTree = "<group>"; };
 		018250A43A23D234D8979E4D /* SubcategoryEditingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubcategoryEditingTests.swift; sourceTree = "<group>"; };
 		04D675590B3ACF1155740D60 /* LoanPayoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoanPayoffTests.swift; sourceTree = "<group>"; };
 		0889F8AB42F4BAEBCFE96E2D /* ArrangeCategories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrangeCategories.swift; sourceTree = "<group>"; };
@@ -412,6 +414,7 @@
 				39C5A58ED36C92FAB8064BE9 /* investments-report.json */,
 				202E4670A9C3415D0D3D0E77 /* loan-funding-x14.json */,
 				7FEB243FAB75E8D48B988673 /* loan-payoff.json */,
+				004DDF3061249E1E54800A22 /* needs-category.json */,
 				D3E6D8F764F652609B42A5D2 /* patch-cases.json */,
 				53A1642BCEE8B3CCD5DD9197 /* payee-choices.json */,
 				9C76C247D389BD1BF2B21BD8 /* subcategories-expected.json */,
@@ -878,6 +881,7 @@
 				B64FB91B0DBB8404913CCAE4 /* investments-report.json in Resources */,
 				009E46445BD28F4170EE9DEF /* loan-funding-x14.json in Resources */,
 				DA9638A3AB5A49C104E96721 /* loan-payoff.json in Resources */,
+				EF68FA9B4B8C4B587A881FEF /* needs-category.json in Resources */,
 				DCACCC43C51218364CB0D69C /* patch-cases.json in Resources */,
 				ED7BC1A1662F263F9B19EC32 /* payee-choices.json in Resources */,
 				0995BC57BD56A999DA2339E1 /* subcategories-expected.json in Resources */,

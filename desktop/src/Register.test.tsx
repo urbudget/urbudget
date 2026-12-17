@@ -1023,6 +1023,31 @@ it("says which spending needs a category, and lists just those", () => {
   expect(payees()).toEqual(["Mystery shop"]);
 });
 
+it("opens a Needs-a-category count on exactly what it counts: entered through the day, no upcoming entries", () => {
+  onTheFifteenth();
+  const day = today();
+  const b = produce(demoBudget(), (d) => {
+    const base = d.transactions.find((t) => t.accountId === "checking")!;
+    d.transactions.push(
+      { ...base, id: "now", date: day, payee: "Mystery shop", memo: "", amount: -5000, splits: [{ categoryId: null, amount: -5000 }] },
+      { ...base, id: "later", date: "2999-01-01", payee: "Later shop", memo: "", amount: -5000, splits: [{ categoryId: null, amount: -5000 }] },
+    );
+    d.schedules = [{
+      id: "gym", nextDate: day, anchorDate: day, frequency: "monthly", paused: false,
+      transaction: { ...base, id: "gym-t", payee: "Gym", amount: -3000, splits: [{ categoryId: null, amount: -3000 }] },
+    }] as typeof d.schedules;
+  });
+  setup("all", b, { initialFilter: { needsCategoryOn: day } });
+  expect(payees()).toEqual(["Mystery shop"]);
+  expect(screen.queryByText("Gym")).toBeNull();
+  expect(screen.queryByText("Later shop")).toBeNull();
+  // Searching for it still finds what's dated later or scheduled.
+  cleanup();
+  setup("all", b, { initialFilter: { uncategorized: true } });
+  expect(payees()).toEqual(expect.arrayContaining(["Mystery shop", "Later shop"]));
+  expect(screen.getByText("Gym")).toBeTruthy();
+});
+
 it("opens on a category's child chosen in the budget's Activity (Request 35)", () => {
   const b = produce(demoBudget(), (d) => {
     d.subcategories = [{ id: "sc-market", categoryId: "groceries", name: "Market", archived: false }];

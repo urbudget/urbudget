@@ -84,8 +84,13 @@ export type RegisterFilter = {
   focus?: string;
   /** Transactions to select, the first of them in the register's order scrolled to: the ones an assistant's card names. */
   select?: string[];
-  /** Only spending that needs a category (the budget page's count). */
+  /** Only spending that needs a category (the budget page's month row): dated later or scheduled too. */
   uncategorized?: boolean;
+  /**
+   * Exactly what a Needs-a-category count counts on this local day (needsCategory.ts): the chip,
+   * dated through the day, entered only.
+   */
+  needsCategoryOn?: string;
   /** A saved view opened from another account's register (savedViews.ts). */
   view?: { id: string; state: ViewState };
   /**
@@ -357,12 +362,15 @@ const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters =>
         ]
       : []),
     ...(initial?.payee ? [{ field: "payee" as const, value: initial.payee }] : []),
-    ...(initial?.uncategorized ? [{ field: "categorization" as const, value: "needed" as const }] : []),
+    ...(initial?.uncategorized || initial?.needsCategoryOn ? [{ field: "categorization" as const, value: "needed" as const }] : []),
   ],
   range:
-    initial?.from || initial?.to
-      ? { preset: "custom", from: initial.from ?? "", to: initial.to ?? "" }
-      : emptyFilters().range,
+    initial?.needsCategoryOn
+      ? { preset: "custom", from: "", to: initial.needsCategoryOn }
+      : initial?.from || initial?.to
+        ? { preset: "custom", from: initial.from ?? "", to: initial.to ?? "" }
+        : emptyFilters().range,
+  ...(initial?.needsCategoryOn ? { entered: true } : {}),
 });
 
 /** Search's temporary view (registerHandoff.ts) as the register's own text, chips and days. */
@@ -929,12 +937,12 @@ export function Register({
   // Upcoming entries follow the same search chips as the rows below them, and sit above them
   // while the list is newest first.
   const matchingUpcoming = useMemo(() => {
-    if (filters.reportQuery || scope) return [];
+    if (filters.reportQuery || filters.entered || scope) return [];
     if (sort.key !== "date" || !sort.desc) return [];
     return upcoming.filter(
       (u) => (!to || u.date <= to) && (!from || u.date >= from) && (match.state === "off" || match.schedules.has(u.s.id)),
     );
-  }, [upcoming, sort, from, to, match, filters.reportQuery, scope]);
+  }, [upcoming, sort, from, to, match, filters.reportQuery, filters.entered, scope]);
   // They're listed under a heading that folds them away (Settings › Transactions sets whether they
   // start open).
   const visibleUpcoming = showUpcoming ? matchingUpcoming : [];
