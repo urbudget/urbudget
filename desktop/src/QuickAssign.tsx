@@ -487,8 +487,9 @@ function QuickAssignDialog({
                     <span role="cell" className="qa-name">
                       {r.name}
                     </span>
-                    <span role="cell" className="num">
-                      <span className="muted">{shown(r.before)} →</span> {shown(r.after)}
+                    <span role="cell" className="num qa-change">
+                      {/* Each amount stays whole with its currency; a narrow column breaks after the arrow (A6-F15). */}
+                      <span className="muted"><span>{shown(r.before)}</span> →</span> <span>{shown(r.after)}</span>
                     </span>
                     <span role="cell" className={`num ${r.after > r.before ? "positive" : "muted"}`}>
                       {signed(r.after - r.before, shown)}

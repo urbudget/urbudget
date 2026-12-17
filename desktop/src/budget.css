@@ -1329,11 +1329,19 @@ button.available:hover {
 }
 .qa-tr {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px 84px 116px;
+  grid-template-columns: minmax(0, 1fr) 170px 84px 116px;
   align-items: center;
   gap: 10px;
   padding: 6px 12px;
   font-size: 12.5px;
+}
+/* An amount never splits from its currency code or sign across lines (A6-F15). */
+.qa-change span,
+.qa-tr > .num {
+  white-space: nowrap;
+}
+.qa-tr > .qa-change {
+  white-space: normal;
 }
 .qa-th {
   border-bottom: 1px solid var(--border);
