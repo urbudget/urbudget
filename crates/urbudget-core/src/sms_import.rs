@@ -515,6 +515,10 @@ fn review_item(b: &Budget, item: &Item) -> Result<bank_import::Row, String> {
     // The reviewed model/user fields are authoritative. Bank matching must not re-interpret them.
     row.rename = None;
     row.refund_of = None;
+    // Each text is reviewed on its own and decided as add, match or skip: a lender's statement
+    // (read across a whole file) and a schedule's occurrence (its own action) aren't offered here.
+    row.statement_charge = None;
+    row.schedule_link = None;
     Ok(row)
 }
 /// Bank-review rows for the items that are ready; the rest wait for the user's choices.
