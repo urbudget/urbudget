@@ -17,7 +17,7 @@
 //! - **Reservations** (`reservations`): the immutable result by occurrence for bills and widgets.
 //!   Each outflow due through a day, with its category's money allocated in due order: funded,
 //!   short (with the gap) or unknown, and the evidence behind it.
-//! - **Forecast** (`loan_projection`): each planned installment's cash beyond what is already
+//! - **Forecast** (`loan_forecast`): each planned installment's cash beyond what is already
 //!   entered or scheduled, once.
 //!
 //! A month-only context (no day) uses month rules alone: nothing is overdue within the month.
@@ -893,6 +893,7 @@ pub(crate) struct LoanForecast {
 /// cover: a 350 schedule and a 450 plan leave 100 here, never 450 again. Minimums still unpaid from
 /// before the day are grouped into one payment per loan on the first future day. An unscheduled
 /// extra lapses when its month ends. Totals are capped at what is owed.
+#[cfg(test)]
 pub(crate) fn loan_projection(b: &Budget, today: &str, through: &str) -> (Vec<LoanPayment>, bool) {
     let f = loan_forecast(b, today, through);
     (f.payments, f.incomplete)
