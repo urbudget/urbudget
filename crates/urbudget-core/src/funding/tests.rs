@@ -694,6 +694,43 @@ mod review_area1_fixes {
         assert_eq!((part.suppressed, part.amount, a.everyday), (None, 35000, 35000));
     }
 
+    /// A3-8 (X22's arrangement): January 1 installments paid by December 30 occurrences. Seen on
+    /// December 15, each month asks for the transfer whose cash leaves in it, once: December for
+    /// December 30, January for January 30. January holds what December leaves for the December
+    /// 30 transfer, which pays its January 1 minimum, rather than asking for that minimum again;
+    /// the shared reservations list the same 350 in December, and nothing more for January 1.
+    #[test]
+    fn a_cross_month_paired_occurrence_is_held_by_its_own_month() {
+        let mut p = plan();
+        for (k, v) in [("firstDueDate", json!("2027-01-01")), ("dueDay", json!(1)), ("mode", json!("required")),
+            ("acceptedMonthly", json!(35000)), ("linkedScheduleId", json!("car-transfer")), ("firstScheduleDate", json!("2026-12-30"))] {
+            p[k] = v;
+        }
+        let mut b = planned(p);
+        b.categories.retain(|c| c.id != "food");
+        b.assignments.clear();
+        b.extra.insert("calculationAsOfMonth".into(), json!("2026-12"));
+        b.extra.insert("schedules".into(), json!([{"id": "car-transfer", "nextDate": "2026-12-30", "anchorDate": "2026-12-30",
+            "frequency": "monthly", "paused": false, "transaction": transfer("template", "2026-12-30", 35000)}]));
+        let figures = |b: &Budget, month: &str| {
+            let r = row(b, month, "2026-12", Some("2026-12-15"));
+            let e = effective(&r).clone();
+            (r.needed, e.required, e.other_scheduled, e.held_for_earlier, e.held_until, r.target_period.as_ref().map_or(0, |p| p.funded))
+        };
+        assert_eq!(figures(&b, "2026-12").0, 35000);
+        assert_eq!(figures(&b, "2027-01"), (35000, 0, 35000, 0, None, 0));
+        assign(&mut b, "2026-12", "auto", 35000);
+        assert_eq!(figures(&b, "2026-12").0, 0);
+        // January holds December's 350 for its own January 1 minimum: funded, and January 30 asked for.
+        assert_eq!(figures(&b, "2027-01"), (35000, 0, 35000, 35000, Some("2027-01-01".into()), 35000));
+        let context = CalculationContext::new("2026-12", "2026-12-15").unwrap();
+        let shared = reservations(&b, &context, "2027-01-31").unwrap();
+        let rows: Vec<(&str, i64)> = shared.items.iter().map(|i| (i.due_date.as_str(), i.remaining)).collect();
+        assert_eq!(rows, vec![("2026-12-30", 35000), ("2027-01-30", 35000)]);
+        assert!(shared.items.iter().all(|i| i.source != Source::LoanPlan));
+        assert_eq!(shared.schedule("car-transfer", "2026-12-30").map(|r| r.status), Some(Status::Funded));
+    }
+
     /// History comes off once, whichever way the category counts: a loan paid off in the window
     /// leaves its category's dated bill to count again, and the bill's history no longer holds
     /// the loan payments that come off as loan history. 450 of loan and 50 of phone a month:

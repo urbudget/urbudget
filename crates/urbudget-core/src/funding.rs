@@ -455,11 +455,17 @@ impl Loans {
                 continue;
             };
             let schedule_live = m.plan.linked_schedule_id.as_ref().is_some_and(|id| live.contains(id));
-            // What the plan's own schedule enters in this category this month: `upcoming` holds it
-            // (`adjust_upcoming`), and the queue below asks for it.
-            if let Some(s) = m.plan.linked_schedule_id.as_ref().and_then(|id| linked.get(id))
-                .filter(|s| s.category.as_deref() == Some(cat.id.as_str())) {
-                linked_open += t.installments.iter().filter_map(|i| i.occurrence.as_ref())
+            // The plan's own schedule when it pays from this category.
+            let own = m.plan.linked_schedule_id.as_ref().and_then(|id| linked.get(id))
+                .filter(|s| s.category.as_deref() == Some(cat.id.as_str()));
+            // What it enters this month for installments due by then: `upcoming` holds it
+            // (`adjust_upcoming`), and the queue below asks for it. An occurrence paired with a
+            // later installment (December 30 for January 1, X22) stays with the other schedules:
+            // its month asks for it, as its cash leaves then.
+            if let Some(s) = own {
+                linked_open += t.installments.iter()
+                    .filter(|i| i.due_date.get(..7).is_some_and(|k| k <= month))
+                    .filter_map(|i| i.occurrence.as_ref())
                     .filter(|o| o.scheduled_date.starts_with(month) && s.counts(&o.scheduled_date))
                     .map(|o| posts(o, s.whole)).sum::<i64>();
             }
@@ -500,6 +506,24 @@ impl Loans {
                         }
                     }
                 } else {
+                    // Paid by an occurrence of an earlier month still to come (December 30 for
+                    // January 1): that month asks for it, so a later one holds it from what that
+                    // month leaves, as for an earlier month's installment, and doesn't ask again.
+                    let paired = inst.occurrence.as_ref().zip(own).filter(|(o, s)| future && schedule_live && !o.posted && !o.skipped
+                        && s.counts(&o.scheduled_date)
+                        && o.scheduled_date.get(..7).is_some_and(|k| k >= as_of_month.as_str() && k < month));
+                    let (mut required, mut scheduled_extra) = (required, scheduled_extra);
+                    if let Some((o, s)) = paired {
+                        let enters = posts(o, s.whole);
+                        let first = items.len();
+                        push(&mut items, Part::Required, required.min(enters));
+                        push(&mut items, Part::ScheduledExtra, scheduled_extra.min((enters - required).max(0)));
+                        for (_, _, due, amount) in items.drain(first..) {
+                            earlier.push((due, amount));
+                        }
+                        scheduled_extra -= scheduled_extra.min((enters - required).max(0));
+                        required -= required.min(enters);
+                    }
                     push(&mut items, Part::Required, required);
                     push(&mut items, Part::ScheduledExtra, scheduled_extra);
                     let before = items.len();
@@ -519,6 +543,10 @@ impl Loans {
         items.sort_by(|a, b| (!a.0.protected(), &a.2, &a.1, a.0).cmp(&(!b.0.protected(), &b.2, &b.1, b.0)));
         let held: i64 = earlier.iter().map(|(_, n)| n).sum();
         let reserve = if future { available.max(0).min(held) } else { 0 };
+        // Of it, what holds this month's own installments (those an earlier occurrence pays), held
+        // after earlier months' in due order.
+        let held_before: i64 = earlier.iter().filter(|(due, _)| !due.starts_with(month)).map(|(_, n)| n).sum();
+        let held_now = (reserve - held_before).clamp(0, held - held_before);
         let pool = available - reserve;
         // Unrelated commitments, once: `upcoming` less what the plans' own schedules enter.
         let other = (upcoming - linked_open).max(0);
@@ -545,7 +573,7 @@ impl Loans {
             share.reserved = queue.iter().filter(mine).map(|q| q.reserved).sum();
             share.due_date = queue.iter().filter(mine).map(|q| q.due_date.clone()).min();
         }
-        let funded = cost.min(paid + reserved_now).max(0);
+        let funded = cost.min(paid + reserved_now + held_now).max(0);
         let day_overdue = as_of_date.as_deref().filter(|_| month == as_of_month.as_str()).is_some_and(|day|
             queue.iter().any(|q| q.part == Part::Required && q.due_date.as_str() < day));
         effective.overdue = effective.arrears > 0 || day_overdue;
