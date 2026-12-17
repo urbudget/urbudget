@@ -536,6 +536,7 @@ export function YnabImport({
             <span>
               {t("Replace this budget")}
               <small>{t("Starts over from YNAB's version. The current budget stays in a backup.")}</small>
+              <small>{t("Subcategories aren't kept: YNAB has none.")}</small>
             </span>
           </label>
         </fieldset>

@@ -1723,7 +1723,10 @@ export function AssistantPanel({
   // one thing that helps is offered over the field, unless the conversation's last error offers it.
   const notReady = !!status && !status.ready && !(last?.kind === "error" && (last.action === "signIn" || last.action === "settings"));
   /** A selection longer than a message takes: said by the field, so nothing is left out unseen. */
-  const capped = selectedOf ? t("Only the first 200 of {n} selected transactions are attached.", { n: formatCount(selectedOf) }) : "";
+  // A count for the plural forms of Arabic, Polish and Russian, though English says it one way.
+  const capped = selectedOf
+    ? tn(selectedOf, "Only the first 200 of {n} selected transactions are attached.", "Only the first 200 of {n} selected transactions are attached.", { n: formatCount(selectedOf) })
+    : "";
 
   return (
     <aside

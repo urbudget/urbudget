@@ -166,6 +166,11 @@
     <string name="schedules_empty_title">Nothing scheduled</string>
     <string name="schedules_empty_detail">Add a transaction with a later date, or choose how often it repeats, and it waits here.</string>
     <string name="schedules_active_paused">%1$s · %2$s paused</string>
+    <!-- The Scheduled figure on More: how many schedules are active (%2$s) and how many of them are paused (%1$s, the count). Replaces schedules_active_paused. -->
+    <plurals name="schedules_active_paused_count">
+        <item quantity="one">%2$s · %1$s paused</item>
+        <item quantity="other">%2$s · %1$s paused</item>
+    </plurals>
     <string name="schedules_due_soon">Due in 30 days</string>
     <string name="schedules_going_out">Going out</string>
     <string name="schedules_coming_in">Coming in</string>
@@ -254,6 +259,11 @@
     <string name="guide_tours_detail">A few stops on each page, showing where things are.</string>
     <!-- Practice's card on Learn's page: "3 of 10 tasks done", and its button once some are. -->
     <string name="guide_tasks_done">%1$s of %2$s tasks done</string>
+    <!-- Practice's card on Learn's page: tasks done (%2$s) of all its tasks (%1$s, the count): "3 of 10 tasks done". Replaces guide_tasks_done. -->
+    <plurals name="guide_tasks_done_count">
+        <item quantity="one">%2$s of %1$s task done</item>
+        <item quantity="other">%2$s of %1$s tasks done</item>
+    </plurals>
     <string name="guide_practice_continue">Continue</string>
     <string name="guide_practice">Practice</string>
     <string name="guide_practice_budget">Practice budget</string>
@@ -1674,6 +1684,11 @@
     <string name="bank_connected">Connected</string>
     <!-- Requests used today (%1$s) out of the daily limit (%2$s). -->
     <string name="bank_requests_used">%1$s of %2$s requests used today</string>
+    <!-- Requests used today (%2$s) out of the daily limit (%1$s, the count). Replaces bank_requests_used. -->
+    <plurals name="bank_requests_used_count">
+        <item quantity="one">%2$s of %1$s request used today</item>
+        <item quantity="other">%2$s of %1$s requests used today</item>
+    </plurals>
     <string name="bank_download_activity">Download activity</string>
     <string name="bank_link_first">Link a budget account first</string>
     <string name="bank_download_detail">From every linked account, then review one account at a time</string>
@@ -1688,6 +1703,11 @@
     <string name="bank_downloaded_activity">Downloaded activity</string>
     <!-- Through a date (%1$s); requests used today (%2$s) out of the daily limit (%3$s). -->
     <string name="bank_downloaded_detail">Through %1$s · %2$s of %3$s requests today</string>
+    <!-- Through a date (%2$s); requests used today (%3$s) out of the daily limit (%1$s, the count). Replaces bank_downloaded_detail. -->
+    <plurals name="bank_downloaded_detail_count">
+        <item quantity="one">Through %2$s · %3$s of %1$s request today</item>
+        <item quantity="other">Through %2$s · %3$s of %1$s requests today</item>
+    </plurals>
     <string name="bank_reviewed">Reviewed</string>
     <string name="bank_up_to_date">Up to date</string>
     <plurals name="bank_skipped_new">
@@ -1948,6 +1968,8 @@
     <string name="ynab_plan">Plan</string>
     <string name="ynab_replace">Replace budget instead of merging changes</string>
     <string name="ynab_backup_note">Imports keep a local backup. Repeated imports request only changes; competing edits wait for your choice.</string>
+    <!-- Under a choice that replaces this budget with YNAB's version (the account's replace box, and a YNAB export's preview): the budget's subcategories are lost, because YNAB has none; the budget before stays in the backup. -->
+    <string name="ynab_replace_subcategories">Subcategories aren\'t kept: YNAB has none.</string>
     <string name="ynab_import_replace">Import and replace</string>
     <string name="ynab_import_changes">Import changes</string>
     <string name="ynab_review_differences">Review differences from YNAB</string>
@@ -4144,29 +4166,45 @@
     <!-- A Balance sheet loan row's actions. -->
     <string name="payoff_open_register">Open register</string>
     <string name="payoff_loan_details_payoff">Loan details &amp; payoff</string>
-    <!-- Brief 06 wave 2: the answers to what needs a look (loanRepairChoices). A charge part's
-         name, as a noun inside a sentence ("Waive the interest"). -->
-    <string name="payoff_part_interest">interest</string>
-    <string name="payoff_part_fees">fees</string>
-    <string name="payoff_part_escrow">escrow</string>
-    <string name="payoff_part_other">other charges</string>
-    <string name="payoff_part_installment">installment</string>
-    <!-- A saved waiver. %1$s is an amount, %2$s a charge part's name, %3$s a due date. -->
-    <string name="payoff_waived_line">Waived: %1$s of %2$s for the installment due %3$s.</string>
+    <!-- Brief 06 wave 2: the answers to what needs a look (loanRepairChoices). One whole sentence
+         for each charge part (interest, fees, escrow, other charges) or the whole installment, so
+         each language can make the part agree with the sentence. -->
+    <!-- A saved waiver. %1$s is the amount waived, %2$s the installment's due date. -->
+    <string name="payoff_waived_line_interest">Waived: %1$s of interest for the installment due %2$s.</string>
+    <string name="payoff_waived_line_fees">Waived: %1$s of fees for the installment due %2$s.</string>
+    <string name="payoff_waived_line_escrow">Waived: %1$s of escrow for the installment due %2$s.</string>
+    <string name="payoff_waived_line_other">Waived: %1$s of other charges for the installment due %2$s.</string>
+    <string name="payoff_waived_line_installment">Waived: %1$s of the installment due %2$s.</string>
     <string name="payoff_waived_heading">Waived</string>
     <string name="payoff_restore">Restore</string>
-    <!-- %1$s is a charge part's name, %2$s a due date. -->
-    <string name="payoff_restored">Restored the %1$s for %2$s.</string>
-    <!-- %1$s is a charge part's name, %2$s an amount. -->
-    <string name="payoff_waive_part">Waive the %1$s (%2$s)</string>
-    <!-- %1$s is a charge part's name, %2$s a due date. -->
-    <string name="payoff_waived_part">Waived the %1$s for %2$s.</string>
+    <!-- After a waiver is restored. %1$s is the installment's due date. -->
+    <string name="payoff_restored_interest">Restored the interest for %1$s.</string>
+    <string name="payoff_restored_fees">Restored the fees for %1$s.</string>
+    <string name="payoff_restored_escrow">Restored the escrow for %1$s.</string>
+    <string name="payoff_restored_other">Restored the other charges for %1$s.</string>
+    <string name="payoff_restored_installment">Restored the installment due %1$s.</string>
+    <!-- A button that waives one part of a missing charge. %1$s is its estimated amount. -->
+    <string name="payoff_waive_part_interest">Waive the interest (%1$s)</string>
+    <string name="payoff_waive_part_fees">Waive the fees (%1$s)</string>
+    <string name="payoff_waive_part_escrow">Waive the escrow (%1$s)</string>
+    <string name="payoff_waive_part_other">Waive the other charges (%1$s)</string>
+    <!-- After one part of a missing charge is waived. %1$s is the installment's due date. -->
+    <string name="payoff_waived_part_interest">Waived the interest for %1$s.</string>
+    <string name="payoff_waived_part_fees">Waived the fees for %1$s.</string>
+    <string name="payoff_waived_part_escrow">Waived the escrow for %1$s.</string>
+    <string name="payoff_waived_part_other">Waived the other charges for %1$s.</string>
     <string name="payoff_waive_all">Waive all</string>
     <!-- %1$s is a due date. -->
     <string name="payoff_waived_all">Waived the charges for %1$s.</string>
-    <!-- A charge recorded twice for one installment. %1$s is a charge part's name, %2$s an amount, %3$s a date. -->
-    <string name="payoff_overlap_estimated">Estimated %1$s of %2$s on %3$s</string>
-    <string name="payoff_overlap_lender">Lender\'s %1$s of %2$s on %3$s</string>
+    <!-- A charge recorded twice for one installment: UrBudget's estimate, or the lender's. %1$s is an amount, %2$s a date. -->
+    <string name="payoff_overlap_estimated_interest">Estimated interest of %1$s on %2$s</string>
+    <string name="payoff_overlap_estimated_fees">Estimated fees of %1$s on %2$s</string>
+    <string name="payoff_overlap_estimated_escrow">Estimated escrow of %1$s on %2$s</string>
+    <string name="payoff_overlap_estimated_other">Estimated other charges of %1$s on %2$s</string>
+    <string name="payoff_overlap_lender_interest">Lender\'s interest of %1$s on %2$s</string>
+    <string name="payoff_overlap_lender_fees">Lender\'s fees of %1$s on %2$s</string>
+    <string name="payoff_overlap_lender_escrow">Lender\'s escrow of %1$s on %2$s</string>
+    <string name="payoff_overlap_lender_other">Lender\'s other charges of %1$s on %2$s</string>
     <string name="payoff_move_installment">Move to its installment…</string>
     <!-- Two payments cover one scheduled transfer. %1$s is its amount, %2$s its date. -->
     <string name="payoff_which_transfer">Which payment is the %1$s transfer due %2$s?</string>
@@ -4182,14 +4220,23 @@
     <string name="payoff_counted_late_next">Counted the %1$s toward the installment due %2$s.</string>
     <!-- Removing a planned loan's estimated charge from the register. -->
     <string name="payoff_remove_the_estimate">Remove the estimate?</string>
-    <!-- %1$s is a charge part's name, %2$s an amount, %3$s a due date. -->
-    <string name="payoff_estimate_of">The estimated %1$s of %2$s for the installment due %3$s.</string>
-    <!-- %1$s is a charge part's name. -->
-    <string name="payoff_estimate_required">That installment is paid, so removing its estimate waives the %1$s: the loan won\'t count it. Undo brings it back.</string>
+    <!-- The estimate, by its part. %1$s is its amount, %2$s the installment's due date. -->
+    <string name="payoff_estimate_of_interest">The estimated interest of %1$s for the installment due %2$s.</string>
+    <string name="payoff_estimate_of_fees">The estimated fees of %1$s for the installment due %2$s.</string>
+    <string name="payoff_estimate_of_escrow">The estimated escrow of %1$s for the installment due %2$s.</string>
+    <string name="payoff_estimate_of_other">The estimated other charges of %1$s for the installment due %2$s.</string>
+    <!-- Why removing a paid installment's estimate waives its part. -->
+    <string name="payoff_estimate_required_interest">That installment is paid, so removing its estimate waives the interest: the loan won\'t count it. Undo brings it back.</string>
+    <string name="payoff_estimate_required_fees">That installment is paid, so removing its estimate waives the fees: the loan won\'t count them. Undo brings them back.</string>
+    <string name="payoff_estimate_required_escrow">That installment is paid, so removing its estimate waives the escrow: the loan won\'t count it. Undo brings it back.</string>
+    <string name="payoff_estimate_required_other">That installment is paid, so removing its estimate waives the other charges: the loan won\'t count them. Undo brings them back.</string>
     <string name="payoff_estimate_covered">Another charge or a waiver already covers it, so it can go as it is.</string>
     <string name="payoff_waive_remove">Waive and remove</string>
-    <!-- %1$s is a charge part's name, %2$s a due date. -->
-    <string name="payoff_removed_waived">Removed the estimate and waived the %1$s for %2$s.</string>
+    <!-- After an estimate is removed and its part waived. %1$s is the installment's due date. -->
+    <string name="payoff_removed_waived_interest">Removed the estimate and waived the interest for %1$s.</string>
+    <string name="payoff_removed_waived_fees">Removed the estimate and waived the fees for %1$s.</string>
+    <string name="payoff_removed_waived_escrow">Removed the estimate and waived the escrow for %1$s.</string>
+    <string name="payoff_removed_waived_other">Removed the estimate and waived the other charges for %1$s.</string>
     <!-- Recording a payment after the month's installment is paid. %1$s is the next installment's due date. -->
     <string name="payoff_next_installment_on">The next installment, due %1$s</string>
     <!-- What tapping a planned loan payment in the Forecast's Coming up does (read as an action: "Double-tap to …"). -->
