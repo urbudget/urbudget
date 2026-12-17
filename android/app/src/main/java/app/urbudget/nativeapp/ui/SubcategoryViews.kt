@@ -13,12 +13,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.Money
@@ -130,12 +133,15 @@ internal fun CategoryAndChildrenSheet(budget: JSONObject, summary: JSONObject?, 
 private fun ChoiceRow(name: String, detail: String?, available: Long?, status: String?, currency: String, chosen: Boolean, count: Int = 0, open: Boolean = false,
                       toggle: (() -> Unit)? = null, nested: Boolean = false, spoken: String? = null, amountOwner: String? = null, pick: () -> Unit) {
     val countText = if (count > 0) Words.count(R.plurals.subcategory_count, count.toLong()) else null
+    // A subcategory says all of itself in one description (its pill's figure is its category's).
+    val description = spoken?.let { childSpoken(it, detail, amountOwner, available, currency) }
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clickable(onClick = pick).heightIn(min = 54.dp)
             .padding(start = if (nested) 40.dp else 20.dp, end = if (toggle != null && count > 0) 0.dp else 20.dp, top = 8.dp, bottom = 8.dp)
             .semantics(mergeDescendants = true) {
-                spoken?.let { contentDescription = listOfNotNull(it, detail).joinToString(", ") }
+                description?.let { contentDescription = it }
                 if (countText != null) stateDescription = countText
+                if (chosen) selected = true
             }, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(Money.own(name), style = MaterialTheme.typography.bodyLarge, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium, color = ur.text,
@@ -144,8 +150,8 @@ private fun ChoiceRow(name: String, detail: String?, available: Long?, status: S
             }
             if (chosen) Icon(Icons.Outlined.Check, null, Modifier.padding(end = 8.dp), tint = ur.accent)
             if (available != null) {
-                // A subcategory's amount is its category's: said so to TalkBack.
-                val pill = Modifier.then(if (amountOwner != null) Modifier.semantics { contentDescription = Words[R.string.subcategory_available_in, amountOwner] } else Modifier)
+                // Said in the row's description for a subcategory, so the pill adds nothing of its own there.
+                val pill = if (description != null) Modifier.clearAndSetSemantics { } else Modifier
                 AvailablePill(available, currency, status ?: if (available < 0) "negative" else if (available > 0) "positive" else "zero", pill)
             }
         }
@@ -156,6 +162,18 @@ private fun ChoiceRow(name: String, detail: String?, available: Long?, status: S
             }
         }
     }
+}
+
+/**
+ * What TalkBack says for a subcategory row (plan section 10, as the desktop's option reads): its
+ * [path]; its [detail] (Archived); and when a search lists it with its category's Available, that
+ * the figure is [owner]'s, with the figure ("Amount hidden" while amounts are hidden). Whether it's
+ * the line's own is the row's selected state.
+ */
+internal fun childSpoken(path: String, detail: String?, owner: String?, available: Long?, currency: String): String {
+    val figure = if (owner == null || available == null) emptyList()
+        else listOf(Words[R.string.subcategory_available_in, owner], if (AmountPrivacy.hidden) Words[R.string.privacy_amount_hidden] else Money.exact(available, currency))
+    return (listOfNotNull(path, detail) + figure).joinToString(", ")
 }
 
 /** A category's sheet row that opens its subcategories, for an ordinary category. */
