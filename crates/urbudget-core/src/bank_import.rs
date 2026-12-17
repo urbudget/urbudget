@@ -1807,22 +1807,17 @@ pub fn apply(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budge
 /// The loan payments an import added, for their loans' planned charges: only rows this import
 /// added (`saved` is every ID before it), never one matched, skipped or saved before, so a
 /// second import of the same rows can't bring back an estimate someone deleted. The lender's
-/// own rows carry its charges: a file of a loan account estimates nothing, nor does a payment
-/// whose loan already holds a bank row within a month of it that no charge reading explains.
-/// Those wait as a missing charge for the statement to be used (`loanRepairCharge`).
+/// own rows carry its charges: a file of a loan account estimates nothing. A lender's row
+/// already in the loan's account is a charge whose period is unknown (`loan_charges::lender_row`):
+/// generation waits on it until the statement is used (`loanRepairCharge`).
 fn loan_payments_added(b: &Budget, account: &str, saved: &HashSet<String>) -> HashSet<String> {
     let loans: HashSet<String> = crate::loan_records::read_loans(b).into_iter().filter_map(|l| l.account_id).collect();
     if loans.is_empty() || loans.contains(account) {
         return HashSet::new();
     }
-    let date = |d: &str| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
-    let lender_row_near = |loan: &str, on: Option<NaiveDate>| b.transactions.iter().any(|t| {
-        t.account_id == loan && t.amount < 0 && t.transfer_account_id.is_none() && !crate::loan_charges::is_charge(t)
-            && date(&t.date).zip(on).is_none_or(|(d, on)| (d - on).num_days().abs() <= 31)
-    });
     b.transactions.iter()
         .filter(|t| !saved.contains(&t.id))
-        .filter(|t| t.transfer_account_id.as_deref().is_some_and(|loan| loans.contains(loan) && !lender_row_near(loan, date(&t.date))))
+        .filter(|t| t.transfer_account_id.as_deref().is_some_and(|loan| loans.contains(loan)))
         .map(|t| t.id.clone())
         .collect()
 }
@@ -3049,7 +3044,8 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let matched = apply(deleted.clone(), "cash", vec![Choice { row: Row { suggested_action: String::new(), ..other }, action: "match".into(), match_id: Some(id) }]).unwrap();
         assert_eq!((charges(&matched), matched.transactions.len()), (0, deleted.transactions.len()));
         // The lender's own file carries its charges: nothing is estimated for it, nor for a
-        // payment its loan already has a lender's row beside.
+        // payment while its loan holds a lender's row nobody has said the period of
+        // (`loan_charges::lender_row`), however far from the payment it is.
         let statement = review(&b, "car", vec![bank_row("car-jan", "2027-01-20", "PAYMENT", 45_000)]).unwrap();
         assert_eq!(charges(&apply(b.clone(), "car", chosen(statement, "new")).unwrap()), 0);
         let mut lender = b.clone();
@@ -3058,6 +3054,10 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         lender.transactions.push(interest);
         let beside = apply(lender.clone(), "cash", chosen(review(&lender, "cash", vec![payment()]).unwrap(), "new")).unwrap();
         assert_eq!(charges(&beside), 0);
+        let mut far = lender.clone();
+        far.transactions.last_mut().unwrap().date = "2027-03-25".into();
+        let later = apply(far.clone(), "cash", chosen(review(&far, "cash", vec![payment()]).unwrap(), "new")).unwrap();
+        assert_eq!(charges(&later), 0, "two months away, it still waits for the statement to be used");
     }
     /// A transfer conversion the person chose in an import goes through the save's reconciled
     /// review (F05) like any edit. Joined as the other side of a card payment, a reconciled entry
