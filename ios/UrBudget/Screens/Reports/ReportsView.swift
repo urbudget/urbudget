@@ -2197,6 +2197,8 @@ private struct ReportDrillView: View {
     @State private var exportFile: TextFile?
     @State private var exporting = false
     @State private var exportError: String?
+    /// Asks before the file leaves while amounts are hidden, as the report's own CSV does (F16).
+    @State private var realValues: RealValuesRequest?
     private var error: String? { model.error }
 
     /// The category whose lines can be told apart by subcategory, when this is a category's drill.
@@ -2258,6 +2260,7 @@ private struct ReportDrillView: View {
         .cover(item: $editing) { TransactionEditor(request: $0) }
         .loadPage("report.drill", scope: request, version: store.version, attempt: attempt, into: $model) { try await load() }
         .loadPage("report.subcategories", scope: request, version: store.version, attempt: rowsAttempt, into: $rows) { try await loadRows() }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: exportFile, contentType: .commaSeparatedText,
                       defaultFilename: "urbudget-subcategories-\(request.from)-\(request.to).csv") { _ in }
     }
@@ -2317,7 +2320,8 @@ private struct ReportDrillView: View {
         return await Task.detached(priority: .userInitiated) { ReportMath.subcategoryRows(json, cache.get(version: version, budget: budget)) }.value
     }
 
-    /// The engine writes the chosen rows by month, then the system asks where to save them.
+    /// The engine writes the chosen rows by month, then the system asks where to save them; while
+    /// amounts are hidden, the file's real figures are asked about first (plan 8.7).
     private func export(_ chosen: SubcategoryChoice) {
         guard let parent else { return }
         exportError = nil
@@ -2326,7 +2330,7 @@ private struct ReportDrillView: View {
                 let json = try await store.query("subcategoryCsv", ReportMath.subcategoryRequest(
                     from: request.from, to: request.to, accounts: request.accounts, categories: request.categories, parent: parent, choice: chosen))
                 exportFile = TextFile(data: Data(json.string.utf8))
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
                 exportError = error.localizedDescription
             }

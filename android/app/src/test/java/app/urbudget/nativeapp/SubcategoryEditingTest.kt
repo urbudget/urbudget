@@ -3,6 +3,7 @@ package app.urbudget.nativeapp
 import app.urbudget.nativeapp.ui.SplitDraft
 import app.urbudget.nativeapp.ui.Unassigned
 import app.urbudget.nativeapp.ui.bulkTakesChild
+import app.urbudget.nativeapp.ui.childSpoken
 import app.urbudget.nativeapp.ui.firstSplit
 import app.urbudget.nativeapp.ui.singleLine
 import app.urbudget.nativeapp.ui.splitLine
@@ -65,6 +66,26 @@ class SubcategoryEditingTest {
         }
     }
     private fun JSONArray.objectsInStrings() = (0 until length()).map { getString(it) }
+
+    /**
+     * Review 5, A5-02 (section 10): a child found by a search is read with its path and its
+     * category's Available, named as the category's; the figure is "Amount hidden" while amounts are
+     * hidden, as the desktop's option reads. (Its selected state is the row's `selected` semantics.)
+     */
+    @Test fun aSearchedChildIsReadWithItsCategorysAvailable() {
+        Money.configure(JSONObject().put("currency", "SAR"))
+        try {
+            assertEquals("$coffee, Available in Food & Drinks, ${Money.exact(12_000, "SAR")}", childSpoken(coffee, null, "Food & Drinks", 12_000, "SAR"))
+            // Under its category (no search) the figure is the category row's: the child says its path and state alone.
+            assertEquals("$coffee, Archived", childSpoken(coffee, "Archived", "Food & Drinks", null, "SAR"))
+            AmountPrivacy.load(true)
+            val hidden = childSpoken(coffee, null, "Food & Drinks", 12_000, "SAR")
+            assertEquals("$coffee, Available in Food & Drinks, Amount hidden", hidden)
+            assertFalse(hidden.contains("120"))
+        } finally {
+            AmountPrivacy.load(false)
+        }
+    }
 
     @Test fun whereAChildCanGoAndWhichAreOffered() {
         val b = budget()

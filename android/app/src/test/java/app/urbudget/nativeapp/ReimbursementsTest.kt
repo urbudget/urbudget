@@ -1,5 +1,6 @@
 package app.urbudget.nativeapp
 
+import app.urbudget.nativeapp.ui.reducedDetailNotice
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -143,5 +144,16 @@ class ReimbursementsTest {
         val orphan = budget().also { it.getJSONArray("transactions").put(JSONObject("""{"id":"orphan","date":"2026-10-22","accountId":"cash","amount":500,
             "splits":[{"amount":500,"categoryId":"food","reimburses":"gone"}]}""")) }
         assertFalse(RegisterIndex.build(orphan).matching(RegisterIndex.Filter()).first { it.id == "orphan" }.reimbursement)
+    }
+
+    /**
+     * Review 5, A5-03 (A30): when money back must drop subcategory detail, the notice names the
+     * deposit's limit, 100 lines, as iPhone and the desktop do: never the preview's `lineCount`
+     * (the lines the deposit has after this, 65 in the review's example).
+     */
+    @Test fun theReducedDetailNoticeNamesTheLineLimit() {
+        EnglishWords.install()
+        assertEquals(100, Reimbursements.MAX_LINES)
+        assertEquals("This deposit can only take 100 lines, so each category's share goes on one line without its subcategories.", reducedDetailNotice())
     }
 }

@@ -1238,6 +1238,9 @@ private fun DrillSheet(request: DrillRequest, choice: String, choose: (String) -
     val androidContext = LocalContext.current
     var csv by remember { mutableStateOf("") }
     var exportError by remember { mutableStateOf<String?>(null) }
+    // Asks before the file leaves while amounts are hidden, as the report's own CSV does (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         val content = csv
         if (uri != null) coroutines.launch {
@@ -1252,7 +1255,7 @@ private fun DrillSheet(request: DrillRequest, choice: String, choose: (String) -
         exportError = null
         if (parent != null) coroutines.launch {
             vm.await("subcategoryCsv", subcategoryRequest(key.from, key.to, key.accounts, key.categories, parent, choice)).fold(
-                { json -> csv = json.text("items"); exporter.launch("urbudget-subcategories-${key.from}-${key.to}.csv") },
+                { json -> csv = json.text("items"); realValues.ask(RealValues.Export) { exporter.launch("urbudget-subcategories-${key.from}-${key.to}.csv") } },
                 { exportError = it.message })
         }
     }

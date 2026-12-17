@@ -57,6 +57,9 @@ internal class Reimbursements private constructor(
         /** The line field naming the expense a line pays back. */
         const val LINK = "reimburses"
 
+        /** The most lines a deposit takes (the engine's `reimburse::MAX_LINES`): past it, money back drops subcategory detail. */
+        const val MAX_LINES = 100
+
         /** The expense a line names as the one it pays back, whether or not that link counts. */
         fun link(split: JSONObject): String? = (split.opt(LINK) as? String)?.takeIf { it.isNotEmpty() && split.optLong("amount") > 0 && !transfer(split) }
 

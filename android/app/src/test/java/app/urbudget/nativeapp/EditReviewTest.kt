@@ -173,6 +173,22 @@ class EditReviewTest {
         assertNull(changes.take(other))
     }
 
+    /** Review 5: Try again sends nothing once something else was saved since the decline, so a declined Undo can't take back a newer change. */
+    @Test fun tryAgainSendsNothingOnceSomethingElseWasSaved() {
+        val changes = DeclinedChanges()
+        val change: suspend () -> Unit = {}
+        val declined = changes.decline(change, "budget-a" to "token-1")
+        // A newer edit was saved: the budget's token moved on.
+        assertNull(changes.take(declined, "budget-a" to "token-2"))
+        // Still the newest message, but its change isn't kept for another content.
+        val again = changes.decline(change, "budget-a" to "token-2")
+        assertNull(changes.take(again, "budget-b" to "token-2"))
+        // Nothing saved since, on the same budget: sent once.
+        val kept = changes.decline(change, "budget-a" to "token-3")
+        assertNotNull(changes.take(kept, "budget-a" to "token-3"))
+        assertNull(changes.take(kept, "budget-a" to "token-3"))
+    }
+
     @Test fun theOldSyncAndAnAccountChangesImpactReadAsSaid() {
         val status = JSONObject().put("email", "someone@example.test").put("sync", JSONObject().put("protocol", 1)
             .put("last", JSONObject().put("budgets", JSONArray().put(JSONObject().put("id", "home").put("state", "synced"))

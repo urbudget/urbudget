@@ -130,7 +130,7 @@ class BudgetViewModel internal constructor(application: Application, private val
                     // message's Try again, and an editor that sent it keeps its draft, as for any
                     // change that wasn't saved.
                     operationFailureEpoch++; retryOperation = operation
-                    mutableNotSaved.tryEmit(declined.decline(operation))
+                    mutableNotSaved.tryEmit(declined.decline(operation, declineMark()))
                 } catch (error: Throwable) {
                     // publish clears the error and the retry, so it goes first.
                     when (error) {
@@ -262,7 +262,9 @@ class BudgetViewModel internal constructor(application: Application, private val
     // What's tried again saves after whatever was sent since it failed: it becomes the change Undo takes back.
     fun retry() { retryOperation?.let { edits.sending(); enqueue(operation = it) } ?: refresh() }
     /** Sends the change declined at its review again, for its message's Try again: it's reviewed again. Nothing once it was tried or forgotten. */
-    fun tryAgain(number: Long) { declined.take(number)?.let { edits.sending(); enqueue(operation = it) } }
+    fun tryAgain(number: Long) { declined.take(number, declineMark())?.let { edits.sending(); enqueue(operation = it) } }
+    /** What a declined change's Try again holds to: the budget and what's saved in it (review 5, as on the desktop and the iPhone). */
+    private fun declineMark(): Any = state.value.let { it.budgetIdentity to it.budgetRevision }
     fun createBudget(name: String, currency: String, sample: Boolean = false, localOnly: Boolean = sample, template: String? = null, onSuccess: () -> Unit = {}) = enqueue {
         publish(repository.create(name, currency, sample, localOnly, template)); withContext(Dispatchers.Main) { onSuccess() }
     }

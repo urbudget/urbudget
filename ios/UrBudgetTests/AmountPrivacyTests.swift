@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import UrBudget
 
@@ -96,5 +97,56 @@ final class AmountPrivacyTests: XCTestCase {
         XCTAssertEqual(store.budget, budget)
         XCTAssertEqual(changes, 0, "Nothing saved, nothing for sync to send")
         XCTAssertFalse(store.budget?.has("hideAmounts") ?? true, "The setting is never in the budget")
+    }
+
+    /// Review 5, A5-01 (plan 8.7, X07): while amounts are hidden an export waits for the person's
+    /// answer; without hidden amounts it goes at once.
+    @MainActor
+    func testAnExportWaitsForItsQuestionWhileAmountsAreHidden() {
+        var request: RealValuesRequest?
+        var exported = 0
+        let binding = Binding(get: { request }, set: { request = $0 })
+        RealValuesRequest.ask(.export, into: binding) { exported += 1 }
+        XCTAssertNil(request)
+        XCTAssertEqual(exported, 1, "Nothing hidden: nothing to ask")
+        AmountPrivacy.shared.setHidden(true)
+        RealValuesRequest.ask(.export, into: binding) { exported += 1 }
+        XCTAssertEqual(exported, 1, "Asked first")
+        let asked = try? XCTUnwrap(request)
+        XCTAssertEqual(asked?.kind, .export)
+        asked?.run()
+        XCTAssertEqual(exported, 2, "Export answers it")
+    }
+
+    /// Review 5, A5-01: every file the app saves (a `.fileExporter`) is presented only from
+    /// `RealValuesRequest.ask`, and the view hosts the question. The report drill's subcategory CSV
+    /// once opened the save dialog straight away.
+    func testEveryFileExportAsksFirstWhileAmountsAreHidden() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("UrBudget")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil), "No sources at \(root.path)")
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 50, "The app's sources weren't found at \(root.path)")
+        let presented = try NSRegularExpression(pattern: #"\.fileExporter\(isPresented: \$(\w+)"#)
+        var exporters = 0
+        var unasked: [String] = []
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces).hasPrefix("//") ? "" : $0 }
+            let names = Set(presented.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+                Range(match.range(at: 1), in: text).map { String(text[$0]) }
+            })
+            guard !names.isEmpty else { continue }
+            let found = lines.filter { $0.contains(".fileExporter(") }.count
+            exporters += found
+            if lines.filter({ $0.contains(".realValuesConfirmation(") }).count < found { unasked.append("\(file.lastPathComponent): no question hosted") }
+            for (number, line) in lines.enumerated() {
+                for name in names {
+                    guard let at = line.range(of: "\(name) = true") else { continue }
+                    if !line[..<at.lowerBound].contains("RealValuesRequest.ask(.export") { unasked.append("\(file.lastPathComponent):\(number + 1)") }
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(exporters, 6, "Found the app's file exports")
+        XCTAssertEqual(unasked, [], "Saved without asking about real amounts")
     }
 }

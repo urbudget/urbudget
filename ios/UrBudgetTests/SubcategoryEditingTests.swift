@@ -55,6 +55,30 @@ final class SubcategoryEditingTests: XCTestCase {
         }
     }
 
+    /// Review 5, A5-02 (section 10): a child found by a search is read with its path, its
+    /// category's Available named as the category's, and whether it's the line's own; the figure
+    /// is "Amount hidden" while amounts are hidden, as the desktop's option reads.
+    @MainActor
+    func testASearchedChildIsReadWithItsCategorysAvailableAndWhetherItsChosen() {
+        AmountPrivacy.shared.setHidden(false)
+        defer { AmountPrivacy.shared.setHidden(false) }
+        let path = subcategoryPath("Food & Drinks", "Coffee")
+        let found = CategoryPicker.childSpeech(path: path, archived: false, category: "Food & Drinks", available: 12_000, currency: "USD", chosen: true)
+        XCTAssertEqual(found.label, path)
+        XCTAssertEqual(found.value, "\(String(localized: "Available in \("Food & Drinks")")), \(exactMoney(12_000, "USD"))")
+        XCTAssertTrue(found.value.hasPrefix("Available in Food & Drinks"))
+        XCTAssertTrue(found.selected)
+        // Under its category (no search) the figure is the category row's: the child says its path and state alone.
+        let listed = CategoryPicker.childSpeech(path: path, archived: true, category: "Food & Drinks", available: nil, currency: "USD", chosen: false)
+        XCTAssertEqual(listed.value, String(localized: "Archived"))
+        XCTAssertFalse(listed.selected)
+        // Hidden amounts: the owner stays, the figure doesn't.
+        AmountPrivacy.shared.setHidden(true)
+        let hidden = CategoryPicker.childSpeech(path: path, archived: false, category: "Food & Drinks", available: 12_000, currency: "USD", chosen: false)
+        XCTAssertEqual(hidden.value, "\(String(localized: "Available in \("Food & Drinks")")), \(String(localized: "Amount hidden"))")
+        XCTAssertFalse(hidden.value.contains("120"))
+    }
+
     func testWhereAChildCanGoAndWhichAreOffered() throws {
         let index = SubcategoryIndex(budget: try fixture("subcategories")["budget"])
         XCTAssertTrue(index.carries(account: "cash", transfer: nil))
