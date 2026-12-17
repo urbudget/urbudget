@@ -27,6 +27,9 @@ struct RegisterTarget: Hashable {
     /// A status (`RegisterIndex.Filter.status`) or flag (`__any`) the register starts on.
     var status = ""
     var flag = ""
+    /// Search's saved view to repair (Request 57): the register opens with its Repair alert; empty
+    /// for the first one this build can repair (the Saved views to repair count).
+    var repair: String?
 
     /// Exactly what a Needs-a-category count counts on `day` (the engine's set): the chip, dated
     /// through the day. Searching for it without a date still finds what's dated later.

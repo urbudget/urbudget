@@ -63,7 +63,9 @@ struct SearchResultPage: View {
             target.status = "approval"
         case .flagged:
             target.flag = "__any"
-        case .splits, .inflow, .outflow, .transfers, .savedView, .savedViewRepair:
+        case .savedViewRepair:
+            target.repair = args.savedViewId ?? ""
+        case .splits, .inflow, .outflow, .transfers, .savedView:
             // Kinds and saved views come from the engine as ids (`transactionIds`) or the view's
             // own id; the register opens on all of them and the view list.
             break

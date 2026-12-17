@@ -96,6 +96,13 @@ struct RootView: View {
                                      dateFormat: store.budget?.text("dateFormat"),
                                      capabilities: SearchRoutes.capabilities(signedIn: sync.status?.text("email").isEmpty == false))
         }
+        // This app's own sources: the budget's saved views and its attention groups (Request 57).
+        search.session.sources = { [store, sync] in
+            guard let budgetId = store.budgetKey, let budget = store.budget else { return nil }
+            let profile = SavedViews.profile(of: sync.status)
+            let views = profile.map { SavedViews.load(.standard, SavedViews.Scope(profile: $0, budget: budgetId)) } ?? []
+            return SearchClientSourcesReader.make(profile: profile, budgetId: budgetId, sync: sync.status, views: views, budget: budget)
+        }
         search.wrap = { [store, sync, appStore] view in
             AnyView(view.environment(store).environment(sync).environment(appStore).environment(\.searchHost, search)
                 .environment(\.locale, .app).environment(\.calendar, .app).tint(.urAccent))
@@ -198,6 +205,8 @@ struct RootView: View {
         .onChange(of: "\(store.identity ?? "")|\(store.revision)|\(AmountPrivacy.shared.hidden)|\(store.month)|\(sync.status?.text("email") ?? "")") { _, _ in
             if let environment = search.environment() { search.session.update(environment) } else { search.close() }
         }
+        // A sync that leaves this budget for review, or settles it: the attention group follows.
+        .onChange(of: "\(sync.lastReport != nil)|\(sync.conflicts)") { _, _ in search.session.sendSources() }
         #if DEBUG
         .task { await showSampleToasts() }
         #endif

@@ -16,6 +16,11 @@ final class SampleSearchService: SearchService, @unchecked Sendable {
     private(set) var requests: [SearchRequestWire] = []
     /// Makes the next query fail with this error text (tests).
     var failNext: String?
+    /// The client sources each open carried, and each `search_sources` sent, for tests.
+    private(set) var opens: [SearchClientSources?] = []
+    private(set) var sent: [SearchClientSources] = []
+    /// Bumped by each `search_sources`, so the context key changes as the engine's would.
+    private var sourcesEpoch = 0
 
     init(budget: JSON? = nil) { self.budget = budget }
 
@@ -28,13 +33,16 @@ final class SampleSearchService: SearchService, @unchecked Sendable {
         return parts.joined(separator: "|")
     }
 
+    private func key(_ context: SearchContextWire) -> String { Self.key(context) + "|s\(sourcesEpoch)" }
+
     func open(context: SearchContextWire, sources: SearchClientSources?, expectedToken: String?) throws -> SearchOpened {
         try lock.withLock {
             if let expectedToken, let token = context.budget?.token, token != expectedToken { throw AppError("SEARCH_STALE_CONTEXT: token") }
             counter += 1
             let session = "s\(counter)"
             sessions[session] = context
-            return SearchOpened(session: session, contextKey: Self.key(context), languageEpoch: 1, budget: context.access.privateRows ? .complete : .unavailable)
+            opens.append(sources)
+            return SearchOpened(session: session, contextKey: key(context), languageEpoch: 1, budget: context.access.privateRows ? .complete : .unavailable)
         }
     }
 
@@ -42,7 +50,7 @@ final class SampleSearchService: SearchService, @unchecked Sendable {
         try lock.withLock {
             guard let old = sessions[session] else { throw AppError("SEARCH_NO_SESSION: \(session)") }
             sessions[session] = context
-            return SearchOpened(session: session, contextKey: Self.key(context), languageEpoch: old.language == context.language ? 1 : 2,
+            return SearchOpened(session: session, contextKey: key(context), languageEpoch: old.language == context.language ? 1 : 2,
                                 budget: context.access.privateRows ? .complete : .unavailable)
         }
     }
@@ -50,7 +58,9 @@ final class SampleSearchService: SearchService, @unchecked Sendable {
     func sources(session: String, sources: SearchClientSources) throws -> String {
         try lock.withLock {
             guard let context = sessions[session] else { throw AppError("SEARCH_NO_SESSION: \(session)") }
-            return Self.key(context)
+            sent.append(sources)
+            sourcesEpoch += 1
+            return key(context)
         }
     }
 
@@ -68,18 +78,18 @@ final class SampleSearchService: SearchService, @unchecked Sendable {
     func close(session: String) throws { lock.withLock { _ = sessions.removeValue(forKey: session) } }
 
     func query(context: SearchContextWire, request: SearchRequestWire) throws -> SearchPageWire {
-        let (stored, held, failure) = lock.withLock { () -> (SearchContextWire?, JSON?, String?) in
+        let (stored, held, failure, contextKey) = lock.withLock { () -> (SearchContextWire?, JSON?, String?, String) in
             requests.append(request)
             let failure = failNext
             failNext = nil
-            return (sessions[request.session], self.budget, failure)
+            return (sessions[request.session], self.budget, failure, key(context))
         }
         if let failure { throw AppError(failure) }
         guard let stored else { throw AppError("SEARCH_NO_SESSION: \(request.session)") }
         guard Self.key(stored) == Self.key(context) else { throw AppError("SEARCH_STALE_CONTEXT: context") }
         let epoch = 1
         var page = SearchPageWire(contract: SearchContract.version, session: request.session, request: request.request,
-                                  contextKey: Self.key(context), languageEpoch: epoch, groups: [],
+                                  contextKey: contextKey, languageEpoch: epoch, groups: [],
                                   sources: [SearchSourceStatus(source: .budget, state: context.access.privateRows ? .complete : .unavailable)])
         let words = Self.fold(request.text.trimmingCharacters(in: .whitespaces))
         guard !words.isEmpty || request.link != nil else { return page }

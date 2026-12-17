@@ -113,6 +113,13 @@ final class SearchHost {
     /// then opened with the sheet gone. A destination that's no longer valid refreshes in place.
     func open(_ destination: SearchDestinationWire) {
         guard let handler = SearchRoutes.handler(destination.key) else { return }
+        // One of this app's own attention groups: its handle is checked against the sources as they
+        // are now; gone or emptied, the results refresh in place and nothing opens.
+        if let handle = destination.args.handle, !handle.isEmpty,
+           !SearchClientSourcesReader.stillHas(handle, in: session.sources?()) {
+            session.sendSources()
+            return
+        }
         guard let opened = session.opened, let context = session.context else { return follow(handler, destination) }
         let service = SearchHost.service(for: session)
         Task.detached(priority: .userInitiated) {

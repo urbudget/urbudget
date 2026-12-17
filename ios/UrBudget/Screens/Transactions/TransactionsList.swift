@@ -449,6 +449,8 @@ struct TransactionsList: View {
     @State private var datePreset: String
     /// The budget's saved views (SavedViews), and the one this register was opened on.
     @State private var savedViews: SavedViewsModel
+    /// Search's repair (`RegisterTarget.repair`) was asked for: once.
+    @State private var askedRepair = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.searchHost) private var searchHost
 
@@ -673,7 +675,14 @@ struct TransactionsList: View {
                 match.ask(matchQuery, account: target.account, today: Dates.today, owner: store.pageOwner, revision: store.revision)
             }
             .whenSlow(matchState == .loading || matchState == .stale, $matchSlow)
-            .onChange(of: viewScope, initial: true) { _, scope in savedViews.use(scope) }
+            .onChange(of: viewScope, initial: true) { _, scope in
+                savedViews.use(scope)
+                // Opened from search's "Saved views to repair": its alert, once the views are read.
+                if let repair = target.repair, scope != nil, !askedRepair {
+                    askedRepair = true
+                    savedViews.askToRepair(repair, budget: store.budget ?? [:])
+                }
+            }
             // Coming back to the app, and as the day turns while it's open, a preset moves on.
             .onChange(of: scenePhase) { _, phase in if phase == .active { rollDates() } }
             .task { for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged) { rollDates() } }

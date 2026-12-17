@@ -106,6 +106,10 @@ final class SearchSession {
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var backgroundSince: Date?
     @ObservationIgnored private let run: @Sendable (@escaping @Sendable () -> Void) -> Void
+    /// This app's own sources (saved views, its attention groups), read fresh at each open and
+    /// refresh; sent again only when they've changed (`search_sources`).
+    @ObservationIgnored var sources: (() -> SearchClientSources?)?
+    @ObservationIgnored private var sentSources: String?
 
     /// `run` does the engine's blocking calls (off the main thread in the app; inline in tests).
     init(service: SearchService, handlers: [SearchHandlerInfo] = SearchRoutes.handlerInfo,
@@ -136,8 +140,10 @@ final class SearchSession {
         let context = environment.context(handlers: handlers)
         let token = environment.token
         let service = service
+        let sources = self.sources?()
+        sentSources = sources.map(SearchClientSourcesReader.revision)
         run { [weak self] in
-            let result = Result { try service.open(context: context, sources: nil, expectedToken: token) }
+            let result = Result { try service.open(context: context, sources: sources, expectedToken: token) }
             Task { @MainActor in self?.didOpen(result, for: context) }
         }
     }
@@ -162,6 +168,9 @@ final class SearchSession {
             // The budget moved on (an edit, the day): refresh against the current revision before showing it.
             self.environment = environment
             refresh()
+        } else {
+            // A view saved or repaired, a sync reported, while the result was open.
+            sendSources()
         }
     }
 
@@ -191,6 +200,7 @@ final class SearchSession {
         backgroundSince = nil
         environment = nil
         origin = nil
+        sentSources = nil
         withoutAsking { text = ""; scope = .all }
     }
 
@@ -283,7 +293,7 @@ final class SearchSession {
         switch result {
         case .success(let opened):
             self.opened = opened
-            ask()
+            if !sendSources() { ask() }
         case .failure(let error):
             if SearchContract.Failure(error) == .noSession, let environment, let origin {
                 // The engine let it go: a new session, the same words.
@@ -294,6 +304,40 @@ final class SearchSession {
                 return
             }
             status = .unavailable(SearchContract.Failure(error))
+        }
+    }
+
+    /// Sends this app's sources when they've changed since they were last sent: the engine answers
+    /// with a new context key, and the search asks again under it. Whether it sent.
+    @discardableResult
+    func sendSources() -> Bool {
+        guard phase != .closed, let opened, !opened.contextKey.isEmpty, let context, let sources = self.sources?() else { return false }
+        let revision = SearchClientSourcesReader.revision(of: sources)
+        guard revision != sentSources else { return false }
+        sentSources = revision
+        let service = service
+        // Until the new key arrives, nothing from the old one is shown.
+        self.opened = SearchOpened(session: opened.session, contextKey: "", languageEpoch: opened.languageEpoch, budget: opened.budget)
+        run { [weak self] in
+            let result = Result { try service.sources(session: opened.session, sources: sources) }
+            Task { @MainActor in self?.sourcesSent(result, opened: opened, for: context) }
+        }
+        return true
+    }
+
+    private func sourcesSent(_ result: Result<String, Error>, opened: SearchOpened, for context: SearchContextWire) {
+        guard phase != .closed, self.opened?.session == opened.session, self.context == context else { return }
+        switch result {
+        case .success(let key):
+            self.opened = SearchOpened(session: opened.session, contextKey: key, languageEpoch: opened.languageEpoch, budget: opened.budget)
+            ask()
+        case .failure(let error) where SearchContract.Failure(error) == .noSession:
+            refreshed(.failure(error), for: context)
+        case .failure:
+            // The engine keeps the sources it had; the search goes on under the key it had.
+            sentSources = nil
+            self.opened = opened
+            ask()
         }
     }
 

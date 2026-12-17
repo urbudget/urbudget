@@ -38,6 +38,19 @@ import SwiftUI
         views = scope.map { SavedViews.load(defaults, $0) } ?? []
         writable = scope.map { SavedViews.writable(defaults, $0) } ?? false
     }
+
+    /// Search's repair (Request 57): that view's Repair alert, or with no id the first view this
+    /// build can repair. False when there's none to repair.
+    @discardableResult
+    func askToRepair(_ id: String, budget: JSON) -> Bool {
+        for view in views where id.isEmpty || view.id == id {
+            let problems = SavedViews.problems(view, in: budget)
+            guard id.isEmpty ? SearchClientSourcesReader.repairable(problems) : !problems.isEmpty else { continue }
+            repairing = Repair(view: view, problems: problems)
+            return true
+        }
+        return false
+    }
 }
 
 /// The Views submenu of the register's filter menu: the budget's views, then Save view and, for
