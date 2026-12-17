@@ -209,7 +209,8 @@ impl Patch {
     pub fn diff(before: &Budget, after: &Budget) -> Self {
         let changed = |a: &str, b: &str| (a != b).then(|| b.to_owned());
         Self {
-            schema_version: (before.schema_version != after.schema_version)
+            // A schema is a floor (see `format`): a patch can raise it, never lower it.
+            schema_version: (after.schema_version > before.schema_version)
                 .then_some(after.schema_version),
             name: changed(&before.name, &after.name),
             currency: changed(&before.currency, &after.currency),
@@ -225,7 +226,7 @@ impl Patch {
     }
     pub fn apply(self, budget: &mut Budget) {
         if let Some(v) = self.schema_version {
-            budget.schema_version = v;
+            budget.schema_version = budget.schema_version.max(v);
         }
         if let Some(v) = self.name {
             budget.name = v;

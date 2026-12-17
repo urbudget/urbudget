@@ -392,6 +392,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 }
             }
         }
+        "setReconciledProtection" => crate::reconciled::apply_action(&mut b, action)?,
         "organizeCategory" => {
             let id = strarg(action, "id")?;
             let group = strarg(action, "group")?.trim();

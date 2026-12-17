@@ -8,7 +8,6 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use crate::t;
 
-pub const SCHEMA_VERSION: u32 = 2;
 const MAX_AMOUNT: i64 = 1_000_000_000_000;
 pub(crate) const MAX_SAFE_TOTAL: i64 = 9_000_000_000_000_000;
 pub(crate) const MAX_LEDGER_ENTRIES: usize = 500_000;
@@ -30,7 +29,7 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            schema_version: SCHEMA_VERSION,
+            schema_version: crate::format::DEFAULT_BUDGET_SCHEMA,
             extra: Map::new(),
             name: "My budget".into(),
             currency: "SAR".into(),
@@ -176,7 +175,9 @@ pub(crate) fn validate_history_workload(months: usize, categories: usize, accoun
 }
 
 pub fn validate(b: &Budget) -> Result<(), String> {
-    if !(1..=SCHEMA_VERSION).contains(&b.schema_version) {
+    // A newer app's budget is refused as such, never read as an old one.
+    crate::format::check_schema(b.schema_version)?;
+    if b.schema_version == 0 {
         return Err(t!("Unsupported backup format."));
     }
     let currency = b.currency.as_bytes();

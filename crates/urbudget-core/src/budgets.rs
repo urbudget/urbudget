@@ -40,6 +40,9 @@ pub struct Listing {
     pub availability: String,
     pub pending: bool,
     pub status: String,
+    /// A newer UrBudget made this budget's file or cloud copy: this build only shows it.
+    #[serde(default)]
+    pub update_required: bool,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1771,6 +1774,7 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS delivery_completed(account_id TEXT NOT NULL,sequence TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(account_id,sequence));
    CREATE TABLE IF NOT EXISTS sync_hints(local_budget_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS device_only(local_budget_id TEXT PRIMARY KEY);
+   CREATE TABLE IF NOT EXISTS update_required(local_budget_id TEXT PRIMARY KEY);
   ").map_err(error)?;
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -2200,7 +2204,7 @@ impl Budgets {
         if path == root || !path.starts_with(&root) {
             return Err("Migrate legacy storage before deleting this budget.".into());
         }
-        for table in ["lifecycle_jobs", "sync_hints", "device_only"] {
+        for table in ["lifecycle_jobs", "sync_hints", "device_only", "update_required"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE local_budget_id=?1"),
                 [id],
@@ -2453,6 +2457,22 @@ impl Budgets {
         };
         self.connection.execute(sql, [id]).map(|_| ()).map_err(error)
     }
+    /// Whether this budget was found to need a newer UrBudget (its file or its cloud copy).
+    pub fn update_required(&self, id: &str) -> Result<bool> {
+        self.connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM update_required WHERE local_budget_id=?1)", [id], |r| r.get(0))
+            .map_err(error)
+    }
+    /// Remembers, or forgets, that this budget needs a newer UrBudget. Every open and sync pass
+    /// that reads it says again.
+    pub fn set_update_required(&mut self, id: &str, required: bool) -> Result<()> {
+        let sql = if required {
+            "INSERT OR IGNORE INTO update_required VALUES(?1)"
+        } else {
+            "DELETE FROM update_required WHERE local_budget_id=?1"
+        };
+        self.connection.execute(sql, [id]).map(|_| ()).map_err(error)
+    }
     pub fn recovery_hint(&self, id: &str) -> Result<Option<Value>> {
         read_json(
             &self.connection,
@@ -2629,9 +2649,16 @@ impl Budgets {
             ) = row.map_err(error)?;
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
             let mut dirty = false;
+            let mut newer = self.update_required(&id)?;
             if path.is_file() {
                 if let Ok(db) = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 {
+                    let storage: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap_or_default();
+                    // No such column: a file at the default schema.
+                    let schema: u32 = db
+                        .query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0))
+                        .unwrap_or(crate::format::DEFAULT_BUDGET_SCHEMA);
+                    newer |= crate::format::check_storage(storage).and(crate::format::check_schema(schema)).is_err();
                     if let Ok((n, c)) =
                         db.query_row("SELECT name,currency FROM metadata WHERE id=1", [], |r| {
                             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -2697,6 +2724,7 @@ impl Budgets {
                 availability,
                 pending: pending || dirty,
                 status,
+                update_required: newer,
             });
         }
         out.sort_by(|a, b| {

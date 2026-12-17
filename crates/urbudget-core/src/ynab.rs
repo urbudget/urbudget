@@ -288,7 +288,7 @@ pub fn import_unverified(export: &Value) -> Result<Budget, String> {
         return Err(t!("Could not identify YNAB’s Ready to Assign category."));
     }
     let mut b = Budget {
-        schema_version: SCHEMA_VERSION,
+        schema_version: crate::format::DEFAULT_BUDGET_SCHEMA,
         name: text(p, "name")?.into(),
         currency: text(&p["currency_format"], "iso_code")?.into(),
         ..Budget::default()

@@ -1,5 +1,7 @@
 use crate::commands::Step;
 use crate::domain::*;
+use crate::edit_review::{Approval, Basis, Review};
+use crate::format;
 use crate::patch::{Collection, Keyed, Patch};
 use crate::t;
 use chrono::Utc;
@@ -211,6 +213,11 @@ struct Cache {
     /// The extras of every transaction the window has received without its hidden fields, by
     /// id. Kept after a delete, so undoing one puts its fields back too.
     hidden: HashMap<String, Extra>,
+    /// The budget schema the file says: `metadata.budget_schema`, 2 when the file has none.
+    schema: u32,
+    /// What the saved content requires (`format::required`): read once for a revision, then
+    /// extended by each commit's patch, so an edit never reads the whole budget again for it.
+    content: format::Requirement,
 }
 impl Cache {
     /// Puts back the hidden fields the window left out of `t`.
@@ -236,6 +243,10 @@ pub struct Store {
     cache: Option<Cache>,
     /// Device-local policy shared by the library's open and background sync stores.
     backup_preferences: PathBuf,
+    /// The approval of the edits committed inside `approved`: the key of the review the person saw.
+    approval: Option<Approval>,
+    /// The as-of day the review of an edit binds, while `edit_steps` runs.
+    review_day: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -271,6 +282,136 @@ fn extras_json(extra: &Map<String, Value>, heavy_json: &str) -> Result<String> {
 /// The revision part of a `{budget}:{revision}:{data_version}` token.
 fn revision(token: &str) -> &str {
     token.split(':').nth(1).unwrap_or_default()
+}
+fn has_column(c: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut query = c.prepare(&format!("PRAGMA table_info({table})")).map_err(error)?;
+    let names = query.query_map([], |r| r.get::<_, String>(1)).map_err(error)?;
+    for name in names {
+        if name.map_err(error)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+/// A file's storage protocol (`user_version`) and budget schema, read in the caller's
+/// transaction. A file without `metadata.budget_schema` is at the default schema.
+fn versions(c: &Connection) -> Result<(u32, u32)> {
+    use rusqlite::OptionalExtension;
+    let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(error)?;
+    let schema = if has_column(c, "metadata", "budget_schema")? {
+        c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get::<_, Option<u32>>(0))
+            .optional()
+            .map_err(error)?
+            .flatten()
+            .unwrap_or(format::DEFAULT_BUDGET_SCHEMA)
+    } else {
+        format::DEFAULT_BUDGET_SCHEMA
+    };
+    Ok((storage, schema))
+}
+/// Refuses a file this build can't write: storage protocol or budget schema newer than it knows.
+fn check_versions(c: &Connection) -> Result<(u32, u32)> {
+    let (storage, schema) = versions(c)?;
+    format::check_storage(storage)?;
+    format::check_schema(schema)?;
+    Ok((storage, schema))
+}
+/// Moves the file to `schema` and its storage protocol, inside the caller's write transaction:
+/// the schema in metadata, `user_version` and the triggers that fence older writers, together
+/// with the edit that needs them, or none of it.
+fn adopt(tx: &Connection, schema: u32) -> Result<()> {
+    if !has_column(tx, "metadata", "budget_schema")? {
+        tx.execute_batch(&format!(
+            "ALTER TABLE metadata ADD COLUMN budget_schema INTEGER NOT NULL DEFAULT {}",
+            format::DEFAULT_BUDGET_SCHEMA
+        ))
+        .map_err(error)?;
+    }
+    tx.execute("UPDATE metadata SET budget_schema=?1 WHERE id=1", [schema]).map_err(error)?;
+    let storage = format::storage_protocol_for(schema);
+    let current: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(error)?;
+    if storage > current {
+        crate::sync_storage::install_v4(tx)?;
+        tx.pragma_update(None, "user_version", storage).map_err(error)?;
+    }
+    Ok(())
+}
+/// The records of a budget file as stored, at `schema`, before normalizing or validating.
+fn read_rows(tx: &Connection, schema: u32) -> Result<Budget> {
+    let (name, currency) = tx
+        .query_row("SELECT name,currency FROM metadata WHERE id=1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .map_err(error)?;
+    fn records<T: serde::de::DeserializeOwned>(c: &Connection, table: &str) -> Result<Vec<T>> {
+        let mut stmt = c
+            .prepare(&format!("SELECT data FROM {table} ORDER BY position"))
+            .map_err(error)?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(error)?;
+        rows.map(|r| serde_json::from_str(&r.map_err(error)?).map_err(error))
+            .collect()
+    }
+    let assignments = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT a.month,a.category_id,a.amount,COALESCE(e.data,'{}') FROM assignments a LEFT JOIN assignment_extras e ON a.month=e.month AND a.category_id=e.category_id ORDER BY a.month,a.category_id",
+            )
+            .map_err(error)?;
+        let values = stmt
+            .query_map([], |r| {
+                Ok(Assignment {
+                    extra: serde_json::from_str(&r.get::<_, String>(3)?).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            3,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?,
+                    month: r.get(0)?,
+                    category_id: r.get(1)?,
+                    amount: r.get(2)?,
+                })
+            })
+            .map_err(error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(error)?;
+        values
+    };
+    Ok(Budget {
+        schema_version: schema,
+        name,
+        currency,
+        accounts: records(tx, "accounts")?,
+        categories: records(tx, "categories")?,
+        transactions: records(tx, "transactions")?,
+        assignments,
+        extra: serde_json::from_str(
+            &tx.query_row("SELECT data FROM budget_extras WHERE id=1", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(error)?,
+        )
+        .map_err(error)?,
+    })
+}
+
+/// A budget file read without changing it or registering a writer: what `read_only` returns.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Access {
+    /// The file's storage protocol and budget schema.
+    pub storage: u32,
+    pub schema: u32,
+    /// The file needs a newer UrBudget: this build only reads it.
+    pub update_required: bool,
+    pub token: String,
+    pub revision: i64,
+    pub saved_at: String,
+    /// The records as stored, when this build can still read them. Not validated: shown only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
 }
 
 /// A table row stored as `(id, position, ...indexed columns, data)`.
@@ -505,24 +646,22 @@ impl Store {
             std::fs::create_dir_all(parent).map_err(error)?;
         }
         let connection = Connection::open(path).map_err(error)?;
-        crate::sync_storage::register_writer(&connection)?;
         connection
             .busy_timeout(Duration::from_secs(3))
             .map_err(error)?;
+        // Access is decided before anything writes. A file a newer UrBudget made is never
+        // migrated and gets no writer from this build: `read_only` is how it's shown.
+        check_versions(&connection)?;
+        crate::sync_storage::register_writer(&connection)?;
         connection
             .execute_batch(
                 "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
             )
             .map_err(error)?;
-        let version: u32 = connection
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .map_err(error)?;
-        if version > crate::sync_storage::STORAGE_SCHEMA_VERSION {
-            return Err(t!("This database was created by a newer UrBudget version."));
-        }
+        // Named columns: a protocol-4 file's metadata has one more.
         connection.execute_batch("BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, saved_at TEXT NOT NULL, name TEXT NOT NULL, currency TEXT NOT NULL);
-            INSERT INTO metadata SELECT 1,0,'','My budget','SAR' WHERE NOT EXISTS(SELECT 1 FROM metadata WHERE id=1);
+            INSERT INTO metadata(id,revision,saved_at,name,currency) SELECT 1,0,'','My budget','SAR' WHERE NOT EXISTS(SELECT 1 FROM metadata WHERE id=1);
             CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));
             CREATE TABLE IF NOT EXISTS categories (id TEXT PRIMARY KEY, position INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));
             CREATE TABLE IF NOT EXISTS transactions (id TEXT PRIMARY KEY, position INTEGER NOT NULL, account_id TEXT NOT NULL REFERENCES accounts(id), transfer_account_id TEXT REFERENCES accounts(id), date TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));
@@ -533,16 +672,15 @@ impl Store {
             CREATE TABLE IF NOT EXISTS sync_base (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data BLOB NOT NULL);
             ").map_err(error)?;
         crate::sync_storage::install_schema(&connection)?;
-        // Even assigning the same user_version writes SQLite's header and invalidates
-        // another connection's data_version/save token. Reopening current storage is a
-        // read unless a missing table/trigger actually needed installation.
-        if version != crate::sync_storage::STORAGE_SCHEMA_VERSION {
+        // Again under the write lock: another app may have changed the file since. Dropping the
+        // connection on an error rolls the transaction back.
+        let (version, _) = check_versions(&connection)?;
+        // Opening never moves a file to a newer protocol: only adopting schema 3 does (`adopt`).
+        // Even assigning the same user_version writes SQLite's header and invalidates another
+        // connection's data_version/save token, so current storage is left alone.
+        if version < format::DEFAULT_STORAGE_PROTOCOL {
             connection
-                .pragma_update(
-                    None,
-                    "user_version",
-                    crate::sync_storage::STORAGE_SCHEMA_VERSION,
-                )
+                .pragma_update(None, "user_version", format::DEFAULT_STORAGE_PROTOCOL)
                 .map_err(error)?;
         }
         connection.execute_batch("COMMIT;").map_err(error)?;
@@ -552,6 +690,33 @@ impl Store {
             id: id.to_owned(),
             cache: None,
             backup_preferences: path.with_file_name("backup-settings.json"),
+            approval: None,
+            review_day: None,
+        })
+    }
+
+    /// Reads a budget file without changing it: no writer, no migration, versions, revision and
+    /// records in one read transaction. How a file `open_budget` refuses with `UPDATE_REQUIRED:`
+    /// is still shown. `with_budget` reads the records too, when this build can parse them.
+    pub fn read_only(path: &Path, id: &str, with_budget: bool) -> Result<Access> {
+        let mut connection =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(error)?;
+        connection
+            .busy_timeout(Duration::from_secs(3))
+            .map_err(error)?;
+        let tx = connection.transaction().map_err(error)?;
+        let (storage, schema) = versions(&tx)?;
+        let status = Self::status_from(&tx, path, id)?;
+        let budget = if with_budget { read_rows(&tx, schema).ok() } else { None };
+        Ok(Access {
+            storage,
+            schema,
+            update_required: format::check_storage(storage).and(format::check_schema(schema)).is_err(),
+            token: status.token,
+            revision: status.revision,
+            saved_at: status.saved_at,
+            budget,
         })
     }
 
@@ -667,63 +832,9 @@ impl Store {
     fn read(&mut self) -> Result<(Budget, Status)> {
         let tx = self.connection.transaction().map_err(error)?;
         let status = Self::status_from(&tx, &self.path, &self.id)?;
-        let (name, currency) = tx
-            .query_row("SELECT name,currency FROM metadata WHERE id=1", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .map_err(error)?;
-        fn records<T: serde::de::DeserializeOwned>(c: &Connection, table: &str) -> Result<Vec<T>> {
-            let mut stmt = c
-                .prepare(&format!("SELECT data FROM {table} ORDER BY position"))
-                .map_err(error)?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))
-                .map_err(error)?;
-            rows.map(|r| serde_json::from_str(&r.map_err(error)?).map_err(error))
-                .collect()
-        }
-        let assignments = {
-            let mut stmt = tx
-                .prepare(
-                    "SELECT a.month,a.category_id,a.amount,COALESCE(e.data,'{}') FROM assignments a LEFT JOIN assignment_extras e ON a.month=e.month AND a.category_id=e.category_id ORDER BY a.month,a.category_id",
-                )
-                .map_err(error)?;
-            let values = stmt
-                .query_map([], |r| {
-                    Ok(Assignment {
-                        extra: serde_json::from_str(&r.get::<_, String>(3)?).map_err(|e| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Text,
-                                Box::new(e),
-                            )
-                        })?,
-                        month: r.get(0)?,
-                        category_id: r.get(1)?,
-                        amount: r.get(2)?,
-                    })
-                })
-                .map_err(error)?
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(error)?;
-            values
-        };
-        let mut budget = Budget {
-            schema_version: SCHEMA_VERSION,
-            name,
-            currency,
-            accounts: records(&tx, "accounts")?,
-            categories: records(&tx, "categories")?,
-            transactions: records(&tx, "transactions")?,
-            assignments,
-            extra: serde_json::from_str(
-                &tx.query_row("SELECT data FROM budget_extras WHERE id=1", [], |r| {
-                    r.get::<_, String>(0)
-                })
-                .map_err(error)?,
-            )
-            .map_err(error)?,
-        };
+        // A newer app may have upgraded the file since it was opened: refused before normalizing.
+        let (_, schema) = check_versions(&tx)?;
+        let mut budget = read_rows(&tx, schema)?;
         crate::ynab::normalize_import_metadata(&mut budget);
         validate(&budget)?;
         tx.commit().map_err(error)?;
@@ -737,6 +848,8 @@ impl Store {
         Ok(self.cache.insert(Cache {
             totals: None,
             token,
+            schema: light.schema_version,
+            content: format::required(&light),
             persisted: light.clone(),
             draft: light,
             heavy,
@@ -899,19 +1012,157 @@ impl Store {
     /// Saves the draft: only rows that differ from the database are written,
     /// atomically, after the same validation and conflict checks as a full save.
     pub fn commit(&mut self, expected_token: &str) -> Result<Status> {
-        self.commit_inner(expected_token, true, None, None)
+        self.commit_inner(expected_token, true, None, None, None)
     }
 
-    /// A prepared patch is relative to the clean cache, already validated.
+    /// Runs `f` with `approval` for every edit it commits: the key of the review the person saw
+    /// (`edit_review`). Without one, an edit that needs approval is refused and changes nothing.
+    pub fn approved<T>(&mut self, approval: Option<Approval>, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let previous = std::mem::replace(&mut self.approval, approval);
+        let result = f(self);
+        self.approval = previous;
+        result
+    }
+
+    /// What the store knows of the saved budget an edit applies to.
+    fn basis(cache: &Cache) -> Basis<'_> {
+        Basis {
+            before: &cache.persisted,
+            revision: revision(&cache.token).parse().unwrap_or_default(),
+            schema: cache.schema,
+            content: &cache.content,
+        }
+    }
+
+    /// Checks a user's edit of the saved budget (`patch`, proposing `incoming` as its schema)
+    /// against the approval in scope. Refuses it if it needs one it doesn't have; otherwise says
+    /// the schema to save it at and the schema it adopts, if any.
+    fn review_edit(&self, patch: &Patch, incoming: u32) -> Result<(u32, Option<u32>)> {
+        let cache = self.cache.as_ref().expect("cache loaded");
+        let checked = crate::edit_review::enforce(&Self::basis(cache), patch, incoming, self.review_day.as_deref(), self.approval.as_ref())?;
+        Ok((checked.schema, checked.upgrade.map(|u| u.to)))
+    }
+
+    /// The cache, at `expected_token`. One that is behind is read again, unless it holds an
+    /// unsaved draft: that is never dropped here.
+    fn current(&mut self, expected_token: &str) -> Result<&mut Cache> {
+        let conflict = || t!("CONFLICT: The budget changed. Reload it before saving your edit.");
+        if self.status()?.token != expected_token {
+            return Err(conflict());
+        }
+        if !self.cache.as_ref().is_some_and(|c| c.token == expected_token) {
+            if self.has_unsaved_draft() {
+                return Err(conflict());
+            }
+            self.load_light()?;
+        }
+        Ok(self.cache.as_mut().expect("cache loaded"))
+    }
+
+    /// The review of committing `after` over the saved budget at `expected_token`. Changes nothing.
+    fn preview_after(&mut self, expected_token: &str, mut after: Budget, as_of: Option<&str>) -> Result<Review> {
+        if self.current(expected_token)?.token != expected_token {
+            return Err(t!("CONFLICT: The budget changed. Reload it before saving your edit."));
+        }
+        crate::investments::settle(&mut after);
+        let cache = self.cache.as_ref().expect("cache loaded");
+        stamp_added(&cache.persisted, &mut after);
+        validate(&after)?;
+        let patch = Patch::diff(&cache.persisted, &after);
+        crate::edit_review::review(&Self::basis(cache), &patch, after.schema_version, as_of)
+    }
+
+    /// The review of `steps`, as `edit_steps` with the same `as_of` would commit them.
+    pub fn preview_steps(&mut self, expected_token: &str, mut steps: Vec<Step>, as_of: Option<&str>) -> Result<Review> {
+        self.current(expected_token)?;
+        self.restore_steps(&mut steps)?;
+        let before = self.cache.as_ref().expect("cache loaded").persisted.clone();
+        let after = crate::commands::apply_steps(before, steps)?;
+        self.preview_after(expected_token, after, as_of)
+    }
+
+    /// The review of committing the window's draft with `patch` applied to it (`commit`), or of
+    /// history's `patch` over the saved budget (`edit_patch`, with `draft` false).
+    pub fn preview_patch(&mut self, expected_token: &str, mut patch: Patch, draft: bool) -> Result<Review> {
+        let cache = self.current(expected_token)?;
+        cache.restore_patch(&mut patch);
+        let mut after = if draft { cache.draft.clone() } else { cache.persisted.clone() };
+        patch.apply(&mut after);
+        self.preview_after(expected_token, after, None)
+    }
+
+    /// The review of a complete budget an app sends (`edit_whole` and the native save).
+    pub fn preview_budget(&mut self, expected_token: &str, mut budget: Budget) -> Result<Review> {
+        let cache = self.current(expected_token)?;
+        for k in HEAVY_EXTRAS {
+            budget.extra.remove(*k);
+        }
+        for t in &mut budget.transactions {
+            cache.restore(t);
+        }
+        self.preview_after(expected_token, budget, None)
+    }
+
+    /// A copy of the file as it is now, checked to be readable, before an upgrade changes it.
+    fn adoption_backup(&self) -> Result<String> {
+        let failed = || t!("A backup of this budget couldn't be made, so it wasn't upgraded. Check the space on this device and try again.");
+        let path = self.backup().map_err(|_| failed())?;
+        // Opened for writing, though nothing writes, so closing it leaves no `-wal` or `-shm`
+        // beside the backup (the copy keeps the budget's journal mode).
+        let copy = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|_| failed())?;
+        let check: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|_| failed())?;
+        let readable = copy.query_row("SELECT revision FROM metadata WHERE id=1", [], |r| r.get::<_, i64>(0));
+        copy.close().map_err(|_| failed())?;
+        if check != "ok" || readable.is_err() {
+            return Err(failed());
+        }
+        Ok(path)
+    }
+
+    /// A prepared patch is relative to the clean cache, already validated and reviewed: `upgrade`
+    /// is the schema it adopts. Without one, the draft is reviewed here.
     fn commit_inner(
         &mut self,
         expected_token: &str,
         clear_recovery: bool,
         prepared: Option<&Patch>,
         status_row: Option<usize>,
+        upgrade: Option<u32>,
     ) -> Result<Status> {
         self.check_sync_writable()?;
         self.cache()?;
+        let mut upgrade = upgrade;
+        let computed;
+        let patch = match prepared {
+            Some(patch) => patch,
+            None => {
+                let cache = self.cache.as_mut().expect("cache loaded");
+                validate(&cache.draft)?;
+                // A restored JSON backup can carry heavy extras; they replace the stored copy.
+                for k in HEAVY_EXTRAS {
+                    if let Some(v) = cache.draft.extra.remove(*k) {
+                        cache.heavy.insert((*k).into(), v);
+                        cache.heavy_json = fragment(&cache.heavy)?;
+                        cache.heavy_dirty = true;
+                    }
+                }
+                let mut diff = Patch::diff(&cache.persisted, &cache.draft);
+                let incoming = cache.draft.schema_version;
+                let (schema, adopts) = self.review_edit(&diff, incoming)?;
+                let cache = self.cache.as_mut().expect("cache loaded");
+                cache.draft.schema_version = schema;
+                diff.schema_version = (schema > cache.persisted.schema_version).then_some(schema);
+                upgrade = adopts;
+                computed = diff;
+                &computed
+            }
+        };
+        if upgrade.is_some() {
+            if self.status()?.token != expected_token {
+                return Err(t!("CONFLICT: The database changed. Your edits are safe in the recovery draft. Fetch the database or export your draft before continuing."));
+            }
+            self.adoption_backup()?;
+        }
         let Store {
             connection,
             path,
@@ -920,25 +1171,6 @@ impl Store {
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
-        if prepared.is_none() {
-            validate(&cache.draft)?;
-        }
-        // A restored JSON backup can carry heavy extras; they replace the stored copy.
-        for k in HEAVY_EXTRAS {
-            if let Some(v) = cache.draft.extra.remove(*k) {
-                cache.heavy.insert((*k).into(), v);
-                cache.heavy_json = fragment(&cache.heavy)?;
-                cache.heavy_dirty = true;
-            }
-        }
-        let computed;
-        let patch = match prepared {
-            Some(patch) => patch,
-            None => {
-                computed = Patch::diff(&cache.persisted, &cache.draft);
-                &computed
-            }
-        };
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
@@ -946,8 +1178,12 @@ impl Store {
         if current.token != expected_token || cache.token != expected_token {
             return Err(t!("CONFLICT: The database changed. Your edits are safe in the recovery draft. Fetch the database or export your draft before continuing."));
         }
+        check_versions(&tx)?;
         if patch.is_empty() && !cache.heavy_dirty {
             return Ok(current);
+        }
+        if let Some(schema) = upgrade {
+            adopt(&tx, schema)?;
         }
         write_changes(
             &tx,
@@ -966,6 +1202,11 @@ impl Store {
         } else {
             cache.persisted = cache.draft.clone();
         }
+        if let Some(schema) = upgrade {
+            cache.schema = schema;
+            cache.persisted.schema_version = schema;
+        }
+        cache.content = std::mem::take(&mut cache.content).union(&format::required_by_patch(patch));
         cache.token = status.token.clone();
         cache.heavy_dirty = false;
         // The save succeeded; a stale recovery file is only offered again if this fails.
@@ -1014,6 +1255,16 @@ impl Store {
     /// Reuse totals only for a single ordinary status change. Other edits
     /// follow the full command path, including calendar guards and validation.
     pub fn edit_steps(
+        &mut self, expected: &str, steps: Vec<Step>, month: &str, as_of: Option<&str>,
+    ) -> Result<(Edit, Summary)> {
+        // The review of this edit binds its as-of day (`edit_review`).
+        let day = std::mem::replace(&mut self.review_day, as_of.map(str::to_owned));
+        let result = self.edit_steps_reviewed(expected, steps, month, as_of);
+        self.review_day = day;
+        result
+    }
+
+    fn edit_steps_reviewed(
         &mut self, expected: &str, mut steps: Vec<Step>, month: &str, as_of: Option<&str>,
     ) -> Result<(Edit, Summary)> {
         let result = if let Some((index, status, summary)) =
@@ -1024,17 +1275,22 @@ impl Store {
             if self.status()?.token != expected {
                 return Err(t!("CONFLICT: The budget changed. Reload it before saving your edit."));
             }
-            let row = &mut self.cache.as_mut().unwrap().draft.transactions[index];
             let one = |row: &Transaction| Patch {
                 transactions: Some(Collection {
                     upsert: vec![row.clone()], delete: vec![], order: None,
                 }),
                 ..Patch::default()
             };
+            let cache = self.cache.as_ref().unwrap();
+            let row = &cache.draft.transactions[index];
             let inverse = one(row);
-            row.status = status;
-            let patch = one(row);
-            (self.finish_edit(expected, true, patch, inverse, Some(index))?, summary)
+            let mut changed = row.clone();
+            changed.status = status;
+            let patch = one(&changed);
+            // Even this one row goes through the same review: refused before the draft changes.
+            let (_, upgrade) = self.review_edit(&patch, cache.schema)?;
+            self.cache.as_mut().unwrap().draft.transactions[index].status = status;
+            (self.finish_edit(expected, true, patch, inverse, Some(index), upgrade)?, summary)
         } else {
             self.prepare_edit(expected)?;
             self.restore_steps(&mut steps)?;
@@ -1169,7 +1425,7 @@ impl Store {
             let (before, _) = self.saved()?;
             let mut after = before.clone();
             patch.apply(&mut after);
-            let status = self.save(&after, expected_token)?;
+            let status = self.save_reviewed(&after, expected_token)?;
             return Ok(Edit {
                 patch: Patch::diff(&before, &after),
                 inverse: Patch::diff(&after, &before),
@@ -1199,12 +1455,17 @@ impl Store {
     /// Commits `after` as the draft. `recover`: this is an edit, which owns the recovery file. It
     /// writes one only if the commit fails, and a successful edit clears any left by an earlier
     /// failure, as a save does. False, for undo and redo: the file isn't touched at all.
-    fn commit_edit(&mut self, expected_token: &str, after: Budget, recover: bool) -> Result<Edit> {
+    fn commit_edit(&mut self, expected_token: &str, mut after: Budget, recover: bool) -> Result<Edit> {
         validate(&after)?; // Refused before the draft changes.
+        let mut patch = Patch::diff(&self.cache.as_ref().expect("cache loaded").persisted, &after);
+        // So is an edit without the approvals it needs (`edit_review`).
+        let (schema, upgrade) = self.review_edit(&patch, after.schema_version)?;
         let cache = self.cache.as_mut().expect("cache loaded");
-        let patch = Patch::diff(&cache.persisted, &after);
+        after.schema_version = schema;
+        patch.schema_version = (schema > cache.persisted.schema_version).then_some(schema);
         // Light against light: a `before` from the cache has no heavy extras, so comparing it
-        // with a budget that has them would record undoing as deleting them.
+        // with a budget that has them would record undoing as deleting them. A patch never lowers
+        // the schema, so undoing an edit that adopted schema 3 restores the content and keeps it.
         let inverse = Patch::diff(&after, &cache.persisted);
         if let Some(c) = &patch.transactions {
             keep_hidden(&mut cache.hidden, &c.upsert);
@@ -1214,17 +1475,19 @@ impl Store {
         if !patch.is_empty() {
             cache.draft = after;
         }
-        self.finish_edit(expected_token, recover, patch, inverse, None)
+        self.finish_edit(expected_token, recover, patch, inverse, None, upgrade)
     }
 
+    /// Commits a reviewed edit: `upgrade` is the schema it adopts.
     fn finish_edit(
         &mut self, expected_token: &str, recover: bool, patch: Patch, inverse: Patch,
-        status_row: Option<usize>,
+        status_row: Option<usize>, upgrade: Option<u32>,
     ) -> Result<Edit> {
-        // Restored heavy extras are moved out of the draft inside commit_inner.
+        // Restored heavy extras are moved out of the draft inside commit_inner, which reviews
+        // such a draft again, as it reviews any it wasn't given a patch for.
         let cache = self.cache.as_ref().expect("cache loaded");
         let light = !HEAVY_EXTRAS.iter().any(|k| cache.draft.extra.contains_key(*k));
-        match self.commit_inner(expected_token, recover, light.then_some(&patch), status_row) {
+        match self.commit_inner(expected_token, recover, light.then_some(&patch), status_row, upgrade) {
             Ok(status) => {
                 // A no-op save has always cleared a stale recovery file; commit's empty path doesn't.
                 if recover && patch.is_empty() {
@@ -1247,16 +1510,64 @@ impl Store {
         }
     }
 
-    /// Replaces the complete budget (imports). Heavy extras in `budget` are stored too.
+    /// Replaces the complete budget (imports, restores, copies and new budgets). Heavy extras in
+    /// `budget` are stored too. Trusted: it keeps the budget's schema floor and adopts what the
+    /// content needs without asking, after a verified backup of anything already saved. A user's
+    /// own edit goes through `save_reviewed`.
     pub fn save(&mut self, budget: &Budget, expected_token: &str) -> Result<Status> {
+        self.save_at(budget, expected_token, 0, false)
+    }
+
+    /// `save` for an edit the person makes: refused without the approvals it needs, as every
+    /// other edit is (`edit_review`).
+    pub fn save_reviewed(&mut self, budget: &Budget, expected_token: &str) -> Result<Status> {
+        validate(budget)?;
+        self.check_sync_writable()?;
+        // Refused, it leaves the draft as it was, so this reloads only a cache that is behind.
+        self.current(expected_token)?;
+        let (light, _) = split(budget.clone());
+        let patch = Patch::diff(&self.cache.as_ref().expect("cache loaded").persisted, &light);
+        let (schema, _) = self.review_edit(&patch, budget.schema_version)?;
+        self.save_at(budget, expected_token, schema, false)
+    }
+
+    /// The schema a complete `budget` is saved at over this file: never below the file's, nor
+    /// below `minimum`. Reads every record.
+    fn floor_for(&self, budget: &Budget, minimum: u32) -> Result<(u32, u32)> {
+        let (_, file) = versions(&self.connection)?;
+        Ok((file, format::floor(file, budget.schema_version, format::required(budget).schema).max(minimum)))
+    }
+
+    /// Before a trusted write adopts a newer schema: a verified backup, unless nothing is saved
+    /// yet or the caller already made one.
+    fn backup_before_adopting(&self, expected_token: &str, backed_up: bool) -> Result<()> {
+        let status = self.status()?;
+        if status.token != expected_token {
+            return Err(t!("CONFLICT: The database changed. Your edits are safe in the recovery draft. Fetch the database or export your draft before continuing."));
+        }
+        if !backed_up && !status.saved_at.is_empty() {
+            self.adoption_backup()?;
+        }
+        Ok(())
+    }
+
+    fn save_at(&mut self, budget: &Budget, expected_token: &str, minimum: u32, backed_up: bool) -> Result<Status> {
         self.check_sync_writable()?;
         validate(budget)?;
+        let (file, schema) = self.floor_for(budget, minimum)?;
+        if schema > file {
+            self.backup_before_adopting(expected_token, backed_up)?;
+        }
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
         if Self::status_from(&tx, &self.path, &self.id)?.token != expected_token {
             return Err(t!("CONFLICT: The database changed. Your edits are safe in the recovery draft. Fetch the database or export your draft before continuing."));
+        }
+        check_versions(&tx)?;
+        if schema > file {
+            adopt(&tx, schema)?;
         }
         // A complete snapshot commits atomically; a crash can never leave half a transfer or split.
         tx.execute_batch("DELETE FROM transactions; DELETE FROM assignments; DELETE FROM accounts; DELETE FROM categories;").map_err(error)?;
@@ -1315,7 +1626,9 @@ impl Store {
         .map_err(error)?;
         let status = Self::status_from(&tx, &self.path, &self.id)?;
         tx.commit().map_err(error)?;
-        self.remember(budget.clone(), status.token.clone())?;
+        let mut saved = budget.clone();
+        saved.schema_version = schema.max(file);
+        self.remember(saved, status.token.clone())?;
         Ok(status)
     }
 
@@ -1379,6 +1692,11 @@ impl Store {
         }
         validate(budget)?;
         self.cache()?;
+        // Received content keeps the floor and adopts what it needs, as a restore does.
+        let (file, schema) = self.floor_for(budget, 0)?;
+        if schema > file {
+            self.backup_before_adopting(expected_token, false)?;
+        }
         let Store {
             connection,
             path,
@@ -1387,7 +1705,8 @@ impl Store {
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
-        let (budget, _) = split(budget.clone());
+        let (mut budget, _) = split(budget.clone());
+        budget.schema_version = schema;
         let patch = Patch::diff(&cache.persisted, &budget);
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1398,6 +1717,10 @@ impl Store {
             return Err(t!(
                 "CONFLICT: The database changed while syncing. Sync tries again shortly."
             ));
+        }
+        check_versions(&tx)?;
+        if schema > file {
+            adopt(&tx, schema)?;
         }
         if !patch.is_empty() {
             write_changes(
@@ -1412,6 +1735,8 @@ impl Store {
         write_sync_base(&tx, revision, base)?;
         let status = Self::status_from(&tx, path, id)?;
         tx.commit().map_err(error)?;
+        cache.schema = schema;
+        cache.content = std::mem::take(&mut cache.content).union(&format::required_by_patch(&patch));
         cache.persisted = budget.clone();
         cache.draft = budget;
         cache.token = status.token.clone();
@@ -1469,7 +1794,7 @@ impl Store {
         }
         validate(budget)?;
         crate::sync_storage::valid_identity(&binding.identity)?;
-        let (budget, _) = split(budget.clone());
+        let (mut budget, _) = split(budget.clone());
         if let Some(intent) = intent {
             if intent.identity != binding.identity
                 || intent.expected_version != binding.remote_version
@@ -1485,6 +1810,13 @@ impl Store {
             );
         }
         self.cache()?;
+        // Received content keeps the floor and adopts what it needs. The services put the floor
+        // on what they seal and bind (cloud/v2.rs), so this changes nothing they compared.
+        let (file, schema) = self.floor_for(&budget, 0)?;
+        if schema > file {
+            self.backup_before_adopting(expected_token, false)?;
+        }
+        budget.schema_version = schema;
         let Store {
             connection,
             path,
@@ -1504,6 +1836,7 @@ impl Store {
                 "CONFLICT: The database changed while syncing. Sync tries again shortly."
             ));
         }
+        check_versions(&tx)?;
         if tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared')",
@@ -1547,6 +1880,9 @@ impl Store {
         } else if adopting && Self::status_from(&tx, path, id)?.revision != 0 {
             return Err("An existing unassociated budget requires reviewed reconciliation.".into());
         }
+        if schema > file {
+            adopt(&tx, schema)?;
+        }
         if !patch.is_empty() {
             write_changes(
                 &tx,
@@ -1576,6 +1912,8 @@ impl Store {
         )
         .map_err(error)?;
         tx.commit().map_err(error)?;
+        cache.schema = schema;
+        cache.content = std::mem::take(&mut cache.content).union(&format::required_by_patch(&patch));
         cache.persisted = budget.clone();
         cache.draft = budget;
         cache.token = status.token.clone();
@@ -1742,7 +2080,8 @@ impl Store {
             ));
         }
         self.backup()?;
-        self.save(budget, expected_token)?;
+        // That copy is the backup an adoption needs: a restore keeps the source's floor.
+        self.save_at(budget, expected_token, 0, true)?;
         let _ = self.discard_recovery();
         self.load_light()
     }

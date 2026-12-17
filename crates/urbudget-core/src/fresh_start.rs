@@ -92,6 +92,8 @@ pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
     if next.currency != source.currency {
         return Err(t!("A fresh start must keep the source budget's currency."));
     }
+    // A fresh start keeps the source's format floor (see `format`), as a copy or restore does.
+    next.schema_version = next.schema_version.max(source.schema_version);
     let mut history: History = serde_json::from_value(
         source.extra.get(KEY).cloned().unwrap_or(json!({})),
     ).map_err(|_| t!("The fresh-start history could not be read."))?;
