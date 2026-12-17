@@ -357,6 +357,8 @@ struct TransactionsList: View {
     @State private var loanFor: String?
     /// A planned loan payment whose lines to review (LoanReshapeSheet, brief 06).
     @State private var reshaping: LoanReshapeRequest?
+    /// A planned loan's estimate to remove: asked first, waived when still needed (brief 06).
+    @State private var removingEstimate: LoanEstimateRequest?
     /// A loan whose payment is being recorded, from its register's loan card.
     @State private var recordingLoan: String?
     @State private var editingSchedule: IdentifiedJSON?
@@ -581,6 +583,7 @@ struct TransactionsList: View {
             .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
             .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
             .sheet(item: $reshaping) { LoanReshapeSheet(request: $0) }
+            .sheet(item: $removingEstimate) { LoanEstimateSheet(request: $0) }
             .sheet(item: $editingSchedule) { ScheduleEditor(schedule: $0.value) }
             .sheet(isPresented: $importing) { BankFileImportView(account: target.account) }
             .assistant($asking)
@@ -860,7 +863,7 @@ struct TransactionsList: View {
                 // Rows stay in use while an edit's rows are worked out: what a row does reads
                 // its transaction by id when it runs, not the row's moment-old copy.
                 RegisterRows(sections: sections, window: window, account: target.account, selecting: selecting, selected: selected,
-                             openId: pane?.openId, guide: stop("row"), categorizing: $categorizing)
+                             openId: pane?.openId, guide: stop("row"), categorizing: $categorizing, removingEstimate: $removingEstimate)
             }
             Color.clear.frame(height: 64).listRowSeparator(.hidden).listRowBackground(Color.clear)
                 // The list's end in view while rows are still unlisted (another filter chosen far
@@ -998,7 +1001,13 @@ struct TransactionsList: View {
                 selected = [line.id]
             } label: { Label("Select", systemImage: "checkmark.circle") }
             Divider()
-            Button(role: .destructive) { bulk([line.id], "delete", done: String(localized: "Deleted \(line.payee).")) } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) {
+                if let request = LoanEstimateRequest.of(line.id, in: store.budget) {
+                    removingEstimate = request
+                } else {
+                    bulk([line.id], "delete", done: String(localized: "Deleted \(line.payee)."))
+                }
+            } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
@@ -1268,6 +1277,7 @@ private struct RegisterRows: View, Equatable {
     /// The tour's stop on the first row, on the tab's own register.
     var guide: GuideStop?
     @Binding var categorizing: String?
+    @Binding var removingEstimate: LoanEstimateRequest?
 
     nonisolated static func == (a: RegisterRows, b: RegisterRows) -> Bool {
         a.sections == b.sections && a.window === b.window && a.account == b.account && a.selecting == b.selecting
@@ -1284,7 +1294,7 @@ private struct RegisterRows: View, Equatable {
                     TransactionRow(line: line, account: account, selecting: selecting, isSelected: selected.contains(line.id),
                                    isOpen: !selecting && openId == line.id, guide: line.id == first ? guide : nil,
                                    asks: line.id == listed.now ? .now(limit) : line.id == listed.soon ? .soon(limit) : nil,
-                                   window: window, categorizing: $categorizing)
+                                   window: window, categorizing: $categorizing, removingEstimate: $removingEstimate)
                 }
             } header: {
                 if !section.label.isEmpty { Text(section.label).font(.body.weight(.bold)).foregroundStyle(Color.primary).listBand(minHeight: 44) }
@@ -1346,6 +1356,7 @@ private struct TransactionRow: View, Equatable {
     var asks: RegisterWindow.Ask?
     var window: RegisterWindow
     @Binding var categorizing: String?
+    @Binding var removingEstimate: LoanEstimateRequest?
 
     /// The cleared mark's column at the row's end; the lines under the amount stop short of it.
     private static let clearedColumn: CGFloat = 34
@@ -1442,7 +1453,11 @@ private struct TransactionRow: View, Equatable {
         .swipeActions(edge: .trailing) {
             if !selecting {
                 Button(role: .destructive) {
-                    TransactionsList.bulk([line.id], "delete", account: account, in: store, done: String(localized: "Deleted \(line.payee)."))
+                    if let request = LoanEstimateRequest.of(line.id, in: store.budget) {
+                        removingEstimate = request
+                    } else {
+                        TransactionsList.bulk([line.id], "delete", account: account, in: store, done: String(localized: "Deleted \(line.payee)."))
+                    }
                 } label: { Label("Delete", systemImage: "trash") }
             }
         }
@@ -1678,7 +1693,7 @@ private struct RegisterLoanCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentTransition(.numericText())
             .accessibilityElement(children: .combine)
-            if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject, !paidOff {
+            if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject {
                 let open = quote["firstOpen"]
                 VStack(alignment: .leading, spacing: 2) {
                     Text(LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)

@@ -413,3 +413,342 @@ fn x14_a_missed_january_needs_600_600_and_700_in_february_on_the_shared_fixture(
     let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
     assert_eq!(fixture, serde_json::from_str::<serde_json::Value>(&generated.to_string()).unwrap(), "UPDATE_FIXTURES=1 after a deliberate change");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Review area 1 (financial calculations, 2026-12-17): tests that demonstrate defects found by the
+// independent review. Each fails on c742a0d7; see docs/plans/2026-12-17-implementation/reviews/
+// area1-financial.md for the finding it proves. They assert the plan's figures, not the code's.
+mod review_area1 {
+    use super::*;
+
+    /// The car loan's linked 450 (or 350) schedule due January 20, 450 assigned in January, and a
+    /// 150 **Part payment** entered on January 10 through `loanRecordPayment` against that occurrence.
+    pub(super) fn part_paid(template: i64) -> Budget {
+        let mut b = budget("2027-01");
+        assign(&mut b, "2027-01", "auto", 45000);
+        scheduled(&mut b, "2027-01-20");
+        b.extra.get_mut("schedules").unwrap()[0]["transaction"] = json!(transfer("template", "2027-01-20", template));
+        crate::loan_writes::record_payment(b, &json!({"id": "part", "loanAccountId": "car", "fromAccountId": "cash",
+            "amount": 15000, "date": "2027-01-10", "asOfDate": "2027-01-10",
+            "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-20"}})).unwrap()
+    }
+
+    /// R1-01. Seen on January 12, after the 150 part payment the occurrence holds 300 (200 required
+    /// and 100 scheduled extra) and the category holds 300: nothing is needed, as the shared
+    /// reservations (and so the widgets) already say. The engine's `upcoming` still counts the
+    /// template's full 450, so the row asks for 150 more, marks Available as short of a
+    /// scheduled payment, and Quick assign adds 150 the payment will never take. Plan 9.7
+    /// (matched schedule amounts combined with the remainder, unrelated commitments once), 9.8
+    /// ("After a $150 part payment, only $300 remains"), X05, X06.
+    #[test]
+    fn r1_01_a_part_paid_linked_occurrence_asks_for_nothing_more_than_its_residual() {
+        for template in [45000, 35000] {
+            let b = part_paid(template);
+            let r = row(&b, "2027-01", "2027-01", Some("2027-01-12"));
+            let e = effective(&r);
+            // What the timeline and the reservations agree on.
+            assert_eq!((r.available, e.required + e.scheduled_extra + e.unscheduled_extra), (30000, 30000), "template {template}");
+            let context = CalculationContext::new("2027-01", "2027-01-12").unwrap();
+            let shared = reservations(&b, &context, "2027-01-31").unwrap();
+            assert!(shared.items.iter().all(|i| i.status == Status::Funded), "template {template}: the reservations find it funded");
+            // What the category row and Quick assign (Underfunded, same day) say of the same money.
+            let mut day = b.clone();
+            day.extra.insert("calculationAsOfDate".into(), json!("2027-01-12"));
+            let after = crate::workflows::apply(day, &json!({"type": "autoAssign", "month": "2027-01", "mode": "underfunded",
+                "categories": ["auto"], "limitToAvailable": false})).unwrap();
+            let assigned = after.assignments.iter().find(|a| a.month == "2027-01" && a.category_id == "auto").map_or(0, |a| a.amount);
+            // With 500 assigned instead, 350 is left for a 300 residual: 50 is removable.
+            let mut over = b.clone();
+            assign(&mut over, "2027-01", "auto", 50000);
+            let removable = effective(&row(&over, "2027-01", "2027-01", Some("2027-01-12"))).removable_surplus;
+            let got = (e.other_scheduled, r.needed, r.available_indicator == AvailableIndicator::Scheduled, assigned, removable);
+            // No other commitment, nothing needed, Available covers what is scheduled, Quick assign
+            // leaves January's 450 as it is, and Reduce Overfunding offers the 50.
+            assert_eq!(got, (0, 0, false, 45000, Some(5000)),
+                "template {template}: (otherScheduled, needed, Scheduled indicator, assigned after Quick assign, removable with 500)");
+        }
+    }
+
+    /// R1-02. The Forecast from January 12 deducts the linked schedule's whole template on January
+    /// 20 although `applySchedules` and **Enter now** post only the occurrence's residual. After
+    /// the 150 part payment, 300 remains (plan 9.8, L01, X05 "no extra projected outflow", X13
+    /// "Post 200 or 300"); the Forecast takes 450 (450 template) or 350 + a planned 100 (350 template).
+    #[test]
+    fn r1_02_the_forecast_takes_only_the_residual_of_a_part_paid_linked_occurrence() {
+        for template in [45000, 35000] {
+            let mut b = part_paid(template);
+            b.extra.remove("calculationAsOfMonth");
+            // What will actually post on January 20.
+            let posted = crate::commands::apply(b.clone(), "applySchedules", &json!({"through": "2027-01-20"})).unwrap().budget;
+            let entered: i64 = posted.transactions.iter().filter(|t| t.id == "scheduled:car-transfer:2027-01-20").map(|t| -t.amount).sum();
+            let f = crate::reports::forecast(&b, "2027-01-12", "2027-01-31").unwrap();
+            let scheduled: i64 = f.events.iter().filter(|e| e.schedule_id.as_deref() == Some("car-transfer") && e.account_id == "cash")
+                .map(|e| -e.amount).sum();
+            let planned: i64 = f.ahead.planned.iter().filter(|p| p.kind == crate::ahead::PlannedKind::Loan).map(|p| -p.amount).sum();
+            assert_eq!(scheduled + planned, 30000,
+                "template {template}: 300 remains of January's 450 (the schedule will post {entered}); the Forecast takes {scheduled} + {planned}");
+        }
+    }
+
+    const DUE_NOW: &str = include_str!("../../../../shared/fixtures/forecast-due-now.json");
+
+    /// The B02 Forecast fixture's car loan with no schedules, and three months of history: each
+    /// month a 450 transfer to the loan and a 50 phone bill, plus `fuel` of ordinary Auto spending.
+    pub(super) fn with_history(fuel: i64) -> Budget {
+        let f: serde_json::Value = serde_json::from_str(DUE_NOW).unwrap();
+        let mut b: Budget = serde_json::from_value(f["budget"].clone()).unwrap();
+        b.extra.remove("schedules");
+        b.extra.get_mut("loans").unwrap()[0]["payoffPlan"].as_object_mut().unwrap().remove("linkedScheduleId");
+        b.extra.get_mut("loans").unwrap()[0]["payoffPlan"].as_object_mut().unwrap().remove("firstScheduleDate");
+        let entry = |id: &str, date: &str, category: &str, amount: i64, peer: Option<&str>| -> crate::domain::Transaction {
+            serde_json::from_value(json!({"id": id, "date": date, "accountId": "cash", "payee": "", "memo": "", "amount": -amount,
+                "status": "cleared", "splits": [{"categoryId": category, "amount": -amount}], "transferAccountId": peer,
+                "transferStatus": peer.map(|_| "cleared")})).unwrap()
+        };
+        for (n, month) in ["2026-09", "2026-10", "2026-11"].iter().enumerate() {
+            b.transactions.push(entry(&format!("loan{n}"), &format!("{month}-20"), "auto", 45000, Some("car")));
+            b.transactions.push(entry(&format!("phone{n}"), &format!("{month}-01"), "phone", 5000, None));
+            if fuel > 0 {
+                b.transactions.push(entry(&format!("fuel{n}"), &format!("{month}-05"), "auto", fuel, None));
+            }
+        }
+        crate::domain::validate(&b).unwrap();
+        b
+    }
+
+    /// R1-03. Ordinary Auto spending (50 of fuel a month) in the loan's category is not a loan
+    /// payment, yet the everyday estimate removes every Auto outflow as "historical loan spending".
+    /// Plan 9.8: "Remove identified historical loan spending ... Preserve unrelated purchases in
+    /// shared categories." 550 a month was spent, 450 of it the loan: everyday is 100, not 50.
+    #[test]
+    fn r1_03_unrelated_spending_in_a_loan_category_stays_in_the_everyday_estimate() {
+        let a = crate::reports::forecast(&with_history(5000), "2026-12-17", "2027-03-17").unwrap().ahead;
+        assert_eq!((a.history_months, a.history_spending), (3, 55000));
+        assert_eq!(a.everyday, 10000, "50 of phone and 50 of fuel are everyday spending; covered {}", a.covered);
+    }
+
+    /// R1-04. A plan that is not linked (fundFromCategory false: "Only Link target makes the plan
+    /// drive it", plan 9.1) leaves Auto's own monthly 350 NEED target in place, as the plan allows
+    /// for a manually funded category. The Forecast then takes both the target's 350 bill and the
+    /// plan's 450 payment on each 20th, and removes Auto's history twice (as a bill category and as
+    /// a loan category), so everyday spending drops from 50 to 0. Plan 8.6 "No target may duplicate
+    /// a scheduled or planned outflow"; 9.8 "once".
+    #[test]
+    fn r1_04_an_unlinked_plan_and_its_categorys_own_target_are_one_outflow_in_the_forecast() {
+        let mut b = with_history(0);
+        b.extra.get_mut("loans").unwrap()[0]["payoffPlan"]["fundFromCategory"] = json!(false);
+        let auto = b.categories.iter_mut().find(|c| c.id == "auto").unwrap();
+        auto.target = 35000;
+        auto.extra.insert("goal".into(), json!({"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_day": 20}));
+        crate::domain::validate(&b).unwrap();
+        let a = crate::reports::forecast(&b, "2026-12-17", "2027-01-31").unwrap().ahead;
+        let on_the_20th: i64 = a.planned.iter().filter(|p| p.date == "2027-01-20" && p.category_id.as_deref() == Some("auto"))
+            .map(|p| -p.amount).sum();
+        assert_eq!(on_the_20th, 45000, "one car payment on January 20, not the target's bill and the plan's payment both");
+        assert_eq!(a.everyday, 5000, "the phone's 50 stays everyday; Auto's history comes off once (covered {})", a.covered);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The fixes for review area 1 (brief 07): every reader of a part-paid occurrence's cash agrees
+// with the loan timeline, and a planned loan's category counts its payment once.
+mod review_area1_fixes {
+    use super::*;
+    use super::review_area1::{part_paid, with_history};
+
+    /// Seen on January 12 after the 150 part payment of January's occurrence (450 or 350
+    /// template): the category row, Quick assign (limited and not), Reduce Overfunding, the
+    /// reservations, the widgets, the Forecast and posting all take the same 300 (the 450
+    /// template's 300 residual, or the 350 template's 200 and the plan's 100 outside it). X06.
+    #[test]
+    fn every_reader_of_a_part_paid_occurrence_takes_the_same_residual() {
+        for template in [45000, 35000] {
+            let residual = template - 15000;
+            let planned = 30000 - residual;
+            let mut b = part_paid(template);
+            b.extra.insert("calculationAsOfDate".into(), json!("2027-01-12"));
+            // The category row: the schedule's residual is all that's scheduled, and it's covered.
+            let r = row(&b, "2027-01", "2027-01", Some("2027-01-12"));
+            let e = effective(&r);
+            assert_eq!((r.upcoming, r.needed, e.other_scheduled, r.available), (residual, 0, 0, 30000), "template {template}");
+            assert_eq!((e.required, e.scheduled_extra, e.unscheduled_extra), (20000, (residual - 20000).max(0), planned), "template {template}");
+            assert_ne!(r.available_indicator, AvailableIndicator::Scheduled, "template {template}");
+            // Quick assign leaves the 450 as it is, limited or not; Reduce Overfunding takes the
+            // 50 of 500 the residual doesn't need.
+            for limit in [true, false] {
+                let after = crate::workflows::apply(b.clone(), &json!({"type": "autoAssign", "month": "2027-01", "mode": "underfunded",
+                    "categories": ["auto"], "limitToAvailable": limit})).unwrap();
+                let assigned = after.assignments.iter().find(|a| a.month == "2027-01" && a.category_id == "auto").map(|a| a.amount);
+                assert_eq!(assigned, Some(45000), "template {template}, limit {limit}");
+            }
+            let mut over = b.clone();
+            assign(&mut over, "2027-01", "auto", 50000);
+            let after = crate::workflows::apply(over, &json!({"type": "autoAssign", "month": "2027-01", "mode": "reduceOverfunding",
+                "categories": ["auto"]})).unwrap();
+            assert_eq!(after.assignments.iter().find(|a| a.category_id == "auto").map(|a| a.amount), Some(45000), "template {template}");
+            // The reservations: the occurrence holds the residual, the plan its part outside it, funded.
+            let context = CalculationContext::new("2027-01", "2027-01-12").unwrap();
+            let shared = reservations(&b, &context, "2027-01-31").unwrap();
+            let occurrence = shared.schedule("car-transfer", "2027-01-20").unwrap();
+            assert_eq!((occurrence.remaining, occurrence.status), (residual, Status::Funded), "template {template}");
+            let plan: i64 = shared.items.iter().filter(|i| i.source == Source::LoanPlan && i.due_date.starts_with("2027-01")).map(|i| i.remaining).sum();
+            assert_eq!(plan, planned, "template {template}");
+            assert!(shared.items.iter().filter(|i| i.due_date.starts_with("2027-01")).all(|i| i.status == Status::Funded));
+            // The widgets read the same reservations: the schedule's bill is the residual, funded.
+            let snapshot = crate::widgets::snapshot(&b, "2027-01-12").unwrap();
+            let bill = snapshot.upcoming.iter().find(|x| x.schedule_id.as_deref() == Some("car-transfer")).unwrap();
+            assert_eq!((bill.amount, bill.funding_status.as_str()), (residual, "funded"), "template {template}");
+            // The Forecast and posting.
+            let mut f = b.clone();
+            f.extra.remove("calculationAsOfMonth");
+            f.extra.remove("calculationAsOfDate");
+            let forecast = crate::reports::forecast(&f, "2027-01-12", "2027-01-31").unwrap();
+            let scheduled: Vec<i64> = forecast.events.iter().filter(|e| e.schedule_id.as_deref() == Some("car-transfer") && e.account_id == "cash")
+                .map(|e| -e.amount).collect();
+            let plan: i64 = forecast.ahead.planned.iter().filter(|p| p.kind == crate::ahead::PlannedKind::Loan).map(|p| -p.amount).sum();
+            assert_eq!((scheduled, plan), (vec![residual], planned), "template {template}");
+            let posted = crate::commands::apply(f, "applySchedules", &json!({"through": "2027-01-20"})).unwrap().budget;
+            let entered: i64 = posted.transactions.iter().filter(|t| t.id == "scheduled:car-transfer:2027-01-20").map(|t| -t.amount).sum();
+            assert_eq!(entered, residual, "template {template}");
+        }
+    }
+
+    /// Past its due date the part-paid occurrence is due now for its residual only, counted once
+    /// on the first future day; with February's occurrence also missed, the two are 300 + 450,
+    /// never the template twice, and match what posting enters.
+    #[test]
+    fn an_overdue_part_paid_occurrence_is_due_now_for_its_residual() {
+        let mut b = part_paid(45000);
+        b.extra.remove("calculationAsOfMonth");
+        let f = crate::reports::forecast(&b, "2027-01-25", "2027-01-31").unwrap();
+        let due: Vec<(i64, usize, Option<&str>)> = f.due_now.iter().filter(|d| d.schedule_id.as_deref() == Some("car-transfer"))
+            .map(|d| (d.amount, d.count, d.date.as_deref())).collect();
+        assert_eq!(due, vec![(-30000, 1, Some("2027-01-26"))]);
+        let cash: i64 = f.events.iter().filter(|e| e.schedule_id.as_deref() == Some("car-transfer") && e.account_id == "cash").map(|e| -e.amount).sum();
+        let plan: i64 = f.ahead.planned.iter().filter(|p| p.kind == crate::ahead::PlannedKind::Loan).map(|p| -p.amount).sum();
+        assert_eq!((cash, plan), (30000, 0));
+        let f = crate::reports::forecast(&b, "2027-02-25", "2027-02-28").unwrap();
+        let due: Vec<(i64, usize)> = f.due_now.iter().filter(|d| d.schedule_id.as_deref() == Some("car-transfer")).map(|d| (d.amount, d.count)).collect();
+        assert_eq!(due, vec![(-75000, 2)]);
+        let cash: i64 = f.events.iter().filter(|e| e.schedule_id.as_deref() == Some("car-transfer") && e.account_id == "cash").map(|e| -e.amount).sum();
+        let plan: i64 = f.ahead.planned.iter().filter(|p| p.kind == crate::ahead::PlannedKind::Loan).map(|p| -p.amount).sum();
+        assert_eq!((cash, plan), (75000, 0));
+        let posted = crate::commands::apply(b, "applySchedules", &json!({"through": "2027-02-25"})).unwrap().budget;
+        let entered: i64 = posted.transactions.iter().filter(|t| t.id.starts_with("scheduled:car-transfer:")).map(|t| -t.amount).sum();
+        assert_eq!(entered, 75000);
+    }
+
+    /// A plan whose category link was declined (`fundFromCategory: false`) still has its own
+    /// schedule, which enters only the residual: the ordinary category's row schedules 300 after
+    /// the 150 part payment, not the template's 450, and asks for nothing more.
+    #[test]
+    fn an_unlinked_plans_own_schedule_counts_its_residual_in_an_ordinary_category() {
+        let mut p = plan();
+        p["fundFromCategory"] = json!(false);
+        let mut b = planned(p);
+        b.categories.retain(|c| c.id != "food");
+        b.assignments.clear();
+        b.extra.insert("calculationAsOfMonth".into(), json!("2027-01"));
+        assign(&mut b, "2027-01", "auto", 45000);
+        scheduled(&mut b, "2027-01-20");
+        let before = row(&b, "2027-01", "2027-01", Some("2027-01-12"));
+        assert!(before.effective_target.is_none());
+        assert_eq!((before.upcoming, before.needed), (45000, 0));
+        let b = crate::loan_writes::record_payment(b, &json!({"id": "part", "loanAccountId": "car", "fromAccountId": "cash",
+            "amount": 15000, "date": "2027-01-10", "asOfDate": "2027-01-10",
+            "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-20"}})).unwrap();
+        let r = row(&b, "2027-01", "2027-01", Some("2027-01-12"));
+        assert_eq!((r.available, r.upcoming, r.needed), (30000, 30000, 0));
+        assert_ne!(r.available_indicator, AvailableIndicator::Scheduled);
+        // February's occurrence is untouched: its whole template.
+        assert_eq!(row(&b, "2027-02", "2027-01", Some("2027-01-12")).upcoming, 45000);
+    }
+
+    /// The R1-04 variant: an undated monthly target on the category an unlinked plan pays from
+    /// would be everyday spending beside the plan's payment. The plan's payment is the one outflow
+    /// (plan 8.6), so the target adds nothing, says why, and takes no new choice; once the loan is
+    /// paid off the target counts again.
+    #[test]
+    fn an_undated_target_on_a_planned_loans_category_adds_nothing_while_the_loan_is_owed() {
+        let mut b = with_history(0);
+        b.transactions.clear();
+        b.extra.get_mut("loans").unwrap()[0]["payoffPlan"]["fundFromCategory"] = json!(false);
+        let auto = b.categories.iter_mut().find(|c| c.id == "auto").unwrap();
+        auto.target = 35000;
+        auto.extra.insert("goal".into(), json!({"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1}));
+        crate::domain::validate(&b).unwrap();
+        let a = crate::reports::forecast(&b, "2026-12-17", "2027-01-31").unwrap().ahead;
+        let part = a.treatments.iter().find(|t| t.category_id == "auto").unwrap();
+        assert_eq!((part.suppressed, part.amount, a.target_spending, a.everyday), (Some("loan"), 0, 0, 0));
+        let on_the_20th: i64 = a.planned.iter().filter(|p| p.date == "2027-01-20" && p.category_id.as_deref() == Some("auto")).map(|p| -p.amount).sum();
+        assert_eq!(on_the_20th, 45000);
+        let read = crate::forecast_treatment::read(&b, "auto", "2026-12-17", None).unwrap();
+        assert_eq!((read.suppressed, read.offer, read.contribution), (Some("loan"), false, 0));
+        let refused = crate::workflows::apply(b.clone(), &json!({"type": "setForecastTreatment", "categoryId": "auto", "treatment": "setAside"}));
+        assert_eq!(refused.err().as_deref(), Some("The Forecast doesn't count this target right now. You can still reset its treatment to Automatic."));
+        // Paid off: no planned payment, and the target is everyday spending again.
+        b.accounts.iter_mut().find(|a| a.id == "car").unwrap().opening_balance = 0;
+        let a = crate::reports::forecast(&b, "2026-12-17", "2027-01-31").unwrap().ahead;
+        assert!(a.planned.iter().all(|p| p.kind != crate::ahead::PlannedKind::Loan));
+        let part = a.treatments.iter().find(|t| t.category_id == "auto").unwrap();
+        assert_eq!((part.suppressed, part.amount, a.everyday), (None, 35000, 35000));
+    }
+
+    /// A3-8 (X22's arrangement): January 1 installments paid by December 30 occurrences. Seen on
+    /// December 15, each month asks for the transfer whose cash leaves in it, once: December for
+    /// December 30, January for January 30. January holds what December leaves for the December
+    /// 30 transfer, which pays its January 1 minimum, rather than asking for that minimum again;
+    /// the shared reservations list the same 350 in December, and nothing more for January 1.
+    #[test]
+    fn a_cross_month_paired_occurrence_is_held_by_its_own_month() {
+        let mut p = plan();
+        for (k, v) in [("firstDueDate", json!("2027-01-01")), ("dueDay", json!(1)), ("mode", json!("required")),
+            ("acceptedMonthly", json!(35000)), ("linkedScheduleId", json!("car-transfer")), ("firstScheduleDate", json!("2026-12-30"))] {
+            p[k] = v;
+        }
+        let mut b = planned(p);
+        b.categories.retain(|c| c.id != "food");
+        b.assignments.clear();
+        b.extra.insert("calculationAsOfMonth".into(), json!("2026-12"));
+        b.extra.insert("schedules".into(), json!([{"id": "car-transfer", "nextDate": "2026-12-30", "anchorDate": "2026-12-30",
+            "frequency": "monthly", "paused": false, "transaction": transfer("template", "2026-12-30", 35000)}]));
+        let figures = |b: &Budget, month: &str| {
+            let r = row(b, month, "2026-12", Some("2026-12-15"));
+            let e = effective(&r).clone();
+            (r.needed, e.required, e.other_scheduled, e.held_for_earlier, e.held_until, r.target_period.as_ref().map_or(0, |p| p.funded))
+        };
+        assert_eq!(figures(&b, "2026-12").0, 35000);
+        assert_eq!(figures(&b, "2027-01"), (35000, 0, 35000, 0, None, 0));
+        assign(&mut b, "2026-12", "auto", 35000);
+        assert_eq!(figures(&b, "2026-12").0, 0);
+        // January holds December's 350 for its own January 1 minimum: funded, and January 30 asked for.
+        assert_eq!(figures(&b, "2027-01"), (35000, 0, 35000, 35000, Some("2027-01-01".into()), 35000));
+        let context = CalculationContext::new("2026-12", "2026-12-15").unwrap();
+        let shared = reservations(&b, &context, "2027-01-31").unwrap();
+        let rows: Vec<(&str, i64)> = shared.items.iter().map(|i| (i.due_date.as_str(), i.remaining)).collect();
+        assert_eq!(rows, vec![("2026-12-30", 35000), ("2027-01-30", 35000)]);
+        assert!(shared.items.iter().all(|i| i.source != Source::LoanPlan));
+        assert_eq!(shared.schedule("car-transfer", "2026-12-30").map(|r| r.status), Some(Status::Funded));
+    }
+
+    /// History comes off once, whichever way the category counts: a loan paid off in the window
+    /// leaves its category's dated bill to count again, and the bill's history no longer holds
+    /// the loan payments that come off as loan history. 450 of loan and 50 of phone a month:
+    /// everyday stays 50.
+    #[test]
+    fn a_paid_off_loans_payments_come_off_the_history_once_beside_its_categorys_bill() {
+        let mut b = with_history(0);
+        b.extra.get_mut("loans").unwrap()[0]["payoffPlan"]["fundFromCategory"] = json!(false);
+        // The three payments paid the loan off.
+        b.accounts.iter_mut().find(|a| a.id == "car").unwrap().opening_balance = -135000;
+        let auto = b.categories.iter_mut().find(|c| c.id == "auto").unwrap();
+        auto.target = 35000;
+        auto.extra.insert("goal".into(), json!({"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_day": 20}));
+        crate::domain::validate(&b).unwrap();
+        let a = crate::reports::forecast(&b, "2026-12-17", "2027-01-31").unwrap().ahead;
+        let on_the_20th: Vec<(crate::ahead::PlannedKind, i64)> = a.planned.iter().filter(|p| p.date == "2027-01-20" && p.category_id.as_deref() == Some("auto"))
+            .map(|p| (p.kind, -p.amount)).collect();
+        assert_eq!(on_the_20th, vec![(crate::ahead::PlannedKind::Bill, 35000)]);
+        assert_eq!((a.history_spending, a.covered, a.everyday), (50000, 45000, 5000));
+    }
+}

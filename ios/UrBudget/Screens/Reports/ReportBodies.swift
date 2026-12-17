@@ -1566,6 +1566,9 @@ struct ReportForecastBody: View {
     @Environment(\.reportFiguresFor) private var figuresFor
 
     @State private var pin: String?
+    /// A planned loan payment's loan whose payoff plan is open (brief 06: the plan from every report link).
+    @State private var openingPlan: String?
+    @Environment(BudgetStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -1680,21 +1683,14 @@ struct ReportForecastBody: View {
                                            description: Text("Nothing is scheduled or entered for later dates. Schedule your income and bills to make this forecast more exact."))
                 }
                 ReportFold(rows: events) { row in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title).lineLimit(1)
-                            Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
-                            // Money already due keeps its original date; the row is dated the day it's counted on.
-                            if let due = row.due { Text(due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1) }
-                        }
-                        Spacer(minLength: 8)
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary)
-                            Text(row.balance).font(.footnote).monospacedDigit().foregroundStyle(row.balanceNegative ? Color.urNegative : Color.secondary)
-                        }
-                        .lineLimit(1)
+                    if let loan = row.loanAccountId {
+                        // A planned loan payment opens its loan's payoff plan.
+                        Button { openingPlan = LoanEditor.planOf(loan) } label: { comingUp(row).contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens the loan's payoff plan")
+                    } else {
+                        comingUp(row)
                     }
-                    .accessibilityElement(children: .combine)
                 }
             } header: {
                 ReportSectionHeader(title: String(localized: "Coming up"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.count)
@@ -1705,6 +1701,28 @@ struct ReportForecastBody: View {
             // Dimmed only once the new forecast takes a while, as the other reports' figures are:
             // one that's in at once doesn't flicker.
             .opacity(stale && slow ? 0.55 : 1)
+            .sheet(item: Binding(get: { openingPlan.map { IdentifiedText(value: $0) } }, set: { openingPlan = $0?.value })) {
+                LoanEditor(opening: $0.value, budget: store.budget)
+            }
         }
+    }
+
+    /// A line of Coming up: what it is, when, the amount and the balance after it.
+    private func comingUp(_ row: ReportForecastRow) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title).lineLimit(1)
+                Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
+                // Money already due keeps its original date; the row is dated the day it's counted on.
+                if let due = row.due { Text(due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1) }
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary)
+                Text(row.balance).font(.footnote).monospacedDigit().foregroundStyle(row.balanceNegative ? Color.urNegative : Color.secondary)
+            }
+            .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

@@ -1262,8 +1262,16 @@ internal fun LazyListScope.forecastBody(
         val date = row.key.substringAfter(":").substringBefore(":")
         val pinned = pick.month == date
         val wash by animateColorAsState(if (pinned) ur.accentSoft else Color.Transparent, tween(110), label = "pinned event")
-        Box(Modifier.background(wash).clickable(role = Role.Button, onClickLabel = stringResource(if (pinned) R.string.inspect_whole_range else R.string.common_show)) {
-            pick.month = date.takeUnless { pinned }
+        // A planned loan payment opens its loan's payoff plan instead (brief 06).
+        val loans = LocalLoanActions.current
+        val loan = row.loanAccountId?.let { id -> loans?.find?.invoke(id) }
+        val opens = loan?.let { a -> loans?.setup?.let { { it(a) } } ?: { loans!!.plan(a) } }
+        Box(Modifier.background(wash).clickable(role = Role.Button, onClickLabel = stringResource(when {
+            opens != null -> R.string.payoff_open_plan
+            pinned -> R.string.inspect_whole_range
+            else -> R.string.common_show
+        })) {
+            if (opens != null) opens() else pick.month = date.takeUnless { pinned }
         }.semantics { selected = pinned }) { ForecastRowView(row, divider) }
     }
 }

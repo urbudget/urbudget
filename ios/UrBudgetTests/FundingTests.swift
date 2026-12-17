@@ -53,6 +53,10 @@ final class FundingTests: XCTestCase {
         dormant["suppressed"] = "hidden"
         XCTAssertEqual(forecastTreatmentHelp(dormant, choice: "everyday", currency: "USD"),
                        "Kept as Everyday spending, but not used now: the Forecast leaves out hidden categories.")
+        // A planned loan pays from the category: its payment is the Forecast's one outflow there.
+        dormant["suppressed"] = "loan"
+        XCTAssertEqual(forecastTreatmentHelp(dormant, choice: "everyday", currency: "USD"),
+                       "Kept as Everyday spending, but not used now: a loan's payoff plan pays from this category and already counts in the Forecast.")
     }
 
     func testAGroupsLimitIsRememberedPerBudgetOnlyWhenAsked() throws {

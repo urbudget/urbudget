@@ -71,6 +71,7 @@ struct TransactionEditor: View {
     @State private var repeatEvery = "never"
     @State private var error: String?
     @State private var confirmDelete = false
+    @State private var removingEstimate: LoanEstimateRequest?
     @State private var route: [EditorRoute] = []
     @State private var payees: [PayeeInfo] = []
     @State private var saving = false
@@ -398,7 +399,15 @@ struct TransactionEditor: View {
                 }
                 if original != nil {
                     Section {
-                        Button("Delete transaction", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity)
+                        Button("Delete transaction", role: .destructive) {
+                            // A planned loan's estimate is asked about first, and waived when still needed.
+                            if let id = original?.text("id"), let request = LoanEstimateRequest.of(id, in: store.budget) {
+                                removingEstimate = request
+                            } else {
+                                confirmDelete = true
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                 }
             }
@@ -422,6 +431,12 @@ struct TransactionEditor: View {
             }
             .navigationDestination(for: EditorRoute.self) { destination($0) }
             // It works on the saved budget: what's typed here and not saved yet stays as it is.
+            .sheet(item: $removingEstimate) { request in
+                LoanEstimateSheet(request: request) {
+                    checkpoint?.discard()
+                    close()
+                }
+            }
             .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { item in
                 ReimburseSheet(expenseId: item.value) { deleted in
                     if original?.text("id") == deleted {

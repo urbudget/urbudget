@@ -16,6 +16,7 @@ vi.mock("./bridge", () => ({ api }));
 import { TransactionsPage } from "./Register";
 import { CategoryLoans } from "./LoanHeader";
 import { LoanPaymentForm } from "./LoanPayment";
+import { LoanEstimateRemove } from "./LoanReshape";
 import { LoanActionsContext, type LoanActions } from "./Planning";
 import { ToastProvider } from "./ui";
 import { AppliedChangeError } from "./useBudget";
@@ -229,6 +230,94 @@ it("answers the questions imports raise: a charge that says no month and a trans
     { scheduleId: "car-transfer", scheduledDate: "2027-01-18", date: today(), asOfDate: today() }, expect.any(String)));
   fireEvent.click(within(header).getByRole("button", { name: "Skip it: a payment stood in for it" }));
   await waitFor(() => expect(a.skipOccurrence).toHaveBeenCalledWith("car-transfer", "2027-01-18"));
+});
+
+it("answers every repair and review with the engine's writes: a waived part, a raced transfer, a late extra and a waiver restored", async () => {
+  const write = (method: string, params: Record<string, unknown>, needsId?: string) => ({ method, params, ...(needsId ? { needsId } : {}) });
+  const choices = {
+    loanAccountId: "loan", asOfDate: today(),
+    waivers: [{ id: "adj-old", dueDate: "2026-12-20", component: "fees", amount: 1000, restore: write("loanRestoreWaiver", { loanAccountId: "loan", id: "adj-old" }) }],
+    missing: [{ dueDate: "2027-01-20", components: [
+      { component: "interest", amount: 6000, waive: [write("loanWaive", { loanAccountId: "loan", dueDate: "2027-01-20", component: "interest", amount: 6000 }, "id"),
+        write("loanRepairCharge", { loanAccountId: "loan", dueDate: "2027-01-20", action: "addEstimate" })] },
+      { component: "unclassified", amount: 1000, waive: [] },
+    ], waiveAll: [] }],
+    overlaps: [],
+    coverage: [{ scheduleId: "car-transfer", scheduledDate: "2027-01-18", amount: 100000, payments: [
+      { transactionId: "part", date: "2027-01-17", amount: 15000, keep: write("loanKeepCoverage", { transactionId: "part" }) },
+      { transactionId: "full", date: "2027-01-18", amount: 100000, keep: write("loanKeepCoverage", { transactionId: "full" }) },
+    ] }],
+    lateExtras: [{ transactionId: "late", dueDate: "2027-01-20", extra: 10000, principal: write("loanAllocate", { transactionId: "late", to: "principal" }),
+      nextDueDate: "2027-02-20", next: write("loanAllocate", { transactionId: "late", to: "next" }) }],
+  };
+  api.loanRead.mockImplementation(async (_b: Budget, method: string) => method === "loanRepairChoices" ? choices : quote({
+    basis: "plan",
+    repairs: [{ kind: "missingCharge", dueDate: "2027-01-20", estimate: 7000 },
+      { kind: "competingCoverage", scheduleId: "car-transfer", scheduledDate: "2027-01-18", transactionIds: ["part", "full"] }],
+    reviews: [{ kind: "lateScheduledExtra", transactionId: "late", dueDate: "2027-01-20" }],
+  }));
+  const a = { ...actions(), writes: vi.fn().mockResolvedValue(undefined) };
+  page(planned(), a);
+  const header = screen.getByRole("region", { name: "Loan" });
+  // Waiving the interest estimates the rest in the same change, with a fresh adjustment ID.
+  fireEvent.click(await within(header).findByRole("button", { name: "Waive the interest (60.00 SAR)" }));
+  await waitFor(() => expect(a.writes).toHaveBeenCalledWith([
+    { method: "loanWaive", params: { loanAccountId: "loan", dueDate: "2027-01-20", component: "interest", amount: 6000, id: expect.stringMatching(/^adj-/) } },
+    { method: "loanRepairCharge", params: { loanAccountId: "loan", dueDate: "2027-01-20", action: "addEstimate" } },
+  ], expect.any(String)));
+  // The raced transfer: the person says which payment it is.
+  const raced = within(header).getByRole("list", { name: "Which payment is the 1,000.00 SAR transfer due 2027-01-18?" });
+  fireEvent.click(within(raced).getAllByRole("button", { name: "This is the transfer" })[0]);
+  await waitFor(() => expect(a.writes).toHaveBeenLastCalledWith([{ method: "loanKeepCoverage", params: { transactionId: "part" } }], expect.any(String)));
+  // The late extra: kept as principal, or counted toward February.
+  fireEvent.click(within(header).getByRole("button", { name: "Count it toward the installment due 2027-02-20" }));
+  await waitFor(() => expect(a.writes).toHaveBeenLastCalledWith([{ method: "loanAllocate", params: { transactionId: "late", to: "next" } }], expect.any(String)));
+  // A saved waiver shows with its installment, and can be restored.
+  const waived = within(header).getByRole("list", { name: "Waived" });
+  expect(waived.textContent).toContain("Waived: 10.00 SAR of fees for the installment due 2026-12-20.");
+  fireEvent.click(within(waived).getByRole("button", { name: "Restore" }));
+  await waitFor(() => expect(a.writes).toHaveBeenLastCalledWith([{ method: "loanRestoreWaiver", params: { loanAccountId: "loan", id: "adj-old" } }], expect.any(String)));
+});
+
+it("removes a still-needed estimate only with its part waived in the same change", async () => {
+  api.loanRead.mockResolvedValue({ loanAccountId: "loan", asOfDate: today(), waivers: [], missing: [], overlaps: [], coverage: [], lateExtras: [],
+    estimate: { transactionId: "loan-charge:x", dueDate: "2027-01-20", component: "interest", amount: 6000, required: true,
+      remove: { method: "loanRepairCharge", params: { loanAccountId: "loan", dueDate: "2027-01-20", action: "delete", transactionId: "loan-charge:x", waive: true }, needsId: "waiverId" } } });
+  const a = { ...actions(), writes: vi.fn().mockResolvedValue(undefined) };
+  const close = vi.fn();
+  render(
+    <LoanActionsContext.Provider value={a}>
+      <LoanEstimateRemove budget={planned()} transactionId="loan-charge:x" loanAccountId="loan" close={close} />
+    </LoanActionsContext.Provider>,
+  );
+  expect(await screen.findByText(/removing its estimate waives the interest/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Waive and remove" }));
+  await waitFor(() => expect(a.writes).toHaveBeenCalledWith([{ method: "loanRepairCharge", params: { loanAccountId: "loan", dueDate: "2027-01-20",
+    action: "delete", transactionId: "loan-charge:x", waive: true, waiverId: expect.stringMatching(/^adj-/) } }], expect.any(String)));
+  expect(close).toHaveBeenCalled();
+  expect(api.loanRead).toHaveBeenCalledWith(expect.anything(), "loanRepairChoices", { loanAccountId: "loan", asOfDate: today(), transactionId: "loan-charge:x" }, expect.anything());
+});
+
+it("asks at entry whether a payment made after this month's installment pays the next one (L03), else it's extra principal", async () => {
+  // The month's installment is paid: the first open one is due next month.
+  const [y, m] = today().split("-").map(Number);
+  const nextDue = new Date(Date.UTC(y, m, 20)).toISOString().slice(0, 10);
+  api.loanRead.mockImplementation(async (_b: Budget, method: string) =>
+    method === "loanPaymentPreview"
+      ? quote({ basis: "plan", payment: { transactionId: "p", date: today(), amount: 100000, applied: { installments: {}, principal: 100000 }, reviews: [] } })
+      : quote({ basis: "plan", firstOpen: { index: 1, dueDate: nextDue, required: 100000, waived: 0, plannedExtra: 0, creditedRequired: 0, creditedExtra: 0,
+          chargePosted: 0, chargeEstimated: 0, status: "open", overdue: false } }));
+  const record = vi.fn().mockResolvedValue(undefined);
+  const b = planned();
+  render(<LoanPaymentForm budget={b} loan={b.accounts[1]} terms={terms}
+    balances={new Map([["loan", { balance: -1200000 }], ["cash", { balance: 500000 }]])} close={vi.fn()} record={record} />);
+  const dialog = screen.getByRole("dialog", { name: "Pay Car loan" });
+  const counts = await within(dialog).findByRole("option", { name: `The next installment, due ${nextDue}` });
+  expect((within(dialog).getByLabelText("Counts toward") as HTMLSelectElement).value).toBe("principal");
+  await waitFor(() => expect(api.loanRead).toHaveBeenCalledWith(b, "loanPaymentPreview", expect.objectContaining({ match: "principal" }), expect.anything()));
+  fireEvent.change(within(dialog).getByLabelText("Counts toward"), { target: { value: (counts as HTMLOptionElement).value } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Pay 1,000.00 SAR" }));
+  await waitFor(() => expect(record).toHaveBeenCalledWith(expect.objectContaining({ match: nextDue })));
 });
 
 it("says paid off only when the quote does, keeps a credit visible and confirms it", async () => {

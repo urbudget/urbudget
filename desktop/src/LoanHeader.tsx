@@ -1,17 +1,21 @@
 import { useState } from "react";
 import { ChartSpline, CircleCheck, HandCoins, Landmark } from "lucide-react";
 import { accountType, isLoanType, typeName } from "./accounts";
-import { errorText, money } from "./format";
+import { errorText, formatDate, money } from "./format";
 import { loanTerms, owedOn, percent, rateIn, useLoanActions } from "./Planning";
 import {
   installmentText,
+  partName,
   payoffText,
   planOf,
   repairText,
   reviewText,
   unavailableText,
   useLoanQuote,
+  useRepairChoices,
+  withIds,
   type LoanRead,
+  type LoanWrite,
 } from "./loanQuote";
 import { today, type Account, type Budget, type Category, type LoanTerms } from "./types";
 import { t } from "./i18n";
@@ -23,11 +27,25 @@ import "./loans.css";
  * its interest, an estimate no longer needed, a payment that went to the next installment. Every
  * fix is a typed write with brief 01's review; nothing is fixed by itself.
  */
-function LoanIssues({ quote }: { quote: LoanRead }) {
+function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
   const actions = useLoanActions();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const loan = quote.loanAccountId;
+  // The engine's answers (loanRepairChoices): waivers, coverage, late extras, overlaps.
+  const { choices } = useRepairChoices(budget, loan, quote.basis === "plan" && !!actions?.writes);
+  const answer = (writes: LoanWrite[] | undefined, done: string) => async () => {
+    if (!actions?.writes || !writes?.length || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await actions.writes(withIds(writes), done);
+    } catch (e) {
+      if (!(e instanceof ReviewDeclined)) setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const run = (method: string, params: Record<string, unknown>, done: string) => async () => {
     if (!actions?.change || busy) return;
     setBusy(true);
@@ -40,8 +58,23 @@ function LoanIssues({ quote }: { quote: LoanRead }) {
       setBusy(false);
     }
   };
-  if (!quote.repairs.length && !quote.reviews.length) return null;
+  const waivers = choices?.waivers ?? [];
+  if (!quote.repairs.length && !quote.reviews.length && !waivers.length) return null;
   return (
+    <>
+    {waivers.length > 0 && (
+      <ul className="loan-issues" aria-label={t("Waived")}>
+        {waivers.map((w) => (
+          <li key={w.id}>
+            <span>{t("Waived: {amount} of {part} for the installment due {date}.", { amount: money(w.amount), part: partName(w.component), date: formatDate(w.dueDate) })}</span>
+            <button className="link-button" disabled={busy} onClick={answer([w.restore], t("Restored the {part} for {date}.", { part: partName(w.component), date: formatDate(w.dueDate) }))}>
+              {t("Restore")}
+            </button>
+          </li>
+        ))}
+      </ul>
+    )}
+    {(quote.repairs.length > 0 || quote.reviews.length > 0) && (
     <ul className="loan-issues" aria-label={t("Needs a look")}>
       {quote.repairs.map((r, i) => (
         <li key={`r${i}`}>
@@ -52,6 +85,57 @@ function LoanIssues({ quote }: { quote: LoanRead }) {
               {t("Add estimate")}
             </button>
           )}
+          {r.kind === "missingCharge" && choices?.missing.filter((m) => m.dueDate === r.dueDate).map((m) => (
+            <span key={m.dueDate} className="loan-choices">
+              {m.components.map((c) => (
+                <button key={c.component} className="link-button" disabled={busy}
+                  onClick={answer(c.waive, t("Waived the {part} for {date}.", { part: partName(c.component), date: formatDate(m.dueDate) }))}>
+                  {t("Waive the {part} ({amount})", { part: partName(c.component), amount: money(c.amount) })}
+                </button>
+              ))}
+              {m.waiveAll && (
+                <button className="link-button" disabled={busy} onClick={answer(m.waiveAll, t("Waived the charges for {date}.", { date: formatDate(m.dueDate) }))}>
+                  {t("Waive all")}
+                </button>
+              )}
+            </span>
+          ))}
+          {r.kind === "chargeOverlap" && choices?.overlaps.filter((o) => o.dueDate === r.dueDate && o.component === r.component).map((o) => (
+            <ul key={o.dueDate + o.component} className="loan-choices">
+              {o.charges.map((c) => (
+                <li key={c.transactionId}>
+                  <span>
+                    {c.source === "generated"
+                      ? t("Estimated {part} of {amount} on {date}", { part: partName(o.component), amount: money(c.amount), date: formatDate(c.date) })
+                      : t("Lender's {part} of {amount} on {date}", { part: partName(o.component), amount: money(c.amount), date: formatDate(c.date) })}
+                  </span>
+                  {c.remove && (
+                    <button className="link-button" disabled={busy} onClick={answer([c.remove], t("Removed the estimate."))}>
+                      {t("Remove estimate")}
+                    </button>
+                  )}
+                  {c.reassign && actions?.statement && (
+                    <button className="link-button" disabled={busy} onClick={() => actions.statement!(c.transactionId, loan)}>
+                      {t("Move to its installment…")}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ))}
+          {r.kind === "competingCoverage" && choices?.coverage.filter((c) => c.scheduleId === r.scheduleId && c.scheduledDate === r.scheduledDate).map((c) => (
+            <ul key={c.scheduledDate} className="loan-choices" aria-label={t("Which payment is the {amount} transfer due {date}?", { amount: money(c.amount), date: formatDate(c.scheduledDate) })}>
+              {c.payments.map((p) => (
+                <li key={p.transactionId}>
+                  <span>{t("{amount} on {date}", { amount: money(p.amount), date: formatDate(p.date) })}</span>
+                  <button className="link-button" disabled={busy}
+                    onClick={answer([p.keep], t("The {date} payment is the scheduled transfer; the other stays a payment.", { date: formatDate(p.date) }))}>
+                    {t("This is the transfer")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ))}
           {r.kind === "unneededCharge" && actions?.change && (
             <button className="link-button" disabled={busy}
               onClick={run("loanRepairCharge", { loanAccountId: loan, dueDate: r.dueDate, action: "delete", transactionId: r.transactionId }, t("Removed the estimate."))}>
@@ -66,8 +150,8 @@ function LoanIssues({ quote }: { quote: LoanRead }) {
           {r.kind === "nextInstallment" && actions?.change && (
             <>
               <button className="link-button" disabled={busy}
-                onClick={run("loanRematch", { transactionId: r.transactionId, loanAccountId: loan, match: r.dueDate }, t("Kept it for the next installment."))}>
-                {t("Keep for next installment")}
+                onClick={run("loanRematch", { transactionId: r.transactionId, loanAccountId: loan, match: r.dueDate }, t("Counted it toward the installment due {date}.", { date: formatDate(r.dueDate) }))}>
+                {t("Count it toward the installment due {date}", { date: formatDate(r.dueDate) })}
               </button>
               <button className="link-button" disabled={busy}
                 onClick={run("loanRematch", { transactionId: r.transactionId, loanAccountId: loan, match: "principal" }, t("Counted it as extra principal."))}>
@@ -75,6 +159,19 @@ function LoanIssues({ quote }: { quote: LoanRead }) {
               </button>
             </>
           )}
+          {r.kind === "lateScheduledExtra" && choices?.lateExtras.filter((l) => l.transactionId === r.transactionId && l.dueDate === r.dueDate).map((l) => (
+            <span key={l.transactionId} className="loan-choices">
+              <button className="link-button" disabled={busy} onClick={answer([l.principal], t("Kept the {amount} as extra principal.", { amount: money(l.extra) }))}>
+                {t("Keep {amount} as extra principal", { amount: money(l.extra) })}
+              </button>
+              {l.next && l.nextDueDate && (
+                <button className="link-button" disabled={busy}
+                  onClick={answer([l.next], t("Counted the {amount} toward the installment due {date}.", { amount: money(l.extra), date: formatDate(l.nextDueDate) }))}>
+                  {t("Count it toward the installment due {date}", { date: formatDate(l.nextDueDate) })}
+                </button>
+              )}
+            </span>
+          ))}
           {r.kind === "unknownCharge" && actions?.statement && (
             <button className="link-button" disabled={busy} onClick={() => actions.statement!(r.transactionId, loan)}>
               {t("Split into a statement…")}
@@ -106,8 +203,10 @@ function LoanIssues({ quote }: { quote: LoanRead }) {
           )}
         </li>
       ))}
-      {error && <li className="form-error" role="alert">{error}</li>}
     </ul>
+    )}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    </>
   );
 }
 
@@ -192,7 +291,7 @@ export function LoanHeader({ budget, account, balance }: { budget: Budget; accou
           <dd>{quote?.estimate ? money(quote.estimate.remainingInterest) : paidOff ? money(0) : quote ? "—" : ""}</dd>
         </div>
       </dl>
-      {quote && quote.basis === "plan" && quote.firstOpen && !paidOff && (
+      {quote && quote.basis === "plan" && quote.firstOpen && (
         <p className={quote.firstOpen.overdue ? "loan-status warning-text" : "loan-status"} role="status">
           {installmentText(quote.firstOpen)}
           {funding(quote) && <span className="loan-funding"> {funding(quote)}</span>}
@@ -203,7 +302,7 @@ export function LoanHeader({ budget, account, balance }: { budget: Budget; accou
           {t("{amount} more was paid than owed: a credit on this loan.", { amount: money(-owed) })}
         </p>
       )}
-      {quote && <LoanIssues quote={quote} />}
+      {quote && <LoanIssues quote={quote} budget={budget} />}
       {actions && (owed > 0 || (paidOff && linked && !linked.paused)) && (
         <div className="loan-actions">
           {!account.archived && owed > 0 && (
@@ -305,7 +404,7 @@ function CategoryLoan({
           <dd>{money(quote?.estimate?.regularMonthly ?? plan?.acceptedMonthly ?? terms.monthlyPayment)}</dd>
         </div>
       </dl>
-      {quote?.basis === "plan" && quote.firstOpen && quote.unavailable !== "paidOff" && (
+      {quote?.basis === "plan" && quote.firstOpen && (
         <p className={quote.firstOpen.overdue ? "help warning-text" : "help"}>
           {installmentText(quote.firstOpen)} {funding(quote)}
         </p>
