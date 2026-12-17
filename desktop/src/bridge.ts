@@ -244,9 +244,10 @@ export const api = {
   /** A new practice budget, the sample named Practice; nothing is saved (guide/practice.rs). */
   practiceBudget: (month: string, today: string, currency?: string) =>
     engineLanguageSet().then(() => invoke<Budget>("practice_budget", { month, today, currency: currency ?? null })),
-  /** How Unassigned or a category's Available adds up (guide/explain.rs). */
+  /** How Unassigned or a category's Available adds up (guide/explain.rs), seen today as Budget's
+   * figures are (a loan minimum past due). */
   guideExplain: (budget: Budget, month: string, subject: ExplainSubject, signal?: AbortSignal) =>
-    engineLanguageSet().then(() => read<Explanation>(budget, "guide_explain", { month, subject }, signal)),
+    engineLanguageSet().then(() => read<Explanation>(budget, "guide_explain", { month, subject, asOfDate: today() }, signal)),
   /** Which practice tasks the budget shows done (guide/practice.rs). */
   guideTasks: (budget: Budget, month: string, signal?: AbortSignal) => read<TaskState[]>(budget, "guide_tasks", { month }, signal),
   /** The first month's milestones, or null on a budget that isn't new (guide/journey.rs). */

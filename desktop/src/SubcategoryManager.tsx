@@ -3,8 +3,9 @@
 // labels on its spending: money, targets and Available stay the category's, so there's no
 // delete and no moving one to another category; archiving keeps history's labels.
 import { useRef, useState, type FormEvent } from "react";
-import { Archive, ArchiveRestore, Pencil, Plus } from "lucide-react";
+import { Archive, ArchiveRestore, GraduationCap, Pencil, Plus } from "lucide-react";
 import { api } from "./bridge";
+import { openLearn } from "./guideState";
 import { errorText } from "./format";
 import { subcategoryIndex, subcategoryName } from "./categories";
 import { id, type Budget, type Category, type Subcategory } from "./types";
@@ -153,7 +154,11 @@ export function SubcategoryManager({
     <section className="subcategory-manager" aria-labelledby={heading}>
       <h3 id={heading}>{t("Subcategories")}</h3>
       <p className="muted">
-        {t("Every subcategory spends from {category}: its money, target and Available stay the category’s.", { category: category.name })}
+        {t("Every subcategory spends from {category}: its money, target and Available stay the category’s.", { category: category.name })}{" "}
+        {/* Learn's example of Food with Groceries and Coffee (guide/content.rs, Request 35). */}
+        <button type="button" className="link-button subcategory-learn" onClick={() => openLearn("subcategories")}>
+          <GraduationCap size={12} aria-hidden /> {t("Learn more")}
+        </button>
       </p>
       {active.length > 0 && <ul aria-label={t("Subcategories of {category}", { category: category.name })}>{active.map(row)}</ul>}
       <form className="subcategory-add" onSubmit={add}>

@@ -251,6 +251,9 @@ struct GuideCheckinSheet: View {
             if let id = step.accountId, let account = store.budget?.row("accounts", id: id) { flow = .reconcile(account) }
         case "cover":
             if let id = step.categoryId { flow = .move(MoveRequest(category: id, direction: "from")) }
+        // The loans' step: money into a loan's category for a minimum it doesn't cover yet.
+        case "fund":
+            if let id = step.categoryId { flow = .move(MoveRequest(category: id, direction: "to")) }
         case "assign": flow = .unassigned
         default: break
         }

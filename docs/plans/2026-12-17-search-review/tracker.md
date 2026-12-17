@@ -14,11 +14,18 @@
 
 | Agent | Scope | Base | Status | Merged at | Notes |
 | --- | --- | --- | --- | --- | --- |
+| Shared reads and attention | Checkpoint 1 regressions (split transfer in check-in and guide, split card payment), `calculate_in` in the guide, one Needs-a-category read on every client, attention read and `ClientAttentionState` (S04) | `1d27db5b` | running | — | Paired arrears in `occurrences.rs` waits for December loan fixes. |
+| Matcher, desktop register, saved views | Rust `ResolvedQuery` matcher, register read API, 50,000-transaction workload and register baselines, desktop register and strict bounds, saved views schema 2 on desktop (S01, S02, S03, S05) | `1d27db5b` | running | — | Phone registers and saved views go to a later agent on its API. |
+| Search engine and session | Types, destination registry, index, intent catalog (English plus structure), ranking, answers, session service, Tauri and mobile reads (S07–S10, S13, S14, S15 engine parts) | `1d27db5b` | running | — | Consumes the two contracts above. |
+| Phone registers and saved views | iOS and Android registers on the shared matcher, phone saved views schema 2 (S01–S03, S05 phones) | — | queued for the matcher's API | — | |
+| Desktop, iPhone/iPad and Android interfaces | Launchers, dialogs and sheets, keyboard and screen readers, routing for every destination, local search changes, privacy cover, return paths (S06, S11, S12, S13, S14 clients) | — | queued for the engine contract | — | |
 
 ## Merge log
 
 | Date | What | Conflicts and fixes | Tests |
 | --- | --- | --- | --- |
+| 2026-12-17 | December `6948e746` (storage and sync integration, review 4 fixes) into `lead/search` at `1538d8f3` | None | Same tree as the December run at `6948e746`: Rust 1,381, desktop 1,373, Tauri tests, Android 714 run, iOS 519 (expected translation failures only); sync checks X13, X03, A29, X21 PASS. Search agents merge it at their next sync. |
+| 2026-12-17 | December `9381601d` (help and guide) into `lead/search` at `944d1f83` | None | Same tree as the December run at `14a097da`: Rust 1,388, desktop 1,374, Tauri check, Android 714 run, iOS 519 (expected translation failures only). The guide's Learn catalog grew; the engine's Learn source reads it. |
 
 ## Decisions
 
