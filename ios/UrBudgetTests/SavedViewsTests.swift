@@ -29,7 +29,7 @@ final class SavedViewsTests: XCTestCase {
     }
     private func filter(_ s: SavedViews.State) -> RegisterIndex.Filter {
         RegisterIndex.Filter(account: s.account, status: s.status, category: s.category, flag: s.flag, from: s.from, through: s.through,
-                             minimum: s.minimum, maximum: s.maximum, search: s.search, order: s.order)
+                             minimum: s.minimum, maximum: s.maximum, search: s.search, order: s.order, subcategory: s.subcategory)
     }
 
     func testUnreconciledOnMyCardThisMonthSavedInDecemberOpensOnJanuaryWithTheCardsSideOfAPayment() throws {
@@ -125,8 +125,14 @@ final class SavedViewsTests: XCTestCase {
         XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: Unassigned) }, in: b), [])
         XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: NeedsCategory) }, in: b), [])
         XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: "food", subcategory: .init(mode: "id", id: "sc-gone")) }, in: b), [.subcategory])
-        // An archived child is still there, but the register can't narrow to it yet: it would list more.
-        XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: "food", subcategory: .init(mode: "id", id: "sc-coffee")) }, in: b), [.unreadable])
+        // An archived child is still there, and the register narrows to it, or to the plain lines, as saved.
+        XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: "food", subcategory: .init(mode: "id", id: "sc-coffee")) }, in: b), [])
+        XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: "food", subcategory: .init(mode: "none")) }, in: b), [])
+        // Selectors it can't read, or one on the register's own choices, never widen.
+        for odd in [SavedViews.View.Subcategory(mode: "all"), .init(mode: "id"), .init(mode: "id", id: " "), .init(mode: "none", id: "x")] {
+            XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: "food", subcategory: odd) }, in: b), [.unreadable], "\(odd)")
+        }
+        XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: NeedsCategory, subcategory: .init(mode: "none")) }, in: b), [.unreadable])
         XCTAssertEqual(SavedViews.problems(with { $0.predicates.status = "pending" }, in: b), [.unreadable])
         XCTAssertEqual(SavedViews.problems(with { $0.order = "random" }, in: b), [.unreadable])
         XCTAssertEqual(SavedViews.problems(with { $0.schema = 2 }, in: b), [.unreadable])
@@ -215,5 +221,62 @@ final class SavedViewsTests: XCTestCase {
         SavedViews.save(defaults, local, name: "Mine", .init())
         let stored = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(defaults.data(forKey: local.key))) as? [String: Any])
         XCTAssertEqual(stored["version"] as? Int, 2)
+    }
+
+    func testAChildSelectorOpensAsSavedAndOneThatNoLongerFitsIsRemovedWithItsCategory() throws {
+        var b = try budget()
+        b["subcategories"] = .array(b["subcategories"].array + [["id": "sc-market", "categoryId": "food", "name": "Market"]])
+        var transactions = b["transactions"].array
+        transactions[0]["splits"] = [["amount": -1000, "categoryId": "food", "subcategoryId": "sc-market"]]
+        transactions[1]["splits"] = [["amount": -500, "categoryId": "food", "subcategoryId": "sc-coffee"]]
+        b["transactions"] = .array(transactions)
+        let index = RegisterIndex(budget: b)
+        for (choice, ids) in [("sc-market", ["dec-market"]), ("sc-coffee", ["dec-cafe"]), (SubcategoryChoice.plainKey, ["jan-market"])] {
+            let view = SavedViews.view(local, name: "Food", .init(category: "food", subcategory: choice))
+            XCTAssertEqual(SavedViews.problems(view, in: b), [], choice)
+            let state = SavedViews.state(of: view)
+            XCTAssertEqual(state.subcategory, choice)
+            XCTAssertEqual(index.matching(filter(state)).map(\.id), ids, choice)
+            XCTAssertTrue(SavedViews.shows(view, state))
+        }
+        // The register's own choices keep no child.
+        XCTAssertNil(SavedViews.view(local, name: "None", .init(category: NeedsCategory, subcategory: "sc-market")).category?.subcategory)
+        // Market moved to another category: repair, and Remove takes the category with it rather than list all of Food.
+        var moved = b
+        moved["categories"] = .array(b["categories"].array + [["id": "dining", "name": "Dining"]])
+        var definitions = b["subcategories"].array
+        definitions[1]["categoryId"] = "dining"
+        moved["subcategories"] = .array(definitions)
+        let market = SavedViews.view(local, name: "Market", .init(category: "food", subcategory: "sc-market"))
+        XCTAssertEqual(SavedViews.problems(market, in: moved), [.subcategory])
+        let repaired = SavedViews.state(of: SavedViews.withoutProblems(market, in: moved))
+        XCTAssertEqual(repaired.category, "")
+        XCTAssertEqual(repaired.subcategory, "")
+    }
+
+    /// A7: a category and its child match on one line only, each by its own category.
+    func testACategoryAndItsChildMatchOnOneLineOnly() throws {
+        let b = try JSON.parse(#"""
+        {"accounts":[{"id":"cash","name":"Cash","kind":"cash"},{"id":"savings","name":"Savings","kind":"cash"}],
+         "categories":[{"id":"food","name":"Food"},{"id":"dining","name":"Dining"}],
+         "subcategories":[{"id":"sc-groceries","categoryId":"food","name":"Groceries"},{"id":"sc-coffee","categoryId":"food","name":"Coffee"},
+           {"id":"sc-dining-coffee","categoryId":"dining","name":"Coffee"}],
+         "transactions":[
+          {"id":"receipt","date":"2026-10-05","accountId":"cash","amount":-1500,"payee":"Market","status":"cleared","splits":[
+            {"amount":-500,"categoryId":"food","subcategoryId":"sc-groceries"},{"amount":-500,"categoryId":"dining","subcategoryId":"sc-dining-coffee"},
+            {"amount":-500,"categoryId":null,"transferAccountId":"savings"}]},
+          {"id":"plain","date":"2026-10-06","accountId":"cash","amount":-1000,"payee":"Kiosk","status":"cleared","splits":[{"amount":-1000,"categoryId":"food"}]},
+          {"id":"stale","date":"2026-10-07","accountId":"cash","amount":-700,"payee":"Bakery","status":"cleared","splits":[{"amount":-700,"categoryId":"food","subcategoryId":"sc-dining-coffee"}]}]}
+        """#)
+        let index = RegisterIndex(budget: b)
+        func ids(_ category: String, _ child: String) -> [String] { index.matching(.init(category: category, subcategory: child)).map(\.id) }
+        XCTAssertEqual(ids("food", "sc-groceries"), ["receipt"])
+        XCTAssertEqual(ids("dining", "sc-dining-coffee"), ["receipt"])
+        XCTAssertEqual(ids("food", "sc-dining-coffee"), [])
+        XCTAssertEqual(ids("dining", "sc-groceries"), [])
+        XCTAssertEqual(ids("food", "sc-coffee"), [])
+        XCTAssertEqual(ids("food", SubcategoryChoice.plainKey), ["stale", "plain"])
+        XCTAssertEqual(ids("", "sc-groceries"), [])
+        XCTAssertEqual(index.matching(.init(search: "groceries")).map(\.id), ["receipt"])
     }
 }

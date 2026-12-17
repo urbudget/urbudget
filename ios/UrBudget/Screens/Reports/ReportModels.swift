@@ -714,6 +714,54 @@ struct ReportDrillLine: Identifiable, Hashable, Sendable {
     var amount: String
     var positive: Bool
     var id: String { key }
+    /// The subcategory the line counts under (the details' `subcategoryId`), nil for its category's own.
+    var subcategoryId: String? = nil
+    /// What it adds to the figure, as the engine counts it (spending positive), for a narrowed total.
+    var counted: Int64 = 0
+}
+
+/// Which of a category's lines a drill shows: all of them, the ones with no subcategory, or one
+/// child's. The register and saved views say it the same way (`RegisterIndex.Filter.subcategory`).
+enum SubcategoryChoice: Hashable, Sendable {
+    case all, plain, child(String)
+
+    /// The register's and saved views' word for it: empty for all, `plain`'s own, or the child's id.
+    static let plainKey = "__plain"
+    init(key: String) { self = key.isEmpty ? .all : key == Self.plainKey ? .plain : .child(key) }
+    var key: String {
+        switch self { case .all: ""; case .plain: Self.plainKey; case .child(let id): id }
+    }
+    /// The engine's selector (none for all).
+    var selector: JSON? {
+        switch self {
+        case .all: nil
+        case .plain: ["mode": "none"]
+        case .child(let id): ["mode": "id", "id": .string(id)]
+        }
+    }
+    /// Whether a line with this child (nil for a plain one) is among the choice's.
+    func takes(_ child: String?) -> Bool {
+        switch self { case .all: true; case .plain: child == nil; case .child(let id): child == id }
+    }
+    /// The choice while it still holds for `parent`: a child gone or moved falls back to all of it.
+    func current(in index: SubcategoryIndex, parent: String) -> SubcategoryChoice {
+        if case .child(let id) = self, !index.children(parent).contains(where: { $0.id == id }) { return .all }
+        return self
+    }
+    /// Whether `parent`'s drill lists its spending by subcategory: it can have them and has some (archived ones count).
+    static func has(_ index: SubcategoryIndex, parent: String) -> Bool { index.canHaveChildren(parent) && !index.children(parent).isEmpty }
+}
+
+/// A row of a category's breakdown: a child, or its spending with none (`id` nil).
+struct ReportSubcategoryRow: Identifiable, Hashable, Sendable {
+    var subcategoryId: String?
+    var name: String
+    var archived: Bool
+    var amount: String
+    var count: Int
+    var negative: Bool
+    var id: String { subcategoryId ?? SubcategoryChoice.plainKey }
+    var choice: SubcategoryChoice { subcategoryId.map(SubcategoryChoice.child) ?? .plain }
 }
 
 struct ReportDrillModel: Sendable {
@@ -735,6 +783,7 @@ private struct ReportDrillEntry {
     var account: String
     var category: String
     var amount: Int64
+    var subcategoryId: String? = nil
 }
 
 // MARK: Builders
@@ -2863,13 +2912,15 @@ extension ReportMath {
             lines: ordered.map { e in
                 ReportDrillLine(key: "\(e.transaction.text("id")):\(e.index)", transactionId: e.transaction.text("id"), payee: e.payee,
                                 detail: [Money.date(e.date), e.account, e.category].filter { !$0.isEmpty }.joined(separator: " · "),
-                                amount: ctx.money(e.amount), positive: e.amount > 0)
+                                amount: ctx.money(e.amount), positive: e.amount > 0, subcategoryId: e.subcategoryId, counted: income ? e.amount : -e.amount)
             },
             records: records)
     }
 
     /// Lines from the engine's report details: spending is positive there, so lines show it as the register does (negative).
+    /// A line with a subcategory (the details' `subcategoryId`, on every dimension) shows its path, "Food › Coffee".
     static func drillFromDetails(_ items: [JSON], _ budget: JSON, _ ctx: ReportBudget, from: String, to: String, accounts: Set<String>) -> ReportDrillModel {
+        let children = SubcategoryIndex(budget: budget)
         let wanted = Set(items.map { $0.text("transactionId") })
         var records: [String: JSON] = [:]
         for transaction in budget.rows("transactions") where wanted.contains(transaction.text("id")) { records[transaction.text("id")] = transaction }
@@ -2880,13 +2931,53 @@ extension ReportMath {
             let peer: String? = transfer.isEmpty ? nil : (account == t.text("accountId") ? transfer : t.text("accountId"))
             let categoryId = part.text("categoryId")
             let payee = part.text("payee")
+            let category = categoryId == uncategorized ? needsCategory : (ctx.nameOf[categoryId] ?? String(localized: "Unassigned"))
+            let child = part.text("subcategoryId").isEmpty ? nil : children.get(part.text("subcategoryId")).flatMap { $0.categoryId == categoryId ? $0 : nil }
             return ReportDrillEntry(transaction: t, index: i, date: part.text("date"),
                                     payee: peer.map { transferText(ctx.accountName($0)) } ?? (payee.isEmpty ? String(localized: "No payee") : payee),
                                     account: ctx.accountName(account),
-                                    category: categoryId == uncategorized ? needsCategory : (ctx.nameOf[categoryId] ?? String(localized: "Unassigned")),
-                                    amount: -part.long("amount"))
+                                    category: child.map { subcategoryPath(category, $0.name) } ?? category,
+                                    amount: -part.long("amount"), subcategoryId: child?.id)
         }
         return drillModel(entries, ctx, income: false, from: from, to: to, accounts: accounts, total: items.map { $0.long("amount") }.reportSum)
+    }
+
+    /// A category and one of its subcategories, as a line or a filter names them: "Food › Coffee".
+    static func subcategoryPath(_ category: String, _ child: String) -> String {
+        String(localized: "\(category) › \(child)", comment: "A category and one of its subcategories, as a report line or a register filter names them.")
+    }
+
+    /// The drill narrowed to a category's choice of lines: its figures worked out again from them.
+    static func narrowed(_ model: ReportDrillModel, to choice: SubcategoryChoice, currency: String) -> ReportDrillModel {
+        if choice == .all { return model }
+        var out = model
+        out.lines = model.lines.filter { choice.takes($0.subcategoryId) }
+        let total = out.lines.map(\.counted).reportSum
+        let count = Set(out.lines.map(\.transactionId)).count
+        out.figure = Money.format(total, currency: currency)
+        out.count = "\(count)"
+        out.average = count > 0 ? Money.format(ReportMath.jround(Double(total) / Double(count)), currency: currency) : "—"
+        return out
+    }
+
+    /// The rows of a `subcategoryBreakdown` answer, as the engine orders them (plain last); a shared name is numbered.
+    static func subcategoryRows(_ json: JSON, _ ctx: ReportBudget) -> [ReportSubcategoryRow] {
+        json["rows"].array.map { row in
+            let id = row["subcategoryId"].isNull ? nil : row.text("subcategoryId")
+            let ordinal = row.long("ordinal")
+            let name = id == nil ? String(localized: "No subcategory") : ordinal > 1 ? "\(row.text("name")) (\(ordinal))" : row.text("name")
+            return ReportSubcategoryRow(subcategoryId: id, name: name, archived: row.flag("archived"), amount: ctx.money(row.long("amount")),
+                                        count: Int(row.long("transactionCount")), negative: row.long("amount") < 0)
+        }
+    }
+
+    /// The request a category drill's breakdown and its export are made from: the report's months, accounts and categories.
+    static func subcategoryRequest(from: String, to: String, accounts: [String], categories: [String], parent: String,
+                                   choice: SubcategoryChoice = .all) -> JSON {
+        var request: JSON = ["from": .string(from), "to": .string(to), "accountIds": JSON(accounts), "categoryIds": JSON(categories),
+                             "parentCategoryId": .string(parent)]
+        if let selector = choice.selector { request["subcategory"] = selector }
+        return request
     }
 
     /// A transfer as a drill line's payee: "Transfer: Savings".

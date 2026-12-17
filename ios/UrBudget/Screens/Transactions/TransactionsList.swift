@@ -292,6 +292,9 @@ struct TransactionsList: View {
     @State private var status = ""
     @State private var flag = ""
     @State private var category: String
+    /// Which of that category's lines (a report's subcategory choice, or a saved view's), kept with the
+    /// category it's of: another category chosen here leaves it behind.
+    @State private var subcategoryFor: String
     @State private var from: String
     @State private var through: String
     @State private var order = "newest"
@@ -361,6 +364,7 @@ struct TransactionsList: View {
     init(target: RegisterTarget) {
         self.target = target
         _category = State(initialValue: target.category)
+        _subcategoryFor = State(initialValue: RegisterIndex.pair(target.view?.state.category ?? target.category, target.view?.state.subcategory ?? target.subcategory))
         _from = State(initialValue: target.from)
         _through = State(initialValue: target.through)
         _only = State(initialValue: Set(target.only))
@@ -388,7 +392,12 @@ struct TransactionsList: View {
     private var viewState: SavedViews.State {
         SavedViews.State(account: target.account, search: search, status: status, flag: flag, category: category, preset: datePreset,
                          from: from, through: through, minimum: minimum.isEmpty ? nil : try? Money.parse(minimum),
-                         maximum: maximum.isEmpty ? nil : try? Money.parse(maximum), order: order)
+                         maximum: maximum.isEmpty ? nil : try? Money.parse(maximum), order: order, subcategory: subcategory)
+    }
+    /// The subcategory choice while the register shows the category it was made for.
+    private var subcategory: String {
+        let child = String(subcategoryFor.split(separator: "\u{0}", omittingEmptySubsequences: false).last ?? "")
+        return !category.isEmpty && RegisterIndex.pair(category, child) == subcategoryFor ? child : ""
     }
     /// A view's filters, here, or on another account's register.
     private func applyView(_ id: String, _ view: SavedViews.State) {
@@ -397,6 +406,7 @@ struct TransactionsList: View {
             return
         }
         status = view.status; flag = view.flag; category = view.category; order = view.order
+        subcategoryFor = RegisterIndex.pair(view.category, view.subcategory)
         datePreset = view.preset; from = view.from; through = view.through
         minimum = view.minimum.map { Money.editable($0) } ?? ""; maximum = view.maximum.map { Money.editable($0) } ?? ""
         search = view.search; only = []
@@ -415,7 +425,7 @@ struct TransactionsList: View {
         return RegisterIndex.Filter(account: target.account, status: status, category: category, flag: flag, from: from, through: through,
                                     minimum: low, maximum: high,
                                     invalidAmount: !minimum.isEmpty && low == nil || !maximum.isEmpty && high == nil,
-                                    search: query, order: order, only: only)
+                                    search: query, order: order, only: only, subcategory: subcategory)
     }
 
     private var account: JSON? { target.account.isEmpty ? nil : store.budget?.row("accounts", id: target.account) }
@@ -434,7 +444,14 @@ struct TransactionsList: View {
         case NeedsCategory: return String(localized: "Uncategorized")
         case Unassigned: return String(localized: "Unassigned")
         case "": return String(localized: "Transactions")
-        default: return store.budget?.row("categories", id: category)?.text("name") ?? String(localized: "Category")
+        default:
+            let name = store.budget?.row("categories", id: category)?.text("name") ?? String(localized: "Category")
+            switch SubcategoryChoice(key: subcategory) {
+            case .all: return name
+            case .plain: return ReportMath.subcategoryPath(name, String(localized: "No subcategory"))
+            case .child(let id):
+                return store.budget.flatMap { SubcategoryIndex(budget: $0).get(id) }.map { ReportMath.subcategoryPath(name, $0.name) } ?? name
+            }
         }
     }
 

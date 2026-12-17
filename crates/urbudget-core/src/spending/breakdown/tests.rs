@@ -79,6 +79,15 @@ fn a4_rows_lines_and_selectors_match_the_shared_expected_figures() {
         assert_eq!(details.iter().map(|d| d.line_key.as_str()).collect::<Vec<_>>(), wanted);
         assert_eq!(json!(details.iter().map(|d| d.amount).sum::<i64>()), case["spending"]);
     }
+    // The scoped CSV: one row per month and bucket, definition order, plain last; a selector keeps its own row.
+    let header = "Month,CategoryId,Category,SubcategoryId,Subcategory,Amount\n";
+    assert_eq!(csv(&b, &request(october(&[], &[]))).unwrap(), format!("{header}\
+        2026-10,food,Food & Drinks,sc-groceries,Groceries,40.00\n\
+        2026-10,food,Food & Drinks,sc-coffee,Coffee,5.00\n\
+        2026-10,food,Food & Drinks,,,10.00\n"));
+    let mut coffee = october(&[], &[]);
+    coffee["subcategory"] = json!({"mode": "id", "id": "sc-coffee"});
+    assert_eq!(csv(&b, &request(coffee)).unwrap(), format!("{header}2026-10,food,Food & Drinks,sc-coffee,Coffee,5.00\n"));
     // Labels move no money: Food has $445 left and the card's payment category $45.
     let summary = crate::engine::calculate(&b, "2026-10").unwrap();
     let food = summary.categories.iter().find(|c| c.id == "food").unwrap();

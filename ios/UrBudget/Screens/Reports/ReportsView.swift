@@ -2159,7 +2159,10 @@ private struct ReportIncomeSheet: View {
 // MARK: The transactions behind a figure
 
 /// The transactions behind a report figure, newest first; one opens in the editor, or all of
-/// them in the register.
+/// them in the register. A category with subcategories lists its spending by them above the lines
+/// (spending::breakdown); picking a row narrows the lines, the figures, the register and the export
+/// to it. The choice is this page's, so Back from the register or the editor finds it as it was,
+/// worked out again from the budget as it is.
 private struct ReportDrillView: View {
     @Environment(BudgetStore.self) private var store
     var request: ReportDrillRequest
@@ -2170,10 +2173,27 @@ private struct ReportDrillView: View {
     @State private var attempt = 0
     @State private var editing: TransactionEditorRequest?
     @State private var search = ""
+    /// A category's subcategory choice, and its rows (for the whole category, whatever is chosen).
+    @State private var choice: SubcategoryChoice = .all
+    @State private var rows = Loaded<[ReportSubcategoryRow]>()
+    @State private var rowsAttempt = 0
+    @State private var exportFile: TextFile?
+    @State private var exporting = false
+    @State private var exportError: String?
     private var error: String? { model.error }
 
+    /// The category whose lines can be told apart by subcategory, when this is a category's drill.
+    private var parent: String? {
+        request.target.dimension == "category" && request.target.key != ReportMath.uncategorized ? request.target.key : nil
+    }
+    private var children: SubcategoryIndex { SubcategoryIndex(budget: store.budget ?? .null) }
+    /// The choice while it still holds: a child deleted or moved since falls back to the whole category.
+    private var chosen: SubcategoryChoice { parent.map { choice.current(in: children, parent: $0) } ?? .all }
+
     var body: some View {
-        let drill = model.value
+        let detail = parent.map { SubcategoryChoice.has(children, parent: $0) } ?? false
+        let chosen = chosen
+        let drill = model.value.map { ReportMath.narrowed($0, to: chosen, currency: store.budget?.text("currency") ?? "") }
         let query = search.trimmingCharacters(in: .whitespaces)
         let lines = (drill?.lines ?? []).filter {
             query.isEmpty || $0.payee.localizedCaseInsensitiveContains(query) || $0.detail.localizedCaseInsensitiveContains(query)
@@ -2192,6 +2212,7 @@ private struct ReportDrillView: View {
                     NavigationLink { TransactionsList(target: register) } label: { Label("Open in register", systemImage: "list.bullet.rectangle") }
                 }
             }
+            if detail { subcategorySection(chosen) }
             if let error {
                 Section {
                     FormErrorView(message: error)
@@ -2219,6 +2240,80 @@ private struct ReportDrillView: View {
         .inlineTitle()
         .cover(item: $editing) { TransactionEditor(request: $0) }
         .loadPage("report.drill", scope: request, version: store.version, attempt: attempt, into: $model) { try await load() }
+        .loadPage("report.subcategories", scope: request, version: store.version, attempt: rowsAttempt, into: $rows) { try await loadRows() }
+        .fileExporter(isPresented: $exporting, document: exportFile, contentType: .commaSeparatedText,
+                      defaultFilename: "urbudget-subcategories-\(request.from)-\(request.to).csv") { _ in }
+    }
+
+    /// The rows, chosen like tabs: All transactions, each child (archived ones marked), then No subcategory.
+    @ViewBuilder private func subcategorySection(_ chosen: SubcategoryChoice) -> some View {
+        Section("Subcategories") {
+            if let failed = rows.error, rows.value == nil {
+                FormErrorView(message: failed)
+                Button("Try again") { rowsAttempt += 1 }
+            } else if let list = rows.value {
+                choiceRow(String(localized: "All transactions"), amount: nil, about: nil, selected: chosen == .all) { choice = .all }
+                ForEach(list) { row in
+                    let about = [String(localized: "\(row.count) transactions", locale: .app), row.archived ? String(localized: "Archived") : nil]
+                        .compactMap { $0 }.joined(separator: " · ")
+                    choiceRow(row.name, amount: row.amount, about: about, selected: chosen == row.choice, negative: row.negative) { choice = row.choice }
+                }
+                if !list.isEmpty {
+                    Button { export(chosen) } label: { Label("Export CSV", systemImage: "square.and.arrow.up") }
+                }
+                if let exportError { FormErrorView(message: exportError) }
+            } else if rows.slow {
+                // Once the rows are slow to come, a row says so; quick work shows nothing, so the lines don't jump.
+                ProgressRow(text: nil)
+            }
+        }
+        .heldStill(rows.held)
+    }
+
+    private func choiceRow(_ name: String, amount: String?, about: String?, selected: Bool, negative: Bool = false, choose: @escaping () -> Void) -> some View {
+        Button(action: choose) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).fontWeight(selected ? .semibold : .regular).lineLimit(2)
+                    if let about, !about.isEmpty { Text(about).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: 10)
+                if let amount {
+                    Text(amount).fontWeight(.semibold).monospacedDigit().lineLimit(1).foregroundStyle(negative ? Color.urPositive : Color.primary)
+                }
+                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor).opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Color.primary)
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func loadRows() async throws -> [ReportSubcategoryRow] {
+        guard let parent, let budget = store.budget, SubcategoryChoice.has(children, parent: parent) else { return [] }
+        let version = store.version
+        let cache = cache
+        let json = try await store.query("subcategoryBreakdown", ReportMath.subcategoryRequest(
+            from: request.from, to: request.to, accounts: request.accounts, categories: request.categories, parent: parent))
+        return await Task.detached(priority: .userInitiated) { ReportMath.subcategoryRows(json, cache.get(version: version, budget: budget)) }.value
+    }
+
+    /// The engine writes the chosen rows by month, then the system asks where to save them.
+    private func export(_ chosen: SubcategoryChoice) {
+        guard let parent else { return }
+        exportError = nil
+        Task {
+            do {
+                let json = try await store.query("subcategoryCsv", ReportMath.subcategoryRequest(
+                    from: request.from, to: request.to, accounts: request.accounts, categories: request.categories, parent: parent, choice: chosen))
+                exportFile = TextFile(data: Data(json.string.utf8))
+                exporting = true
+            } catch {
+                exportError = error.localizedDescription
+            }
+        }
     }
 
     /// Where the register shows the figure's transactions (Android's registerTarget): its category
@@ -2231,7 +2326,8 @@ private struct ReportDrillView: View {
         let account = request.accounts.count == 1 ? request.accounts[0] : ""
         switch target.dimension {
         case "category":
-            return RegisterTarget(category: target.key == ReportMath.uncategorized ? NeedsCategory : target.key, account: account, from: from, through: through)
+            return RegisterTarget(category: target.key == ReportMath.uncategorized ? NeedsCategory : target.key, account: account, from: from, through: through,
+                                  subcategory: target.key == ReportMath.uncategorized ? "" : chosen.key)
         case "payee":
             return target.key.isEmpty ? nil : RegisterTarget(account: account, from: from, through: through, search: target.key)
         case "day":

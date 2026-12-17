@@ -41,6 +41,8 @@ enum SavedViews {
         var minimum: Int64?
         var maximum: Int64?
         var order = "newest"
+        /// Which of `category`'s lines (`SubcategoryChoice.key`): all of them, the plain ones, or one child's.
+        var subcategory = ""
     }
 
     /// A view opened from another account's register, for that register to start on.
@@ -172,10 +174,30 @@ enum SavedViews {
             ? View.Dates(preset: preset, from: state.from.isEmpty ? nil : state.from, to: state.through.isEmpty ? nil : state.through)
             : View.Dates(preset: preset)
         return View(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), schema: schema, budget: scope.budget, account: state.account,
-                    dates: dates, category: state.category.isEmpty ? nil : .init(id: state.category),
+                    dates: dates, category: state.category.isEmpty ? nil : .init(id: state.category, subcategory: selector(state)),
                     predicates: .init(search: state.search, status: state.status, flag: state.flag, minimum: state.minimum, maximum: state.maximum),
                     order: state.order)
     }
+    /// A real category's choice of lines as a view keeps it; the register's own choices keep none.
+    private static func selector(_ state: State) -> View.Subcategory? {
+        if state.category == NeedsCategory || state.category == Unassigned { return nil }
+        switch SubcategoryChoice(key: state.subcategory) {
+        case .all: return nil
+        case .plain: return .init(mode: "none")
+        case .child(let id): return .init(mode: "id", id: id)
+        }
+    }
+    /// A saved selector as the register's choice; nil for one this version can't read.
+    private static func choice(_ selector: View.Subcategory) -> SubcategoryChoice? {
+        switch selector.mode {
+        case "none": return selector.id == nil ? .plain : nil
+        case "id":
+            guard let id = selector.id, !id.trimmingCharacters(in: .whitespaces).isEmpty, id != SubcategoryChoice.plainKey else { return nil }
+            return .child(id)
+        default: return nil
+        }
+    }
+
     @discardableResult
     static func save(_ defaults: UserDefaults, _ scope: Scope, name: String, _ state: State) -> View {
         let made = view(scope, name: name, state)
@@ -251,9 +273,14 @@ enum SavedViews {
             let categories = Set(budget.rows("categories").map { $0.text("id") })
             if category.id != NeedsCategory, category.id != Unassigned, !categories.contains(category.id) { add(.category) }
             else if let selector = category.subcategory {
-                let known = budget.rows("subcategories").contains { $0.text("id") == selector.id && $0.text("categoryId") == category.id }
-                // The register can't narrow to a child yet (03a): a selector would list more than saved.
-                add(selector.mode == "id" && !known ? .subcategory : .unreadable)
+                // The register narrows to plain lines or one child's; a child gone, or now another category's, asks first.
+                switch choice(selector) {
+                case nil: add(.unreadable)
+                case _ where category.id == NeedsCategory || category.id == Unassigned: add(.unreadable)
+                case .child(let id)?:
+                    if !SubcategoryIndex(budget: budget).children(category.id).contains(where: { $0.id == id }) { add(.subcategory) }
+                default: break
+                }
             }
         }
         return found
@@ -267,7 +294,10 @@ enum SavedViews {
         if !accounts.contains(state.account) { state.account = "" }
         let categories = Set(budget.rows("categories").map { $0.text("id") })
         let special = state.category == NeedsCategory || state.category == Unassigned
-        if !special && (!categories.contains(state.category) || view.category?.subcategory != nil) { state.category = "" }
+        // A category whose child doesn't fit goes with it, rather than list all of that category.
+        let fits = !problems(view, in: budget).contains(.subcategory) && view.category?.subcategory.map { choice($0) != nil } ?? true
+        if !special && (!categories.contains(state.category) || !fits) { state.category = "" }
+        if state.category.isEmpty || special { state.subcategory = "" }
         return self.view(Scope(profile: "", budget: view.budget), name: view.name, state, id: view.id)
     }
 
@@ -278,7 +308,8 @@ enum SavedViews {
         return State(account: view.account, search: view.predicates.search, status: view.predicates.status, flag: view.predicates.flag,
                      category: view.category?.id ?? "", preset: preset, from: from, through: through,
                      minimum: view.predicates.minimum, maximum: view.predicates.maximum,
-                     order: orders.contains(view.order) ? view.order : "newest")
+                     order: orders.contains(view.order) ? view.order : "newest",
+                     subcategory: view.category?.subcategory.flatMap(choice)?.key ?? "")
     }
 
     /// Whether the register shows what `view` says (to offer Update when it doesn't).

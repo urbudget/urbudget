@@ -29,6 +29,8 @@ struct RegisterIndex: Sendable {
         var reimbursed: Reimbursements.Status? = nil
         /// Money in that pays something back.
         var reimbursement = false
+        /// Each categorized line's category with the subcategory it counts under there (`pair`; none for a plain line).
+        var pairs: Set<String> = []
 
         func amount(for account: String) -> Int64 { account.isEmpty ? amount : accountAmounts[account] ?? 0 }
         /// The flag as one account's register shows it, or its own where every account is listed.
@@ -49,7 +51,13 @@ struct RegisterIndex: Sendable {
         var order = "newest"
         /// Only these transactions, by id; empty for any.
         var only: Set<String> = []
+        /// With `category`, which of its lines (`SubcategoryChoice.key`): all of them, the plain ones,
+        /// or one child's, on a single line.
+        var subcategory = ""
     }
+
+    /// A line's category and subcategory as `Entry.pairs` keeps them.
+    static func pair(_ category: String, _ child: String?) -> String { "\(category)\u{0}\(child ?? "")" }
 
     let entries: [Entry]
 
@@ -95,6 +103,11 @@ struct RegisterIndex: Sendable {
             default: if !statuses.contains(filter.status) { return false }
             }
             if !filter.category.isEmpty && !row.categories.contains(filter.category) { return false }
+            // A child narrows its own category's lines, never widens: without a category it finds nothing.
+            if !filter.subcategory.isEmpty {
+                let child = filter.subcategory == SubcategoryChoice.plainKey ? nil : filter.subcategory
+                if !row.pairs.contains(Self.pair(filter.category, child)) { return false }
+            }
             if !filter.flag.isEmpty {
                 // The flag the register's rows show: in an account's, that account's side of it.
                 let flag = row.flag(for: filter.account)
@@ -134,8 +147,18 @@ struct RegisterIndex: Sendable {
         let uncategorized = Uncategorized(budget: budget, today: "9999-12-31")
         // What has come back for each expense, added up once for every row.
         let reimbursements = Reimbursements(budget: budget)
+        let children = SubcategoryIndex(budget: budget)
         entries = budget.rows("transactions").map { t in
             let splits = t.rows("splits")
+            // The child each line counts under, where it holds (a stale or another category's counts as plain).
+            let lineChildren: [Subcategory?] = splits.map { part in
+                if case .valid(let child) = children.resolve(transaction: t, line: part) { return child }
+                return nil
+            }
+            var pairs: Set<String> = []
+            for (index, part) in splits.enumerated() where !part.text("categoryId").isEmpty {
+                pairs.insert(Self.pair(part.text("categoryId"), lineChildren[index]?.id))
+            }
             let accountIds = Self.accountIds(t)
             var needs: Set<Int> = []
             var tags: Set<String> = []
@@ -156,7 +179,9 @@ struct RegisterIndex: Sendable {
                 statuses[id] = registerStatuses(t, account: id)
                 flags[id] = registerFlag(t, account: id)
             }
-            let splitWords = splits.map { "\(categories[$0.text("categoryId")] ?? "") \($0.text("memo")) \($0.text("payee"))" }.joined(separator: " ")
+            let splitWords = splits.enumerated().map { index, part in
+                "\(categories[part.text("categoryId")] ?? "") \(lineChildren[index]?.name ?? "") \(part.text("memo")) \(part.text("payee"))"
+            }.joined(separator: " ")
             func search(_ account: String, _ amount: Int64) -> String {
                 let size = Int64(amount.magnitude)
                 return Self.folded([t.text("payee"), registerMemo(t, account: account), t.text("date"),
@@ -173,7 +198,7 @@ struct RegisterIndex: Sendable {
                 accountStatuses: statuses, approved: t.flag("approved", true), categories: tags, flag: t.text("flag"),
                 accountFlags: flags,
                 search: search("", amount), receivingSearch: receivingSearch,
-                needsCategory: needs, reimbursed: reimbursements.status(t), reimbursement: reimbursements.isReimbursement(t))
+                needsCategory: needs, reimbursed: reimbursements.status(t), reimbursement: reimbursements.isReimbursement(t), pairs: pairs)
         }
     }
 }
