@@ -1128,7 +1128,7 @@ pub fn short_bills(b: &Budget, today: &str, days: u32) -> Result<(Vec<Bill>, boo
     let context = CalculationContext::new(&month, today)?;
     let scheduled = schedules::read(b)?;
     let names: HashMap<&str, &str> = b.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
-    let owed = owed(b, &scheduled, &context, &(day + Duration::days(AGENDA_DAYS - 1)).to_string())?;
+    let owed = owed(b, &scheduled, &context, None, &(day + Duration::days(AGENDA_DAYS - 1)).to_string())?;
     let due = bills(&owed, day, &month, &names);
     let soon = (day + Duration::days(i64::from(days))).to_string();
     let complete = !due.iter().any(|b| b.date <= soon && b.funding_status == "unknown");
