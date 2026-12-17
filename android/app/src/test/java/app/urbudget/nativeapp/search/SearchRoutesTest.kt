@@ -98,6 +98,13 @@ class SearchRoutesTest {
         assertEquals(SearchRoute.Page(SearchRoutes.MESSAGES), SearchRoutes.route(SearchDestination("bankMessages.pending", JSONObject().put("handle", "bankMessages"))))
         val needs = (SearchRoutes.route(SearchDestination("transactions.needsCategory", JSONObject())) as SearchRoute.Register).handoff
         assertTrue(needs.chips.toString().contains("needsCategory"))
+        // A count opens exactly its members: the engine's ids, or a range ending on the count's day
+        // (a needsCategory chip alone also finds later-dated entries).
+        val counted = (SearchRoutes.route(SearchDestination("transactions.needsCategory", JSONObject()
+            .put("transactionIds", JSONArray(listOf("t1", "t2")))
+            .put("filters", JSONArray().put(JSONObject().put("kind", "dateRange").put("from", "2026-01-01").put("to", "2026-12-17"))))) as SearchRoute.Register).handoff
+        assertEquals(listOf("t1", "t2"), counted.ids)
+        assertTrue(counted.chips.toString().contains("needsCategory") && counted.chips.toString().contains("\"to\":\"2026-12-17\""))
         assertTrue(SearchRoutes.route(SearchDestination("budget.overspent", JSONObject().put("month", "2026-12"))) is SearchRoute.Budget)
     }
 
