@@ -1415,8 +1415,8 @@ struct Purchase<'a> {
     wording: String,
     amount: i64,
     category: Option<&'a str>,
-    /// Its line's active child of `category`.
-    child: Option<String>,
+    /// The saved purchase, for its line's detail; `None` for a row of the file, which has none yet.
+    saved: Option<&'a Transaction>,
 }
 /// Which purchase each row may be a refund of: money in that could be nothing already here and
 /// isn't offered as a transfer, into an account on the budget, after a purchase from the same
@@ -1436,8 +1436,6 @@ fn refund_offers(b: &Budget, account: &str, matches: &Matches, rows: &[(Row, Nai
     let first = credits.next().expect("at least one credit");
     let (start, end) = credits.fold((first, first), |(lo, hi), d| (lo.min(d), hi.max(d)));
     let in_range = |day: NaiveDate| day <= end && (start - day).num_days() <= REFUND_DAYS;
-    let (index, lines) = (crate::subcategories::Index::new(b), crate::subcategories::Lines::new(b));
-    let child = |t: &Transaction| index.line_child(&lines, t, &t.splits[0]).filter(|d| !d.archived).map(|d| d.id.clone());
     let mut purchases: Vec<Purchase> = b.transactions.iter()
         .filter(|t| t.account_id == account && t.amount < 0 && t.transfer_account_id.is_none() && !ledger::starting_balance(t))
         .filter(|t| matches!(t.splits.as_slice(), [s] if ledger::transfer(s).is_none()))
@@ -1449,12 +1447,12 @@ fn refund_offers(b: &Budget, account: &str, matches: &Matches, rows: &[(Row, Nai
             wording: wording(t.extra.get("importedPayee").and_then(Value::as_str).unwrap_or(&t.payee)),
             amount: t.amount,
             category: category(b, t.splits[0].category_id.as_deref()),
-            child: child(t),
+            saved: Some(t),
         }))
         .collect();
     purchases.extend(rows.iter().filter(|(r, day)| r.amount < 0 && !r.duplicate && in_range(*day)).map(|(r, day)| {
         let payee = r.rename.as_deref().unwrap_or(&r.payee);
-        Purchase { id: &r.id, date: *day, payee, name: bank_csv::plain(payee), wording: wording(&r.payee), amount: r.amount, category: category(b, r.category_id.as_deref()), child: None }
+        Purchase { id: &r.id, date: *day, payee, name: bank_csv::plain(payee), wording: wording(&r.payee), amount: r.amount, category: category(b, r.category_id.as_deref()), saved: None }
     }));
     // Search the two merchant keys independently. Keep date order inside
     // each bucket and count a purchase matching both keys only once.
@@ -1481,14 +1479,21 @@ fn refund_offers(b: &Budget, account: &str, matches: &Matches, rows: &[(Row, Nai
         let these = if exact.is_empty() { before.into_iter().filter(|p| -p.amount > r.amount).collect() } else { exact };
         let latest = these.iter().max_by_key(|p| (p.date, p.id))?;
         let agreed = these.iter().all(|p| p.category == these[0].category);
-        let same_child = agreed && these.iter().all(|p| p.child == these[0].child);
+        let category = these[0].category.filter(|_| agreed);
+        // Detail only from the purchases themselves, all saved, all with the same active child
+        // (03b's `refund_child`): a purchase of this file has none yet, so it gives none.
+        // (The resolver reads the whole budget: asked only when every purchase has a child at all.)
+        let saved: Option<Vec<(&Transaction, &Split)>> = these.iter()
+            .map(|p| p.saved.filter(|t| crate::subcategories::child_of(&t.splits[0]).is_some()).map(|t| (t, &t.splits[0])))
+            .collect();
+        let subcategory = category.zip(saved).and_then(|(parent, saved)| crate::payee_rules::refund_child(b, account, parent, &saved));
         Some(RefundOf {
             id: latest.id.to_string(),
             date: latest.date.format("%Y-%m-%d").to_string(),
             payee: latest.payee.to_string(),
             amount: latest.amount,
-            category_id: these[0].category.filter(|_| agreed).map(String::from),
-            subcategory_id: these[0].child.clone().filter(|_| same_child && these[0].category.is_some()),
+            category_id: category.map(String::from),
+            subcategory_id: subcategory,
             purchases: these.len(),
         })
     }).collect()
@@ -2536,6 +2541,59 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let rows = review(&ruled, "cash", refund()).unwrap();
         let saved = imported(ruled, rows);
         assert_eq!((category_of(&saved, "Amazon EU", 2399).as_deref(), child_of_refund(&saved)), (Some("gifts"), None));
+    }
+    /// A17 through files and bank connections (SimpleFIN applies through `apply` too) and manual
+    /// entry: an explicit payee rule's pair fills only the empty line of a transaction being added,
+    /// its child too while it holds. A match keeps the label its purchase has, plain or not; a
+    /// category already there is never filled again; an archived child leaves the parent alone.
+    #[test]
+    fn an_explicit_rules_child_fills_only_an_added_rows_empty_line() {
+        let mut b = sample();
+        b.transactions.clear();
+        b.categories.push(Category { extra: Default::default(), id: "treats".into(), name: "Treats".into(), group: "Living".into(), target: 0 });
+        b.extra.insert("subcategories".into(), json!([
+            {"id": "sc-coffee", "categoryId": "food", "name": "Coffee"},
+            {"id": "sc-lunch", "categoryId": "food", "name": "Lunch"},
+        ]));
+        b.extra.insert("payeeRules".into(), json!([{"id": "r-cafe", "match": "cafe", "payee": "Corner Café", "categoryId": "food", "subcategoryId": "sc-coffee"}]));
+        // Bought there by hand, on purpose with the parent alone.
+        let mut kept = bill("by-hand", "2026-12-03", "Corner Café", -450);
+        kept.splits[0].category_id = Some("food".into());
+        b.transactions.push(kept);
+        let line = |b: &Budget, id: &str| {
+            let s = &b.transactions.iter().find(|t| t.id == id).unwrap().splits[0];
+            (s.category_id.clone(), crate::subcategories::child_of(s).map(String::from))
+        };
+        let rows = review(&b, "cash", vec![bank_row("new", "2026-12-10", "CAFE 123 SEATTLE", -450), bank_row("same", "2026-12-03", "CAFE 123 SEATTLE", -450)]).unwrap();
+        assert_eq!((rows[0].rename.as_deref(), rows[0].category_id.as_deref()), (Some("Corner Café"), Some("food")));
+        assert_eq!(suggested(&rows[1]), ("match", Some("by-hand"), reason::PAYEE_RULE));
+        let choices = vec![
+            Choice { row: rows[0].clone(), action: "new".into(), match_id: None },
+            Choice { row: rows[1].clone(), action: "match".into(), match_id: Some("by-hand".into()) },
+        ];
+        let saved = apply(b.clone(), "cash", choices).unwrap();
+        let added = saved.transactions.iter().find(|t| t.extra.get("importedPayee") == Some(&json!("CAFE 123 SEATTLE")) && t.id != "by-hand").unwrap().id.clone();
+        assert_eq!(line(&saved, &added), (Some("food".into()), Some("sc-coffee".into())));
+        assert_eq!(line(&saved, "by-hand"), (Some("food".into()), None), "a match keeps its purchase's parent-only choice");
+        // The rule's child archived since: the parent alone, never another child.
+        let mut archived = b.clone();
+        archived.extra["subcategories"][0]["archived"] = json!(true);
+        let rows = review(&archived, "cash", vec![bank_row("new", "2026-12-10", "CAFE 123 SEATTLE", -450)]).unwrap();
+        let saved = imported(archived, rows);
+        let added = saved.transactions.iter().find(|t| t.id != "by-hand").unwrap().id.clone();
+        assert_eq!(line(&saved, &added), (Some("food".into()), None));
+        // Manual entry: a new purchase with no category takes the pair; one with a category the
+        // person chose, or cleared on purpose (`keepCategory`), keeps it.
+        let mut typed = bill("typed", "2026-12-12", "Cafe Roma", -300);
+        typed.splits[0].category_id = None;
+        let entered = |t: &Transaction| crate::commands::apply(b.clone(), "saveTransaction", &json!({"transaction": t})).unwrap().budget;
+        assert_eq!(line(&entered(&typed), "typed"), (Some("food".into()), Some("sc-coffee".into())));
+        let mut chosen = typed.clone();
+        chosen.splits[0].category_id = Some("treats".into());
+        assert_eq!(line(&entered(&chosen), "typed"), (Some("treats".into()), None));
+        let mut cleared = typed.clone();
+        cleared.extra.insert("keepCategory".into(), json!(true));
+        assert_eq!(line(&entered(&cleared), "typed"), (None, None));
     }
     #[test]
     fn a_match_keeps_the_label_the_purchase_already_has() {
