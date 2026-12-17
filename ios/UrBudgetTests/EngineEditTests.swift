@@ -617,6 +617,27 @@ final class EditReviewStoreTests: XCTestCase {
         await settled(store)
         XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -9_000)
         XCTAssertTrue(store.redoAvailable)
+
+        // Redo after that protected Undo is its own review (X18): Later moves nothing and keeps
+        // Redo; approved, it moves once and Undo is back.
+        answer = .later
+        let undone = store.revision
+        let beforeRedo = asked.count
+        store.redo()
+        await settled(store)
+        XCTAssertEqual(asked.count, beforeRedo + 1)
+        XCTAssertEqual(asked.last?["approvals"], ["reconciled"])
+        XCTAssertEqual(store.revision, undone)
+        XCTAssertNil(store.error)
+        XCTAssertTrue(store.redoAvailable)
+        XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -9_000)
+        answer = .approve
+        store.redo()
+        await settled(store)
+        XCTAssertEqual(asked.count, beforeRedo + 2)
+        XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -11_200)
+        XCTAssertTrue(store.undoAvailable)
+        XCTAssertFalse(store.redoAvailable)
         // An ordinary change stays immediate: no review.
         let quiet = asked.count
         try await store.committing("workflow", ["action": ["type": "assignAmount", "month": .string(store.month), "categoryId": .string(groceries), "amount": 1_000]])

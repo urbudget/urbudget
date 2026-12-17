@@ -473,6 +473,58 @@ mod tests {
         assert_eq!(impact.changes[0].leg.as_deref(), Some("lg-pay"));
         assert_eq!(impact.changes[0].side, Side::Destination);
     }
+
+    /// Brief 04's open question, settled from the plan (section 5, F05: compare effective
+    /// postings after transfer conversion; ask when a posting reconciled on either version
+    /// changes amount, date, account, direction, status or existence). Turning a reconciled
+    /// entry into a transfer side keeps its own posting and adds an incoming side, so it asks
+    /// only when that changes a reconciled posting in a protected account: the incoming side
+    /// created reconciled there, the other side's own reconciled entry merged away, or the
+    /// entry's own amount, date or status changed with it.
+    #[test]
+    fn a_reconciled_entry_turned_into_a_transfer_side_asks_only_when_a_reconciled_posting_changes() {
+        let convert = |b: &mut Budget, incoming: Cleared| {
+            let t = &mut b.transactions[0];
+            t.splits[0].category_id = None;
+            t.transfer_account_id = Some("card".into());
+            t.transfer_status = Some(incoming);
+        };
+        let mut before = cash();
+        protect(&mut before, "cash");
+        protect(&mut before, "card");
+        // Its posting in Cash is unchanged and the new Card side isn't reconciled: nothing asks.
+        let mut joined = before.clone();
+        convert(&mut joined, Cleared::Cleared);
+        assert_eq!(of(&before, &joined), None);
+        // The Card side created already reconciled, in a protected account: asks for that side.
+        let mut reconciled = before.clone();
+        convert(&mut reconciled, Cleared::Reconciled);
+        let impact = of(&before, &reconciled).expect("a reconciled posting appears in Card");
+        assert_eq!((impact.changes.len(), impact.changes[0].side, impact.changes[0].before.as_ref()), (1, Side::Destination, None));
+        // Card unprotected: the same conversion doesn't ask.
+        let mut open = cash();
+        protect(&mut open, "cash");
+        let mut opened = open.clone();
+        convert(&mut opened, Cleared::Reconciled);
+        assert_eq!(of(&open, &opened), None);
+        // Card's own reconciled entry merged into the transfer (deleted): its existence changes.
+        let mut pair = before.clone();
+        let mut card = pair.transactions[0].clone();
+        (card.id, card.account_id, card.amount, card.splits[0].amount, card.splits[0].category_id) =
+            ("card-in".into(), "card".into(), 9_000, 9_000, None);
+        pair.transactions.push(card);
+        let mut merged = pair.clone();
+        merged.transactions.retain(|t| t.id != "card-in");
+        convert(&mut merged, Cleared::Reconciled);
+        let impact = of(&pair, &merged).expect("Card's reconciled entry goes");
+        assert!(impact.changes.iter().any(|c| c.transaction_id == "card-in" && c.after.is_none()));
+        // The entry's own date moved with the conversion: asks for its Cash side.
+        let mut moved = before.clone();
+        convert(&mut moved, Cleared::Cleared);
+        moved.transactions[0].date = "2026-11-03".into();
+        let impact = of(&before, &moved).expect("the reconciled Cash posting changes");
+        assert!(impact.changes.iter().all(|c| c.side == Side::Source));
+    }
 }
 
 /// F05 where edits are saved: every way the store saves an edit asks before a protected

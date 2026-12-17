@@ -6,10 +6,15 @@
 //!   it differently the person chooses `local` or `cloud` once, before any record merges: the
 //!   other side's link fields go back to the base (a loan new there keeps its terms with funding
 //!   off), so the per-record merge then takes the chosen side's exact set. Never a union.
-//! - **Coverage.** Two devices claiming one scheduled occurrence (a bank match against the
-//!   automatic entry, or two payments each taking it whole) beyond its amount are one reviewed
-//!   choice; only entries new on the losing side are discarded. Distinct partial payments that
-//!   fit stay.
+//! - **Coverage.** Two devices each recording one scheduled occurrence in full (a bank match of
+//!   all of it against the automatic entry, or two entries each taking it whole) are one reviewed
+//!   choice: the same money twice. Only entries new on the losing side are discarded. A part
+//!   payment raced against a full posting, and distinct partial payments, are real payments: all
+//!   stay without a question, even beyond the occurrence (X13), and the loan's repair list shows
+//!   the competing coverage. Never deduplicated merely by period.
+//! - **Charges.** The period charge both devices generated when each credited the period first
+//!   is one charge (its ID is the loan's, due date's and component's), dated by the earlier
+//!   payment, on every device alike.
 use super::{fingerprint, present, Conflict, Cx, Side};
 use crate::domain::Budget;
 use serde_json::{json, Map, Value};
@@ -242,12 +247,14 @@ fn claims(t: &crate::domain::Transaction) -> BTreeMap<(String, String), Option<i
 }
 
 /// Two sides' new entries claiming one scheduled occurrence beyond its amount: one choice.
-pub(super) fn coverage(cx: &mut Cx, base: Option<&Budget>, local: &Budget, remote: &Budget, merged: &mut Budget) {
-    let ids = |b: &Budget| b.transactions.iter().map(|t| t.id.clone()).collect::<HashSet<_>>();
-    let (old, left, right) = (base.map(ids).unwrap_or_default(), ids(local), ids(remote));
+pub(super) fn coverage(cx: &mut Cx, merged: &mut Budget) {
+    // Only entries new on one side can claim an occurrence twice, so both sides must have added one.
+    if !cx.added.values().any(|s| *s == Side::Local) || !cx.added.values().any(|s| *s == Side::Remote) {
+        return;
+    }
     let mut by_occurrence: BTreeMap<(String, String), Vec<(usize, Option<i64>)>> = BTreeMap::new();
     for (i, t) in merged.transactions.iter().enumerate() {
-        if old.contains(&t.id) || left.contains(&t.id) == right.contains(&t.id) {
+        if !cx.added.contains_key(t.id.as_str()) {
             continue;
         }
         for (occurrence, amount) in claims(t) {
@@ -257,18 +264,14 @@ pub(super) fn coverage(cx: &mut Cx, base: Option<&Budget>, local: &Budget, remot
     let schedules = crate::schedules::read(merged).unwrap_or_default();
     let mut discard: HashSet<String> = HashSet::new();
     for ((schedule, date), claimants) in by_occurrence {
-        let (here, there): (Vec<&(usize, Option<i64>)>, Vec<&(usize, Option<i64>)>) = claimants.iter().partition(|(i, _)| left.contains(&merged.transactions[*i].id));
+        let (here, there): (Vec<&(usize, Option<i64>)>, Vec<&(usize, Option<i64>)>) = claimants.iter().partition(|(i, _)| cx.added.get(merged.transactions[*i].id.as_str()) == Some(&Side::Local));
         if here.is_empty() || there.is_empty() {
             continue;
         }
+        // Each side recorded the whole occurrence: a posting of it, or an allocation of all of it.
         let capacity = schedules.iter().find(|s| s.id == schedule).map(|s| s.transaction.amount.abs());
-        let whole = claimants.iter().filter(|(_, a)| a.is_none()).count();
-        let partial: i64 = claimants.iter().filter_map(|(_, a)| *a).sum();
-        let over = match capacity {
-            Some(cap) => whole > 1 || (whole == 1 && partial > 0) || partial > cap,
-            None => whole > 1 || (whole == 1 && partial > 0),
-        };
-        if !over {
+        let full = |claim: &&(usize, Option<i64>)| claim.1.is_none_or(|amount| capacity.is_some_and(|cap| amount >= cap));
+        if !here.iter().any(full) || !there.iter().any(full) {
             continue;
         }
         let rows = |side: &[&(usize, Option<i64>)]| {
@@ -304,4 +307,24 @@ pub(super) fn coverage(cx: &mut Cx, base: Option<&Budget>, local: &Budget, remot
         discard.extend(rejected.iter().map(|(i, _)| merged.transactions[*i].id.clone()));
     }
     merged.transactions.retain(|t| !discard.contains(&t.id));
+    cx.added.retain(|id, _| !discard.contains(id));
+}
+
+/// Whether `id`'s money unit, added on both sides, is one generated period charge that differs
+/// only in its date: each device generated it when it credited the period first.
+pub(super) fn same_generated_charge(id: &str, unit: &[String], lv: &[Option<Value>], rv: &[Option<Value>]) -> bool {
+    if !id.starts_with(crate::loan_charges::CHARGE_PREFIX) {
+        return false;
+    }
+    let at = |key: &str| unit.iter().position(|k| k == key);
+    let (Some(date), Some(charge)) = (at("date"), at("loanCharge")) else { return false };
+    let generated = |v: &[Option<Value>]| v[charge].as_ref().is_some_and(|c| c["source"] == "generated");
+    generated(lv) && generated(rv) && (0..unit.len()).all(|i| i == date || lv[i] == rv[i])
+}
+
+/// Of two versions of one generated charge, the one dated earlier (this side's on the same day).
+pub(super) fn earlier(unit: &[String], lv: Vec<Option<Value>>, rv: Vec<Option<Value>>) -> Vec<Option<Value>> {
+    let date = unit.iter().position(|k| k == "date").expect("checked by same_generated_charge");
+    let day = |v: &[Option<Value>]| v[date].as_ref().and_then(Value::as_str).unwrap_or_default().to_owned();
+    if day(&rv) < day(&lv) { rv } else { lv }
 }
