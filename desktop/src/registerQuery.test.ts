@@ -34,7 +34,7 @@ describe("the register matcher's stand-in gives Rust's answers", () => {
   it("answers as the engine's reads do", async () => {
     const reads = registerStandIn();
     const prepared = await reads.prepare(budget);
-    expect(prepared.ids).toEqual(["other", "small", "mixed", "credit", "legs"]);
+    expect(prepared.ids).toEqual(["other", "small", "mixed", "credit", "legs", "dinner", "hotel", "payback"]);
     const apples = await reads.query(prepared.handle, { text: "apples", terms: [] }, "", fixture.today);
     // As search::register::tests::prepare_query_and_release has it.
     expect(apples.members).toBe("BA==");
