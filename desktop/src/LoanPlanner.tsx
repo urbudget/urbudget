@@ -9,7 +9,7 @@ import { owedOn, percent, rateIn, useLoanActions } from "./Planning";
 import { planOf, reservationText, unavailableText, useLoanReservations, useLoanSchedule, type Scenario } from "./loanQuote";
 import { LoanPlanForm, type PlanSeed } from "./LoanPlanForm";
 import { today, type Account, type Budget, type LoanProjection, type LoanTerms } from "./types";
-import { t, tn } from "./i18n";
+import { t, tc, tn } from "./i18n";
 import "./reports.css";
 import "./loans.css";
 import { PrivateAmountInput } from "./ui/privacy";
@@ -201,7 +201,8 @@ export function LoanPlanner({
         </div>
         {quote && quote.funded !== null && quote.remaining !== null && (
           <div>
-            <dt>{t("Set aside")}</dt>
+            {/* Money already set aside for the loan, not the target kind's verb ("Set aside" in the inspector). */}
+            <dt>{tc("amount", "Set aside")}</dt>
             <dd>{t("{funded} of {needed}", { funded: money(quote.funded), needed: money(quote.funded + quote.remaining) })}</dd>
           </div>
         )}

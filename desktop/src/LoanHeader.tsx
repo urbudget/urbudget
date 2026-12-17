@@ -5,14 +5,18 @@ import { errorText, formatDate, money } from "./format";
 import { loanTerms, owedOn, percent, rateIn, useLoanActions } from "./Planning";
 import {
   installmentText,
-  partName,
+  overlapText,
   payoffText,
   planOf,
   repairText,
+  restoredText,
   reviewText,
   unavailableText,
   useLoanQuote,
   useRepairChoices,
+  waivedPartText,
+  waivedText,
+  waivePartText,
   withIds,
   type LoanRead,
   type LoanWrite,
@@ -68,8 +72,8 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
       <ul className="loan-issues" aria-label={t("Waived")}>
         {waivers.map((w) => (
           <li key={w.id}>
-            <span>{t("Waived: {amount} of {part} for the installment due {date}.", { amount: money(w.amount), part: partName(w.component), date: formatDate(w.dueDate) })}</span>
-            <button className="link-button" disabled={busy} onClick={answer([w.restore], t("Restored the {part} for {date}.", { part: partName(w.component), date: formatDate(w.dueDate) }))}>
+            <span>{waivedText(w.component, { amount: money(w.amount), date: formatDate(w.dueDate) })}</span>
+            <button className="link-button" disabled={busy} onClick={answer([w.restore], restoredText(w.component, { date: formatDate(w.dueDate) }))}>
               {t("Restore")}
             </button>
           </li>
@@ -91,8 +95,8 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
             <span key={m.dueDate} className="loan-choices">
               {m.components.map((c) => (
                 <button key={c.component} className="link-button" disabled={busy}
-                  onClick={answer(c.waive, t("Waived the {part} for {date}.", { part: partName(c.component), date: formatDate(m.dueDate) }))}>
-                  {t("Waive the {part} ({amount})", { part: partName(c.component), amount: money(c.amount) })}
+                  onClick={answer(c.waive, waivedPartText(c.component, { date: formatDate(m.dueDate) }))}>
+                  {waivePartText(c.component, { amount: money(c.amount) })}
                 </button>
               ))}
               {m.waiveAll && (
@@ -107,9 +111,7 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
               {o.charges.map((c) => (
                 <li key={c.transactionId}>
                   <span>
-                    {c.source === "generated"
-                      ? t("Estimated {part} of {amount} on {date}", { part: partName(o.component), amount: money(c.amount), date: formatDate(c.date) })
-                      : t("Lender's {part} of {amount} on {date}", { part: partName(o.component), amount: money(c.amount), date: formatDate(c.date) })}
+                    {overlapText(o.component, c.source === "generated", { amount: money(c.amount), date: formatDate(c.date) })}
                   </span>
                   {c.remove && (
                     <button className="link-button" disabled={busy} onClick={answer([c.remove], t("Removed the estimate."))}>

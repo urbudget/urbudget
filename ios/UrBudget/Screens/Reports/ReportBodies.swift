@@ -752,8 +752,9 @@ private struct ReportNetWorthBody: View {
                 ReportFigureList(rows: Array(rows.dropFirst(4)))
             } else { ReportFigureList(rows: model.accounts) }
             if let scope = model.performance {
-                let report = String(localized: "Net worth")
-                NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: pinned, origin: String(localized: "From \(report)")))) {
+                // Its own key, as Android's inspect_from_net_worth and "From Balance sheet" below: "From %@" is a date filter.
+                let origin = String(localized: "From Net worth", comment: "Over the Performance page opened from the Net worth report: where it came from, before its months.")
+                NavigationLink(value: ReportNav.performance(ReportPerformanceLink(scope: scope, pin: pinned, origin: origin))) {
                     Text("View performance")
                 }
             }

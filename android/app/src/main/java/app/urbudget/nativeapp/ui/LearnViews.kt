@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -399,7 +400,7 @@ private fun PracticeCard(done: Int, total: Int, practicing: Boolean, open: () ->
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                Text(stringResource(R.string.guide_tasks_done, "$done", "$total"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text)
+                Text(pluralStringResource(R.plurals.guide_tasks_done_count, total, "$total", "$done"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text)
                 Text(stringResource(R.string.guide_practice_not_synced), style = MaterialTheme.typography.bodySmall, color = ur.muted)
             }
             if (practicing) SecondaryButton(stringResource(R.string.guide_leave_practice), leave, Modifier.testTag("guide-practice-leave"))

@@ -202,7 +202,7 @@ struct YnabImportView: View {
         .confirmationDialog("Replace this budget?", isPresented: $confirmReplace, titleVisibility: .visible) {
             Button("Replace with “\(preview?.text("name") ?? "YNAB")”", role: .destructive) { replaceBudget() }
         } message: {
-            Text("Everything in this budget is replaced by the YNAB export. You can undo it.")
+            Text("Everything in this budget is replaced by the YNAB export. You can undo it.") + Text(verbatim: " ") + Text("Subcategories aren't kept: YNAB has none.")
         }
         .task { await loadTokens(initial: true) }
         .task(id: credentialKey) { await loadPlans() }
@@ -339,7 +339,7 @@ struct YnabImportView: View {
         Section {
             Picker("If this budget already has data", selection: $replace) {
                 choice("Merge with this budget", "Brings in YNAB's changes and keeps edits made here. Competing changes are shown for review.").tag(false)
-                choice("Replace this budget", "Starts over from YNAB's version. The current budget stays in a backup.").tag(true)
+                choice("Replace this budget", "Starts over from YNAB's version. The current budget stays in a backup.", "Subcategories aren't kept: YNAB has none.").tag(true)
             }
             .pickerStyle(.inline)
             .labelsHidden()
@@ -349,10 +349,11 @@ struct YnabImportView: View {
         }
     }
 
-    private func choice(_ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+    private func choice(_ title: LocalizedStringKey, _ detail: LocalizedStringKey, _ more: LocalizedStringKey? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
             Text(detail).font(.footnote).foregroundStyle(Color.secondary)
+            if let more { Text(more).font(.footnote).foregroundStyle(Color.secondary) }
         }
     }
 

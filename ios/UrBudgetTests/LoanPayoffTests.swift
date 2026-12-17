@@ -279,7 +279,10 @@ final class LoanRepairChoicesTests: XCTestCase {
         XCTAssertEqual(waiver.text("id"), "adj-test-1")
         let restored = try run(LoanQuote.commands([waiver["restore"]]), on: waived)
         XCTAssertTrue(try NativeCore.engine("loanRepairChoices", budget: restored, params: ask).rows("waivers").isEmpty)
-        XCTAssertEqual(LoanQuote.part("unclassified"), String(localized: "other charges"))
+        // One whole sentence per part (Requests 35, 36), never a part's name placed into one.
+        XCTAssertEqual(LoanQuote.waivedPart("unclassified", date: "1/20/27"), "Waived the other charges for 1/20/27.")
+        XCTAssertEqual(LoanQuote.waived("installment", amount: "$350.00", date: "1/20/27"), "Waived: $350.00 of the installment due 1/20/27.")
+        XCTAssertEqual(LoanQuote.estimateWaives("fees"), "That installment is paid, so removing its estimate waives the fees: the loan won't count them. Undo brings them back.")
     }
 
     func testRemovingAStillNeededEstimateWaivesItInTheSameChange() throws {
