@@ -719,8 +719,9 @@ pub(crate) struct LoanPayment {
     pub loan_account_id: String,
     pub category_id: Option<String>,
     pub source_account_id: Option<String>,
-    /// The original due date (the earliest, for grouped arrears) and when the cash moves.
+    /// The original due date (the earliest and latest, for grouped arrears) and when the cash moves.
     pub due_date: String,
+    pub latest: String,
     pub date: String,
     /// Magnitude.
     pub amount: i64,
@@ -775,13 +776,18 @@ pub(crate) fn loan_projection(b: &Budget, today: &str, through: &str) -> (Vec<Lo
                 category_id: category.clone(),
                 source_account_id: plan.source_account_id.clone(),
                 due_date: inst.due_date.clone(),
+                latest: inst.due_date.clone(),
                 date,
                 amount,
                 count: 1,
             };
             if inst.due_date.as_str() < today {
                 match &mut backlog {
-                    Some(p) => { p.amount += amount; p.count += 1; }
+                    Some(p) => {
+                        p.amount += amount;
+                        p.count += 1;
+                        p.latest = inst.due_date.clone();
+                    }
                     None => backlog = Some(payment(tomorrow.clone())),
                 }
             } else {

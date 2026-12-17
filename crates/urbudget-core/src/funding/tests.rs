@@ -291,3 +291,20 @@ fn the_forecast_counts_a_scheduled_350_and_a_planned_100_once() {
     assert_eq!(payments.iter().map(|p| (p.due_date.as_str(), p.date.as_str(), p.amount, p.count)).collect::<Vec<_>>(),
         vec![("2027-01-20", "2027-03-06", 70000, 2), ("2027-03-20", "2027-03-20", 45000, 1)]);
 }
+
+#[test]
+fn clients_ask_with_a_day_and_a_preview_from_another_day_is_refused() {
+    let mut b = budget("2027-02");
+    assign(&mut b, "2027-01", "auto", 20000);
+    let read = crate::commands::read(&b, "calculate", &json!({"month": "2027-02", "asOfDate": "2027-02-05"})).unwrap();
+    let auto = read["categories"].as_array().unwrap().iter().find(|c| c["id"] == "auto").unwrap();
+    assert_eq!((auto["needed"].as_i64(), auto["effectiveTarget"]["overdue"].as_bool()), (Some(60000), Some(true)));
+    assert_eq!(auto["effectiveTarget"]["kind"], "loan");
+    assert_eq!(auto["effectiveTarget"]["edit"], "plan");
+    let funding = crate::commands::read(&b, "fundingReservations", &json!({"asOfDate": "2027-02-05", "through": "2027-02-28"})).unwrap();
+    assert!(funding["items"].as_array().unwrap().iter().any(|i| i["key"]["kind"] == "loan" && i["status"] == "short"));
+    let month = crate::engine::current_month();
+    let stale = crate::commands::apply_workflow(b, &json!({"asOfMonth": month, "action": {"type": "autoAssign", "month": month,
+        "mode": "underfunded", "categories": ["auto"], "limitToAvailable": true, "expectedAsOfDate": "2000-01-01"}}), &month);
+    assert_eq!(stale.err().as_deref(), Some("The date changed. Refresh the preview before applying it."));
+}

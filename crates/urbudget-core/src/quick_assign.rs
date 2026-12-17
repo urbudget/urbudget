@@ -23,6 +23,10 @@ pub struct UnderfundedPreview {
     pub month: String,
     /// The calendar month the calculation is referred to; the action must be applied in it.
     pub as_of_month: String,
+    /// The device's day when that month is this one: applying on another day asks for a fresh
+    /// preview (`expectedAsOfDate`), since a loan's minimum can fall due overnight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_of_date: Option<String>,
     pub limit_to_available: bool,
     /// The categories it changes, as the `autoAssign` action would.
     pub changes: Vec<workflows::AssignChange>,
@@ -78,8 +82,10 @@ pub fn underfunded_preview(b: &Budget, month: &str, categories: &[String], limit
     let total = |s: &crate::domain::Summary| -> i64 {
         s.categories.iter().filter(|r| selected.contains(r.id.as_str())).map(need).sum()
     };
+    let today = crate::calendar::local_today();
     Ok(UnderfundedPreview {
         month: month.into(),
+        as_of_date: today.starts_with(&as_of_month).then_some(today),
         as_of_month,
         limit_to_available: limit,
         assigned: changes.iter().map(|c| c.after - c.before).sum(),
