@@ -530,9 +530,10 @@ function CategoryExplain({ budget, month, id }: { budget: Budget; month: string;
 }
 
 /**
- * A linked loan goal's month in the inspector (funding.rs): what the plan costs, what is paid and
- * held, and what is still open, minimums before the voluntary extra. A later month says what its
- * money holds for earlier months first.
+ * A linked loan goal's month in the inspector (funding.rs): what the plan costs, and under it what
+ * is paid and what is still open of it, minimums before the voluntary extra; then earlier months'
+ * unpaid installments, asked for on top. A later month says what its money holds for earlier
+ * months first.
  */
 function LinkedFunding({ target: e, budget, progress, row }: { target: EffectiveTarget; budget: Budget; progress: number | null; row: CategorySummary }) {
   const loans = e.loanIds.map((id) => budget.accounts.find((a) => a.id === id)?.name ?? "").filter(Boolean);
@@ -547,10 +548,12 @@ function LinkedFunding({ target: e, budget, progress, row }: { target: Effective
         </dt>
         <dd>{row.targetPeriod && progress !== null && progress < 100 ? progressAmounts(row.targetPeriod) : money(e.amount)}</dd>
       </div>
-      {e.arrears > 0 && (
+      {/* A6-F74: under the plan, its parts: paid, then what's open of it. They add up to the plan
+          (less what an earlier month's transfer holds, said below). */}
+      {e.paid > 0 && (
         <div>
-          <dt>{t("Unpaid from earlier months")}</dt>
-          <dd className="warning-text">{money(e.arrears)}</dd>
+          <dt>{t("Paid this month")}</dt>
+          <dd>{money(e.paid)}</dd>
         </div>
       )}
       {e.required > 0 && (
@@ -569,6 +572,16 @@ function LinkedFunding({ target: e, budget, progress, row }: { target: Effective
         <div>
           <dt>{e.snoozed ? t("Extra payment (snoozed)") : t("Extra payment")}</dt>
           <dd>{money(e.unscheduledExtra)}</dd>
+        </div>
+      )}
+      {/* Earlier months' unpaid installments aren't this month's plan: asked for on top of it. */}
+      {e.arrears + e.earlierScheduledExtra > 0 && (
+        <div className="target-figures">
+          <dt>
+            {t("Unpaid from earlier months")}
+            <small className="target-progress-label">{t("On top of this month's plan")}</small>
+          </dt>
+          <dd className="warning-text">{money(e.arrears + e.earlierScheduledExtra)}</dd>
         </div>
       )}
       {e.heldForEarlier > 0 && e.heldUntil && (

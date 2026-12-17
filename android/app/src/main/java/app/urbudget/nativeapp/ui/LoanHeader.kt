@@ -88,7 +88,7 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
         return
     }
     // What the quote says is owed; the register's balance until it's in.
-    val owed = quote?.optLong("owed") ?: maxOf(0L, -balance)
+    val owed = LoanQuote.owed(quote, balance)
     val paidOff = quote?.text("unavailable") == "paidOff"
     val plan = LoanQuote.plan(budget, accountId)
     val linked = plan?.text("linkedScheduleId")?.ifEmpty { null }?.let { budget.row("schedules", it) }
@@ -111,6 +111,8 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
     }
     LoanFacts(money(maxOf(0L, owed), currency), Money.ltr("${rateText(rateIn(terms, today.take(7)))}%"), money(LoanQuote.payment(quote, terms, plan), currency),
         LoanQuote.payoff(quote), if (quote == null) "" else LoanQuote.interest(quote, currency), modifier) {
+        // A6-F8: "Owed" is more than the register while an estimate isn't saved; say by what.
+        LoanQuote.owedIncludes(quote, currency)?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text2) }
         val open = quote?.optJSONObject("firstOpen")
         if (quote != null && quote.text("basis") == "plan" && open != null) {
             val standing = LoanQuote.installment(open, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: "")
@@ -180,7 +182,7 @@ private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONO
     val balance = remember(summary, accountId) { summary?.rows("accounts")?.firstOrNull { it.text("id") == accountId }?.optLong("balance") } ?: account.optLong("openingBalance")
     val page = rememberLoanQuote(vm, budget, accountId)
     val quote = page.value
-    val owed = quote?.optLong("owed") ?: maxOf(0L, -balance)
+    val owed = LoanQuote.owed(quote, balance)
     val plan = LoanQuote.plan(budget, accountId)
     val payment = terms.optLong("monthlyPayment")
     val targeted = category.optLong("target") == payment && category.optJSONObject("goal")?.text("goal_type") == "DEBT"
@@ -195,7 +197,7 @@ private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONO
     Text(stringResource(R.string.loan_pays, account.text("name")), Modifier.padding(start = Gutter + 4.dp, end = Gutter, top = 16.dp, bottom = 6.dp),
         style = MaterialTheme.typography.titleSmall, color = ur.text)
     ListCard(Modifier.padding(horizontal = Gutter)) {
-        ListRow(stringResource(R.string.loan_still_owed), value = money(maxOf(0L, owed), currency), divider = true)
+        ListRow(stringResource(R.string.loan_still_owed), subtitle = LoanQuote.owedIncludes(quote, currency), value = money(maxOf(0L, owed), currency), divider = true)
         ListRow(stringResource(R.string.loan_paid_off), value = LoanQuote.payoff(quote), divider = true)
         // A linked goal's target is the plan, and so is a saved plan's: edit the plan, never replace it with a payment target.
         val linked = category.optJSONObject("goal")?.text("goal_type") == "LOAN" || plan != null
@@ -286,7 +288,8 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
     // A payment dated ahead goes to the next installment with no choices: a matched or itemized
     // payment is entered when it's paid (loan_writes.rs).
     val ahead = date > today
-    val quote = rememberLoanQuote(vm, budget, loanId, on = planned).value
+    // Every loan's, so "Owed on the loan" is the figure the header shows (A6-F8).
+    val quote = rememberLoanQuote(vm, budget, loanId).value
     // The engine's preview of this payment, for a planned loan without costs split out.
     val shown = pad.cents ?: 0L
     // L03: once the month's installment is paid, a payment is extra principal unless the person
@@ -299,7 +302,7 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
     val applied = rememberPage(vm, "loanPaymentPreview", loanId to ask, budget, ask) {
         if (ask == null) null else { delay(150); vm.await("loanPaymentPreview", JSONObject(ask)).getOrThrow() }
     }.let { if (it.current) it.value else null }
-    val owed = maxOf(0L, -(balances[loanId] ?: loan.optLong("openingBalance")))
+    val owed = maxOf(0L, LoanQuote.owed(quote, balances[loanId] ?: loan.optLong("openingBalance")))
     val mortgage = AccountTypes.infer(loan, balances[loanId] ?: loan.optLong("openingBalance")) == "mortgage"
     val note = when {
         terms.optLong("monthlyFees") <= 0 -> R.string.loan_payment_note_interest
@@ -335,6 +338,7 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row { Figure(stringResource(R.string.loan_owed_on_loan), money(owed, currency), Modifier.weight(1f)); Figure(stringResource(R.string.loan_monthly_payment), money(terms.optLong("monthlyPayment"), currency), Modifier.weight(1f)) }
+            LoanQuote.owedIncludes(quote, currency)?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2)
                 .clickable(onClickLabel = stringResource(R.string.amount_edit)) { keypad = true; pad.fresh = true }.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 PadAmount(pad, currency)
@@ -372,6 +376,8 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
                         if ((lines?.optLong("principal") ?: 0L) > 0) stringResource(R.string.payoff_applied_principal, money(lines!!.optLong("principal"), currency)).let {
                             Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text)
                         }
+                        // A6-F8: what it brings with it, so "Owed after" follows from "Owed on the loan".
+                        LoanQuote.chargesAdded(payment, currency)?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text) }
                         stringResource(R.string.payoff_owed_after, money(maxOf(0L, applied.optLong("owed")), currency)).let {
                             Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text)
                         }

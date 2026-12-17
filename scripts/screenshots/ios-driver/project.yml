@@ -1,0 +1,43 @@
+# A UI-test runner that drives the UrBudget debug build (app.urbudget.native) on a simulator for
+# the release's visual captures: launch arguments, taps by label, screenshots. See
+# scripts/screenshots/visual-ios.mjs. Generate it outside the repository's tracked files:
+#   xcodegen generate --spec scripts/screenshots/ios-driver/project.yml --project build/ios-driver
+name: VisualDriver
+options:
+  bundleIdPrefix: app.urbudget.visualdriver
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  VisualHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.urbudget.visualdriver.host
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  VisualDriver:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Driver]
+    dependencies:
+      - target: VisualHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.urbudget.visualdriver.tests
+        TEST_TARGET_NAME: VisualHost
+schemes:
+  VisualDriver:
+    build:
+      targets:
+        VisualHost: all
+        VisualDriver: [test]
+    test:
+      targets: [VisualDriver]

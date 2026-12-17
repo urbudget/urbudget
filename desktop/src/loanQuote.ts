@@ -70,8 +70,12 @@ export type LoanRead = {
   asOfDate: string;
   basis: "plan" | "terms" | "preview";
   state: "ready" | "repair" | "unsupported";
+  /** The register's balance: what the saved rows leave owed. */
   balance: number;
+  /** What every screen calls "Owed": `balance` plus `estimatedCharges` (A6-F8). */
   owed: number;
+  /** Of `owed`: interest and fees of paid installments with no saved charge yet (what Needs a look asks about). */
+  estimatedCharges: number;
   estimate?: Estimate;
   unavailable?: Unavailable;
   firstOpen?: Installment;
@@ -90,6 +94,8 @@ export type LoanRead = {
     date: string;
     amount: number;
     applied: { installments: Record<string, [number, number]>; principal: number };
+    /** The interest and fees that come with it, saved with it: `owed` is the quote's, less `amount`, plus these. */
+    charges: number;
     reviews: Review[];
   };
   incomplete: boolean;
@@ -228,6 +234,14 @@ const UNAVAILABLE: Record<Unavailable, string> = {
   incomplete: msg("Some of this loan's history couldn't be read, so these figures may be off."),
 };
 export const unavailableText = (code: Unavailable) => t(UNAVAILABLE[code]);
+
+/**
+ * Why "Owed" is more than the register's balance (A6-F8): the estimated interest and fees of
+ * paid installments that have no saved charge yet. Empty when there are none.
+ */
+export function owedIncludesText(q: LoanRead | undefined) {
+  return q && q.estimatedCharges > 0 ? t("Includes {amount} of estimated interest and fees.", { amount: money(q.estimatedCharges) }) : "";
+}
 
 /** A charge or match that needs a look, in words. */
 export function repairText(r: Repair) {

@@ -689,11 +689,15 @@ export type EffectiveTarget = {
   active: boolean;
   snoozed: boolean;
   edit: "plan";
+  /** Paid toward this month's installments. With `required`, `scheduledExtra` and `unscheduledExtra`, the parts of `amount`. */
   paid: number;
+  /** Earlier months' unpaid minimums, asked for on top of `amount`. */
   arrears: number;
   required: number;
   scheduledExtra: number;
   unscheduledExtra: number;
+  /** Earlier months' still-open scheduled transfers beyond their minimums, also on top of `amount`. */
+  earlierScheduledExtra: number;
   otherScheduled: number;
   /** A later month: what its money holds for earlier months, the first of their due dates, and what's free. */
   heldForEarlier: number;

@@ -142,6 +142,16 @@ object EffectiveTargets {
     fun overfunded(category: JSONObject, summary: JSONObject): Boolean =
         of(summary)?.let { it.long("removableSurplus") > 0 } ?: (category.long("target") > 0 && summary.long("available") > category.long("target"))
 
+    /**
+     * A6-F74: what this month's plan is made of, in order (paid, minimums, scheduled extra, extra):
+     * with `amount` over them, they add up to it, less what an earlier month's transfer holds.
+     */
+    fun planParts(e: JSONObject): List<Pair<String, Long>> =
+        listOf("paid", "required", "scheduledExtra", "unscheduledExtra").map { it to e.long(it) }.filter { it.second > 0 }
+
+    /** Earlier months' unpaid installments (minimums and still-open scheduled transfers), asked for on top of the plan. */
+    fun earlier(e: JSONObject): Long = e.long("arrears") + e.long("earlierScheduledExtra")
+
     /** The linked loans' account IDs. */
     fun loanIds(category: JSONObject): List<String> =
         category.optJSONObject("goal")?.optJSONArray("loanAccountIds")?.let { a -> (0 until a.length()).map(a::optString) } ?: emptyList()

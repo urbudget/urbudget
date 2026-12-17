@@ -122,7 +122,7 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
     val oneOff = plannerAmount(oneOffText)
     val basePage = rememberPage(vm, "loanSchedule", accountId to today, budget) { vm.await("loanSchedule", LoanQuote.ask(accountId, today)).getOrThrow() }
     val quote = basePage.value?.optJSONObject("quote")
-    val owed = quote?.let { maxOf(0L, it.optLong("owed")) } ?: maxOf(0L, -balance)
+    val owed = maxOf(0L, LoanQuote.owed(quote, balance))
     val regular = LoanQuote.payment(quote, terms, saved)
     val changed = (extra ?: 0L) > 0 || (oneOff ?: 0L) > 0 || by.isNotBlank()
     // A date asks the engine for the payment that clears it by then; otherwise more each month.
@@ -172,6 +172,8 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
                     Figure(stringResource(R.string.loan_interest_rate), Money.ltr("${rateText(rateIn(terms, today.take(7)))}%"), Modifier.weight(1f))
                     Figure(stringResource(R.string.loan_monthly_payment), money(regular, currency), Modifier.weight(1f))
                 }
+                // A6-F8: "Owed" (and the total cost from it) includes what's estimated but not saved.
+                LoanQuote.owedIncludes(quote, currency)?.let { Text(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
                 if (quote != null && !quote.isNull("funded") && !quote.isNull("remaining")) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
                     Figure(stringResource(R.string.payoff_set_aside), stringResource(R.string.payoff_set_aside_of, money(quote.optLong("funded"), currency),
                         money(quote.optLong("funded") + quote.optLong("remaining"), currency)), Modifier.weight(1f))

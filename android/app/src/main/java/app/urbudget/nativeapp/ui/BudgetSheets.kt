@@ -1250,8 +1250,9 @@ internal fun BudgetPlanningDialog(budget: JSONObject, month: String, vm: BudgetV
 
 /**
  * A linked loan goal's target in the category sheet (funding.rs EffectiveTarget): the plan's
- * amount, earlier months' unpaid minimums, this month's minimum and extras, and what a later
- * month's money holds for an earlier due date. CategoryRow.tsx / BudgetInspector.tsx on desktop.
+ * amount and, under it, its parts (paid, minimum, extras), which add up to it; then earlier
+ * months' unpaid installments, asked for on top (A6-F74); and what a later month's money holds
+ * for an earlier due date. CategoryRow.tsx / BudgetInspector.tsx on desktop.
  */
 @Composable
 private fun LinkedTargetRows(e: JSONObject, currency: String, open: () -> Unit) {
@@ -1260,20 +1261,24 @@ private fun LinkedTargetRows(e: JSONObject, currency: String, open: () -> Unit) 
         ListRow(stringResource(R.string.target_loan_plan), subtitle = stringResource(R.string.target_loan_membership), onClick = open)
         return
     }
-    val parts = listOfNotNull(
-        (long("arrears") to R.string.target_loan_unpaid_earlier).takeIf { it.first > 0 },
-        (long("required") to R.string.target_loan_minimum).takeIf { it.first > 0 },
-        (long("scheduledExtra") to R.string.target_loan_scheduled_extra).takeIf { it.first > 0 },
-        (long("unscheduledExtra") to if (e.optBoolean("snoozed")) R.string.target_loan_extra_snoozed else R.string.target_loan_extra).takeIf { it.first > 0 },
-    )
+    val parts = EffectiveTargets.planParts(e).map { (key, amount) ->
+        amount to when (key) {
+            "paid" -> R.string.target_loan_paid
+            "required" -> R.string.target_loan_minimum
+            "scheduledExtra" -> R.string.target_loan_scheduled_extra
+            else -> if (e.optBoolean("snoozed")) R.string.target_loan_extra_snoozed else R.string.target_loan_extra
+        }
+    }
+    val earlier = EffectiveTargets.earlier(e)
     val held = long("heldForEarlier").takeIf { it > 0 && e.optString("heldUntil").isNotEmpty() }
     ListRow(stringResource(R.string.target_loan_plan), subtitle = held?.let {
         stringResource(R.string.target_loan_held, money(it, currency), Money.date(e.optString("heldUntil")), money(maxOf(0L, long("free")), currency))
-    }, value = money(long("amount"), currency), onClick = open, divider = parts.isNotEmpty())
+    }, value = money(long("amount"), currency), onClick = open, divider = parts.isNotEmpty() || earlier > 0)
     parts.forEachIndexed { i, (amount, label) ->
-        ListRow(stringResource(label), value = money(amount, currency), divider = i < parts.lastIndex,
-            titleColor = if (label == R.string.target_loan_unpaid_earlier) ur.warning else ur.text)
+        ListRow(stringResource(label), value = money(amount, currency), divider = i < parts.lastIndex || earlier > 0)
     }
+    if (earlier > 0) ListRow(stringResource(R.string.target_loan_unpaid_earlier), subtitle = stringResource(R.string.target_loan_unpaid_earlier_detail),
+        value = money(earlier, currency), titleColor = ur.warning)
     if (e.optBoolean("overdue") && long("unmetRequired") > 0)
         Text(stringResource(R.string.target_loan_past_due), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = ur.warning, style = MaterialTheme.typography.bodySmall)
 }

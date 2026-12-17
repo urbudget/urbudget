@@ -53,6 +53,21 @@ internal object LoanQuote {
         return params
     }
 
+    /**
+     * What every screen calls "Owed" (A6-F8): the quote's, which adds the estimated interest and
+     * fees of paid installments with no saved charge to the register's balance; that balance until
+     * the quote is in.
+     */
+    fun owed(quote: JSONObject?, balance: Long): Long = quote?.optLong("owed") ?: maxOf(0L, -balance)
+
+    /** Why "Owed" is more than the register's balance: the estimate it includes, or null when there's none. */
+    fun owedIncludes(quote: JSONObject?, currency: String): String? =
+        quote?.optLong("estimatedCharges")?.takeIf { it > 0 }?.let { Words[R.string.loan_owed_includes, money(it, currency)] }
+
+    /** What a previewed payment brings with it (its installments' interest and fees), or null when nothing. */
+    fun chargesAdded(payment: JSONObject, currency: String): String? =
+        payment.optLong("charges").takeIf { it > 0 }?.let { Words[R.string.payoff_charges_added, money(it, currency)] }
+
     /** Why a loan has no estimate, as a sentence. */
     fun unavailable(code: String): String = Words[when (code) {
         "noLoan" -> R.string.payoff_unavailable_no_loan

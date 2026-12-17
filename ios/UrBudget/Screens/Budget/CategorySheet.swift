@@ -106,6 +106,9 @@ struct CategorySheet: View {
     /// month, so the keypad opens with its chips; they come in together, once all are worked out,
     /// rather than one chip at a time each pushing the rest along.
     @State private var suggestions = Loaded<[String: Int64]>()
+    /// The engine's quote for today of each loan this category pays (loanSummary), so its "Still
+    /// owed" is the figure the loan's own screens show (A6-F8).
+    @State private var loanQuotes = Loaded<[String: JSON]>()
     private struct SuggestionScope: Hashable {
         var category: String
         var month: String
@@ -160,6 +163,9 @@ struct CategorySheet: View {
                   version: "\(store.version)|\(editingAssigned)", into: $suggestions) { [categoryId, editingAssigned] in
             try await loadSuggestions(categoryId, editing: editingAssigned)
         }
+        .loadPage("category.loans", scope: categoryId, version: DayVersion(store.version), into: $loanQuotes) { [categoryId] in
+            await loadLoanQuotes(categoryId)
+        }
         .modifier(CategorySheetOpens(categoryId: categoryId, noting: $noting, lesson: $lesson, paying: $paying, loanFor: $loanFor))
         .task(id: "\(store.version)|\(store.month)|\(categoryId)") {
             let next = await Guide.explain(store, ["kind": "category", "id": .string(categoryId)])
@@ -197,16 +203,29 @@ struct CategorySheet: View {
         }
     }
 
+    /// Each loan the category pays, as the engine quotes it today; none for a category that pays no loan.
+    private func loadLoanQuotes(_ categoryId: String) async -> [String: JSON] {
+        let ids = (store.budget?.rows("loans") ?? []).filter { $0.text("categoryId") == categoryId }.map { $0.text("accountId") }
+        var found: [String: JSON] = [:]
+        for id in ids {
+            guard let quote = try? await store.query("loanSummary", LoanQuote.ask(id)) else { continue }
+            guard !Task.isCancelled else { return found }
+            found[id] = quote
+        }
+        return found
+    }
+
     @ViewBuilder private func loanSection(_ terms: JSON, _ account: JSON, _ category: JSON, _ currency: String) -> some View {
         let id = account.text("id")
         let balance = store.summary?.rows("accounts").first { $0.text("id") == id }?.long("balance") ?? account.long("openingBalance")
-        let owed = max(0, -balance)
+        let quote = loanQuotes.value?[id]
+        let owed = max(0, LoanQuote.owed(quote, balance: balance))
         let plan = LoanQuote.plan(store.budget, id)
         // A plan's monthly amount is the payment (brief 06); the loan's terms' otherwise.
         let payment = plan?.long("acceptedMonthly") ?? terms.long("monthlyPayment")
         let targeted = category.long("target") == payment && category["goal"].text("goal_type") == "DEBT"
         Section {
-            ValueRow(title: String(localized: "Still owed"), value: money(owed, currency))
+            ValueRow(title: String(localized: "Still owed"), value: money(owed, currency), subtitle: LoanQuote.owedIncludes(quote, currency))
             ValueRow(title: String(localized: "Monthly payment"), value: money(payment, currency))
             Button { loanFor = id } label: { Label("Loan details & payoff", systemImage: "percent") }
             if category["goal"].text("goal_type") == "LOAN" || plan != nil {
@@ -1381,8 +1400,9 @@ private struct DeleteCategoryView: View {
 }
 
 /// A linked loan goal's target in the category sheet (funding.rs EffectiveTarget): the plan's
-/// amount, earlier months' unpaid minimums, this month's minimum and extras, and what a later
-/// month's money holds for an earlier due date. BudgetInspector.tsx on desktop.
+/// amount and, under it, its parts (paid, minimum, extras), which add up to it; then earlier
+/// months' unpaid installments, asked for on top (A6-F74); and what a later month's money holds
+/// for an earlier due date. BudgetInspector.tsx on desktop.
 private struct LinkedTargetRows: View {
     let target: JSON
     let currency: String
@@ -1397,22 +1417,26 @@ private struct LinkedTargetRows: View {
             NavigationLink(value: CategoryRoute.target) {
                 ValueRow(title: String(localized: "Loan plan"), value: money(target.long("amount"), currency), subtitle: held)
             }
-            if target.long("arrears") > 0 {
-                ValueRow(title: String(localized: "Unpaid from earlier months"), value: money(target.long("arrears"), currency), color: .urWarning)
+            ForEach(EffectiveTarget.planParts(target), id: \.key) { part in
+                ValueRow(title: title(part.key), value: money(part.amount, currency))
             }
-            if target.long("required") > 0 {
-                ValueRow(title: String(localized: "Minimum payment"), value: money(target.long("required"), currency))
-            }
-            if target.long("scheduledExtra") > 0 {
-                ValueRow(title: String(localized: "Scheduled extra"), value: money(target.long("scheduledExtra"), currency))
-            }
-            if target.long("unscheduledExtra") > 0 {
-                ValueRow(title: target.flag("snoozed") ? String(localized: "Extra payment (snoozed)") : String(localized: "Extra payment"),
-                         value: money(target.long("unscheduledExtra"), currency))
+            let earlier = EffectiveTarget.earlier(target)
+            if earlier > 0 {
+                ValueRow(title: String(localized: "Unpaid from earlier months"), value: money(earlier, currency),
+                         subtitle: String(localized: "On top of this month's plan"), color: .urWarning)
             }
             if target.flag("overdue") && target.long("unmetRequired") > 0 {
                 Text("A minimum payment is past due.").font(.footnote).foregroundStyle(Color.urWarning)
             }
+        }
+    }
+
+    private func title(_ part: String) -> String {
+        switch part {
+        case "paid": return String(localized: "Paid this month")
+        case "required": return String(localized: "Minimum payment")
+        case "scheduledExtra": return String(localized: "Scheduled extra")
+        default: return target.flag("snoozed") ? String(localized: "Extra payment (snoozed)") : String(localized: "Extra payment")
         }
     }
 

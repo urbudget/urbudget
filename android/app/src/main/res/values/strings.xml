@@ -1354,6 +1354,8 @@
     <string name="loan_pay_title">Pay %1$s</string>
     <string name="loan_pay_amount">Pay %1$s</string>
     <string name="loan_owed_on_loan">Owed on the loan</string>
+    <!-- Under a loan's "Owed": %1$s of it is estimated interest and fees not saved in its register yet (A6-F8). -->
+    <string name="loan_owed_includes">Includes %1$s of estimated interest and fees.</string>
     <string name="loan_monthly_payment">Monthly payment</string>
     <string name="loan_needs_cash_account">Add a cash account in your budget to pay the loan from.</string>
     <!-- A span of time: the years (%1$s) and the months (%2$s). -->
@@ -3687,6 +3689,10 @@
     <!-- %1$s: a loan account's name. -->
     <string name="target_open_planner_for">Open planner for %1$s</string>
     <string name="target_loan_unpaid_earlier">Unpaid from earlier months</string>
+    <!-- Under "Unpaid from earlier months": it isn't part of the plan's amount above (A6-F74). -->
+    <string name="target_loan_unpaid_earlier_detail">On top of this month\'s plan</string>
+    <!-- The part of this month's plan already paid. -->
+    <string name="target_loan_paid">Paid this month</string>
     <string name="target_loan_minimum">Minimum payment</string>
     <string name="target_loan_scheduled_extra">Scheduled extra</string>
     <string name="target_loan_extra">Extra payment</string>
@@ -4130,6 +4136,8 @@
     <string name="payoff_applied">%1$s for the installment due %2$s</string>
     <string name="payoff_applied_extra">%1$s for the installment due %2$s, %3$s extra</string>
     <string name="payoff_applied_principal">%1$s extra principal</string>
+    <!-- A previewed payment's line: %1$s of interest and fees comes with it, saved with it (A6-F8). -->
+    <string name="payoff_charges_added">Interest and fees added: %1$s</string>
     <string name="payoff_owed_after">Owed after: %1$s</string>
     <string name="payoff_costs_line">The %1$s of interest and fees is its own line, spending the category; the rest goes to the loan.</string>
     <string name="payoff_costs_less">Enter interest and fees as less than the payment.</string>
