@@ -3733,5 +3733,7 @@
     <string name="bank_suggested_scheduled">Suggested: scheduled transaction</string>
     <string name="bank_suggested_transfer">Suggested: same transfer</string>
     <!-- A chip on a bank text's row: the subcategory beside its category comes from one of the person's payee rules. -->
-    <string name="sms_label_from_rule">From a payee rule</string>
+    <string name="sms_label_from_rule">From rule</string>
+    <!-- A button chip on a bank text's row that adds it under its category alone, without the subcategory shown. -->
+    <string name="sms_label_none">No subcategory</string>
 </resources>

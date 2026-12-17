@@ -233,6 +233,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                 changeNow.value { it.edit(item.index) { json -> json.getJSONObject("transaction").put("amount", smsDecimal(if (out) -cents else cents)) } }
             },
             dismiss = { index -> changeNow.value { it.copy(dismissed = it.dismissed + index) } },
+            pick = { item, pick -> changeNow.value { it.labelled(item, pick) } },
         )
     }
 
@@ -442,7 +443,9 @@ internal class SmsRowNames(val currency: String, val accounts: Map<String, Strin
 /** What a row's taps do, the same for every row: by the item's index, or the item itself. */
 @Stable
 internal class SmsRowActions(val show: (Int) -> Unit, val tick: (SmsItem, Boolean) -> Unit, val decide: (Int, String) -> Unit, val open: (Int) -> Unit,
-                             val enterAmount: (SmsItem, Long) -> Unit, val dismiss: (Int) -> Unit)
+                             val enterAmount: (SmsItem, Long) -> Unit, val dismiss: (Int) -> Unit,
+                             /** The subcategory picker's answer for a row (brief 03a's callback contract). */
+                             val pick: (SmsItem, SmsSubcategoryPick) -> Unit = { _, _ -> })
 
 /** Rows under the day they're dated, in the order they come. */
 internal fun smsByDay(rows: List<SmsItem>): List<Pair<String, List<SmsItem>>> = rows.groupBy { it.transaction?.text("date").orEmpty() }.toList()
@@ -786,6 +789,9 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
                     else if (t.text("kind") != "transfer" && !matching) TagChip(category ?: stringResource(if (t.optBoolean("unassigned") || names.income(t.text("accountId"), amount)) R.string.category_unassigned else R.string.sms_uncategorized),
                         fill = if (category == null) (if (checkCategory) ur.warningSoft else ur.zeroSoft) else ur.accentSoft, color = if (category == null) (if (checkCategory) ur.warning else ur.text2) else ur.accent)
                     if (child != null && label?.source == "rule" && !matching) TagChip(stringResource(R.string.sms_label_from_rule), Modifier.testTag("sms-rule-child:${item.index}"))
+                    // The category alone, on purpose: the analysis stays as it was, and the choice stays with this row.
+                    if (child != null && !matching) TagChip(stringResource(R.string.sms_label_none),
+                        Modifier.testTag("sms-no-child:${item.index}").clickable(enabled = enabled, role = Role.Button) { actions.pick(item, SmsSubcategoryPick.ParentOnly) }, color = ur.accent)
                     if (item.disposition == "pending") TagChip(stringResource(R.string.sms_hold))
                     if (item.early && !matching) TagChip(stringResource(R.string.sms_before_start), fill = ur.warningSoft, color = ur.warning)
                     // Found from where such money usually goes, or from what the text says the account is: worth a look.
