@@ -34,6 +34,7 @@ import { reportTransactionIds, type LineQuery } from "./reports/TransactionsDial
 import { BulkBar, RegisterToolbar, anyFilter, emptyFilters, type Filters } from "./RegisterToolbar";
 import { SavedViewsButton, useToday } from "./SavedViewsButton";
 import { relativePreset, type ViewScope, type ViewState } from "./savedViews";
+import type { HandoffChip } from "./registerHandoff";
 import { rangeFor } from "./ui/DatePickers";
 import {
   ClearedMark,
@@ -86,6 +87,16 @@ export type RegisterFilter = {
   uncategorized?: boolean;
   /** A saved view opened from another account's register (savedViews.ts). */
   view?: { id: string; state: ViewState };
+  /**
+   * Search's Transaction row (registerHandoff.ts): scroll to it, highlight it for a moment and
+   * expand these lines (`{id}:{ordinal}`). Never selects it or opens an editor.
+   */
+  inspect?: { id: string; lines: string[]; revision?: string };
+  /**
+   * Search's temporary view (registerHandoff.ts), never restored or saved: exactly `ids` when
+   * given (none: an empty view), else what `text` and `chips` match.
+   */
+  transient?: { text: string; chips: HandoffChip[]; ids?: string[]; lines: string[]; revision?: string };
 };
 type Edit = (fn: (b: Budget) => void) => void;
 type Transform = (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
