@@ -169,7 +169,8 @@ struct PayeesView: View {
                 Notice(text: String(localized: "The rules would rename or categorize \(transactionCount(pending)) you already have."), tone: "info",
                        icon: "wand.and.stars", action: String(localized: "Apply")) { reapply(pending) }
             }
-            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+            // The card's own width, as the cards under it and the bank review's notices.
+            .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
         }
         if all.isEmpty {
@@ -323,7 +324,7 @@ private struct PayeeEditor: View {
                     }
                     ChildChoice(budget: store.budget, category: category, child: $child, label: String(localized: "Default subcategory"))
                     if !category.isEmpty {
-                        Button("Clear default category") { category = "" }
+                        Button { category = "" } label: { Label("Clear default category", systemImage: "xmark.circle") }
                     }
                 } footer: {
                     Text("Filled in when you enter a transaction for this payee. Without one, the category you used last time is suggested.")
@@ -686,7 +687,7 @@ private struct PayeeRuleEditor: View {
                     }
                     ChildChoice(budget: store.budget, category: category, child: $child, label: String(localized: "Subcategory"))
                     if !category.isEmpty {
-                        Button("Keep the category instead") { category = "" }
+                        Button { category = "" } label: { Label("Keep the category instead", systemImage: "xmark.circle") }
                     }
                 } footer: {
                     status
@@ -888,19 +889,24 @@ private struct ChildChoice: View {
         let saved = child.isEmpty ? nil : index.get(child)
         let available = child.isEmpty || active.contains { $0.id == child }
         if !active.isEmpty || !available {
-            Picker(label, selection: $child) {
+            // In the icon column, as the Category row above it (A6-F96).
+            Picker(selection: $child) {
                 Text("No subcategory").tag("")
                 ForEach(active, id: \.id) { Text($0.name).tag($0.id) }
                 if !available { Text(saved?.name ?? String(localized: "Deleted subcategory")).tag(child) }
+            } label: {
+                Label { Text(label) } icon: { Image(systemName: "arrow.turn.down.right").foregroundStyle(.secondary) }
             }
             if !available {
                 let parent = planningCategoryName(budget, category) ?? ""
-                Group {
+                Label {
                     if let saved {
                         Text("Needs updating: \(saved.name) can't be chosen any more, so \(parent) alone is filled in.")
                     } else {
                         Text("Needs updating: its subcategory no longer exists, so \(parent) alone is filled in.")
                     }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
                 }
                 .font(.footnote).foregroundStyle(Color.urWarning)
             }

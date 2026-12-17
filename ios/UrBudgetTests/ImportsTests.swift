@@ -489,12 +489,14 @@ final class BankStatementTests: XCTestCase {
         let row = try XCTUnwrap(rows.first)
         let at = try XCTUnwrap(row.options.firstIndex { $0.id == "new" })
         XCTAssertEqual(row.options[at + 1].id, "schedule")
-        XCTAssertTrue(row.options[at + 1].label.hasPrefix("Add as the scheduled Rent due "), row.options[at + 1].label)
+        // The choice, and under it which occurrence, so the date is never cut away (A6-F26).
+        XCTAssertEqual(row.options[at + 1].label, "Add as the scheduled transaction")
+        XCTAssertEqual(row.options[at + 1].detail, "Rent · due \(Money.date("2027-01-05"))")
         XCTAssertEqual(row.decision(nil), "new")
         let sent = BankReview.choices(rows, [0: "schedule"], allowIdlessDuplicate: false)
         XCTAssertEqual(sent[0]["action"].string, "schedule")
         XCTAssertEqual(sent[0]["row"]["scheduleLink"]["scheduleId"].string, "rent")
-        XCTAssertTrue(BankStatementText.scheduleLink(["scheduledDate": "2027-01-05"]).hasPrefix("Add as the scheduled transaction due "))
+        XCTAssertEqual(BankStatementText.scheduleLink(["scheduledDate": "2027-01-05"]).detail, "due \(Money.date("2027-01-05"))")
     }
 
     func testTheAssistantsFixesSayWhichAppliedAndWhyOthersDidnt() throws {

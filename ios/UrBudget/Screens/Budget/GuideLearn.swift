@@ -138,6 +138,9 @@ struct GuideLearnView: View {
                 learnRow(String(localized: "Start the check-in"), detail: String(localized: "Five steps, about ten minutes."), symbol: "checklist")
             }
             Toggle(isOn: Binding(get: { on }, set: { setReminder($0) })) {
+                // In the icon column, as the row above it (A6-F96).
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: "bell").foregroundStyle(Color.urAccent).frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Weekly check-in reminder")
                     Text(reminderWhen(time, calendar: calendar)).font(.footnote).foregroundStyle(Color.secondary)
@@ -150,6 +153,7 @@ struct GuideLearnView: View {
                             .font(.footnote).foregroundStyle(Color.urWarning).fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 2)
                     }
+                }
                 }
             }
             if on {
@@ -167,10 +171,13 @@ struct GuideLearnView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                // The reminder's day and time start at its words, past the icon column.
+                .padding(.leading, 40)
                 DatePicker(String(localized: "Time", comment: "The weekly check-in reminder's time of day, beside the picker that chooses it."),
                            selection: Binding(get: { time.date(calendar) }, set: { changeReminder(time.with(time: $0, calendar)) }),
                            displayedComponents: .hourAndMinute)
                     .environment(\.locale, .app)
+                    .padding(.leading, 40)
             }
         } header: {
             Text("Weekly check-in")
@@ -185,7 +192,9 @@ struct GuideLearnView: View {
     private func reminderWhen(_ time: GuideReminder.Time, calendar: Calendar) -> String {
         let day = calendar.standaloneWeekdaySymbols[GuideReminder.Time.apple(iso: time.weekday) - 1]
         let clock = time.date(calendar).formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar).locale(.app))
-        return String(localized: "Weekly on \(day) at \(clock), on this phone.")
+        // An iPad isn't a phone (A6-F56); the phone keeps its words.
+        return UIDevice.current.userInterfaceIdiom == .pad ? String(localized: "Weekly on \(day) at \(clock), on this device.")
+            : String(localized: "Weekly on \(day) at \(clock), on this phone.")
     }
 
     /// Once it's on and allowed, the next time it's planned for on this phone's clock.

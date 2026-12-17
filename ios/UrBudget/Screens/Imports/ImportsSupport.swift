@@ -204,12 +204,12 @@ enum BankStatementText {
         return String(localized: "Refund of \(payee) · \(amount) on \(date) · \(name)")
     }
 
-    /// Adding a row as a schedule's occurrence not entered yet ("Add as the scheduled Rent due 5 Jan 2027").
-    static func scheduleLink(_ link: JSON) -> String {
-        let date = Money.date(link.text("scheduledDate"))
+    /// Adding a row as a schedule's occurrence not entered yet: the choice, and which occurrence
+    /// under it ("Rent · due 5 Jan 2027"), so a long payee never cuts the date away.
+    static func scheduleLink(_ link: JSON) -> (label: String, detail: String) {
+        let due = String(localized: "due \(Money.date(link.text("scheduledDate")))")
         let payee = link.text("payee")
-        return payee.isEmpty ? String(localized: "Add as the scheduled transaction due \(date)")
-                             : String(localized: "Add as the scheduled \(payee) due \(date)")
+        return (String(localized: "Add as the scheduled transaction"), payee.isEmpty ? due : ImportsText.line([payee, due]))
     }
 
     /// A lender's row on a planned loan's account, imported as new (`bank_import::StatementCharge`): the installment it's

@@ -479,7 +479,13 @@ struct TransactionEditor: View {
                     }
                 }
             } message: {
-                Text("Both sides of a transfer will be removed. You can undo the change.")
+                // Transfers only: a purchase has no other side to mention.
+                let saved = original ?? [:]
+                if !saved.text("transferAccountId").isEmpty || saved.rows("splits").contains(where: { !$0.text("transferAccountId").isEmpty }) {
+                    Text("Both sides of a transfer will be removed. You can undo the change.")
+                } else {
+                    Text("You can undo the change.")
+                }
             }
         }
         // The tour is the form's, drawn over it and its bar inside the cover.

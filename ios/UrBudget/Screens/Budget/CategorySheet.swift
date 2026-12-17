@@ -302,8 +302,9 @@ struct CategorySheet: View {
         return AppList {
             Section {
                 VStack(spacing: 4) {
-                    // Beside the budget the bar has no room for a title, so the name leads here.
-                    if close != nil {
+                    // Beside the budget the bar has no room for a title, so the name leads here; so
+                    // does a long name, which the bar between its buttons would cut ("Student & P…").
+                    if close != nil || Self.longName(category.text("name")) {
                         Text(category.text("name")).font(.title3.weight(.semibold)).multilineTextAlignment(.center).padding(.bottom, 4)
                             .accessibilityAddTraits(.isHeader)
                     }
@@ -464,7 +465,7 @@ struct CategorySheet: View {
         .groupedList()
         .tightTop()
         // Beside the budget the name leads the page itself (the bar there often has no room for it).
-        .navigationTitle(close == nil ? category.text("name") : "")
+        .navigationTitle(close == nil && !Self.longName(category.text("name")) ? category.text("name") : "")
         .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Close") { leave() } }
@@ -1384,7 +1385,8 @@ private struct DeleteCategoryView: View {
         let currency = store.currency
         let before = month["before"], after = month["after"]
         Section {
-            figureRow(String(localized: "Ready to Assign"), before.long("readyToAssign"), after.long("readyToAssign"), currency)
+            // The engine's readyToAssign is what the app calls Unassigned everywhere else.
+            figureRow(String(localized: "Unassigned"), before.long("readyToAssign"), after.long("readyToAssign"), currency)
             if replacement != Unassigned {
                 figureRow(destination, before.long("replacement"), after.long("replacement"), currency)
             }
