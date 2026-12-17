@@ -724,7 +724,8 @@ fn run(mut b: Budget, action: &Value) -> Result<Budget, String> {
                         t.transfer_status =
                             t.transfer_account_id.as_ref().map(|_| Cleared::Uncleared);
                         t.extra.remove("source");
-                        t.extra.remove("scheduleId");
+                        // No installment match, charge or schedule occurrence (plan 9.6).
+                        crate::split_identity::forget_match(&mut t);
                         t.extra.remove("bankImportIds");
                         t.extra.remove("bankImportMatches");
                         t.extra.remove("transferSource");
