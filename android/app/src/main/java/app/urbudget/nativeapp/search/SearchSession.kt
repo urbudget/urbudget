@@ -113,10 +113,16 @@ class SearchSession(private val service: SearchService) {
         return SearchReplies.resolved(service.call("search_resolve", JSONObject().put("session", open.session).put("context", context.json()).put("destination", destination.json())) as JSONObject)
     }
 
-    /** The client's own sources: saved views by name and id (their predicates stay here). */
-    fun sources(savedViews: List<SavedViewSource>) {
+    /**
+     * The client's own sources: saved views by name and id (their predicates stay here), and the
+     * attention groups only this client knows (Android's waiting bank messages), each with the
+     * count its own source keeps. The budget's attention groups are the engine's, never counted here.
+     */
+    fun sources(savedViews: List<SavedViewSource>, attention: ClientAttention? = null) {
         val open = opened ?: return
-        service.call("search_sources", JSONObject().put("session", open.session).put("sources", JSONObject().put("savedViews", JSONArray(savedViews.map { it.json() }))))
+        val sources = JSONObject().put("savedViews", JSONArray(savedViews.map { it.json() }))
+        attention?.let { sources.put("attention", it.json()) }
+        service.call("search_sources", JSONObject().put("session", open.session).put("sources", sources))
     }
 
     /** Releases the index and every private thing the session held. Safe to call twice. */
@@ -126,6 +132,21 @@ class SearchSession(private val service: SearchService) {
         opened = null; context = null; request++
         runCatching { service.call("search_close", JSONObject().put("session", open.session)) }
     }
+}
+
+/**
+ * `ClientAttentionState` (contract section 1, `search_sources`): only this client's own groups. On
+ * Android that's the bank messages waiting for review, opened by `bankMessages.pending` with the
+ * [handle] given here and revalidated on opening.
+ */
+data class ClientAttention(val profileId: String, val budgetId: String, val sourceRevision: String, val asOf: String, val groups: List<Group>) {
+    data class Group(val kind: String, val availability: String, val count: Int?, val handle: String) {
+        fun json(): JSONObject = JSONObject().put("kind", kind).put("availability", availability).put("handle", handle)
+            .put("destination", JSONObject().put("key", "bankMessages.pending").put("args", JSONObject().put("handle", handle)))
+            .also { json -> count?.let { json.put("count", it) } }
+    }
+    fun json(): JSONObject = JSONObject().put("profileId", profileId).put("budgetId", budgetId).put("sourceRevision", sourceRevision).put("asOf", asOf)
+        .put("groups", JSONArray(groups.map { it.json() }))
 }
 
 /** A saved view as search lists it: name, id, its account and whether it can't run as saved. */

@@ -289,7 +289,8 @@ internal fun ListDetail(list: @Composable () -> Unit, detail: @Composable () -> 
     val split = LocalSplitList.current
     if (split == null) single()
     else Row(Modifier.fillMaxSize()) {
-        Box(Modifier.width(split.list).fillMaxHeight()) { list() }
+        // Search UrBudget is on the active browsing pane's bar: the detail's, not the list's beside it.
+        Box(Modifier.width(split.list).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(LocalSearchHere provides false) { list() } }
         Spacer(Modifier.width(split.gap))
         Box(Modifier.weight(1f).fillMaxHeight()) { detail() }
     }

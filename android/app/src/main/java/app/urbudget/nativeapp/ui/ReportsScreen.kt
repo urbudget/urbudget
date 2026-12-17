@@ -198,6 +198,9 @@ private val ReportList = listOf(
     ReportInfo("forecast", R.string.report_forecast, R.string.reports_ask_forecast, Icons.Outlined.Timeline),
 )
 
+/** A report to open from search: a view (null for the overview) and its months. */
+internal data class ReportRequest(val key: Int, val view: String?, val from: String?, val to: String?)
+
 /** What each view is called on its report's switch: short, since the report's name says the rest. */
 private val ViewLabels = mapOf(
     "categories" to R.string.category_label, "payees" to R.string.payee_label, "trends" to R.string.reports_trends_short, "calendar" to R.string.reports_calendar_short,
@@ -311,7 +314,8 @@ private class FigureCache {
 @Composable
 internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSONObject?, month: String, onMonth: (String) -> Unit, vm: BudgetViewModel,
                            bar: @Composable RowScope.() -> Unit, openRegister: ((RegisterTarget) -> Unit)? = null,
-                           setUpHoldings: ((String) -> Unit)? = null, editing: Boolean = false, returned: Int = 0, editTransaction: (JSONObject) -> Unit) {
+                           setUpHoldings: ((String) -> Unit)? = null, editing: Boolean = false, returned: Int = 0, request: ReportRequest? = null,
+                           editTransaction: (JSONObject) -> Unit) {
     // The open view, by its id: one of the reports there were, so a place saved before still lands on its view.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var lastViews by rememberSaveable { mutableStateOf("") }
@@ -337,6 +341,17 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
     }
     // The Investments report is there only while an account has holdings; left open, it goes with them.
     val holdings = remember(budget) { holdingAccountIds(budget).isNotEmpty() }
+    // A report search opened (Request 57): its view, over its months when it has them. Taken once.
+    var requestDone by remember { mutableIntStateOf(0) }
+    LaunchedEffect(request?.key) {
+        val asked = request?.takeIf { it.key != requestDone } ?: return@LaunchedEffect
+        requestDone = asked.key
+        val view = asked.view ?: return@LaunchedEffect overview()
+        if (reportPlace(view) == null) return@LaunchedEffect overview()
+        val from = asked.from?.take(7); val to = asked.to?.take(7)
+        if (from != null && to != null && rangeApplies(view)) range = MonthRange(RangePreset.Custom, from, to)
+        chooseView(view)
+    }
     // An account's Holdings page, opened from a report (an account's row, or one on a holding's page):
     // a page of Reports' own, over the report, which stays just as it was under it (its place in the
     // list, what's pinned and open, the page it was opened on), so Back comes straight back to it.

@@ -413,7 +413,11 @@ internal fun PhoneTopBar(title: String? = null, subtitle: String? = null, onBack
                 leading?.invoke()
             }
             Box(Modifier.align(Alignment.Center)) { center() }
-            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
+            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                actions()
+                // Search UrBudget (Request 57): the last place on every browsing bar, after ⋯.
+                if (LocalSearchHere.current) SearchLauncher()
+            }
         } else Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onBack != null) RoundIconButton(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.common_back), onBack)
             leading?.invoke()
@@ -428,6 +432,8 @@ internal fun PhoneTopBar(title: String? = null, subtitle: String? = null, onBack
                 subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             actions()
+            // Search UrBudget (Request 57): the last place on every browsing bar, after ⋯.
+            if (LocalSearchHere.current) SearchLauncher()
         }
     }
 }

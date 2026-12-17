@@ -198,6 +198,11 @@ private fun ScheduleRow(line: ScheduleItem, modifier: Modifier, divider: Boolean
  * Settings as the desktop arranges them for a phone: the budget's name and formats, appearance and
  * the preferences that mean something here, then backups, imports and the rest.
  */
+private const val SETTINGS_PAGE = "Settings & data"
+/** Search's anchors on Settings (SearchRoutes), and the list item each section's title is: formats and flag names, appearance, language, preferences, backups, imports, More, privacy. */
+private val SettingsAnchors = listOf("formats", "flagNames", "appearance", "language", "preferences", "backups", "imports", "more", "privacy")
+private val SettingsAnchorItems = listOf(0, 0, 2, 4, 6, 9, 11, 13, 15)
+
 @Composable
 private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: BudgetViewModel, exportFile: () -> Unit, importFile: () -> Unit, restore: (() -> Unit)?,
                          edit: (String, JSONObject?) -> Unit) {
@@ -208,7 +213,16 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
     var language by remember { mutableStateOf(AppLanguage.choice()) }
     var dialog by remember { mutableStateOf("") }
     val flagNames = remember(budget) { budget.optJSONObject("flagNames")?.let { names -> flagColors.mapNotNull { names.text(it).ifBlank { null } } }.orEmpty() }
-    PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // A setting search opened (Request 57): its section scrolled to the top once, then the page is the person's.
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val anchors = LocalPageAnchor.current
+    LaunchedEffect(anchors?.key) {
+        val anchor = anchors?.take(SETTINGS_PAGE) ?: return@LaunchedEffect
+        val index = SettingsAnchors.indexOf(anchor).takeIf { it >= 0 } ?: return@LaunchedEffect
+        withFrameNanos { }
+        list.scrollToItem(SettingsAnchorItems[index])
+    }
+    PageList(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SectionTitle(stringResource(R.string.tab_budget)) }
         item {
             ListCard {

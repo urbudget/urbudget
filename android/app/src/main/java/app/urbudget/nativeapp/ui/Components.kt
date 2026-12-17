@@ -24,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.zIndex
@@ -121,7 +123,9 @@ internal fun SectionTitle(title: String, subtitle: String? = null, action: (@Com
 @Composable
 internal fun MonthSelector(month: String, onChange: (String) -> Unit, shown: String = month) {
     var picking by remember { mutableStateOf(false) }
-    Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { picking = true }.padding(horizontal = 10.dp, vertical = 6.dp),
+    // Abbreviated on screen ("Dec 2026"); read out in full.
+    val full = monthLabel(shown)
+    Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { picking = true }.semantics { contentDescription = full }.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         // The next month slides in from the side its arrow is on (mirrored in Arabic); its name is the one
         // drawn from the first frame, in the same frame as its figures.

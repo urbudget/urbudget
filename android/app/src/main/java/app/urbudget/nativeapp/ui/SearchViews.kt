@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -106,6 +107,8 @@ import app.urbudget.nativeapp.NativeServices
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.search.Answer
 import app.urbudget.nativeapp.search.BudgetIdentity
+import app.urbudget.nativeapp.search.ClientAttention
+import app.urbudget.nativeapp.search.SavedViewSource
 import app.urbudget.nativeapp.search.HandlerInfo
 import app.urbudget.nativeapp.search.NativeSearchService
 import app.urbudget.nativeapp.search.QueryLink
@@ -157,6 +160,23 @@ internal data class SearchPlace(
 internal val LocalSearch = staticCompositionLocalOf<SearchController?> { null }
 /** False in a list pane beside its detail, and on a bar that places the magnifier itself: PhoneTopBar adds none there. */
 internal val LocalSearchHere = compositionLocalOf { true }
+
+/**
+ * Where a page search opened should scroll to (a setting's section, a schedule): taken once by the
+ * page it's for. [key] changes with each request.
+ */
+@Stable
+internal class PageAnchor {
+    var key by mutableIntStateOf(0); private set
+    private var page: String? = null
+    private var anchor: String? = null
+    fun ask(page: String, anchor: String?) { this.page = page; this.anchor = anchor; key++ }
+    fun take(page: String): String? = anchor?.takeIf { this.page == page }.also { if (it != null) { anchor = null; this.page = null } }
+}
+internal val LocalPageAnchor = staticCompositionLocalOf<PageAnchor?> { null }
+
+/** A bar too narrow for all its buttons (Budget's on a phone): the assistant moves into ⋯, so Search UrBudget keeps its place. */
+internal val LocalCompactBar = compositionLocalOf { false }
 
 /** Ctrl+K from a hardware keyboard (MainActivity), counted, so each press opens search once. */
 internal object SearchKeys { val requests = MutableStateFlow(0) }
@@ -294,10 +314,15 @@ internal class SearchController(private val scope: CoroutineScope, private val s
         pageAccount = place.account, pageCategory = place.category, dateFormat = place.dateFormat,
     )
 
+    /** The window's own sources, read as a session opens: saved views, and its own attention groups. */
+    var savedViews: () -> List<SavedViewSource> = { emptyList() }
+    var attention: () -> ClientAttention? = { null }
+
     private fun ensureSession(): SearchSession? {
         session?.let { return it }
         val made = SearchSession(service() ?: return null)
-        made.open(context())
+        made.open(context(), runCatching { savedViews() }.getOrDefault(emptyList()))
+        runCatching { attention() }.getOrNull()?.let { mine -> runCatching { made.sources(runCatching { savedViews() }.getOrDefault(emptyList()), mine) } }
         openedFor = Triple(place.budgetId, profile, place.revision)
         session = made
         return made
@@ -404,10 +429,15 @@ internal class SearchController(private val scope: CoroutineScope, private val s
         covered = true
         background.leave()
         revealed.clear()
+        // Kept in memory a minute at most: then the session and everything it showed go, even still in the background.
+        expiry?.cancel()
+        expiry = scope.launch { delay(SearchBackground.LIMIT_MS + 1); if (covered) { if (shown) { shown = false; SearchPresence.open = false }; end() } }
     }
+    private var expiry: Job? = null
 
     /** Back in front: expired after a minute away; else the identity is checked and results refreshed before the cover comes off. */
     fun resume(budgetId: String?, nextProfile: String) {
+        expiry?.cancel(); expiry = null
         if (!covered) return
         val expired = background.back()
         val opened = openedFor
@@ -650,7 +680,7 @@ private fun Results(search: SearchController, listState: LazyListState) {
             val open = search.expanded == group.kind
             val rows = if (open) (search.groupRows?.hits ?: group.hits) else group.hits.take(3)
             item("group:${group.kind}") {
-                Text(stringResource(groupTitle(group.kind)), Modifier.semantics { heading() }.padding(start = 4.dp, top = 6.dp), color = ur.muted, style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(searchGroupTitle(group.kind)), Modifier.semantics { heading() }.padding(start = 4.dp, top = 6.dp), color = ur.muted, style = MaterialTheme.typography.labelLarge)
             }
             if (rows.isEmpty() && group.state != SourceState.Complete) item("group-state:${group.kind}") {
                 StateLine(stringResource(if (group.state == SourceState.Loading) R.string.search_budget_loading else R.string.search_budget_partial))
@@ -678,7 +708,7 @@ private fun StateLine(text: String) {
     Text(text, Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
 }
 
-private fun groupTitle(kind: String) = when (kind) {
+private fun searchGroupTitle(kind: String) = when (kind) {
     "payees" -> R.string.search_group_payees; "transactions" -> R.string.search_group_transactions; "savedViews" -> R.string.search_group_saved_views
     "categories" -> R.string.search_group_categories; "accounts" -> R.string.search_group_accounts; "bills" -> R.string.search_group_bills
     "loans" -> R.string.search_group_loans; "holdings" -> R.string.search_group_holdings; "attention" -> R.string.search_group_attention

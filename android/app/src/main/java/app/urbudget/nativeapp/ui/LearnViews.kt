@@ -145,7 +145,10 @@ internal class GuideHost {
         checkin = true
     }
 
-    fun openLearn(lesson: String? = null, tryIt: Boolean = true) { learn = lesson.orEmpty(); learnTryIt = tryIt }
+    /** Opened from search (Request 57): a preview, which never marks the lesson done or starts practice. */
+    var learnPreview by mutableStateOf(false)
+
+    fun openLearn(lesson: String? = null, tryIt: Boolean = true, preview: Boolean = false) { learn = lesson.orEmpty(); learnTryIt = tryIt; learnPreview = preview }
 }
 
 internal val LocalGuide = staticCompositionLocalOf<GuideHost?> { null }
@@ -187,7 +190,8 @@ private fun DoneTick(done: Boolean, number: Int? = null, label: String? = null) 
  * [start] is the lesson; it offers Try it only when [startTryIt] (not for doing in your own budget).
  */
 @Composable
-internal fun LearnScreen(start: String, currency: String, practice: (String?) -> Unit, showAround: (String) -> Unit, startTryIt: Boolean = true, close: () -> Unit) {
+internal fun LearnScreen(start: String, currency: String, practice: (String?) -> Unit, showAround: (String) -> Unit, startTryIt: Boolean = true,
+                         preview: Boolean = false, close: () -> Unit) {
     val loaded = rememberLearn()
     val prefs = LocalPreferences.current
     ScreenWindow(close) {
@@ -200,11 +204,13 @@ internal fun LearnScreen(start: String, currency: String, practice: (String?) ->
         val title = if (lesson.id == GuideMemory.MINUTE_LESSON) stringResource(R.string.guide_lesson) else lesson.title
         LessonPlayer(lesson, title, { money(it, currency) }, stringResource(R.string.common_done), close = close, finish = close,
             extra = when {
+                // A preview from search starts nothing.
+                preview -> null
                 // Opened from the first month's card, the lesson is done in your own budget, not practice's.
                 lesson.task != null && startTryIt -> stringResource(R.string.guide_try_it) to { practice(lesson.task) }
                 tour != null -> stringResource(R.string.guide_show_around) to { showAround(tour) }
                 else -> null
-            }, reached = { prefs.markLessonDone(lesson.id) })
+            }, reached = { if (!preview) prefs.markLessonDone(lesson.id) })
     }
 }
 
@@ -365,6 +371,8 @@ internal fun LearnPage(practicing: Boolean, openLesson: (String) -> Unit, practi
         }
         item(key = "glossary") { SectionTitle(stringResource(R.string.guide_glossary), stringResource(R.string.guide_glossary_detail)) }
         item(key = "glossary:search") { SearchField(query, { query = it }, stringResource(R.string.guide_glossary_search)) }
+        // The glossary's field stays the glossary's; its words can search all of Learn (Request 57).
+        if (query.isNotBlank()) item(key = "glossary:learn") { SearchEverywhereButton(query, app.urbudget.nativeapp.search.SearchScope.Learn, R.string.search_learn) }
         item(key = "glossary:terms") {
             if (terms.isEmpty()) Text(stringResource(R.string.guide_glossary_none, query.trim()), Modifier.padding(8.dp), color = ur.muted)
             else ListCard(Modifier.animateContentSize()) {
@@ -491,6 +499,10 @@ internal fun PageHelpSheet(page: String, tour: (() -> Unit)?, openLesson: (Strin
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (tour != null) ListCard {
                 ListRow(stringResource(R.string.guide_page_tour), Modifier.testTag("guide-page-tour"), icon = Icons.Outlined.Explore, onClick = tour)
+            }
+            // Help's way into Learn by words: Search UrBudget in its Learn scope (Request 57).
+            LocalSearch.current?.let { search ->
+                ListCard { ListRow(stringResource(R.string.search_learn), icon = Icons.Outlined.Search, onClick = { search.show("", app.urbudget.nativeapp.search.SearchScope.Learn) }) }
             }
             val lessons = remember(learn, page) { learn?.let { PageHelp.lessons(page, it) }.orEmpty() }
             if (lessons.isNotEmpty()) {
