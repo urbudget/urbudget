@@ -395,3 +395,66 @@ fn a_source_that_fails_is_unavailable_not_empty() {
     let bills = group(&a, Kind::OverdueBills);
     assert!(matches!(bills.availability, Availability::Partial | Availability::Unavailable), "{bills:?}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// The counts the desktop's uncategorizedCounts made (uncategorized.test.ts), now this read's.
+
+fn counting(transactions: Value) -> Budget {
+    serde_json::from_value(json!({
+        "schemaVersion": 2, "name": "Test", "currency": "SAR",
+        "accounts": [
+            {"id": "checking", "name": "checking", "kind": "cash", "openingBalance": 0, "archived": false},
+            {"id": "savings", "name": "savings", "kind": "cash", "openingBalance": 0, "archived": false},
+            {"id": "card", "name": "card", "kind": "credit", "openingBalance": 0, "archived": false},
+            {"id": "loan", "name": "loan", "kind": "tracking", "openingBalance": 0, "archived": false}
+        ],
+        "categories": [
+            {"id": "food", "name": "Food", "group": "Everyday", "target": 0},
+            {"id": "pay", "name": "card", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "card"}
+        ],
+        "transactions": transactions,
+        "assignments": []
+    }))
+    .unwrap()
+}
+
+fn tx(id: &str, amount: i64, splits: Value, more: Value) -> Value {
+    let splits: Vec<Value> = splits.as_array().unwrap().iter().map(|s| {
+        let mut line = json!({"categoryId": null, "amount": amount});
+        line.as_object_mut().unwrap().extend(s.as_object().unwrap().clone());
+        line
+    }).collect();
+    let mut t = json!({"id": id, "date": "2026-10-15", "accountId": "checking", "payee": id, "memo": "", "amount": amount,
+        "status": "cleared", "splits": splits, "transferAccountId": null, "transferStatus": null});
+    t.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    t
+}
+
+#[test]
+fn it_counts_them_by_the_budget_account_they_spend() {
+    let b = counting(json!([
+        tx("a", -100, json!([{}]), json!({})),
+        tx("b", -200, json!([{}]), json!({})),
+        tx("c", -300, json!([{}]), json!({"accountId": "card"})),
+        tx("d", 300, json!([{}]), json!({"accountId": "loan", "transferAccountId": "checking"})),
+        tx("e", -400, json!([{"categoryId": "food"}]), json!({})),
+    ]));
+    let set = needs_category(&b, "2026-10-20").unwrap();
+    assert_eq!((set.count, set.amount), (4, 900));
+    assert_eq!(set.by_account, BTreeMap::from([("checking".to_owned(), 3), ("card".to_owned(), 1)]));
+}
+
+#[test]
+fn a_tracking_side_split_counts_once_for_every_account_it_spends_with_no_category() {
+    let b = counting(json!([tx("several payments", 1000, json!([
+        {"categoryId": "food", "amount": 100, "transferAccountId": "card"},
+        {"amount": 200, "transferAccountId": "checking"},
+        {"amount": 300, "transferAccountId": "checking"},
+        {"amount": 400, "transferAccountId": "savings"},
+    ]), json!({"accountId": "loan"}))]));
+    let set = needs_category(&b, "2026-10-20").unwrap();
+    assert_eq!((set.count, set.amount), (1, 900));
+    assert_eq!(set.by_account, BTreeMap::from([("checking".to_owned(), 1), ("savings".to_owned(), 1)]));
+    assert_eq!(set.transactions[0].budget_account_ids, ["checking", "savings"]);
+    assert_eq!(set.transactions[0].lines.iter().map(|l| l.ordinal).collect::<Vec<_>>(), [1, 2, 3]);
+}
