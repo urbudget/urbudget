@@ -284,7 +284,7 @@ struct BankConnectionsView: View {
             }
             Spacer(minLength: 8)
             if !bank["balance"].isNull {
-                Text(money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency")))
+                Text(amounts: money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency")))
                     .monospacedDigit().foregroundStyle(bank.long("balance") < 0 ? Color.urNegative : .primary)
             }
         }
@@ -643,7 +643,7 @@ private struct BankLinkSheet: View {
                 Section {
                     LabeledContent("Bank", value: bank.text("org").isEmpty ? "SimpleFIN" : bank.text("org"))
                     if !bank["balance"].isNull {
-                        LabeledContent("Balance", value: money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency")))
+                        LabeledContent { Text(amounts: money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency"))) } label: { Text("Balance") }
                     }
                 }
                 Section {
