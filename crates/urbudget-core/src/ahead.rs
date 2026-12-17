@@ -196,6 +196,49 @@ pub(crate) fn suggestion(history_months: u32, from_history: i64, target_spending
     }
 }
 
+/// What each of the history months paid planned loans, by category, as Reports count it: each
+/// payment to a loan (a transfer to it, or a split's leg to it) and an interest or fee line split
+/// beside one (`loanCharge` from a sibling). Identified by the payment, not by category, so other
+/// spending in a loan's category, fuel beside the car payment, stays everyday spending (plan 9.8).
+fn loan_payments(b: &Budget, k: &Known, past: &[Month], loans: &HashSet<String>) -> Vec<HashMap<String, i64>> {
+    let mut out = vec![HashMap::<String, i64>::new(); past.len()];
+    if loans.is_empty() || past.is_empty() {
+        return out;
+    }
+    let index: HashMap<&str, usize> = past.iter().enumerate().map(|(i, m)| (m.month.as_str(), i)).collect();
+    let on_budget: HashMap<&str, bool> = b.accounts.iter().map(|a| (a.id.as_str(), a.on_budget())).collect();
+    let on = |id: &str| on_budget.get(id).copied().unwrap_or(false);
+    let payment_categories: HashSet<&str> = b.categories.iter().filter(|c| c.payment_account().is_some()).map(|c| c.id.as_str()).collect();
+    let charge_for_loan = |p: &Split| p.extra.get(crate::loan_records::keys::LOAN_CHARGE)
+        .is_some_and(|c| c["source"] == "sibling" && c["loanAccountId"].as_str().is_some_and(|l| loans.contains(l)));
+    for t in k.entries {
+        let Some(&month) = t.date.get(..7).and_then(|m| index.get(m)) else { continue };
+        // The entry's budget side and the sign it sees, as Spending's (`spending::Scope::side`).
+        let here = on(&t.account_id);
+        let (side, direction) = match t.transfer_account_id.as_deref() {
+            Some(peer) if on(peer) == here => continue,
+            Some(_) if here => (t.account_id.as_str(), 1),
+            Some(peer) => (peer, -1),
+            None if here => (t.account_id.as_str(), 1),
+            None => continue,
+        };
+        if !k.ids.contains(side) {
+            continue;
+        }
+        let to_loan = t.transfer_account_id.as_deref().is_some_and(|peer| loans.contains(peer) || loans.contains(t.account_id.as_str()));
+        for p in t.splits.iter().filter(|p| to_loan || charge_for_loan(p)) {
+            let amount = p.amount * direction;
+            let category = match ledger::classify(t, p, amount) {
+                ledger::Flow::Expense(c) if !payment_categories.contains(c) => c,
+                ledger::Flow::Uncategorized => ledger::UNCATEGORIZED_CATEGORY,
+                _ => continue,
+            };
+            *out[month].entry(category.to_owned()).or_default() -= amount;
+        }
+    }
+    out
+}
+
 /// The average a month over `months`, or 0 with none.
 fn average_of(months: &[Month], pick: impl Fn(&Month) -> i64) -> i64 {
     if months.is_empty() { 0 } else { months.iter().map(pick).sum::<i64>() / months.len() as i64 }
@@ -212,9 +255,10 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
         .filter(|e| k.ids.contains(&e.account_id) && !e.peer_id.as_ref().is_some_and(|p| k.ids.contains(p)))
         .collect();
     // A planned loan's schedule is part of its history below, which comes off once.
-    let (loan_categories, loan_schedules) = crate::funding::loan_categories_and_schedules(b);
+    let schedules = forecast_treatment::schedules(b)?;
+    let loans = &schedules.planned;
     let scheduled_spending: i64 = events.iter()
-        .filter(|e| e.schedule_id.as_ref().is_some_and(|s| !loan_schedules.contains(s))).map(|e| e.spending).sum();
+        .filter(|e| e.schedule_id.as_ref().is_some_and(|s| !loans.schedules.contains(s))).map(|e| e.spending).sum();
     let scheduled_income: i64 = events.iter().filter(|e| e.schedule_id.is_some()).map(|e| e.income).sum();
     let this_key = this_month.format("%Y-%m").to_string();
     let scheduled_income_this_month: i64 = events.iter().filter(|e| e.schedule_id.is_some() && e.date.starts_with(&this_key)).map(|e| e.income).sum();
@@ -234,9 +278,9 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     let (history_spending, history_income) = (average_of(past, |m| m.spending), average_of(past, |m| m.income));
 
     // The plan: targets that are spending, each as a bill on its due dates or spread over the month.
-    // A schedule that repeats in a category already says what it costs and when; a one-off one is
-    // part of its month's bill, as anything entered is, and of a spread target's months.
-    let schedules = forecast_treatment::schedules(b)?;
+    // A schedule that repeats in a category already says what it costs and when, as a planned
+    // loan's plan does for the category it pays from; a one-off one is part of its month's bill,
+    // as anything entered is, and of a spread target's months.
     let mut one_off: HashMap<String, i64> = HashMap::new();
     for e in &events {
         if let (Some(schedule), Some(category)) = (&e.schedule_id, &e.category_id) {
@@ -257,7 +301,7 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
             treatments.push(part);
             continue;
         }
-        if c.target <= 0 || c.payment_account().is_some() || hidden(c) || schedules.repeating.contains(&c.id) {
+        if c.target <= 0 || c.payment_account().is_some() || hidden(c) || schedules.covers(&c.id).is_some() {
             continue;
         }
         let Some(goal) = c.extra.get("goal").filter(|g| g.is_object()) else { continue };
@@ -286,13 +330,17 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
             }
         }
     }
-    // What the history months spent in those categories, which the bills now stand for. (Their
-    // bills themselves can't stand in: they're less what's already spent, and a yearly one would
-    // count as if it came every month.)
-    let history_bills = average_of(past, |m| bill_categories.iter().map(|id| m.categories.get(*id).copied().unwrap_or(0)).sum());
-    // Planned loans' payments, which the plan now stands for, once: loans paid off in the window
-    // included, other spending in a shared category not (only its loan categories count).
-    let history_loans = average_of(past, |m| loan_categories.iter().map(|id| m.categories.get(id).copied().unwrap_or(0)).sum());
+    // Planned loans' payments in the history months, which the plans now stand for: loans paid off
+    // in the window included, other spending in a loan's category not.
+    let paid = loan_payments(b, k, past, &loans.accounts);
+    let months_back = (past.len() as i64).max(1);
+    // What the history months spent in those categories, which the bills now stand for, less any
+    // loan payment in them, which comes off once below. (Their bills themselves can't stand in:
+    // they're less what's already spent, and a yearly one would count as if it came every month.)
+    let history_bills = past.iter().zip(&paid).map(|(m, loan)| bill_categories.iter()
+        .map(|id| m.categories.get(*id).copied().unwrap_or(0) - loan.get(*id).copied().unwrap_or(0)).sum::<i64>())
+        .sum::<i64>() / months_back;
+    let history_loans = paid.iter().map(|loan| loan.values().sum::<i64>()).sum::<i64>() / months_back;
     let today_text = k.today.to_string();
     let through_text = k.through.to_string();
     for p in k.loans.iter().filter(|p| p.date.as_str() <= through_text.as_str() && p.date.as_str() > today_text.as_str()) {

@@ -21,7 +21,7 @@ export type ForecastTreatment = {
   contribution: number;
   oneOff: number;
   /** Why the target counts for nothing whatever the choice; a saved choice then waits. */
-  suppressed?: "schedule" | "hidden";
+  suppressed?: "schedule" | "loan" | "hidden";
   /** What sets everyday spending instead of targets. */
   supersededBy?: "typed" | "history";
   /** A saved choice this target can't have: saving the target removes it. */
@@ -51,9 +51,11 @@ export function treatmentToSave(read: ForecastTreatment | null | undefined, choi
 export function treatmentHelp(read: ForecastTreatment, choice: TreatmentChoice): string {
   if (read.suppressed && read.saved) {
     const name = treatmentName(read.saved);
-    return read.suppressed === "schedule"
-      ? t("Kept as {choice}, but not used now: a repeating schedule in this category already counts in the Forecast.", { choice: name })
-      : t("Kept as {choice}, but not used now: the Forecast leaves out hidden categories.", { choice: name });
+    if (read.suppressed === "schedule")
+      return t("Kept as {choice}, but not used now: a repeating schedule in this category already counts in the Forecast.", { choice: name });
+    if (read.suppressed === "loan")
+      return t("Kept as {choice}, but not used now: a loan's payoff plan pays from this category and already counts in the Forecast.", { choice: name });
+    return t("Kept as {choice}, but not used now: the Forecast leaves out hidden categories.", { choice: name });
   }
   const why =
     read.automaticReason === "savingsGroup"

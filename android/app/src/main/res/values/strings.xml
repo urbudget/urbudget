@@ -3647,6 +3647,7 @@
     <!-- %1$s: the saved treatment, "Everyday spending" or "Money set aside". -->
     <string name="forecast_treatment_dormant_schedule">Kept as %1$s, but not used now: a repeating schedule in this category already counts in the Forecast.</string>
     <string name="forecast_treatment_dormant_hidden">Kept as %1$s, but not used now: the Forecast leaves out hidden categories.</string>
+    <string name="forecast_treatment_dormant_loan">Kept as %1$s, but not used now: a loan\'s payoff plan pays from this category and already counts in the Forecast.</string>
     <string name="forecast_treatment_reset">Reset to Automatic</string>
     <string name="forecast_treatment_resets">Saving resets it to Automatic.</string>
     <string name="forecast_treatment_removed">Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.</string>
