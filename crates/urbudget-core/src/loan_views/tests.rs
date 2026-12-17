@@ -327,3 +327,41 @@ fn the_reshape_sheet_asks_for_the_costs_and_previews_with_the_review_section() {
     legacy.transactions.push(transfer("old", "2026-12-05", 35000));
     assert!(reshape_setup(&legacy, &json!({"loanAccountId": "car", "transactionId": "old", "asOfDate": "2026-12-17"})).is_err());
 }
+
+#[test]
+fn a_lenders_row_becomes_one_installments_statement_split_by_the_person() {
+    let b = planned(plan());
+    let mut b = run_method(b, "loanRecordPayment", &json!({"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000,
+        "date": "2027-01-20", "asOfDate": "2027-01-20"})).unwrap().budget;
+    // 04's lender's row: a debit on the loan that says no month (05's UnknownCharge).
+    b.transactions.push(serde_json::from_value(json!({"id": "lender", "date": "2027-01-22", "accountId": "car", "payee": "Lender", "memo": "",
+        "amount": -6500, "status": "uncleared", "splits": [{"amount": -6500}]})).unwrap());
+    let kept = b.clone();
+    let ask = |extra: Value| {
+        let mut p = json!({"loanAccountId": "car", "transactionId": "lender", "asOfDate": "2027-01-25"});
+        merge(&mut p, &extra);
+        statement_setup(&b, &p)
+    };
+    let setup = ask(json!({})).unwrap();
+    assert_eq!((setup.due_date.as_str(), setup.amount, setup.preview.is_none()), ("2027-01-20", 6500, true), "the nearest installment");
+    assert!(setup.due_dates.contains(&"2027-02-20".to_owned()));
+    let estimate = setup.estimates[0].transaction_id.clone();
+    assert_eq!((setup.estimates.len(), setup.estimates[0].interest), (1, 6000));
+    // Parts that don't add up to the charge preview nothing.
+    assert!(ask(json!({"interest": 6000, "fees": 400})).unwrap().preview.is_none());
+    let answered = ask(json!({"interest": 6000, "fees": 500, "replaces": [estimate]})).unwrap();
+    let preview = answered.preview.unwrap();
+    assert_eq!(preview.owed_before - preview.owed_after, 6000, "the estimate it replaces goes");
+    assert_eq!(b, kept, "nothing saved");
+    // Saved through 05's typed write, the row is the installment's statement and the estimate is gone.
+    let saved = run_method(b.clone(), "loanRepairCharge", &json!({"loanAccountId": "car", "dueDate": "2027-01-20", "action": "useStatement",
+        "transactionId": "lender", "interest": 6000, "fees": 500, "replaces": [estimate]})).unwrap().budget;
+    assert!(!saved.transactions.iter().any(|t| t.id == estimate));
+    let charge = loan_records::header_charge(saved.transactions.iter().find(|t| t.id == "lender").unwrap()).unwrap();
+    assert_eq!((charge.source, charge.due_date.as_str(), charge.interest, charge.fees), (loan_records::ChargeSource::Statement, "2027-01-20", 6000, 500));
+    // Not a debit on the loan, a generated estimate, or another installment's day.
+    assert!(ask(json!({"transactionId": "pay"})).is_err());
+    assert!(ask(json!({"transactionId": estimate})).is_err());
+    assert!(ask(json!({"dueDate": "2027-01-21"})).is_err());
+    assert!(read_method(&b, "loanStatementSetup", &json!({"loanAccountId": "car", "transactionId": "lender", "asOfDate": "2027-01-25"})).is_ok());
+}

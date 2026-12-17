@@ -34,7 +34,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The reads this module answers, through `commands::read`.
-pub const METHODS: &[&str] = &["loanSchedule", "loanPlanSetup", "loanCompare", "loanUncharged", "loanReshapeSetup"];
+pub const METHODS: &[&str] = &["loanSchedule", "loanPlanSetup", "loanCompare", "loanUncharged", "loanReshapeSetup", "loanStatementSetup"];
 
 pub fn read(b: &Budget, method: &str, p: &Value) -> Result<Value, String> {
     let encode = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
@@ -44,6 +44,7 @@ pub fn read(b: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "loanCompare" => encode(serde_json::to_value(compare(b, p)?)),
         "loanUncharged" => Ok(json!({"transactionIds": uncharged(b, p)?})),
         "loanReshapeSetup" => encode(serde_json::to_value(reshape_setup(b, p)?)),
+        "loanStatementSetup" => encode(serde_json::to_value(statement_setup(b, p)?)),
         _ => Err(format!("Unknown engine method: {method}")),
     }
 }
@@ -852,6 +853,82 @@ pub fn reshape_setup(b: &Budget, p: &Value) -> Result<ReshapeSetup, String> {
         cost_lines,
         preview,
     })
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatementSetup {
+    pub transaction_id: String,
+    pub loan_account_id: String,
+    pub date: String,
+    /// The charge: what the lender's row took from the loan.
+    pub amount: i64,
+    /// The installments it can be the statement of, nearest first is `due_date`.
+    pub due_dates: Vec<String>,
+    /// The installment asked about, or the one nearest the charge's date.
+    pub due_date: String,
+    /// Generated estimates of that installment the statement can replace.
+    pub estimates: Vec<EstimateRow>,
+    /// With the parts (`interest`, `fees`, `escrow`, `unclassified`, adding up to `amount`) and
+    /// `replaces`: what `loanRepairCharge`'s `useStatement` would change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ReshapeResult>,
+}
+
+/// `loanStatementSetup` (04's lender's row, 05's `UnknownCharge` review): a debit on a planned loan
+/// that says no month becomes one installment's statement, split by the person into interest, fees,
+/// escrow and other charges, replacing the estimates they choose (`useStatement`). Reads only.
+pub fn statement_setup(b: &Budget, p: &Value) -> Result<StatementSetup, String> {
+    let loan = text(p, "loanAccountId")?;
+    let id = text(p, "transactionId")?;
+    let context = context(p)?;
+    let as_of = context.as_of_date.as_str();
+    let entry = loan_records::loan_for(b, loan).ok_or_else(invalid)?;
+    let plan = entry.plan().ok_or_else(|| t!("Missing plan"))?;
+    let t = b.transactions.iter().find(|t| t.id == id).ok_or_else(invalid)?;
+    let statement = loan_records::header_charge(t);
+    if t.account_id != loan || t.transfer_account_id.is_some() || t.amount >= 0
+        || t.splits.iter().any(|s| crate::ledger::transfer(s).is_some())
+        || statement.as_ref().is_some_and(|c| c.source == loan_records::ChargeSource::Generated)
+    {
+        return Err(invalid());
+    }
+    let timeline = loan_timeline::for_loan(b, loan, as_of.max(t.date.as_str())).map_err(|_| invalid())?;
+    let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+    let on = day(&t.date).ok_or_else(invalid)?;
+    let mut due_dates: Vec<String> = timeline.installments.iter().map(|i| i.due_date.clone())
+        .filter(|d| day(d).is_some_and(|d| (d - on).num_days().abs() <= 62)).collect();
+    due_dates.sort_by_key(|d| day(d).map_or(i64::MAX, |d| (d - on).num_days().abs()));
+    let due = match p.get("dueDate").and_then(Value::as_str) {
+        Some(d) if loan_records::on_plan_calendar(plan, d) => d.to_owned(),
+        Some(_) => return Err(invalid()),
+        None => due_dates.first().cloned().ok_or_else(invalid)?,
+    };
+    let estimates = b.transactions.iter().filter_map(|x| {
+        let ch = loan_records::header_charge(x)?;
+        (ch.source == loan_records::ChargeSource::Generated && ch.loan_account_id == loan && ch.due_date == due).then(|| EstimateRow {
+            transaction_id: x.id.clone(), date: x.date.clone(),
+            interest: ch.interest, fees: ch.fees, escrow: ch.escrow, unclassified: ch.unclassified,
+        })
+    }).collect();
+    let part = |key: &str| p.get(key).and_then(Value::as_i64).unwrap_or(0);
+    let parts = ["interest", "fees", "escrow", "unclassified"].map(part);
+    let amount = t.amount.saturating_abs();
+    // A statement is the whole charge: its parts add up to it, none below nothing.
+    let preview = if parts.iter().all(|x| *x >= 0) && parts.iter().sum::<i64>() == amount && p.get("interest").is_some() {
+        let step = json!({
+            "loanAccountId": loan, "dueDate": due, "action": "useStatement", "transactionId": id,
+            "interest": parts[0], "fees": parts[1], "escrow": parts[2], "unclassified": parts[3],
+            "replaces": p.get("replaces").cloned().unwrap_or(json!([])),
+        });
+        let after = crate::loan_writes::repair_charge(b.clone(), &step)?;
+        let owed = |b: &Budget| loan_reads::summary(b, &json!({"accountId": loan, "asOfDate": as_of})).map(|r| r.owed);
+        Some(ReshapeResult { owed_before: owed(b)?, owed_after: owed(&after)?, section: crate::loan_writes::section(b, &after) })
+    } else {
+        None
+    };
+    due_dates.sort();
+    Ok(StatementSetup { transaction_id: id.to_owned(), loan_account_id: loan.to_owned(), date: t.date.clone(), amount, due_dates, due_date: due, estimates, preview })
 }
 
 #[cfg(test)]
