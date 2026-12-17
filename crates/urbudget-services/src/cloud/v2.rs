@@ -591,6 +591,32 @@ fn decrypt(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Resul
     Ok(budget)
 }
 
+/// `decrypt` of a library budget's cloud copy. One only a newer UrBudget reads is remembered for
+/// the budget, which keeps the copy on this device as it is, across restarts (plan 5.4); one this
+/// build reads again lets the budget be edited again.
+fn decrypt_entry(library: &Library, entry: &budgets::Listing, key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<Budget> {
+    match decrypt(key, account, head, bytes) {
+        Ok(budget) => {
+            forget_newer_cloud_copy(library, &entry.id)?;
+            Ok(budget)
+        }
+        Err(error) => {
+            if crate::format::is_update_required(&error) {
+                library.lock().set_update_required(&entry.id, true)?;
+            }
+            Err(error)
+        }
+    }
+}
+/// This build reads the budget's cloud copy: a mark that a newer UrBudget made it goes.
+fn forget_newer_cloud_copy(library: &Library, id: &str) -> Result<()> {
+    let mut catalog = library.lock();
+    if catalog.cloud_update_required(id)? {
+        catalog.set_update_required(id, false)?;
+    }
+    Ok(())
+}
+
 /// Probe before registering: legacy clients have no accountId and old Workers have no v2 routes.
 /// A known v2 account must never silently fall back to the legacy publication engine.
 pub(super) async fn probe_bootstrap(cloud: &Cloud, library: &Library) -> Result<Option<(String, Value)>> {
@@ -1637,7 +1663,9 @@ fn reenroll_after_reset(
                 if !old {
                     return Ok(AfterReset::Current);
                 }
+                // A copy behind a newer UrBudget's cloud copy is never published as the budget.
                 if entry.status == "conflict"
+                    || store.update_held()
                     || store.sync_blocked()?
                     || store.has_unsaved_draft()
                     || store.read_recovery()?.is_some()
@@ -1824,12 +1852,15 @@ mod reenroll_tests {
         file(&library, &removed).set_sync_blocked(true).unwrap();
         let trashed = synced(&library, "remote-trashed", "1");
         library.lock().set_lifecycle(&trashed, "trashed").unwrap();
+        // Behind a cloud copy a newer UrBudget made: never published as the budget (plan 5.4).
+        let newer = synced(&library, "remote-newer", "1");
+        library.lock().set_update_required(&newer, true).unwrap();
         note(&library, "2");
         // Held back from this pass, so the pass that keeps them as copies is one the app hears from.
-        let mut unresolved = vec![conflict.clone(), draft.clone(), removed.clone()];
+        let mut unresolved = vec![conflict.clone(), draft.clone(), removed.clone(), newer.clone()];
         unresolved.sort();
         assert_eq!(run(&library, "2"), (unresolved, vec![]));
-        for (id, remote) in [(&conflict, "remote-conflict"), (&draft, "remote-draft"), (&removed, "remote-removed")] {
+        for (id, remote) in [(&conflict, "remote-conflict"), (&draft, "remote-draft"), (&removed, "remote-removed"), (&newer, "remote-newer")] {
             assert_untouched(&library, id, remote, "1");
         }
         assert_eq!(row(&library, &trashed).remote_id.as_deref(), Some("remote-trashed"));
@@ -2343,7 +2374,7 @@ async fn process_budget(
     let desired = identity(account, bootstrap, &head)?;
     if entry.missing || entry.availability == "remote" {
         let bytes = transport.download(bootstrap, &head).await?;
-        let budget = decrypt(key, account, &head, &bytes)?;
+        let budget = decrypt_entry(library, entry, key, account, &head, &bytes)?;
         let (path, root) = {
             let catalog = library.lock();
             (catalog.database(&entry.id)?, catalog.data_dir().to_owned())
@@ -2419,6 +2450,8 @@ async fn process_budget(
         return Ok(report_entry(entry,"recovery",Some("This budget was restored or its account key changed. Recover your local changes as a copy before adopting the new version.".into())));
     }
     if binding.remote_version == head.version && !incarnation_changed {
+        // The cloud's copy is the one this device last synced, so it is no newer than this build.
+        forget_newer_cloud_copy(library, &entry.id)?;
         if dirty {
             if bootstrap["entitlement"]["active"] != true {
                 return Ok(report_entry(
@@ -2443,7 +2476,7 @@ async fn process_budget(
         ));
     }
     let bytes = transport.download(bootstrap, &head).await?;
-    let remote = decrypt(key, account, &head, &bytes)?;
+    let remote = decrypt_entry(library, entry, key, account, &head, &bytes)?;
     let mut outcome = report_entry(entry, "downloaded", None);
     let mut changed = false;
     let mut upload = false;
@@ -3042,9 +3075,9 @@ async fn run_inner(
             {
                 Ok(outcome) => outcome,
                 Err(error) if installation_replaced(&error) => return Err(error),
-                // A newer UrBudget made the cloud copy or the file: remembered, never written.
+                // A newer UrBudget made the cloud copy or the file: remembered where it was found
+                // (`decrypt_entry`, `library_api::open_store`), never written.
                 Err(error) if crate::format::is_update_required(&error) => {
-                    library.lock().set_update_required(&entry.id, true)?;
                     report.state = "attention";
                     report_entry(&entry, "update_app", Some(error))
                 }
@@ -3531,5 +3564,60 @@ mod deletion_review_tests {
         assert!(!deletion_conflict_applies(&conflict,&head), "a persisted review marker cannot block a later restore");
         assert!(interrupted_deletion_review(&library,&entry,&head).unwrap().is_none(),
             "an older local delete cannot block a later restored incarnation");
+    }
+}
+#[cfg(test)]
+mod newer_cloud_copy_tests {
+    use super::*;
+
+    /// Plan 5.4 (review A2-F1): the sync pass that finds a cloud copy only a newer UrBudget reads
+    /// marks the budget, and the budget open in this session stops writing at once; the pass that
+    /// reads the cloud's copy again (after this app's update) lets it be edited again.
+    #[test]
+    fn a_cloud_copy_from_a_newer_app_holds_the_budget_until_this_build_reads_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        let call = |method: &str, p: Value| crate::block_on(runtime.dispatch(method, p));
+        let id = call("create_budget", json!({"budget": urbudget_core::test_support::sample()})).unwrap();
+        let id = id.as_str().unwrap().to_owned();
+        call("library_open", json!({"id": id})).unwrap();
+        let entry = runtime.library.lock().list_all().into_iter().find(|e| e.id == id).unwrap();
+        let key: crypto::Key = [7; 32];
+        let context = json!({"format":"v2","accountId":"account","keyGeneration":"7","budgetId":"remote","incarnation":"first"});
+        let sealed = |budget: &Budget| {
+            let (bytes, payload) = seal(&key, &context, budget).unwrap();
+            let head = Head {
+                budget_id: "remote".into(), incarnation: "first".into(), version: "9".into(), key_generation: "7".into(),
+                state: "active".into(), payload: Some(payload), updated_sequence: "9".into(), updated_at: now(),
+                deleted_at: None, retained_until: None, device: "newer-phone".into(), legacy: None,
+            };
+            (head, bytes)
+        };
+        let save = |name: &str| {
+            let loaded = call("load_budget", json!({})).unwrap();
+            let mut budget = loaded["budget"].clone();
+            budget["name"] = json!(name);
+            call("save_budget", json!({"budget": budget, "expectedToken": loaded["token"]}))
+        };
+
+        let mut newer = urbudget_core::test_support::sample();
+        newer.schema_version = crate::format::MAX_BUDGET_SCHEMA + 1;
+        let (head, bytes) = sealed(&newer);
+        let refused = decrypt_entry(&runtime.library, &entry, &key, "account", &head, &bytes).unwrap_err();
+        assert!(crate::format::is_update_required(&refused), "{refused}");
+        assert!(runtime.library.lock().cloud_update_required(&id).unwrap());
+        let stale = save("Edited on a stale copy").unwrap_err();
+        assert!(crate::format::is_update_required(&stale), "{stale}");
+
+        // Another failure leaves the mark as it is.
+        let (head, _) = sealed(&urbudget_core::test_support::sample());
+        assert!(decrypt_entry(&runtime.library, &entry, &key, "account", &head, b"damaged").is_err());
+        assert!(runtime.library.lock().cloud_update_required(&id).unwrap());
+
+        // Updated, this build reads the cloud's copy: the budget is editable again.
+        let (head, bytes) = sealed(&urbudget_core::test_support::sample());
+        decrypt_entry(&runtime.library, &entry, &key, "account", &head, &bytes).unwrap();
+        assert!(!runtime.library.lock().update_required(&id).unwrap());
+        save("Edited after the update").unwrap();
     }
 }
