@@ -11,7 +11,7 @@
 //   request's (session.ts).
 import type { HandoffChip } from "../registerHandoff";
 
-export const CONTRACT_VERSION = 1;
+export const CONTRACT_VERSION = 2;
 /** Rows per group in All before the group is expanded. */
 export const ALL_GROUP_ROWS = 3;
 
@@ -43,17 +43,37 @@ export type SearchContext = {
 
 export type SavedViewRef = { id: string; name: string; account: string; broken: boolean };
 export type Availability = "complete" | "partial" | "unavailable" | "unsupported";
+/** What an attention group is about (`AttentionKind`). A client reports only its own four. */
+export type AttentionKind =
+  | "overspent"
+  | "underfunded"
+  | "overdueBills"
+  | "needsCategory"
+  | "unapproved"
+  | "flagged"
+  | "loanRepairs"
+  | "fundingReview"
+  | "incompleteForecast"
+  | "syncReview"
+  | "importReview"
+  | "savedViewRepair"
+  | "bankMessages";
+/** One of this client's own attention groups: a typed summary with an opaque local handle (at most
+ * 128 characters). The engine refuses unknown fields, so nothing else goes in. */
 export type ClientAttentionGroup = {
-  kind: string;
+  kind: "syncReview" | "importReview" | "savedViewRepair" | "bankMessages";
   availability: Availability;
   count?: number;
+  /** A registered destination key; "" for the kind's default. */
   destination: string;
-  handle?: string;
+  handle: string;
 };
+/** The client's attention summary (contract 2): its own groups only; the budget's are Rust's. */
 export type ClientAttentionState = {
-  profile: string;
+  profileId: string;
   budgetId: string;
   sourceRevision: string;
+  /** RFC 3339 instant. */
   asOf: string;
   groups: ClientAttentionGroup[];
 };
@@ -191,6 +211,7 @@ export type DestinationArgs = {
   to?: string;
   transactionId?: string;
   lineKeys?: string[];
+  /** Authoritative when present: `[]` is an empty view, never the whole register. */
   transactionIds?: string[];
   payee?: string;
   scheduleId?: string;
@@ -200,7 +221,7 @@ export type DestinationArgs = {
   learnKind?: string;
   learnId?: string;
   anchor?: string;
-  attentionKind?: string;
+  /** A client attention group's opaque member handle. */
   handle?: string;
   filters?: FilterChip[];
   text?: string;
