@@ -26,6 +26,9 @@ pub struct Caches {
     projection: OnceLock<Arc<Projection>>,
     accounts: OnceLock<Result<Arc<crate::accounts::View>, String>>,
     needs: Mutex<HashMap<String, Arc<crate::attention::NeedsCategory>>>,
+    /// The shared bill, loan and attention reads, by context and window: seconds' worth of
+    /// work on a large budget, the same for every keystroke of a question.
+    reads: Mutex<HashMap<String, Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
 impl Caches {
@@ -44,6 +47,31 @@ impl Caches {
     }
     pub fn accounts(&self, b: &crate::domain::Budget) -> Result<Arc<crate::accounts::View>, String> {
         self.accounts.get_or_init(|| crate::accounts::view(b).map(Arc::new)).clone()
+    }
+    /// `read()` once per `key` for this index revision; a failed read is not kept.
+    fn cached<T: Send + Sync + 'static>(&self, key: String, read: impl FnOnce() -> Result<T, String>) -> Result<Arc<T>, String> {
+        if let Some(v) = self.reads.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+            if let Ok(v) = v.downcast::<T>() {
+                return Ok(v);
+            }
+        }
+        let v = Arc::new(read()?);
+        self.reads.lock().unwrap_or_else(|e| e.into_inner()).insert(key, v.clone());
+        Ok(v)
+    }
+    /// `occurrences::read` seen on the context's day, through `through`.
+    pub fn occurrences(&self, b: &crate::domain::Budget, ctx: &CalculationContext, through: &str) -> Result<Arc<crate::occurrences::Occurrences>, String> {
+        self.cached(format!("occurrences|{}|{through}", ctx.key()), || crate::occurrences::read(b, ctx, through))
+    }
+    /// The widget's short bills for `days` from `today`, and whether every bill's funding was known.
+    pub fn short_bills(&self, b: &crate::domain::Budget, today: &str, days: u32) -> Result<Arc<(Vec<crate::widgets::Bill>, bool)>, String> {
+        self.cached(format!("shortBills|{today}|{days}"), || crate::widgets::short_bills(b, today, days))
+    }
+    /// `attention::attention` with the client's summary (keyed by its whole content).
+    pub fn attention(&self, b: &crate::domain::Budget, ctx: &CalculationContext, client: Option<&ClientAttentionState>, budget_id: Option<&str>) -> Result<Arc<crate::attention::Attention>, String> {
+        let client_key = client.and_then(|c| serde_json::to_string(c).ok()).unwrap_or_default();
+        self.cached(format!("attention|{}|{}|{client_key}", ctx.key(), budget_id.unwrap_or("")),
+            || crate::attention::attention(b, ctx, &crate::attention::Options::default(), client, budget_id))
     }
     /// The shared Needs-a-category set through `as_of` (`attention::needs_category`): the same
     /// transactions and lines as the check-in, widget, Budget and register.
@@ -698,7 +726,7 @@ fn bills_due(ask: &Ask, period: Option<Period>) -> Result<Option<SearchHit>, Str
     if !ask.calc().has_day() {
         return Ok(None);
     }
-    let occ = crate::occurrences::read(&ask.index.budget, ask.calc(), &period.to)?;
+    let occ = ask.caches.occurrences(&ask.index.budget, ask.calc(), &period.to)?;
     let mut a = base(ask, IntentKey::BillsDue, None, Some(period.clone()), "billsDue");
     let mut total = 0;
     let mut rows = vec![];
@@ -733,11 +761,12 @@ fn short_bills(ask: &Ask, period: Option<Period>) -> Result<Option<SearchHit>, S
         _ => 7,
     };
     let period = intents::period_for(&format!("next{days}Days"), ask.calc());
-    let (bills, complete) = crate::widgets::short_bills(&ask.index.budget, &ask.calc().as_of_date, days)?;
+    let read = ask.caches.short_bills(&ask.index.budget, &ask.calc().as_of_date, days)?;
+    let (bills, complete) = (read.0.as_slice(), read.1);
     let summary = if bills.is_empty() { if complete { "noShortBills" } else { "shortBillsUnknown" } } else { "shortBills" };
     let mut a = base(ask, IntentKey::ShortBills, None, period, summary);
     a.figures.push(Figure { count: Some(bills.len() as u32), ..figure("count") });
-    for b in &bills {
+    for b in bills {
         let subject = b.schedule_id.clone().map(|schedule_id| SubjectRef::Schedule { schedule_id }).or_else(|| b.loan_account_id.clone().map(|account_id| SubjectRef::Loan { account_id }));
         let overdue = b.due_date.as_deref().is_some_and(|d| d < ask.calc().as_of_date.as_str());
         a.figures.push(Figure {
@@ -787,7 +816,7 @@ fn bill_paid(ask: &Ask, subject: &SubjectRef) -> Result<Option<SearchHit>, Strin
     }
     // Missed dates of this schedule, grouped.
     if ask.calc().has_day() {
-        if let Ok(occ) = crate::occurrences::read(&ix.budget, ask.calc(), &today) {
+        if let Ok(occ) = ask.caches.occurrences(&ix.budget, ask.calc(), &today) {
             for ar in occ.arrears.iter().filter(|ar| ar.schedule_id.as_deref() == Some(schedule_id.as_str())) {
                 a.figures.push(Figure { count: Some(ar.count as u32), date: Some(ar.earliest.clone()), detail: Some(ar.latest.clone()), ..amount("arrears", ar.total) });
             }
@@ -932,7 +961,7 @@ fn attention(ask: &Ask) -> Result<SearchHit, String> {
     let ix = ask.index;
     let mut a = base(ask, IntentKey::Attention, None, None, "attention");
     let budget_id = ask.ctx.budget.as_ref().map(|b| b.id.as_str());
-    let read = match crate::attention::attention(&ix.budget, ask.calc(), &crate::attention::Options::default(), ask.client, budget_id) {
+    let read = match ask.caches.attention(&ix.budget, ask.calc(), ask.client, budget_id) {
         Ok(read) => read,
         // A read that failed (no local day) is never all clear.
         Err(_) => {

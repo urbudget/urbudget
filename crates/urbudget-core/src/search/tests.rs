@@ -296,6 +296,42 @@ fn s09_bills_and_loans() {
     assert_eq!(extra.best.as_ref().unwrap().destination.as_ref().unwrap().key.as_str(), "loans.scenario");
 }
 
+/// S09: a window never widens. On 17 December the seven-day window holds the 24th and not the
+/// 25th, and "today" is one day.
+#[test]
+fn s09_a_window_never_widens() {
+    let mut b = engine();
+    let schedules = b.extra.get_mut("schedules").unwrap().as_array_mut().unwrap();
+    let electric = schedules.iter().find(|s| s["id"] == "electric").unwrap().clone();
+    for (id, day) in [("water", "2026-12-24"), ("gym", "2026-12-25"), ("parking", "2026-12-17")] {
+        let mut s = electric.clone();
+        s["id"] = serde_json::json!(id);
+        s["nextDate"] = serde_json::json!(day);
+        s["anchorDate"] = serde_json::json!(day);
+        s["transaction"]["id"] = serde_json::json!(format!("{id}-template"));
+        s["transaction"]["date"] = serde_json::json!(day);
+        s["transaction"]["payee"] = serde_json::json!(id);
+        schedules.push(s);
+    }
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let bills = |page: &SearchPage| -> Vec<String> {
+        answer(page).figures.iter().filter(|f| f.role == "bill").filter_map(|f| match &f.subject {
+            Some(SubjectRef::Schedule { schedule_id }) => Some(schedule_id.clone()),
+            _ => None,
+        }).collect()
+    };
+    let week = env.ask("What's due in the next 7 days?");
+    let p = answer(&week).period.clone().unwrap();
+    assert_eq!((p.from.as_str(), p.to.as_str()), ("2026-12-17", "2026-12-24"));
+    let listed = bills(&week);
+    assert!(listed.contains(&"water".to_owned()) && listed.contains(&"parking".to_owned()), "{listed:?}");
+    assert!(!listed.contains(&"gym".to_owned()), "the 25th is outside the window: {listed:?}");
+    let today = env.ask("What's due today?");
+    let p = answer(&today).period.clone().unwrap();
+    assert_eq!((p.from.as_str(), p.to.as_str()), ("2026-12-17", "2026-12-17"));
+    assert_eq!(bills(&today), vec!["parking".to_owned()]);
+}
+
 /// S13 (engine parts): privacy, access and scripts.
 #[test]
 fn s13_private_rows_need_access_and_hidden_amounts_hide_excerpts() {
@@ -353,18 +389,28 @@ fn every_destination_a_page_returns_is_registered_and_offered() {
 
 #[test]
 fn every_english_positive_example_is_recognized_and_every_ambiguous_one_gives_no_single_answer() {
-    let env = Env::new(engine(), "2026-12", "2026-12-17");
-    let english = super::intents::catalog(crate::i18n::Language::English);
-    for (name, phrases) in &english.raw.intents {
-        for p in &phrases.examples.positive {
-            let page = env.ask(p);
-            let intent = page.interpretation.intent.map(|i| serde_json::to_value(i).unwrap().as_str().unwrap().to_owned());
-            assert_eq!(intent.as_deref(), Some(name.as_str()), "{p}");
+    // English, and every other language once its catalog is complete (Gemini's pass): each
+    // language's examples, asked in that language, on the same fixture.
+    use crate::i18n::Language;
+    for lang in std::iter::once(Language::English).chain(Language::ALL_TRANSLATED) {
+        let catalog = super::intents::catalog(lang);
+        if catalog.raw.status != "complete" {
+            continue;
         }
-        for p in &phrases.examples.ambiguous {
-            let page = env.ask(p);
-            let single = page.best.as_ref().is_some_and(|b| b.answer.as_ref().is_some_and(|a| a.subject.is_some() && !a.partial));
-            assert!(!single || page.interpretation.intent.map(|i| serde_json::to_value(i).unwrap().as_str().unwrap().to_owned()).as_deref() != Some(name.as_str()), "{name}: {p:?} gave one answer: {:#?}", page.best);
+        let mut env = Env::new(engine(), "2026-12", "2026-12-17");
+        env.ctx.language = lang.code().to_owned();
+        let code = lang.code();
+        for (name, phrases) in &catalog.raw.intents {
+            for p in &phrases.examples.positive {
+                let page = env.ask(p);
+                let intent = page.interpretation.intent.map(|i| serde_json::to_value(i).unwrap().as_str().unwrap().to_owned());
+                assert_eq!(intent.as_deref(), Some(name.as_str()), "{code}: {p}");
+            }
+            for p in &phrases.examples.ambiguous {
+                let page = env.ask(p);
+                let single = page.best.as_ref().is_some_and(|b| b.answer.as_ref().is_some_and(|a| a.subject.is_some() && !a.partial));
+                assert!(!single || page.interpretation.intent.map(|i| serde_json::to_value(i).unwrap().as_str().unwrap().to_owned()).as_deref() != Some(name.as_str()), "{code}: {name}: {p:?} gave one answer: {:#?}", page.best);
+            }
         }
     }
 }

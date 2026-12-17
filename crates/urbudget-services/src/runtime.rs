@@ -1037,6 +1037,10 @@ mod tests {
             assert!(keys.contains(&json!("transaction:tx")), "{page}");
             tokio::time::timeout(short, runtime.dispatch("search_close", json!({"session":session}))).await.unwrap().unwrap();
         });
+        // Searching wrote nothing: the same saved revision and rows, no draft, nothing to undo.
+        assert_eq!(runtime.native_status().unwrap()["token"], token);
+        assert_eq!(runtime.native_status().unwrap()["undoAvailable"], false);
+        assert!(!runtime.db.store().unwrap().has_unsaved_draft());
         // Another budget's identity: nothing read.
         let other = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":search_context("someone-else", &token, "open")})).unwrap();
         assert_eq!(other["budget"], "unavailable");
