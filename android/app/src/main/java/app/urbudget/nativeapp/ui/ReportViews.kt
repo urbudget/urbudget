@@ -710,8 +710,10 @@ private fun LazyListScope.categoryBody(v: CategoryView, a: ReportActions, pick: 
             Segmented(listOf("group" to stringResource(R.string.group_label), "category" to stringResource(R.string.category_label)), if (v.flat) "category" else "group",
                 { a.setFlat(it == "category") })
         }
+        // The ring opens its slices even while a reload holds its taps back ([opens]), so a link under
+        // it at large text keeps its line.
         if (v.rows.isNotEmpty()) Donut(v.slices, v.centerValue, v.centerLabel, chosen, { pick.key = it }, if (LocalStale.current) null else open, Modifier.align(Alignment.CenterHorizontally),
-            openLabel = stringResource(if (v.group != null || v.flat) R.string.chart_see_transactions else R.string.chart_see_categories))
+            openLabel = stringResource(if (v.group != null || v.flat) R.string.chart_see_transactions else R.string.chart_see_categories), opens = true)
         else EmptyText(stringResource(R.string.reports_no_spending))
     }, foot = { HelpText(v.help) }) { row, divider ->
         BarRowView(row, 0, live { if (pickedRow(row.key) == true) open(row.key) else pick.key = row.key }, pickedRow(row.key))

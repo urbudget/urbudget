@@ -125,4 +125,18 @@ class AmountPrivacyTest {
         assertEquals(androidx.compose.ui.text.style.BaselineShift(app.urbudget.nativeapp.ui.MaskArrowLift), masked.spanStyles.single().item.baselineShift)
         assertEquals(1, app.urbudget.nativeapp.ui.maskArrows("\u2068•••\u2069 ← \u2068•••\u2069").spanStyles.size)
     }
+
+    /** Quick assign's row line, a list row's detail, lifts its arrow as the figure box does (A6-F101). */
+    @Test fun quickAssignsRowLineLiftsItsArrow() {
+        val mask = AmountPrivacy.MASK
+        val english = Words[R.string.quick_row_detail, mask, mask, mask]
+        assertEquals("••• → ••• · Available •••", english)
+        val lifted = app.urbudget.nativeapp.ui.maskArrows(english)
+        assertEquals(listOf(4 until 5), lifted.spanStyles.map { it.start until it.end })
+        assertEquals(androidx.compose.ui.text.style.BaselineShift(app.urbudget.nativeapp.ui.MaskArrowLift), lifted.spanStyles.single().item.baselineShift)
+        // Arabic's line runs the other way, with its own arrow.
+        val arabic = StringFile.of("values-ar").strings.getValue("quick_row_detail").format(mask, mask, mask)
+        val liftedArabic = app.urbudget.nativeapp.ui.maskArrows(arabic)
+        assertEquals("←", liftedArabic.spanStyles.single().let { arabic.substring(it.start, it.end) })
+    }
 }
