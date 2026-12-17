@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["ios/**", "!ios/**/*.md", "crates/urbudget-ios/**", "crates/urbudget-core/**", "crates/urbudget-services/**", "crates/Cargo.toml", "crates/Cargo.lock", ".github/workflows/ios-native.yml"]
+    paths: ["ios/**", "!ios/**/*.md", "crates/urbudget-ios/**", "crates/urbudget-core/**", "crates/urbudget-services/**", "crates/Cargo.toml", "crates/Cargo.lock", "shared/fixtures/**", ".github/workflows/ios-native.yml"]
   pull_request:
     branches: [main]
-    paths: ["ios/**", "!ios/**/*.md", "crates/urbudget-ios/**", "crates/urbudget-core/**", "crates/urbudget-services/**", "crates/Cargo.toml", "crates/Cargo.lock", ".github/workflows/ios-native.yml"]
+    paths: ["ios/**", "!ios/**/*.md", "crates/urbudget-ios/**", "crates/urbudget-core/**", "crates/urbudget-services/**", "crates/Cargo.toml", "crates/Cargo.lock", "shared/fixtures/**", ".github/workflows/ios-native.yml"]
 
 permissions:
   contents: read
