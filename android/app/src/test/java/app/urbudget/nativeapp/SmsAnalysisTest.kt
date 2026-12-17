@@ -11,6 +11,9 @@ import app.urbudget.nativeapp.ui.SmsSameName
 import app.urbudget.nativeapp.ui.smsSameName
 import app.urbudget.nativeapp.ui.smsSameTransaction
 import app.urbudget.nativeapp.ui.smsSort
+import app.urbudget.nativeapp.ui.SmsShownLabel
+import app.urbudget.nativeapp.ui.smsDecisions
+import app.urbudget.nativeapp.ui.smsShownLabel
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -532,6 +535,58 @@ class SmsAnalysisTest {
         assertEquals(listOf(texts[0], texts[3]), batch.fromSenders(setOf("anb"))!!.messages)
         // What's kept restores from the texts still waiting.
         assertEquals(rest.messages, SmsBatch.restore(rest.saved()) { ids -> texts.filter { it.id in ids } }!!.messages)
+    }
+
+    /**
+     * A row's subcategory, as the review shows and sends it: a payee rule's child for the reviewed category until the user
+     * chooses, the user's choice (a child, or the parent alone on purpose) kept apart from the analysis, which stays
+     * parent-only, and bound to the row's texts and category through sorting, regrouping, a partial submit and a restore.
+     */
+    @Test fun aRowsSubcategoryIsTheRulesUntilChosenAndTheChoiceStaysWithItsTextsAndCategory() {
+        val batch = pharmacy(3)
+        val items = batch.items(SmsAccounts(accounts, JSONArray()))
+        val rule = JSONObject().put("ruleId", "r-nahdi").put("categoryId", "shopping").put("subcategoryId", "sc-pharmacy")
+        // Untouched: the rule's child for the category reviewed; another category's, or none, shows the parent alone.
+        assertEquals(SmsShownLabel("rule", "shopping", "sc-pharmacy", "r-nahdi"), smsShownLabel(items[0], batch, rule))
+        assertNull(smsShownLabel(items[0], batch, JSONObject(rule.toString()).put("categoryId", "health")))
+        assertNull(smsShownLabel(items[0], batch, null))
+        // Chosen: a child, or the parent alone; never written into the analysis.
+        val chosen = batch.labelled(items[0], SmsSubcategoryPick.Child("sc-vitamins")).labelled(items[1], SmsSubcategoryPick.ParentOnly)
+        assertEquals(SmsShownLabel("manual", "shopping", "sc-vitamins"), smsShownLabel(items[0], chosen, rule))
+        assertEquals(SmsShownLabel("none", "shopping", null), smsShownLabel(items[1], chosen, rule))
+        assertEquals(batch.analysis.toString(), chosen.analysis.toString())
+        assertFalse(chosen.analysis.toString().contains("sc-"))
+        // Untouched again, the rule's suggestion is back.
+        assertEquals("rule", smsShownLabel(items[0], chosen.labelled(items[0], SmsSubcategoryPick.Untouched), rule)?.source)
+        // The category changed since: the choice no longer holds, and the row is untouched.
+        val recategorized = chosen.edit(0) { it.getJSONObject("transaction").put("categoryId", "health") }
+        assertNull(smsShownLabel(recategorized.items(SmsAccounts(accounts, JSONArray()))[0], recategorized, null))
+        // Partly submitted: what stays keeps its own choice at its new place, and none moves to another row.
+        val rest = chosen.only(listOf(1, 2))!!
+        val restItems = rest.items(SmsAccounts(accounts, JSONArray()))
+        assertEquals(listOf<String?>("none", null), restItems.map { smsShownLabel(it, rest, null)?.source })
+        // Regrouped, the choice is found by its texts; and a restored review has it too.
+        val regrouped = SmsBatch(chosen.messages, chosen.analysis, labels = mapOf(2 to chosen.labels.getValue(0)))
+        assertEquals("sc-vitamins", smsShownLabel(regrouped.items(SmsAccounts(accounts, JSONArray()))[0], regrouped, null)?.subcategoryId)
+        val restored = SmsBatch.restore(chosen.saved()) { ids -> chosen.messages.filter { it.id in ids } }!!
+        assertEquals(chosen.labels, restored.labels)
+        // Sent as reviewed with a row added new, and with whether it was the core's own suggestion; never with a match.
+        val sent = smsDecisions(listOf(0 to "new", 1 to "match:t1"), suggested = { it == 0 }, label = { SmsShownLabel("rule", "shopping", "sc-pharmacy", "r-nahdi") })
+        val reviewed = sent.getJSONObject(0).getJSONObject("reviewedSubcategory")
+        assertEquals(mapOf("source" to "rule", "categoryId" to "shopping", "ruleId" to "r-nahdi", "subcategoryId" to "sc-pharmacy"),
+            reviewed.keys().asSequence().associateWith { reviewed.getString(it) })
+        assertTrue(sent.getJSONObject(0).getBoolean("suggested")); assertFalse(sent.getJSONObject(1).getBoolean("suggested"))
+        assertFalse(sent.getJSONObject(1).has("reviewedSubcategory"))
+        // The assistant's path sends neither.
+        val assistant = smsDecisions(listOf(0 to "new")).getJSONObject(0)
+        assertFalse(assistant.has("reviewedSubcategory") || assistant.has("suggested"))
+        // Added, a row whose child went stale before the add is marked in its local result; one saved with it isn't.
+        val outcomes = items.take(2).flatMap { item -> item.sources.map { it.id to JSONObject().put("outcome", "added") } }.toMap()
+        fun saved(item: SmsItem, child: String?) = JSONObject().put("id", app.urbudget.nativeapp.ui.smsBankIds(item.transaction!!.optString("accountId"), item.sources.map { it.id }).first())
+            .put("splits", JSONArray().put(JSONObject().put("categoryId", "shopping").put("subcategoryId", child ?: JSONObject.NULL)))
+        val after = JSONObject().put("transactions", JSONArray().put(saved(items[0], null)).put(saved(items[1], "sc-pharmacy")))
+        val marked = smsMarkFallbacks(outcomes, items.take(2), mapOf(0 to "sc-vitamins", 1 to "sc-pharmacy"), after)
+        assertEquals(listOf(true, false), items.take(2).map { marked.getValue(it.sources.first().id).optBoolean("subcategoryFallback") })
     }
 
     /** [count] purchases at one pharmacy, as the bank names it, all read as shopping. */

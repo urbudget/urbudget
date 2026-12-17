@@ -99,75 +99,14 @@ internal suspend fun payeeDetail(budget: JSONObject, name: String): PayeeDetail 
 }
 
 /**
- * The payee rules as Rust runs them (workflows.rs), mirrored to say what a rule would change
- * before it runs (desktop bankNames.ts). The engine stays the authority when they're applied.
+ * Bank text as the payee rules read it (payee_rules.rs). What a rule would change is the engine's
+ * `payeeRulePreview` (brief 03b), the same run that applies it.
  */
 internal object PayeeRules {
     private val separators = Regex("[^\\p{IsAlphabetic}\\p{N}]+")
 
     /** Bank text as rules read it: lower case, with punctuation and runs of spaces as one space. */
     fun normalize(text: String) = text.lowercase().replace(separators, " ").trim()
-
-    private class Pattern(val rule: JSONObject, val text: String, val length: Int)
-
-    private fun patterns(rules: List<JSONObject>) = rules.map { rule ->
-        val text = normalize(rule.str("match"))
-        Pattern(rule, text, text.codePointCount(0, text.length))
-    }
-
-    /** Of the rules whose text the bank text contains from the start of a word, the longest; ties go in list order. */
-    private fun best(list: List<Pattern>, text: String): JSONObject? {
-        val padded = " ${normalize(text)}"
-        var found: JSONObject? = null
-        var length = 0
-        for (p in list) if (p.text.isNotEmpty() && p.length > length && padded.contains(" ${p.text}")) { found = p.rule; length = p.length }
-        return found
-    }
-
-    private fun placeholder(categories: Map<String, String>, id: String) =
-        id == "local-uncategorized" || categories[id].let { it == "Uncategorized" || it == "Uncategorized Transactions" }
-
-    /**
-     * How many transactions running `rules` again would rename or categorize; with `only`, just
-     * where a transaction's best rule is one of those ids.
-     */
-    suspend fun changes(budget: JSONObject, rules: List<JSONObject>, only: Set<String>? = null): Int {
-        val context = currentCoroutineContext()
-        context.ensureActive()
-        val list = patterns(rules)
-        if (list.none { it.text.isNotEmpty() }) return 0
-        val categories = budget.records("categories").associate { it.str("id") to it.str("name") }
-        val onBudget = budget.records("accounts").associate { it.str("id") to AccountTypes.onBudget(it) }
-        val defaults = HashMap<String, String>()
-        budget.records("payees").forEach { p -> if (p.str("name") !in defaults) defaults[p.str("name")] = p.str("categoryId") }
-        var count = 0
-        val unassigned = Uncategorized(budget)
-        val transactions = budget.optJSONArray("transactions") ?: JSONArray()
-        for (i in 0 until transactions.length()) {
-            if (i % 256 == 0) context.ensureActive()
-            val t = transactions.optJSONObject(i) ?: continue
-            if (t.str("transferAccountId").isNotBlank()) continue
-            val imported = if (t.has("importedPayee") && !t.isNull("importedPayee")) t.optString("importedPayee") else null
-            val rule = best(list, if (!imported.isNullOrBlank()) imported else t.str("payee"))
-            if (only != null && (rule == null || rule.str("id") !in only)) continue
-            val name = rule?.str("payee")?.trim()?.ifEmpty { null }
-            val payee = name ?: t.str("payee")
-            val splits = t.records("splits")
-            val split = splits.firstOrNull()
-            val before = split?.str("categoryId").orEmpty()
-            var category = before
-            if (split != null && splits.size == 1 && onBudget[t.str("accountId")] == true && split.str("transferAccountId").isBlank()) {
-                // An inflow without a category is in Ready to Assign, and so is money out taken from it
-                // on purpose: neither is a gap for a rule to fill (workflows::fill_category).
-                val empty = if (before.isEmpty()) t.optLong("amount") < 0 && !unassigned.unassigned(t, split) else placeholder(categories, before)
-                val fallback = if (name != null || imported != null) defaults[payee]?.ifBlank { null } else null
-                val pick = rule?.str("categoryId")?.ifBlank { null } ?: fallback
-                if (empty && pick != null && !placeholder(categories, pick) && pick in categories) category = pick
-            }
-            if (payee != t.str("payee") || category != before) count++
-        }
-        return count
-    }
 }
 
 /**
@@ -262,15 +201,20 @@ internal object PayeeChoices {
 
     fun reset() = NONE
 
-    /** What the form opens with: a new transaction's preset (a widget's category), a saved one's own category (even none), or its split. */
-    fun opening(isNew: Boolean, splits: Int, own: String, preset: String = ""): Choice = when {
+    /** What the form opens with: a new transaction's preset (a widget's category), a saved one's own category (even none) with its
+     * subcategory as it is ([ownChild], even one that no longer holds, until changed), or its split. */
+    fun opening(isNew: Boolean, splits: Int, own: String, preset: String = "", ownChild: String? = null): Choice = when {
         isNew -> if (preset.isNotBlank()) Choice(preset, "preset") else NONE
         splits > 1 -> Choice("", "split")
-        else -> Choice(own, "existing")
+        else -> Choice(own, "existing", ownChild?.ifBlank { null })
     }
 
-    /** One category again, after a split is taken back to one line: that line's, as chosen. */
-    fun collapsed(isNew: Boolean, category: String) = if (!isNew) Choice(category, "existing") else if (category.isNotBlank()) Choice(category, "manual") else NONE
+    /** One category again, after a split is taken back to one line: that line's, as chosen, with its subcategory. */
+    fun collapsed(isNew: Boolean, category: String, subcategory: String? = null) = when {
+        !isNew -> Choice(category, "existing", subcategory?.ifBlank { null })
+        category.isNotBlank() -> Choice(category, "manual", subcategory?.ifBlank { null })
+        else -> NONE
+    }
 
     /** A kept draft. One from before choices had a source is taken as chosen on purpose when it has a category; an untouched suggestion is checked again once the engine answers. */
     fun restored(d: JSONObject?): Choice {
@@ -301,4 +245,14 @@ internal object SplitIdentity {
         if (line.has("subcategoryId") && before != now) line.remove("subcategoryId")
         return line
     }
+
+    /** The saved line's subcategory while [category] is still its own, else none. */
+    fun child(original: JSONObject?, category: String): String? {
+        val now = if (category.isBlank() || category == PayeeChoices.UNASSIGNED) "" else category
+        return original?.takeIf { it.str("categoryId") == now }?.str("subcategoryId")?.ifBlank { null }
+    }
+
+    /** [line] with [subcategory] as its subcategory, or none. */
+    fun withChild(line: JSONObject, subcategory: String?): JSONObject =
+        if (subcategory.isNullOrEmpty()) line.apply { remove("subcategoryId") } else line.put("subcategoryId", subcategory)
 }

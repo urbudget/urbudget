@@ -29,6 +29,7 @@ vi.mock("./bridge", () => ({
 }));
 import { api } from "./bridge";
 import { TargetEditor } from "./TargetEditor";
+import { CategoryForm } from "./forms";
 import { treatmentHelp, treatmentToSave } from "./forecastTreatment";
 import { money } from "./format";
 import { demoBudget } from "./demo";
@@ -154,6 +155,59 @@ describe("the target editor's Forecast treatment (F11)", () => {
     vi.clearAllMocks();
     setup(trip, false);
     expect(screen.queryByText("Forecast treatment")).toBeNull();
+    expect(api.forecastTreatment).not.toHaveBeenCalled();
+  });
+});
+
+describe("the category dialog's Forecast treatment (F11)", () => {
+  function setup(category: Category, withTransform = true) {
+    let budget = produce(demoBudget(), (d) => void d.categories.push(category));
+    const transform = vi.fn(async (fn: (b: Budget) => Promise<Budget>) => void (budget = await fn(budget)));
+    const save = vi.fn();
+    const close = vi.fn();
+    render(
+      <CategoryForm initial={category} groups={[category.group]} budget={budget} transform={withTransform ? transform : undefined}
+        save={save} close={close} month="2026-10" currentMonth="2026-10" />,
+    );
+    return { transform, save, close, after: () => budget.categories.find((c) => c.id === category.id)! };
+  }
+
+  it("offers the same choice as the target editor, and saves the category and choice as one change", async () => {
+    const { transform, save, close, after } = setup(trip);
+    const select = (await screen.findByRole("combobox", { name: "Forecast treatment" })) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(["Automatic: Money set aside", "Everyday spending", "Money set aside"]);
+    fireEvent.change(select, { target: { value: "everyday" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Category name" }), { target: { value: "Big trip" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Update category" })));
+    expect(transform).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+    expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "setForecastTreatment", categoryId: "trip", treatment: "everyday" });
+    expect(after()).toEqual(expect.objectContaining({ name: "Big trip", forecastTreatment: "everyday" }));
+  });
+
+  it("saves as before when the choice is unchanged, and says when a saved choice can't stay", async () => {
+    const { transform, save } = setup(trip);
+    await screen.findByRole("combobox", { name: "Forecast treatment" });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Update category" })));
+    expect(transform).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: "trip", target: 50000 }));
+    cleanup();
+    const stale = { ...base, eligible: false, offer: false, saved: "everyday" as const, stale: true };
+    reads = [stale, stale, stale];
+    const second = setup({ ...trip, forecastTreatment: "everyday" });
+    expect((await screen.findByRole("group", { name: "Forecast treatment" })).textContent).toContain("Saving removes the Forecast treatment");
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Update category" })));
+    expect(second.after().forecastTreatment).toBeUndefined();
+  });
+
+  it("asks nothing for a new category or a linked loan goal", async () => {
+    render(<CategoryForm groups={["Savings"]} budget={demoBudget()} transform={vi.fn()} save={vi.fn()} close={vi.fn()} month="2026-10" currentMonth="2026-10" />);
+    cleanup();
+    setup({ ...trip, target: 0, goal: { goal_type: "LOAN", loanAccountIds: ["car"] } });
+    expect(screen.queryByRole("textbox", { name: "Target amount" })).toBeNull();
+    expect(screen.getByText(/comes from its loan payment plan/)).toBeTruthy();
+    await act(async () => {});
     expect(api.forecastTreatment).not.toHaveBeenCalled();
   });
 });

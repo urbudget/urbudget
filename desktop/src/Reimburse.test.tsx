@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import { ReimburseForm } from "./Reimburse";
 import { paysBack, reimbursable, reimbursedOf, reimbursedTotals, spentOf } from "./reimbursements";
-import type { ReimbursementDetails } from "./reimbursements";
+import type { ReimbursementDetails, ReimbursementPreview } from "./reimbursements";
 import { demoBudget } from "./demo";
 import { today, type Budget, type Transaction } from "./types";
 
@@ -78,7 +78,7 @@ function setup(read: ReimbursementDetails = details()) {
   const record = vi.fn(async () => {});
   const reverse = vi.fn(async () => {});
   const close = vi.fn();
-  render(<ReimburseForm budget={budget} expense={expense} load={async () => read} record={record} reverse={reverse} close={close} />);
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => read} record={record} preview={vi.fn()} reverse={reverse} close={close} />);
   return { expense, record, reverse, close };
 }
 
@@ -107,7 +107,7 @@ it("keeps the chosen account when reimbursement details refresh", async () => {
   const expense = dinner(budget);
   const view = (remaining: number) => (
     <ReimburseForm budget={{ ...budget, transactions: [...budget.transactions] }} expense={expense}
-      load={async () => details({ remaining })} record={vi.fn()} reverse={vi.fn()} close={vi.fn()} />
+      load={async () => details({ remaining })} record={vi.fn()} preview={vi.fn()} reverse={vi.fn()} close={vi.fn()} />
   );
   const { rerender } = render(view(18500));
   const account = await screen.findByRole("combobox", { name: "Into account" });
@@ -123,7 +123,7 @@ it("picks who paid it back from the payees, as the transaction form does", async
   const expense = dinner(budget);
   budget.transactions = [...budget.transactions, { ...back("old", "", 2000), id: "sam", payee: "Samira Haddad", splits: [{ categoryId: null, amount: 2000 }] }];
   const record = vi.fn(async () => {});
-  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} reverse={vi.fn()} close={vi.fn()} />);
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} preview={vi.fn()} reverse={vi.fn()} close={vi.fn()} />);
   const button = await screen.findByRole("button", { name: "Record 185.00 SAR" });
   const from = screen.getByRole("combobox", { name: "From" }) as HTMLInputElement;
   fireEvent.change(from, { target: { value: "sami" } });
@@ -213,9 +213,45 @@ it("says why it can't read the expense", async () => {
       expense={dinner(budget)}
       load={() => Promise.reject(new Error("That transaction no longer exists."))}
       record={vi.fn()}
-      reverse={vi.fn()}
+      preview={vi.fn()} reverse={vi.fn()}
       close={vi.fn()}
     />,
   );
   expect((await screen.findByRole("alert")).textContent).toBe("That transaction no longer exists.");
+});
+
+it("asks before recording with less detail, and asks again when what it showed changed", async () => {
+  const budget = demoBudget();
+  const expense = dinner(budget);
+  const shown = (key: string): ReimbursementPreview => ({
+    allocations: [{ categoryId: "dining", amount: 18500 }],
+    lineCount: 100,
+    fullLineCount: 101,
+    reducedDetail: true,
+    previewKey: key,
+  });
+  const record = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("CONFIRM_REDUCED_DETAIL: This deposit can only take 100 lines."))
+    .mockRejectedValueOnce(new Error("STALE_PREVIEW: The expense, the deposit or what came back has changed."))
+    .mockResolvedValueOnce(undefined);
+  const preview = vi.fn().mockResolvedValueOnce(shown("first")).mockResolvedValueOnce(shown("second"));
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} preview={preview} reverse={vi.fn()} close={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Record 185.00 SAR" }));
+  // Nothing written: the engine's preview is read and the person is asked.
+  const asked = await screen.findByRole("region", { name: "Less detail" });
+  expect(asked.textContent).toContain("can only take 100 lines");
+  expect(within(asked).getByText("Dining out")).toBeTruthy();
+  expect(record).toHaveBeenCalledTimes(1);
+  expect(record.mock.calls[0][0]).not.toHaveProperty("confirmedPreviewKey");
+  fireEvent.click(screen.getByRole("button", { name: "Confirm and record 185.00 SAR" }));
+  // The confirmation no longer holds: read afresh, ask again, no code on screen, no retry.
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("changed since you checked"));
+  expect(screen.queryByText(/STALE_PREVIEW|CONFIRM_REDUCED_DETAIL/)).toBeNull();
+  expect(record).toHaveBeenCalledTimes(2);
+  expect(record.mock.calls[1][0]).toMatchObject({ confirmedPreviewKey: "first" });
+  expect(preview).toHaveBeenCalledTimes(2);
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm and record 185.00 SAR" }));
+  await waitFor(() => expect(record).toHaveBeenCalledTimes(3));
+  expect(record.mock.calls[2][0]).toMatchObject({ confirmedPreviewKey: "second" });
 });

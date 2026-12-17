@@ -50,7 +50,9 @@ export const placeholder = (b: Pick<Budget, "categories">, id: string) =>
 
 /**
  * What running the rules again would do to a transaction already in the budget, or null for
- * nothing. With `only`, just where its best rule is one of these.
+ * nothing. With `only`, just where its best rule is one of these. The app counts and applies
+ * through the engine's one logic (`api.payeeRulePreview`, payee_rules.rs; brief 03b); this
+ * mirror (parent only) stays for tests of the bank-name flows.
  */
 export function reapplied(b: Budget, t: Transaction, only?: Set<string>, list = patterns(b.payeeRules)) {
   if (t.transferAccountId) return null;

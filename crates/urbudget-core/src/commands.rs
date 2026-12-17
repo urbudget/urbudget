@@ -259,6 +259,11 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "validate" => Ok(Value::Null),
         "calculate" => {
             let month: String = required(p, "month")?;
+            // With a day (`asOfDate` or `context`), day rules apply too (funding.rs).
+            if p.get("asOfDate").is_some_and(|v| !v.is_null()) || p.get("context").is_some_and(|v| !v.is_null()) {
+                let context = crate::calendar::CalculationContext::from_params(p, None)?;
+                return encode(engine::calculate_in(budget, &month, &context)?);
+            }
             match optional::<String>(p, "asOfMonth")? {
                 Some(as_of) => encode(engine::calculate_at(budget, &month, &as_of)?),
                 None => encode(engine::calculate(budget, &month)?),
@@ -309,9 +314,19 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &required::<String>(p, "today")?,
             optional::<crate::forecast_treatment::Draft>(p, "draft")?.as_ref(),
         )?),
+        // Each outflow's funding through `through`: funded, short or unknown, with its evidence (funding.rs).
+        "fundingReservations" => encode(crate::funding::reservations(
+            budget,
+            &crate::calendar::CalculationContext::from_params(p, None)?,
+            &required::<String>(p, "through")?,
+        )?),
         "schedules" => encode(schedules::read(budget)?),
         // Which category each editor fills in for a payee (B01, B04).
         "payeeChoices" => encode(crate::payee_choice::projection(budget)),
+        // What a payee rule edit and running the rules again would change (payee_rules.rs).
+        "payeeRulePreview" => crate::payee_rules::preview(budget, p),
+        // What deleting a category into a replacement would do (category_replace.rs).
+        "categoryReplacementPreview" => crate::category_replace::preview(budget, p),
         // What the phones' home-screen widgets show on `today` (widgets.rs).
         "widgetSnapshot" => encode(crate::widgets::snapshot_request(budget, p)?),
         // The tip a new budget is at today, for the card on Budget (guide.rs).
@@ -433,6 +448,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "auditYnab" => ynab::audit(budget),
         // An expense's reimbursements, what's left to come back, and money in that could be it.
         "reimbursement" => encode(reimburse::details(budget, &required::<String>(p, "expenseId")?)?),
+        // What `reimburse` would write for the same request (reimburse.rs, plan 3.4).
+        "reimbursementPreview" => encode(reimburse::preview(budget, &serde_json::from_value(p.clone()).map_err(|e| format!("Invalid reimbursement: {e}"))?)?),
         // Accounts' sections, membership and eligibility (`accounts::view`); what an account edit
         // touches; a card payment's sources and figures; where an ordinary purchase starts.
         "accountView" => encode(accounts::view(budget)?),
@@ -522,7 +539,7 @@ mod tests {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
         }

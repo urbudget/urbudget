@@ -203,7 +203,7 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
             progress: state.progress, indicator: state.indicator, optionalBalance: state.eventually > 0,
             status: state.status, assigned: assigned, assignedText: money(assigned, currency),
             available: available, availableText: money(available, currency), underfunded: state.status == "underfunded",
-            overfunded: category.long("target") > 0 && available > category.long("target"), moved: moved.contains(id),
+            overfunded: total.map { EffectiveTarget.overfunded(category: category, summary: $0) } ?? (category.long("target") > 0 && available > category.long("target")), moved: moved.contains(id),
             note: category.text("note").trimmingCharacters(in: .whitespacesAndNewlines))
     }
     var byGroup: [String: [CategoryRowModel]] = [:]

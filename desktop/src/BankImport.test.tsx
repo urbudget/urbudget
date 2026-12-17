@@ -11,7 +11,7 @@ vi.mock("./bridge", () => ({
     decodeStatement: vi.fn(async (latin1: string) => ({ text: latin1, encoding: "ISO-8859-1" })),
   },
 }));
-import { api } from "./bridge";
+import { api, type BankRow, type MatchReason } from "./bridge";
 import {
   ImportReview,
   bankTemplate,
@@ -215,13 +215,70 @@ it("lets a distinct receipt be added instead of automatically merging into an im
   expect(onImport).toHaveBeenCalledWith([{ row, action: "new", matchId: null }], 1);
 });
 
-it("still defaults to matching one account side that has not been imported", () => {
-  const row = { id: "bank:new", date: "2026-10-03", payee: "Shop", memo: "", amount: -500, duplicate: false, candidates: ["payment"] };
+it("matches one unused account side only when the engine has evidence for it, never on its amount alone", () => {
+  const plain = { id: "bank:new", date: "2026-10-03", payee: "Shop", memo: "", amount: -500, duplicate: false, candidates: ["payment"] };
   const onImport = vi.fn();
-  render(<ImportReview budget={demoBudget()} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  const view = render(<ImportReview budget={demoBudget()} rows={[plain]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  // An older engine's row, or one the engine has no evidence for: the user chooses.
+  expect(actionInput().value).toBe("Choose a match or add it");
+  expect(screen.getByRole("button", { name: "Import 1 transaction" }).hasAttribute("disabled")).toBe(true);
+  const unrelated = { ...plain, suggestedAction: "review" as const, matchReason: "noMerchantEvidence" as const };
+  view.rerender(<ImportReview budget={demoBudget()} rows={[unrelated]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  expect(actionInput().value).toBe("Same amount, another payee — choose");
+  // Suggested: chosen for the user, and sent back with its suggestion for the engine to check.
+  const row = { ...plain, suggestedAction: "match" as const, suggestedMatchId: "payment", matchReason: "sameMerchant" as const };
+  view.rerender(<ImportReview budget={demoBudget()} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
   expect(actionInput().value).toContain("Match:");
   fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
   expect(onImport).toHaveBeenCalledWith([{ row, action: "match", matchId: "payment" }], 1);
+  // Chosen by the user instead, it goes without the suggestion.
+  chooseAction(1, "Add as a new transaction");
+  fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+  expect(onImport.mock.lastCall![0]).toEqual([{ row: { ...row, suggestedAction: "" }, action: "new", matchId: null }]);
+});
+
+it("judges two same-day rows sharing one pool of matches each on its own", () => {
+  const b = demoBudget();
+  const bill = { ...imported("bill", "checking", "groceries", -9000), date: "2026-12-01", payee: "Electricity Co" };
+  // One pool, as a phone's compact review sends it once for both rows.
+  const pool = ["bill"];
+  const rows = [
+    { id: "bank:a", date: "2026-12-01", payee: "ELECTRICITY CO", memo: "", amount: -9000, duplicate: false, candidates: pool, suggestedAction: "match" as const, suggestedMatchId: "bill", matchReason: "sameMerchant" as const },
+    { id: "bank:b", date: "2026-12-01", payee: "CORNER MARKET", memo: "", amount: -9000, duplicate: false, candidates: pool, suggestedAction: "review" as const, matchReason: "noMerchantEvidence" as const },
+  ];
+  const onImport = vi.fn();
+  render(<ImportReview budget={{ ...b, transactions: [bill] }} rows={rows} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  expect(actionInput(1).value).toBe(`Match: ${formatDate("2026-12-01")} · Electricity Co`);
+  expect(actionInput(2).value).toBe("Same amount, another payee — choose");
+  expect(screen.getByText("1 row needs a choice")).toBeTruthy();
+  // The suggested match comes first, and says why.
+  fireEvent.click(actionInput(1));
+  expect(screen.getAllByRole("option", { name: /^Match:/ })[0].textContent).toContain("Suggested: same payee");
+  fireEvent.click(screen.getAllByRole("option", { name: /^Match:/ })[0]);
+  chooseAction(2, "Add as a new transaction");
+  fireEvent.click(screen.getByRole("button", { name: "Import 2 transactions" }));
+  expect(onImport.mock.calls[0][0]).toEqual([
+    { row: { ...rows[0], suggestedAction: "" }, action: "match", matchId: "bill" },
+    { row: { ...rows[1], suggestedAction: "" }, action: "new", matchId: null },
+  ]);
+});
+
+it("keeps a choice while the review says the same of its row, and asks again when it changes", () => {
+  const row = { id: "bank:x", date: "2026-12-11", payee: "CORNER MARKET", memo: "", amount: -9000, duplicate: false, candidates: ["bill"], suggestedAction: "review" as const, matchReason: "dateGap" as const };
+  const onImport = vi.fn();
+  function Kept({ rows }: { rows: BankRow[] }) {
+    const [choices, setChoices] = useState<ReviewChoices>({ picked: {} });
+    return <ImportReview budget={demoBudget()} rows={rows} busy={false} icon={null} onCancel={() => {}} onImport={onImport} choices={choices} onChoices={setChoices} />;
+  }
+  const view = render(<Kept rows={[row]} />);
+  chooseAction(1, "Add as a new transaction");
+  // Sorted, reopened or checked again with the same evidence: the choice holds.
+  view.rerender(<Kept rows={[{ ...row }]} />);
+  expect(actionInput().value).toBe("Add as a new transaction");
+  // Another transaction now looks like it: the user is asked again.
+  view.rerender(<Kept rows={[{ ...row, candidates: ["bill", "other"], matchReason: "ambiguous" as const }]} />);
+  expect(actionInput().value).toBe("Several could match — choose");
+  expect(screen.getByRole("button", { name: "Import 1 transaction" }).hasAttribute("disabled")).toBe(true);
 });
 
 it("labels and submits receiving split legs independently", () => {
@@ -272,7 +329,8 @@ it("makes a template in the chosen date order", () => {
 it("offers the other side of money moved from another account as a transfer", () => {
   const b = demoBudget();
   const move: Transaction = { ...imported("move", "savings", null, -20000), payee: "TO EVERYDAY", date: "2026-10-02" };
-  const row = { id: "bank:in", date: "2026-10-03", payee: "From savings", memo: "", amount: 20000, duplicate: false, candidates: ["move"], transferCandidates: ["move"], transferSure: true };
+  const row = { id: "bank:in", date: "2026-10-03", payee: "From savings", memo: "", amount: 20000, duplicate: false, candidates: ["move"], transferCandidates: ["move"], transferSure: true,
+    suggestedAction: "match" as const, suggestedMatchId: "move", matchReason: "transferSure" as const };
   const onImport = vi.fn();
   render(<ImportReview budget={{ ...b, transactions: [move] }} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
   expect(actionInput().value).toMatch(/^Transfer from Savings:/);
@@ -287,8 +345,9 @@ it("offers the other side of money moved from another account as a transfer", ()
 it("only suggests a transfer the bank text doesn't back up, and pairs the suggestions in one go", () => {
   const b = demoBudget();
   const move = (id: string): Transaction => ({ ...imported(id, "savings", null, -20000), payee: "A. Example", date: "2026-10-02" });
-  const row = (id: string, other: string) => ({ id, date: "2026-10-03", payee: "Incoming", memo: "", amount: 20000, duplicate: false, candidates: [other], transferCandidates: [other] });
-  const rows = [row("bank:a", "m1"), row("bank:b", "m2"), { ...row("bank:c", "m3"), transferSure: true }];
+  const row = (id: string, other: string) => ({ id, date: "2026-10-03", payee: "Incoming", memo: "", amount: 20000, duplicate: false, candidates: [other], transferCandidates: [other],
+    suggestedAction: "review" as const, suggestedMatchId: undefined as string | undefined, matchReason: "transferSuggested" as MatchReason });
+  const rows = [row("bank:a", "m1"), row("bank:b", "m2"), { ...row("bank:c", "m3"), transferSure: true, suggestedAction: "match" as const, suggestedMatchId: "m3", matchReason: "transferSure" as const }];
   const onImport = vi.fn();
   render(<ImportReview budget={{ ...b, transactions: [move("m1"), move("m2"), move("m3")] }} rows={rows} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
   expect(actionInput().value).toBe("Transfer suggested — check it and choose");
@@ -367,6 +426,15 @@ it("shows the name a payee rule gives a row beside the bank's, and what a refund
   const groceries = b.categories.find((c) => c.id === "groceries")!.name;
   expect(screen.getByText(new RegExp(`Refund of Amazon EU · .*23[.,]99.* on .* · ${groceries}`))).toBeTruthy();
   expect(screen.getByText("Possible refund · 2 purchases from Zalando match")).toBeTruthy();
+});
+
+it("names the subcategory a refund takes when its purchases all have it", () => {
+  const b = { ...demoBudget(), subcategories: [{ id: "sc-books", categoryId: "groceries", name: "Books" }] };
+  const refundOf = { id: "p1", date: "2026-10-07", payee: "Amazon EU", amount: -2399, categoryId: "groceries", subcategoryId: "sc-books", purchases: 2 };
+  const row = { id: "a", date: "2026-10-12", memo: "", duplicate: false, candidates: [], payee: "AMAZON EU", amount: 2399, refundOf };
+  render(<ImportReview budget={b} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={() => {}} />);
+  const groceries = b.categories.find((c) => c.id === "groceries")!.name;
+  expect(screen.getByText(new RegExp(`Refund of Amazon EU · .* · ${groceries} › Books$`))).toBeTruthy();
 });
 
 it("words the request to the assistant, with the problem when there is one", () => {

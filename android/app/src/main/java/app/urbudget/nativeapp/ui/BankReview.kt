@@ -30,6 +30,8 @@ import app.urbudget.nativeapp.BankReviewSummary
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.bankReviewCounts
+import app.urbudget.nativeapp.bankSuggestedBecause
+import app.urbudget.nativeapp.bankWaitingText
 
 /** "12 rows · 3 already imported · 2 renamed by your payee rules" (BankImport.tsx's summary). */
 internal fun reviewCounts(summary: BankReviewSummary) = listOfNotNull(
@@ -106,9 +108,12 @@ internal fun BankReviewItem(row: BankReviewRow, decision: String, enabled: Boole
             else {
                 // Decided, the line asking for a choice folds away rather than the card jumping shorter.
                 AnimatedVisibility(decision == "review", enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    Text(stringResource(if (row.possibleDuplicate) R.string.bank_may_be_imported else R.string.bank_choose_matching),
+                    Text(stringResource(bankWaitingText(row.reason, row.possibleDuplicate)),
                         style = MaterialTheme.typography.bodySmall, color = ur.warning, fontWeight = FontWeight.SemiBold)
                 }
+                // A match the review chose, with what backs it, until the person chooses otherwise.
+                val because = bankSuggestedBecause(row.reason)?.takeIf { row.suggested == "match" && decision == row.initial }
+                if (because != null) Text(stringResource(because), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 Box(Modifier.padding(top = 4.dp)) { Choice(stringResource(R.string.bank_what_to_do), decision, row.options) { if (enabled) choose(it) } }
             }
         }

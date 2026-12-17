@@ -37,13 +37,13 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
     let currency = budget.text("currency")
     var accounts: [String: JSON] = [:]
     for a in budget.rows("accounts") { accounts[a.text("id")] = a }
-    var categories: [String: String] = [:]
-    for c in budget.rows("categories") { categories[c.text("id")] = c.text("name") }
     let uncategorized = Uncategorized(budget: budget, today: today)
+    // A line with a subcategory shows its path, "Food & Drinks › Coffee" (Request 35).
+    let subcategories = SubcategoryIndex(budget: budget)
     func splitName(_ t: JSON, _ part: JSON) -> String {
         if !part.text("transferAccountId").isEmpty { return String(localized: "Transfer") }
         if uncategorized.unassigned(t, part) { return String(localized: "Unassigned") }
-        return categories[part.text("categoryId")] ?? String(localized: "Uncategorized")
+        return subcategories.lineName(transaction: t, line: part) ?? String(localized: "Uncategorized")
     }
     return entries.map { entry -> TransactionLine in
         let t = entry.transaction
@@ -66,7 +66,7 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
             chips = [.init(text: String(localized: "Needs a category"), attention: true)]
         } else if let first = splits.first {
             if uncategorized.unassigned(t, first) { chips = [.init(text: String(localized: "Unassigned"), attention: false)] }
-            else if !first.text("categoryId").isEmpty { chips = [.init(text: categories[first.text("categoryId")] ?? String(localized: "Category"), attention: false)] }
+            else if !first.text("categoryId").isEmpty { chips = [.init(text: subcategories.lineName(transaction: t, line: first) ?? String(localized: "Category"), attention: false)] }
         }
         // Money back, after the categories: how much of spending has come back, or that it's money back.
         switch entry.reimbursed {
@@ -264,8 +264,22 @@ private func dateRangeLabel(_ from: String, _ through: String) -> String {
     }
 }
 
-private func bulkAction(_ ids: Set<String>, _ operation: String, _ value: String, _ account: String) -> JSON {
-    ["type": "bulk", "ids": JSON(Array(ids)), "operation": .string(operation), "value": .string(value), "accountId": .string(account.isEmpty ? "all" : account)]
+private func bulkAction(_ ids: Set<String>, _ operation: String, _ value: String, _ account: String, subcategory: String? = nil) -> JSON {
+    var action: JSON = ["type": "bulk", "ids": JSON(Array(ids)), "operation": .string(operation), "value": .string(value), "accountId": .string(account.isEmpty ? "all" : account)]
+    if let subcategory { action["subcategoryId"] = .string(subcategory) }
+    return action
+}
+
+/// Whether every transaction in `ids` can take a subcategory with bulk categorize: unsplit, no transfer, from a budget account.
+func bulkTakesChild(_ budget: JSON, _ ids: Set<String>) -> Bool {
+    guard !ids.isEmpty else { return false }
+    let index = SubcategoryIndex(budget: budget)
+    let chosen = budget.rows("transactions").filter { ids.contains($0.text("id")) }
+    return chosen.count == ids.count && chosen.allSatisfy { t in
+        let splits = t.rows("splits")
+        return t.text("transferAccountId").isEmpty && splits.count == 1 && splits[0].text("transferAccountId").isEmpty
+            && index.carries(account: t.text("accountId"), transfer: nil)
+    }
 }
 
 /// "1 transaction", "3 transactions".
@@ -454,9 +468,10 @@ struct TransactionsList: View {
             let name = store.budget?.row("categories", id: category)?.text("name") ?? String(localized: "Category")
             switch SubcategoryChoice(key: subcategory) {
             case .all: return name
-            case .plain: return ReportMath.subcategoryPath(name, String(localized: "No subcategory"))
+            case .plain: return subcategoryPath(name, String(localized: "No subcategory"))
             case .child(let id):
-                return store.budget.flatMap { SubcategoryIndex(budget: $0).get(id) }.map { ReportMath.subcategoryPath(name, $0.name) } ?? name
+                let index = store.subcategories
+                return index.get(id).map { subcategoryPath(name, index.displayName($0)) } ?? name
             }
         }
     }
@@ -575,7 +590,17 @@ struct TransactionsList: View {
             .sheet(isPresented: $bulkCategory) {
                 NavigationStack {
                     CategoryPicker(title: String(localized: "Categorize \(selected.count)", locale: .app), month: Dates.currentMonth, selected: "",
-                                   includeUnassigned: true, includePayment: false) { id in
+                                   includeUnassigned: true, includePayment: false,
+                                   // Subcategories are offered when every entry chosen can take one.
+                                   children: ChildOffer(selected: nil, eligible: store.budget.map { bulkTakesChild($0, selected) } ?? false) { id, child in
+                        bulkCategory = false
+                        let ids = selected
+                        let label = store.subcategories.get(child).map(store.subcategories.pathText) ?? categoryName(id)
+                        endSelection()
+                        store.workflow(bulkAction(ids, "category", id, target.account, subcategory: child)) {
+                            store.showToast(String(localized: "Categorized \(transactionCount(ids.count)) as \(label)."), undo: true)
+                        }
+                    }) { id in
                         bulkCategory = false
                         onSelection("category", id) { String(localized: "Categorized \($0) as \(categoryName(id)).") }
                     }

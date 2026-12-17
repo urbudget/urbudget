@@ -12,18 +12,51 @@ class BankReviewDefaultsTest {
     @Before fun resetFormat() { Money.configure(JSONObject().put("currency", "SAR")) }
 
     @Test fun defaultsFollowTheDesktop() {
-        assertEquals("skip", defaultBankChoice(duplicate = true, possibleDuplicate = true, candidates = listOf("a"), previouslyMatched = emptySet()))
-        assertEquals("review", defaultBankChoice(duplicate = false, possibleDuplicate = true, candidates = emptyList(), previouslyMatched = emptySet()))
-        assertEquals("new", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = emptyList(), previouslyMatched = emptySet()))
-        assertEquals("match:a", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = listOf("a"), previouslyMatched = emptySet()))
-        // A side already imported from another source matches only when someone chooses it.
-        assertEquals("review", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = listOf("a"), previouslyMatched = setOf("a")))
-        assertEquals("review", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = listOf("a", "b"), previouslyMatched = emptySet()))
+        // The engine's suggestion, a match only to a candidate the row still has.
+        assertEquals("match:a", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = listOf("a"), suggestedAction = "match", suggestedMatch = "a"))
+        assertEquals("review", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = listOf("a"), suggestedAction = "match", suggestedMatch = "b"))
+        assertEquals("review", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = listOf("a"), suggestedAction = "review"))
+        assertEquals("new", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = emptyList(), suggestedAction = "new"))
+        assertEquals("skip", defaultBankChoice(duplicate = true, possibleDuplicate = false, candidates = emptyList(), suggestedAction = "skip"))
+        // A row without one (an older engine's) is never matched on its amount alone.
+        assertEquals("skip", defaultBankChoice(duplicate = true, possibleDuplicate = true, candidates = listOf("a")))
+        assertEquals("review", defaultBankChoice(duplicate = false, possibleDuplicate = true, candidates = emptyList()))
+        assertEquals("new", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = emptyList()))
+        assertEquals("review", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = listOf("a")))
+        assertEquals("review", defaultBankChoice(duplicate = false, possibleDuplicate = false, candidates = listOf("a", "b")))
+    }
+
+    @Test fun aRowWaitingForAChoiceSaysWhyAndASuggestedMatchSaysWhatBacksIt() {
+        assertEquals("Same amount, days apart: choose the matching transaction, or add it as new", Words[bankWaitingText("dateGap", false)])
+        assertEquals(R.string.bank_may_be_imported, bankWaitingText("noMerchantEvidence", true))
+        assertEquals(R.string.bank_choose_matching, bankWaitingText("", false))
+        assertEquals("Suggested: same payee", Words[bankSuggestedBecause("sameMerchant")!!])
+        assertNull(bankSuggestedBecause("transferSure"))
+    }
+
+    /** Two same-day rows of one amount share a pool: each is judged on its own, and only the one the engine has evidence for is matched. */
+    @Test fun rowsSharingAPoolAreEachJudgedOnTheirOwnAndAChoiceGoesBackWithoutTheSuggestion() = runTest {
+        val budget = JSONObject("""{"currency":"SAR","transactions":[{"id":"bill","date":"2026-12-01","payee":"Electricity Co","amount":-9000}]}""")
+        val pool = JSONArray().put(JSONObject("""{"candidates":["bill"],"previouslyMatchedCandidates":[],"candidateDetails":[]}"""))
+        val rows = listOf(
+            JSONObject("""{"id":"a","date":"2026-12-01","payee":"ELECTRICITY CO","amount":-9000,"candidateSet":0,"suggestedAction":"match","suggestedMatchId":"bill","matchReason":"sameMerchant"}"""),
+            JSONObject("""{"id":"b","date":"2026-12-01","payee":"CORNER MARKET","amount":-9000,"candidateSet":0,"suggestedAction":"review","matchReason":"noMerchantEvidence"}"""),
+        )
+        val prepared = prepareBankReview(rows, budget, false, pool)
+        assertEquals(listOf("match:bill", "review"), prepared.map { it.initial })
+        assertEquals(listOf("sameMerchant", "noMerchantEvidence"), prepared.map { it.reason })
+        assertTrue(prepared[1].options.any { it.first == "match:bill" })
+        assertEquals(1 to 1, bankReviewCounts(prepared, emptyMap()))
+        // Left to the review, the match goes with its suggestion; the person's own choice goes without one.
+        val sent = bankReviewChoices(prepared, mapOf(1 to "new"), false)
+        assertEquals(listOf("match", ""), (0..1).map { sent.getJSONObject(it).getJSONObject("row").getString("suggestedAction") })
+        assertEquals(listOf("match", "new"), (0..1).map { sent.getJSONObject(it).getString("action") })
     }
 
     @Test fun aSingleCleanMatchIsImportedAndClearedByDefault() = runTest {
         val budget = JSONObject("""{"currency":"SAR","transactions":[{"id":"t1","date":"2026-10-01","payee":"Shop","memo":"Weekly","amount":-500,"splits":[{"amount":-500,"memo":""}]}]}""")
-        val rows = listOf(JSONObject("""{"id":"bank-1","date":"2026-10-02","payee":"SHOP 123","rename":"Shop","memo":"Card","amount":-500,"candidates":["t1"]}"""))
+        val rows = listOf(JSONObject("""{"id":"bank-1","date":"2026-10-02","payee":"SHOP 123","rename":"Shop","memo":"Card","amount":-500,"candidates":["t1"],
+            "suggestedAction":"match","suggestedMatchId":"t1","matchReason":"payeeRule"}"""))
         val prepared = prepareBankReview(rows, budget, true)
         val row = prepared.single()
         assertEquals("match:t1", row.initial)
@@ -36,6 +69,7 @@ class BankReviewDefaultsTest {
         val choice = bankReviewChoices(prepared, emptyMap(), true).getJSONObject(0)
         assertEquals("match", choice.getString("action"))
         assertEquals("t1", choice.getString("matchId"))
+        assertEquals("match", choice.getJSONObject("row").getString("suggestedAction"))
         assertEquals(1 to 0, bankReviewCounts(prepared, emptyMap()))
     }
 

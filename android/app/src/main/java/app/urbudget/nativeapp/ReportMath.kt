@@ -2710,10 +2710,25 @@ fun overviewModel(data: ReportData, ctx: ReportBudget, portfolio: Portfolio? = n
  * [needsCategory]: money out with no category, not taken from Unassigned on purpose.
  */
 data class ForecastEvent(val date: String, val amount: Long, val payee: String, val accountId: String, val peerId: String?, val categoryId: String?, val scheduleId: String?,
-    val invested: Boolean = false, val spending: Long = 0, val needsCategory: Boolean = false)
+    val invested: Boolean = false, val spending: Long = 0, val needsCategory: Boolean = false,
+    /** Already due and not entered (B02): its original due date (the earliest of [count]), counted on the first future day. */
+    val dueDate: String? = null, val count: Int = 1)
 
-/** A bill from a target on its due date (with its [categoryId]), or income on payday. */
-@Immutable data class PlannedEvent(val date: String, val amount: Long, val categoryId: String?)
+/**
+ * A bill from a target on its due date (with its [categoryId]), income on payday, or ([kind] "loan")
+ * what a loan's plan asks beyond its entered and scheduled payments (funding.rs). [dueDate] is the
+ * original due date when [date] isn't it.
+ */
+@Immutable data class PlannedEvent(val date: String, val amount: Long, val categoryId: String?, val kind: String = "bill",
+    val loanAccountId: String? = null, val dueDate: String? = null, val count: Int = 1)
+
+/**
+ * Unentered money already due (B02): a schedule's occurrences or a loan's installments, grouped, with
+ * the original [dueDate] (earliest) and [latest]; [date] is the first future day it's counted on,
+ * null when it isn't (income until entered, or a forecast ending today). Today's balance is the actual one.
+ */
+@Immutable data class ForecastDue(val kind: String, val scheduleId: String?, val loanAccountId: String?, val payee: String, val accountId: String,
+    val categoryId: String?, val amount: Long, val dueDate: String, val latest: String, val count: Int, val date: String?)
 
 /**
  * What the forecast assumes beyond the known transactions (the engine's ahead.rs): [everyday]
@@ -2729,14 +2744,15 @@ data class ForecastAhead(
     val wholeBudget: Boolean = false, val planned: List<PlannedEvent> = emptyList(), val change: List<Long> = emptyList(),
 )
 
-@Immutable data class ForecastData(val balances: Map<String, Long>, val events: List<ForecastEvent>, val recentSpending: Long, val ahead: ForecastAhead = ForecastAhead())
+@Immutable data class ForecastData(val balances: Map<String, Long>, val events: List<ForecastEvent>, val recentSpending: Long, val ahead: ForecastAhead = ForecastAhead(),
+    val dueNow: List<ForecastDue> = emptyList(), val incomplete: Boolean = false)
 
 fun parseForecast(json: JSONObject): ForecastData = ForecastData(
     json.optJSONObject("balances").amounts(),
     json.list("events").map { e ->
         ForecastEvent(e.str("date"), e.optLong("amount"), e.str("payee"), e.str("accountId"), e.str("peerId").ifEmpty { null },
             e.str("categoryId").ifEmpty { null }, e.str("scheduleId").ifEmpty { null }, e.optBoolean("invested"), e.optLong("spending"),
-            e.optBoolean("needsCategory"))
+            e.optBoolean("needsCategory"), e.str("dueDate").ifEmpty { null }, e.optInt("count", 1).coerceAtLeast(1))
     },
     json.optLong("recentSpending"),
     json.optJSONObject("ahead")?.let { a ->
@@ -2744,9 +2760,16 @@ fun parseForecast(json: JSONObject): ForecastData = ForecastData(
             a.optInt("historyMonths"), a.optLong("historySpending"), a.optLong("covered"),
             a.optLong("income"), a.optLong("incomeMonthly"), a.str("incomeSource").ifEmpty { "none" },
             if (a.isNull("payday")) null else a.optInt("payday").takeIf { it in 1..31 }, a.optBoolean("paydayTyped"), a.optBoolean("wholeBudget"),
-            a.list("planned").map { PlannedEvent(it.str("date"), it.optLong("amount"), it.str("categoryId").ifEmpty { null }) },
+            a.list("planned").map { PlannedEvent(it.str("date"), it.optLong("amount"), it.str("categoryId").ifEmpty { null }, it.str("kind").ifEmpty { "bill" },
+                it.str("loanAccountId").ifEmpty { null }, it.str("dueDate").ifEmpty { null }, it.optInt("count", 1).coerceAtLeast(1)) },
             a.optJSONArray("change")?.let { c -> List(c.length()) { c.optLong(it) } }.orEmpty())
     } ?: ForecastAhead(),
+    json.list("dueNow").map { d ->
+        ForecastDue(d.str("kind"), d.str("scheduleId").ifEmpty { null }, d.str("loanAccountId").ifEmpty { null }, d.str("payee"), d.str("accountId"),
+            d.str("categoryId").ifEmpty { null }, d.optLong("amount"), d.str("dueDate"), d.str("latest"), d.optInt("count", 1).coerceAtLeast(1),
+            d.str("date").ifEmpty { null })
+    },
+    json.optBoolean("incomplete"),
 )
 
 /** A line of Coming up: a known transaction ([event]), or a bill or income from the plan ([planned]). */
@@ -2814,7 +2837,16 @@ fun incomeHelp(a: ForecastAhead): String {
     }
 }
 
-@Immutable data class ForecastRow(val key: String, val title: String, val detail: String, val amount: String, val amountPositive: Boolean, val balance: String, val balanceNegative: Boolean)
+@Immutable data class ForecastRow(val key: String, val title: String, val detail: String, val amount: String, val amountPositive: Boolean, val balance: String, val balanceNegative: Boolean,
+    /** "due 17 Dec" or "3 due since 10 Oct" for money already due, else null. */
+    val due: String? = null)
+
+/** A line of Due now (B02): the payee or loan, its due date(s), the amount, and where (or whether) the line counts it. */
+@Immutable data class ForecastDueRow(val key: String, val title: String, val due: String, val amount: String, val amountPositive: Boolean, val counted: String)
+
+/** "due 17 Dec", or "3 due since 10 Oct" for several. */
+fun dueLabel(date: String, count: Int): String =
+    if (count > 1) Words.count(R.plurals.forecast_due_since, count.toLong(), Money.date(date)) else Words[R.string.forecast_due_on, Money.date(date)]
 
 @Immutable
 data class ForecastView(
@@ -2826,6 +2858,8 @@ data class ForecastView(
     val wholeBudget: Boolean = true, val footnote: String = "",
     /** The budget's expected income when that's what it goes by; null when it goes by what came in. */
     val expected: Long? = null,
+    /** What is due now and not entered, for the chosen accounts (B02), and whether a planned loan couldn't be projected. */
+    val dueNow: List<ForecastDueRow> = emptyList(), val incomplete: Boolean = false,
 )
 
 fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, months: Int, start: LocalDate): ForecastView {
@@ -2855,6 +2889,8 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
             (if (e.scheduleId == null) Words[R.string.report_entered_suffix, payee] else payee) to
                 listOf(ctx.accountName(e.accountId), if (e.peerId != null) Words[R.string.transfer_to_account, ctx.accountName(e.peerId)]
                     else if (e.categoryId != null) categoryName[e.categoryId].orEmpty() else if (e.needsCategory) ctx.needsCategory else Words[R.string.category_unassigned])
+        } else if (p?.kind == "loan") {
+            Words[R.string.report_planned_loan_suffix, ctx.accountName(p.loanAccountId)] to listOfNotNull(p.categoryId?.let { categoryName[it] })
         } else if (p?.categoryId != null) {
             Words[R.string.report_target_suffix, categoryName[p.categoryId].orEmpty()] to listOf(Words[R.string.report_from_target])
         } else {
@@ -2862,7 +2898,14 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
         }
         ForecastRow("$i:${item.date}:${e?.scheduleId ?: p?.categoryId ?: "income"}:${e?.accountId.orEmpty()}", title,
             Money.joined((listOf(Money.date(item.date)) + other).filter { it.isNotEmpty() }),
-            ctx.money(item.amount), item.amount >= 0, ctx.money(plan.balances[i]), plan.balances[i] < 0)
+            ctx.money(item.amount), item.amount >= 0, ctx.money(plan.balances[i]), plan.balances[i] < 0,
+            (e?.dueDate ?: p?.dueDate)?.let { dueLabel(it, e?.count ?: p?.count ?: 1) })
+    }
+    // Due now, as the engine scoped it to the accounts asked for (either side of a transfer).
+    val dueNow = data.dueNow.map { d ->
+        ForecastDueRow("${d.kind}:${d.scheduleId ?: d.loanAccountId}:${d.dueDate}", d.payee.ifEmpty { if (d.kind == "loan") ctx.accountName(d.loanAccountId) else categoryName[d.categoryId].orEmpty() }
+            .ifEmpty { Words[R.string.payee_none] }, dueLabel(d.dueDate, d.count), ctx.money(d.amount), d.amount >= 0,
+            when { d.date != null -> Words[R.string.forecast_counted_on, Money.date(d.date)]; d.amount > 0 -> Words[R.string.forecast_not_counted_income]; else -> Words[R.string.forecast_not_counted_today] })
     }
     return ForecastView(listOf(
         Tile(Words[R.string.report_today], ctx.money(plan.opening), Words.count(R.plurals.report_in_budget_accounts, plan.ids.size.toLong())),
@@ -2877,7 +2920,7 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
         Words.count(R.plurals.report_transactions_plural, plan.items.size.toLong()), rows,
         a.incomeMonthly, ctx.money(a.incomeMonthly), incomeHelp(a), a.payday, a.wholeBudget,
         Words[if (a.planned.isEmpty()) R.string.reports_known_balances else R.string.reports_planned_balances],
-        expected = a.incomeMonthly.takeIf { a.incomeSource == "expected" })
+        expected = a.incomeMonthly.takeIf { a.incomeSource == "expected" }, dueNow = dueNow, incomplete = data.incomplete)
 }
 
 // ---------- The transactions behind a figure ----------
@@ -2942,7 +2985,7 @@ fun drillFromDetails(items: List<JSONObject>, budget: JSONObject, ctx: ReportBud
         val category = if (categoryId == UNCATEGORIZED_BUCKET) ctx.needsCategory else ctx.nameOf[categoryId] ?: Words[R.string.category_unassigned]
         val child = part.str("subcategoryId").takeIf { it.isNotEmpty() }?.let(children::get)?.takeIf { it.categoryId == categoryId }
         DrillEntry(t, i, part.str("date"), if (transferPeer != null) Words[R.string.transfer_to_account, ctx.accountName(transferPeer)] else part.str("payee").ifEmpty { Words[R.string.payee_none] },
-            ctx.accountName(account), child?.let { Words[R.string.reports_subcategory_path, category, it.name] } ?: category, -part.optLong("amount"))
+            ctx.accountName(account), child?.let { subcategoryPath(category, children.displayName(it)) } ?: category, -part.optLong("amount"))
     }
     return drillModel(entries, ctx, false, from, to, accounts, items.sumOf { it.optLong("amount") })
 }

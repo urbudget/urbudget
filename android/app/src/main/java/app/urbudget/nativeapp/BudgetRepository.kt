@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
+import java.time.LocalDate
 import java.time.YearMonth
 
 /** What's stored now, as `load` needs it. */
@@ -357,10 +358,11 @@ class BudgetRepository(
         // An unchanged budget keeps its object: editors compare budgets by identity.
         val same = root != null && cachedJson == json && cachedIdentity == storage.identity
         val budget = if (same) root!! else value
-        val asOf = YearMonth.now().toString()
+        val today = LocalDate.now().toString()
+        val asOf = today.take(7)
         // Stateless: `value` isn't in the store yet, and it must validate before anything is written.
         val summary = cachedSummary?.takeIf { same && cachedMonth == month && cachedAsOfMonth == asOf }
-            ?: call("calculate", budget, JSONObject().put("month", month).put("asOfMonth", asOf)) as JSONObject
+            ?: call("calculate", budget, calculateParams(month, today)) as JSONObject
         // Null with no budget open. A real failure stops here: the copy would be lost.
         if (retainPrevious) exportBudget()?.let(storage::retainRecovery)
         recoveryReady = storage.hasRecovery()
@@ -403,15 +405,24 @@ class BudgetRepository(
      */
     private fun summarised(budget: JSONObject?, month: String, stored: Boolean = storage.editsInStore): BudgetSnapshot {
         if (budget == null) return BudgetSnapshot(null, null, null, month, history.isNotEmpty(), storage.hasRecovery(), identity = storage.identity, revision = storage.revision)
-        val asOf = YearMonth.now().toString()
+        val today = LocalDate.now().toString()
+        val asOf = today.take(7)
         if (cachedSummary == null || cachedMonth != month || cachedAsOfMonth != asOf) {
-            val params = JSONObject().put("month", month).put("asOfMonth", asOf)
+            val params = calculateParams(month, today)
             // calculate validates through the shared engine before producing any totals.
             cachedSummary = (if (stored) storage.query("calculate", params, storage.revision) else call("calculate", budget, params)) as JSONObject
             cachedMonth = month; cachedAsOfMonth = asOf
         }
         return published(budget, cachedSummary, month)
     }
+
+    /**
+     * The month's totals seen on `today`: the day lets day rules apply, such as a loan minimum
+     * past due (funding.rs). Totals after an edit come from the store by month; the amounts are
+     * the same, only such day flags can wait for the next full calculation.
+     */
+    private fun calculateParams(month: String, today: String) =
+        JSONObject().put("month", month).put("asOfMonth", today.take(7)).put("asOfDate", today)
 
     /** Totals for what's shown. If the store has moved on, load it, so rows and totals move together. */
     private fun settled(budget: JSONObject?, month: String) = try { summarised(budget, month) } catch (moved: StaleBudget) { reload() }

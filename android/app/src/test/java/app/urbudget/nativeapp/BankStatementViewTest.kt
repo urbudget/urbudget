@@ -105,6 +105,10 @@ class BankStatementViewTest {
         assertEquals("Refund of Amazon EU · €23.99 on 2026-10-07 · Shopping", refundText(one, categories, "EUR"))
         val many = JSONObject("""{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"purchases":2}""")
         assertEquals("Possible refund · 2 purchases from Amazon EU match", refundText(many, categories, "EUR"))
+        // The subcategory its purchases all have, when it's under the same category.
+        val child = JSONObject("""{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"categoryId":"shopping","subcategoryId":"sc-books","purchases":2}""")
+        assertEquals("Refund of Amazon EU · €23.99 on 2026-10-07 · Shopping › Books", refundText(child, categories, "EUR", mapOf("sc-books" to ("shopping" to "Books"))))
+        assertEquals("Refund of Amazon EU · €23.99 on 2026-10-07 · Shopping", refundText(child, categories, "EUR", mapOf("sc-books" to ("other" to "Books"))))
     }
 
     @Test fun aWorkbookIsReadAtTheSheetAskedForAndSaysItsSheets() {

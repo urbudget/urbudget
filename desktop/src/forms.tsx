@@ -14,10 +14,14 @@ import {
   X,
 } from "lucide-react";
 import { TargetFields, type TargetMonthContext } from "./TargetFields";
+import { saveWithTreatment, savedTreatment, TreatmentField, useTreatmentRead } from "./TargetEditor";
+import type { TreatmentChoice } from "./forecastTreatment";
+import { isLinked } from "./effectiveTarget";
 import { FormHelpButton } from "./GuideTour";
 import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
 import { uncategorizedTest } from "./uncategorized";
+import { childToSave, subcategoryIndex } from "./categories";
 import {
   collapsed,
   committed,
@@ -501,6 +505,8 @@ export function CategoryForm({
   groups,
   close,
   save,
+  budget,
+  transform,
   month,
   currentMonth,
 }: {
@@ -508,6 +514,9 @@ export function CategoryForm({
   groups: string[];
   close: () => void;
   save: (c: Category) => void;
+  /** With both, an existing category's target offers how the Forecast counts it (F11), saved with it in one change. */
+  budget?: Budget;
+  transform?: (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
 } & TargetMonthContext) {
   const [name, setName] = useState(initial?.name ?? "");
   const [group, setGroup] = useState(
@@ -529,6 +538,19 @@ export function CategoryForm({
     editableAmount(initial?.target ?? 0),
   );
   const [error, setError] = useState("");
+  const [treatment, setTreatment] = useState<TreatmentChoice>(initial ? savedTreatment(initial) : "automatic");
+  const [saving, setSaving] = useState(false);
+  // The target as it would be saved, for the treatment's read: none while unfinished or unchanged.
+  const typed = (() => {
+    try {
+      return target.trim() ? evaluateAmount(target) : 0;
+    } catch {
+      return null;
+    }
+  })();
+  const draft = typed === null || typed <= 0 || (typed === initial?.target && !goalChanged) ? null : { target: typed, goal: { ...goal, goal_target: typed * 10 } };
+  const linked = isLinked(initial ?? { goal } as Category);
+  const read = useTreatmentRead(initial?.id ?? "", initial && transform && !linked ? budget : undefined, draft);
   return (
     <Modal
       title={initial ? t("Edit category") : t("New category")}
@@ -542,7 +564,7 @@ export function CategoryForm({
             if (!name.trim() || !group.trim())
               throw new Error(t("Enter a category name and group."));
             if (amount < 0) throw new Error(t("Targets cannot be negative."));
-            save({
+            const category: Category = {
               ...initial,
               id: initial?.id ?? id(),
               name: name.trim(),
@@ -554,7 +576,17 @@ export function CategoryForm({
                 amount === initial?.target && !goalChanged
                   ? initial?.goal
                   : { ...goal, goal_target: amount * 10 },
-            });
+            };
+            const saved = initial ? savedTreatment(initial) : "automatic";
+            if (initial && transform && read && (treatment !== saved || saved !== "automatic")) {
+              setSaving(true);
+              saveWithTreatment(transform, category.id, (d) => {
+                const index = d.categories.findIndex((c) => c.id === category.id);
+                if (index >= 0) d.categories[index] = category;
+              }, treatment)
+                .then(close, (e) => setError(errorText(e)))
+                .finally(() => setSaving(false));
+            } else save(category);
           } catch (e) {
             setError(String(e));
           }
@@ -586,19 +618,28 @@ export function CategoryForm({
               ))}
             </datalist>
           </label>
-          <label>
-            {t("Target amount")}
-            <PrivateAmountInput
-              inputMode="decimal"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-            />
-          </label>
+          {!linked && (
+            <label>
+              {t("Target amount")}
+              <PrivateAmountInput
+                inputMode="decimal"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+              />
+            </label>
+          )}
         </div>
-        <p className="help">
-          {t("A target helps you plan. Set it to zero if you prefer to decide as you go.")}
-        </p>
-        <TargetFields
+        {linked ? (
+          // A linked loan goal's target is its plan, edited in the planner; saving keeps it.
+          <p className="help">
+            {t("This category's target comes from its loan payment plan. Change the plan to change what it asks for.")}
+          </p>
+        ) : (
+          <p className="help">
+            {t("A target helps you plan. Set it to zero if you prefer to decide as you go.")}
+          </p>
+        )}
+        {!linked && <TargetFields
           goal={goal}
           month={month}
           currentMonth={currentMonth}
@@ -607,7 +648,8 @@ export function CategoryForm({
             setGoal(g);
             setGoalChanged(true);
           }}
-        />
+        />}
+        <TreatmentField read={read} treatment={treatment} onChange={setTreatment} />
         <label>
           {t("Category notes")}
           <textarea
@@ -629,7 +671,7 @@ export function CategoryForm({
           <button type="button" className="secondary" onClick={close}>
             {t("Cancel")}
           </button>
-          <button className="primary">
+          <button className="primary" disabled={saving}>
             {initial ? t("Update category") : t("Add category")}
           </button>
         </div>
@@ -646,10 +688,14 @@ type FormLine = Omit<Split, "amount" | "categoryId" | "memo" | "payee"> & {
   payee: string;
   rowKey: string;
   savedCategoryId?: string | null;
-  subcategoryId?: unknown;
+  /** The saved line's subcategory, kept as it is while its category stays (even one that no
+   * longer holds), until changed on purpose. */
+  savedSubcategoryId?: unknown;
+  /** The line's subcategory, chosen with its category: the category alone clears it. */
+  subcategoryId: string | null;
 };
 /** A new line carries nothing of another's. */
-const newFormLine = (): FormLine => ({ categoryId: "", amount: "", memo: "", payee: "", rowKey: id() });
+const newFormLine = (): FormLine => ({ categoryId: "", subcategoryId: null, amount: "", memo: "", payee: "", rowKey: id() });
 
 /** The transaction form's kinds, as its buttons name them. */
 const KIND_NAMES: Record<string, string> = { outflow: msg("Outflow"), inflow: msg("Inflow"), transfer: msg("Transfer") };
@@ -769,6 +815,8 @@ export function TransactionForm({
           ...s,
           rowKey: id(),
           savedCategoryId: s.categoryId,
+          savedSubcategoryId: s.subcategoryId,
+          subcategoryId: typeof s.subcategoryId === "string" ? s.subcategoryId : null,
           memo: s.memo ?? "",
           payee: s.payee ?? "",
           // No category means none chosen yet in a new transaction's draft, and in spending that
@@ -783,13 +831,17 @@ export function TransactionForm({
   // register's row comes with the row's choice.
   const [choice, setChoice] = useState<CategoryChoice>(() => {
     const own = splits.length === 1 ? splits[0].categoryId || null : null;
-    if (!isNew) return opening(initial, null, own);
+    const ownChild = splits.length === 1 ? splits[0].subcategoryId : null;
+    if (!isNew) return opening(initial, null, own, ownChild);
     const handed = takeChoice(initial?.id);
     return handed ? restored(handed) : opening(null, own);
   });
-  const lines = splits.length === 1 ? [{ ...splits[0], categoryId: choice.categoryId ?? "" }] : splits;
-  const setLineCategory = (index: number, categoryId: string) =>
-    splits.length === 1 ? setChoice(picked(categoryId || null)) : setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId } : r)));
+  const lines = splits.length === 1 ? [{ ...splits[0], categoryId: choice.categoryId ?? "", subcategoryId: choice.subcategoryId ?? null }] : splits;
+  // A category and its subcategory are one choice: the category alone clears the detail.
+  const setLineCategory = (index: number, categoryId: string, subcategoryId: string | null = null) =>
+    splits.length === 1
+      ? setChoice(picked(categoryId || null, categoryId ? subcategoryId : null))
+      : setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId, subcategoryId: categoryId ? subcategoryId : null } : r)));
   const addLine = () => {
     if (splits.length > 1) return setSplits([...splits, newFormLine()]);
     // The first line is the one there was, with all it carries; the new one starts clean.
@@ -802,13 +854,18 @@ export function TransactionForm({
     // One line left, even with the first taken away: its category, as that line has it.
     if (next.length === 1) {
       const categoryId = next[0].categoryId || null;
-      setChoice(isNew ? collapsed(categoryId) : { categoryId, provenance: "existing" });
+      const subcategoryId = categoryId ? next[0].subcategoryId : null;
+      setChoice(isNew ? collapsed(categoryId, subcategoryId) : { categoryId, ...(subcategoryId ? { subcategoryId } : {}), provenance: "existing" });
     }
   };
   // A transfer needs a category when it crosses the budget's edge (accounts.ts onBudget).
   const outside = (x: string) => !budget.accounts.some((a) => a.id === x && onBudget(a));
   const needsCategory = kind !== "transfer" || outside(account) !== outside(other);
   const tracking = outside(account);
+  // Whether a line can carry a subcategory: spending or a refund with a budget side.
+  const owner = { accountId: account, transferAccountId: kind === "transfer" ? other || null : null };
+  const carries = (line?: { transferAccountId?: string | null }) =>
+    subcategoryIndex(budget).carries(owner, kind === "transfer" ? undefined : line?.transferAccountId);
   // A new transaction's category comes from the engine's suggestions for its payee, looked up
   // when a payee is committed: chosen in the list, typed and left, or saved.
   const choices = usePayeeChoices(isNew ? budget : null);
@@ -838,7 +895,8 @@ export function TransactionForm({
       // An untouched suggestion answers the payee as it is now (typed and saved straight away).
       const final = kind === "transfer" ? choice : savedChoice(choice, keyFor(payeeText.current), choices);
       if (final !== choice) setChoice(final);
-      const rows = splits.length === 1 ? [{ ...splits[0], categoryId: final.categoryId ?? "" }] : splits;
+      const rows = splits.length === 1 ? [{ ...splits[0], categoryId: final.categoryId ?? "", subcategoryId: final.subcategoryId ?? null }] : splits;
+      const suggested = splits.length === 1 && final.provenance === "suggested";
       const total = evaluateAmount(amount);
       if (total < 0)
         throw new Error(t("Enter a non-negative transaction amount."));
@@ -856,27 +914,40 @@ export function TransactionForm({
       // has one (uncategorized.ts).
       const parsed = !needsCategory
         ? []
-        : rows.map(({ unassigned: _, rowKey: _row, savedCategoryId, subcategoryId, ...s }) => ({
-            ...s,
-            // A line keeps its detail only under the category it had.
-            ...(subcategoryId !== undefined && (s.categoryId === READY_TO_ASSIGN ? null : s.categoryId || null) === savedCategoryId ? { subcategoryId } : {}),
-            // Unassigned chosen is marked, so it isn't mistaken for none chosen (uncategorized.ts).
-            ...(s.categoryId === READY_TO_ASSIGN ? { unassigned: true } : !s.categoryId ? { unassigned: false } : {}),
-            categoryId:
+        : rows.map(({ unassigned: _, rowKey: _row, savedCategoryId, savedSubcategoryId, subcategoryId, ...s }) => {
+            const categoryId =
               s.transferAccountId && outside(s.transferAccountId) === tracking
                 ? null
                 : s.categoryId === "__rta"
                   ? null
-                  : s.categoryId || null,
-            ...(s.transferAccountId
-              ? {
-                  transferAccountId:
-                    kind === "transfer" ? null : s.transferAccountId,
-                  transferStatus: s.transferStatus ?? "uncleared",
-                }
-              : {}),
-            amount: (rows.length === 1 ? total : evaluateAmount(s.amount)) * sign,
-          }));
+                  : s.categoryId || null;
+            const transferAccountId = s.transferAccountId ? (kind === "transfer" ? null : s.transferAccountId) : undefined;
+            // The detail chosen with the category: kept when it holds here, or when it's the
+            // saved line's own under the category it had; a suggestion's only while active.
+            const child = categoryId
+              ? childToSave(
+                  budget,
+                  { accountId: account, transferAccountId: kind === "transfer" ? other : null },
+                  { categoryId, subcategoryId, transferAccountId: transferAccountId ?? null },
+                  { categoryId: savedCategoryId, subcategoryId: savedSubcategoryId },
+                  { activeOnly: suggested },
+                )
+              : null;
+            return {
+              ...s,
+              ...(child ? { subcategoryId: child } : {}),
+              // Unassigned chosen is marked, so it isn't mistaken for none chosen (uncategorized.ts).
+              ...(s.categoryId === READY_TO_ASSIGN ? { unassigned: true } : !s.categoryId ? { unassigned: false } : {}),
+              categoryId,
+              ...(s.transferAccountId
+                ? {
+                    transferAccountId,
+                    transferStatus: s.transferStatus ?? "uncleared",
+                  }
+                : {}),
+              amount: (rows.length === 1 ? total : evaluateAmount(s.amount)) * sign,
+            };
+          });
       if (
         needsCategory &&
         parsed.reduce((n, s) => n + s.amount, 0) !== total * sign
@@ -1052,6 +1123,7 @@ export function TransactionForm({
             label={t("Category {number}", { number: index + 1 })}
             value={s.categoryId || null}
             onChange={(categoryId) => setLineCategory(index, categoryId ?? "")}
+            subcategories={{ value: s.subcategoryId, eligible: carries(s), onChange: (categoryId, subcategoryId) => setLineCategory(index, categoryId, subcategoryId) }}
             onClear={() => setLineCategory(index, "")}
             onCreate={
               onCreateCategory &&

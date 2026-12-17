@@ -53,6 +53,10 @@ class BudgetEditGuard private constructor(
                 // The engine applies a whole arrangement to the budget as it is then (a sync meanwhile included), so only the budget must be the same.
                 "arrangeCategories" -> records(budget, identity, emptyList())
                 "reorderPayeeRule" -> records(budget, identity, emptyList(), listOf("payeeRules"))
+                // A rule saved alone is its own record; applied, it changes transactions too (brief 03b).
+                "savePayeeRule" -> if (action.optBoolean("apply")) whole(budget, identity)
+                    else record(budget, identity, "payeeRules", action.optJSONObject("rule")?.optString("id").orEmpty())
+                "deletePayeeRule" -> record(budget, identity, "payeeRules", action.optString("id"))
                 else -> whole(budget, identity)
             }
         }

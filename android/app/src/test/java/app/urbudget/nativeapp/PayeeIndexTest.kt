@@ -61,23 +61,8 @@ class PayeeIndexTest {
         assertEquals("food", detail.recent[1].categoryId)
     }
 
-    @Test fun ruleChangesMirrorTheEngineRules() = runTest {
+    // What a rule would change is the engine's payeeRulePreview now (payee_rules.rs and its tests, brief 03b).
+    @Test fun bankTextIsNormalizedAsTheRulesReadIt() {
         assertEquals("pos amzn mktp 123", PayeeRules.normalize("POS*AMZN  MKTP-123"))
-        val rules = budget.getJSONArray("payeeRules").let { a -> (0 until a.length()).map(a::getJSONObject) }
-        // 6: the longer "amzn mktp" wins and renames it (and fills its empty category); 7: Carrefour gets Food
-        // in place of the placeholder; 8 is a tracking account, renamed by no rule; 9 is already Amazon.
-        assertEquals(2, PayeeRules.changes(budget, rules))
-        assertEquals(1, PayeeRules.changes(budget, rules, setOf("r2")))
-        assertEquals(0, PayeeRules.changes(budget, rules, setOf("r1")))
-        assertEquals(1, PayeeRules.changes(budget, rules, setOf("r3")))
-        assertEquals(0, PayeeRules.changes(budget, emptyList()))
-        // Money out taken from Unassigned on purpose is no gap for the Carrefour rule to fill, as in the engine.
-        val chosen = JSONObject(budget.toString())
-        chosen.getJSONArray("transactions").put(JSONObject("""{"id":"10","date":"2026-10-13","accountId":"cash","payee":"Carrefour city","amount":-300,
-            "splits":[{"categoryId":null,"amount":-300,"unassigned":true}]}"""))
-        assertEquals(1, PayeeRules.changes(chosen, rules, setOf("r3")))
-        chosen.getJSONArray("transactions").getJSONObject(chosen.getJSONArray("transactions").length() - 1)
-            .getJSONArray("splits").getJSONObject(0).remove("unassigned")
-        assertEquals(2, PayeeRules.changes(chosen, rules, setOf("r3")))
     }
 }

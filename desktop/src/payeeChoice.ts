@@ -134,14 +134,21 @@ export const reset = (): CategoryChoice => NONE;
 /** What an editor opens with: a new record's preset (a widget's, an import's or another editor's
  * category), a saved record's own category (even none: a payee changed on it suggests nothing),
  * or its split. */
-export function opening(record: { splits: unknown[] } | null | undefined, preset?: string | null, own?: string | null): CategoryChoice {
+export function opening(
+  record: { splits: unknown[] } | null | undefined,
+  preset?: string | null,
+  own?: string | null,
+  /** The saved line's subcategory, kept as it is (even one that no longer holds) until changed. */
+  ownChild?: string | null,
+): CategoryChoice {
   if (!record) return preset ? { categoryId: preset, provenance: "preset" } : NONE;
   if (record.splits.length > 1) return { categoryId: null, provenance: "split" };
-  return { categoryId: own ?? null, provenance: "existing" };
+  return { categoryId: own ?? null, ...(ownChild ? { subcategoryId: ownChild } : {}), provenance: "existing" };
 }
-/** A single category again, after a split's lines are taken back to one. */
-export const collapsed = (categoryId: string | null): CategoryChoice =>
-  categoryId ? { categoryId, provenance: "manual" } : NONE;
+/** A single category again, after a split's lines are taken back to one: the line left keeps
+ * its subcategory. */
+export const collapsed = (categoryId: string | null, subcategoryId?: string | null): CategoryChoice =>
+  categoryId ? { categoryId, ...(subcategoryId ? { subcategoryId } : {}), provenance: "manual" } : NONE;
 
 /** What a checkpoint keeps. */
 export const draftOf = (c: CategoryChoice): ChoiceDraft => ({

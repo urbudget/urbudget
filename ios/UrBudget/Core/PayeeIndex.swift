@@ -185,15 +185,19 @@ enum PayeeChoices {
 
     /// What a form opens with: a new record's preset (a widget's category), a saved record's own
     /// category (even none), or its split.
-    static func opening(isNew: Bool, splits: Int, own: String, preset: String = "") -> Choice {
+    /// What the form opens with: a new transaction's preset, a saved one's own category (even none)
+    /// with its subcategory as it is (`ownChild`, even one that no longer holds, until changed), or its split.
+    static func opening(isNew: Bool, splits: Int, own: String, preset: String = "", ownChild: String? = nil) -> Choice {
         if isNew { return preset.isEmpty ? Choice() : Choice(category: preset, provenance: "preset") }
-        return splits > 1 ? Choice(provenance: "split") : Choice(category: own, provenance: "existing")
+        let child = ownChild.flatMap { $0.isEmpty ? nil : $0 }
+        return splits > 1 ? Choice(provenance: "split") : Choice(category: own, provenance: "existing", subcategory: child)
     }
 
-    /// One category again, after a split is taken back to one line: that line's, as chosen.
-    static func collapsed(isNew: Bool, _ category: String) -> Choice {
-        if !isNew { return Choice(category: category, provenance: "existing") }
-        return category.isEmpty ? Choice() : Choice(category: category, provenance: "manual")
+    /// One category again, after a split is taken back to one line: that line's, as chosen, with its subcategory.
+    static func collapsed(isNew: Bool, _ category: String, subcategory: String? = nil) -> Choice {
+        let child = subcategory.flatMap { $0.isEmpty ? nil : $0 }
+        if !isNew { return Choice(category: category, provenance: "existing", subcategory: child) }
+        return category.isEmpty ? Choice() : Choice(category: category, provenance: "manual", subcategory: child)
     }
 
     /// A kept draft. One from before choices had a source is taken as chosen on purpose when it has
@@ -219,6 +223,21 @@ enum SplitIdentity {
     static let unique = ["id", "legId", "bankImportIds", Reimbursements.link, "reimbursementDeposit", "loanAllocations", "loanCharge"]
 
     /// A saved line's own fields with the category chosen; another parent drops the old one's detail.
+    /// The saved line's subcategory while `category` is still its own, else none.
+    static func child(_ original: JSON?, category: String) -> String? {
+        let now = category.isEmpty || category == Unassigned ? "" : category
+        guard let original, original.text("categoryId") == now else { return nil }
+        let id = original.text("subcategoryId")
+        return id.isEmpty ? nil : id
+    }
+
+    /// `line` with `subcategory` as its subcategory, or none.
+    static func withChild(_ line: JSON, _ subcategory: String?) -> JSON {
+        var line = line
+        if let subcategory, !subcategory.isEmpty { line["subcategoryId"] = .string(subcategory) } else { line.remove("subcategoryId") }
+        return line
+    }
+
     static func kept(_ original: JSON?, category: String) -> JSON {
         var line = original ?? [:]
         if !line.isObject { line = [:] }

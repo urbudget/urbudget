@@ -124,11 +124,66 @@ struct SubcategoryIndex: Sendable {
     /// Whether a line can carry detail: category-backed spending or refunds with a budget side. A
     /// transfer across the budget's edge counts on its budget side, unless the other is invested.
     func eligible(transaction: JSON, line: JSON) -> Bool {
-        guard canHaveChildren(stringAt(line, "categoryId")), let account = stringAt(transaction, "accountId"),
-              let here = onBudget[account] else { return false }
-        guard let peer = stringAt(line, "transferAccountId") ?? stringAt(transaction, "transferAccountId") else { return here }
+        guard canHaveChildren(stringAt(line, "categoryId")), let account = stringAt(transaction, "accountId") else { return false }
+        return carries(account: account, transfer: stringAt(line, "transferAccountId") ?? stringAt(transaction, "transferAccountId"))
+    }
+
+    /// Whether a line of an ordinary category in `account`, moving money to `transfer` if any, could
+    /// carry detail: what an editor asks before offering subcategories.
+    func carries(account: String, transfer: String?) -> Bool {
+        guard let here = onBudget[account] else { return false }
+        guard let peer = transfer, !peer.isEmpty else { return here }
         guard let there = onBudget[peer] else { return false }
         return there != here && !invested.contains(here ? peer : account)
+    }
+
+    /// The children a new choice may name: an ordinary category's active ones, in saved order.
+    func activeChildren(_ categoryId: String?) -> [Subcategory] {
+        guard let categoryId, canHaveChildren(categoryId) else { return [] }
+        return children(categoryId).filter { !$0.archived }
+    }
+
+    /// A subcategory's name as lists show it: same-named children of one parent (offline additions)
+    /// get their place in id order, "Coffee (2)", until one is renamed.
+    func displayName(_ s: Subcategory) -> String {
+        let key = subcategoryNameKey(s.name)
+        let same = (byParent[s.categoryId] ?? []).filter { subcategoryNameKey($0.name) == key }.count
+        return same > 1 ? String(localized: "\(s.name) (\(ordinal(s).formatted()))", comment: "Two subcategories of one category with the same name (added offline on two devices): its place among them, \"Coffee (2)\".") : s.name
+    }
+
+    /// "Food & Drinks › Coffee", each name isolated for right-to-left text.
+    func pathText(_ s: Subcategory) -> String { subcategoryPath(categoryNames[s.categoryId] ?? "", displayName(s)) }
+
+    /// What a line shows for its category: its path when it carries a child that holds (archived
+    /// ones too: history keeps its label), else its category's name; nil with no category.
+    func lineName(transaction: JSON, line: JSON) -> String? {
+        guard let category = stringAt(line, "categoryId"), let parent = categoryNames[category] else { return nil }
+        if case .valid(let s) = resolve(transaction: transaction, line: line) { return subcategoryPath(parent, displayName(s)) }
+        return parent
+    }
+
+    /// Which lines a filter, a report or a saved view means under a category, as Rust's
+    /// `subcategories::Selector` reads it (brief 08's filters use this).
+    func matches(transaction: JSON, line: JSON, selector: SubcategorySelector) -> Bool {
+        guard stringAt(line, "categoryId") == selector.categoryId else { return false }
+        var child: String?
+        if case .valid(let s) = resolve(transaction: transaction, line: line) { child = s.id }
+        switch selector.detail {
+        case .all: return true
+        case .plain: return child == nil
+        case .child: return child != nil && child == selector.subcategoryId
+        }
+    }
+
+    /// The child a saved line keeps from an editor's choice (`line` as it will be saved, its
+    /// `subcategoryId` the one chosen). A choice that holds is written; one the line can no longer
+    /// carry goes, unless it's `saved`'s own left as it was (stale data stays until changed on
+    /// purpose). A payee's suggestion (`activeOnly`) is written only while its child is active.
+    func childToSave(transaction: JSON, line: JSON, saved: JSON?, activeOnly: Bool = false) -> String? {
+        guard let child = stringAt(line, "subcategoryId"), !child.isEmpty else { return nil }
+        if let saved, stringAt(saved, "categoryId") == stringAt(line, "categoryId"), stringAt(saved, "subcategoryId") == child { return child }
+        guard case .valid(let s) = resolve(transaction: transaction, line: line) else { return nil }
+        return activeOnly && s.archived ? nil : child
     }
 
     private func resolve(_ categoryId: String?, _ child: String?, canCarry: () -> Bool) -> SubcategoryResolution {
@@ -162,6 +217,24 @@ struct SubcategoryIndex: Sendable {
         let key = subcategoryNameKey(name)
         return (byParent[categoryId] ?? []).filter { subcategoryNameKey($0.name) == key }.min { byCodeUnits($0.id, $1.id) }
     }
+}
+
+/// Text isolated for right-to-left display: a name keeps its own direction inside a path.
+func isolate(_ text: String) -> String { "\u{2068}\(text)\u{2069}" }
+
+/// A path as the app shows it, "Food & Drinks › Coffee", each name isolated.
+func subcategoryPath(_ category: String, _ subcategory: String) -> String {
+    let parent = isolate(category), child = isolate(subcategory)
+    return String(localized: "\(parent) › \(child)", comment: "A line's category with its subcategory: \"Food & Drinks › Coffee\". Each name arrives already isolated for right-to-left text.")
+}
+
+/// Which lines under a category a filter means: all, the category's own spending (a child that
+/// doesn't hold counts as its own) or one child.
+struct SubcategorySelector: Equatable, Sendable {
+    enum Detail: String, Sendable { case all, plain, child }
+    var categoryId: String
+    var detail: Detail = .all
+    var subcategoryId: String?
 }
 
 /// Rust orders ids by their bytes; for ids, UTF-8 byte order is Unicode scalar order.

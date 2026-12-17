@@ -113,6 +113,7 @@ import app.urbudget.nativeapp.DrillLine
 import app.urbudget.nativeapp.DrillTarget
 import app.urbudget.nativeapp.FigureRow
 import app.urbudget.nativeapp.FilterGroup
+import app.urbudget.nativeapp.ForecastDueRow
 import app.urbudget.nativeapp.ForecastRow
 import app.urbudget.nativeapp.ForecastView
 import app.urbudget.nativeapp.HeatModel
@@ -1173,6 +1174,8 @@ private fun ForecastRowView(row: ForecastRow, divider: Boolean) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(row.detail, color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Money already due keeps its original date; the row is dated the day it's counted on.
+                row.due?.let { Text(it, color = ur.warning, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
             }
             Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End) {
                 Text(row.amount, color = if (row.amountPositive) ur.positive else ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -1183,7 +1186,24 @@ private fun ForecastRowView(row: ForecastRow, divider: Boolean) {
     }
 }
 
-/** The forecast's body: what's known ahead, the line with everyday spending, and what's coming up. */
+/** A line of Due now (B02): what it is and since when, the amount, and where the line counts it. */
+@Composable
+private fun DueNowRowView(row: ForecastDueRow, divider: Boolean) {
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(row.due, color = ur.warning, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text(row.counted, color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Text(row.amount, Modifier.padding(start = 10.dp), color = if (row.amountPositive) ur.positive else ur.text,
+                style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        if (divider) Hairline(start = 16.dp)
+    }
+}
+
+/** The forecast's body: what's known ahead, the line with everyday spending, what's due now, and what's coming up. */
 internal fun LazyListScope.forecastBody(
     v: ForecastView?, ahead: Int, setAhead: (Int) -> Unit, error: String?, retry: () -> Unit, editEveryday: () -> Unit, useSuggested: () -> Unit,
     editIncome: () -> Unit, eventsOpen: Boolean, pick: ChartPick, toggleEvents: () -> Unit,
@@ -1210,6 +1230,11 @@ internal fun LazyListScope.forecastBody(
             else -> DelayedSpinner(Modifier.fillMaxWidth().height(120.dp))
         }
     }
+    // Due now and not entered (B02): counted once on the first future day, never backdated into today.
+    if (v != null && (v.dueNow.isNotEmpty() || v.incomplete)) card("forecast:due", v.dueNow, { it.key }, "due", head = {
+        PanelTitle(stringResource(R.string.forecast_due_now), stringResource(R.string.forecast_due_now_detail))
+        if (v.incomplete) HelpText(stringResource(R.string.forecast_loan_incomplete))
+    }) { row, divider -> DueNowRowView(row, divider) }
     val events = v?.rows.orEmpty().filter { row -> pick.month == null || row.key.substringAfter(":").substringBefore(":") == pick.month }
     if (v != null) card("forecast:events", events, { it.key }, "event", fold = Fold(eventsOpen, toggleEvents), head = {
         PanelTitle(stringResource(R.string.reports_coming_up), pinnedTitle(v.chart.keys, v.chart.titles, pick.month) ?: v.count)

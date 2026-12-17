@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { MessageSquareText, Undo2 } from "lucide-react";
-import { api, type BankRow, type RefundOf } from "./bridge";
+import { api, type BankRow, type MatchReason, type RefundOf } from "./bridge";
+import { subcategoryIndex } from "./categories";
 import { placeholder } from "./bankNames";
 import { unassignedLine } from "./accounting";
 import { formatDate, money } from "./format";
@@ -123,21 +124,45 @@ export function categorizeText({ ids, accounts }: Uncategorized) {
 }
 
 export type ImportChoice = { row: BankRow; action: string; matchId: string | null };
-/** What's chosen in a review so far: each row's choice, and the ID each row added separately imports with. */
-export type ReviewChoices = { picked: Record<string, string>; separate?: Record<string, string> };
+/**
+ * What's chosen in a review so far: each row's choice, what the review said of the row when it
+ * was chosen (a choice holds only while that's unchanged), and the ID each row added separately
+ * imports with.
+ */
+export type ReviewChoices = { picked: Record<string, string>; evidence?: Record<string, string>; separate?: Record<string, string> };
 
 /**
- * Skip known bank IDs and take a single match only when that account side has not been imported.
- * A transfer the bank text doesn't back up is only suggested: amount and date alone can't tell it
- * from a card payment of the same sum.
+ * The engine's suggestion for a row (B03): skip what's imported, add what nothing could be, match
+ * only what it has evidence for, and leave the rest to the user. A row without one (an older
+ * engine's) is never matched on its amount alone.
  */
-const defaultChoice = (r: BankRow) => {
+export const defaultChoice = (r: BankRow) => {
+  if (r.suggestedAction) {
+    if (r.suggestedAction !== "match") return r.suggestedAction;
+    return r.suggestedMatchId && r.candidates.includes(r.suggestedMatchId) ? `match:${r.suggestedMatchId}` : "review";
+  }
   if (r.duplicate) return "skip";
-  if (r.possibleDuplicate) return "review";
-  if (!r.candidates.length) return "new";
-  const [only] = r.candidates;
-  if (r.candidates.length > 1 || r.previouslyMatchedCandidates?.includes(only)) return "review";
-  return r.transferCandidates?.includes(only) && !r.transferSure ? "review" : `match:${only}`;
+  return r.possibleDuplicate || r.candidates.length ? "review" : "new";
+};
+/** What the review said of a row: a choice made against it holds only while it's the same. */
+const evidenceOf = (r: BankRow) => [r.suggestedAction ?? "", r.suggestedMatchId ?? "", r.matchReason ?? "", r.candidates.length].join("|");
+
+/** Why a row waits for a choice, in the choice's own words (`bank_import::reason`). */
+const waitingLabel: Partial<Record<MatchReason, () => string>> = {
+  noMerchantEvidence: () => t("Same amount, another payee — choose"),
+  dateGap: () => t("Same amount, days apart — choose"),
+  ambiguous: () => t("Several could match — choose"),
+  sharedCandidate: () => t("Another row may be the same — choose"),
+  previouslyMatched: () => t("Matched to another bank row — choose"),
+  nearAmount: () => t("Amounts differ a little — choose"),
+  structural: () => t("Matching makes it a transfer — choose"),
+};
+/** Why a match is suggested. */
+const suggestedBecause: Partial<Record<MatchReason, () => string>> = {
+  sameMerchant: () => t("Suggested: same payee"),
+  payeeRule: () => t("Suggested: your payee rule"),
+  scheduled: () => t("Suggested: scheduled transaction"),
+  sameTransfer: () => t("Suggested: same transfer"),
 };
 
 /** What a row of money in may be: a refund of a purchase, with its category when it gives one. */
@@ -147,8 +172,9 @@ export function refundText(refund: RefundOf, budget: Budget) {
       payee: refund.payee,
     });
   const category = refund.categoryId && budget.categories.find((c) => c.id === refund.categoryId)?.name;
+  const child = refund.subcategoryId ? subcategoryIndex(budget).get(refund.subcategoryId) : undefined;
   const of = t("Refund of {payee} · {amount} on {date}", { payee: refund.payee, amount: money(-refund.amount), date: formatDate(refund.date) });
-  return `${of}${category ? ` · ${category}` : ""}`;
+  return `${of}${category ? ` · ${category}` : ""}${category && child && child.categoryId === refund.categoryId ? ` › ${child.name}` : ""}`;
 }
 
 /**
@@ -200,13 +226,26 @@ export function ImportReview({
   const kept = given ?? own;
   const keep = onChoices ?? setOwn;
   const choices = kept.picked;
-  const setChoices = (picked: Record<string, string>) => keep({ ...kept, picked });
+  // A choice made by the user, with what the review said of each row it's for.
+  const setChoices = (picked: Record<string, string>) => {
+    const evidence = { ...kept.evidence };
+    for (const r of rows) if (picked[r.id] !== undefined && picked[r.id] !== choices[r.id]) evidence[r.id] = evidenceOf(r);
+    keep({ ...kept, picked, evidence });
+  };
+  // Whether the user's choice for a row was made when the review said something else of it (a
+  // skip always holds): it's asked for again, never replaced by the suggestion.
+  const outdated = (r: BankRow) => {
+    const selected = choices[r.id];
+    const seen = kept.evidence?.[r.id];
+    return selected !== undefined && selected !== "skip" && seen !== undefined && seen !== evidenceOf(r);
+  };
   // The accounts a row can be a transfer with: none for a row that names its other side.
   const offered = (r: BankRow) =>
     r.duplicate || r.transferAccountId ? [] : (others ?? []).filter((a) => a.since === undefined || a.since <= r.date);
   // Kept choices are checked against the rows as they are now, as any other.
   const choice = (r: BankRow) => {
     if (r.duplicate) return r.idless && choices[r.id] === "separate" ? "separate" : "skip";
+    if (outdated(r)) return "review";
     const selected = choices[r.id];
     if (selected?.startsWith("match:") && !r.candidates.includes(selected.slice(6))) return "review";
     // An account chosen for it that it can no longer be a transfer with.
@@ -241,6 +280,12 @@ export function ImportReview({
     const chosen = choice(r).startsWith("match:") ? choice(r).slice(6) : null;
     return chosen && !list.includes(chosen) ? [...list, chosen] : list;
   };
+  // The suggested match first: the likeliest, as the engine judged this row.
+  const ranked = (r: BankRow) => {
+    const all = listed(r);
+    const first = r.suggestedMatchId;
+    return first && all.includes(first) ? [first, ...all.filter((id) => id !== first)] : all;
+  };
   const transfer = (r: BankRow, c: string) => c !== "skip" && c !== "review" &&
     (!!r.transferAccountId || c.startsWith("transfer:") || c.startsWith("match:") && !!r.transferCandidates?.includes(c.slice(6)));
   const importing = rows.filter((r) => choice(r) !== "skip").length;
@@ -266,8 +311,10 @@ export function ImportReview({
         const importId = (separate[row.id] ??= `bank:manual:${crypto.randomUUID()}`);
         return { row: { ...row, importId }, action: "new", matchId: null };
       }
-      if (c.startsWith("transfer:")) return { row: { ...row, transferAccountId: c.slice(9) }, action: "new", matchId: null };
-      return { row, action: c.startsWith("match:") ? "match" : c, matchId: c.startsWith("match:") ? c.slice(6) : null };
+      // The suggestion goes back only with a choice left to it, for the engine to work out again.
+      const own = choices[row.id] !== undefined && row.suggestedAction ? { ...row, suggestedAction: "" as const } : row;
+      if (c.startsWith("transfer:")) return { row: { ...own, transferAccountId: c.slice(9) }, action: "new", matchId: null };
+      return { row: own, action: c.startsWith("match:") ? "match" : c, matchId: c.startsWith("match:") ? c.slice(6) : null };
     });
     if (Object.keys(separate).length !== Object.keys(kept.separate ?? {}).length) keep({ ...kept, separate });
     return out;
@@ -358,7 +405,7 @@ export function ImportReview({
                             ? t("May already be imported — choose")
                             : r.transferCandidates?.length
                               ? t("Transfer suggested — check it and choose")
-                              : t("Choose a match or add it") }] : []),
+                              : (r.matchReason && waitingLabel[r.matchReason]?.()) || t("Choose a match or add it") }] : []),
                           r.duplicate
                             ? { id: "separate", label: t("Add as a separate transaction") }
                             : { id: "new", label: transferLabel ? t("Add as a transfer") : (plainLabel ?? t("Add as a new transaction")) },
@@ -369,7 +416,7 @@ export function ImportReview({
                               : t("Add as a transfer to {account}", { account: a.name }),
                           })),
                           { id: "skip", label: r.duplicate ? t("Already imported — skip") : t("Skip") },
-                          ...(r.duplicate ? [] : listed(r)).map((id): Option => {
+                          ...(r.duplicate ? [] : ranked(r)).map((id): Option => {
                             const detail = r.candidateDetails?.find((c) => c.id === id);
                             const tx = byId.get(detail?.transactionId ?? id);
                             const part = detail && tx?.splits[detail.splitIndex];
@@ -384,10 +431,11 @@ export function ImportReview({
                                 ? t("Transfer from {account}: {date} · {payee}", { account: other, ...values })
                                 : t("Transfer to {account}: {date} · {payee}", { account: other, ...values })
                               : t("Match: {date} · {payee}", values);
+                            const because = id === r.suggestedMatchId && r.matchReason && suggestedBecause[r.matchReason]?.();
                             return {
                               id: `match:${id}`,
                               label: label + (detail ? ` · ${t("Split {number}", { number: detail.splitIndex + 1 })}` : ""),
-                              description: [r.previouslyMatchedCandidates?.includes(id) && t("Previously imported"), differs, memo].filter(Boolean).join(" · "),
+                              description: [because, r.previouslyMatchedCandidates?.includes(id) && t("Previously imported"), differs, memo].filter(Boolean).join(" · "),
                             };
                           }),
                         ]}

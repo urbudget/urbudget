@@ -783,6 +783,7 @@ impl Change {
                             }
                             Some(_) => {}
                             None if !inside => t.splits.iter_mut().for_each(|s| {
+                                urbudget_core::subcategories::set_child(s, None);
                                 s.category_id = None;
                                 s.extra.remove("unassigned");
                             }),
@@ -793,7 +794,8 @@ impl Change {
                         if t.transfer_account_id.is_some() || t.splits.len() != 1 || ledger::transfer(&t.splits[0]).is_some() {
                             return Err(t!("{payee} on {date} is now a split or a transfer.", payee = t.payee, date = t.date));
                         }
-                        ledger::set_category(&mut t.splits[0], category.clone());
+                        // A new parent drops the old one's subcategory; the same parent keeps it.
+                        urbudget_core::subcategories::restate(&mut t.splits[0], category.clone());
                     }
                     if let Some(p) = &e.payee {
                         t.payee = p.clone();
@@ -999,7 +1001,12 @@ impl Change {
                     match op {
                         ScheduleOp::Add { schedule } => {
                             let list = b.extra.entry("schedules").or_insert(json!([]));
-                            list.as_array_mut().ok_or_else(|| t!("Invalid schedules: {error}", error = "not a list"))?.push(schedule.clone());
+                            // Proposals stay parent-only: a subcategory is the person's to choose.
+                            let mut schedule = schedule.clone();
+                            if let Some(transaction) = schedule.get_mut("transaction") {
+                                urbudget_core::subcategories::strip_json(transaction);
+                            }
+                            list.as_array_mut().ok_or_else(|| t!("Invalid schedules: {error}", error = "not a list"))?.push(schedule);
                         }
                         ScheduleOp::Change { id, amount, payee, category, frequency, next_date } => {
                             let s = schedule_mut(&mut b, id)?;
@@ -1024,6 +1031,7 @@ impl Change {
                             }
                             if let Some(category) = category {
                                 // Ready to Assign chosen is marked, as `ledger::set_category` marks it.
+                                urbudget_core::subcategories::restate_json(&mut s["transaction"]["splits"][0], category.as_deref());
                                 s["transaction"]["splits"][0]["categoryId"] = json!(category);
                                 s["transaction"]["splits"][0]["unassigned"] = json!(category.is_none());
                             }
@@ -1074,6 +1082,8 @@ impl Change {
                     // One brought in since (in the app's own review, say) is simply done.
                     let Some(row) = rows.iter().find(|r| r.id == p.row) else { continue };
                     let mut row = row.clone();
+                    // The assistant's pick, read against the review as it is now: a choice, not a suggestion taken.
+                    row.suggested_action.clear();
                     if row.transfer_account_id.is_none() && p.matching.is_none() {
                         row.transfer_account_id = p.other.clone();
                     }

@@ -341,7 +341,10 @@ export function BulkBar({
   onAsk,
   onReimburse,
   leaving = false,
+  subcategories = false,
 }: {
+  /** Every entry chosen can take a subcategory, so the category list offers them. */
+  subcategories?: boolean;
   /** Opens the assistant with the selection attached. */
   onAsk?: () => void;
   /** Records money back for the one expense selected (Reimburse.tsx); left out otherwise. */
@@ -354,7 +357,7 @@ export function BulkBar({
   totals?: { outflow: number; inflow: number };
   needsApproval: boolean;
   available?: Map<string, number>;
-  onRun: (operation: string, value: string | null, message: string) => void;
+  onRun: (operation: string, value: string | null, message: string, subcategoryId?: string | null) => void;
   onDelete: () => void;
   onClear: () => void;
 }) {
@@ -385,9 +388,15 @@ export function BulkBar({
             readyToAssign={t("Unassigned (new money)")}
             autoFocus
             label={t("Category for selected")}
-            onChange={(category) => {
-              close();
-              onRun("category", category, t("Categorized {transactions}.", { transactions: n }));
+            onChange={() => {}}
+            // The choice comes through here, children offered when every entry chosen can take one.
+            subcategories={{
+              value: null,
+              eligible: subcategories,
+              onChange: (category, subcategoryId) => {
+                close();
+                onRun("category", category, t("Categorized {transactions}.", { transactions: n }), subcategoryId);
+              },
             }}
           />
         </Popover>

@@ -28,20 +28,21 @@ object CategoryStatuses {
     fun of(category: JSONObject, summary: JSONObject?, month: String): CategoryStatus {
         val s = summary ?: JSONObject()
         val goal = category.optJSONObject("goal")
-        val snoozed = category.long("target") > 0 && goal?.optString("goal_snoozed_at")?.startsWith(month) == true
+        val snoozed = EffectiveTargets.snoozed(category, s, month)
         val balanceTarget = goal?.optString("goal_type") == "TB"
         val available = s.long("available")
-        val target = category.long("target")
+        val target = EffectiveTargets.amount(category, s)
+        val hasTarget = EffectiveTargets.has(category, s)
         val commitments = maxOf(0L, -available, s.long("upcoming") - available)
         // Snoozing suppresses the target, not scheduled payments or money already overspent. An
         // undated balance asks for nothing this month: what it lacks is `eventually`.
-        val needed = if (snoozed || balanceTarget) commitments else maxOf(commitments, if (s.has("needed")) s.long("needed") else if (target > 0) target - s.long("assigned") else 0L)
+        val needed = if (snoozed || balanceTarget) commitments else maxOf(commitments, if (s.has("needed")) s.long("needed") else if (hasTarget) target - s.long("assigned") else 0L)
         val creditOverspending = s.long("creditOverspending")
         val credit = available < 0 && creditOverspending >= -available
         val required = s.long("targetFundingRequired")
         val funded = s.long("targetFundingFunded")
         val progress = when {
-            target <= 0 || snoozed -> null
+            !hasTarget || snoozed -> null
             !s.isNull("targetProgress") -> s.optInt("targetProgress").coerceIn(0, 100)
             // Older summaries have only this month's amounts.
             !s.has("availableIndicator") && required > 0 -> (funded.toDouble() * 100 / required).coerceIn(0.0, 100.0).toInt()
@@ -89,7 +90,7 @@ object CategoryStatuses {
         }
         if (state.status == "negative" || state.status == "credit") return null
         if (state.eventually > 0) return TargetWords(state.eventually, Words[if (available > 0) R.string.target_more_needed_eventually else R.string.target_needed_eventually])
-        if (category.long("target") <= 0 || state.snoozed || state.progress == null) return null
+        if (!EffectiveTargets.has(category, s) || state.snoozed || state.progress == null) return null
         if (state.progress < 100) return TargetWords(null, Words[R.string.widget_status_on_track])
         if (available > 0) return TargetWords(null, Words[R.string.target_funded])
         return if (s.long("activity") < 0) TargetWords(null, Words[R.string.target_fully_spent]) else null
@@ -109,4 +110,39 @@ object CategoryStatuses {
         val month = date.format(Money.pattern("MMMM"))
         if (monthFirst) Words[R.string.deadline_month_first, month, ordinal(date.dayOfMonth)] else Words[R.string.deadline_day_first, date.dayOfMonth.toString(), month]
     }.getOrDefault(iso)
+}
+
+/**
+ * A category's target as the engine works it out (crates/urbudget-core/src/funding.rs,
+ * desktop/src/effectiveTarget.ts). A linked loan goal stores no amount (`target` is 0): its plan
+ * says what the month costs, and it is edited in the planner. Use these instead of the stored
+ * amount to decide whether there's a target, whether it's snoozed and whether it's overfunded.
+ */
+object EffectiveTargets {
+    private fun JSONObject.long(key: String) = if (isNull(key)) 0L else optLong(key)
+
+    /** The engine's effective target for this month, if it has one (only linked loan goals do). */
+    fun of(summary: JSONObject?): JSONObject? = summary?.optJSONObject("effectiveTarget")
+
+    fun linked(category: JSONObject, summary: JSONObject? = null): Boolean =
+        category.optJSONObject("goal")?.optString("goal_type") == "LOAN" || of(summary) != null
+
+    fun has(category: JSONObject, summary: JSONObject? = null): Boolean = category.long("target") > 0 || linked(category, summary)
+
+    /** What it asks for this month: the installments for a linked goal, else the stored amount. */
+    fun amount(category: JSONObject, summary: JSONObject?): Long = of(summary)?.long("amount") ?: category.long("target")
+
+    /** A linked goal's snooze drops only its voluntary extra: an uncovered minimum stays visible. */
+    fun snoozed(category: JSONObject, summary: JSONObject?, month: String): Boolean {
+        of(summary)?.let { return it.optBoolean("snoozed") && it.long("unmetRequired") == 0L }
+        return category.long("target") > 0 && category.optJSONObject("goal")?.optString("goal_snoozed_at")?.startsWith(month) == true
+    }
+
+    /** Reduce Overfunding has something to take: a linked goal's removable surplus, else Available beyond the target. */
+    fun overfunded(category: JSONObject, summary: JSONObject): Boolean =
+        of(summary)?.let { it.long("removableSurplus") > 0 } ?: (category.long("target") > 0 && summary.long("available") > category.long("target"))
+
+    /** The linked loans' account IDs. */
+    fun loanIds(category: JSONObject): List<String> =
+        category.optJSONObject("goal")?.optJSONArray("loanAccountIds")?.let { a -> (0 until a.length()).map(a::optString) } ?: emptyList()
 }

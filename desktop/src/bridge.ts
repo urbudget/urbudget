@@ -24,7 +24,8 @@ import type {
 } from "./types";
 import type { SetupAnswers, SetupPreview } from "./setup";
 import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
-import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
+import type { ReimbursementDetails, ReimbursementPreview, ReimburseRequest } from "./reimbursements";
+import type { CategoryReplacementPreview, PayeeRulePreview } from "./engineReads";
 import type { AccountUpdateImpact, AccountUpdateRequest, CardPaymentRequest, NewAccountRequest } from "./accounts";
 import type { Approval, Review } from "./EditReview";
 import type { UnderfundedPreview } from "./quickAssignLimit";
@@ -143,7 +144,12 @@ export const reset = <T>(command: string, args: Record<string, unknown>, budget:
   });
 
 export type Applied = { recoveryError?: string | null };
-export type CalculationOptions = { asOfMonth?: string; signal?: AbortSignal };
+/** `asOfDate` refers the calculation to a day (a loan minimum past due, funding.rs); without
+ * it, today is used when `asOfMonth` is this month. */
+export type CalculationOptions = { asOfMonth?: string; asOfDate?: string; signal?: AbortSignal };
+/** The calculation day for `options`: the one asked for, or today in today's month. */
+const calculationDay = (options: CalculationOptions) =>
+  options.asOfDate ?? (options.asOfMonth && today().startsWith(options.asOfMonth) ? today() : undefined);
 /** An export, once the person has said yes to real figures while amounts are hidden; null (a cancel) if not. */
 const asked = (run: () => Promise<string | null>) => confirmRealValues("export").then((go) => (go ? run() : null));
 
@@ -175,7 +181,7 @@ export const api = {
     queue(() => invoke<Review>("edit_preview", { expectedToken, patch: patch ?? null })),
   status: () => invoke<DatabaseStatus>("database_status"),
   calculate: (budget: Budget, month: string, options: CalculationOptions = {}) =>
-    read<Summary>(budget, "calculate_budget", { month, asOfMonth: options.asOfMonth }, options.signal),
+    read<Summary>(budget, "calculate_budget", { month, asOfMonth: options.asOfMonth, asOfDate: calculationDay(options) }, options.signal),
   validate: (budget: Budget) => read<void>(budget, "validate_budget"),
   recoveryRead: () =>
     invoke<{ budget: Budget; matches: boolean } | null>("read_recovery"),
@@ -379,6 +385,15 @@ export const api = {
     read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),
   /** Money back for an expense, as a new deposit or out of one recorded already. */
   reimburse: (budget: Budget, request: ReimburseRequest) => change(budget, "reimburse_transaction", { request }),
+  /** Brief 03b: what `reimburse` would write for the same request (reimburse::preview). */
+  reimbursementPreview: (budget: Budget, request: ReimburseRequest, signal?: AbortSignal) =>
+    read<ReimbursementPreview>(budget, "reimbursement_preview", { request }, signal),
+  /** Brief 03b: what a rule edit and running the rules again would change (payee_rules::preview). */
+  payeeRulePreview: (budget: Budget, request: { rule?: Record<string, unknown>; ruleIds?: string[] }, signal?: AbortSignal) =>
+    read<PayeeRulePreview>(budget, "payee_rule_preview", { request }, signal),
+  /** Brief 03b: what deleting a category into a replacement would do (category_replace::preview). */
+  categoryReplacementPreview: (budget: Budget, request: Record<string, unknown>, signal?: AbortSignal) =>
+    read<CategoryReplacementPreview>(budget, "category_replacement_preview", { request }, signal),
   unreimburse: (budget: Budget, transactionId: string, expenseId: string, deleteTransaction: boolean) =>
     change(budget, "unreimburse_transaction", { transactionId, expenseId, deleteTransaction }),
   /** Brief 02 (accounts.rs): a card paid from a budget cash account, as one transfer; refused,
@@ -552,7 +567,8 @@ export type BankRow = {
   duplicate: boolean;
   candidates: string[];
   previouslyMatchedCandidates?: string[];
-  candidateDetails?: { id: string; transactionId: string; splitIndex: number }[];
+  /** A split leg's place when reviewed (good for that revision only) and its saved `legId`. */
+  candidateDetails?: { id: string; transactionId: string; splitIndex: number; legId?: string }[];
   /** Candidates in another account that matching makes into a transfer with this one. */
   transferCandidates?: string[];
   /** The bank text backs the transfer up, so it's chosen; otherwise it's only suggested. */
@@ -576,7 +592,34 @@ export type BankRow = {
   refundOf?: RefundOf;
   /** How far from `amount` the same money may be recorded elsewhere: a broker's deposit in another currency. */
   near?: number;
+  /**
+   * What the review suggests until the user chooses (bank_import.rs). Sent back with a choice only
+   * when the choice is this suggestion, left to the review: the engine then works it out again.
+   */
+  suggestedAction?: "skip" | "new" | "review" | "match" | "";
+  suggestedMatchId?: string;
+  /** Why (`bank_import::reason`). */
+  matchReason?: MatchReason;
 };
+/** Why the review suggests what it does for a row (`bank_import::reason`). */
+export type MatchReason =
+  | "known"
+  | "possibleDuplicate"
+  | "noCandidates"
+  | "sameMerchant"
+  | "payeeRule"
+  | "scheduled"
+  | "sameTransfer"
+  | "transferSure"
+  | "transferSuggested"
+  | "previouslyMatched"
+  | "ambiguous"
+  | "sharedCandidate"
+  | "nearAmount"
+  | "structural"
+  | "noMerchantEvidence"
+  | "dateGap"
+  | "";
 export type RefundOf = {
   id: string;
   date: string;
@@ -585,6 +628,8 @@ export type RefundOf = {
   amount: number;
   /** The purchases' category, when they agree on one. */
   categoryId?: string;
+  /** Their active subcategory of it, when every one has the same one. */
+  subcategoryId?: string;
   /** How many purchases it may be a refund of. */
   purchases: number;
 };

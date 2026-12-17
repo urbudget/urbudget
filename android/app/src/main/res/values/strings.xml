@@ -3652,6 +3652,40 @@
     <string name="forecast_treatment_removed">Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.</string>
     <!-- A chip on a category's Assigned keypad: assign what the category needs, but only as much as Unassigned can spare; %1$s is "+200.00". -->
     <string name="assign_only_available">Only available money %1$s</string>
+    <!-- Brief 07 wave 2: a category whose target is its loans' payment plans (linked loan goal). -->
+    <!-- A button and sheet title: change the loan payment plan that sets this category's target. -->
+    <string name="target_edit_plan">Edit plan</string>
+    <!-- The category sheet's target row for a linked loan goal. -->
+    <string name="target_loan_plan">Loan plan</string>
+    <string name="target_loan_plan_detail">This category\'s target comes from its loan payment plan. Change the plan to change what it asks for.</string>
+    <!-- %1$s: a loan account's name. -->
+    <string name="target_open_planner_for">Open planner for %1$s</string>
+    <string name="target_loan_unpaid_earlier">Unpaid from earlier months</string>
+    <string name="target_loan_minimum">Minimum payment</string>
+    <string name="target_loan_scheduled_extra">Scheduled extra</string>
+    <string name="target_loan_extra">Extra payment</string>
+    <string name="target_loan_extra_snoozed">Extra payment (snoozed)</string>
+    <!-- A later month's money: %1$s is held for an earlier due date %2$s, and %3$s is free. -->
+    <string name="target_loan_held">%1$s held for %2$s · %3$s free</string>
+    <string name="target_loan_past_due">A minimum payment is past due.</string>
+    <string name="target_loan_membership">The loans funded from this category don\'t match its target. Open the planner to review them.</string>
+    <!-- Forecast (B02): unentered payments already due. -->
+    <string name="forecast_due_now">Due now</string>
+    <string name="forecast_due_now_detail">Not entered yet</string>
+    <!-- A row's original due date; %1$s is the date. -->
+    <string name="forecast_due_on">due %1$s</string>
+    <!-- Several missed occurrences; %1$s is how many, %2$s the earliest due date. -->
+    <plurals name="forecast_due_since">
+        <item quantity="one">%1$s due since %2$s</item>
+        <item quantity="other">%1$s due since %2$s</item>
+    </plurals>
+    <!-- %1$s: the first future day the payment is counted on. -->
+    <string name="forecast_counted_on">Counted on %1$s</string>
+    <string name="forecast_not_counted_income">Not counted until it\'s entered</string>
+    <string name="forecast_not_counted_today">Not counted: the forecast ends today</string>
+    <!-- A Forecast row: what a loan's plan still asks beyond its entered and scheduled payments; %1$s is the loan. -->
+    <string name="report_planned_loan_suffix">%1$s · planned loan payment</string>
+    <string name="forecast_loan_incomplete">A planned loan couldn\'t be projected, so its payments are missing here.</string>
     <!-- Brief 08 -->
     <string name="views_title">Views</string>
     <string name="views_saved">Saved views</string>
@@ -3723,8 +3757,6 @@
     <string name="reports_no_subcategory">No subcategory</string>
     <string name="reports_subcategory_archived">Archived</string>
     <string name="reports_subcategories_failed">Couldn\'t work out the subcategories.</string>
-    <!-- A category and one of its subcategories, as a line or a filter names them: "Food › Coffee". -->
-    <string name="reports_subcategory_path">%1$s › %2$s</string>
     <!-- Brief 01 -->
     <!-- Brief 01: the review of a change that needs approval (the newer budget format, protected reconciled entries). -->
     <string name="review_not_saved">Not saved. Your change is still here to try again.</string>
@@ -3788,4 +3820,122 @@
     <string name="account_protect_reconciled_upgrade">Turning this on needs a newer budget format. You\'ll be asked before the budget is upgraded.</string>
     <!-- A budget in the library made by a newer UrBudget. -->
     <string name="library_update_required">Update UrBudget on this device to open this budget. Your other budgets stay available.</string>
+    <!-- Brief 03b -->
+    <!-- A payee's default and an import rule: the subcategory filled in with the category. -->
+    <string name="payee_default_subcategory">Default subcategory</string>
+    <string name="rule_subcategory">Subcategory</string>
+    <string name="subcategory_none">No subcategory</string>
+    <string name="subcategory_gone">Deleted subcategory</string>
+    <string name="subcategory_name">Subcategory name</string>
+    <!-- %1$s: the subcategory, %2$s: its category. -->
+    <string name="subcategory_needs_updating">Needs updating: %1$s can\'t be chosen any more, so %2$s alone is filled in.</string>
+    <!-- %1$s: the category. -->
+    <string name="subcategory_needs_updating_gone">Needs updating: its subcategory no longer exists, so %1$s alone is filled in.</string>
+    <!-- Money back that fits the deposit only with less detail; %1$s: the deposit's line limit, 100. -->
+    <string name="reimburse_reduced_detail">This deposit can only take %1$s lines, so each category\'s share goes on one line without its subcategories.</string>
+    <string name="reimburse_confirm_record">Confirm and record</string>
+    <string name="reimburse_stale">The expense or the deposit changed since you checked. Check what will be recorded and confirm again.</string>
+    <!-- Deleting a category. %1$s: what uses it, "3 transactions, 1 rule". -->
+    <string name="category_delete_has">It has %1$s.</string>
+    <plurals name="category_usage_schedules">
+        <item quantity="one">%1$s schedule</item>
+        <item quantity="other">%1$s schedules</item>
+    </plurals>
+    <plurals name="category_usage_payees">
+        <item quantity="one">%1$s payee default</item>
+        <item quantity="other">%1$s payee defaults</item>
+    </plurals>
+    <plurals name="category_usage_rules">
+        <item quantity="one">%1$s rule</item>
+        <item quantity="other">%1$s rules</item>
+    </plurals>
+    <plurals name="category_usage_loans">
+        <item quantity="one">%1$s loan</item>
+        <item quantity="other">%1$s loans</item>
+    </plurals>
+    <string name="category_usage_assigned">its assigned money</string>
+    <!-- %1$s: the category being deleted, %2$s: the one its history moves to. -->
+    <string name="category_delete_keep">Keep %1$s as a subcategory of %2$s</string>
+    <!-- %1$s: the destination category, %2$s: its subcategory of the same name. -->
+    <string name="category_delete_keep_reuse">Uses %1$s\'s subcategory %2$s.</string>
+    <string name="category_delete_keep_restore">Restores %1$s\'s archived subcategory %2$s.</string>
+    <plurals name="category_delete_keep_lines">
+        <item quantity="one">%1$s line gets the subcategory.</item>
+        <item quantity="other">%1$s lines get the subcategory.</item>
+    </plurals>
+    <!-- %1$s: lines labeled, %2$s: lines that can't have one, %3$s: the destination category. -->
+    <plurals name="category_delete_keep_lines_plain">
+        <item quantity="one">%1$s line gets the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
+        <item quantity="other">%1$s lines get the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
+    </plurals>
+    <string name="category_delete_loan_plan">Loan payoff plan</string>
+    <!-- %1$s: the destination category. -->
+    <string name="category_delete_loan_move">Fund it from %1$s</string>
+    <string name="category_delete_loan_unlink">Stop funding it from a category</string>
+    <string name="category_delete_loan_relink">Replace %1$s\'s own target with the loan\'s</string>
+    <string name="category_delete_loan_shared">Fund this loan from %1$s along with the loans it funds already</string>
+    <!-- %1$s: a month, "October 2026". -->
+    <string name="category_delete_figures">Before and after, %1$s</string>
+    <string name="category_delete_ready_to_assign">Ready to Assign</string>
+    <string name="category_delete_overspending">Overspending</string>
+    <string name="category_delete_reserved">Set aside for card payments</string>
+    <string name="category_delete_stale">The category or its history changed since you checked. Check the figures again and confirm.</string>
+    <!-- %1$s: the deleted category, %2$s: where its history went. -->
+    <string name="category_deleted_moved">Deleted %1$s. Its history moved to %2$s.</string>
+    <string name="category_kept_as_subcategory">Deleted %1$s. It\'s a subcategory of %2$s now.</string>
+    <!-- Brief 03a -->
+    <!-- A line's category with its subcategory: "Food & Drinks › Coffee". Each name arrives already isolated for right-to-left text. -->
+    <string name="subcategory_path">%1$s › %2$s</string>
+    <!-- Two subcategories of one category with the same name (added offline on two devices): its place among them, "Coffee (2)". -->
+    <string name="subcategory_numbered">%1$s (%2$s)</string>
+    <string name="subcategory_label">Subcategory</string>
+    <string name="subcategory_none">No subcategory</string>
+    <!-- Under a category field: the line's saved subcategory no longer holds here (removed, another category's, or the line can't have one). -->
+    <string name="subcategory_unavailable">Subcategory unavailable</string>
+    <string name="subcategory_clear">Clear</string>
+    <string name="subcategory_archived">Archived</string>
+    <!-- The button beside a category in the category list that lists its subcategories under it. -->
+    <string name="subcategory_show">Show subcategories of %1$s</string>
+    <string name="subcategory_hide">Hide subcategories of %1$s</string>
+    <plurals name="subcategory_count">
+        <item quantity="one">%1$s subcategory</item>
+        <item quantity="other">%1$s subcategories</item>
+    </plurals>
+    <!-- A subcategory found by search, with its category's Available: the money is the category's. -->
+    <string name="subcategory_available_in">Available in %1$s</string>
+    <!-- A category's subcategories, in its sheet. -->
+    <string name="subcategories_title">Subcategories</string>
+    <string name="subcategories_explain">Every subcategory spends from %1$s: its money, target and Available stay the category’s.</string>
+    <string name="subcategory_new">New subcategory</string>
+    <string name="subcategory_name">Subcategory name</string>
+    <string name="subcategory_rename_title">Rename subcategory</string>
+    <string name="subcategory_rename">Rename %1$s</string>
+    <string name="subcategory_archive">Archive %1$s</string>
+    <string name="subcategory_restore">Restore %1$s</string>
+    <plurals name="subcategories_archived">
+        <item quantity="one">%1$s archived</item>
+        <item quantity="other">%1$s archived</item>
+    </plurals>
+    <string name="subcategory_added">Added %1$s to %2$s.</string>
+    <string name="subcategory_renamed">Renamed to %1$s.</string>
+    <string name="subcategory_archived_done">Archived %1$s.</string>
+    <string name="subcategory_restored_done">Restored %1$s.</string>
+    <!-- Brief 04 -->
+    <!-- Under a bank row's chooser when the review won't match it for the person: why it waits. -->
+    <string name="bank_wait_other_payee">Same amount, another payee: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_days_apart">Same amount, days apart: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_several">Several transactions could be this one: choose one, or add it as new</string>
+    <string name="bank_wait_shared">Another row may be the same transaction: choose for each</string>
+    <string name="bank_wait_matched_before">Already matched to another bank row: choose it again, or add it as new</string>
+    <string name="bank_wait_near_amount">The amounts differ a little: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_structural">Matching would make the transaction a transfer: choose, or add it as new</string>
+    <!-- Under a bank row the review matched for the person: what backs the match. -->
+    <string name="bank_suggested_same_payee">Suggested: same payee</string>
+    <string name="bank_suggested_rule">Suggested: your payee rule</string>
+    <string name="bank_suggested_scheduled">Suggested: scheduled transaction</string>
+    <string name="bank_suggested_transfer">Suggested: same transfer</string>
+    <!-- A chip on a bank text's row: the subcategory beside its category comes from one of the person's payee rules. -->
+    <string name="sms_label_from_rule">From rule</string>
+    <!-- A button chip on a bank text's row that adds it under its category alone, without the subcategory shown. -->
+    <string name="sms_label_none">No subcategory</string>
 </resources>

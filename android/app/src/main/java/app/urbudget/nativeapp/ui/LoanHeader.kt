@@ -210,8 +210,12 @@ private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONO
     ListCard(Modifier.padding(horizontal = Gutter)) {
         ListRow(stringResource(R.string.loan_still_owed), value = money(owed, currency), divider = true)
         ListRow(stringResource(R.string.loan_paid_off), value = payoffText(owed, plan), divider = true)
-        ListRow(stringResource(R.string.loan_monthly_payment), value = money(payment, currency), divider = !targeted)
-        if (!targeted) ListRow(stringResource(R.string.loan_use_as_target), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges, onClick = ::useAsTarget, chevron = false)
+        // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
+        val linked = category.optJSONObject("goal")?.text("goal_type") == "LOAN"
+        val editPlan = linked && actions != null && owed > 0
+        ListRow(stringResource(R.string.loan_monthly_payment), value = money(payment, currency), divider = if (linked) editPlan else !targeted)
+        if (editPlan) ListRow(stringResource(R.string.target_edit_plan), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges, onClick = { close(); actions!!.plan(account) }, chevron = false)
+        else if (!linked && !targeted) ListRow(stringResource(R.string.loan_use_as_target), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges, onClick = ::useAsTarget, chevron = false)
     }
     if (actions != null && owed > 0) Row(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!account.optBoolean("archived")) PrimaryButton(stringResource(R.string.loan_record_payment), { close(); actions.record(account) }, Modifier.weight(1f))

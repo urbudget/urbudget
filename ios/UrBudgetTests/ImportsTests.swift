@@ -9,13 +9,48 @@ final class BankReviewTests: XCTestCase {
     }
 
     func testDefaultsFollowTheDesktop() {
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: true, possibleDuplicate: true, candidates: ["a"], previouslyMatched: []), "skip")
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: true, candidates: [], previouslyMatched: []), "review")
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: [], previouslyMatched: []), "new")
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], previouslyMatched: []), "match:a")
-        // A side already imported from another source matches only when someone chooses it.
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], previouslyMatched: ["a"]), "review")
-        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a", "b"], previouslyMatched: []), "review")
+        // The engine's suggestion, a match only to a candidate the row still has.
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], suggestedAction: "match", suggestedMatch: "a"), "match:a")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], suggestedAction: "match", suggestedMatch: "b"), "review")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"], suggestedAction: "review"), "review")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: [], suggestedAction: "new"), "new")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: true, possibleDuplicate: false, candidates: [], suggestedAction: "skip"), "skip")
+        // A row without one (an older engine's) is never matched on its amount alone.
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: true, possibleDuplicate: true, candidates: ["a"]), "skip")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: true, candidates: []), "review")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: []), "new")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a"]), "review")
+        XCTAssertEqual(BankReview.defaultChoice(duplicate: false, possibleDuplicate: false, candidates: ["a", "b"]), "review")
+    }
+
+    func testARowWaitingForAChoiceSaysWhyAndASuggestedMatchSaysWhatBacksIt() {
+        XCTAssertEqual(BankReview.waiting("dateGap", possibleDuplicate: false), "Same amount, days apart: choose the matching transaction, or add it as new")
+        XCTAssertEqual(BankReview.waiting("noMerchantEvidence", possibleDuplicate: true), "May already be imported: compare the memo and amount, then choose")
+        XCTAssertEqual(BankReview.waiting("", possibleDuplicate: false), "Choose the matching transaction, or add it as new")
+        XCTAssertEqual(BankReview.because("sameMerchant"), "Suggested: same payee")
+        XCTAssertNil(BankReview.because("transferSure"))
+    }
+
+    /// The unrelated purchase B03 is about: 90.00 to Electricity Co on 1 Dec, then 90.00 at Corner
+    /// Market on 11 Dec. Through the real engine the second waits for a choice; added, it stays two.
+    func testAnUnrelatedPurchaseOfTheSameAmountWaitsAndTheSuggestionGoesBackOnlyWhenLeftToIt() throws {
+        var budget = try NativeCore.engine("defaultBudget", params: ["name": "Test", "currency": "SAR"])
+        try budget.upsertRecord("accounts", ["id": "cash", "name": "Checking", "kind": "cash", "openingBalance": 30000, "archived": false])
+        try budget.upsertRecord("transactions", ["id": "bill", "date": "2026-12-01", "accountId": "cash", "payee": "Electricity Co", "memo": "",
+                                                 "amount": -9000, "status": "cleared", "splits": [["categoryId": .null, "amount": -9000]]])
+        let params: JSON = ["accountId": "cash", "content": "Date,Payee,Amount\n2026-12-11,CORNER MARKET,-90.00\n2026-12-01,ELECTRICITY CO,-90.00\n",
+                            "format": "csv", "dateFormat": "ymd", "flipSigns": false]
+        let preview = try NativeCore.engine("bankPreview", budget: budget, params: params)
+        let rows = try BankReview.prepare(rows: preview.rows("items"), budget: budget, allowIdlessDuplicate: true, candidateSets: preview["candidateSets"].array)
+        XCTAssertEqual(rows.map(\.initial), ["review", "match:bill"])
+        XCTAssertEqual(rows.map(\.reason), ["dateGap", "sameMerchant"])
+        // Left to the review, the match goes with its suggestion; the user's choice goes without one.
+        let sent = BankReview.choices(rows, [0: "new"], allowIdlessDuplicate: true).array
+        XCTAssertEqual(sent.map { $0["row"].text("suggestedAction") }, ["", "match"])
+        let applied = try NativeCore.engine("bankApply", budget: budget, params: ["accountId": "cash", "choices": .array(sent)])
+        let changed = applied["budget"].isObject ? applied["budget"] : applied
+        XCTAssertEqual(changed.rows("transactions").count, 2)
+        XCTAssertEqual(changed.rows("transactions").map { $0.long("amount") }.reduce(0, +), -18000)
     }
 
     func testAnExplicitTransferShowsItsAccountAndKeepsItsDestination() throws {
@@ -115,7 +150,7 @@ final class BankReviewTests: XCTestCase {
 
     func testASingleCleanMatchIsImportedAndClearedByDefault() throws {
         let budget = try JSON.parse(#"{"currency":"SAR","transactions":[{"id":"t1","date":"2026-10-01","payee":"Shop","memo":"Weekly","amount":-500,"splits":[{"amount":-500,"memo":""}]}]}"#)
-        let rows = [try JSON.parse(#"{"id":"bank-1","date":"2026-10-02","payee":"SHOP 123","rename":"Shop","memo":"Card","amount":-500,"candidates":["t1"]}"#)]
+        let rows = [try JSON.parse(#"{"id":"bank-1","date":"2026-10-02","payee":"SHOP 123","rename":"Shop","memo":"Card","amount":-500,"candidates":["t1"],"suggestedAction":"match","suggestedMatchId":"t1","matchReason":"payeeRule"}"#)]
         let prepared = try BankReview.prepare(rows: rows, budget: budget, allowIdlessDuplicate: true)
         let row = try XCTUnwrap(prepared.first)
         XCTAssertEqual(row.initial, "match:t1")
@@ -129,6 +164,7 @@ final class BankReviewTests: XCTestCase {
         XCTAssertEqual(choice.text("action"), "match")
         XCTAssertEqual(choice.text("matchId"), "t1")
         XCTAssertFalse(choice["row"].has("candidates"))
+        XCTAssertEqual(choice["row"].text("suggestedAction"), "match")
         let counts = BankReview.counts(prepared, [:])
         XCTAssertEqual(counts.importing, 1)
         XCTAssertEqual(counts.undecided, 0)
@@ -190,9 +226,12 @@ final class BankReviewTests: XCTestCase {
     func testSharedCandidatePoolsAreReadFromTheirSet() throws {
         let budget = try JSON.parse(#"{"transactions":[{"id":"t1","date":"2026-10-01","payee":"Shop"}]}"#)
         let sets = [try JSON.parse(#"{"candidates":["t1"],"previouslyMatchedCandidates":[],"candidateDetails":[]}"#)]
-        let rows = try [#"{"id":"1","amount":-1,"candidateSet":0}"#, #"{"id":"2","amount":-2,"candidateSet":0}"#].map { try JSON.parse($0) }
+        // One pool, each row judged on its own: only the one the engine found evidence for is matched.
+        let rows = try [#"{"id":"1","amount":-1,"candidateSet":0,"suggestedAction":"match","suggestedMatchId":"t1","matchReason":"sameMerchant"}"#,
+                        #"{"id":"2","amount":-1,"candidateSet":0,"suggestedAction":"review","matchReason":"noMerchantEvidence"}"#].map { try JSON.parse($0) }
         let prepared = try BankReview.prepare(rows: rows, budget: budget, allowIdlessDuplicate: true, candidateSets: sets)
-        XCTAssertEqual(prepared.map(\.initial), ["match:t1", "match:t1"])
+        XCTAssertEqual(prepared.map(\.initial), ["match:t1", "review"])
+        XCTAssertTrue(prepared[1].options.contains { $0.id == "match:t1" })
         XCTAssertFalse(BankReview.choices(prepared, [:], allowIdlessDuplicate: true)[0]["row"].has("candidateSet"))
         XCTAssertThrowsError(try BankReview.prepare(rows: [try JSON.parse(#"{"id":"1","amount":-1,"candidateSet":3}"#)], budget: budget,
                                                     allowIdlessDuplicate: true, candidateSets: sets))
@@ -405,6 +444,12 @@ final class BankStatementTests: XCTestCase {
         let one = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"categoryId":"shopping","purchases":1}"#)
         let text = BankStatementText.refund(one, categories: ["shopping": "Shopping"], currency: "EUR")
         XCTAssertTrue(text.hasPrefix("Refund of Amazon EU · ") && text.hasSuffix(" · Shopping"), text)
+        // The subcategory its purchases all have, when it's under the same category.
+        let child = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"categoryId":"shopping","subcategoryId":"sc-books","purchases":2}"#)
+        XCTAssertTrue(BankStatementText.refund(child, categories: ["shopping": "Shopping"], currency: "EUR",
+                                               subcategories: ["sc-books": ("shopping", "Books")]).hasSuffix(" · Shopping › Books"))
+        XCTAssertTrue(BankStatementText.refund(child, categories: ["shopping": "Shopping"], currency: "EUR",
+                                               subcategories: ["sc-books": ("other", "Books")]).hasSuffix(" · Shopping"))
         let many = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"purchases":2}"#)
         XCTAssertEqual(BankStatementText.refund(many, categories: [:], currency: "EUR"), "Possible refund · 2 purchases from Amazon EU match")
     }

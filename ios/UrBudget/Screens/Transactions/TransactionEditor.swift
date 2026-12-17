@@ -12,6 +12,8 @@ private struct SplitDraft: Identifiable {
     var transfer = ""
     var payee = ""
     var transferStatus = "uncleared"
+    /// The line's subcategory, chosen with its category (its saved line's own until changed).
+    var subcategory: String?
 }
 
 /// How often a new transaction repeats; "never" saves it once.
@@ -136,6 +138,23 @@ struct TransactionEditor: View {
         }
     }
 
+    // Subcategories (Request 35): offered where the line can carry one, shown as the category's path while the child holds.
+    private func carries(_ lineTransfer: String = "") -> Bool {
+        let peer = lineTransfer.isEmpty ? transfer : lineTransfer
+        return store.subcategories.carries(account: account, transfer: peer.isEmpty ? nil : peer)
+    }
+    private func held(_ category: String, _ child: String?, _ lineTransfer: String = "") -> Subcategory? {
+        guard let child, let s = store.subcategories.get(child), s.categoryId == category, carries(lineTransfer) else { return nil }
+        return s
+    }
+    private func lineLabel(_ category: String, _ child: String?, _ lineTransfer: String = "") -> String? {
+        held(category, child, lineTransfer).map(store.subcategories.pathText) ?? categoryName(category)
+    }
+    /// A saved subcategory that no longer holds here: it counts as the category's own spending and stays until cleared or replaced.
+    private var staleChild: Bool {
+        choice.subcategory != nil && !category.isEmpty && category != Unassigned && held(category, choice.subcategory) == nil
+    }
+
     /// The payee row's value: the payee, or the account a transfer goes to or comes from.
     private var payeeValue: String? {
         guard !transfer.isEmpty else { return payee.isEmpty ? nil : payee }
@@ -184,6 +203,7 @@ struct TransactionEditor: View {
              var line: JSON = ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo),
                                "transfer": .string(part.transfer), "payee": .string(part.payee), "transferStatus": .string(part.transferStatus)]
              if !part.original.text("id").isEmpty { line["line"] = .string(part.original.text("id")) }
+             if let child = part.subcategory { line["subcategory"] = .string(child) }
              return line
          })]
     }
@@ -243,7 +263,8 @@ struct TransactionEditor: View {
             // The line as it's stored goes with it: the draft has only what the form shows.
             let stored: JSON = carried.lines.indices.contains(index) ? carried.lines[index] : [:]
             return SplitDraft(original: stored, category: part.text("category"), amount: part.text("amount"), memo: part.text("memo"),
-                              transfer: part.text("transfer"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"))
+                              transfer: part.text("transfer"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"),
+                              subcategory: part.text("subcategory").isEmpty ? nil : part.text("subcategory"))
         }
         statusTouched = carried.statusTouched
         opening = carried.opening
@@ -307,10 +328,17 @@ struct TransactionEditor: View {
                     .guideField("payee")
                     if !splitMode && needsCategory {
                         NavigationLink(value: EditorRoute.category) {
-                            formRow("tag", String(localized: "Category"), categoryName(category), placeholder: String(localized: "Choose category"),
+                            formRow("tag", String(localized: "Category"), lineLabel(category, choice.subcategory), placeholder: String(localized: "Choose category"),
                                     attention: category.isEmpty, note: categoryNote)
                         }
                         .guideField("category")
+                        if staleChild {
+                            HStack {
+                                Label("Subcategory unavailable", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.urWarning)
+                                Spacer()
+                                Button("Clear") { choice = PayeeChoices.picked(category) }.accessibilityIdentifier("subcategory-clear")
+                            }
+                        }
                     }
                     NavigationLink(value: EditorRoute.account) {
                         // The account's own symbol (a card for a card), as the account list and picker show it.
@@ -587,12 +615,14 @@ struct TransactionEditor: View {
         let uncategorized = Uncategorized(budget: budget)
         // A category wins over a mark left from before it was given one: saving keeps the category.
         let unassigned = { (part: JSON) in uncategorized.unassigned(original, part) }
-        choice = PayeeChoices.opening(isNew: false, splits: parts.count, own: parts.first.map { unassigned($0) ? Unassigned : $0.text("categoryId") } ?? "")
+        choice = PayeeChoices.opening(isNew: false, splits: parts.count, own: parts.first.map { unassigned($0) ? Unassigned : $0.text("categoryId") } ?? "",
+                                      ownChild: parts.first?.text("subcategoryId"))
         let sign: Int64 = original.long("amount") < 0 ? -1 : 1
         splits = parts.map { part in
             SplitDraft(original: part, category: unassigned(part) ? Unassigned : part.text("categoryId"),
                        amount: Money.editable(part.long("amount") * sign), memo: part.text("memo"),
-                       transfer: part.text("transferAccountId"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"))
+                       transfer: part.text("transferAccountId"), payee: part.text("payee"), transferStatus: part.text("transferStatus", "uncleared"),
+                       subcategory: part.text("subcategoryId").isEmpty ? nil : part.text("subcategoryId"))
         }
     }
 
@@ -614,7 +644,11 @@ struct TransactionEditor: View {
             })
         case .category:
             CategoryPicker(title: String(localized: "Category"), month: String(date.prefix(7)), selected: category, includeUnassigned: true,
-                           includeUncategorized: true, includePayment: false, allowsCreate: true, onSplit: { self.route = []; startSplit() }) { id in
+                           includeUncategorized: true, includePayment: false, allowsCreate: true, onSplit: { self.route = []; startSplit() },
+                           children: ChildOffer(selected: choice.subcategory, eligible: carries()) { parent, child in
+                choice = PayeeChoices.picked(parent, subcategory: child)
+                self.route = []
+            }) { id in
                 choice = PayeeChoices.picked(id)
                 self.route = []
             }
@@ -626,8 +660,12 @@ struct TransactionEditor: View {
             }
         case .splitCategory(let index):
             CategoryPicker(title: String(localized: "Split category"), month: String(date.prefix(7)), selected: splits.indices.contains(index) ? splits[index].category : "",
-                           includeUnassigned: true, includeUncategorized: true, includePayment: false, allowsCreate: true) { id in
-                if splits.indices.contains(index) { splits[index].category = id }
+                           includeUnassigned: true, includeUncategorized: true, includePayment: false, allowsCreate: true,
+                           children: splits.indices.contains(index) ? ChildOffer(selected: splits[index].subcategory, eligible: carries(splits[index].transfer)) { parent, child in
+                if splits.indices.contains(index) { splits[index].category = parent; splits[index].subcategory = child }
+                self.route = []
+            } : nil) { id in
+                if splits.indices.contains(index) { splits[index].category = id; splits[index].subcategory = nil }
                 self.route = []
             }
         }
@@ -683,7 +721,7 @@ struct TransactionEditor: View {
     /// A split line's heading: Transfer, its category, or the prompt to choose one.
     private func splitName(_ part: SplitDraft) -> String {
         if !part.transfer.isEmpty { return String(localized: "Transfer") }
-        return categoryName(part.category) ?? String(localized: "Choose category")
+        return lineLabel(part.category, part.subcategory, part.transfer) ?? String(localized: "Choose category")
     }
 
     /// The category row gives way to the split's lines in place, as a line added or taken away does.
@@ -695,6 +733,7 @@ struct TransactionEditor: View {
                 // reimburses, for one); the second starts empty.
                 var first = splits.first ?? SplitDraft()
                 first.category = category
+                first.subcategory = choice.subcategory
                 first.amount = Money.editable(pad.cents ?? 0)
                 splits = [first, SplitDraft(amount: Money.editable(0))]
             }
@@ -750,7 +789,7 @@ struct TransactionEditor: View {
                     withAnimation(.snappy) {
                         // The line left is the one kept, even when the first was taken away.
                         splitMode = false
-                        choice = PayeeChoices.collapsed(isNew: original == nil, splits.first?.category ?? "")
+                        choice = PayeeChoices.collapsed(isNew: original == nil, splits.first?.category ?? "", subcategory: splits.first?.subcategory)
                     }
                 }
             }
@@ -817,7 +856,7 @@ struct TransactionEditor: View {
                     part["payee"] = JSON.text(orNull: draft.payee)
                     part["transferAccountId"] = JSON.text(orNull: draft.transfer)
                     part["transferStatus"] = draft.transfer.isEmpty ? .null : .string(draft.transferStatus)
-                    return part
+                    return SplitIdentity.withChild(part, draft.category.isEmpty || draft.category == Unassigned ? nil : draft.subcategory)
                 }
                 guard parts.reduce(Int64(0), { $0 + $1.long("amount") }) == cents else {
                     throw AppError(String(localized: "The split amounts must equal the transaction total."))
@@ -827,7 +866,16 @@ struct TransactionEditor: View {
                 part["categoryId"] = final.category.isEmpty || final.category == Unassigned ? .null : .string(final.category)
                 part["unassigned"] = .bool(final.category == Unassigned)
                 part["amount"] = .int(cents)
-                parts = [part]
+                parts = [SplitIdentity.withChild(part, final.category.isEmpty || final.category == Unassigned ? nil : final.subcategory)]
+            }
+            // Each line keeps the child chosen with its category only where it holds (its saved line's own as it was
+            // stays); a payee's suggested child only while it's active.
+            let savedLines: [JSON?] = needsCategory && splitMode ? splits.map { $0.original } : [kept]
+            let index = store.subcategories
+            for i in parts.indices {
+                let saved = savedLines.indices.contains(i) ? savedLines[i] : nil
+                parts[i] = SplitIdentity.withChild(parts[i], index.childToSave(transaction: record, line: parts[i], saved: saved,
+                                                                                activeOnly: !splitMode && final.provenance == "suggested"))
             }
             for i in parts.indices where !transfer.isEmpty || parts[i].long("amount") <= 0 || !parts[i].text("transferAccountId").isEmpty {
                 parts[i].remove(Reimbursements.link)

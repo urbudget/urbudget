@@ -2,6 +2,7 @@ package app.urbudget.nativeapp.ui
 
 import androidx.compose.runtime.Immutable
 import app.urbudget.nativeapp.CategoryStatuses
+import app.urbudget.nativeapp.EffectiveTargets
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.Uncategorized
@@ -120,7 +121,7 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
             snoozed = state.snoozed, progress = state.progress, status = state.status, indicator = state.indicator,
             optionalBalance = state.eventually > 0,
             assigned = assigned, assignedText = money(assigned, currency), available = available, availableText = money(available, currency),
-            underfunded = state.status == "underfunded", overfunded = target > 0 && available > target, moved = id in moved,
+            underfunded = state.status == "underfunded", overfunded = total?.let { EffectiveTargets.overfunded(category, it) } ?: (target > 0 && available > target), moved = id in moved,
             // Only what a target asks for hides with Settings' "Show what's needed": "Snoozed" is a state, and stays.
             needs = state.status != "credit" && state.status != "negative" && words != null,
         )

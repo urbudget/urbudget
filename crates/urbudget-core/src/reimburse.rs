@@ -174,29 +174,8 @@ impl<'b> Live<'b> {
 /// owed, so paying back the whole remainder returns each category exactly what it spent. Cents
 /// that don't divide go to the largest remainders, then to the categories named first.
 fn shares(owed: &[(Option<String>, i64)], amount: i64) -> Vec<(Option<String>, i64)> {
-    let total: i64 = owed.iter().map(|(_, n)| n).sum();
-    if total <= 0 {
-        return vec![];
-    }
-    let mut out: Vec<(Option<String>, i64, i128)> = owed
-        .iter()
-        .map(|(c, n)| {
-            let exact = i128::from(amount) * i128::from(*n);
-            let share = exact / i128::from(total);
-            (c.clone(), share as i64, exact - share * i128::from(total))
-        })
-        .collect();
-    let mut left = amount - out.iter().map(|(_, n, _)| n).sum::<i64>();
-    let mut order: Vec<usize> = (0..out.len()).collect();
-    order.sort_by_key(|&i| Reverse(out[i].2));
-    for i in order {
-        if left == 0 {
-            break;
-        }
-        out[i].1 += 1;
-        left -= 1;
-    }
-    out.into_iter().filter(|(_, n, _)| *n > 0).map(|(c, n, _)| (c, n)).collect()
+    let weights: Vec<i64> = owed.iter().map(|(_, n)| *n).collect();
+    owed.iter().zip(divide(&weights, amount)).filter(|(_, n)| *n > 0).map(|((c, _), n)| (c.clone(), n)).collect()
 }
 
 /// What's left to come back for an expense, and what each of its categories is still owed. The
@@ -217,17 +196,108 @@ fn left(b: &Budget, t: &Transaction) -> (i64, Vec<(Option<String>, i64)>) {
     (whole.max(0).min(owed.iter().map(|(_, n)| n).sum()), owed)
 }
 
-/// A line paying back `expense` from `category`.
-fn line(expense: &str, category: Option<String>, amount: i64, new_deposit: bool) -> Split {
+/// A share of money back: a category, a child of it or none, and cents.
+type Share = (Option<String>, Option<String>, i64);
+
+/// The most lines a transaction can have (`domain::validate`).
+pub const MAX_LINES: usize = 100;
+/// The error prefix for money back that fits only with less detail: the person confirms the
+/// preview, then the write is sent again with its `confirmedPreviewKey` (plan 3.4).
+pub const CONFIRM_REDUCED_DETAIL: &str = "CONFIRM_REDUCED_DETAIL:";
+
+/// Divides `amount` in proportion to `weights` by integer largest remainder: cents that don't
+/// divide go to the largest remainders, then to the ones named first.
+fn divide(weights: &[i64], amount: i64) -> Vec<i64> {
+    let total: i64 = weights.iter().sum();
+    if total <= 0 {
+        return vec![0; weights.len()];
+    }
+    let mut out: Vec<(i64, i128)> = weights
+        .iter()
+        .map(|n| {
+            let exact = i128::from(amount) * i128::from(*n);
+            let share = exact / i128::from(total);
+            (share as i64, exact - share * i128::from(total))
+        })
+        .collect();
+    let mut left = amount - out.iter().map(|(n, _)| n).sum::<i64>();
+    let mut order: Vec<usize> = (0..out.len()).collect();
+    order.sort_by_key(|&i| Reverse(out[i].1));
+    for i in order {
+        if left == 0 {
+            break;
+        }
+        out[i].0 += 1;
+        left -= 1;
+    }
+    out.into_iter().map(|(n, _)| n).collect()
+}
+
+/// Splits each category's share between the children the expense spent it under (plan 3.4):
+/// the expense's lines in that category grouped by the child they count under, the parent's
+/// own spending one more group, in the order they first appear; less what earlier money back
+/// for the expense already returned to each group (never below nothing). A category's share
+/// up to what the groups still have is divided between them in proportion; anything beyond
+/// goes to the parent's own. A category with no detail keeps one plain share.
+fn detail(b: &Budget, expense: &Transaction, by_category: &[(Option<String>, i64)]) -> Vec<Share> {
+    use crate::subcategories::{Index, Lines};
+    let (index, lines) = (Index::new(b), Lines::new(b));
+    let child = |t: &Transaction, s: &Split| index.line_child(&lines, t, s).map(|d| d.id.clone());
+    let mut out = vec![];
+    for (category, amount) in by_category {
+        let Some(category) = category else {
+            out.push((None, None, *amount));
+            continue;
+        };
+        let mut groups: Vec<(Option<String>, i64)> = vec![];
+        for s in expense.splits.iter().filter(|s| s.amount < 0 && ledger::transfer(s).is_none() && s.category_id.as_ref() == Some(category)) {
+            let key = child(expense, s);
+            match groups.iter_mut().find(|(c, _)| *c == key) {
+                Some((_, n)) => *n -= s.amount,
+                None => groups.push((key, -s.amount)),
+            }
+        }
+        for (t, s) in b.transactions.iter().filter(|t| t.id != expense.id).flat_map(|t| t.splits.iter().map(move |s| (t, s))) {
+            if link(s) != Some(expense.id.as_str()) || s.category_id.as_ref() != Some(category) || !can_return(b, t) {
+                continue;
+            }
+            let key = child(t, s);
+            if let Some((_, n)) = groups.iter_mut().find(|(c, _)| *c == key) {
+                *n = (*n - s.amount).max(0);
+            }
+        }
+        let weights: Vec<i64> = groups.iter().map(|(_, n)| *n).collect();
+        let covered = (*amount).min(weights.iter().sum());
+        let mut parts: Vec<(Option<String>, i64)> = groups.into_iter().map(|(c, _)| c).zip(divide(&weights, covered)).collect();
+        let rest = amount - covered;
+        if rest > 0 {
+            match parts.iter_mut().find(|(c, _)| c.is_none()) {
+                Some((_, n)) => *n += rest,
+                None => parts.push((None, rest)),
+            }
+        }
+        out.extend(parts.into_iter().filter(|(_, n)| *n > 0).map(|(c, n)| (Some(category.clone()), c, n)));
+    }
+    out
+}
+
+/// A line paying back `expense` from `category` (and `child`).
+fn line(expense: &str, category: Option<String>, child: Option<String>, amount: i64, new_deposit: bool) -> Split {
     let mut s = Split { extra: Default::default(), category_id: None, amount };
-    ledger::set_category(&mut s, category);
+    mark(&mut s, expense, category, child, new_deposit);
+    s
+}
+/// Makes `s` money back for `expense`: its category and child (or none) set explicitly, and
+/// both reimbursement fields.
+fn mark(s: &mut Split, expense: &str, category: Option<String>, child: Option<String>, new_deposit: bool) {
+    ledger::set_category(s, category);
+    crate::subcategories::set_child(s, child);
     s.extra.insert(LINK.into(), json!(expense));
     s.extra.insert(NEW_DEPOSIT.into(), json!(new_deposit));
-    s
 }
 
 /// A new deposit that pays an expense back.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Deposit {
     pub id: String,
@@ -242,8 +312,9 @@ pub struct Deposit {
 }
 
 /// Records `amount` (positive cents) coming back for an expense: as a new deposit, or out of a
-/// deposit already recorded. Exactly one of the two.
-#[derive(Clone, Debug, Deserialize)]
+/// deposit already recorded. Exactly one of the two. `confirmedPreviewKey` is the
+/// `reimbursementPreview` key the person confirmed, when they confirmed one.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
     pub expense_id: String,
@@ -252,23 +323,43 @@ pub struct Request {
     pub deposit: Option<Deposit>,
     #[serde(default)]
     pub existing_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_preview_key: Option<String>,
 }
 
-pub fn reimburse(mut b: Budget, request: Request) -> Result<Budget, String> {
-    let expense = expense(&b, &request.expense_id)?;
-    let (remaining, owed) = left(&b, expense);
-    if remaining <= 0 {
-        return Err(t!("This has been reimbursed in full already."));
-    }
-    if request.amount <= 0 || !domain::valid_money(request.amount) {
-        return Err(t!("Enter how much came back."));
-    }
-    if request.amount > remaining {
-        return Err(t!("That's more than what's left to reimburse."));
-    }
-    let id = expense.id.clone();
-    let shares = shares(&owed, request.amount);
-    match (request.deposit, request.existing_id) {
+/// Where the money goes: a checked new deposit, or the index of a deposit with the inert links
+/// its lines may reuse.
+enum Target {
+    New(Deposit),
+    Existing(usize, std::collections::HashSet<String>),
+}
+
+/// What a reimbursement would write (`reimbursementPreview`): its shares, the lines the deposit
+/// ends with, whether the detail was reduced to fit and the key a confirmation sends back.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub allocations: Vec<Allocation>,
+    /// Lines the deposit has after this.
+    pub line_count: usize,
+    /// Lines it would have with every share's detail (more than [`MAX_LINES`] when reduced).
+    pub full_line_count: usize,
+    /// The subcategory detail had to go to fit: each category's share is one line of its own.
+    pub reduced_detail: bool,
+    pub preview_key: String,
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Allocation {
+    pub category_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subcategory_id: Option<String>,
+    pub amount: i64,
+}
+
+/// Checks a request and finds its target, as `reimburse` refuses: see there.
+fn target(b: &Budget, request: &Request, expense: &Transaction) -> Result<Target, String> {
+    match (&request.deposit, &request.existing_id) {
         (Some(deposit), None) => {
             let account = b.accounts.iter().find(|a| a.id == deposit.account_id);
             if !account.is_some_and(|a| a.on_budget() && !a.archived) {
@@ -283,33 +374,14 @@ pub fn reimburse(mut b: Budget, request: Request) -> Result<Budget, String> {
             if b.transactions.iter().any(|t| t.id == deposit.id) {
                 return Err(t!("That reimbursement has been recorded already."));
             }
-            let mut extra = serde_json::Map::new();
-            extra.insert("approved".into(), json!(true));
-            extra.insert("createdAt".into(), json!(domain::stamp_now()));
-            b.transactions.push(Transaction {
-                extra: extra.into(),
-                id: deposit.id,
-                date: deposit.date,
-                account_id: deposit.account_id,
-                payee: deposit.payee.as_deref().unwrap_or(&expense.payee).trim().to_owned(),
-                memo: deposit.memo.trim().to_owned(),
-                amount: request.amount,
-                status: deposit.status.unwrap_or(Cleared::Uncleared),
-                splits: shares.into_iter().map(|(c, n)| line(&id, c, n, true)).collect(),
-                transfer_account_id: None,
-                transfer_status: None,
-            });
+            Ok(Target::New(deposit.clone()))
         }
         (None, Some(existing)) => {
-            if existing == id {
+            if *existing == expense.id {
                 return Err(t!("Choose money that came in, not the expense itself."));
             }
-            let index = b
-                .transactions
-                .iter()
-                .position(|t| t.id == existing)
-                .ok_or_else(|| t!("That transaction no longer exists."))?;
-            let live = Live::new(&b);
+            let index = b.transactions.iter().position(|t| t.id == *existing).ok_or_else(|| t!("That transaction no longer exists."))?;
+            let live = Live::new(b);
             let deposit = &b.transactions[index];
             let available = live.free(deposit).unwrap_or(0);
             if available <= 0 {
@@ -319,11 +391,154 @@ pub fn reimburse(mut b: Budget, request: Request) -> Result<Budget, String> {
                 return Err(t!("That deposit doesn't have that much left to use."));
             }
             // Its lines' inert links, which the money may now go to instead.
-            let dead: std::collections::HashSet<String> =
-                deposit.splits.iter().filter_map(link).filter(|l| !live.alive(l)).map(str::to_owned).collect();
-            carve(&mut b.transactions[index], &id, shares, &dead);
+            let dead = deposit.splits.iter().filter_map(link).filter(|l| !live.alive(l)).map(str::to_owned).collect();
+            Ok(Target::Existing(index, dead))
         }
-        _ => return Err(t!("Choose where the money came back to.")),
+        _ => Err(t!("Choose where the money came back to.")),
+    }
+}
+
+/// How many lines the target ends with for these shares.
+fn lines_after(b: &Budget, expense: &str, target: &Target, shares: &[Share]) -> usize {
+    match target {
+        Target::New(_) => shares.len(),
+        Target::Existing(index, dead) => {
+            let mut copy = b.transactions[*index].clone();
+            carve(&mut copy, expense, shares.to_vec(), dead);
+            copy.splits.len()
+        }
+    }
+}
+
+/// A transaction as a key reads it: without the times a preview and its write can't share.
+fn keyed(t: &Transaction) -> Value {
+    let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
+    if let Some(map) = v.as_object_mut() {
+        map.remove("createdAt");
+        map.remove("updatedAt");
+    }
+    v
+}
+
+/// The plan both `reimbursementPreview` and `reimburse` follow, so what the person confirms is
+/// what is written. A deposit that would pass [`MAX_LINES`] tries again from the request with
+/// one plain share per category; one that still doesn't fit is refused.
+fn plan(b: &Budget, request: &Request) -> Result<(Target, Vec<Share>, Preview), String> {
+    let expense = expense(b, &request.expense_id)?;
+    let (remaining, owed) = left(b, expense);
+    if remaining <= 0 {
+        return Err(t!("This has been reimbursed in full already."));
+    }
+    if request.amount <= 0 || !domain::valid_money(request.amount) {
+        return Err(t!("Enter how much came back."));
+    }
+    if request.amount > remaining {
+        return Err(t!("That's more than what's left to reimburse."));
+    }
+    let target = target(b, request, expense)?;
+    let by_category = shares(&owed, request.amount);
+    let full = detail(b, expense, &by_category);
+    let full_count = lines_after(b, &expense.id, &target, &full);
+    let (chosen, count, reduced) = if full_count <= MAX_LINES {
+        (full, full_count, false)
+    } else {
+        let plain: Vec<Share> = by_category.iter().map(|(c, n)| (c.clone(), None, *n)).collect();
+        let count = lines_after(b, &expense.id, &target, &plain);
+        if count > MAX_LINES {
+            return Err(t!(
+                "A transaction can have up to 100 lines, and this deposit would need {count}. Record the money as a new deposit, or use one with fewer lines.",
+                count = count
+            ));
+        }
+        (plain, count, true)
+    };
+    // What the preview depends on: the request, the expense, the money back it has had, the
+    // deposit, the expense's categories' subcategories, and the plan itself.
+    let mut normalized = request.clone();
+    normalized.confirmed_preview_key = None;
+    let repaid: Vec<Value> = b
+        .transactions
+        .iter()
+        .filter(|t| t.id != expense.id && t.splits.iter().any(|s| link(s) == Some(expense.id.as_str())))
+        .map(keyed)
+        .collect();
+    let deposit = match &target {
+        Target::Existing(index, _) => keyed(&b.transactions[*index]),
+        Target::New(_) => Value::Null,
+    };
+    let categories: std::collections::HashSet<&str> = expense.splits.iter().filter_map(|s| s.category_id.as_deref()).collect();
+    let index = crate::subcategories::Index::new(b);
+    let definitions: Vec<&crate::subcategories::Definition> = index.list().iter().filter(|d| categories.contains(d.category_id.as_str())).collect();
+    let definitions = serde_json::to_value(definitions).unwrap_or(Value::Null);
+    let body = json!({"request": normalized, "expense": keyed(expense), "repaid": repaid, "deposit": deposit,
+        "definitions": definitions, "shares": chosen, "count": count, "reduced": reduced});
+    let key = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(crate::edit_review::canonical(&body).as_bytes()))
+    };
+    let preview = Preview {
+        allocations: chosen.iter().map(|(c, s, n)| Allocation { category_id: c.clone(), subcategory_id: s.clone(), amount: *n }).collect(),
+        line_count: count,
+        full_line_count: full_count,
+        reduced_detail: reduced,
+        preview_key: key,
+    };
+    Ok((target, chosen, preview))
+}
+
+/// `reimbursementPreview`: what `reimburse` would write for the same request.
+pub fn preview(b: &Budget, request: &Request) -> Result<Preview, String> {
+    plan(b, request).map(|(_, _, preview)| preview)
+}
+
+/// Writes money back for an expense (see [`Request`]). With every share's detail it writes
+/// without a confirmation. Detail reduced to fit needs the person's confirmation of the current
+/// preview (`CONFIRM_REDUCED_DETAIL:` without one); a confirmation of a preview that no longer
+/// holds (even one whose full detail now fits) is refused with `STALE_PREVIEW:`. Neither
+/// changes anything: preview again and ask again.
+pub fn reimburse(mut b: Budget, request: Request) -> Result<Budget, String> {
+    let (target, shares, preview) = plan(&b, &request)?;
+    match request.confirmed_preview_key.as_deref() {
+        Some(key) if key != preview.preview_key => {
+            return Err(format!(
+                "{} {}",
+                crate::edit_review::STALE_PREVIEW,
+                t!("The expense, the deposit or what came back has changed since you checked. Check the new split and confirm again.")
+            ));
+        }
+        None if preview.reduced_detail => {
+            return Err(format!(
+                "{CONFIRM_REDUCED_DETAIL} {}",
+                t!(
+                    "This deposit can only take {count} lines, so each category's share goes on one line without its subcategories. Confirm to save it that way.",
+                    count = MAX_LINES
+                )
+            ));
+        }
+        _ => {}
+    }
+    let id = request.expense_id.clone();
+    match target {
+        Target::New(deposit) => {
+            let payee = deposit.payee.as_deref().map(str::to_owned).unwrap_or_else(|| b.transactions.iter().find(|t| t.id == id).map(|t| t.payee.clone()).unwrap_or_default());
+            let mut extra = serde_json::Map::new();
+            extra.insert("approved".into(), json!(true));
+            extra.insert("createdAt".into(), json!(domain::stamp_now()));
+            b.transactions.push(Transaction {
+                extra: extra.into(),
+                id: deposit.id,
+                date: deposit.date,
+                account_id: deposit.account_id,
+                payee: payee.trim().to_owned(),
+                memo: deposit.memo.trim().to_owned(),
+                amount: request.amount,
+                status: deposit.status.unwrap_or(Cleared::Uncleared),
+                splits: shares.into_iter().map(|(c, s, n)| line(&id, c, s, n, true)).collect(),
+                transfer_account_id: None,
+                transfer_status: None,
+            });
+        }
+        Target::Existing(index, dead) => carve(&mut b.transactions[index], &id, shares, &dead),
     }
     // The desktop runs this outside `commands::apply`, so it checks what it leaves itself.
     domain::validate(&b)?;
@@ -333,34 +548,33 @@ pub fn reimburse(mut b: Budget, request: Request) -> Result<Budget, String> {
 /// Takes the shares out of the deposit's free lines (`dead` names the inert links that may be
 /// among them), in order. A line a share uses up whole becomes the reimbursement line itself,
 /// keeping what it carries (a bank's id for it, its memo); otherwise the line is made smaller and
-/// the share added as a line of its own.
-fn carve(t: &mut Transaction, expense: &str, shares: Vec<(Option<String>, i64)>, dead: &std::collections::HashSet<String>) {
+/// the share added as a line of its own. Every line it writes gets its category and child set
+/// explicitly, and both reimbursement fields.
+fn carve(t: &mut Transaction, expense: &str, shares: Vec<Share>, dead: &std::collections::HashSet<String>) {
     let is_free = |s: &Split| s.amount > 0 && ledger::transfer(s).is_none() && link(s).is_none_or(|l| dead.contains(l));
     let mut emptied = vec![];
     let mut added = vec![];
     let mut cursor = 0;
-    for (category, mut amount) in shares {
+    for (category, child, mut amount) in shares {
         while amount > 0 {
             while cursor < t.splits.len() && !is_free(&t.splits[cursor]) {
                 cursor += 1;
             }
             let Some(s) = t.splits.get_mut(cursor) else { break };
             if s.amount == amount {
-                ledger::set_category(s, category.clone());
-                s.extra.insert(LINK.into(), json!(expense));
-                s.extra.insert(NEW_DEPOSIT.into(), json!(false));
+                mark(s, expense, category.clone(), child.clone(), false);
                 amount = 0;
                 cursor += 1;
             } else if s.amount > amount {
                 s.amount -= amount;
-                added.push(line(expense, category.clone(), amount, false));
+                added.push(line(expense, category.clone(), child.clone(), amount, false));
                 amount = 0;
             } else {
                 // The share needs more than this line: all of it, and the rest from the next.
                 let take = s.amount;
                 s.amount = 0;
                 emptied.push(cursor);
-                added.push(line(expense, category.clone(), take, false));
+                added.push(line(expense, category.clone(), child.clone(), take, false));
                 amount -= take;
                 cursor += 1;
             }
@@ -556,6 +770,8 @@ pub fn details(b: &Budget, expense_id: &str) -> Result<Details, String> {
 }
 
 #[cfg(test)]
+mod detail_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::{Account, AccountKind, Category};
@@ -603,10 +819,11 @@ mod tests {
             amount,
             deposit: Some(deposit(id, "checking", "2026-10-20")),
             existing_id: None,
+            confirmed_preview_key: None,
         }
     }
     fn from_existing(expense: &str, amount: i64, existing: &str) -> Request {
-        Request { expense_id: expense.into(), amount, deposit: None, existing_id: Some(existing.into()) }
+        Request { expense_id: expense.into(), amount, deposit: None, existing_id: Some(existing.into()), confirmed_preview_key: None }
     }
     fn find<'b>(b: &'b Budget, id: &str) -> &'b Transaction {
         b.transactions.iter().find(|t| t.id == id).unwrap()

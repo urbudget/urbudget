@@ -4,14 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleHelp, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
 import { CategoryNotes, TargetEditor } from "./TargetEditor";
 import { AUTO_ASSIGN, QuickAssign, type UnderfundedChoice } from "./QuickAssign";
-import { editableAmount, evaluateAmount, money, monthOnly, shiftMonth, tone } from "./format";
+import { editableAmount, evaluateAmount, formatDate, money, monthOnly, shiftMonth, tone } from "./format";
 import { AvailableMark, categoryState, followAmount, progressAmounts, progressLabel, selectWhileFocused, targetLine, targetSentence, targetText, type CategorySummary } from "./CategoryRow";
 import { MoveList, moveDay } from "./MovesPopover";
 import { categoryMoves } from "./moves";
 import { CategoryLoans } from "./LoanHeader";
+import { SubcategoryManager } from "./SubcategoryManager";
 import type { Budget, Category, MoneyMove, Summary } from "./types";
 import { cardDestination } from "./accounts";
 import type { TargetMonthContext } from "./TargetFields";
+import { hasTarget } from "./effectiveTarget";
+import type { EffectiveTarget } from "./types";
 import { Reveal, useToast } from "./ui";
 import { PrivateAmountInput, useMasked } from "./ui/privacy";
 import { t, tn } from "./i18n";
@@ -234,7 +237,7 @@ export function BudgetInspector({
       const st = categoryState(c, of(c), month);
       return n + st.needed;
     }, 0);
-    const hasTargets = visible.some((c) => c.target > 0);
+    const hasTargets = visible.some((c) => hasTarget(c, summaries.get(c.id)));
     const moves = [...(budget.moneyMoves ?? [])].filter((m) => m.month === month).reverse();
     return (
       <>
@@ -387,7 +390,8 @@ export function BudgetInspector({
           <dt>{t("Activity this month")}</dt>
           <dd>{money(totals.activity)}</dd>
         </div>
-        {one && one.target > 0 && (
+        {one && s?.effectiveTarget && <LinkedFunding target={s.effectiveTarget} budget={budget} progress={oneState?.progress ?? null} row={s} />}
+        {one && one.target > 0 && !s?.effectiveTarget && (
           <div className="target-figures">
             <dt>
               {one.goal?.goal_type === "DEBT"
@@ -498,6 +502,7 @@ export function BudgetInspector({
       </Reveal>
       {one && (
         <>
+          {transform && <SubcategoryManager budget={budget} category={one} transform={transform} onSaved={onSaved} />}
           <CategoryNotes category={one} edit={edit} />
           <button className="link-button" onClick={() => onEditCategory(one)}>
             <Settings2 size={14} /> {t("Name, group and visibility…")}
@@ -521,5 +526,57 @@ function CategoryExplain({ budget, month, id }: { budget: Budget; month: string;
       act={() => runAction(explanation.action!, explanation, actions, () => {}, (message) => toast({ message, tone: "error" }))}
       learn={() => openLearn(explanation.lesson)}
     />
+  );
+}
+
+/**
+ * A linked loan goal's month in the inspector (funding.rs): what the plan costs, what is paid and
+ * held, and what is still open, minimums before the voluntary extra. A later month says what its
+ * money holds for earlier months first.
+ */
+function LinkedFunding({ target: e, budget, progress, row }: { target: EffectiveTarget; budget: Budget; progress: number | null; row: CategorySummary }) {
+  const loans = e.loanIds.map((id) => budget.accounts.find((a) => a.id === id)?.name ?? "").filter(Boolean);
+  if (e.review === "membership")
+    return <p className="notice warning" role="status">{t("The loans funded from this category don't match its target. Open the planner to review them.")}</p>;
+  return (
+    <>
+      <div className="target-figures">
+        <dt>
+          {tn(loans.length, "Loan plan", "Loan plans")}
+          {progress !== null && <small className="target-progress-label">{t("Target {percent}% funded", { percent: progress })}</small>}
+        </dt>
+        <dd>{row.targetPeriod && progress !== null && progress < 100 ? progressAmounts(row.targetPeriod) : money(e.amount)}</dd>
+      </div>
+      {e.arrears > 0 && (
+        <div>
+          <dt>{t("Unpaid from earlier months")}</dt>
+          <dd className="warning-text">{money(e.arrears)}</dd>
+        </div>
+      )}
+      {e.required > 0 && (
+        <div>
+          <dt>{t("Minimum payment")}</dt>
+          <dd>{money(e.required)}</dd>
+        </div>
+      )}
+      {e.scheduledExtra > 0 && (
+        <div>
+          <dt>{t("Scheduled extra")}</dt>
+          <dd>{money(e.scheduledExtra)}</dd>
+        </div>
+      )}
+      {e.unscheduledExtra > 0 && (
+        <div>
+          <dt>{e.snoozed ? t("Extra payment (snoozed)") : t("Extra payment")}</dt>
+          <dd>{money(e.unscheduledExtra)}</dd>
+        </div>
+      )}
+      {e.heldForEarlier > 0 && e.heldUntil && (
+        <p className="help">
+          {t("{held} held for {date} · {free} free", { held: money(e.heldForEarlier), date: formatDate(e.heldUntil), free: money(Math.max(0, e.free)) })}
+        </p>
+      )}
+      {e.overdue && e.unmetRequired > 0 && <p className="notice warning" role="status">{t("A minimum payment is past due.")}</p>}
+    </>
   );
 }

@@ -139,3 +139,86 @@ final class FundingTests: XCTestCase {
         XCTAssertNil(store.error)
     }
 }
+
+/// Brief 07 wave 2 on the engine's own output, which the desktop and Android read too
+/// (shared/fixtures/forecast-due-now.json for B02, loan-funding-x14.json for X14; Requests 36, 43, 52).
+final class FundingFixtureTests: XCTestCase {
+    private func fixture(_ name: String) throws -> JSON {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json"))
+        return try JSON.parse(Data(contentsOf: url))
+    }
+
+    override func setUp() {
+        super.setUp()
+        Money.configure(budget: ["currency": "USD", "dateFormat": "iso", "numberFormat": ["decimal": ".", "group": ",", "symbol": "none"]])
+    }
+
+    override func tearDown() {
+        Money.configure(budget: ["currency": "SAR"])
+        super.tearDown()
+    }
+
+    func testTheForecastCountsWhatIsDueNowOnceFromTodaysActualBalance() throws {
+        let f = try fixture("forecast-due-now")
+        let e = f["expected"]
+        let (today, through) = (f.text("today"), f.text("through"))
+        let data = ReportMath.parseForecast(f["forecast"])
+        let whole = ReportMath.forecastPlan(data, accounts: [], start: today, through: through)
+        XCTAssertEqual([whole.opening, whole.knownLine[0], whole.knownLine[1], whole.knownLine.last],
+                       [e.long("opening"), e.long("opening"), e.long("firstFuturePoint"), e.long("knownClosing")])
+        XCTAssertEqual(ReportMath.forecastLine(whole).first, e.long("opening"))
+        XCTAssertEqual(ReportMath.forecastLine(whole).last, e.long("forecastClosing"))
+        // Each side of a due transfer stays with its own account.
+        for (id, key) in [("cash", "cashOnly"), ("savings", "savingsOnly")] {
+            let one = ReportMath.forecastPlan(data, accounts: [id], start: today, through: through)
+            XCTAssertEqual([one.knownLine[0], one.knownLine[1], one.knownLine.last],
+                           [e[key].long("opening"), e[key].long("firstFuturePoint"), e[key].long("knownClosing")], key)
+        }
+        // The planned loan payments beyond the 350 schedule, once each.
+        let loans = whole.items.compactMap { $0.planned }.filter { $0.kind == "loan" }
+        XCTAssertEqual(loans.map(\.date), ["2026-12-20", "2027-01-20"])
+        XCTAssertEqual(loans.map(\.amount), [-10_000, -10_000])
+
+        let view = ReportMath.forecastView(data, ReportMath.parseBudget(f["budget"], today: today), accounts: ["cash", "savings"], months: 1, start: today)
+        let due = Dictionary(view.dueNow.map { ($0.title, $0) }, uniquingKeysWith: { a, _ in a })
+        XCTAssertEqual(due["Phone Co"]?.due, "3 due since 2026-10-10")
+        XCTAssertEqual(due["Phone Co"]?.counted, "Counted on 2026-12-18")
+        XCTAssertEqual(due["Employer"]?.counted, "Not counted until it's entered")
+        // A row counted tomorrow keeps its original due date.
+        XCTAssertEqual(view.rows.first { $0.title == "Landlord" }?.due, "due 2026-12-17")
+        XCTAssertTrue(view.rows.contains { $0.title.hasSuffix("· planned loan payment") })
+        XCTAssertFalse(view.incomplete)
+    }
+
+    func testX14AMissedJanuaryNeeds600600And700AndKeepsArrearsAt350() throws {
+        var seen: [String] = []
+        for v in try fixture("loan-funding-x14")["variants"].array {
+            let name = v.text("name")
+            let category = try XCTUnwrap(v["budget"].rows("categories").first { $0.text("id") == "auto" })
+            let row = v["row"]
+            // The stored target is 0; the linked goal's target is its plan.
+            XCTAssertEqual(category.long("target"), 0, name)
+            XCTAssertTrue(EffectiveTarget.linked(category: category, summary: row), name)
+            let state = CategoryStatus(category: category, summary: row, month: "2027-02")
+            XCTAssertEqual(state.needed, v["expected"].long("needed"), name)
+            XCTAssertEqual(state.status, "underfunded", name)
+            XCTAssertNotNil(state.progress, name)
+            XCTAssertEqual(EffectiveTarget.of(row)?.long("arrears"), v["expected"].long("arrears"), name)
+            XCTAssertFalse(EffectiveTarget.overfunded(category: category, summary: row), name)
+            seen.append("\(name)=\(state.needed)")
+        }
+        XCTAssertEqual(seen, ["unscheduled=60000", "schedule350=60000", "openSchedule450=70000", "skipped450=60000"])
+    }
+
+    func testALinkedGoalSnoozesOnlyItsExtraAndIsOverfundedOnlyByWhatIsRemovable() {
+        let category: JSON = ["id": "auto", "target": 0, "goal": ["goal_type": "LOAN", "goal_snoozed_at": "2027-01-05"]]
+        func row(_ snoozed: Bool, _ unmet: Int64, _ removable: Int64) -> JSON {
+            ["available": 50_000, "effectiveTarget": ["amount": 45_000, "snoozed": .bool(snoozed), "unmetRequired": .int(unmet), "removableSurplus": .int(removable)]]
+        }
+        XCTAssertTrue(EffectiveTarget.snoozed(category: category, summary: row(true, 0, 0), month: "2027-01"))
+        XCTAssertFalse(EffectiveTarget.snoozed(category: category, summary: row(true, 15_000, 0), month: "2027-01"), "an uncovered minimum stays visible")
+        XCTAssertTrue(EffectiveTarget.overfunded(category: category, summary: row(false, 0, 5_000)))
+        XCTAssertFalse(EffectiveTarget.overfunded(category: category, summary: row(false, 0, 0)), "pure carry kept for the plan")
+        XCTAssertEqual(EffectiveTarget.amount(category: category, summary: row(false, 0, 0)), 45_000)
+    }
+}

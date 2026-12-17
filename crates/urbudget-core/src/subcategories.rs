@@ -98,6 +98,32 @@ pub fn set_child(s: &mut Split, child: Option<String>) {
     }
 }
 
+/// Restates a line's parent, as an edit that names only a category writes it (an assistant
+/// proposal, a quick change): a child of the same parent stays, and any other parent drops it.
+pub fn restate(s: &mut Split, category: Option<String>) {
+    if s.category_id != category {
+        set_child(s, None);
+    }
+    crate::ledger::set_category(s, category);
+}
+/// The same for a stored line (a schedule template's), called before its `categoryId` is set.
+pub fn restate_json(split: &mut Value, category: Option<&str>) {
+    if split.get("categoryId").and_then(Value::as_str) != category {
+        if let Some(line) = split.as_object_mut() {
+            line.remove(REFERENCE);
+        }
+    }
+}
+/// Takes every child off a stored transaction's lines: for records only the person may label,
+/// such as a schedule an assistant proposes (plan section 3.7: proposals stay parent-only).
+pub fn strip_json(transaction: &mut Value) {
+    for split in transaction.get_mut("splits").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(line) = split.as_object_mut() {
+            line.remove(REFERENCE);
+        }
+    }
+}
+
 /// What a partial update says about a choice: nothing (keep it), null (clear it) or an ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {

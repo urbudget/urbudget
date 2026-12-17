@@ -136,19 +136,30 @@ fn database_status(db: State<'_, Database>) -> Result<Status, String> {
     db.store()?.status()
 }
 #[tauri::command(async)]
-fn calculate_budget(db: State<'_, Database>, patch: Option<Patch>, month: String, as_of_month: Option<String>) -> Result<Summary, String> {
+fn calculate_budget(db: State<'_, Database>, patch: Option<Patch>, month: String, as_of_month: Option<String>,
+    as_of_date: Option<String>) -> Result<Summary, String> {
     let mut b = db.snapshot(patch)?;
     calculation_context(&mut b, as_of_month.as_deref())?;
+    // The day, for day rules such as a loan minimum past due (funding.rs); never saved.
+    if let Some(day) = as_of_date.filter(|d| as_of_month.as_deref().is_some_and(|m| d.starts_with(m))) {
+        b.extra.insert("calculationAsOfDate".into(), serde_json::json!(day));
+    }
     domain::calculate(&b, &month)
 }
 
 // The window's reference month is ephemeral calculation context, never a saved budget edit.
+// In this month, today's day comes with it, for day rules such as a loan minimum past due
+// (funding.rs), so previews and the budget screen agree.
 fn calculation_context(b: &mut Budget, as_of_month: Option<&str>) -> Result<(), String> {
     if let Some(month) = as_of_month {
         if !domain::valid_month(month) {
             return Err("Invalid calculation reference month.".into());
         }
         b.extra.insert("calculationAsOfMonth".into(), serde_json::json!(month));
+        let today = urbudget_core::calendar::local_today();
+        if today.starts_with(month) {
+            b.extra.insert("calculationAsOfDate".into(), serde_json::json!(today));
+        }
     }
     Ok(())
 }
@@ -369,6 +380,23 @@ fn reimbursement_details(db: State<'_, Database>, patch: Option<Patch>, expense_
 #[tauri::command(async)]
 fn payee_choices(db: State<'_, Database>, patch: Option<Patch>) -> Result<urbudget_core::payee_choice::Projection, String> {
     db.read(patch, |b| Ok(urbudget_core::payee_choice::projection(b)))
+}
+/// Brief 03b: what `reimburse_transaction` would write for the same request, with the key a
+/// confirmation of reduced detail sends back (`reimburse::preview`).
+#[tauri::command(async)]
+fn reimbursement_preview(db: State<'_, Database>, patch: Option<Patch>, request: urbudget_core::reimburse::Request) -> Result<urbudget_core::reimburse::Preview, String> {
+    db.read(patch, |b| urbudget_core::reimburse::preview(b, &request))
+}
+/// Brief 03b: what a payee rule edit and running the rules again would change
+/// (`payee_rules::preview`), and what deleting a category into a replacement would do
+/// (`category_replace::preview`).
+#[tauri::command(async)]
+fn payee_rule_preview(db: State<'_, Database>, patch: Option<Patch>, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    db.read(patch, |b| urbudget_core::payee_rules::preview(b, &request))
+}
+#[tauri::command(async)]
+fn category_replacement_preview(db: State<'_, Database>, patch: Option<Patch>, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    db.read(patch, |b| urbudget_core::category_replace::preview(b, &request))
 }
 /// Money back for an expense, as a new deposit or out of one recorded already.
 #[tauri::command(async)]
@@ -794,6 +822,9 @@ pub fn run() {
             reimbursement_details,
             payee_choices,
             reimburse_transaction,
+            reimbursement_preview,
+            payee_rule_preview,
+            category_replacement_preview,
             unreimburse_transaction,
             card_payment,
             account_create,

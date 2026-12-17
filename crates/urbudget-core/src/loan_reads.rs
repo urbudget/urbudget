@@ -253,6 +253,10 @@ pub fn summary(b: &Budget, p: &Value) -> Result<LoanRead, String> {
             match loan_timeline::for_loan(b, loan, as_of) {
                 Ok(t) => {
                     read.fill(&t);
+                    // What the category holds for this loan today, and what is left (funding.rs).
+                    if let Some((funded, remaining)) = crate::funding::loan_share(b, &context, loan) {
+                        (read.funded, read.remaining) = (Some(funded), Some(remaining));
+                    }
                     let current = t.estimate(0);
                     read.current = current.as_ref().ok().map(Payoff::from);
                     let mut changed = plan.clone();
@@ -477,7 +481,8 @@ mod tests {
         let p = json!({"accountId": "car", "asOfDate": "2027-02-02"});
         let read = summary(&b, &p).unwrap();
         assert_eq!(b, before);
-        assert_eq!((read.basis, read.suggested_payment, read.funded, read.remaining), (Basis::Plan, Some(35000), None, None));
+        // Of February's 450, 100 is paid by the Feb 2 transfer and the category holds nothing more.
+        assert_eq!((read.basis, read.suggested_payment, read.funded, read.remaining), (Basis::Plan, Some(35000), Some(10000), Some(35000)));
         assert_eq!(read.first_open.as_ref().unwrap().due_date, "2027-02-20");
         assert_eq!(read.ids.category_id.as_deref(), Some("auto"));
         assert!(read.preview_key.starts_with("lp1:") && read.preview_key.len() == 68);

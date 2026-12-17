@@ -360,6 +360,51 @@ pub struct ForecastEvent {
     pub needs_category: bool,
     /// What Reports count of it as income: its parts to Unassigned from outside the budget.
     pub income: i64,
+    /// For a scheduled payment already due: its original due date (the earliest, for several),
+    /// while `date` is the first future day the forecast counts it on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    /// How many unentered occurrences it stands for, when more than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+}
+
+/// Unentered money already due: a schedule's occurrences or a planned loan's installments on or
+/// before today, grouped.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DueNow {
+    /// "schedule" or "loan".
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loan_account_id: Option<String>,
+    pub payee: String,
+    /// The budget account it moves money in or out of; empty for a loan without a source.
+    pub account_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+    /// Signed for `account_id`: all of the occurrences together.
+    pub amount: i64,
+    /// The first and last original due dates, and how many.
+    pub due_date: String,
+    pub latest: String,
+    pub count: usize,
+    /// The first future day the forecast counts it on, when the forecast reaches it. Scheduled
+    /// income already due is listed but never counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+}
+
+/// `t` with every amount `n` times over: several unentered occurrences as one.
+fn times(t: &Transaction, n: i64) -> Option<Transaction> {
+    let mut t = t.clone();
+    t.amount = t.amount.checked_mul(n)?;
+    for s in &mut t.splits {
+        s.amount = s.amount.checked_mul(n)?;
+    }
+    Some(t)
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -369,8 +414,16 @@ pub struct Forecast {
     /// Balances after every forecast event, calculated once for all native clients.
     pub closing_balances: BTreeMap<String, i64>,
     /// Money in and out of budget accounts after today, through the last day asked for:
-    /// transactions already entered for later dates, and scheduled ones. In date order.
+    /// transactions already entered for later dates, and scheduled ones. In date order. A
+    /// scheduled payment already due and not entered is here once, on the first future day, with
+    /// its original due date (B02).
     pub events: Vec<ForecastEvent>,
+    /// What is due today or overdue and not entered, for the chosen accounts: each schedule's and
+    /// each planned loan's, grouped, with whether the line counts it on the first future day.
+    pub due_now: Vec<DueNow>,
+    /// A planned loan couldn't be projected, so its payments are missing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
     /// Average monthly spending in the three full months before this one.
     pub recent_spending: i64,
     /// What the forecast assumes beyond these events, for the accounts asked for (ahead.rs).
@@ -431,7 +484,8 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
     if work.absolute_total > i128::from(MAX_SAFE_TOTAL) { return Err(t!("Forecast balances exceed the safe numeric range.")); }
     // One event for each budget account the money moves in or out of.
     let push =
-        |events: &mut Vec<ForecastEvent>, work: &mut ForecastWork, t: &Transaction, date: &str, schedule: Option<&str>| -> Result<(), String> {
+        |events: &mut Vec<ForecastEvent>, work: &mut ForecastWork, t: &Transaction, date: &str, schedule: Option<&str>,
+         due: Option<(&str, usize)>| -> Result<(), String> {
             let category = t.splits.iter().find_map(|s| s.category_id.clone());
             // Each side with the sign its account sees: the other side of a transfer sees it reversed.
             let sides = [
@@ -483,13 +537,20 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
                     spending,
                     needs_category: crosses && t.splits.iter().any(|p| ledger::needs_category(b, t, p)),
                     income,
+                    due_date: due.map(|(d, _)| d.to_owned()),
+                    count: due.map(|(_, n)| n).filter(|n| *n > 1),
                 });
             }
             Ok(())
         };
+    let ids: HashSet<String> = balances.keys().filter(|id| account_ids.is_empty() || account_ids.contains(id)).cloned().collect();
+    let whole = b.accounts.iter().filter(|a| a.on_budget() && !a.archived).all(|a| ids.contains(&a.id));
+    let tomorrow = start.succ_opt().ok_or_else(|| t!("Invalid date"))?.to_string();
+    let counted = tomorrow.as_str() <= through;
+    let mut due_now = vec![];
     let mut events = vec![];
     for t in entries.iter().filter(|t| t.date.as_str() > today && t.date.as_str() <= through) {
-        push(&mut events, &mut work, t, &t.date, None)?;
+        push(&mut events, &mut work, t, &t.date, None, None)?;
     }
     for s in schedules::read(b)?.into_iter().filter(|s| !s.paused) {
         // A scheduled split with transfers moves money in legs, like an entered one.
@@ -504,6 +565,8 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             .collect();
         let mut next_date = s.next_date.clone();
         let mut count = 0;
+        // Unentered occurrences already due: (earliest, latest, how many).
+        let mut overdue: Option<(String, String, usize)> = None;
         while let Some(due) = next_date {
             if due.as_str() > through {
                 break;
@@ -515,12 +578,67 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             }
             if due.as_str() > today {
                 for leg in &legs {
-                    push(&mut events, &mut work, leg, &due, Some(&s.id))?;
+                    push(&mut events, &mut work, leg, &due, Some(&s.id), None)?;
                 }
+            } else {
+                overdue = Some(match overdue {
+                    Some((earliest, _, n)) => (earliest, due.clone(), n + 1),
+                    None => (due.clone(), due.clone(), 1),
+                });
             }
             next_date = schedules::next(&due, &s.anchor_date, &s.frequency)?;
         }
+        // Still owed: an outflow counts once, on the first future day, never before today's
+        // actual balance; income already due is listed but not counted (B02).
+        if let Some((earliest, latest, n)) = overdue {
+            let template = &s.transaction;
+            let mine = ids.contains(&template.account_id) || template.transfer_account_id.as_ref().is_some_and(|p| ids.contains(p));
+            let count_it = counted && template.amount < 0;
+            if count_it {
+                for leg in &legs {
+                    let leg = times(leg, n as i64).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?;
+                    push(&mut events, &mut work, &leg, &tomorrow, Some(&s.id), Some((&earliest, n)))?;
+                }
+            }
+            if mine {
+                due_now.push(DueNow {
+                    kind: "schedule",
+                    schedule_id: Some(s.id.clone()),
+                    loan_account_id: None,
+                    payee: template.payee.clone(),
+                    account_id: if ids.contains(&template.account_id) { template.account_id.clone() }
+                        else { template.transfer_account_id.clone().unwrap_or_default() },
+                    category_id: template.splits.iter().find_map(|p| p.category_id.clone()),
+                    amount: if ids.contains(&template.account_id) { template.amount } else { -template.amount }.saturating_mul(n as i64),
+                    due_date: earliest,
+                    latest,
+                    count: n,
+                    date: count_it.then(|| tomorrow.clone()),
+                });
+            }
+        }
     }
+    // Planned loans: what entered and scheduled payments leave of each installment (funding.rs).
+    let (loans, incomplete) = crate::funding::loan_projection(b, today, through);
+    let loans: Vec<_> = loans.into_iter()
+        .filter(|p| p.source_account_id.as_ref().map_or(whole, |a| ids.contains(a)))
+        .collect();
+    for p in loans.iter().filter(|p| p.due_date.as_str() <= today) {
+        due_now.push(DueNow {
+            kind: "loan",
+            schedule_id: None,
+            loan_account_id: Some(p.loan_account_id.clone()),
+            payee: b.accounts.iter().find(|a| a.id == p.loan_account_id).map(|a| a.name.clone()).unwrap_or_default(),
+            account_id: p.source_account_id.clone().unwrap_or_default(),
+            category_id: p.category_id.clone(),
+            amount: -p.amount,
+            due_date: p.due_date.clone(),
+            latest: p.latest.clone(),
+            count: p.count,
+            date: (p.date.as_str() <= through).then(|| p.date.clone()),
+        });
+    }
+    due_now.sort_by(|a, b| (&a.due_date, a.kind, &a.schedule_id, &a.loan_account_id).cmp(&(&b.due_date, b.kind, &b.schedule_id, &b.loan_account_id)));
     events.sort_by(|a, b| a.date.cmp(&b.date).then(b.amount.cmp(&a.amount)));
     let month = start.with_day(1).ok_or_else(|| t!("Invalid date"))?;
     let shift = |n: u32| {
@@ -539,7 +657,6 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             category_ids: vec![],
         },
     )?;
-    let ids: HashSet<String> = balances.keys().filter(|id| account_ids.is_empty() || account_ids.contains(id)).cloned().collect();
     let ahead = crate::ahead::ahead(b, &crate::ahead::Known {
         today: start,
         through: end,
@@ -547,6 +664,7 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
         events: &events,
         months: &recent.months,
         entries: &entries,
+        loans: &loans,
     })?;
     let mut closing_balances = balances.clone();
     for event in &events {
@@ -559,6 +677,8 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
         balances,
         closing_balances,
         events,
+        due_now,
+        incomplete,
         recent_spending: recent.months[..3].iter().map(|m| m.spending).sum::<i64>() / 3,
         ahead,
     })

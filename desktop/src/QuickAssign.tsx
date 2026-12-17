@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import { api } from "./bridge";
-import { useCalculationMonth } from "./useCalculationMonth";
+import { useCalculationDay } from "./useCalculationMonth";
 import { Modal } from "./forms";
 import { money, monthOnly, shiftMonth } from "./format";
 import type { CategorySummary } from "./CategoryRow";
@@ -43,6 +43,7 @@ export const autoAssignAction = (
   limitToAvailable: boolean,
   asOfMonth?: string,
   expectedChanges?: Change[],
+  expectedAsOfDate?: string,
 ) => ({
   type: "autoAssign",
   month,
@@ -51,11 +52,13 @@ export const autoAssignAction = (
   limitToAvailable,
   ...(asOfMonth ? { expectedAsOfMonth: asOfMonth } : {}),
   ...(expectedChanges ? { expectedChanges: expectedChanges.map(({ id, after }) => ({ id, after })) } : {}),
+  // The day the preview was worked out on: a loan minimum due overnight asks for a fresh one.
+  ...(expectedAsOfDate ? { expectedAsOfDate } : {}),
 });
 
 export type Change = { id: string; before: number; after: number };
 /** How selected Underfunded was applied: limited or not, and the changes its preview showed. */
-export type UnderfundedChoice = { limit: boolean; expectedChanges: Change[] };
+export type UnderfundedChoice = { limit: boolean; expectedChanges: Change[]; asOfDate?: string };
 /** One option's effect: the net change to what's assigned, and each category it changes. */
 type Outcome = { total: number; changes: Change[] };
 
@@ -67,10 +70,11 @@ type Preview = Record<string, Outcome | null>;
  * after an edit, the same categories' last figures, rather than every option blanking at each
  * change; never another selection's or month's.
  */
-function useAutoAssignPreview(budget: Budget, month: string, ids: string[], limit: boolean, asOfMonth: string) {
+function useAutoAssignPreview(budget: Budget, month: string, ids: string[], limit: boolean, asOfDate: string) {
+  const asOfMonth = asOfDate.slice(0, 7);
   const page = usePageData<Preview>(
     "quickAssign",
-    [month, asOfMonth, limit, ids],
+    [month, asOfDate, limit, ids],
     async (signal) => {
       const result = await api.autoAssignPreview(budget, month, ids, limit, { asOfMonth, signal });
       return Object.fromEntries(
@@ -110,11 +114,13 @@ export function QuickAssign({
   /** Underfunded also says how it was applied, so the action does what its preview showed. */
   onApply: (mode: string, label: string, change: number, asOfMonth: string, underfunded?: UnderfundedChoice) => void;
 }) {
-  const asOfMonth = useCalculationMonth();
+  // The day too: Tauri refers this month's previews to today, and the apply checks it.
+  const asOfDate = useCalculationDay();
+  const asOfMonth = asOfDate.slice(0, 7);
   // A selection's Underfunded can be limited to the money there is; every category's always is.
   const selection = useSelectionLimit(budgetId, `${month}\n${ids.join(",")}`);
   const limit = all || selection.limit;
-  const { preview, shown, slow, error, retry } = useAutoAssignPreview(budget, month, ids, limit, asOfMonth);
+  const { preview, shown, slow, error, retry } = useAutoAssignPreview(budget, month, ids, limit, asOfDate);
   const [open, setOpen] = useState<string | null>(null);
   const option = AUTO_ASSIGN.find((o) => o.mode === open);
   // Figures held from before an edit can't be opened until they're worked out again: the window's
@@ -166,6 +172,7 @@ export function QuickAssign({
             budget={budget}
             month={month}
             asOfMonth={asOfMonth}
+            asOfDate={asOfDate}
             ids={ids}
             count={ids.length}
             all={all}
@@ -184,7 +191,7 @@ export function QuickAssign({
                 else if (selection.remembered !== null) selection.remember(null);
                 else selection.done();
               }
-              onApply(option.mode, t(option.label), change, asOfMonth, { limit, expectedChanges: preview?.underfunded?.changes ?? [] });
+              onApply(option.mode, t(option.label), change, asOfMonth, { limit, expectedChanges: preview?.underfunded?.changes ?? [], asOfDate });
             }}
           />,
           document.body,
@@ -264,6 +271,7 @@ function QuickAssignDialog({
   budget,
   month,
   asOfMonth,
+  asOfDate,
   ids,
   count,
   all,
@@ -280,6 +288,8 @@ function QuickAssignDialog({
   budget: Budget;
   month: string;
   asOfMonth: string;
+  /** Its figures are refreshed on a new day, as the preview's are. */
+  asOfDate: string;
   ids: string[];
   count: number;
   all: boolean;
@@ -302,14 +312,14 @@ function QuickAssignDialog({
   const [remember, setRemember] = useState(() => limitControl?.remembered != null);
   const result = usePageData<Summary>(
     "quickAssignResult",
-    [month, asOfMonth, option.mode, ids, all || limit],
+    [month, asOfDate, option.mode, ids, all || limit],
     shownOutcome === null ? null : (signal) => api.autoAssignResult(budget, month, option.mode, ids, all || limit, { asOfMonth, signal }),
     [budget],
   );
   // Underfunded's own figures: what it leaves needed, and what later months hold back.
   const funding = usePageData<UnderfundedPreview>(
     "quickAssignUnderfunded",
-    [month, asOfMonth, ids, limit],
+    [month, asOfDate, ids, limit],
     underfunded && shownOutcome !== null ? (signal) => api.underfundedPreview(budget, month, ids, limit, { asOfMonth, signal }) : null,
     [budget],
   );

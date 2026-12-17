@@ -9,10 +9,34 @@ pub fn calculate(b: &Budget, month: &str) -> Result<Summary, String> {
     calculate_at(b, month, &calculation_month(b))
 }
 pub fn calculate_at(b: &Budget, month: &str, as_of: &str) -> Result<Summary, String> {
-    let summary = calculate_range_at(b, month, as_of, false)?
+    let day = calculation_day(b, as_of);
+    let summary = calculate_range_at(b, month, as_of, day.as_deref(), false)?
         .remove(month)
         .ok_or_else(|| t!("Could not calculate budget."))?;
     hold_back_future(b, month, as_of, summary)
+}
+/// `month` as seen on the context's day: its as-of month, and its day where it has one (day rules
+/// such as a loan minimum past due). A month-only context uses month rules alone.
+pub fn calculate_in(b: &Budget, month: &str, context: &crate::calendar::CalculationContext) -> Result<Summary, String> {
+    context.validate()?;
+    let day = context.has_day().then_some(context.as_of_date.as_str());
+    let summary = calculate_range_at(b, month, &context.as_of_month, day, false)?
+        .remove(month)
+        .ok_or_else(|| t!("Could not calculate budget."))?;
+    hold_back_future(b, month, &context.as_of_month, summary)
+}
+/// Every month's summary through `month`, as seen on the context's day.
+pub fn calculate_history_in(b: &Budget, month: &str, context: &crate::calendar::CalculationContext)
+    -> Result<BTreeMap<String, Summary>, String> {
+    context.validate()?;
+    let day = context.has_day().then_some(context.as_of_date.as_str());
+    calculate_range_at(b, month, &context.as_of_month, day, true)
+}
+/// The calendar day a client refers the calculation to (`calculationAsOfDate`, never saved), when
+/// it is in the as-of month.
+pub(crate) fn calculation_day(b: &Budget, as_of: &str) -> Option<String> {
+    b.extra.get("calculationAsOfDate").and_then(serde_json::Value::as_str)
+        .filter(|d| valid_date(d) && d.starts_with(as_of)).map(String::from)
 }
 /// `month`'s summary as the budget screen shows it, from the one `calculate_history` keeps.
 /// Like YNAB's budget screen, every month (past ones too) holds back what later months assign.
@@ -81,12 +105,12 @@ pub fn current_month() -> String {
 }
 
 fn calculate_history_at(b: &Budget, month: &str, as_of: &str) -> Result<BTreeMap<String, Summary>, String> {
-    calculate_range_at(b, month, as_of, true)
+    calculate_range_at(b, month, as_of, calculation_day(b, as_of).as_deref(), true)
 }
 
 /// Both modes roll the same accounting state forward. The selected-month path only
 /// builds the requested summary; targets retain compact prior-month availability.
-fn calculate_range_at(b: &Budget, month: &str, as_of: &str, retain_history: bool) -> Result<BTreeMap<String, Summary>, String> {
+fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, retain_history: bool) -> Result<BTreeMap<String, Summary>, String> {
     validate(b)?;
     let end = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d")
         .map_err(|_| t!("Invalid budget month."))?;
@@ -178,6 +202,8 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, retain_history: bool
         }
     }));
     let mut result = BTreeMap::new();
+    // Linked loan goals store no amount: their plans say what they ask (funding.rs).
+    let mut loans = crate::funding::Loans::new(b, as_of, day);
     let mut available_history = HashMap::<String, Vec<i64>>::new();
     let retain_target_history = b.categories.iter().any(|c| c.extra.get("goal")
         .is_some_and(|g| g["goal_needs_whole_amount"].as_bool() == Some(false)));
@@ -365,7 +391,14 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, retain_history: bool
                 } else { None };
                 let balance_target = payment_balance.or_else(||
                     cat.extra.get("goal").is_some_and(|g| g["goal_type"] == "TB").then_some(cat.target));
-                let funding = crate::targets::funding_with_available(cat, &m, assigned[c], available, carry[c], previous_available, &assignment_index, as_of);
+                let upcoming = upcoming.get(&cat.id).copied().unwrap_or(0);
+                // A linked goal is resolved before the stored-zero shortcuts below can skip it.
+                let linked = loans.as_mut().filter(|l| l.has(c))
+                    .and_then(|l| l.month(cat, c, &m, assigned[c], available, upcoming, date == end));
+                let funding = match &linked {
+                    Some(loan) => loan.funding(),
+                    None => crate::targets::funding_with_available(cat, &m, assigned[c], available, carry[c], previous_available, &assignment_index, as_of),
+                };
                 let target_needed = if let Some(required) = payment_balance {
                     (required - available).max(0)
                 } else if crate::targets::undated_balance(cat) {
@@ -377,19 +410,23 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, retain_history: bool
                     funding.needed
                 };
                 let target_funding_required = balance_target.unwrap_or(funding.required);
-                let target_funding_funded = if let Some(required) = balance_target { available.max(0).min(required) } else {
+                let target_funding_funded = if let Some(required) = balance_target { available.max(0).min(required) }
+                    else if let Some(loan) = &linked { loan.funded } else {
                     (target_funding_required - target_needed).clamp(0, target_funding_required)
                 };
                 // The month's cost, so neither carryover nor a card's balance counts: an undated
                 // balance has no monthly amount, and a refill asks for all of it.
                 let month_target = funding.month_target;
                 let target_progress = funding.period.map(TargetPeriod::percent);
-                let upcoming = upcoming.get(&cat.id).copied().unwrap_or(0);
+                let snoozed = match &linked {
+                    Some(loan) => loan.snoozed(),
+                    None => cat.target > 0 && cat.extra.get("goal").and_then(|g| g["goal_snoozed_at"].as_str()).is_some_and(|d| d.starts_with(&m)),
+                };
                 let available_indicator = if available < 0 {
                     if overspent[c] >= -available { AvailableIndicator::Credit } else { AvailableIndicator::Cash }
                 } else if upcoming > available {
                     AvailableIndicator::Scheduled
-                } else if cat.target > 0 && cat.extra.get("goal").and_then(|g| g["goal_snoozed_at"].as_str()).is_some_and(|d| d.starts_with(&m)) {
+                } else if snoozed {
                     AvailableIndicator::Snoozed
                 } else if payment_balance.is_some() && target_needed > 0 {
                     AvailableIndicator::Payment
@@ -414,8 +451,12 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, retain_history: bool
                     target_funding_required,
                     target_funding_funded,
                     month_target,
-                    target_due: crate::targets::target_due(cat, &m),
+                    target_due: match &linked {
+                        Some(loan) => loan.target_due.clone(),
+                        None => crate::targets::target_due(cat, &m),
+                    },
                     needed: target_needed.max((upcoming - available).max(0)),
+                    effective_target: linked.map(|loan| loan.effective),
                 }
             })
             .collect();
@@ -564,7 +605,7 @@ mod review_regressions {
         for as_of in ["2025-06", "2026-01", "2027-01"] {
             let history = calculate_history_at(&b, "2026-12", as_of).unwrap();
             for month in &months {
-                let mut selected = calculate_range_at(&b, month, as_of, false).unwrap();
+                let mut selected = calculate_range_at(&b, month, as_of, None, false).unwrap();
                 assert_eq!(selected.len(), 1);
                 assert_eq!(serde_json::to_value(selected.remove(month).unwrap()).unwrap(),
                     serde_json::to_value(&history[month]).unwrap(), "{month}, as of {as_of}");
@@ -573,7 +614,7 @@ mod review_regressions {
         // Empty and cash-only budgets exercise the zero-width credit matrix too.
         let mut cash_only = sample(); cash_only.accounts.remove(1); cash_only.categories.remove(1);
         for budget in [Budget::default(), cash_only] {
-            assert_eq!(serde_json::to_value(calculate_range_at(&budget, "2026-10", "2026-10", false).unwrap()).unwrap(),
+            assert_eq!(serde_json::to_value(calculate_range_at(&budget, "2026-10", "2026-10", None, false).unwrap()).unwrap(),
                 serde_json::to_value(calculate_history_at(&budget, "2026-10", "2026-10").unwrap()).unwrap());
         }
     }

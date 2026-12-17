@@ -1,14 +1,17 @@
 import SwiftUI
 
 /// The pages a category's sheet leads to; a long press on a category can open one directly.
-enum CategoryRoute: Hashable { case target, details, delete, history }
+enum CategoryRoute: Hashable { case target, details, delete, history, subcategories }
 
 /// The engine request for a Quick assign option over the given (default: every visible) categories.
 func quickAssignParams(_ budget: JSON, month: String, mode: String, categories: [String]? = nil, limit: Bool = true) -> JSON {
-    let reference = Dates.currentMonth
+    // The day too: a preview kept past midnight is refused at apply, since a loan minimum can fall
+    // due overnight (funding.rs).
+    let today = Dates.today
+    let reference = String(today.prefix(7))
     let ids = categories ?? budget.rows("categories").filter { !$0.flag("hidden") }.map { $0.text("id") }
     return ["action": ["type": "autoAssign", "month": .string(month), "mode": .string(mode), "categories": JSON(ids),
-                       "limitToAvailable": .bool(limit), "expectedAsOfMonth": .string(reference)],
+                       "limitToAvailable": .bool(limit), "expectedAsOfMonth": .string(reference), "expectedAsOfDate": .string(today)],
             "asOfMonth": .string(reference)]
 }
 
@@ -129,10 +132,17 @@ struct CategorySheet: View {
             }
             .navigationDestination(for: CategoryRoute.self) { route in
                 switch route {
-                case .target: TargetEditor(categoryId: categoryId) { finished() }
+                case .target:
+                    // A linked loan goal's target is its plan, edited in the planner (funding.rs).
+                    if let category, EffectiveTarget.linked(category: category, summary: total) {
+                        LinkedTargetPage(category: category) { loanFor = $0 }
+                    } else {
+                        TargetEditor(categoryId: categoryId) { finished() }
+                    }
                 case .details: CategoryDetailsEditor(categoryId: categoryId) { finished() }
                 case .delete: DeleteCategoryView(categoryId: categoryId) { leave() }
                 case .history: MovesView(categoryId: categoryId)
+                case .subcategories: SubcategoriesView(categoryId: categoryId)
                 }
             }
         }
@@ -194,7 +204,10 @@ struct CategorySheet: View {
             ValueRow(title: String(localized: "Still owed"), value: money(owed, currency))
             ValueRow(title: String(localized: "Monthly payment"), value: money(payment, currency))
             Button { loanFor = id } label: { Label("Loan details & payoff", systemImage: "percent") }
-            if !targeted && payment > 0 {
+            if category["goal"].text("goal_type") == "LOAN" {
+                // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
+                if owed > 0 { Button { loanFor = id } label: { Label("Edit plan", systemImage: "target") } }
+            } else if !targeted && payment > 0 {
                 Button {
                     let name = category.text("name")
                     let categoryId = categoryId
@@ -333,7 +346,9 @@ struct CategorySheet: View {
                 if let upcoming = total?.long("upcoming"), upcoming > 0 {
                     ValueRow(title: String(localized: "Upcoming"), value: money(upcoming, currency), subtitle: String(localized: "Scheduled this month"))
                 }
-                if target > 0 {
+                if let linked = EffectiveTarget.of(total) {
+                    LinkedTargetRows(target: linked, currency: currency)
+                } else if target > 0 {
                     NavigationLink(value: CategoryRoute.target) {
                         ValueRow(title: String(localized: "Target"), value: money(target, currency), subtitle: targetDescription(category))
                     }
@@ -376,7 +391,8 @@ struct CategorySheet: View {
                         Label("Move money", systemImage: "arrow.left.arrow.right")
                     }
                     NavigationLink(value: CategoryRoute.target) {
-                        Label(target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
+                        Label(EffectiveTarget.linked(category: category, summary: total) ? "Edit plan"
+                              : target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
                     }
                 }
                 // Covering is the Cover overspending button above, so the sum's own is left out.
@@ -397,6 +413,7 @@ struct CategorySheet: View {
                             .lineLimit(4)
                     }
                 }
+                SubcategoriesSection(categoryId: categoryId)
                 if !moves.isEmpty {
                     Section("Moves this month") {
                         ForEach(moves.suffix(5)) { line in moveRow(line, currency) }
@@ -1080,7 +1097,10 @@ private struct CategoryDetailsEditor: View {
     }
 }
 
-/// Deleting a category moves its history into another one, or Unassigned.
+/// Deleting a category moves its history into another one, or Unassigned, and can keep it as a
+/// subcategory of the one it moves to (brief 03b). The engine's `categoryReplacementPreview` says
+/// what uses it, what moves and the month's figures before and after; the delete carries that
+/// preview's key, so a budget that changed meanwhile is checked again before anything moves.
 private struct DeleteCategoryView: View {
     @Environment(BudgetStore.self) private var store
     var categoryId: String
@@ -1090,43 +1110,56 @@ private struct DeleteCategoryView: View {
     @State private var picking = false
     @State private var saving = false
     @State private var error: String?
+    @State private var keep = false
+    @State private var childName = ""
+    /// One id for the dialog, so a retry after a save that landed isn't a second subcategory.
+    @State private var childId = "sc-" + UUID().uuidString.lowercased()
+    @State private var loans = ""
+    @State private var relink = false
+    @State private var shared = false
+    /// The engine's preview, and the request it answers.
+    @State private var preview: (request: JSON, value: JSON)?
+    /// The delete was refused as stale: the figures shown are a fresh reading to confirm again.
+    @State private var changed = false
 
     var body: some View {
         let budget = store.budget ?? [:]
         let name = budget.row("categories", id: categoryId)?.text("name") ?? String(localized: "category")
-        // Whether anything refers to the category: an unused one is deleted without choosing where its history goes.
-        let used = budget.rows("assignments").contains { $0.text("categoryId") == categoryId && $0.long("amount") != 0 }
-            || budget.rows("transactions").contains { $0.rows("splits").contains { $0.text("categoryId") == categoryId } }
         let destination = destinationName(budget)
+        let asked = request(name)
+        let shown = preview?.request == asked ? preview?.value : nil
+        let used = shown?.flag("used") ?? false
         CompactForm {
-            if used {
-                Button { picking = true } label: {
-                    HStack {
-                        Text("Move its history into").foregroundStyle(Color.primary)
-                        Spacer()
-                        Text(destination).foregroundStyle(Color.secondary)
-                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+            if let shown {
+                if used {
+                    Text("It has \(usageText(shown["usage"])).").foregroundStyle(Color.secondary)
+                    Button { picking = true } label: {
+                        HStack {
+                            Text("Move its history into").foregroundStyle(Color.primary)
+                            Spacer()
+                            Text(destination).foregroundStyle(Color.secondary)
+                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+                        }
                     }
+                    if replacement != Unassigned && shown.flag("keepOffered") { keepSection(shown, name: name, destination: destination) }
+                    if replacement != Unassigned && !shown["fundedLoans"].array.isEmpty { loanSection(shown, destination: destination) }
+                    if let month = shown["months"].array.last, !shown.has("error") { figures(month, destination: destination) }
+                    Section {
+                        Toggle("Delete this category and move its history", isOn: $confirmed)
+                    } footer: {
+                        Text("Transactions, schedules, defaults and loan categories move to the destination. Monthly assignments combine with its assignments; Unassigned takes them back.")
+                    }
+                } else {
+                    Text("It has no transactions or assigned money.").foregroundStyle(Color.secondary)
                 }
-                Section {
-                    Toggle("Delete this category and move its history", isOn: $confirmed)
-                } footer: {
-                    Text("Transactions, schedules, defaults and loan categories move to the destination. Monthly assignments combine with its assignments; Unassigned takes them back.")
-                }
+                if !changed, shown.has("error") { FormErrorView(message: shown.text("error")) }
             } else {
-                Text("It has no transactions or assigned money.").foregroundStyle(Color.secondary)
+                Section { ProgressRow() }
             }
+            if changed { FormErrorView(message: String(localized: "The category or its history changed since you checked. Check the figures again and confirm.")) }
             if let error { FormErrorView(message: error) }
             Section {
-                Button(role: .destructive) {
-                    attempt($error, saving: $saving) {
-                        try await store.committingWorkflow(["type": "deleteCategory", "id": .string(categoryId),
-                                                            "replacement": .string(used ? replacement : Unassigned)])
-                        store.showToast(used ? String(localized: "Deleted \(name). Its history moved to \(destination).")
-                                             : String(localized: "Deleted \(name)."), undo: true)
-                        close()
-                    }
-                } label: {
+                Button(role: .destructive) { delete(asked, shown: shown, name: name, destination: destination) } label: {
                     HStack {
                         Text("Delete \(name)")
                         Spacer()
@@ -1134,20 +1167,175 @@ private struct DeleteCategoryView: View {
                         SlowSpinner(busy: saving) { Color.clear.frame(width: 20, height: 20) }
                     }
                 }
-                .disabled(used && !confirmed)
+                .disabled(shown == nil || shown?.has("error") == true || (used && !confirmed) || (keep && childName.trimmingCharacters(in: .whitespaces).isEmpty))
                 .lockedWhileSaving(saving)
             }
         }
         .navigationTitle("Delete category")
         .inlineTitle()
+        .task(id: "\(asked.serialized())|\(store.version)") { await read(asked) }
+        // What was confirmed belongs to the request: another destination or choice asks again.
+        .onChange(of: asked) { _, _ in confirmed = false; changed = false }
+        .onAppear { if childName.isEmpty { childName = name } }
         .sheet(isPresented: $picking) {
             NavigationStack {
                 CategoryPicker(title: String(localized: "Move history into"), month: store.month, selected: replacement, includeUnassigned: true,
                                includePayment: false, excluding: categoryId) { id in
                     replacement = id
+                    keep = false
+                    loans = ""
+                    relink = false
+                    shared = false
                     picking = false
                 }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picking = false } } }
+            }
+        }
+    }
+
+    /// The request for the preview and the delete alike.
+    private func request(_ name: String) -> JSON {
+        var r: JSON = ["id": .string(categoryId), "replacement": .string(replacement)]
+        if keep && replacement != Unassigned {
+            let same = preview?.value["sameName"].array ?? []
+            if let active = same.first(where: { !$0.flag("archived") }) {
+                r["keepAsSubcategory"] = ["mode": "reuse", "id": .string(active.text("id"))]
+            } else if let archived = same.first(where: { $0.flag("archived") }) {
+                r["keepAsSubcategory"] = ["mode": "restore", "id": .string(archived.text("id"))]
+            } else {
+                let typed = childName.trimmingCharacters(in: .whitespaces)
+                r["keepAsSubcategory"] = ["mode": "create", "id": .string(childId), "name": .string(typed.isEmpty ? name : typed)]
+            }
+        }
+        if replacement != Unassigned && !loans.isEmpty { r["loans"] = .string(loans) }
+        if relink { r["relinkTarget"] = true }
+        if shared { r["confirmSharedLoans"] = true }
+        return r
+    }
+
+    private func read(_ asked: JSON) async {
+        do {
+            let value = try await store.query("categoryReplacementPreview", asked)
+            if !Task.isCancelled { preview = (asked, value) }
+        } catch {
+            if !Task.isCancelled { self.error = BudgetStore.readable(error) }
+        }
+    }
+
+    @ViewBuilder private func keepSection(_ shown: JSON, name: String, destination: String) -> some View {
+        let same = shown["sameName"].array
+        Section {
+            Toggle("Keep \(name) as a subcategory of \(destination)", isOn: $keep)
+            if keep {
+                if let active = same.first(where: { !$0.flag("archived") }) {
+                    Text("Uses \(destination)'s subcategory \(active.text("name")).").font(.footnote).foregroundStyle(Color.secondary)
+                } else if let archived = same.first(where: { $0.flag("archived") }) {
+                    Text("Restores \(destination)'s archived subcategory \(archived.text("name")).").font(.footnote).foregroundStyle(Color.secondary)
+                } else {
+                    TextField("Subcategory name", text: $childName).wordsCapitalized()
+                }
+            }
+        } footer: {
+            if keep, shown.has("counts") {
+                let counts = shown["counts"]
+                let labeled = Int(counts.long("labeled")), plain = Int(counts.long("keptPlain"))
+                Text(plain > 0
+                     ? String(localized: "\(labeled) lines get the subcategory; \(plain) can't have one and stay \(destination)'s own.", locale: .app)
+                     : String(localized: "\(labeled) lines get the subcategory.", locale: .app))
+            }
+        }
+    }
+
+    @ViewBuilder private func loanSection(_ shown: JSON, destination: String) -> some View {
+        let target = shown.text("replacementTarget")
+        Section {
+            Picker("Loan payoff plan", selection: $loans) {
+                Text("Choose").tag("")
+                Text("Fund it from \(destination)").tag("move")
+                Text("Stop funding it from a category").tag("unlink")
+            }
+            if loans == "move" && target == "other" {
+                Toggle("Replace \(destination)'s own target with the loan's", isOn: $relink)
+            }
+            if loans == "move" && target == "loan" {
+                Toggle("Fund this loan from \(destination) along with the loans it funds already", isOn: $shared)
+            }
+        }
+    }
+
+    @ViewBuilder private func figures(_ month: JSON, destination: String) -> some View {
+        let currency = store.currency
+        let before = month["before"], after = month["after"]
+        Section {
+            figureRow(String(localized: "Ready to Assign"), before.long("readyToAssign"), after.long("readyToAssign"), currency)
+            if replacement != Unassigned {
+                figureRow(destination, before.long("replacement"), after.long("replacement"), currency)
+            }
+            figureRow(String(localized: "Overspending"), before.long("overspending"), after.long("overspending"), currency)
+            figureRow(String(localized: "Set aside for card payments"), before.long("reserved"), after.long("reserved"), currency)
+        } header: {
+            Text("Before and after, \(Dates.monthName(month.text("month")))")
+        }
+    }
+
+    private func figureRow(_ label: String, _ before: Int64, _ after: Int64, _ currency: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            AmountText(before, currency).foregroundStyle(Color.secondary)
+            Image(systemName: "arrow.forward").font(.caption).foregroundStyle(Color.urTertiary).accessibilityHidden(true)
+            AmountText(after, currency)
+        }
+        .monospacedDigit()
+        .accessibilityElement(children: .combine)
+    }
+
+    /// "3 transactions, 1 schedule, its assigned money", from the engine's usage.
+    private func usageText(_ usage: JSON) -> String {
+        let transactions = Int(usage.long("transactions")), schedules = Int(usage.long("schedules"))
+        let payees = Int(usage.long("payees")), rules = Int(usage.long("rules")), loans = Int(usage.long("loans"))
+        return planningList([
+            transactions > 0 ? transactionCount(transactions) : nil,
+            schedules > 0 ? String(localized: "\(schedules) schedules", locale: .app) : nil,
+            payees > 0 ? String(localized: "\(payees) payee defaults", locale: .app) : nil,
+            rules > 0 ? String(localized: "\(rules) rules", locale: .app) : nil,
+            loans > 0 ? String(localized: "\(loans) loans", locale: .app) : nil,
+            usage.long("assignments") > 0 ? String(localized: "its assigned money") : nil,
+        ].compactMap { $0 })
+    }
+
+    private func delete(_ asked: JSON, shown: JSON?, name: String, destination: String) {
+        guard let shown, !saving else { return }
+        let used = shown.flag("used")
+        var action = asked
+        action["type"] = "deleteCategory"
+        if used || keep {
+            action["confirmedPreviewKey"] = .string(shown.text("previewKey"))
+        } else {
+            // Unused, it goes without a replacement, which the engine allows only for a category nothing uses.
+            action = ["type": "deleteCategory", "id": .string(categoryId)]
+        }
+        let kept = keep && replacement != Unassigned
+        saving = true
+        error = nil
+        changed = false
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                try await store.committingWorkflow(action)
+                store.showToast(kept ? String(localized: "Deleted \(name). It's a subcategory of \(destination) now.")
+                                : used ? String(localized: "Deleted \(name). Its history moved to \(destination).")
+                                : String(localized: "Deleted \(name)."), undo: true)
+                close()
+            } catch {
+                if error.localizedDescription.hasPrefix(EngineCodes.stale) {
+                    // Nothing moved: read again and ask again, never retried by itself.
+                    changed = true
+                    confirmed = false
+                    await read(asked)
+                } else {
+                    self.error = BudgetStore.readable(error)
+                }
             }
         }
     }
@@ -1156,5 +1344,75 @@ private struct DeleteCategoryView: View {
     private func destinationName(_ budget: JSON) -> String {
         guard replacement != Unassigned, let category = budget.row("categories", id: replacement) else { return String(localized: "Unassigned") }
         return category.text("name")
+    }
+}
+
+/// A linked loan goal's target in the category sheet (funding.rs EffectiveTarget): the plan's
+/// amount, earlier months' unpaid minimums, this month's minimum and extras, and what a later
+/// month's money holds for an earlier due date. BudgetInspector.tsx on desktop.
+private struct LinkedTargetRows: View {
+    let target: JSON
+    let currency: String
+
+    var body: some View {
+        if target.text("review") == "membership" {
+            NavigationLink(value: CategoryRoute.target) {
+                ValueRow(title: String(localized: "Loan plan"), value: "",
+                         subtitle: String(localized: "The loans funded from this category don't match its target. Open the planner to review them."))
+            }
+        } else {
+            NavigationLink(value: CategoryRoute.target) {
+                ValueRow(title: String(localized: "Loan plan"), value: money(target.long("amount"), currency), subtitle: held)
+            }
+            if target.long("arrears") > 0 {
+                ValueRow(title: String(localized: "Unpaid from earlier months"), value: money(target.long("arrears"), currency), color: .urWarning)
+            }
+            if target.long("required") > 0 {
+                ValueRow(title: String(localized: "Minimum payment"), value: money(target.long("required"), currency))
+            }
+            if target.long("scheduledExtra") > 0 {
+                ValueRow(title: String(localized: "Scheduled extra"), value: money(target.long("scheduledExtra"), currency))
+            }
+            if target.long("unscheduledExtra") > 0 {
+                ValueRow(title: target.flag("snoozed") ? String(localized: "Extra payment (snoozed)") : String(localized: "Extra payment"),
+                         value: money(target.long("unscheduledExtra"), currency))
+            }
+            if target.flag("overdue") && target.long("unmetRequired") > 0 {
+                Text("A minimum payment is past due.").font(.footnote).foregroundStyle(Color.urWarning)
+            }
+        }
+    }
+
+    /// "450.00 held for Jan 20 · 50.00 free" for a later month whose money waits for an earlier due date.
+    private var held: String? {
+        let amount = target.long("heldForEarlier")
+        let until = target.text("heldUntil")
+        guard amount > 0, !until.isEmpty else { return nil }
+        return String(localized: "\(money(amount, currency)) held for \(Money.date(until)) · \(money(max(0, target.long("free")), currency)) free")
+    }
+}
+
+/// A linked loan goal's "target" page: its target is the plan, edited in the payoff planner.
+private struct LinkedTargetPage: View {
+    @Environment(BudgetStore.self) private var store
+    let category: JSON
+    let plan: (String) -> Void
+
+    var body: some View {
+        let loans = EffectiveTarget.loanIds(category).compactMap { id in store.budget?.row("accounts", id: id).map { (id: id, name: $0.text("name")) } }
+        AppList {
+            Section {
+                Text("This category's target comes from its loan payment plan. Change the plan to change what it asks for.")
+                    .foregroundStyle(.secondary)
+                ForEach(loans, id: \.id) { loan in
+                    Button(loans.count > 1 ? String(localized: "Open planner for \(loan.name)") : String(localized: "Open planner")) {
+                        plan(loan.id)
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .navigationTitle("Edit plan")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

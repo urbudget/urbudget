@@ -32,13 +32,13 @@ import { autoAssignAction, type UnderfundedChoice } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
 import { ActivityPopover } from "./ActivityPopover";
 import { MovesPopover } from "./MovesPopover";
+import { DeleteCategory } from "./CategoryReplacement";
 import { monthMoveStats } from "./moves";
 import { usePref } from "./prefs";
 import {
   addCategory,
   addGroup,
   assignAmount,
-  deleteCategory,
   deleteGroup,
   moveCategory,
   moveGroup,
@@ -48,7 +48,6 @@ import {
   stepCategory,
 } from "./budgetEdits";
 import {
-  CategoryPicker,
   Menu,
   READY_TO_ASSIGN,
   Reveal,
@@ -64,6 +63,7 @@ import {
   type MenuItem,
 } from "./ui";
 import type { Budget, Category, Summary } from "./types";
+import { hasTarget, isLinked, overfunded } from "./effectiveTarget";
 import { textWidth } from "./ui/columns";
 import { useAmountsHidden } from "./ui/privacy";
 import { t, tn } from "./i18n";
@@ -242,7 +242,7 @@ export function BudgetPage({
       return v === "underfunded"
         ? st.status === "underfunded"
         : v === "overfunded"
-          ? c.target > 0 && s.available > c.target
+          ? overfunded(c, s)
           : v === "available"
             ? s.available > 0
             : v === "overspent"
@@ -392,7 +392,7 @@ export function BudgetPage({
           ? [{ label: t("Rename"), icon: <Pencil size={14} />, hint: "F2", onSelect: () => setRenaming({ kind: "category", id: c.id }) }]
           : []),
         {
-          label: c.target > 0 ? t("Edit target…") : t("Create target…"),
+          label: isLinked(c) ? t("Edit plan…") : hasTarget(c) ? t("Edit target…") : t("Create target…"),
           icon: <Target size={14} />,
           onSelect: () => {
             setSelected([c.id]);
@@ -556,7 +556,7 @@ export function BudgetPage({
       // Every category's Quick assign is limited to Unassigned; a selection's Underfunded only when
       // chosen. Underfunded applies only as its preview showed.
       const limit = all || (mode === "underfunded" && !!underfunded?.limit);
-      const action = autoAssignAction(mode, month, ids, limit, asOfMonth, underfunded?.expectedChanges);
+      const action = autoAssignAction(mode, month, ids, limit, asOfMonth, underfunded?.expectedChanges, underfunded?.asOfDate);
       await transform(async (b) => (after = await api.action(b, action)));
       // Underfunded and the resets give overspent categories money: that's covering them too.
       const given = (next: Budget) => (id: string) => next.assignments.find((a) => a.categoryId === id && a.month === month)?.amount ?? 0;
@@ -1079,13 +1079,13 @@ export function BudgetPage({
           budget={budget}
           category={deleting.category}
           available={available}
+          transform={transform}
           close={() => setDeleting(null)}
-          confirm={(replacement) => {
+          done={(message) => {
             const c = deleting.category;
-            edit((d) => deleteCategory(d, c.id, replacement));
             setSelected((s) => s.filter((id) => id !== c.id));
             setDeleting(null);
-            undoToast(t("Deleted {name}.", { name: c.name }));
+            undoToast(message);
           }}
         />
       )}
@@ -1104,61 +1104,6 @@ export function BudgetPage({
         />
       )}
     </div>
-  );
-}
-
-function DeleteCategory({
-  budget,
-  category,
-  available,
-  close,
-  confirm,
-}: {
-  budget: Budget;
-  category: Category;
-  available: Map<string, number>;
-  close: () => void;
-  confirm: (replacement: string | null) => void;
-}) {
-  const [target, setTarget] = useState<string | null>(READY_TO_ASSIGN);
-  const used =
-    budget.transactions.some((t) => t.splits.some((s) => s.categoryId === category.id)) ||
-    budget.assignments.some((a) => a.categoryId === category.id);
-  return (
-    <Modal title={t("Delete {name}?", { name: category.name })} close={close}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          confirm(target === READY_TO_ASSIGN ? null : target);
-        }}
-      >
-        {used ? (
-          <label>
-            {t("Move its transactions, scheduled transactions and assigned money to")}
-            <CategoryPicker
-              budget={budget}
-              value={target}
-              onChange={setTarget}
-              available={available}
-              exclude={category.id}
-              readyToAssign={t("Unassigned (release its money)")}
-              includeHidden
-              label={t("Move history to")}
-            />
-          </label>
-        ) : (
-          <p>{t("It has no transactions or assigned money.")}</p>
-        )}
-        <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
-          <button className="danger" disabled={!target}>
-            {t("Delete category")}
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 
