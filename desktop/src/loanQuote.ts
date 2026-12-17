@@ -254,7 +254,8 @@ export function reviewText(r: Review) {
 /** The next installment's state, as a sentence: upcoming, part paid, paid, late or waived. */
 export function installmentText(i: Installment) {
   const due = formatDate(i.dueDate);
-  const left = Math.max(0, i.required - i.waived - i.creditedRequired);
+  // `required` is the minimum less any waiver (loan_timeline.rs).
+  const left = Math.max(0, i.required - i.creditedRequired);
   if (i.status === "covered") return t("The installment due {date} is paid.", { date: due });
   if (i.status === "skipped") return t("The installment due {date} is waived.", { date: due });
   if (i.overdue) return t("Late: {amount} was due {date}.", { amount: money(left), date: due });

@@ -8,7 +8,7 @@ import { useLoanActions } from "./Planning";
 import { partName, useRepairChoices, withIds } from "./loanQuote";
 import { ReviewDeclined } from "./EditReview";
 import { id, today, type Budget } from "./types";
-import { t } from "./i18n";
+import { formatCount, t, tn } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 import "./loans.css";
 
@@ -161,8 +161,9 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
             </>
           ) : (
             <p className="help">
-              {t("Its {count} cost lines ({amount}) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.", {
-                count: String(setup.costLines.length),
+              {tn(setup.costLines.length, "Its {count} cost line ({amount}) will become one charge on the loan, kept as the statement's record; the payment will become one transfer.",
+                "Its {count} cost lines ({amount}) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.", {
+                count: formatCount(setup.costLines.length),
                 amount: money(setup.costLines.reduce((n, l) => n + l.amount, 0)),
               })}
             </p>
@@ -170,7 +171,7 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
           {preview && (
             <ul className="loan-applied" role="status" aria-label={t("What changes")}>
               <li>{t("Owed now: {before}; after this change: {after}", { before: money(Math.max(0, preview.owedBefore)), after: money(Math.max(0, preview.owedAfter)) })}</li>
-              {removed > 0 && <li>{t("{count} estimated charges are removed.", { count: String(removed) })}</li>}
+              {removed > 0 && <li>{tn(removed, "{count} estimated charge is removed.", "{count} estimated charges are removed.", { count: formatCount(removed) })}</li>}
             </ul>
           )}
           {previewPage.error && <p className="form-error" role="alert">{previewPage.error}</p>}
