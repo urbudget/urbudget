@@ -64,6 +64,7 @@ import app.urbudget.nativeapp.Milestone
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.NativeBridge
 import app.urbudget.nativeapp.PageHelp
+import app.urbudget.nativeapp.ReminderTime
 import app.urbudget.nativeapp.Phrase
 import app.urbudget.nativeapp.Question
 import app.urbudget.nativeapp.R
@@ -74,9 +75,17 @@ import app.urbudget.nativeapp.WeeklyReminder
 import app.urbudget.nativeapp.fillPhrase
 import app.urbudget.nativeapp.parseCheckin
 import app.urbudget.nativeapp.parseExplanation
+import app.urbudget.nativeapp.nextReminder
 import app.urbudget.nativeapp.parseLearn
 import org.json.JSONObject
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.time.temporal.WeekFields
 import java.time.YearMonth
 
 /*
@@ -207,6 +216,53 @@ private val tourPages = listOf(
 )
 
 /**
+ * The weekly check-in's reminder in Learn's card: its switch, saying when it comes and, once it's on and
+ * allowed, the next one; then the day (from a menu, in the order the region's week runs) and the time (on a
+ * clock, in the phone's 12- or 24-hour style), as rows like a form's. Without leave to notify it says where
+ * to give it.
+ */
+@Composable
+private fun ReminderRows(on: Boolean, at: ReminderTime, allowed: Boolean, blocked: Boolean, setOn: (Boolean) -> Unit, setAt: (ReminderTime) -> Unit) {
+    val context = LocalContext.current
+    val locale = Money.interfaceLocale
+    val day = { d: DayOfWeek -> d.getDisplayName(TextStyle.FULL_STANDALONE, locale) }
+    val clock = remember(at.hour, at.minute, locale) {
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, if (android.text.format.DateFormat.is24HourFormat(context)) "Hm" else "hm")
+        LocalTime.of(at.hour, at.minute).format(DateTimeFormatter.ofPattern(pattern, locale))
+    }
+    val lines = buildList {
+        add(stringResource(R.string.guide_reminder_when, day(at.day), clock))
+        if (on && allowed) {
+            val next = nextReminder(ZonedDateTime.now(), at)
+            val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale,
+                if (android.text.format.DateFormat.is24HourFormat(context)) "EEEdMMMHm" else "EEEdMMMhm")
+            add(stringResource(R.string.guide_reminder_next, next.format(DateTimeFormatter.ofPattern(pattern, locale))))
+        }
+        if ((blocked && !on) || (on && !allowed)) add(stringResource(R.string.guide_reminder_blocked))
+    }
+    SwitchRow(stringResource(R.string.guide_reminder), on, setOn, subtitle = lines.joinToString("\n"), subtitleLines = 6, divider = on)
+    if (!on) return
+    var dayMenu by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    Box {
+        ListRow(stringResource(R.string.guide_reminder_day), Modifier.testTag("learn-reminder-day"), value = day(at.day), onClick = { dayMenu = true }, divider = true)
+        UrMenu(dayMenu, { dayMenu = false }) {
+            val first = WeekFields.of(locale).firstDayOfWeek
+            (0L until 7L).map { first.plus(it) }.forEach { option ->
+                UrMenuItem(text = { Text(day(option)) },
+                    trailingIcon = if (option == at.day) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null,
+                    onClick = { dayMenu = false; if (option != at.day) setAt(at.copy(day = option)) })
+            }
+        }
+    }
+    ListRow(stringResource(R.string.guide_reminder_time), Modifier.testTag("learn-reminder-time"), value = clock, onClick = { picking = true })
+    if (picking) TimePickerSheet(at.hour, at.minute, { hour, minute ->
+        picking = false
+        if (hour != at.hour || minute != at.minute) setAt(at.copy(hour = hour, minute = minute))
+    }) { picking = false }
+}
+
+/**
  * Learn, a page of its own from More: Start here (How budgeting works), the lessons by track, practice,
  * the weekly check-in with its reminder right under it, a tour of each page, the glossary, and the
  * website's guide. A lesson opens in the player over the page ([openLesson]) and comes back here.
@@ -222,14 +278,26 @@ internal fun LearnPage(practicing: Boolean, openLesson: (String) -> Unit, practi
     // The weekly reminder needs leave to notify (Android 13 on): asked as it's turned on, and on only with it.
     // Refused, the switch stays off and says why under it, rather than in a passing message.
     var reminderBlocked by rememberSaveable { mutableStateOf(false) }
+    // Read again as the page comes back: leave to notify may have been given or taken in Settings.
+    var reminderAllowed by remember { mutableStateOf(WeeklyReminder.allowed(context)) }
+    LifecycleResumeEffect(Unit) {
+        reminderAllowed = WeeklyReminder.allowed(context)
+        onPauseOrDispose { }
+    }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         reminderBlocked = !granted
-        if (granted) { prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
+        reminderAllowed = granted
+        if (granted) { prefs.setGuideReminder(true); WeeklyReminder.choose(context) }
     }
     fun setReminder(on: Boolean) {
+        // Off, nothing waits; the day and time are kept for when it's on again.
         if (!on) { prefs.setGuideReminder(false); WeeklyReminder.cancel(context); reminderBlocked = false; return }
-        if (WeeklyReminder.allowed(context)) { reminderBlocked = false; prefs.setGuideReminder(true); WeeklyReminder.schedule(context, replace = true) }
+        if (WeeklyReminder.allowed(context)) { reminderBlocked = false; prefs.setGuideReminder(true); WeeklyReminder.choose(context) }
         else notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    fun setReminderTime(at: ReminderTime) {
+        prefs.showGuideReminderTime(at)
+        WeeklyReminder.choose(context, at)
     }
     var query by rememberSaveable { mutableStateOf("") }
     val terms = remember(learn, query) {
@@ -275,14 +343,13 @@ internal fun LearnPage(practicing: Boolean, openLesson: (String) -> Unit, practi
         item(key = "practice:card") {
             PracticeCard(learn.tasks.count { it.id in prefs.guideTasks }, learn.tasks.size, practicing, practice, leavePractice)
         }
-        // The weekly check-in, and its Sunday reminder right under it.
+        // The weekly check-in, and its reminder right under it, with the day and time it comes once it's on.
         item(key = "checkin") { SectionTitle(stringResource(R.string.guide_checkin)) }
         item(key = "checkin:card") {
             ListCard {
                 ListRow(stringResource(R.string.guide_checkin_open), Modifier.testTag("learn-checkin"), subtitle = stringResource(R.string.guide_checkin_detail),
                     icon = Icons.Outlined.EventAvailable, onClick = checkin, divider = true)
-                SwitchRow(stringResource(R.string.guide_reminder), prefs.guideReminder, ::setReminder,
-                    subtitle = stringResource(if (reminderBlocked && !prefs.guideReminder) R.string.guide_reminder_blocked else R.string.guide_reminder_detail), subtitleLines = 4)
+                ReminderRows(prefs.guideReminder, prefs.guideReminderTime, reminderAllowed, reminderBlocked, ::setReminder, ::setReminderTime)
             }
         }
         // A tour of each page: to its tab, and the tour starts there.

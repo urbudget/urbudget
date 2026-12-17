@@ -3577,4 +3577,44 @@
     <string name="report_costs_only">Trade costs only</string>
     <string name="report_share_of_group">%1$s of %2$s</string>
     <string name="section_balance_only">Balance only</string>
+    <!-- Brief 09 -->
+    <!-- Under the weekly check-in reminder's switch in Learn: the day (%1$s, "Sunday") and time (%2$s, "18:00" or "6:00 PM") it comes. -->
+    <string name="guide_reminder_when">Weekly on %1$s at %2$s, on this phone.</string>
+    <!-- Under it, once it's on: the next reminder's day and time ("Sun 20 Dec, 18:00"). -->
+    <string name="guide_reminder_next">Next reminder: %1$s</string>
+    <!-- The rows under the reminder's switch that choose its day of the week and its time of day. -->
+    <string name="guide_reminder_day">Day</string>
+    <string name="guide_reminder_time">Time</string>
+    <!-- Settings › Widgets, under the "Bills that are short" switch: how many days ahead (3, 7 or 14) a short bill shows as a nudge. -->
+    <plurals name="widget_set_bills_detail">
+        <item quantity="one">A scheduled bill due in the next %1$s day whose category doesn\'t have enough yet</item>
+        <item quantity="other">A scheduled bill due in the next %1$s days whose category doesn\'t have enough yet</item>
+    </plurals>
+    <!-- The row that picks that number of days; its value is widget_days ("7 days"). -->
+    <string name="widget_set_bill_days">Due within</string>
+    <!-- A bill on a widget whose due date has passed, with that date ("Overdue · 18 Dec"). -->
+    <string name="widget_overdue_on">Overdue · %1$s</string>
+    <!-- A nudge for a bill that's late and short of its money: who it pays and the day it was due ("Internet was due Fri 18 Dec"). -->
+    <string name="widget_nudge_bill_late">%1$s was due %2$s</string>
+    <!-- Coming up's heading, after "Next 14 days": how many more bills there are than it has room for, all in Scheduled. -->
+    <plurals name="widget_more_bills">
+        <item quantity="one">%1$s more</item>
+        <item quantity="other">%1$s more</item>
+    </plurals>
+    <!-- A nudge after the three bills a widget names: how many more short bills there are, and within how many days (the setting). -->
+    <plurals name="widget_nudge_more_bills">
+        <item quantity="one">%1$s more bill short</item>
+        <item quantity="other">%1$s more bills short</item>
+    </plurals>
+    <plurals name="widget_more_bills_detail">
+        <item quantity="one">Due in the next %1$s day.</item>
+        <item quantity="other">Due in the next %1$s days.</item>
+    </plurals>
+    <!-- That nudge's button: opens Scheduled. -->
+    <string name="widget_see_bills">See bills</string>
+    <!-- Needs you with nothing to show, for the warning window chosen in Settings › Widgets. -->
+    <plurals name="widget_all_clear_window">
+        <item quantity="one">Nothing overspent, and bills due in the next %1$s day have what they need.</item>
+        <item quantity="other">Nothing overspent, and bills due in the next %1$s days have what they need.</item>
+    </plurals>
 </resources>

@@ -3,6 +3,9 @@ package app.urbudget.nativeapp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
+import java.time.Duration
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 
@@ -33,6 +36,13 @@ internal object GuideMemory {
     const val TICKS = "guide.ticks"
     const val JOURNEY_HIDDEN = "guide.journeyHidden"
     const val REMINDER = "guide.reminder"
+    /** The reminder's day (ISO: Monday 1 to Sunday 7), hour and minute on this phone; the one a job
+     *  waits for (epoch milliseconds), and the last one shown, so a reminder is shown once. */
+    const val REMINDER_WEEKDAY = "guide.reminder.weekday"
+    const val REMINDER_HOUR = "guide.reminder.hour"
+    const val REMINDER_MINUTE = "guide.reminder.minute"
+    const val REMINDER_PLANNED = "guide.reminder.planned"
+    const val REMINDER_SHOWN = "guide.reminder.shown"
     /** The forms (FormTours) whose tour has started by itself on this device: each does once. */
     const val FORMS = "guide.forms"
     /** How budgeting works, the minute lesson: done once its last card (its question) has shown, from anywhere. */
@@ -351,12 +361,80 @@ internal fun nextTask(order: List<String>, done: Set<String>, current: String?):
 }
 
 /**
- * When the weekly check-in's reminder next comes: Sunday at 18:00 on this phone's clock, the first one
- * after [now]. On the clock, not after a fixed number of hours, so a change of the clocks keeps it at six.
+ * When the weekly check-in's reminder comes, kept on this phone (never synced): a day of the week and a
+ * time on its clock. Sunday at 18:00 until one is chosen.
  */
-internal fun nextReminder(now: ZonedDateTime): ZonedDateTime {
-    val sunday = now.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)).withHour(18).withMinute(0).withSecond(0).withNano(0)
-    return if (sunday.isAfter(now)) sunday else sunday.plusWeeks(1)
+internal data class ReminderTime(val day: DayOfWeek = DayOfWeek.SUNDAY, val hour: Int = 18, val minute: Int = 0) {
+    companion object {
+        val STANDARD = ReminderTime()
+
+        /** From what's kept: an ISO weekday (Monday 1 to Sunday 7), an hour and a minute; any part missing or out of range is the default's. */
+        fun of(weekday: Int?, hour: Int?, minute: Int?) = ReminderTime(
+            weekday?.takeIf { it in 1..7 }?.let(DayOfWeek::of) ?: STANDARD.day,
+            hour?.takeIf { it in 0..23 } ?: STANDARD.hour,
+            minute?.takeIf { it in 0..59 } ?: STANDARD.minute,
+        )
+    }
+}
+
+/** How late a missed reminder may still come (the phone was off, or asleep, at the time): later the same evening, not the next day. */
+internal val REMINDER_GRACE: Duration = Duration.ofHours(6)
+
+/**
+ * The reminder on [date] at [at]'s time on [zone]'s clock. A time the clocks skip that day is the first
+ * time after the gap (02:30 when they go from 02:00 to 03:00 is 03:00); one they repeat is the first of
+ * the two, so it comes once.
+ */
+internal fun reminderOn(date: LocalDate, at: ReminderTime, zone: ZoneId): ZonedDateTime {
+    val local = date.atTime(at.hour, at.minute)
+    val rules = zone.rules
+    return if (rules.getValidOffsets(local).isEmpty()) ZonedDateTime.ofInstant(rules.getTransition(local).instant, zone)
+    else ZonedDateTime.ofLocal(local, zone, rules.getValidOffsets(local).first())
+}
+
+/**
+ * When the weekly check-in's reminder next comes: [at] (Sunday at 18:00 unless another was chosen) on this
+ * phone's clock, the first one after [now]. On the clock, not after a fixed number of hours, so a change of
+ * the clocks or of time zone keeps it at the time chosen.
+ */
+internal fun nextReminder(now: ZonedDateTime, at: ReminderTime = ReminderTime.STANDARD): ZonedDateTime {
+    var date = now.toLocalDate().with(TemporalAdjusters.nextOrSame(at.day))
+    while (true) {
+        val next = reminderOn(date, at, now.zone)
+        if (next.isAfter(now)) return next
+        date = date.plusWeeks(1)
+    }
+}
+
+/** The last reminder due at or before [now]. */
+internal fun lastReminder(now: ZonedDateTime, at: ReminderTime): ZonedDateTime {
+    var date = now.toLocalDate().with(TemporalAdjusters.previousOrSame(at.day))
+    while (true) {
+        val last = reminderOn(date, at, now.zone)
+        if (!last.isAfter(now)) return last
+        date = date.minusWeeks(1)
+    }
+}
+
+/**
+ * The reminder to wait for at [now], given the last one shown ([shown], epoch milliseconds): the last one
+ * due when it was missed (not shown, and not more than [REMINDER_GRACE] ago), else the next.
+ */
+internal fun reminderTarget(now: ZonedDateTime, at: ReminderTime, shown: Long): ZonedDateTime {
+    val last = lastReminder(now, at)
+    val missed = last.toInstant().toEpochMilli() > shown && !Duration.between(last, now).minus(REMINDER_GRACE).isPositive
+    return if (missed) last else nextReminder(now, at)
+}
+
+/**
+ * Whether a job asked for the reminder at [expected] (epoch milliseconds) shows it at [now]: only when that
+ * is the last one due on the clock and time chosen now (a job from before a change of either is obsolete),
+ * it hasn't been shown ([shown]) and it isn't long past.
+ */
+internal fun reminderDue(now: ZonedDateTime, at: ReminderTime, expected: Long, shown: Long): Boolean {
+    val last = lastReminder(now, at)
+    val millis = last.toInstant().toEpochMilli()
+    return expected == millis && millis > shown && !Duration.between(last, now).minus(REMINDER_GRACE).isPositive
 }
 
 /**

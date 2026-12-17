@@ -342,6 +342,71 @@ class GuideTest {
         assertEquals(28, spring.dayOfMonth)
     }
 
+    @Test fun theReminderComesOnTheDayAndAtTheTimeChosen() {
+        val riyadh = ZoneId.of("Asia/Riyadh")
+        val friday = ReminderTime(DayOfWeek.FRIDAY, 7, 30)
+        // Sunday evening, after its 18:00, changed to Friday morning: that Friday.
+        val sunday = ZonedDateTime.of(2026, 12, 20, 19, 0, 0, 0, riyadh)
+        assertEquals(ZonedDateTime.of(2026, 12, 27, 18, 0, 0, 0, riyadh), nextReminder(sunday))
+        assertEquals(ZonedDateTime.of(2026, 12, 25, 7, 30, 0, 0, riyadh), nextReminder(sunday, friday))
+        // At the time itself, the next week's; just before, that day's.
+        assertEquals(ZonedDateTime.of(2027, 1, 1, 7, 30, 0, 0, riyadh), nextReminder(ZonedDateTime.of(2026, 12, 25, 7, 30, 0, 0, riyadh), friday))
+        assertEquals(ZonedDateTime.of(2026, 12, 25, 7, 30, 0, 0, riyadh), nextReminder(ZonedDateTime.of(2026, 12, 25, 7, 29, 0, 0, riyadh), friday))
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 7, 30, 0, 0, riyadh), lastReminder(sunday, friday))
+        // Kept as ISO numbers, Monday 1 to Sunday 7; anything missing or out of range is Sunday at 18:00.
+        assertEquals(friday, ReminderTime.of(5, 7, 30))
+        assertEquals(ReminderTime.STANDARD, ReminderTime.of(null, null, null))
+        assertEquals(ReminderTime(DayOfWeek.SUNDAY, 18, 30), ReminderTime.of(9, 24, 30))
+        assertEquals(DayOfWeek.MONDAY, ReminderTime.of(1, 0, 0).day)
+    }
+
+    @Test fun theReminderKeepsToTheClockThroughItsChanges() {
+        val newYork = ZoneId.of("America/New_York")
+        // Clocks forward on 14 March 2027 (02:00 to 03:00): Sunday 02:30 doesn't exist; it's 03:00.
+        val skipped = ReminderTime(DayOfWeek.SUNDAY, 2, 30)
+        val forward = nextReminder(ZonedDateTime.of(2027, 3, 13, 12, 0, 0, 0, newYork), skipped)
+        assertEquals(java.time.Instant.parse("2027-03-14T07:00:00Z"), forward.toInstant())
+        assertEquals(3, forward.hour)
+        // Clocks back on 7 November 2027 (02:00 to 01:00): 01:30 comes twice, and the reminder once, at the first.
+        val repeated = ReminderTime(DayOfWeek.SUNDAY, 1, 30)
+        val back = nextReminder(ZonedDateTime.of(2027, 11, 6, 12, 0, 0, 0, newYork), repeated)
+        assertEquals(java.time.Instant.parse("2027-11-07T05:30:00Z"), back.toInstant())
+        val second = ZonedDateTime.ofInstant(java.time.Instant.parse("2027-11-07T06:30:00Z"), newYork)
+        assertEquals(1, second.hour)
+        assertEquals(java.time.Instant.parse("2027-11-14T06:30:00Z"), nextReminder(back, repeated).toInstant())
+        assertEquals(java.time.Instant.parse("2027-11-14T06:30:00Z"), nextReminder(second, repeated).toInstant())
+        // A job for the first 01:30 that runs at the second shows nothing more: it was the one due, and it's shown.
+        val first = back.toInstant().toEpochMilli()
+        assertFalse(reminderDue(second, repeated, first, shown = first))
+        // Moved to another time zone: the same 18:00 on the new clock, still to come that Sunday in London.
+        val riyadhEvening = ZonedDateTime.of(2026, 12, 20, 19, 0, 0, 0, ZoneId.of("Asia/Riyadh"))
+        val london = riyadhEvening.withZoneSameInstant(ZoneId.of("Europe/London"))
+        assertEquals(ZonedDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneId.of("Europe/London")), nextReminder(london))
+    }
+
+    @Test fun aReminderJobShowsOnlyTheOneDueAndOnlyOnce() {
+        val riyadh = ZoneId.of("Asia/Riyadh")
+        val at = ReminderTime.STANDARD
+        val six = ZonedDateTime.of(2026, 12, 20, 18, 0, 0, 0, riyadh)
+        val due = six.toInstant().toEpochMilli()
+        val lastWeek = six.minusWeeks(1).toInstant().toEpochMilli()
+        // Its job, at the time: shown.
+        assertTrue(reminderDue(six.plusSeconds(5), at, due, lastWeek))
+        // Shown already: not again (a second job, or the same one run twice).
+        assertFalse(reminderDue(six.plusMinutes(1), at, due, due))
+        // A job from before the time was changed (it was for Friday): obsolete, shows nothing.
+        assertFalse(reminderDue(six.plusSeconds(5), at, ZonedDateTime.of(2026, 12, 18, 7, 30, 0, 0, riyadh).toInstant().toEpochMilli(), lastWeek))
+        // Long past (the phone was off all evening): nothing the next morning.
+        assertFalse(reminderDue(six.plusHours(13), at, due, lastWeek))
+        // Disabled, then enabled again after six: what's past counts as shown, so nothing comes at once; it waits for next Sunday.
+        val after = six.plusMinutes(30)
+        assertEquals(six, reminderTarget(after, at, shown = lastWeek))
+        assertEquals(six.plusWeeks(1), reminderTarget(after, at, shown = due))
+        // The phone back on within the evening, nothing shown yet: the missed one, now.
+        assertEquals(six, reminderTarget(six.plusHours(2), at, shown = lastWeek))
+        assertEquals(six.plusWeeks(1), reminderTarget(six.plusHours(7), at, shown = lastWeek))
+    }
+
     @Test fun theFormsLinesSayWhatACategoryMeansThere() {
         assertTrue(refundLine("in", categorized = true, transfer = false, split = false))
         assertFalse(refundLine("out", categorized = true, transfer = false, split = false))
