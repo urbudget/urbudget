@@ -3950,4 +3950,186 @@
     <string name="activity_spending_by_subcategory">Spending by subcategory</string>
     <!-- Under that spending, when the month's Activity also has money moved to or from investments, which spending leaves out. %1$s is the amount. -->
     <string name="activity_spending_excluded">Activity also counts %1$s moved to or from investments, which Spending leaves out.</string>
+    <!-- Brief 06: the payoff experience (Request 36). Every figure is the engine's quote for today. -->
+    <!-- Why a loan has no payoff estimate. -->
+    <string name="payoff_unavailable_no_loan">Add the loan\'s details to see when it\'s paid off.</string>
+    <string name="payoff_unavailable_no_plan">This loan has no payoff plan.</string>
+    <string name="payoff_unavailable_needs_repair">This loan\'s details need repair before anything is worked out from them.</string>
+    <string name="payoff_unavailable_newer_version">This loan was set up in a newer version of UrBudget. Update the app to see its plan.</string>
+    <string name="payoff_unavailable_invalid_date">Check the loan\'s dates: one of them isn\'t valid.</string>
+    <string name="payoff_unavailable_not_amortizing">This payment doesn\'t cover the interest, so the loan is never paid off.</string>
+    <string name="payoff_unavailable_infeasible">No payment pays it off by that date.</string>
+    <string name="payoff_unavailable_paid_off">Paid off.</string>
+    <string name="payoff_unavailable_incomplete">Some of this loan\'s history couldn\'t be read, so these figures may be off.</string>
+    <!-- Something on a loan that needs a look. %1$s is a date; in the first, %2$s is an amount of money. -->
+    <string name="payoff_repair_missing_charge">The %1$s payment came without its interest and fees: about %2$s.</string>
+    <string name="payoff_repair_charge_overlap">The %1$s installment has its charges recorded more than once.</string>
+    <string name="payoff_repair_unneeded_charge">An estimated charge for %1$s isn\'t needed any more.</string>
+    <string name="payoff_repair_competing_coverage">More than one payment covers the transfer due %1$s.</string>
+    <string name="payoff_review_next_installment">A payment went to the next installment, due %1$s. Keep it there or count it as extra principal.</string>
+    <string name="payoff_review_open_occurrence">The transfer due %1$s hasn\'t been recorded yet.</string>
+    <string name="payoff_review_unknown_charge">A charge on this loan doesn\'t say which month it\'s for.</string>
+    <string name="payoff_review_late_extra">A scheduled extra payment is late.</string>
+    <!-- A heading over what needs a look on a loan, and the buttons that fix each. -->
+    <string name="payoff_needs_a_look">Needs a look</string>
+    <string name="payoff_add_estimate">Add estimate</string>
+    <string name="payoff_remove_estimate">Remove estimate</string>
+    <string name="payoff_keep_next">Keep for next installment</string>
+    <string name="payoff_count_principal">Count as extra principal</string>
+    <string name="payoff_added_estimate">Added the estimated charges.</string>
+    <string name="payoff_removed_estimate">Removed the estimate.</string>
+    <string name="payoff_kept_next">Kept it for the next installment.</string>
+    <string name="payoff_counted_principal">Counted it as extra principal.</string>
+    <!-- The next installment of a loan's plan. %1$s is an amount of money, %2$s a date; in the first two, %1$s is the date. -->
+    <string name="payoff_installment_paid">The installment due %1$s is paid.</string>
+    <string name="payoff_installment_waived">The installment due %1$s is waived.</string>
+    <string name="payoff_installment_late">Late: %1$s was due %2$s.</string>
+    <string name="payoff_installment_part">%1$s still to pay by %2$s.</string>
+    <string name="payoff_installment_next">Next: %1$s due %2$s.</string>
+    <!-- What the payment category has set aside for the plan (%1$s) and what it still needs (%2$s). -->
+    <string name="payoff_funding">%1$s set aside · %2$s still needed</string>
+    <!-- One of the next payments and what is set aside for it. %1$s is the due date, %2$s the amount due; in the short one, %2$s is how much is missing and %3$s the amount due. -->
+    <string name="payoff_reservation_funded">%1$s: %2$s set aside</string>
+    <string name="payoff_reservation_short">%1$s: %2$s short of %3$s</string>
+    <string name="payoff_reservation_unknown">%1$s: %2$s, not known yet</string>
+    <string name="payoff_set_aside">Set aside</string>
+    <string name="payoff_set_aside_of">%1$s of %2$s</string>
+    <!-- More was paid than owed. %1$s is an amount of money. -->
+    <string name="payoff_credit">%1$s more was paid than owed: a credit on this loan.</string>
+    <string name="payoff_confirm_paid_off">Confirm paid off</string>
+    <string name="payoff_confirm_title">Is %1$s paid off?</string>
+    <string name="payoff_confirm_detail">Its plan ends and its linked transfer stops. The loan and its history stay.</string>
+    <string name="payoff_confirmed">Confirmed %1$s is paid off.</string>
+    <!-- The payoff planner: the saved plan, the what-if and its actions. In the first, %1$s is an amount of money, %2$s a day of the month (a number) and %3$s a date. -->
+    <string name="payoff_your_plan">Your plan: %1$s a month, due on day %2$s from %3$s.</string>
+    <string name="payoff_no_plan_yet">No payoff plan yet: these figures use the loan\'s details from next month.</string>
+    <string name="payoff_what_if">What if</string>
+    <string name="payoff_pay_by_needed">To pay it off by %1$s, pay %2$s a month: %3$s more than now.</string>
+    <string name="payoff_use_as_plan">Use as my plan</string>
+    <string name="payoff_set_up_like_this">Set up a plan like this</string>
+    <string name="payoff_what_if_note">A what-if: nothing here changes your budget until you save it as your plan. Interest compounds monthly and each charge is rounded to the cent, so a lender\'s own figures may differ a little.</string>
+    <!-- The payoff plan form. -->
+    <string name="payoff_set_up_plan">Set up payoff plan</string>
+    <string name="payoff_save_plan">Save plan</string>
+    <string name="payoff_remove_plan">Remove plan</string>
+    <string name="payoff_first_due_date">First due date</string>
+    <string name="payoff_suggested_schedule">Suggested from the monthly transfer into this loan. Check it against your statement.</string>
+    <string name="payoff_suggested_last_payment">Suggested from the day of your last payment. Check it against your statement.</string>
+    <string name="payoff_check_first_due">Check the first due date against your statement.</string>
+    <string name="payoff_pay">Pay</string>
+    <!-- %1$s is the loan's required monthly payment. -->
+    <string name="payoff_mode_required">The required payment (%1$s)</string>
+    <string name="payoff_mode_monthly">More each month</string>
+    <string name="payoff_mode_deadline">Enough to pay it off by a date</string>
+    <!-- %1$s is the budget's currency. -->
+    <string name="payoff_each_month">Each month (%1$s)</string>
+    <!-- %1$s is a category's name. -->
+    <string name="payoff_fund_in">Set the money aside in %1$s each month</string>
+    <string name="payoff_fund_in_category">Set the money aside in its payment category each month</string>
+    <!-- A category the plan changes: %1$s is its name, %2$s the loans it then funds, by name. -->
+    <string name="payoff_funding_becomes">%1$s\'s target becomes the plan for: %2$s.</string>
+    <string name="payoff_funding_stops">%1$s stops setting money aside for this loan.</string>
+    <string name="payoff_replaces_target">It replaces its %1$s monthly target.</string>
+    <string name="payoff_replaces_goal">It replaces its current target.</string>
+    <string name="payoff_change_category">Change %1$s</string>
+    <string name="payoff_pay_from">Pay from</string>
+    <string name="payoff_choose_each_time">Choose each time</string>
+    <string name="payoff_monthly_transfer">Monthly transfer</string>
+    <string name="payoff_transfer_none">None: I\'ll record each payment</string>
+    <string name="payoff_transfer_new">Add a monthly transfer</string>
+    <!-- An existing monthly transfer: %1$s is its amount, %2$s its next date. -->
+    <string name="payoff_transfer_existing">The %1$s transfer on %2$s</string>
+    <string name="payoff_first_transfer">First transfer</string>
+    <string name="payoff_late_transfer">The first transfer is after the first due date: that installment would be late.</string>
+    <!-- The plan's preview: %1$s is a month, %2$s how many payments, %3$s the last payment and %4$s the interest. -->
+    <string name="payoff_preview">Paid off %1$s: %2$s payments, the last %3$s, with %4$s of interest.</string>
+    <string name="payoff_takes_monthly">That takes %1$s a month.</string>
+    <string name="payoff_transfer_on">The linked transfer is on.</string>
+    <string name="payoff_transfer_paused">The linked transfer is paused.</string>
+    <string name="payoff_pause_transfers">Pause transfers</string>
+    <string name="payoff_resume_transfers">Resume transfers</string>
+    <string name="payoff_choose_date_amount">Choose the first due date and the amount.</string>
+    <string name="payoff_review_categories_first">Review the categories this plan changes first.</string>
+    <string name="payoff_choose_transfer_date">Choose the date of the first transfer.</string>
+    <string name="payoff_saved_plan">Saved the payoff plan for %1$s.</string>
+    <string name="payoff_removed_plan">Removed the payoff plan for %1$s. Its loan details stay.</string>
+    <string name="payoff_paused_transfers">Paused the transfers to %1$s.</string>
+    <string name="payoff_resumed_transfers">Resumed the transfers to %1$s.</string>
+    <!-- Comparing debts paid from one monthly amount. -->
+    <string name="payoff_compare_debts">Compare debts</string>
+    <string name="payoff_compare_limit">Monthly amount for debts (%1$s)</string>
+    <string name="payoff_pay_extra_to">Pay extra to</string>
+    <string name="payoff_highest_rate">Highest rate first</string>
+    <string name="payoff_smallest_balance">Smallest balance first</string>
+    <string name="payoff_compare_short">The minimums together are %1$s a month. Enter at least that.</string>
+    <string name="payoff_compare_never">At this amount a debt never goes down: its interest is more than it\'s paid.</string>
+    <string name="payoff_compare_too_long">Paying these off takes more than 100 years at this amount.</string>
+    <string name="payoff_compare_no_debts">No debts with loan details to compare.</string>
+    <string name="payoff_compare_extra">%1$s a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.</string>
+    <!-- A debt in the comparison: %1$s owed, %2$s its rate, %3$s its minimum payment. -->
+    <string name="payoff_compare_debt">%1$s owed · %2$s · minimum %3$s</string>
+    <string name="payoff_compare_interest">%1$s interest</string>
+    <string name="payoff_all_paid_off">All paid off</string>
+    <string name="payoff_time">Time</string>
+    <!-- %1$s lists the debts left out, each with why in brackets. -->
+    <string name="payoff_compare_excluded">Not included: %1$s.</string>
+    <string name="payoff_excluded_no_terms">No loan details yet</string>
+    <string name="payoff_excluded_needs_repair">Its details need repair</string>
+    <string name="payoff_excluded_newer_version">Set up in a newer version</string>
+    <string name="payoff_compare_note">Only a comparison: it changes no plan. Open a debt\'s plan to pay it that way. Every debt is counted monthly from the 1st of next month.</string>
+    <!-- Recording a payment to a loan with a plan. -->
+    <string name="payoff_counts_toward">Counts toward</string>
+    <string name="payoff_next_installment">The next installment due</string>
+    <string name="payoff_extra_principal">Extra principal only</string>
+    <string name="payoff_of_which_costs">Of which interest and fees (%1$s)</string>
+    <string name="payoff_charge_type">Charge type</string>
+    <!-- Where the payment goes: %1$s an amount, %2$s a due date, %3$s the extra. -->
+    <string name="payoff_applied">%1$s for the installment due %2$s</string>
+    <string name="payoff_applied_extra">%1$s for the installment due %2$s, %3$s extra</string>
+    <string name="payoff_applied_principal">%1$s extra principal</string>
+    <string name="payoff_owed_after">Owed after: %1$s</string>
+    <string name="payoff_costs_line">The %1$s of interest and fees is its own line, spending the category; the rest goes to the loan.</string>
+    <string name="payoff_costs_less">Enter interest and fees as less than the payment.</string>
+    <string name="payoff_dated_ahead">A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it\'s paid.</string>
+    <string name="payoff_category_this_payment">The category is for this payment only; the plan keeps its own.</string>
+    <!-- The review of a planned loan payment's lines. -->
+    <string name="payoff_review_lines">Review payment lines</string>
+    <string name="payoff_review_lines_action">Review payment lines…</string>
+    <!-- %1$s is the payment's amount, %2$s the due date of its installment. -->
+    <string name="payoff_reshape_intro">A %1$s payment for the installment due %2$s. It stays that amount and counts for that installment.</string>
+    <string name="payoff_reshape_lines">Interest and fees in this payment</string>
+    <string name="payoff_other_charges">Other charges</string>
+    <string name="payoff_charge_amount">Charge amount (%1$s)</string>
+    <string name="payoff_payment_category_hint">The payment\'s category</string>
+    <string name="payoff_charge_category">Charge category</string>
+    <string name="payoff_reshape_replaces">Estimated charges these lines replace</string>
+    <!-- %1$s is an amount, %2$s a date. -->
+    <string name="payoff_estimated_on">%1$s estimated on %2$s</string>
+    <!-- %1$s is how many cost lines, %2$s their total. -->
+    <string name="payoff_reshape_collapse">Its %1$s cost lines (%2$s) become one charge on the loan, kept as the statement\'s record; the payment becomes one transfer.</string>
+    <string name="payoff_reshape_owed">Owed now: %1$s; after this change: %2$s.</string>
+    <!-- %1$s is a count. -->
+    <string name="payoff_reshape_removed">%1$s estimated charges are removed.</string>
+    <string name="payoff_reshaped_split">Split the interest and fees out of the payment.</string>
+    <string name="payoff_reshaped_collapse">Combined the payment\'s lines into one transfer.</string>
+    <!-- The questions imports raise on a loan's screens. -->
+    <string name="payoff_split_statement">Split into a statement…</string>
+    <string name="payoff_enter_transfer">Enter the transfer</string>
+    <string name="payoff_entered_transfer">Entered the scheduled transfer.</string>
+    <string name="payoff_skip_transfer">Skip it: a payment stood in for it</string>
+    <!-- %1$s is the transfer's due date. -->
+    <string name="payoff_skipped_transfer">Skipped the scheduled transfer due %1$s.</string>
+    <string name="payoff_split_title">Split the lender\'s charge</string>
+    <!-- %1$s is the charge's amount, %2$s its date. -->
+    <string name="payoff_statement_intro">A %1$s charge on %2$s. Choose the installment it\'s the statement of and what it\'s made of.</string>
+    <string name="payoff_installment">Installment</string>
+    <!-- %1$s is a due date. -->
+    <string name="payoff_due_on">Due %1$s</string>
+    <!-- %1$s is what the typed parts add up to, %2$s the charge. -->
+    <string name="payoff_parts_total">The parts add up to %1$s of the %2$s charge.</string>
+    <!-- %1$s is the installment's due date. -->
+    <string name="payoff_saved_statement">Saved the lender\'s charge as the %1$s statement.</string>
+    <!-- A Balance sheet loan row's actions. -->
+    <string name="payoff_open_register">Open register</string>
+    <string name="payoff_loan_details_payoff">Loan details &amp; payoff</string>
 </resources>

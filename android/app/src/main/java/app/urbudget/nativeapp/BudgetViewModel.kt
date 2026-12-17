@@ -602,19 +602,22 @@ class BudgetViewModel internal constructor(application: Application, private val
      * Records a loan payment (loans.rs's record). `saveCategory`: the category chosen for it becomes
      * the loan's payment category, in the same change, as the desktop does when the loan had none.
      */
-    fun recordLoanPayment(params: JSONObject, saveCategory: Boolean, onSuccess: () -> Unit = {}) {
-        if (!saveCategory) return runCommand("loanRecord", params, onSuccess)
+    /**
+     * A loan payment through loan_writes.rs's loanRecordPayment (brief 06): gross, principal and
+     * costs together, with brief 01's review. [relink] is the category to make the loan's payment
+     * category, in the same change, when a loan without a plan had none; a plan's never moves.
+     */
+    fun recordLoanPayment(params: JSONObject, relink: String?, onSuccess: () -> Unit = {}) {
+        if (relink == null) return runCommand("loanRecordPayment", params, onSuccess = onSuccess)
         val shown = state.value
         val request = JSONObject(params.toString())
-        val terms = request.getJSONObject("terms")
-        val accountId = terms.optString("accountId")
-        val category = terms.optString("categoryId")
-        val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, "loanRecord", request)
+        val accountId = request.optString("loanAccountId")
+        val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, "loanRecordPayment", request)
         change(onSuccess) {
             publish(repository.editThenCommands(guard, { budget ->
                 if (budget.records("loans").any { it.optString("accountId") == accountId })
-                    budget.upsertRecord("loans", JSONObject().put("accountId", accountId).put("categoryId", category))
-            }, listOf("loanRecord" to request)))
+                    budget.upsertRecord("loans", JSONObject().put("accountId", accountId).put("categoryId", relink))
+            }, listOf("loanRecordPayment" to request)))
         }
     }
 

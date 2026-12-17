@@ -27,20 +27,6 @@ class PlanningMathTest {
         assertEquals(ScheduleSummary(active = 5, paused = 1, dueSoon = 4, goingOut = 153_000, comingIn = 400_000), summary)
     }
 
-    @Test fun projectionsStartNextMonthOnceThisMonthsPaymentIsIn() = runTest {
-        val unpaid = JSONObject("""{"transactions":[
-            {"id":"old","date":"2026-09-30","accountId":"cash","amount":-100,"transferAccountId":"loan","splits":[]},
-            {"id":"later","date":"2026-10-25","accountId":"cash","amount":-100,"transferAccountId":"loan","splits":[]}]}""")
-        assertEquals("2026-10-21", nextLoanPayment(unpaid, "loan", "2026-10-21"))
-        val paid = JSONObject("""{"transactions":[{"id":"p","date":"2026-10-03","accountId":"cash","amount":-100,"transferAccountId":"loan","splits":[]}]}""")
-        assertEquals("2026-11-01", nextLoanPayment(paid, "loan", "2026-10-21"))
-        // Recorded on the loan's side, or as a split, it counts the same.
-        val fromLoan = JSONObject("""{"transactions":[{"id":"p","date":"2026-10-03","accountId":"loan","amount":100,"transferAccountId":"cash","splits":[]}]}""")
-        assertEquals("2026-11-01", nextLoanPayment(fromLoan, "loan", "2026-10-21"))
-        val split = JSONObject("""{"transactions":[{"id":"p","date":"2026-12-03","accountId":"cash","amount":-100,"splits":[{"transferAccountId":"loan","amount":-100}]}]}""")
-        assertEquals("2027-01-01", nextLoanPayment(split, "loan", "2026-12-21"))
-    }
-
     @Test fun paymentsComeFromTheAccountThatPaidLastElseCheckingWithTheMost() {
         val sources = listOf(JSONObject("""{"id":"save","kind":"cash","accountType":"savings"}"""), JSONObject("""{"id":"check","kind":"cash"}"""),
             JSONObject("""{"id":"check2","kind":"cash","accountType":"checking"}"""))

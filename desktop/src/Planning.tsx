@@ -1,17 +1,7 @@
 import { createContext, useContext } from "react";
-import { api } from "./bridge";
 import { loanCapable } from "./accounts";
-import { activeFormat, shiftMonth } from "./format";
-import { usePageData } from "./ui";
-import {
-  parseMoney,
-  today,
-  type Account,
-  type Budget,
-  type LoanProjection,
-  type LoanTerms,
-  type Transaction,
-} from "./types";
+import { activeFormat } from "./format";
+import { parseMoney, type Account, type Budget, type LoanTerms } from "./types";
 import { msg, t } from "./i18n";
 /** How often a schedule repeats, in English; show with t(). */
 export const frequencies: Record<string, string> = {
@@ -34,8 +24,8 @@ export const frequencies: Record<string, string> = {
  * Loans. A debt account's details (rate, payment, fees or escrow, payment category and dated
  * rate changes) live in `budget.loans`, one entry per account id; the account form edits them
  * (LoanDetails.tsx). The register shows where the loan stands (LoanHeader.tsx) and opens the
- * payoff planner (LoanPlanner.tsx), which only reads. The maths is Rust's (loans.rs), reached
- * through api.projectLoan and api.loanPaymentByDate.
+ * payoff planner (LoanPlanner.tsx) and its plan (LoanPlanForm.tsx). Every figure is the engine's
+ * quote for today (loanQuote.ts: loan_reads.rs and loan_views.rs); nothing is worked out here.
  */
 
 /** An account's saved loan details. */
@@ -86,43 +76,6 @@ export function parseRateChange(text: string) {
   return n;
 }
 
-/** Whether a transaction pays money into the loan account. */
-const paysInto = (t: Transaction, accountId: string) =>
-  (t.transferAccountId === accountId && t.amount < 0) ||
-  t.splits.some((s) => s.transferAccountId === accountId && s.amount < 0) ||
-  (t.accountId === accountId && t.amount > 0 && !!t.transferAccountId);
-
-/**
- * When the next payment falls, for projections: the 1st of next month once this month's payment
- * is in (its interest is charged), else today.
- */
-export function nextPayment(b: Budget, accountId: string, now = today()) {
-  const month = now.slice(0, 7);
-  const paid = b.transactions.some((t) => t.date.startsWith(month) && t.date <= now && paysInto(t, accountId));
-  return paid ? `${shiftMonth(month, 1)}-01` : now;
-}
-
-export type Projection = { projection: LoanProjection | null; error: string };
-/**
- * The loan's payments from `start` until it's paid off (loans.rs's project), with `extra` on
- * top of each and `lump` once with the first. Nothing to project when nothing is owed; a
- * payment too small to cover the interest comes back as `error`. Only ever the projection or
- * the error for these very figures: while they're worked out (a few ms), neither, and the
- * header says nothing rather than "—", which means it can't be. Kept per loan (`of`, its
- * account) and plan (ui/page.tsx), so the same figures again show at once.
- */
-export function useProjection(of: string, owed: number, terms: LoanTerms | undefined, start: string, extra = 0, lump = 0): Projection {
-  const on = !!terms && owed > 0;
-  const page = usePageData<LoanProjection>(
-    "loanProjection",
-    [of, extra, lump],
-    on ? () => api.projectLoan(owed, terms!, start, extra, lump) : null,
-    [owed, JSON.stringify(terms ?? null), start],
-  );
-  if (!on) return { projection: null, error: "" };
-  return { projection: page.current && !page.error ? (page.data ?? null) : null, error: page.error ?? "" };
-}
-
 /** What a loan's header, the inspector and the account menu can open. App provides them. */
 export type LoanActions = {
   /** Records a payment to the loan (LoanPayment.tsx). */
@@ -131,6 +84,18 @@ export type LoanActions = {
   plan: (a: Account) => void;
   /** Edits the account at its loan details. */
   details: (a: Account) => void;
+  /** Opens the planner at the loan's payoff plan, to set it up or change it (brief 06). */
+  setup?: (a: Account) => void;
+  /** Runs a typed loan write (loan_writes.rs) with brief 01's review, then says `done` with Undo. */
+  change?: (method: string, params: Record<string, unknown>, done: string) => Promise<void>;
+  /** Compares paying several debts from one monthly amount (LoanCompare.tsx). */
+  compare?: () => void;
+  /** Reviews a planned loan payment's lines: costs split out, or combined back (LoanReshape.tsx). */
+  reshape?: (transactionId: string, loanAccountId: string) => void;
+  /** Splits a lender's charge that says no month into one installment's statement (LoanStatement). */
+  statement?: (transactionId: string, loanAccountId: string) => void;
+  /** Skips a plan's scheduled transfer that a payment already made stands in for. */
+  skipOccurrence?: (scheduleId: string, scheduledDate: string) => Promise<void>;
 };
 export const LoanActionsContext = createContext<LoanActions | null>(null);
 export const useLoanActions = () => useContext(LoanActionsContext);

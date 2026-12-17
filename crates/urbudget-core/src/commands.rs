@@ -372,6 +372,7 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "loanSummary" => encode(crate::loan_reads::summary(budget, p)?),
         "loanPlanPreview" => encode(crate::loan_reads::plan_preview(budget, p)?),
         "loanPaymentPreview" => encode(crate::loan_reads::payment_preview(budget, p)?),
+        "loanSchedule" | "loanPlanSetup" | "loanCompare" | "loanUncharged" | "loanReshapeSetup" | "loanStatementSetup" => crate::loan_views::read(budget, method, p),
         "loanTerms" => encode(loans::source_terms(
             budget,
             &required::<String>(p, "accountId")?,
@@ -540,9 +541,13 @@ mod tests {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview", "widgetUsualChild"] {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview", "widgetUsualChild"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
+            // Every read has an arm here, so mobile and the desktop's loan_read reach it.
+            if let Err(e) = read(&sample(), method, &json!({})) {
+                assert_ne!(e, format!("Unknown engine method: {method}"));
+            }
         }
     }
 

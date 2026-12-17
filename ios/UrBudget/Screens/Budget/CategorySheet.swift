@@ -33,7 +33,7 @@ private struct CategorySheetOpens: ViewModifier {
             .sheet(isPresented: $noting) { NoteEditor(categoryId: categoryId) }
             .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
     }
 }
 
@@ -135,7 +135,7 @@ struct CategorySheet: View {
                 case .target:
                     // A linked loan goal's target is its plan, edited in the planner (funding.rs).
                     if let category, EffectiveTarget.linked(category: category, summary: total) {
-                        LinkedTargetPage(category: category) { loanFor = $0 }
+                        LinkedTargetPage(category: category) { loanFor = LoanEditor.planOf($0) }
                     } else {
                         TargetEditor(categoryId: categoryId) { finished() }
                     }
@@ -198,7 +198,9 @@ struct CategorySheet: View {
         let id = account.text("id")
         let balance = store.summary?.rows("accounts").first { $0.text("id") == id }?.long("balance") ?? account.long("openingBalance")
         let owed = max(0, -balance)
-        let payment = terms.long("monthlyPayment")
+        let plan = LoanQuote.plan(store.budget, id)
+        // A plan's monthly amount is the payment (brief 06); the loan's terms' otherwise.
+        let payment = plan?.long("acceptedMonthly") ?? terms.long("monthlyPayment")
         let targeted = category.long("target") == payment && category["goal"].text("goal_type") == "DEBT"
         Section {
             ValueRow(title: String(localized: "Still owed"), value: money(owed, currency))
@@ -206,8 +208,11 @@ struct CategorySheet: View {
             Button { loanFor = id } label: { Label("Loan details & payoff", systemImage: "percent") }
             if category["goal"].text("goal_type") == "LOAN" {
                 // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
-                if owed > 0 { Button { loanFor = id } label: { Label("Edit plan", systemImage: "target") } }
-            } else if !targeted && payment > 0 {
+                if owed > 0 { Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: "target") } }
+            } else if plan == nil && owed > 0 {
+                Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: "target") }
+            }
+            if category["goal"].text("goal_type") != "LOAN" && !targeted && payment > 0 && plan == nil {
                 Button {
                     let name = category.text("name")
                     let categoryId = categoryId

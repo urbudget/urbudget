@@ -32,10 +32,12 @@ private func loanLines(budget: JSON, balances: [String: Int64], month: String) -
     }
 }
 
-/// An account to open in the loan editor, with its saved details for the form to start on.
+/// An account to open in the loan editor, with its saved details for the form to start on, and
+/// whether it opens at the payoff plan.
 private struct LoanEditorRequest: Identifiable {
     var id: String
     var terms: JSON?
+    var plan = false
 }
 
 /// Loan planner: each debt with its payment, payoff date and what's owed; a tap opens its details
@@ -47,6 +49,7 @@ struct LoanPlannerView: View {
     @State private var adding: AccountFormRequest?
     /// When each loan is paid off, kept so the rows open with it rather than growing a line each.
     @State private var payoffs = Loaded<[String: String]>()
+    @State private var comparing = false
 
     init() {}
 
@@ -73,13 +76,25 @@ struct LoanPlannerView: View {
                 } footer: {
                     Text("Owed is what's left on each loan. The planner tries extra payments without changing anything; Record payment adds the transfer and the month's interest.")
                 }
+                // Several debts from one monthly amount (loanCompare): only a comparison.
+                if lines.count { $0.terms != nil } > 1 {
+                    Section {
+                        Button { comparing = true } label: { Label("Compare debts", systemImage: "chart.bar.xaxis") }
+                    }
+                }
             }
         }
         .groupedList()
         .navigationTitle("Loan planner")
         .inlineTitle()
-        .sheet(item: $editing) { LoanEditor(accountId: $0.id, terms: $0.terms) }
+        .sheet(item: $editing) { LoanEditor(accountId: $0.id, terms: $0.terms, opensPlan: $0.plan) }
         .sheet(item: $adding) { AccountForm(request: $0) }
+        .navigationDestination(isPresented: $comparing) {
+            LoanCompareView { id in
+                comparing = false
+                editing = LoanEditorRequest(id: id, terms: LoanQuote.entry(store.budget, id), plan: true)
+            }
+        }
         .loadPage("loans", version: DayVersion(store.version), into: $payoffs) { await loadPayoffs(lines) }
     }
 
@@ -102,18 +117,18 @@ struct LoanPlannerView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// When each loan with details is paid off at its current payment, from the shared engine.
+    /// When each loan with details is paid off, from its quote for today (loanSummary): "Paid off"
+    /// only once the quote says so.
     private func loadPayoffs(_ lines: [LoanLine]) async -> [String: String] {
-        guard let budget = store.budget else { return [:] }
         let today = Dates.today
         var found: [String: String] = [:]
-        for line in lines {
-            guard let terms = line.terms else { continue }
-            if line.owed == 0 { found[line.id] = String(localized: "Paid off"); continue }
-            let start = await Task.detached(priority: .utility) { LoanMath.nextPayment(budget, accountId: line.id, today: today) }.value
+        for line in lines where line.terms != nil {
+            guard let quote = try? await store.query("loanSummary", LoanQuote.ask(line.id, today: today)) else { continue }
             guard !Task.isCancelled else { return found }
-            if let projection = try? await store.planningPure("loanProjection", ["balance": .int(line.owed), "terms": terms, "start": .string(start)]) {
-                let month = Dates.shortMonthLabel(String(projection.text("payoffDate").prefix(7)))
+            if quote.text("unavailable") == "paidOff" {
+                found[line.id] = String(localized: "Paid off")
+            } else if quote["estimate"].isObject {
+                let month = Dates.shortMonthLabel(String(quote["estimate"].text("payoffDate").prefix(7)))
                 found[line.id] = String(localized: "Paid off \(month)")
             }
         }
@@ -123,7 +138,12 @@ struct LoanPlannerView: View {
 
 // MARK: Loan editor
 
-private enum LoanRoute: Hashable { case category, schedule }
+/// The editor's pages: the payment category, the schedule, a payoff plan (this loan's, or another
+/// debt's opened from the comparison) and the comparison of debts.
+private enum LoanRoute: Hashable {
+    case category, schedule, compare
+    case plan(String, LoanPlanSeed)
+}
 
 /// An engine reply, or the sentence it failed with.
 private enum LoanOutcome {
@@ -135,9 +155,11 @@ private enum LoanOutcome {
 }
 
 /// What the payoff planner works out, so a result is only shown for the inputs it was worked out from.
+/// What the planner asks the engine (loanSchedule): the saved loan at a budget version and day,
+/// with the what-if's extra and one-off.
 private struct LoanPlanKey: Hashable {
-    var terms: String
-    var start: String
+    var version: Int
+    var today: String
     var owed: Int64
     var left: Int64
     var extra: Int64
@@ -146,10 +168,9 @@ private struct LoanPlanKey: Hashable {
 }
 
 private struct LoanNeededKey: Hashable {
-    var terms: String
-    var start: String
+    var version: Int
+    var today: String
     var due: String
-    var left: Int64
     var lump: Int64
 }
 
@@ -170,11 +191,12 @@ private struct LoanChartLines {
     var current: [LoanChartPoint]
     var both: [LoanChartPoint]
 
-    init(key: LoanPlanKey, today: String, base: JSON?, scenario: JSON?) {
+    init(owed: Int64, today: String, base: JSON?, scenario: JSON?) {
         let now = Dates.day(today) ?? Date()
-        let plan = base.map { Self.line($0, changes: false, from: key.owed, now: now) } ?? []
+        let plan = base.map { Self.line($0, changes: false, from: owed, now: now) } ?? []
         current = plan
-        both = plan + (scenario.map { Self.line($0, changes: true, from: key.left, now: now) } ?? [])
+        // The engine takes a one-off with the first payment, so both lines start from what's owed today.
+        both = plan + (scenario.map { Self.line($0, changes: true, from: owed, now: now) } ?? [])
     }
 
     private static func line(_ projection: JSON, changes: Bool, from: Int64, now: Date) -> [LoanChartPoint] {
@@ -239,17 +261,16 @@ private struct LoanPayoffChart: View, Equatable {
 /// What the loan's form reads many times each time it's drawn, kept for the state it was worked
 /// out from: a key typed anywhere in the form draws all of it again.
 private final class LoanFormMemo {
-    /// The details as loan terms, and those as the planner keys' text, for what's typed and the
-    /// budget they were read with.
+    /// The details as loan terms, and those as text, for what's typed and the budget they were
+    /// read with.
     var terms: (draft: LoanDraft, version: Int, value: Result<JSON, Error>, text: String?)?
-    /// This month's payments that came without the loan's interest, for the budget and the day
-    /// they were looked for in.
-    var unpaid: (version: Int, day: String, ids: [String])?
 }
 
 /// A loan: where it stands, its details (rate, payment, fees or escrow, payment category and dated
-/// rate changes), and a payoff planner that only tries things out (LoanDialog.kt, LoanPlanner.tsx).
-/// Recording a payment uses the saved details, never unsaved ones; the maths is the shared engine's.
+/// rate changes), its payoff plan, and a planner that only tries things out (LoanDialog.kt,
+/// LoanPlanner.tsx). Every figure is the engine's quote of the saved loan for today (loanSummary,
+/// loanSchedule, brief 06): unsaved details are tried once saved. Recording a payment uses the
+/// saved details, never unsaved ones.
 struct LoanEditor: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -258,13 +279,29 @@ struct LoanEditor: View {
     /// `terms` is the loan's saved details, from whoever opens the editor with them at hand: the
     /// form then starts on them, so its first frame has the rate and the payment. Without them it
     /// reads them from the budget as it appears.
-    init(accountId: String, terms: JSON? = nil) {
+    /// `opensPlan` opens at the payoff plan (Edit plan, Set up payoff plan), as every entry point does.
+    init(accountId: String, terms: JSON? = nil, opensPlan: Bool = false) {
         self.accountId = accountId
+        self.opensPlan = opensPlan
         let fresh = LoanDraft(saved: terms)
         _loaded = State(initialValue: terms != nil)
         _baseline = State(initialValue: fresh)
         _draft = State(initialValue: fresh)
+        _route = State(initialValue: opensPlan ? [.plan(accountId, LoanPlanSeed())] : [])
     }
+
+    /// The account ID, or the plan's ("plan:" and the ID) that `opening` reads: for screens that
+    /// keep which loan to open as text.
+    static func planOf(_ accountId: String) -> String { "plan:" + accountId }
+
+    /// The editor for `planOf`'s text or a plain account ID.
+    init(opening: String, budget: JSON?) {
+        let plan = opening.hasPrefix("plan:")
+        let id = plan ? String(opening.dropFirst(5)) : opening
+        self.init(accountId: id, terms: LoanQuote.entry(budget, id), opensPlan: plan)
+    }
+
+    private let opensPlan: Bool
 
     @State private var loaded: Bool
     @State private var baseline: LoanDraft
@@ -272,7 +309,12 @@ struct LoanEditor: View {
     @State private var extraText = ""
     @State private var oneOffText = ""
     @State private var by = ""
-    @State private var start: String?
+    /// The saved loan's quote for today, and this month's payments the engine finds without their
+    /// interest (loanUncharged), and what the plan's category holds for the next payments (brief 07).
+    @State private var quote: JSON?
+    @State private var uncharged: [String] = []
+    @State private var reservations: [JSON] = []
+    @State private var confirmingPayoff = false
     /// The plan last worked out, with the chart's lines for it.
     @State private var plan: (key: LoanPlanKey, base: LoanOutcome?, scenario: LoanOutcome?, lines: LoanChartLines)?
     @State private var memo = LoanFormMemo()
@@ -311,22 +353,22 @@ struct LoanEditor: View {
     }
     private var extra: Int64? { LoanMath.plannerAmount(extraText) }
     private var oneOff: Int64? { LoanMath.plannerAmount(oneOffText) }
-    /// Recording a payment adds the month's interest and fees with its first payment. While this
-    /// month's is still to come, a one-off now goes in with it, after them; once it's in, they're
-    /// charged and the one-off comes off what's owed.
-    private var firstThisMonth: Bool { start?.prefix(7) == today.prefix(7) }
-    private var lump: Int64 { firstThisMonth ? oneOff ?? 0 : 0 }
-    private var left: Int64 { firstThisMonth ? owed : max(0, owed - (oneOff ?? 0)) }
+    /// The engine takes a one-off with the next payment (loanSchedule's scenario `lump`).
+    private var lump: Int64 { oneOff ?? 0 }
+    private var left: Int64 { max(0, owed - lump) }
     private var changed: Bool { (extra ?? 0) > 0 || (oneOff ?? 0) > 0 }
+    /// The saved plan, and the regular payment the quote says (else the plan's, else the terms').
+    private var savedPlan: JSON? { saved.flatMap { $0["payoffPlan"].isObject ? $0["payoffPlan"] : nil } }
+    private var regular: Int64 { LoanQuote.payment(quote, terms: saved, plan: savedPlan) }
 
     private var planKey: LoanPlanKey? {
-        guard let terms = termsRead.text, let start else { return nil }
-        return LoanPlanKey(terms: terms, start: start, owed: owed, left: left, extra: extra ?? 0, lump: lump, changed: changed)
+        guard saved != nil else { return nil }
+        return LoanPlanKey(version: store.version, today: today, owed: owed, left: left, extra: extra ?? 0, lump: lump, changed: changed)
     }
 
     private var neededKey: LoanNeededKey? {
-        guard let terms = termsRead.text, let start, !by.isEmpty else { return nil }
-        return LoanNeededKey(terms: terms, start: start, due: by, left: left, lump: lump)
+        guard saved != nil, !by.isEmpty else { return nil }
+        return LoanNeededKey(version: store.version, today: today, due: by, lump: lump)
     }
 
     var body: some View {
@@ -345,13 +387,7 @@ struct LoanEditor: View {
             let fresh = LoanDraft(saved: saved)
             if draft == baseline { baseline = fresh; draft = fresh }
         }
-        .task(id: store.version) {
-            guard let budget = store.budget else { return }
-            let accountId = accountId
-            let today = today
-            let next = await Task.detached(priority: .userInitiated) { LoanMath.nextPayment(budget, accountId: accountId, today: today) }.value
-            if !Task.isCancelled { start = next }
-        }
+        .task(id: DayVersion(store.version)) { await loadChecks() }
         .task(id: planKey) { await project() }
         .whenSlow(planKey != nil && owed > 0 && plan?.key != planKey, $slowPlan)
         .task(id: neededKey) { await solve() }
@@ -387,47 +423,93 @@ struct LoanEditor: View {
 
     // MARK: Engine
 
+    /// The saved loan's quote and payments for today (loanSchedule), and with the what-if's extra
+    /// and one-off as a scenario: never saved, and never of unsaved details.
     private func project() async {
-        guard let key = planKey, let value = try? terms.get(), owed > 0 else { return }
+        guard let key = planKey else {
+            quote = nil
+            return
+        }
         try? await Task.sleep(for: .milliseconds(200))
         if Task.isCancelled { return }
-        let base: LoanOutcome
+        let read: JSON
         do {
-            base = .value(try await store.planningPure("loanProjection", ["balance": .int(key.owed), "terms": value, "start": .string(key.start)]))
+            read = try await store.query("loanSchedule", LoanQuote.ask(accountId, today: key.today))
         } catch {
-            base = .failure(BudgetStore.readable(error))
+            if !Task.isCancelled { withAnimation(plan == nil ? nil : .snappy) { plan = (key, .failure(BudgetStore.readable(error)), nil, LoanChartLines(owed: key.owed, today: key.today, base: nil, scenario: nil)) } }
+            return
         }
+        if Task.isCancelled { return }
+        let saved = read["quote"]
+        quote = saved
+        let code = saved.text("unavailable")
+        // Paid off: nothing to plan, and no error to show.
+        if code == "paidOff" {
+            plan = nil
+            return
+        }
+        let base: LoanOutcome = read["current"].isObject ? .value(read["current"]) : .failure(LoanQuote.unavailable(code.isEmpty ? "incomplete" : code))
         var scenario: LoanOutcome?
         if key.changed && key.left > 0 {
+            let tried: JSON = ["acceptedMonthly": .int(LoanQuote.payment(saved, terms: self.saved, plan: savedPlan) + key.extra), "lump": .int(key.lump)]
             do {
-                scenario = .value(try await store.planningPure("loanProjection", ["balance": .int(key.left), "terms": value, "start": .string(key.start),
-                                                                                  "extra": .int(key.extra), "lump": .int(key.lump)]))
+                let reply = try await store.query("loanSchedule", LoanQuote.ask(accountId, today: key.today, ["scenario": tried]))
+                let unavailable = reply["quote"].text("unavailable")
+                scenario = reply["projected"].isObject ? .value(reply["projected"]) : .failure(LoanQuote.unavailable(unavailable.isEmpty ? "incomplete" : unavailable))
             } catch {
                 scenario = .failure(BudgetStore.readable(error))
             }
         }
         if Task.isCancelled { return }
-        let lines = LoanChartLines(key: key, today: today, base: base.value, scenario: scenario?.value)
+        let lines = LoanChartLines(owed: max(0, saved.long("owed")), today: key.today, base: base.value, scenario: scenario?.value)
         // What the changes save comes and goes in place, and the figures move to the new plan.
         withAnimation(plan == nil ? nil : .snappy) { plan = (key, base, scenario, lines) }
     }
 
-    /// The payment that clears what's left by the chosen date; the difference becomes the extra.
+    /// The payment that clears what's left by the chosen date (the quote's scenario `payoffBy`);
+    /// the difference becomes the extra.
     private func solve() async {
-        guard let key = neededKey, let value = try? terms.get(), key.left > 0 else { return }
+        guard let key = neededKey else { return }
         try? await Task.sleep(for: .milliseconds(200))
         if Task.isCancelled { return }
         do {
-            let reply = try await store.planningPure("loanPaymentByDate", ["balance": .int(key.left), "terms": value, "start": .string(key.start),
-                                                                          "due": .string(key.due), "lump": .int(key.lump)])
+            let base = quote != nil ? quote : try await store.query("loanSummary", LoanQuote.ask(accountId, today: key.today))
+            let reply = try await store.query("loanSummary", LoanQuote.ask(accountId, today: key.today, ["scenario": ["payoffBy": .string(key.due), "lump": .int(key.lump)]]))
             if Task.isCancelled { return }
-            needed = (key, .value(reply))
-            let amount = reply.isObject ? reply.long("items") : reply.int
-            let more = amount - value.long("monthlyPayment")
+            let code = reply.text("unavailable")
+            guard code.isEmpty, reply["estimate"].isObject else {
+                needed = (key, .failure(LoanQuote.unavailable(code.isEmpty ? "infeasible" : code)))
+                return
+            }
+            let e = reply["estimate"]
+            let amount = e.has("solvedMonthly") ? e.long("solvedMonthly") : e.long("regularMonthly")
+            needed = (key, .value(.int(amount)))
+            let more = amount - LoanQuote.payment(base, terms: saved, plan: savedPlan)
             extraText = more > 0 ? Money.editable(more) : ""
         } catch {
             if !Task.isCancelled { needed = (key, .failure(BudgetStore.readable(error))) }
         }
+    }
+
+    /// This month's payments the engine finds without their interest (loanUncharged, by the core
+    /// classifier, for a loan without a plan), and what the plan's category holds for the next
+    /// payments (brief 07's fundingReservations).
+    private func loadChecks() async {
+        guard saved != nil else {
+            uncharged = []
+            reservations = []
+            return
+        }
+        let day = today
+        let ids = (try? await store.query("loanUncharged", LoanQuote.ask(accountId, today: day)))?["transactionIds"].array.map(\.string) ?? []
+        var held: [JSON] = []
+        if let plan = savedPlan, plan.flag("fundFromCategory"),
+           let reply = try? await store.query("fundingReservations", ["asOfDate": .string(day), "through": .string(LoanQuote.reservationsThrough(day))]) {
+            held = LoanQuote.reservations(reply, accountId: accountId, plan: plan)
+        }
+        if Task.isCancelled { return }
+        uncharged = ids
+        reservations = held
     }
 
     // MARK: Form
@@ -444,8 +526,10 @@ struct LoanEditor: View {
         let paidNow = changed && (then.map { $0.long("months") == 1 && (oneOff ?? 0) >= ($0.rows("schedule").first?.long("payment") ?? .max) } ?? (left == 0))
         let fees = termsValue?.long("monthlyFees") ?? 0
         return CompactForm {
-            facts(account, saved: saved, terms: termsValue, base: base, currency: currency)
+            facts(account, saved: saved, terms: termsValue, currency: currency)
             if let saved, !dirty { interestNotice(saved, currency: currency) }
+            if let quote { LoanIssuesSection(quote: quote) }
+            if saved != nil { planSection(currency) }
             if saved == nil, let imported {
                 Section {
                     Notice(text: String(localized: "Your import has this loan's rate and payment."), tone: "info", icon: "square.and.arrow.down",
@@ -462,7 +546,7 @@ struct LoanEditor: View {
             ratesSection
             if case .failure(let problem) = terms, !draft.isEmpty { FormErrorView(message: BudgetStore.readable(problem)) }
             if dirty && saved != nil {
-                Notice(text: String(localized: "Unsaved changes. The planner below already tries them; Save keeps them."), tone: "info")
+                Notice(text: String(localized: "Unsaved changes. The plan and the planner below use the saved details until you save."), tone: "info")
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                     .listRowBackground(Color.clear)
             }
@@ -502,34 +586,91 @@ struct LoanEditor: View {
     }
 
     /// Where the loan stands: owed, rate and payment, when it's paid off and the interest still to pay (LoanHeader.tsx).
-    private func facts(_ account: JSON, saved: JSON?, terms: JSON?, base: JSON?, currency: String) -> some View {
+    /// Every figure is the saved loan's quote for today (loanSummary through loanSchedule); the rate
+    /// is the saved one too, so nothing here mixes typed details with saved ones.
+    private func facts(_ account: JSON, saved: JSON?, terms: JSON?, currency: String) -> some View {
         let month = String(today.prefix(7))
-        let rate = terms.map { "\(LoanMath.rateText(LoanMath.rateIn($0, month: month), decimal: Money.decimalMark()))%" } ?? "—"
-        let payoff = owed == 0 ? String(localized: "Paid off") : base.map { Dates.shortMonthLabel(String($0.text("payoffDate").prefix(7))) } ?? "—"
-        let interest = owed == 0 ? money(0, currency) : base.map { money($0.long("totalInterest"), currency) } ?? "—"
+        let shown = saved ?? terms
+        let rate = shown.map { "\(LoanMath.rateText(LoanMath.rateIn($0, month: month), decimal: Money.decimalMark()))%" } ?? "—"
+        let owedNow = quote.map { $0.long("owed") } ?? -balance
+        let paidOff = quote?.text("unavailable") == "paidOff"
+        let linked = savedPlan.flatMap { plan in store.budget?.row("schedules", id: plan.text("linkedScheduleId")) }
         return Section {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
-                    Figure(label: String(localized: "Owed"), value: money(owed, currency))
+                    Figure(label: String(localized: "Owed"), value: money(max(0, owedNow), currency))
                     Figure(label: String(localized: "Rate"), value: rate)
-                    Figure(label: String(localized: "Payment"), value: terms.map { money($0.long("monthlyPayment"), currency) } ?? "—")
+                    Figure(label: String(localized: "Payment"), value: shown.map { _ in money(regular, currency) } ?? "—")
                 }
                 GridRow {
-                    Figure(label: String(localized: "Paid off"), value: payoff)
-                    Figure(label: String(localized: "Interest to pay"), value: interest).gridCellColumns(2)
+                    Figure(label: String(localized: "Paid off"), value: saved == nil ? "—" : LoanQuote.payoff(quote))
+                    Figure(label: String(localized: "Interest to pay"), value: saved == nil ? "—" : LoanQuote.interest(quote, currency)).gridCellColumns(2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
+            // The next installment: upcoming, part paid, paid, late or waived, with what's set aside.
+            if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject, !paidOff {
+                let open = quote["firstOpen"]
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
+                    if let funding = LoanQuote.funding(quote, currency) { Text(funding).foregroundStyle(Color.secondary) }
+                }
+                .font(.subheadline)
+            }
+            if paidOff && owedNow < 0 {
+                Text("\(money(-owedNow, currency)) more was paid than owed: a credit on this loan.").font(.subheadline)
+            }
             if owed > 0 && !account.flag("archived") {
                 Button { paying = true } label: { Label("Record payment", systemImage: "banknote") }
                     .disabled(saved == nil || dirty)
+            }
+            // A confirmed payoff pauses the linked transfer (loanConfirmPayoff).
+            if paidOff, let linked, !linked.flag("paused") {
+                Button { confirmingPayoff = true } label: { Label("Confirm paid off", systemImage: "checkmark.circle") }
+                    .confirmationDialog("Confirm \(account.text("name")) is paid off?", isPresented: $confirmingPayoff, titleVisibility: .visible) {
+                        Button("Confirm paid off", action: confirmPayoff)
+                    } message: {
+                        Text("Its monthly transfer is paused. You can undo this.")
+                    }
             }
         } footer: {
             if owed > 0 && !account.flag("archived") {
                 factsFooter(saved: saved, terms: terms)
             }
+        }
+    }
+
+    /// The payoff plan: what it is, with Edit plan (or Set up payoff plan) and Compare debts, and
+    /// what its category holds for the next payments (brief 07). The same plan every entry point opens.
+    private func planSection(_ currency: String) -> some View {
+        Section {
+            if let plan = savedPlan {
+                Text("Your plan: \(money(plan.long("acceptedMonthly"), currency)) a month, due on the \(Dates.ordinal(Int(plan.long("dueDay")))) from \(Money.date(plan.text("firstDueDate"))).")
+                    .font(.subheadline)
+            } else {
+                Text("No payoff plan yet: these figures use the loan's details from next month.").font(.subheadline).foregroundStyle(Color.secondary)
+            }
+            ForEach(reservations.map { ("\($0["key"].text("kind")):\($0.text("dueDate"))", $0) }, id: \.0) { _, r in
+                Text(LoanQuote.reservation(r, currency)).font(.footnote)
+                    .foregroundStyle(r.text("status") == "short" || r.flag("overdue") ? Color.urWarning : Color.secondary)
+            }
+            NavigationLink(value: LoanRoute.plan(accountId, LoanPlanSeed())) {
+                Label(savedPlan == nil ? String(localized: "Set up payoff plan") : String(localized: "Edit plan"), systemImage: "target")
+            }
+            .disabled(dirty)
+            NavigationLink(value: LoanRoute.compare) { Label("Compare debts", systemImage: "chart.bar.xaxis") }
+        } header: {
+            Text("Payoff plan")
+        }
+    }
+
+    private func confirmPayoff() {
+        let name = account?.text("name") ?? ""
+        attempt($error, saving: $saving) {
+            try await store.committing("loanConfirmPayoff", ["loanAccountId": .string(accountId), "asOfDate": .string(Dates.today)])
+            store.showToast(String(localized: "Confirmed \(name) is paid off."), undo: true)
         }
     }
 
@@ -546,7 +687,7 @@ struct LoanEditor: View {
     @ViewBuilder private func interestNotice(_ saved: JSON, currency: String) -> some View {
         let month = String(today.prefix(7))
         let charges = LoanMath.rateIn(saved, month: month) > 0 || saved.long("monthlyFees") > 0
-        let payments = charges ? paymentsWithoutInterest : []
+        let payments = charges ? uncharged : []
         if !payments.isEmpty {
             Section {
                 Notice(text: interestMissing(fees: saved.long("monthlyFees") > 0), tone: "attention", icon: "percent", action: String(localized: "Add")) {
@@ -556,18 +697,6 @@ struct LoanEditor: View {
             .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
             .listRowBackground(Color.clear)
         }
-    }
-
-    /// The ids of this month's payments that came without the loan's interest. Finding them goes
-    /// through every transaction, so they're found once for a budget and a day, not each time
-    /// the form is drawn.
-    private var paymentsWithoutInterest: [String] {
-        let version = store.version
-        let day = today
-        if let kept = memo.unpaid, kept.version == version, kept.day == day { return kept.ids }
-        let ids = store.budget.map { LoanMath.paymentsWithoutInterest($0, accountId: accountId, today: day).map { $0.text("id") } } ?? []
-        memo.unpaid = (version, day, ids)
-        return ids
     }
 
     /// "This month's payment is in, but its interest isn't on the loan yet."
@@ -659,8 +788,14 @@ struct LoanEditor: View {
                 }
             }
             if extra == nil || oneOff == nil { FormErrorView(message: String(localized: "Enter amounts like 50 or 25.50.")) }
-            if let terms, let key = neededKey, let needed, needed.key == key {
-                neededNotice(needed.outcome, terms: terms, currency: currency)
+            if terms != nil, let key = neededKey, let needed, needed.key == key {
+                neededNotice(needed.outcome, currency: currency)
+            }
+            // The what-if becomes a plan only in the plan, reviewed and saved there.
+            if saved != nil && !dirty && (extra ?? 0) > 0 {
+                NavigationLink(value: LoanRoute.plan(accountId, seed)) {
+                    Label(savedPlan == nil ? String(localized: "Set up a plan like this") : String(localized: "Use as my plan"), systemImage: "checkmark.circle")
+                }
             }
         } header: {
             Text("Payoff planner")
@@ -669,9 +804,15 @@ struct LoanEditor: View {
         }
     }
 
-    @ViewBuilder private func neededNotice(_ outcome: LoanOutcome, terms: JSON, currency: String) -> some View {
+    /// What the what-if becomes as a plan: paid off by a date, or more each month.
+    private var seed: LoanPlanSeed {
+        if !by.isEmpty { return LoanPlanSeed(mode: "deadline", payoffBy: by) }
+        return LoanPlanSeed(mode: "monthly", acceptedMonthly: regular + (extra ?? 0))
+    }
+
+    @ViewBuilder private func neededNotice(_ outcome: LoanOutcome, currency: String) -> some View {
         let month = Dates.monthLabel(String(by.prefix(7)))
-        let payment = terms.long("monthlyPayment")
+        let payment = regular
         switch outcome {
         case .failure(let message):
             Notice(text: message, tone: "attention", icon: "calendar")
@@ -774,6 +915,12 @@ struct LoanEditor: View {
                 draft.category = picked
                 self.route = []
             }
+        case .plan(let id, let seed):
+            LoanPlanForm(accountId: id, seed: seed) {
+                if opensPlan && self.route.count <= 1 { dismiss() } else if !self.route.isEmpty { self.route.removeLast() }
+            }
+        case .compare:
+            LoanCompareView { id in self.route.append(.plan(id, LoanPlanSeed())) }
         case .schedule:
             let current = planKey != nil ? plan : nil
             let shown = (changed && left > 0 ? current?.scenario?.value : nil) ?? current?.base?.value
@@ -920,6 +1067,13 @@ struct LoanPaymentSheet: View {
     @State private var error: String?
     @State private var saving = false
     @State private var route: [LoanPaymentRoute] = []
+    /// A planned loan's choices (brief 06): the installment the payment counts toward, and the
+    /// interest and fees paid with it as their own line; with the engine's preview and quote.
+    @State private var match = ""
+    @State private var costText = ""
+    @State private var component = "interest"
+    @State private var applied: JSON?
+    @State private var quote: JSON?
 
     init(account: JSON, terms: JSON) {
         self.account = account
@@ -929,6 +1083,18 @@ struct LoanPaymentSheet: View {
     }
 
     private var loanId: String { account.text("id") }
+    private var planned: Bool { terms["payoffPlan"].isObject || LoanQuote.plan(store.budget, loanId) != nil }
+    private var cost: Int64? { LoanMath.plannerAmount(costText) }
+    /// A payment dated ahead: the engine takes it for the next installment, with no choices (a
+    /// matched or itemized payment is entered when it's paid, loan_writes.rs).
+    private var ahead: Bool { date > Dates.today }
+    /// What the payment preview is asked with: nothing while costs are split out or it can't be read.
+    private var previewAsk: JSON? {
+        guard planned, let amount = pad.cents, amount > 0, !from.isEmpty, Dates.day(date) != nil, ahead || (cost ?? 0) == 0 else { return nil }
+        var ask = LoanQuote.ask(loanId, ["amount": .int(amount), "date": .string(date), "id": .string(paymentId), "from": .string(from)])
+        if !match.isEmpty && !ahead { ask["match"] = .string(match) }
+        return ask
+    }
     private var sources: [JSON] {
         (store.budget?.rows("accounts") ?? []).filter { $0.text("kind") == "cash" && !$0.flag("archived") && AccountTypes.onBudget($0) }
     }
@@ -983,6 +1149,7 @@ struct LoanPaymentSheet: View {
                 } footer: {
                     paymentFooter(source: source?.text("name"), mortgage: mortgage)
                 }
+                if planned { plannedSection(currency) }
                 if let error { FormErrorView(message: error) }
             }
             .navigationTitle("Pay \(account.text("name"))")
@@ -1011,11 +1178,71 @@ struct LoanPaymentSheet: View {
         .retainingEditorDraft("loanPayment", values: ["accountId": account["id"], "paymentId": .string(paymentId), "expression": .string(pad.text), "from": .string(from), "date": .string(date), "category": .string(category)])
     }
 
-    /// How the payment is recorded, and what the month's first payment brings onto the loan.
+    /// A planned loan's payment (loanPaymentPreview): which installment it counts toward, its
+    /// interest and fees as their own line, and where the engine puts it. Upcoming, paid and late
+    /// are the quote's; nothing here is worked out on the phone.
+    @ViewBuilder private func plannedSection(_ currency: String) -> some View {
+        Section {
+            if let open = quote.flatMap({ $0["firstOpen"].isObject ? $0["firstOpen"] : nil }) {
+                Text(LoanQuote.installment(open, currency)).font(.subheadline)
+            }
+            if ahead {
+                Text("A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it's paid.")
+                    .font(.footnote).foregroundStyle(Color.secondary)
+            } else {
+                Picker("Counts toward", selection: $match) {
+                    Text("The next installment due").tag("")
+                    Text("Extra principal only").tag("principal")
+                }
+                LabeledContent("Of which interest and fees") {
+                    TextField(Money.editable(0), text: $costText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                }
+            }
+            if (cost ?? 0) > 0 && !ahead {
+                Picker("Charge type", selection: $component) {
+                    Text("Interest").tag("interest")
+                    Text("Fees").tag("fees")
+                    Text("Escrow").tag("escrow")
+                }
+            }
+            if cost == nil && !ahead { FormErrorView(message: String(localized: "Enter amounts like 50 or 25.50.")) }
+            if let applied, previewAsk != nil {
+                let payment = applied["payment"]
+                ForEach(payment["applied"]["installments"].object.sorted { $0.key < $1.key }, id: \.key) { due, split in
+                    let required = split[0].int, extra = split[1].int
+                    extra > 0
+                        ? Text("\(money(required, currency)) for the installment due \(Money.date(due)), \(money(extra, currency)) extra").font(.footnote)
+                        : Text("\(money(required, currency)) for the installment due \(Money.date(due))").font(.footnote)
+                }
+                if payment["applied"].long("principal") > 0 {
+                    Text("\(money(payment["applied"].long("principal"), currency)) extra principal").font(.footnote)
+                }
+                Text("Owed after: \(money(max(0, applied.long("owed")), currency))").font(.footnote)
+            }
+        } header: {
+            Text("Where this payment goes")
+        } footer: {
+            if let cost, cost > 0, !ahead {
+                Text("The \(money(cost, currency)) of interest and fees is its own line, spending the category; the rest goes to the loan.")
+            }
+        }
+        .task(id: DayVersion(store.version)) { quote = try? await store.query("loanSummary", LoanQuote.ask(loanId)) }
+        .task(id: previewAsk?.serialized() ?? "") {
+            guard let ask = previewAsk else { applied = nil; return }
+            try? await Task.sleep(for: .milliseconds(150))
+            if Task.isCancelled { return }
+            let read = try? await store.query("loanPaymentPreview", ask)
+            if !Task.isCancelled { applied = read }
+        }
+    }
+
+    /// How the payment is recorded, and what the month's first payment brings onto the loan; a
+    /// planned loan's category is for this payment only.
     private func paymentFooter(source: String?, mortgage: Bool) -> Text {
         let loan = account.text("name")
         let recorded = source.map { Text("Recorded as a transfer from \($0) to \(loan), spending the category.") }
             ?? Text("Recorded as a transfer from the account you choose to \(loan), spending the category.")
+        if planned { return recorded + Text(verbatim: " ") + Text("The category is for this payment only; the plan keeps its own.") }
         let charges: Text
         if terms.long("monthlyFees") <= 0 {
             charges = Text("The month's interest is added to the loan with its first payment that month.")
@@ -1065,15 +1292,17 @@ struct LoanPaymentSheet: View {
             guard amount > 0 else { throw AppError(String(localized: "Enter an amount to pay.")) }
             guard !category.isEmpty else { throw AppError(String(localized: "Choose the category the payment comes from.")) }
             guard Dates.day(date) != nil else { throw AppError(String(localized: "Choose a valid date.")) }
-            var chosen = terms
-            chosen["categoryId"] = .string(category)
-            let params: JSON = ["terms": chosen, "from": .string(from), "amount": .int(amount), "date": .string(date), "id": .string(paymentId)]
+            let planned = planned, chooses = planned && !ahead
+            guard let cost = chooses ? cost : 0 else { throw AppError(String(localized: "Enter amounts like 50 or 25.50.")) }
+            guard cost < amount else { throw AppError(String(localized: "Enter interest and fees as less than the payment.")) }
+            let params = LoanPayment.params(id: paymentId, loan: account.text("id"), from: from, amount: amount, date: date, today: Dates.today,
+                                            category: category, match: chooses ? match : "", cost: cost, component: component)
             let name = account.text("name")
             let currency = store.currency
             let original = (collection: "loans", record: terms)
-            // A category chosen here becomes the loan's payment category when it had none, in the
-            // same change, as the desktop does.
-            let remember = LoanPayment.remembersCategory(terms: terms, budget: store.budget ?? [:])
+            // Without a plan, a category chosen here becomes the loan's payment category when it
+            // had none, in the same change, as the desktop does; a plan's is never relinked by one payment.
+            let remember = !planned && LoanPayment.remembersCategory(terms: terms, budget: store.budget ?? [:])
             let accountId = account.text("id")
             let (day, chosenCategory) = (date, category)
             saving = true
@@ -1081,13 +1310,13 @@ struct LoanPaymentSheet: View {
                 defer { saving = false }
                 do {
                     if remember {
-                        try await store.planningEdit(original: original, then: [("loanRecord", params)]) { budget in
+                        try await store.planningEdit(original: original, then: [("loanRecordPayment", params)]) { budget in
                             if budget.rows("loans").contains(where: { $0.text("accountId") == accountId }) {
                                 try budget.upsertRecord("loans", ["accountId": .string(accountId), "categoryId": .string(chosenCategory)])
                             }
                         }
                     } else {
-                        try await store.planningCommand("loanRecord", params, original: original)
+                        try await store.planningCommand("loanRecordPayment", params, original: original)
                     }
                     store.showToast(LoanPayment.recorded(money(amount, currency), to: name, on: day, today: Dates.today), undo: true)
                     dismiss()
@@ -1101,6 +1330,17 @@ struct LoanPaymentSheet: View {
 
 /// What recording a loan payment says and keeps, as Android's LoanHeader.
 enum LoanPayment {
+    /// `loanRecordPayment`'s parameters (loan_writes.rs): gross, principal and costs together. The
+    /// category is this payment's; `match` and the cost line only for a planned loan.
+    static func params(id: String, loan: String, from: String, amount: Int64, date: String, today: String, category: String,
+                       match: String = "", cost: Int64 = 0, component: String = "interest") -> JSON {
+        var params: JSON = ["id": .string(id), "loanAccountId": .string(loan), "fromAccountId": .string(from), "amount": .int(amount),
+                            "date": .string(date), "asOfDate": .string(today), "categoryId": .string(category)]
+        if !match.isEmpty { params["match"] = .string(match) }
+        if cost > 0 { params["costs"] = [["component": .string(component), "amount": .int(cost)]] }
+        return params
+    }
+
     /// Whether the category chosen for a payment becomes the loan's own: it has none, or the one it
     /// had is gone.
     static func remembersCategory(terms: JSON, budget: JSON) -> Bool {

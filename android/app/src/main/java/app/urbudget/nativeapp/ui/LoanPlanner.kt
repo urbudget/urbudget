@@ -19,12 +19,10 @@ import app.urbudget.nativeapp.LinesModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.ReportColors
-import app.urbudget.nativeapp.ScopedResult
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.compactMoney
 import app.urbudget.nativeapp.linesModel
 import app.urbudget.nativeapp.monthXTick
-import app.urbudget.nativeapp.nextLoanPayment
 import app.urbudget.nativeapp.plainTick
 import app.urbudget.nativeapp.rateIn
 import app.urbudget.nativeapp.rateText
@@ -102,63 +100,64 @@ private fun buildView(base: JSONObject, then: JSONObject?, changed: Boolean, pai
 
 /**
  * Trying out ways to pay a loan off sooner (LoanPlanner.tsx): more each month, a one-off payment
- * now, or the payment that clears it by a date. A sandbox: it never changes the budget or the
- * loan's details, which the account form edits. The maths is the shared engine's.
+ * now, or the payment that clears it by a date. A what-if: it never changes the budget; "Use as my
+ * plan" opens the payoff plan with it, for the person to save (brief 06). Every figure is the
+ * engine's loanSchedule for today: the saved plan (or the loan's details from next month) and the
+ * scenario beside it, never worked out here.
  */
 @Composable
-internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, close: () -> Unit) {
+internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel,
+                              setup: ((LoanPlanSeed) -> Unit)? = null, compare: (() -> Unit)? = null, close: () -> Unit) {
     val currency = budget.text("currency")
     val accountId = account.text("id")
     val today = remember { LocalDate.now().toString() }
     val balance = remember(summary, accountId) { summary?.rows("accounts")?.firstOrNull { it.text("id") == accountId }?.optLong("balance") } ?: account.optLong("openingBalance")
-    val owed = maxOf(0L, -balance)
-    val start = rememberPrepared(budget, accountId) { nextLoanPayment(budget, accountId, today) }
+    val saved = remember(budget, accountId) { LoanQuote.plan(budget, accountId) }
     var extraText by remember { mutableStateOf("") }
     var oneOffText by remember { mutableStateOf("") }
     var by by remember { mutableStateOf("") }
     var showAll by remember { mutableStateOf(false) }
     val extra = plannerAmount(extraText)
     val oneOff = plannerAmount(oneOffText)
-    // Recording a payment adds the month's interest and fees with the month's first payment. While
-    // this month's is still to come, a one-off now goes in with it, after them; once it's in, they're
-    // charged and the one-off comes off what's owed.
-    val firstThisMonth = start?.take(7) == today.take(7)
-    val lump = if (firstThisMonth) oneOff ?: 0L else 0L
-    val left = if (firstThisMonth) owed else maxOf(0L, owed - (oneOff ?: 0L))
-    val changed = (extra ?: 0L) > 0 || (oneOff ?: 0L) > 0
-    val base = rememberProjection(vm, owed, terms, start)
-    val scenario = rememberProjection(vm, if (changed) left else 0L, terms, start, extra ?: 0L, lump, settle = 200)
-    val payment = terms.optLong("monthlyPayment")
-    // The payment that clears what's left by the chosen date; the difference becomes the extra.
-    val termsText = remember(terms) { terms.toString() }
-    val neededKey = listOf(by, left, lump, start, termsText)
-    val neededJobs = rememberPreviewJobs(neededKey)
-    var needed by remember { mutableStateOf<ScopedResult<Result<Long>>?>(null) }
-    LaunchedEffect(neededKey) {
-        if (by.isBlank() || left <= 0 || start == null) return@LaunchedEffect
-        delay(200)
-        neededJobs.track(vm.query("loanPaymentByDate", JSONObject().put("balance", left).put("terms", JSONObject(termsText)).put("start", start).put("due", by).put("lump", lump),
-            anyRevision = true, onError = { needed = ScopedResult(neededKey, Result.failure(IllegalStateException(it))) }) { value ->
-            val amount = value.optLong("items")
-            needed = ScopedResult(neededKey, Result.success(amount))
-            val more = amount - payment
-            extraText = if (more > 0) amountText(more) else ""
-        })
+    val basePage = rememberPage(vm, "loanSchedule", accountId to today, budget) { vm.await("loanSchedule", LoanQuote.ask(accountId, today)).getOrThrow() }
+    val quote = basePage.value?.optJSONObject("quote")
+    val owed = quote?.let { maxOf(0L, it.optLong("owed")) } ?: maxOf(0L, -balance)
+    val regular = LoanQuote.payment(quote, terms, saved)
+    val changed = (extra ?: 0L) > 0 || (oneOff ?: 0L) > 0 || by.isNotBlank()
+    // A date asks the engine for the payment that clears it by then; otherwise more each month.
+    val scenario = if (!changed || extra == null || oneOff == null) null
+        else if (by.isNotBlank()) JSONObject().put("payoffBy", by).put("lump", oneOff).toString()
+        else JSONObject().put("acceptedMonthly", regular + extra).put("lump", oneOff).toString()
+    val triedPage = rememberPage(vm, "loanScenario", accountId to scenario, budget, scenario) {
+        if (scenario == null) null else {
+            delay(200)
+            vm.await("loanSchedule", LoanQuote.ask(accountId, today, JSONObject().put("scenario", JSONObject(scenario)))).getOrThrow()
+        }
     }
-    val now = base.projection
-    val then = if (changed && left > 0) scenario.projection else null
-    // Paid off now: the one-off alone clears the loan, with any interest and fees it brings.
-    val paidNow = changed && (if (then != null) then.optInt("months") == 1 &&
-        (oneOff ?: 0L) >= (then.rows("schedule").firstOrNull()?.optLong("payment") ?: Long.MAX_VALUE) else left == 0L)
+    val tried = if (scenario != null && triedPage.current) triedPage.value else null
+    val triedQuote = tried?.optJSONObject("quote")
+    val now = basePage.value?.optJSONObject("current")
+    val then = tried?.optJSONObject("projected")
+    val solved = if (by.isNotBlank()) triedQuote?.optJSONObject("estimate")?.takeIf { it.has("solvedMonthly") }?.optLong("solvedMonthly") else null
+    val reservations = rememberPage(vm, "loanReservations", accountId to today, budget) {
+        val reply = vm.await("fundingReservations", JSONObject().put("asOfDate", today).put("through", LoanQuote.reservationsThrough(today))).getOrThrow()
+        LoanQuote.reservations(reply, accountId, saved)
+    }.value.orEmpty()
     val mortgage = AccountTypes.infer(account, balance) == "mortgage"
     val feeLabel = stringResource(if (mortgage) R.string.loan_fee_escrow else R.string.loan_fee_fees)
     val fees = terms.optLong("monthlyFees")
     val language = languageKey()
-    val view = rememberPrepared(now, then, changed, paidNow, owed, left, language) {
-        now?.let { buildView(it, then, changed, paidNow, owed, left, fees, feeLabel, currency) }
+    val view = rememberPrepared(now, then, changed, owed, language) {
+        now?.let { buildView(it, then, changed, false, owed, owed, fees, feeLabel, currency) }
     }
-    val waiting = base.waiting || changed && left > 0 && scenario.waiting
-    val neededResult = needed?.forScope(neededKey)
+    val waiting = basePage.loading || scenario != null && triedPage.loading
+    // What the what-if becomes as a plan: more each month, or paid off by a date.
+    val seed = when {
+        by.isNotBlank() -> LoanPlanSeed(mode = "deadline", payoffBy = by)
+        (extra ?: 0L) > 0 -> LoanPlanSeed(mode = "monthly", acceptedMonthly = regular + (extra ?: 0L))
+        else -> LoanPlanSeed()
+    }
+    val problem = quote?.text("unavailable")?.takeIf { it.isNotEmpty() && it != "paidOff" }?.let(LoanQuote::unavailable) ?: basePage.error
 
     LazyFormDialog(stringResource(R.string.loan_planner_title, account.text("name")), close, onConfirm = null) {
         item(key = "plan:facts") {
@@ -166,32 +165,53 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
                 Row(Modifier.padding(16.dp)) {
                     Figure(stringResource(R.string.loan_owed), money(owed, currency), Modifier.weight(1f))
                     Figure(stringResource(R.string.loan_interest_rate), Money.ltr("${rateText(rateIn(terms, today.take(7)))}%"), Modifier.weight(1f))
-                    Figure(stringResource(R.string.loan_monthly_payment), money(payment, currency), Modifier.weight(1f))
+                    Figure(stringResource(R.string.loan_monthly_payment), money(regular, currency), Modifier.weight(1f))
+                }
+                if (quote != null && !quote.isNull("funded") && !quote.isNull("remaining")) Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                    Figure(stringResource(R.string.payoff_set_aside), stringResource(R.string.payoff_set_aside_of, money(quote.optLong("funded"), currency),
+                        money(quote.optLong("funded") + quote.optLong("remaining"), currency)), Modifier.weight(1f))
                 }
             }
         }
         if (owed == 0L) item(key = "plan:paid") { Notice(stringResource(R.string.loan_nothing_owed), tone = "positive", icon = Icons.Outlined.CheckCircle) }
+        item(key = "plan:yours") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(if (saved != null) stringResource(R.string.payoff_your_plan, money(saved.optLong("acceptedMonthly"), currency), Money.count(saved.optLong("dueDay")),
+                    Money.date(saved.text("firstDueDate"))) else stringResource(R.string.payoff_no_plan_yet), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                reservations.forEach { r ->
+                    Text(LoanQuote.reservation(r, currency), style = MaterialTheme.typography.bodySmall,
+                        color = if (r.text("status") == "short" || r.optBoolean("overdue")) ur.warning else ur.text2)
+                }
+                if (setup != null) TextButton({ setup(LoanPlanSeed()) }, contentPadding = PaddingValues(0.dp)) {
+                    Text(stringResource(if (saved != null) R.string.target_edit_plan else R.string.payoff_set_up_plan), color = ur.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        item(key = "plan:try-title") { Text(stringResource(R.string.payoff_what_if), style = MaterialTheme.typography.titleSmall, color = ur.text) }
         item(key = "plan:extra", contentType = "field") { Field(extraText, { extraText = it }, stringResource(R.string.loan_extra_field, currency), true) }
         item(key = "plan:lump", contentType = "field") { Field(oneOffText, { oneOffText = it }, stringResource(R.string.loan_lump_field, currency), true) }
         item(key = "plan:by") {
             if (by.isBlank()) SecondaryButton(stringResource(R.string.loan_pay_off_by_date), { by = LocalDate.now().plusYears(5).toString() }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Event)
             else Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { DateField(by, { by = it }, stringResource(R.string.loan_pay_off_by)) }
-                IconButton({ by = ""; needed = null }) { Icon(Icons.Outlined.Close, stringResource(R.string.loan_clear_payoff_date), tint = ur.muted) }
+                IconButton({ by = "" }) { Icon(Icons.Outlined.Close, stringResource(R.string.loan_clear_payoff_date), tint = ur.muted) }
             }
         }
         if (extra == null || oneOff == null) item(key = "plan:amount-error") { FormError(stringResource(R.string.loan_amounts_format)) }
-        if (by.isNotBlank() && neededResult != null) item(key = "plan:needed") {
-            val amount = neededResult.getOrNull()
+        if (by.isNotBlank() && (triedQuote != null || triedPage.error != null)) item(key = "plan:needed") {
             val month = monthLabel(by.take(7))
+            val unavailable = triedQuote?.text("unavailable").orEmpty()
             Notice(when {
-                amount == null -> neededResult.exceptionOrNull()?.message ?: stringResource(R.string.loan_no_payment_repays)
-                amount > payment -> stringResource(R.string.loan_pay_by_needed, month, money(amount, currency), money(amount - payment, currency))
+                triedQuote == null -> triedPage.error ?: stringResource(R.string.loan_no_payment_repays)
+                unavailable.isNotEmpty() -> LoanQuote.unavailable(unavailable)
+                solved != null && solved > regular -> stringResource(R.string.payoff_pay_by_needed, month, money(solved, currency), money(solved - regular, currency))
                 else -> stringResource(R.string.loan_already_pays_by, month)
-            }, tone = if (amount == null) "attention" else "info", icon = Icons.Outlined.Event)
+            }, tone = if (triedQuote == null || unavailable.isNotEmpty()) "attention" else "info", icon = Icons.Outlined.Event)
         }
-        base.error?.let { problem -> item(key = "plan:base-error") { FormError(problem) } }
-        if (changed) scenario.error?.let { problem -> item(key = "plan:then-error") { FormError(problem) } }
+        problem?.let { item(key = "plan:base-error") { FormError(it) } }
+        if (by.isBlank() && scenario != null) (triedPage.error ?: triedQuote?.text("unavailable")?.ifEmpty { null }?.let(LoanQuote::unavailable))?.let {
+            item(key = "plan:then-error") { FormError(it) }
+        }
         // Worked out in a moment: only a slow plan says so, in a line that's always there.
         item(key = "plan:progress") { PageProgress(heldFor(waiting)) }
         view?.let { plan ->
@@ -256,8 +276,15 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
                 }
             }
         }
+        if ((setup != null && then != null) || compare != null) item(key = "plan:actions") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (setup != null && then != null) PrimaryButton(stringResource(if (saved != null) R.string.payoff_use_as_plan else R.string.payoff_set_up_like_this),
+                    { setup(seed) }, Modifier.weight(1f))
+                if (compare != null) SecondaryButton(stringResource(R.string.payoff_compare_debts), compare, Modifier.weight(1f))
+            }
+        }
         item(key = "plan:note") {
-            Text(stringResource(R.string.loan_planner_note), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+            Text(stringResource(R.string.payoff_what_if_note), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         }
     }
 }

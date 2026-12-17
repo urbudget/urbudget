@@ -1044,6 +1044,8 @@ data class BalanceSheetView(
     val change: List<FigureRow> = emptyList(), val bars: Map<String, SheetBar> = emptyMap(), val byAccount: List<FigureRow> = emptyList(),
     val changeTotal: String = "", val changeNote: String? = null,
     val cash: SheetCash = SheetCash("", emptyList(), null),
+    /** Brief 06: the rows that are a loan's own line (its key, "a:" and its ID), which open its register and its loan actions, as the desktop's do. */
+    val loans: Map<String, String> = emptyMap(),
 ) : ReportView { override val id get() = "balance" }
 
 /** The Balance sheet's cash: on hand in all, what of it is in the budget, at brokers and elsewhere, and how long the budget's would last. */
@@ -1935,7 +1937,8 @@ fun balanceSheetView(data: ReportData, ctx: ReportBudget, accounts: Set<String>,
         Words[R.string.report_sheet_help, reportMonthName(first.month), reportMonthName(last.month)] +
             (if (lines.any { it.section == OVERDRAWN || it.section == IN_CREDIT }) " " + Words[R.string.report_sheet_help_sides] else ""),
         if (current && scoped != null) securityDetails(scoped, ctx, totalAssets) else emptyMap(), scoped?.let { performanceView(it, ctx, today) },
-        changeRows, bars("s:Assets:", owned.parts) + bars("s:Liabilities:", owed) + byAccountBars, byAccount, changeTotal, changeNote, cash)
+        changeRows, bars("s:Assets:", owned.parts) + bars("s:Liabilities:", owed) + byAccountBars, byAccount, changeTotal, changeNote, cash,
+        debts.filter { AccountTypes.isLoanType(it.account.type(-1)) }.associate { "a:${it.account.id}" to it.account.id })
 }
 
 /** Accounts that can be charted: chosen, with balances in the range, closed ones only if they held money. */

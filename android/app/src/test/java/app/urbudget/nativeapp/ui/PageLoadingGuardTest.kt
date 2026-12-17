@@ -40,10 +40,6 @@ class PageLoadingGuardTest {
             "A pairing code is made fresh each time the sheet asks for one; it's never kept, and its room is held while it's made (DelayedSpinner).",
         "HoldingsSetup.kt: LaunchedEffect(uri) {" to
             "A positions file chosen just now, read once in its own sheet: there's nothing kept to show of a file not read before.",
-        "LoanHeader.kt: LaunchedEffect(key) {" to
-            "The loan planner's what-if projection, worked out again as amounts are typed: a calculator's answer, scoped to what's typed.",
-        "LoanPlanner.kt: LaunchedEffect(neededKey) {" to
-            "The planner's payment needed to clear the loan by a date, worked out again as the date is chosen: scoped to it.",
         "ReportsScreen.kt: LaunchedEffect(key, forecast, investing) {" to
             "A report's figures: the report page chains its figures, strip, portfolio and forecast, fetches the periods either side ahead, and holds the last figures dimmed and untappable (LocalStale) while new ones come.",
         "ReportsScreen.kt: LaunchedEffect(stripKey, strips, stripKey == key) {" to "The same report page's strip of months.",
@@ -66,8 +62,9 @@ class PageLoadingGuardTest {
         "DevicePairing.kt: delay(PAIR_POLL_MS)" to "Asks whether the other device has used the code yet.",
         "InvestmentsScreen.kt: delay(4000)" to "The daily broker sync waits for the app to settle after it opens.",
         "LoanDetails.kt: delay(350)" to "Focuses the rate field once the sheet has finished rising.",
-        "LoanHeader.kt: delay(settle)" to "The planner waits for typing to pause before asking for a projection.",
-        "LoanPlanner.kt: delay(200)" to "The same, for the payment needed by a date.",
+        "LoanHeader.kt: delay(150)" to "A planned loan payment's preview waits for typing to pause before asking the engine where it goes.",
+        "LoanPayoff.kt: delay(150)" to "The plan form, the comparison and the payment-lines and statement sheets wait for typing to pause before asking for a preview.",
+        "LoanPlanner.kt: delay(200)" to "The planner's what-if waits for typing to pause before asking for the scenario's schedule.",
         "SmsImportScreen.kt: delay(1000)" to "A reading's elapsed time, counted each second.",
         "Toasts.kt: delay(6_000)" to "A fanned-out stack of toasts folds back once it's been left alone a while.",
         "Toasts.kt: delay(left)" to "A toast goes once its time on screen is up.",

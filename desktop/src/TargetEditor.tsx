@@ -235,7 +235,7 @@ function LinkedTarget({ category, budget, onClose }: { category: Category; budge
       <p className="help">{t("This category's target comes from its loan payment plan. Change the plan to change what it asks for.")}</p>
       <div className="button-row">
         {actions && accounts.map((a) => (
-          <button key={a.id} className="primary" onClick={() => { onClose(); actions.plan(a); }}>
+          <button key={a.id} className="primary" onClick={() => { onClose(); (actions.setup ?? actions.plan)(a); }}>
             {accounts.length > 1 ? t("Open planner for {account}", { account: a.name }) : t("Open planner")}
           </button>
         ))}
