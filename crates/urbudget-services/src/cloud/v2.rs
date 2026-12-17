@@ -2522,8 +2522,15 @@ async fn process_budget(
         } else if changed && (!local.accounts.is_empty() || !local.transactions.is_empty()) {
             store.backup()?;
         }
+        // Labels or names settled for this device: the cloud's version is kept, verified, as the
+        // newest backup before anything is saved or uploaded. A failure leaves both as they were.
+        let recovery = merged.needs_recovery_copy().then(|| merged.recovery_note()).flatten();
+        if recovery.is_some() {
+            store.sync_recovery_copy(&remote)?;
+        }
         store.save_sync_v2(&merged.budget, &status.token, &new_binding, intent.as_ref())?;
         outcome.notes = merged.notes;
+        outcome.notes.extend(recovery);
         outcome.state = if upload { "merged" } else { "downloaded" };
         Ok(())
     })?;

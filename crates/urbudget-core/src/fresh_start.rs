@@ -294,4 +294,51 @@ mod tests {
         loans::record(&mut next, &terms, "cash", 5000, "2026-10-20", "payment").unwrap();
         assert_eq!(next.transactions.len(), 2, "Retained imported interest also prevents a duplicate charge");
     }
+
+    /// Brief 01's preservation hooks: what the other owners keep through a Fresh Start stays,
+    /// beside each other, across two of them: unknown history keys and loan periods, subcategory
+    /// definitions and a kept line's label, F05 on an account, F11 on a category, a funded loan
+    /// goal and the format floor.
+    #[test]
+    fn two_fresh_starts_keep_every_new_feature_and_unknown_history_together() {
+        use crate::loan_records::tests::{plan, planned, transfer};
+        let mut b = planned(plan());
+        crate::reconciled::set(&mut b.accounts[0], true);
+        let auto = b.categories.iter_mut().find(|c| c.id == "auto").unwrap();
+        auto.extra.insert(crate::forecast_treatment::KEY.into(), json!("everyday"));
+        b.extra.insert(crate::subcategories::KEY.into(), json!([{"id":"sc-coffee","categoryId":"food","name":"Coffee"},{"id":"sc-old","categoryId":"food","name":"Old","archived":true}]));
+        let mut settled = transfer("jan", "2027-01-18", 45000);
+        settled.status = Cleared::Cleared;
+        settled.transfer_status = Some(Cleared::Cleared);
+        settled.extra.insert("loanAllocations".into(), json!([{"version":1,"loanAccountId":"car","kind":"installment","dueDate":"2027-01-20","amount":45000}]));
+        let mut pending = crate::domain::tests::purchase();
+        pending.id = "pending".into();
+        pending.account_id = b.accounts[0].id.clone();
+        pending.date = "2027-03-02".into();
+        pending.status = Cleared::Uncleared;
+        crate::subcategories::set_pair(&mut pending.splits[0], Some("food".into()), Some("sc-coffee".into()));
+        b.transactions.extend([settled, pending]);
+        b.extra.insert(KEY.into(), json!({"futureKey": {"kept": 1}}));
+        crate::format::raise_to_floor(&mut b, 2);
+        assert_eq!(b.schema_version, 3);
+        assert_eq!(crate::loan_records::inspect(&b), vec![]);
+        let once = create(&b, "Once", "2027-01-31").unwrap();
+        let twice = create(&once, "Twice", "2027-02-28").unwrap();
+        for next in [&once, &twice] {
+            assert_eq!(next.schema_version, 3);
+            assert!(crate::reconciled::protected(&next.accounts[0]));
+            let auto = next.categories.iter().find(|c| c.id == "auto").unwrap();
+            assert_eq!(auto.extra[crate::forecast_treatment::KEY], "everyday");
+            assert_eq!(auto.extra.get("goal"), b.categories.iter().find(|c| c.id == "auto").unwrap().extra.get("goal"));
+            assert_eq!(next.extra[crate::subcategories::KEY], b.extra[crate::subcategories::KEY]);
+            assert_eq!(next.extra["loans"], b.extra["loans"]);
+            let kept = next.transactions.iter().find(|t| t.id == "pending").unwrap();
+            assert_eq!(crate::subcategories::child_of(&kept.splits[0]), Some("sc-coffee"));
+            let history = &next.extra[KEY];
+            assert_eq!(history["futureKey"], json!({"kept": 1}));
+            assert_eq!(history["loanPeriods"].as_array().map(Vec::len), Some(1), "{history}");
+            assert_eq!(crate::loan_records::inspect(next), vec![]);
+        }
+        assert_eq!(once.extra[KEY], twice.extra[KEY]);
+    }
 }

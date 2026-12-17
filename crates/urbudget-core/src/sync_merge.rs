@@ -105,6 +105,12 @@ pub struct LabelLoss {
     pub remote: Value,
 }
 impl Merged {
+    /// The nonblocking note shown after a merge that kept this device's labels or names, once
+    /// the other version's recovery copy is in Backups.
+    pub fn recovery_note(&self) -> Option<String> {
+        let count = self.recovery.len();
+        (count > 0).then(|| t!("Two devices chose different subcategories or names for {count|# item|# items}. This device's choice was kept; the other device's is in a backup you can open from Backups.", count))
+    }
     /// Whether the incoming version must be kept before this result is saved.
     pub fn needs_recovery_copy(&self) -> bool {
         self.conflicts.is_empty() && !self.recovery.is_empty()
