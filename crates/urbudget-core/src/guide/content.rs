@@ -909,7 +909,7 @@ fn app(platform: Platform) -> Vec<Lesson> {
                     "suggest",
                     tr("Payees and rules can fill it in"),
                     if platform == Platform::Android {
-                        tr("A payee's default subcategory, or a rule's, fills in with the category. Bank texts show a rule's subcategory for you to keep, or to drop with No subcategory.")
+                        tr("A payee's default subcategory, or a rule's, fills in with the category. Bank texts show a rule's subcategory in the row's editor: keep it, pick another, or choose No subcategory.")
                     } else {
                         tr("A payee's default subcategory, or a rule's, fills in with the category. Change it like any other field.")
                     },
