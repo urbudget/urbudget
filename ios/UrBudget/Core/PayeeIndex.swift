@@ -166,6 +166,12 @@ enum PayeeChoices {
     /// Chosen by hand, even the category already showing: kept from then on. A clear is a choice too.
     static func picked(_ category: String, subcategory: String? = nil) -> Choice { Choice(category: category, provenance: "manual", subcategory: subcategory) }
 
+    /// Brief 03b's save-time hint: the engine reads it once, keeps a payee rule from filling the category, and never stores it.
+    static let keepCategory = "keepCategory"
+
+    /// Whether a new single-line entry's category was cleared on purpose, so it's saved with ``keepCategory``: a rule may still rename the payee.
+    static func clearedOnPurpose(_ c: Choice, isNew: Bool) -> Bool { isNew && c.provenance == "manual" && c.category.isEmpty }
+
     /// The direction, the account or a transfer changed: an untouched suggestion is looked up again
     /// for the payee committed last.
     static func reevaluated(_ c: Choice, _ key: String, _ choices: Projection?) -> Choice {

@@ -354,6 +354,12 @@ struct CategorySheet: View {
                     }
                 }
             }
+            // Request 35: this month's Spending by subcategory, beside Activity (which stays as the budget counts it).
+            if !editingAssigned && !payment && SubcategoryChoice.has(store.subcategories, parent: categoryId) {
+                ActivitySpendingSection(categoryId: categoryId, month: month, activity: total?.long("activity") ?? 0) { choice in
+                    transactions(RegisterTarget(category: categoryId, from: from, through: through, subcategory: choice.key))
+                }
+            }
             if let error { FormErrorView(message: error) }
             if editingAssigned {
                 Section {
@@ -1414,5 +1420,65 @@ private struct LinkedTargetPage: View {
         }
         .navigationTitle("Edit plan")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// This month's Spending by subcategory in a category's sheet (Request 35, plan section 4.2), from the
+/// engine's breakdown for the budget month across every account, with no report's exclusions.
+/// Activity above stays as the budget counts it; Spending is narrower, and what it leaves out is said.
+/// A row opens the register on that child's lines (the category's own for No subcategory) for the
+/// month, Spending on all of them: the register keeps the choice. Nothing per child but its spending.
+private struct ActivitySpendingSection: View {
+    @Environment(BudgetStore.self) private var store
+    var categoryId: String
+    var month: String
+    var activity: Int64
+    var open: (SubcategoryChoice) -> Void
+    @State private var spending = Loaded<ActivitySpending>()
+    @State private var attempt = 0
+
+    var body: some View {
+        let currency = store.currency
+        Section {
+            if let failed = spending.error, spending.value == nil {
+                FormErrorView(message: failed)
+                Button("Try again") { attempt += 1 }
+            } else if let shown = spending.value {
+                row(String(localized: "Spending"), shown.total, currency, bold: true) { open(.all) }
+                ForEach(shown.rows) { child in
+                    row(child.name, child.amount, currency, about: child.archived ? String(localized: "Archived") : nil) { open(child.choice) }
+                }
+            } else if spending.slow {
+                ProgressRow(text: nil)
+            }
+        } header: {
+            Text("Spending by subcategory")
+        } footer: {
+            if let shown = spending.value, spending.current, shown.excluded != 0 {
+                Text("Activity also counts \(money(shown.excluded, currency)) moved to or from investments, which Spending leaves out.")
+            }
+        }
+        .heldStill(spending.held)
+        .loadPage("category.spending", scope: "\(categoryId)|\(month)", version: store.version, attempt: attempt, into: $spending) {
+            let json = try await store.query("subcategoryBreakdown", ReportMath.activitySpendingRequest(parent: categoryId, month: month))
+            return ReportMath.activitySpending(json, activity: activity)
+        }
+    }
+
+    private func row(_ name: String, _ amount: Int64, _ currency: String, about: String? = nil, bold: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).fontWeight(bold ? .semibold : .regular).lineLimit(2)
+                    if let about { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
+                }
+                Spacer(minLength: 10)
+                Text(money(amount, currency)).fontWeight(bold ? .semibold : .regular).monospacedDigit().lineLimit(1)
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+            }
+            .foregroundStyle(Color.primary)
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
     }
 }

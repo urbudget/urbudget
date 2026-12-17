@@ -1330,8 +1330,11 @@ private struct ReportPage: View {
             .environment(\.reportFiguresFor, held.map { ReportForecastAsked($0.scope.data).hashValue } ?? 0)
     }
 
+    /// A category opened for one month (Over time's pinned month) reads that month's lines, breakdown and
+    /// export alone; every other drill reads the report's months.
     private func drillRequest(_ key: ReportKey, _ target: ReportDrillTarget) -> ReportDrillRequest {
-        ReportDrillRequest(from: key.from, to: key.to, accounts: key.accounts, categories: key.categories, target: target)
+        let months = ReportMath.drillMonths(target)
+        return ReportDrillRequest(from: months?.from ?? key.from, to: months?.to ?? key.to, accounts: key.accounts, categories: key.categories, target: target)
     }
 
     private func actions(_ key: ReportKey, proxy: ScrollViewProxy) -> ReportActions {

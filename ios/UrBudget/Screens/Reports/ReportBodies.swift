@@ -203,7 +203,7 @@ struct ReportBodyView: View {
         switch report {
         case .categories(let model): ReportCategoryBody(model: model, actions: actions, byCategory: $byCategory)
         case .payees(let model): ReportPayeeBody(model: model, actions: actions, rows: payees, query: $payeeQuery)
-        case .trends(let model): ReportOverTimeBody(model: model, byGroup: $byGroup)
+        case .trends(let model): ReportOverTimeBody(model: model, actions: actions, byGroup: $byGroup)
         case .calendar(let model): ReportCalendarBody(model: model, actions: actions)
         case .incomeExpense(let model): ReportIncomeExpenseBody(model: model)
         case .income(let model): ReportIncomeBody(model: model, actions: actions)
@@ -413,6 +413,7 @@ private struct PickedPayee: View {
 
 private struct ReportOverTimeBody: View {
     var model: ReportOverTimeModel
+    var actions: ReportActions
     @Binding var byGroup: Bool
 
     @State private var pin: String?
@@ -432,6 +433,15 @@ private struct ReportOverTimeBody: View {
             .padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Spending by month"))
+        }
+        // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+        if let pin, let picked = model.monthCategories[pin], !picked.isEmpty {
+            Section {
+                ReportFigureList(rows: picked, link: { $0.drill.map(actions.drill) })
+            } header: {
+                ReportSectionHeader(title: String(localized: "Spending by category"),
+                                    aside: model.chart.keys.firstIndex(of: pin).flatMap { model.chart.titles.indices.contains($0) ? model.chart.titles[$0] : nil } ?? ReportMath.monthName(pin))
+            }
         }
         Section {
             ReportFigureList(rows: model.rows)
