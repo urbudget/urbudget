@@ -2068,6 +2068,7 @@ export function Register({
               budget={budget}
               expense={expense}
               load={(signal) => api.reimbursement(budget, expense.id, signal)}
+              preview={(request) => api.reimbursementPreview(budget, request)}
               record={async (request) => {
                 await transform((b) => api.reimburse(b, request));
                 setReimbursing(null);
