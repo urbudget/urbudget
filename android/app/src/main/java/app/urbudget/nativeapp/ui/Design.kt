@@ -330,12 +330,12 @@ internal fun SheetHeader(title: String, onCancel: (() -> Unit)?, confirm: String
             onCancel != null && (confirm != null || cancelFirst) -> TextButton(onCancel, Modifier.align(Alignment.CenterStart)) { Text(stringResource(R.string.common_cancel), color = ur.accent, fontWeight = FontWeight.Normal) }
         }
         if (help != null) TitleWithHelp(96.dp, Modifier.align(Alignment.Center).fillMaxWidth(), title = {
-            Text(Money.own(title), style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }) { FormHelpButton(help) }
-        else Text(Money.own(title), Modifier.align(Alignment.Center).padding(horizontal = 96.dp), style = MaterialTheme.typography.titleMedium, color = ur.text,
+        else Text(Money.own(title), Modifier.align(Alignment.Center).padding(horizontal = 96.dp).spokenAmounts(title), style = MaterialTheme.typography.titleMedium, color = ur.text,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         if (confirm != null && onConfirm != null) TextButton(onConfirm, Modifier.align(Alignment.CenterEnd), enabled = enabled) {
-            Text(confirm, color = if (enabled) ur.accent else ur.muted, fontWeight = FontWeight.Bold)
+            Text(confirm, Modifier.spokenAmounts(confirm), color = if (enabled) ur.accent else ur.muted, fontWeight = FontWeight.Bold)
         } else if (onCancel != null && !cancelFirst) TextButton(onCancel, Modifier.align(Alignment.CenterEnd)) { Text(stringResource(R.string.common_done), color = ur.accent, fontWeight = FontWeight.Bold) }
     }
 }
@@ -369,7 +369,7 @@ internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier
             disabledContainerColor = ur.zeroSoft, disabledContentColor = ur.muted),
         contentPadding = PaddingValues(horizontal = 22.dp)) {
         if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(text, Modifier.spokenAmounts(text), fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
 
@@ -380,7 +380,7 @@ internal fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifi
         border = BorderStroke(1.dp, ur.borderStrong), colors = ButtonDefaults.outlinedButtonColors(containerColor = ur.surface, contentColor = color),
         contentPadding = PaddingValues(horizontal = 18.dp)) {
         if (icon != null) { Icon(icon, null, Modifier.size(19.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(text, fontWeight = FontWeight.SemiBold)
+        Text(text, Modifier.spokenAmounts(text), fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -429,7 +429,7 @@ internal fun PhoneTopBar(title: String? = null, subtitle: String? = null, onBack
                     BasicText(Money.own(title), style = style.merge(TextStyle(color = ur.text)), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         autoSize = TextAutoSize.StepBased(minFontSize = minOf(size.value, 18f).sp, maxFontSize = size, stepSize = 1.sp))
                 }
-                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             actions()
             // Search UrBudget (Request 57): the last place on every browsing bar, after ⋯.
@@ -463,7 +463,8 @@ internal fun AvailablePill(amount: Long, currency: String, status: String, modif
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier)
         .padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         if (status == "credit") { Icon(Icons.Outlined.CreditCard, null, Modifier.size(13.dp), tint = colors.content); Spacer(Modifier.width(4.dp)) }
-        Text(money(amount, currency), color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
+        val shown = money(amount, currency)
+        Text(shown, Modifier.spokenAmounts(shown), color = colors.content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
     }
 }
 
@@ -520,10 +521,10 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // A name the person gave (an account, a payee) keeps its own direction in Arabic.
-                Text(Money.own(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
             }
-            if (value != null) Text(value, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
+            if (value != null) Text(value, Modifier.padding(start = 10.dp).spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
             trailing?.let { Box(Modifier.padding(start = 10.dp)) { it() } }
             if (chevron) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.muted)
         }
@@ -547,7 +548,7 @@ internal fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Uni
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled) { onChange(!checked) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onChange, enabled = enabled, colors = CheckboxDefaults.colors(checkedColor = ur.accent))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = ur.text)
+        Text(text, Modifier.spokenAmounts(text), style = MaterialTheme.typography.bodyMedium, color = ur.text)
     }
 }
 
@@ -615,7 +616,7 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
 internal fun TagChip(text: String, modifier: Modifier = Modifier, fill: Color = ur.zeroSoft, color: Color = ur.text, icon: ImageVector? = null) {
     Row(modifier.heightIn(min = 26.dp).clip(RoundedCornerShape(8.dp)).background(fill).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, null, Modifier.size(14.dp), tint = color); Spacer(Modifier.width(4.dp)) }
-        Text(Money.own(text), color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(Money.own(text), Modifier.spokenAmounts(text), color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -624,7 +625,7 @@ internal fun TagChip(text: String, modifier: Modifier = Modifier, fill: Color = 
 internal fun SmallAction(text: String, onClick: () -> Unit, primary: Boolean = false) {
     Box(Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(16.dp)).background(if (primary) ur.accentSoft else ur.zeroSoft)
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = if (primary) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, Modifier.spokenAmounts(text), color = if (primary) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -635,7 +636,7 @@ internal fun FilterPill(text: String, active: Boolean, onClick: () -> Unit, icon
         .border(1.dp, if (active) ur.accent.copy(alpha = .35f) else ur.border, RoundedCornerShape(17.dp))
         .clickable(onClick = onClick).padding(horizontal = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) { Icon(icon, null, Modifier.size(16.dp), tint = if (active) ur.accent else ur.text2); Spacer(Modifier.width(5.dp)) }
-        Text(text, color = if (active) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, Modifier.spokenAmounts(text), color = if (active) ur.accent else ur.text2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -690,7 +691,7 @@ internal fun FlagDot(color: String, modifier: Modifier = Modifier, size: Dp = 12
 internal fun Figure(label: String, value: String, modifier: Modifier = Modifier, color: Color = ur.text, alignEnd: Boolean = false, lines: Int = 1) {
     Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
         Text(Money.own(label), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1)
-        Text(value, style = MaterialTheme.typography.titleMedium.merge(Tabular), color = color, maxLines = lines)
+        Text(value, Modifier.spokenAmounts(value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = color, maxLines = lines)
     }
 }
 
@@ -710,7 +711,7 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, tone: String = 
         Icon(icon, null, Modifier.padding(top = if (below) 4.dp else 0.dp).size(20.dp), tint = ink)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(text, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = ur.text)
+            Text(text, Modifier.padding(vertical = 4.dp).spokenAmounts(text), style = MaterialTheme.typography.bodyMedium, color = ur.text)
             if (below && onAction != null) TextButton(onAction, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)) {
                 Text(shown!!, color = ink, fontWeight = FontWeight.Bold)
             }

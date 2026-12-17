@@ -202,7 +202,8 @@ internal fun LearnScreen(start: String, currency: String, practice: (String?) ->
         val tour = lesson.tour
         // The minute lesson goes by the name Learn's Start here and the first screen give it.
         val title = if (lesson.id == GuideMemory.MINUTE_LESSON) stringResource(R.string.guide_lesson) else lesson.title
-        LessonPlayer(lesson, title, { money(it, currency) }, stringResource(R.string.common_done), close = close, finish = close,
+        // A lesson's figures are made up, not the budget's: shown even while amounts are hidden (AmountPrivacy), as LessonScreen does.
+        LessonPlayer(lesson, title, { Money.exact(it, currency) }, stringResource(R.string.common_done), close = close, finish = close,
             extra = when {
                 // A preview from search starts nothing.
                 preview -> null
@@ -546,7 +547,7 @@ internal fun AddsUpCard(explanation: Explanation?, currency: String, month: Stri
             Hairline(Modifier.padding(vertical = 6.dp))
             AddsUpLine(shown.total.label, shown.total.amount, currency, total = true)
             shown.says.forEach { said ->
-                Text(phraseText(said, currency, month), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = ur.text)
+                phraseText(said, currency, month).let { Text(it, Modifier.padding(top = 8.dp).spokenAmounts(it), style = MaterialTheme.typography.bodyMedium, color = ur.text) }
             }
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 shown.action?.let { action -> SecondaryButton(action.label, { act(action) }, Modifier.testTag("guide-adds-up-action")) }
@@ -563,7 +564,8 @@ private fun AddsUpLine(label: String, amount: Long, currency: String, total: Boo
     Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 10.dp), style = MaterialTheme.typography.bodyMedium, color = if (total) ur.text else ur.text2,
             fontWeight = if (total) FontWeight.Bold else FontWeight.Normal)
-        Text(money(amount, currency), style = MaterialTheme.typography.bodyMedium.merge(Tabular), maxLines = 1,
+        val shown = money(amount, currency)
+        Text(shown, Modifier.spokenAmounts(shown), style = MaterialTheme.typography.bodyMedium.merge(Tabular), maxLines = 1,
             fontWeight = if (total) FontWeight.ExtraBold else FontWeight.SemiBold, color = if (total && amount < 0) ur.negative else ur.text)
     }
 }
@@ -682,7 +684,7 @@ internal fun JourneyCard(journey: Journey, currency: String, act: (Milestone, Ti
                     Text(stringResource(R.string.guide_first_month_done), Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold, color = ur.text)
                 }
-                journey.summary?.let { Text(phraseText(it, currency), style = MaterialTheme.typography.bodyMedium, color = ur.text2) }
+                journey.summary?.let { phraseText(it, currency).let { said -> Text(said, Modifier.spokenAmounts(said), style = MaterialTheme.typography.bodyMedium, color = ur.text2) } }
                 PrimaryButton(stringResource(R.string.common_done), hide, Modifier.align(Alignment.End).testTag("guide-journey-done"))
             }
             return@ListCard
@@ -779,7 +781,7 @@ internal fun CheckinSheet(budget: JSONObject, vm: BudgetViewModel, act: (Checkin
                         DoneTick(step.done, index + 1, stringResource(R.string.common_done))
                         Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(step.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (step.done) ur.text2 else ur.text)
-                            Text(phraseText(step.detail, currency), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                            phraseText(step.detail, currency).let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodyMedium, color = ur.text2) }
                             if (!step.done && (step.action != null || step.other != null)) {
                                 FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
                                     itemVerticalAlignment = Alignment.CenterVertically) {
@@ -794,7 +796,7 @@ internal fun CheckinSheet(budget: JSONObject, vm: BudgetViewModel, act: (Checkin
             }
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ur.positiveSoft).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.EventAvailable, null, Modifier.size(20.dp), tint = ur.positive)
-                Text(phraseText(checkin.closing, currency), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = ur.text)
+                phraseText(checkin.closing, currency).let { closing -> Text(closing, Modifier.padding(start = 10.dp).spokenAmounts(closing), style = MaterialTheme.typography.bodyMedium, color = ur.text) }
             }
             PrimaryButton(stringResource(R.string.common_done), close, Modifier.fillMaxWidth().testTag("guide-checkin-done"))
         }

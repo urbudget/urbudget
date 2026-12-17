@@ -125,7 +125,7 @@ func registerLines(_ entries: [RegisterIndex.Entry], account: String, budget: JS
             id: entry.id, date: entry.date,
             payee: !transferId.isEmpty ? transferLabel(amount: amount, otherAccount?.text("name")) : (t.text("payee").isEmpty ? String(localized: "No payee") : t.text("payee")),
             transfer: !transferId.isEmpty, card: !transferId.isEmpty && otherAccount?.text("kind") == "credit", otherAccount: other,
-            amount: amount, amountText: AppLanguage.leftToRight((amount > 0 ? "+" : "") + money(amount, currency)), chips: chips,
+            amount: amount, amountText: Money.plus(amount, currency: currency), chips: chips,
             accountName: account.isEmpty ? accounts[t.text("accountId")]?.text("name") ?? "" : "",
             memo: registerMemo(t, account: account),
             cleared: statuses.first ?? entry.status, future: entry.date > today,
@@ -839,7 +839,7 @@ struct TransactionsList: View {
             return !target.account.isEmpty && t.text("transferAccountId") == target.account ? -t.long("amount") : t.long("amount")
         }
         let incoming = soon.filter { $0 > 0 }.reduce(0, +), outgoing = soon.filter { $0 < 0 }.reduce(0, +)
-        let figures = [incoming != 0 ? AppLanguage.leftToRight("+" + money(incoming, currency)) : nil,
+        let figures = [incoming != 0 ? Money.plus(incoming, currency: currency) : nil,
                        outgoing != 0 ? AppLanguage.leftToRight(money(outgoing, currency)) : nil].compactMap { $0 }
         return Button { withAnimation { scheduledOpen.toggle() } } label: {
             HStack(spacing: 6) {
@@ -848,7 +848,7 @@ struct TransactionsList: View {
                 Text("Scheduled · \(schedules.count)").font(.body.weight(.bold)).foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 if !figures.isEmpty {
-                    Text("30 days: \(figures.joined(separator: "  "))").font(.subheadline.weight(.semibold)).monospacedDigit()
+                    Text(amounts: String(localized: "30 days: \(figures.joined(separator: "  "))")).font(.subheadline.weight(.semibold)).monospacedDigit()
                         .foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
@@ -912,7 +912,7 @@ struct TransactionsList: View {
                 Section {
                     HStack {
                         Image(systemName: "line.3.horizontal.decrease.circle.fill").foregroundStyle(Color.urAccent)
-                        Text(filterLine).font(.subheadline).lineLimit(2)
+                        Text(amounts: filterLine).font(.subheadline).lineLimit(2)
                         Spacer()
                         Button("Clear") { clearFilters() }.font(.subheadline.weight(.semibold)).buttonStyle(.borderless)
                     }
@@ -1055,10 +1055,13 @@ struct TransactionsList: View {
         }
     }
 
+    /// The amounts as typed (or a saved view's), the mask for each while amounts are hidden.
     private var amountRange: String {
-        if minimum.isEmpty { return String(localized: "Up to \(maximum)") }
-        if maximum.isEmpty { return String(localized: "At least \(minimum)") }
-        return String(localized: "\(minimum) to \(maximum)")
+        let hidden = AmountPrivacy.shared.hidden
+        let low = hidden ? AmountPrivacy.mask : minimum, high = hidden ? AmountPrivacy.mask : maximum
+        if minimum.isEmpty { return String(localized: "Up to \(high)") }
+        if maximum.isEmpty { return String(localized: "At least \(low)") }
+        return String(localized: "\(low) to \(high)")
     }
 
     private func categoryName(_ id: String) -> String {
@@ -1594,7 +1597,7 @@ private struct TransactionRow: View, Equatable {
                     Text(line.payee).font(.body.weight(.semibold)).lineLimit(1)
                         .foregroundStyle(line.approved ? .primary : Color.urAccent)
                     Spacer(minLength: 8)
-                    Text(line.amountText).figure(17, weight: .semibold).lineLimit(1).layoutPriority(1)
+                    Text(amounts: line.amountText).figure(17, weight: .semibold).lineLimit(1).layoutPriority(1)
                         .foregroundStyle(line.amount > 0 ? Color.urPositive : .primary)
                     // Cleared sits beside the amount it's about, and a tap changes it.
                     if selecting || line.cleared == "reconciled" {
@@ -1694,7 +1697,7 @@ private struct ScheduleLine: View {
                 Text(title(t))
                     .font(.body.weight(.semibold)).foregroundStyle(Color.secondary).lineLimit(1)
                 Spacer()
-                Text(AppLanguage.leftToRight((amount > 0 ? "+" : "") + money(amount, currency))).figure(17, weight: .semibold)
+                Text(amounts: Money.plus(amount, currency: currency)).figure(17, weight: .semibold)
                     .foregroundStyle(amount > 0 ? Color.urPositive : .secondary)
             }
             HStack(spacing: 8) {
@@ -1794,11 +1797,11 @@ private struct AccountSummary: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Working balance").font(.footnote).foregroundStyle(Color.secondary)
-                Text(money(balance, currency)).font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                Text(amounts: money(balance, currency)).font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                     .foregroundStyle(balance < 0 ? Color.urNegative : .primary)
                 // A card with a limit: what can still be spent on it.
                 if total != nil, let left = AccountTypes.creditLeft(account, balance: balance) {
-                    Text("Credit left: \(money(left, currency))").font(.footnote).monospacedDigit()
+                    Text(amounts: String(localized: "Credit left: \(money(left, currency))")).font(.footnote).monospacedDigit()
                         .foregroundStyle(left < 0 ? Color.urNegative : Color.secondary)
                 }
             }
@@ -1902,13 +1905,13 @@ private struct RegisterLoanCard: View {
             if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject {
                 let open = quote["firstOpen"]
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
-                    if let funding = LoanQuote.funding(quote, currency) { Text(funding).foregroundStyle(Color.secondary) }
+                    Text(amounts: LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
+                    if let funding = LoanQuote.funding(quote, currency) { Text(amounts: funding).foregroundStyle(Color.secondary) }
                 }
                 .font(.footnote)
             }
             if paidOff && owedNow < 0 {
-                Text("\(money(-owedNow, currency)) more was paid than owed: a credit on this loan.").font(.footnote)
+                Text(amounts: String(localized: "\(money(-owedNow, currency)) more was paid than owed: a credit on this loan.")).font(.footnote)
             }
             if let quote, !quote.rows("repairs").isEmpty || !quote.rows("reviews").isEmpty {
                 Label("Needs a look: open Loan details & payoff.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.urWarning)

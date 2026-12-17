@@ -640,7 +640,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 RoundIconButton(Icons.Outlined.Close, stringResource(R.string.selection_end), { selected = emptySet() })
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(countText(R.plurals.transactions_selected, if (selecting) selected.size else lastSelection.count), style = MaterialTheme.typography.headlineSmall, color = ur.text)
-                    Text(money(if (selecting) selectedTotal else lastSelection.total, currency), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted)
+                    val selectedSum = money(if (selecting) selectedTotal else lastSelection.total, currency)
+                    Text(selectedSum, Modifier.spokenAmounts(selectedSum), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted)
                 }
                 // All of the lines as they are, not as they were while new ones are worked out.
                 TextButton({ selected = if (allSelected) emptySet() else visibleIds.toSet() }, enabled = page.current) {
@@ -931,7 +932,7 @@ internal fun Band(text: String, trailing: String? = null, open: Boolean? = null,
             if (open != null) Icon(if (open) Icons.Outlined.ExpandMore else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(end = 6.dp).size(20.dp), tint = ur.muted)
             // The title keeps its line; figures beside it in a narrow pane wrap onto a second line of their own.
             Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            trailing?.let { Text(it, Modifier.weight(1f).padding(start = 12.dp), color = ur.muted, fontWeight = FontWeight.SemiBold, style = Tabular, textAlign = TextAlign.End, maxLines = 2) }
+            trailing?.let { Text(it, Modifier.weight(1f).padding(start = 12.dp).spokenAmounts(it), color = ur.muted, fontWeight = FontWeight.SemiBold, style = Tabular, textAlign = TextAlign.End, maxLines = 2) }
         }
         Hairline()
     }
@@ -962,7 +963,7 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
                     val payeeInk by animateColorAsState(if (!approved) ur.accent else ur.text, tween(260), label = "payee")
                     Text(Money.own(line.payee), Modifier.weight(1f), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = payeeInk)
-                    Text(line.amountText, Modifier.padding(start = 8.dp), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
+                    Text(line.amountText, Modifier.padding(start = 8.dp).spokenAmounts(line.amountText), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
                         color = if (line.amount > 0) ur.positive else ur.text, style = Tabular, maxLines = 1)
                     // Cleared sits beside the amount it's about, in a column of its own.
                     ClearedMark(line.cleared, Modifier.padding(start = 6.dp).testTag("tx-cleared:${line.id}"), onClick = if (selecting || line.cleared == "reconciled") null else toggleCleared)
@@ -1034,7 +1035,8 @@ private fun ScheduleLine(schedule: JSONObject, budget: JSONObject, categories: M
             Icon(Icons.Outlined.Repeat, null, Modifier.size(18.dp), tint = ur.muted)
             Text(t.text("payee").ifBlank { transferName?.let { stringResource(R.string.transfer_to_account, it) } ?: stringResource(R.string.schedule_unnamed_short) },
                 Modifier.weight(1f).padding(start = 8.dp), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, color = ur.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(Money.signed(amount, currency), Modifier.padding(end = 10.dp), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
+            val shownAmount = Money.signed(amount, currency)
+            Text(shownAmount, Modifier.padding(end = 10.dp).spokenAmounts(shownAmount), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
                 color = if (amount > 0) ur.positive else ur.text2, style = Tabular)
         }
         Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1067,7 +1069,8 @@ private fun AccountSummaryCard(account: JSONObject, total: JSONObject?, currency
                                modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.account_working_balance), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-        Text(money(total?.optLong("balance") ?: 0, currency), fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, style = Tabular,
+        val working = money(total?.optLong("balance") ?: 0, currency)
+        Text(working, Modifier.spokenAmounts(working), fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, style = Tabular,
             color = if ((total?.optLong("balance") ?: 0) < 0) ur.negative else ur.text)
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Figure(stringResource(R.string.balance_cleared), money(total?.optLong("cleared") ?: 0, currency))
@@ -1664,11 +1667,11 @@ private fun ReimburseRow(title: String, detail: String?, button: Boolean, onClic
         if (button) {
             // The action keeps its word; what has come back takes the rest of the line.
             Text(title, Modifier.padding(start = 14.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.accent, maxLines = 1)
-            Text(detail.orEmpty(), Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = ur.positive,
+            Text(detail.orEmpty(), Modifier.weight(1f).padding(start = 10.dp).spokenAmounts(detail), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = ur.positive,
                 textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
         } else Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1) }
+            detail?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1) }
         }
         if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.muted)
     }
@@ -1735,8 +1738,9 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
                                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = ur.muted)
                             }
                             Box(Modifier.width(124.dp).padding(start = 6.dp)) {
-                                Field(part.amount, { value -> change(index) { it.copy(amount = value, auto = false) } }, stringResource(R.string.amount_label), numeric = true, ltr = true,
-                                    modifier = Modifier.testTag("split-amount:$index"))
+                                // A saved line's figure, or one worked out from the total, is masked until shown while amounts are hidden.
+                                PrivateAmountField(part.amount, { value -> change(index) { it.copy(amount = value, auto = false) } }, stringResource(R.string.amount_label),
+                                    Modifier.testTag("split-amount:$index"))
                             }
                             IconButton({
                                 val rest = rows.filterIndexed { i, _ -> i != index }

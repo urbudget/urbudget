@@ -92,15 +92,15 @@ private fun SmsSetupRow(c: SmsSetupCandidate, plan: SmsSetupPlan, opening: SmsOp
                     Text(Money.own(plan.name) + " · " + typeName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = ur.text,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val start = smsSetupStart(smsSetupMembers(c.key, candidates, plans))
-                    Text(stringResource(R.string.sms_setup_opening, Money.date(start), money(smsSetupBalance(plan, opening), currency)),
-                        Modifier.testTag("sms-setup-opening:$tag"), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.text2)
+                    val starts = stringResource(R.string.sms_setup_opening, Money.date(start), money(smsSetupBalance(plan, opening), currency))
+                    Text(starts, Modifier.testTag("sms-setup-opening:$tag").spokenAmounts(starts), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.text2)
                     val how = when {
                         plan.opening != null -> null
                         AccountTypes.isLiability(plan.type) -> stringResource(R.string.sms_setup_owed_help)
                         opening != null -> stringResource(R.string.sms_setup_opening_from, Money.date(opening.date), money(opening.given, currency))
                         else -> stringResource(R.string.sms_setup_opening_none)
                     }
-                    how?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted) }
+                    how?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
                 }
                 Text(stringResource(R.string.sms_setup_change), Modifier.padding(start = 10.dp), color = ur.accent, fontWeight = FontWeight.SemiBold)
             }
@@ -134,10 +134,11 @@ internal fun SmsSetupDialog(plan: SmsSetupPlan, shown: Long, currency: String, c
     }) {
         Field(name, { name = it }, stringResource(R.string.account_name))
         Choice(stringResource(R.string.account_type), type, types) { type = it }
-        Field(balance, { balance = it }, stringResource(R.string.sms_new_account_balance, currency), numeric = true)
+        // The balance the texts give and a saved limit are the budget's figures: masked until shown while amounts are hidden.
+        PrivateAmountField(balance, { balance = it }, stringResource(R.string.sms_new_account_balance, currency), ltr = false)
         Text(stringResource(if (AccountTypes.isLiability(type)) R.string.account_owed_negative else R.string.sms_new_account_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         if (credit) {
-            Field(limit, { limit = it }, stringResource(R.string.account_credit_limit, currency), numeric = true)
+            PrivateAmountField(limit, { limit = it }, stringResource(R.string.account_credit_limit, currency), ltr = false)
             Text(stringResource(R.string.sms_setup_limit_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         }
         FormError(error)

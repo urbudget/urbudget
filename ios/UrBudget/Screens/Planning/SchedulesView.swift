@@ -213,7 +213,7 @@ struct SchedulesView: View {
                     Text(item.subtitle).font(.footnote).foregroundStyle(item.due ? Color.urWarning : .secondary).lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                Text(AppLanguage.leftToRight((item.amount > 0 ? "+" : "") + money(item.amount, currency))).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold)
+                Text(amounts: Money.plus(item.amount, currency: currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold)
                     .foregroundStyle(item.amount > 0 ? Color.urPositive : .primary)
             }
             .opacity(item.paused || item.next.isEmpty ? 0.6 : 1)

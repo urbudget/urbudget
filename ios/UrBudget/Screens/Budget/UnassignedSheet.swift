@@ -82,7 +82,7 @@ struct UnassignedSheet: View {
             AppList {
                 Section {
                     VStack(spacing: 4) {
-                        Text(money(rta, currency)).font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                        Text(amounts: money(rta, currency)).font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                             .foregroundStyle(rta > 0 ? Color.urPositive : rta < 0 ? Color.urNegative : .primary)
                         Text(rta > 0 ? "Unassigned: ready for a job" : rta < 0 ? "More is assigned than you have"
                              : budget.rows("accounts").isEmpty ? "No money in yet" : "All of it is assigned")
@@ -298,7 +298,7 @@ private struct QuickModeRow: View {
             Text(mode.hint).font(.footnote).foregroundStyle(Color.secondary)
         }
         // The figures of all the options arrive together: set plainly, not rolled digit by digit.
-        let value = Text(outcomeText)
+        let value = Text(amounts: outcomeText)
             .monospacedDigit()
             .foregroundStyle(outcome == nil || outcome == 0 ? Color.secondary : outcome! > 0 ? Color.urPositive : Color.urNegative)
         // Always a link, turned off when it would change nothing, so the row keeps its shape (and
@@ -312,7 +312,7 @@ private struct QuickModeRow: View {
     private var outcomeText: String {
         guard let outcome else { return "…" }
         if idle { return String(localized: "No change") }
-        return AppLanguage.leftToRight((outcome > 0 ? "+" : "") + money(outcome, currency))
+        return Money.plus(outcome, currency: currency)
     }
 }
 
@@ -503,7 +503,7 @@ private struct QuickAssignPreview: View {
         } footer: {
             if funding.long("protected") > 0 {
                 let held = money(funding.long("protected"), currency), safe = money(funding.long("capacity"), currency)
-                Text("\(held) of Unassigned is held for what later months already have assigned, so \(safe) can be assigned safely now.")
+                Text(amounts: String(localized: "\(held) of Unassigned is held for what later months already have assigned, so \(safe) can be assigned safely now."))
             }
         }
     }
@@ -532,7 +532,7 @@ private struct QuickAssignPreview: View {
         Section {
             ForEach(rows) { row in
                 let change = row.after - row.before
-                ValueRow(title: row.name, value: AppLanguage.leftToRight((change > 0 ? "+" : "") + money(change, currency)),
+                ValueRow(title: row.name, value: Money.plus(change, currency: currency),
                          subtitle: rowDetail(row, currency: currency), color: change > 0 ? .urPositive : .urNegative)
             }
         }

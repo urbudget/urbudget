@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.Investments
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
@@ -265,6 +266,8 @@ private fun PositionsFileSheet(account: JSONObject, uri: Uri, budget: JSONObject
                         val symbol = position.text("symbol").takeIf { position.text("name").isNotBlank() && it.isNotBlank() && it.length <= 12 }
                         val quantity = position.text("quantity"); val price = position.text("price")
                         val amount = when {
+                            // Quantity times price is the holding's worth: masked while amounts are hidden, as HoldingsPage.line is.
+                            quantity.isNotBlank() && price.isNotBlank() && AmountPrivacy.hidden -> AmountPrivacy.MASK
                             quantity.isNotBlank() && price.isNotBlank() -> "${Investments.plain(quantity)} × ${Investments.plain(price)}"
                             quantity.isNotBlank() -> Investments.plain(quantity)
                             else -> null
@@ -313,9 +316,10 @@ private fun TypedValueSheet(account: JSONObject, budget: JSONObject, vm: BudgetV
         FormError(error)
         Field(value, { value = it }, stringResource(R.string.ibkr_value), numeric = true, ltr = true)
         DateField(date, { date = it }, stringResource(R.string.holdings_value_on))
-        if (known != null && (known.optJSONArray("values")?.length() ?: 0) > 0) Text(
-            stringResource(R.string.holdings_value_last, money(known.optLong("total"), currency), Money.date(known.text("asOf"))),
-            style = MaterialTheme.typography.bodySmall, color = ur.muted)
+        if (known != null && (known.optJSONArray("values")?.length() ?: 0) > 0) {
+            val last = stringResource(R.string.holdings_value_last, money(known.optLong("total"), currency), Money.date(known.text("asOf")))
+            Text(last, Modifier.spokenAmounts(last), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+        }
         Text(stringResource(R.string.holdings_balance_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
     }
 }

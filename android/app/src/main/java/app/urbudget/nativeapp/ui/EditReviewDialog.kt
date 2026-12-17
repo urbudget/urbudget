@@ -2,6 +2,7 @@ package app.urbudget.nativeapp.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -10,10 +11,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.EditReview
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PendingReview
@@ -81,7 +84,14 @@ private fun ReconciledChanges(impact: JSONObject, currency: String) {
     val changes = remember(impact) { impact.optJSONArray("changes")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty() }
     val names = remember(accounts) { accounts.associate { it.optString("accountId") to it.optString("name") } }
     val counts = remember(changes) { changes.groupingBy { it.optString("transactionId") }.eachCount() }
+    // Hidden amounts (AmountPrivacy): the entries' and balances' figures show, exactly, with this review's eye.
+    val reveal = rememberAmountReveal()
+    val amount: (Long) -> String = if (reveal.revealed) { cents -> Money.exact(cents, currency) } else { cents -> Money.format(cents, currency) }
     Text(stringResource(R.string.review_reconciled_intro))
+    if (AmountPrivacy.hidden) Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.privacy_compare_hidden), Modifier.weight(1f), color = ur.muted)
+        AmountRevealButton(reveal)
+    }
     for (change in changes) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val posting = change.optJSONObject("after") ?: change.optJSONObject("before") ?: JSONObject()
         val side = change.optString("side")
@@ -91,26 +101,27 @@ private fun ReconciledChanges(impact: JSONObject, currency: String) {
         Text(change.optString("payee").ifBlank { stringResource(R.string.review_no_payee) }, fontWeight = FontWeight.Bold)
         val place = listOf(names[posting.optString("accountId")].orEmpty(), sideName).filter { it.isNotBlank() }.joinToString(" · ")
         if (place.isNotBlank()) Text(place, style = MaterialTheme.typography.bodySmall, color = ur.muted)
-        Text(stringResource(R.string.review_before, describe(change.optJSONObject("before"), currency)), style = MaterialTheme.typography.bodyMedium.merge(Tabular))
-        Text(stringResource(R.string.review_after, change.optJSONObject("after")?.let { describe(it, currency) } ?: stringResource(R.string.review_deleted)),
-            style = MaterialTheme.typography.bodyMedium.merge(Tabular))
+        val before = stringResource(R.string.review_before, describe(change.optJSONObject("before"), amount))
+        val after = stringResource(R.string.review_after, change.optJSONObject("after")?.let { describe(it, amount) } ?: stringResource(R.string.review_deleted))
+        Text(before, Modifier.spokenAmounts(before), style = MaterialTheme.typography.bodyMedium.merge(Tabular))
+        Text(after, Modifier.spokenAmounts(after), style = MaterialTheme.typography.bodyMedium.merge(Tabular))
     }
     for (account in accounts) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(account.optString("name"), fontWeight = FontWeight.Bold)
-        Text(stringResource(R.string.review_balance, Money.format(account.optLong("balanceBefore"), currency), Money.format(account.optLong("balanceAfter"), currency)),
-            style = MaterialTheme.typography.bodyMedium.merge(Tabular))
-        Text(stringResource(R.string.review_cleared, Money.format(account.optLong("clearedBefore"), currency), Money.format(account.optLong("clearedAfter"), currency)),
-            style = MaterialTheme.typography.bodyMedium.merge(Tabular))
+        val balance = stringResource(R.string.review_balance, amount(account.optLong("balanceBefore")), amount(account.optLong("balanceAfter")))
+        val cleared = stringResource(R.string.review_cleared, amount(account.optLong("clearedBefore")), amount(account.optLong("clearedAfter")))
+        Text(balance, Modifier.spokenAmounts(balance), style = MaterialTheme.typography.bodyMedium.merge(Tabular))
+        Text(cleared, Modifier.spokenAmounts(cleared), style = MaterialTheme.typography.bodyMedium.merge(Tabular))
     }
 }
 
-/** One side of a changed entry: its date, amount and status. */
-private fun describe(posting: JSONObject?, currency: String): String {
+/** One side of a changed entry: its date, amount (written with [amount]) and status. */
+private fun describe(posting: JSONObject?, amount: (Long) -> String): String {
     if (posting == null) return Words[R.string.review_none]
     val status = when (posting.optString("status")) {
         "reconciled" -> Words[R.string.status_reconciled]
         "cleared" -> Words[R.string.status_cleared]
         else -> Words[R.string.status_uncleared]
     }
-    return listOf(Money.date(posting.optString("date")), Money.format(posting.optLong("amount"), currency), status).joinToString(" · ")
+    return listOf(Money.date(posting.optString("date")), amount(posting.optLong("amount")), status).joinToString(" · ")
 }

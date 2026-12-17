@@ -101,9 +101,9 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
                         RadioButton(choice == id, { choice = id; keypad = id == "other" }, colors = RadioButtonDefaults.colors(selectedColor = ur.accent))
                         Column(Modifier.weight(1f).padding(start = 4.dp)) {
                             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
-                            Text(detail, style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                            Text(detail, Modifier.spokenAmounts(detail), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                         }
-                        figure?.let { Text(money(it, currency), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text) }
+                        figure?.let { money(it, currency).let { shown -> Text(shown, Modifier.spokenAmounts(shown), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text) } }
                     }
                 }
                 if (category != null) { Option("aside", stringResource(R.string.card_set_aside_option), stringResource(R.string.card_set_aside_detail, category.text("name")), aside); Hairline(start = 52.dp) }

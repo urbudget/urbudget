@@ -44,12 +44,12 @@ class PageLoadingGuardTest {
             "A report's figures: the report page chains its figures, strip, portfolio and forecast, fetches the periods either side ahead, and holds the last figures dimmed and untappable (LocalStale) while new ones come.",
         "ReportsScreen.kt: LaunchedEffect(stripKey, strips, stripKey == key) {" to "The same report page's strip of months.",
         "ReportsScreen.kt: LaunchedEffect(portfolioKey, needsPortfolio) {" to "The same report page's portfolio.",
-        "ReportsScreen.kt: LaunchedEffect(one, retry) {" to "The Net worth page's statement for its pinned month, in its own dialog.",
+        "ReportsScreen.kt: LaunchedEffect(one, retry, statementHidden) {" to "The Net worth page's statement for its pinned month, in its own dialog, read again when Hide amounts changes.",
         "ReportsScreen.kt: LaunchedEffect(viewKey, current != null, held != null) {" to "The same report page's view, built from its figures.",
         "ReportsScreen.kt: LaunchedEffect(forecastKey, forecastReport) {" to "The same report page's forecast.",
         "ReportsScreen.kt: LaunchedEffect(forecastViewKey, forecastCurrent != null) {" to "The same report page's forecast view.",
-        "ReportsScreen.kt: LaunchedEffect(request) {" to
-            "The transactions behind a figure, in a sheet opened for that one figure; its room is held while they're found (DelayedSpinner).",
+        "ReportsScreen.kt: LaunchedEffect(request, hidden) {" to
+            "The transactions behind a figure, in a sheet opened for that one figure; its room is held while they're found (DelayedSpinner), found again when Hide amounts changes.",
     )
 
     /** A hand-timed wait outside the shared pieces, by file and a piece of its line, with why. */

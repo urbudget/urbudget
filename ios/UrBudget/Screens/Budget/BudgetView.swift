@@ -166,8 +166,9 @@ struct BudgetView: View {
     @State private var lesson: GuideLessonRequest?
     /// Your first month, while this new budget has one and it isn't hidden (GuideJourney.swift).
     @State private var journey: GuideJourney?
-    /// The first month in numbers, once all of it is done: shown this once.
-    @State private var journeySummary: AttributedString?
+    /// The first month in numbers, once all of it is done: shown this once. Kept as the engine's
+    /// phrase and written out as it's drawn, so its figures follow Hide amounts (AmountPrivacy).
+    @State private var journeySummary: GuidePhrase?
     @State private var journeyDone = false
     /// Counts the ticks recorded here ("That's all of them"), so the first month is read again.
     @State private var ticked = 0
@@ -488,14 +489,9 @@ struct BudgetView: View {
         let (kept, stored) = Guide.sticky(found, done: defaults.string(forKey: Guide.milestonesKey(key)))
         defaults.set(stored, forKey: Guide.milestonesKey(key))
         if kept.milestones.allSatisfy(\.done), !journeyDone {
-            let currency = store.currency
             journeyDone = true
             defaults.set("on", forKey: Guide.journeyHiddenKey(key))
-            withAnimation(.snappy) {
-                journeySummary = kept.summary.map {
-                    Guide.phrase($0.text, amounts: $0.amounts, months: $0.months, money: { money($0, currency) }, monthName: Dates.monthName)
-                } ?? AttributedString()
-            }
+            withAnimation(.snappy) { journeySummary = kept.summary ?? GuidePhrase(text: "") }
         }
         if kept != journey { withAnimation(.snappy) { journey = kept } }
     }
@@ -629,7 +625,10 @@ struct BudgetView: View {
                                  act: { act($0, on: tip) }, hide: { act(nil, on: tip) })
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 } else if card == .firstMonth, let journeySummary {
-                    GuideJourneySummary(summary: journeySummary.characters.isEmpty ? nil : journeySummary, hide: hideJourney)
+                    GuideJourneySummary(summary: journeySummary.text.isEmpty ? nil
+                                            : Guide.phrase(journeySummary.text, amounts: journeySummary.amounts, months: journeySummary.months,
+                                                           money: { money($0, currency) }, monthName: Dates.monthName),
+                                        hide: hideJourney)
                         .transition(.opacity)
                 } else if card == .firstMonth, let journey {
                     GuideJourneyCard(journey: journey, act: { act($1, on: $0) },
@@ -1045,7 +1044,7 @@ struct UnassignedBanner: View {
         Button(action: action) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(money(amount, currency)).font(.system(.title, weight: .heavy)).monospacedDigit()
+                    Text(amounts: money(amount, currency)).font(.system(.title, weight: .heavy)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.6)
                         // Another month's figure, or an edit's, rolls in.
                         .contentTransition(.numericText(value: Double(amount)))
@@ -1062,7 +1061,7 @@ struct UnassignedBanner: View {
             .background(fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Unassigned \(money(amount, currency)). Assign money")
+        .accessibilityLabel("Unassigned \(spokenMoney(amount, currency)). Assign money")
     }
 }
 
@@ -1181,7 +1180,7 @@ private struct GroupHeader: View, Equatable {
             Text(label).font(.caption2.weight(.medium)).foregroundStyle(Color.secondary)
             // Only Unassigned rolls: every figure of the list rolling at once after an edit was
             // drawn frame by frame on the main thread.
-            Text(value).font(.sized(14, weight: .bold)).monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
+            Text(amounts: value).font(.sized(14, weight: .bold)).monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(width: width, alignment: .trailing)
     }
@@ -1260,7 +1259,7 @@ private struct CategoryLine: View, Equatable {
             }
             // Settings can hide what targets still need; overspending always shows.
             if let detail = row.needs && !showNeeded ? nil : row.detail {
-                Text(detail).lineLimit(2).minimumScaleFactor(0.9)
+                Text(amounts: detail).lineLimit(2).minimumScaleFactor(0.9)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(row.tone.color)
             }
@@ -1276,7 +1275,7 @@ private struct CategoryLine: View, Equatable {
             HStack(spacing: 4) {
                 if row.moved { Circle().fill(Color.urAccent).frame(width: 6, height: 6) }
                 if width == nil { Text("Assigned").font(.footnote).foregroundStyle(Color.secondary) }
-                Text(row.assignedText).font(.sized(14)).monospacedDigit().foregroundStyle(row.assigned == 0 ? .secondary : .primary)
+                Text(amounts: row.assignedText).font(.sized(14)).monospacedDigit().foregroundStyle(row.assigned == 0 ? .secondary : .primary)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .guideTarget(.assigned, guide)
             }
@@ -1285,7 +1284,7 @@ private struct CategoryLine: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Assign to \(row.name), \(row.assignedText)")
+        .accessibilityLabel("Assign to \(row.name), \(AmountPrivacy.spoken(row.assignedText))")
     }
 
     private var pillDescription: String {
@@ -1297,7 +1296,7 @@ private struct CategoryLine: View, Equatable {
         default: reason = nil
         }
         let percent = row.progress.map { String(localized: "Target \($0)% funded") }
-        return [reason, row.detail, percent].compactMap { $0 }.joined(separator: ", ")
+        return AmountPrivacy.spoken([reason, row.detail, percent].compactMap { $0 }.joined(separator: ", "))
     }
 
     private func pillButton(width: CGFloat?) -> some View {
@@ -1307,7 +1306,7 @@ private struct CategoryLine: View, Equatable {
         }
             .buttonStyle(.plain)
             .frame(width: width, alignment: .trailing)
-            .accessibilityLabel("Move money for \(row.name), \(row.availableText) available")
+            .accessibilityLabel("Move money for \(row.name), \(AmountPrivacy.spoken(row.availableText)) available")
             .accessibilityValue(Text(pillDescription))
     }
 }
@@ -1327,7 +1326,7 @@ private struct UncategorizedLine: View {
             Text("Needs a category").font(.footnote.weight(.semibold)).foregroundStyle(Color.urNegative)
         }
         let amounts = HStack(spacing: 6) {
-            Text(money(0, currency)).font(.sized(14)).monospacedDigit().foregroundStyle(Color.secondary).frame(maxWidth: assignedWidth, alignment: .trailing)
+            Text(amounts: money(0, currency)).font(.sized(14)).monospacedDigit().foregroundStyle(Color.secondary).frame(maxWidth: assignedWidth, alignment: .trailing)
             AvailablePill(text: money(activity, currency), status: credit ? "credit" : "negative", size: 14).frame(maxWidth: availableWidth, alignment: .trailing)
         }
         Button(action: review) {
@@ -1343,7 +1342,7 @@ private struct UncategorizedLine: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Uncategorized spending, \(money(activity, currency)). Show transactions")
+        .accessibilityLabel("Uncategorized spending, \(spokenMoney(activity, currency)). Show transactions")
     }
 }
 

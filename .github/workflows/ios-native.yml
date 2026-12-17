@@ -50,7 +50,17 @@ jobs:
           # Ad-hoc signing ("Sign to Run Locally") gives the simulator app its Keychain, as on a Mac.
           xcodebuild -project ios/UrBudget.xcodeproj -scheme UrBudget -destination "id=$device" \
             -derivedDataPath build -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- test
+      # The build above wrote the compiler's list of every string the app and widgets localize;
+      # each must have an entry in its String Catalog, or it shows in English in every language.
+      - name: Every string the code uses is in its catalog
+        run: node ios/scripts/check-catalog-coverage.mjs build
       - name: Build for devices (unsigned)
         run: |
           xcodebuild -project ios/UrBudget.xcodeproj -scheme UrBudget -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      # Every catalog entry in all 13 languages, with matching placeholders and plural forms, as
+      # the desktop, Android and engine test suites require of theirs. Last, and run even when a
+      # step above failed, so neither result hides the other.
+      - name: Every string is translated
+        if: ${{ !cancelled() }}
+        run: node ios/scripts/check-translations.mjs

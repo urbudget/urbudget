@@ -18375,6 +18375,24 @@
             "value": "%lld bereits importiert"
           }
         },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld already imported"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld already imported"
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -18455,6 +18473,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld Budget, %lld Kredit, %lld Tracking"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$#@budget@, %2$#@credit@, %3$#@tracking@"
+          },
+          "substitutions": {
+            "budget": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg budget"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg budget"
+                    }
+                  }
+                }
+              }
+            },
+            "credit": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg credit"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg credit"
+                    }
+                  }
+                }
+              }
+            },
+            "tracking": {
+              "argNum": 3,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tracking"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tracking"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "es": {
@@ -22147,6 +22233,34 @@
             "value": "%lld von %lld Anfragen heute genutzt"
           }
         },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$#@requests@ used today"
+          },
+          "substitutions": {
+            "requests": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg request"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg requests"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -22787,6 +22901,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld durch deine Empfängerregeln umbenannt"
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld renamed by your payee rules"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld renamed by your payee rules"
+                }
+              }
+            }
           }
         },
         "es": {
@@ -23990,6 +24122,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld ausgewählt"
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld selected"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld selected"
+                }
+              }
+            }
           }
         },
         "es": {
@@ -27038,6 +27188,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld · %lld pausiert"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld · %2$#@paused@"
+          },
+          "substitutions": {
+            "paused": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg paused"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg paused"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "es": {
@@ -54628,6 +54806,34 @@
             }
           }
         },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Categorize these 200 of the %1$#@count@ in %2$@."
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg new transactions"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg new transactions"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -58248,6 +58454,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld Kategoriemonate mit dem YNAB-Plan abgeglichen: Alle Beträge stimmen überein."
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Checked %lld category month against YNAB's plan: every amount matches."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Checked %lld category months against YNAB's plan: every amount matches."
+                }
+              }
+            }
           }
         },
         "es": {
@@ -77518,6 +77742,24 @@
             "value": "Alle %lld fälligen buchen"
           }
         },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Enter all %lld due"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Enter all %lld due"
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -78746,6 +78988,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Die %lld fälligen geplanten Buchungen wurden gebucht."
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Entered the %lld schedule that was due."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Entered the %lld schedules that were due."
+                }
+              }
+            }
           }
         },
         "es": {
@@ -173260,6 +173520,34 @@
             "value": "Bis %@ · %lld von %lld Anfragen heute"
           }
         },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Through %1$@ · %2$lld of %3$#@requests@ today"
+          },
+          "substitutions": {
+            "requests": {
+              "argNum": 3,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg request"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg requests"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -198225,6 +198513,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nur die ersten 200 von %lld ausgewählten Buchungen werden angehängt."
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only the first 200 of %lld selected transactions are attached."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only the first 200 of %lld selected transactions are attached."
+                }
+              }
+            }
           }
         },
         "es": {
@@ -253998,6 +254304,34 @@
             "value": "%lld von %lld Aufgaben erledigt"
           }
         },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$#@tasks@ done"
+          },
+          "substitutions": {
+            "tasks": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -267149,6 +267483,1152 @@
         }
       }
     },
+    "${show}": {},
+    "${show} ${categories}": {},
+    "${show} ${group}": {},
+    "%@ a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.": {},
+    "%@ estimated on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ estimated on %2$@"
+          }
+        }
+      }
+    },
+    "%@ extra principal": {},
+    "%@ for the installment due %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ for the installment due %2$@"
+          }
+        }
+      }
+    },
+    "%@ for the installment due %@, %@ extra": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ for the installment due %2$@, %3$@ extra"
+          }
+        }
+      }
+    },
+    "%@ held for %@ · %@ free": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ held for %2$@ · %3$@ free"
+          }
+        }
+      }
+    },
+    "%@ is synced with the old sync. Before it can use the newer format, your sync account needs to move to the new sync. The move is for your whole account: devices too old for the new sync stop syncing until they're updated.": {},
+    "%@ more was paid than owed: a credit on this loan.": {},
+    "%@ of Unassigned is held for what later months already have assigned, so %@ can be assigned safely now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ of Unassigned is held for what later months already have assigned, so %2$@ can be assigned safely now."
+          }
+        }
+      }
+    },
+    "%@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "%@ set aside · %@ still needed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ set aside · %2$@ still needed"
+          }
+        }
+      }
+    },
+    "%@ still to pay by %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ still to pay by %2$@."
+          }
+        }
+      }
+    },
+    "%@ stops setting money aside for this loan.": {},
+    "%@ was due %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ was due %2$@"
+          }
+        }
+      }
+    },
+    "%@ › %@": {
+      "comment": "A line's category with its subcategory: \"Food & Drinks › Coffee\". Each name arrives already isolated for right-to-left text.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ › %2$@"
+          }
+        }
+      }
+    },
+    "%@'s target becomes the plan for: %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@'s target becomes the plan for: %2$@."
+          }
+        }
+      }
+    },
+    "%@: %@ set aside": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$@ set aside"
+          }
+        }
+      }
+    },
+    "%@: %@ short of %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$@ short of %3$@"
+          }
+        }
+      }
+    },
+    "%@: %@, not known yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$@, not known yet"
+          }
+        }
+      }
+    },
+    "%@: no loans": {},
+    "%lld archived": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld archived"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld archived"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld due since %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$#@due@ since %2$@"
+          },
+          "substitutions": {
+            "due": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg due"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg due"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld estimated charges are removed.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld estimated charge is removed."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld estimated charges are removed."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld lines get the subcategory.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld line gets the subcategory."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld lines get the subcategory."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld lines get the subcategory; %lld can't have one and stay %@'s own.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$#@lines@ the subcategory; %2$#@kept@ %3$@'s own."
+          },
+          "substitutions": {
+            "lines": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg line gets"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg lines get"
+                    }
+                  }
+                }
+              }
+            },
+            "kept": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg can't have one and stays"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg can't have one and stay"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld more": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld more bills short": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more bill short"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more bills short"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld payee defaults": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld payee default"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld payee defaults"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld subcategories": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld subcategory"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld subcategories"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld. %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$lld. %2$@"
+          }
+        }
+      }
+    },
+    "A %@ charge on %@. Choose the installment it's the statement of and what it's made of.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "A %1$@ charge on %2$@. Choose the installment it's the statement of and what it's made of."
+          }
+        }
+      }
+    },
+    "A %@ payment for the installment due %@. It stays that amount and counts for that installment.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "A %1$@ payment for the installment due %2$@. It stays that amount and counts for that installment."
+          }
+        }
+      }
+    },
+    "A backup is made first. If one of your devices can't update yet, choose Later: the budget stays as it is and your change isn't saved, so you can make it again.": {},
+    "A category it uses was deleted or merged.": {},
+    "A charge on this loan doesn't say which month it's for.": {},
+    "A minimum payment is past due.": {},
+    "A payment category is added for it.": {},
+    "A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it's paid.": {},
+    "A payment may be for the next installment, due %@. It counts as extra principal until you choose.": {},
+    "A planned loan couldn't be projected, so its payments are missing here.": {},
+    "A scheduled bill due in the next %lld days whose category doesn't have enough yet": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A scheduled bill due in the next %lld day whose category doesn't have enough yet"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A scheduled bill due in the next %lld days whose category doesn't have enough yet"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A scheduled transfer for the installment due %@ came after it, with more than it needed.": {},
+    "A subcategory it uses is gone.": {},
+    "Activity also counts %@ moved to or from investments, which Spending leaves out.": {},
+    "Add a line": {},
+    "Add a monthly transfer": {},
+    "Add as the scheduled %@ due %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Add as the scheduled %1$@ due %2$@"
+          }
+        }
+      }
+    },
+    "Add as the scheduled transaction due %@": {},
+    "Add estimate": {},
+    "Add the loan's details to see when it's paid off.": {},
+    "Added %@ to %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Added %1$@ to %2$@."
+          }
+        }
+      }
+    },
+    "Added the estimated charges.": {},
+    "After": {},
+    "After the upgrade, %@ can be edited only with this release of UrBudget or a later one.": {},
+    "All paid off": {},
+    "Already matched to another bank row: choose it again, or add it as new": {},
+    "Amount hidden": {},
+    "Amounts are hidden in the app, but the file you export has the real figures.": {},
+    "Amounts are hidden in the app, but what you copy has the real figures.": {},
+    "Amounts are hidden in the app, but what you share has the real figures.": {},
+    "Amounts are hidden. Show them to compare the versions.": {},
+    "An account it uses was deleted or merged.": {},
+    "An estimated charge for %@ isn't needed any more.": {},
+    "Another charge or a waiver already covers it, so it can go as it is.": {},
+    "Another row may be the same transaction: choose for each": {},
+    "Archive %@": {},
+    "Archived": {},
+    "Archived %@.": {},
+    "Ask before reconciled entries change": {},
+    "Asking before reconciled entries change": {},
+    "Assigns what each category still needs for its %@ target, and moves money to what's overspent. Overspent categories go first, then the targets due soonest.": {},
+    "At this amount a debt never goes down: its interest is more than it's paid.": {},
+    "Automatic": {},
+    "Automatic counts it as everyday spending, because its group isn't named for saving.": {},
+    "Automatic counts it as everyday spending.": {},
+    "Automatic counts it as money set aside, because its group is named for saving.": {},
+    "Automatic: %@": {},
+    "Available in %@": {},
+    "Before": {},
+    "Before and after, %@": {},
+    "Card hidden while amounts are hidden": {},
+    "Change hidden while amounts are hidden": {},
+    "Change reconciled entries?": {},
+    "Change the type of %@?": {},
+    "Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after.": {},
+    "Charge category": {},
+    "Charge type": {},
+    "Chart hidden while amounts are hidden": {},
+    "Check the first due date against your statement.": {},
+    "Check the loan's dates: one of them isn't valid.": {},
+    "Choose each time": {},
+    "Choose the date of the first transfer.": {},
+    "Choose the first due date and the amount.": {},
+    "Cleared balance": {},
+    "Close %@?": {},
+    "Combined the payment's lines into one transfer.": {},
+    "Compare debts": {},
+    "Confirm %@ is paid off?": {},
+    "Confirm and record": {},
+    "Confirm paid off": {},
+    "Confirmed %@ is paid off.": {},
+    "Copy real amounts?": {},
+    "Count as extra principal": {},
+    "Count it toward the installment due %@": {},
+    "Counted it as extra principal.": {},
+    "Counted it toward the installment due %@.": {},
+    "Counted on %@": {},
+    "Counted the %@ toward the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Counted the %1$@ toward the installment due %2$@."
+          }
+        }
+      }
+    },
+    "Counts toward": {},
+    "Default subcategory": {},
+    "Delete the view “%@”?": {},
+    "Delete view": {},
+    "Delete “%@”": {},
+    "Deleted %@. It's a subcategory of %@ now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Deleted %1$@. It's a subcategory of %2$@ now."
+          }
+        }
+      }
+    },
+    "Deleted subcategory": {},
+    "Due date": {},
+    "Due in the next %lld days.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Due in the next %lld day."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Due in the next %lld days."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Due now": {},
+    "Due within": {},
+    "Each month": {},
+    "Each month for all of them": {},
+    "Edit plan": {},
+    "Enough to pay it off by a date": {},
+    "Enter interest and fees as less than the payment.": {},
+    "Enter the transfer": {},
+    "Entered the scheduled transfer.": {},
+    "Estimated %@ of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Estimated %1$@ of %2$@ on %3$@"
+          }
+        }
+      }
+    },
+    "Estimated charges these lines replace": {},
+    "Every subcategory spends from %@: its money, target and Available stay the category’s.": {},
+    "Export": {},
+    "Export real amounts?": {},
+    "Extra payment": {},
+    "Extra payment (snoozed)": {},
+    "Extra principal only": {},
+    "First transfer": {},
+    "Forecast treatment": {},
+    "Fund it from %@": {},
+    "Fund this loan from %@ along with the loans it funds already": {},
+    "Hide amounts": {},
+    "Hide amounts in the app": {},
+    "Hide subcategories of %@": {},
+    "Highest rate first": {},
+    "Incoming side": {},
+    "Installment": {},
+    "Interest and fees paid with it": {},
+    "It assigns everything still needed, even beyond what Unassigned holds.": {},
+    "It assigns no more than Unassigned can spare; the rest stays needed.": {},
+    "It has %@.": {},
+    "It has a filter this version of UrBudget can’t use.": {},
+    "It replaces its %@ monthly target.": {},
+    "It replaces its current target.": {},
+    "Its %lld cost lines (%@) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its %1$#@lines@ (%2$@) become one charge on the loan, kept as the statement's record; the payment becomes one transfer."
+          },
+          "substitutions": {
+            "lines": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg cost line"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg cost lines"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Its details need repair": {},
+    "Its loan details are kept.": {},
+    "Its loan details stay. You can undo this.": {},
+    "Its monthly transfer is paused. You can undo this.": {},
+    "Its payment category is renamed %@.": {},
+    "Keep %@ as a subcategory of %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Keep %1$@ as a subcategory of %2$@"
+          }
+        }
+      }
+    },
+    "Keep %@ as extra principal": {},
+    "Kept as %@, but not used now: a loan's payoff plan pays from this category and already counts in the Forecast.": {},
+    "Kept as %@, but not used now: a repeating schedule in this category already counts in the Forecast.": {},
+    "Kept as %@, but not used now: the Forecast leaves out hidden categories.": {},
+    "Kept the %@ as extra principal.": {},
+    "Late: %@ was due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Late: %1$@ was due %2$@."
+          }
+        }
+      }
+    },
+    "Later": {},
+    "Lender's %@ of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Lender's %1$@ of %2$@ on %3$@"
+          }
+        }
+      }
+    },
+    "Less detail": {},
+    "Loan details will be offered for this account type.": {},
+    "Loan details won't be offered for this account type.": {},
+    "Loan history": {},
+    "Loan payment details": {},
+    "Loan payoff plan": {},
+    "Loan payoff plans": {},
+    "Loan plan": {},
+    "Loans paid from this category": {},
+    "Matching would make the transaction a transfer: choose, or add it as new": {},
+    "Minimum payment": {},
+    "Money owed": {},
+    "Monthly transfer": {},
+    "More each month": {},
+    "More than one payment covers the transfer due %@.": {},
+    "Move to its installment…": {},
+    "Move to the new sync first": {},
+    "Move to the new sync…": {},
+    "Needed now %@": {},
+    "Needs a look": {},
+    "Needs a look: open Loan details & payoff.": {},
+    "Needs updating: %@ can't be chosen any more, so %@ alone is filled in.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Needs updating: %1$@ can't be chosen any more, so %2$@ alone is filled in."
+          }
+        }
+      }
+    },
+    "Needs updating: its subcategory no longer exists, so %@ alone is filled in.": {},
+    "New subcategory": {},
+    "Next reminder: %@": {},
+    "Next: %@ due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Next: %1$@ due %2$@."
+          }
+        }
+      }
+    },
+    "No debts with loan details to compare.": {},
+    "No loan details yet": {},
+    "No payment pays it off by that date.": {},
+    "No payoff plan": {},
+    "No payoff plan yet: these figures use the loan's details from next month.": {},
+    "No subcategory": {},
+    "None: I'll record each payment": {},
+    "Not counted until it's entered": {},
+    "Not counted: the forecast ends today": {},
+    "Not entered yet": {},
+    "Not included: %@.": {},
+    "Not saved. Your change is still here to try again.": {},
+    "Nothing overspent, and bills due in the next %lld days have what they need.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing overspent, and bills due in the next %lld day have what they need."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing overspent, and bills due in the next %lld days have what they need."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Of which interest and fees": {},
+    "Older UrBudget apps don't ask first.": {},
+    "Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Every debt is counted monthly from the 1st of next month.": {},
+    "Only available money %@": {},
+    "Only the view goes. The budget and its transactions stay as they are.": {},
+    "Only use available money": {},
+    "Open its plan": {},
+    "Open planner": {},
+    "Open planner for %@": {},
+    "Opening it without them would list more transactions than the view did.": {},
+    "Opens the loan's payoff plan": {},
+    "Opens the loan's register": {},
+    "Order": {},
+    "Other charges": {},
+    "Outgoing side": {},
+    "Overdue · %@": {},
+    "Owed %@ · %@ · minimum %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Owed %1$@ · %2$@ · minimum %3$@"
+          }
+        }
+      }
+    },
+    "Owed after: %@": {},
+    "Owed now: %@; after this change: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Owed now: %1$@; after this change: %2$@"
+          }
+        }
+      }
+    },
+    "Paid from %@": {},
+    "Paid off %@: %lld payments, the last %@, with %@ of interest.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paid off %1$@: %2$#@payments@, the last %3$@, with %4$@ of interest."
+          },
+          "substitutions": {
+            "payments": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg payment"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg payments"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Paid off.": {},
+    "Pause transfers": {},
+    "Paused loan payments": {},
+    "Paused the transfers to %@.": {},
+    "Pay extra to": {},
+    "Paying it": {},
+    "Paying these off takes more than 100 years at this amount.": {},
+    "Payoff plan": {},
+    "Positive balance": {},
+    "Ready to Assign": {},
+    "Remember for this budget": {},
+    "Remove estimate": {},
+    "Remove line": {},
+    "Remove plan": {},
+    "Remove the estimate?": {},
+    "Remove the payoff plan?": {},
+    "Remove them and open": {},
+    "Removed the estimate and waived the %@ for %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Removed the estimate and waived the %1$@ for %2$@."
+          }
+        }
+      }
+    },
+    "Removed the estimate.": {},
+    "Removed the payoff plan for %@. Its loan details stay.": {},
+    "Rename": {},
+    "Rename %@": {},
+    "Rename subcategory": {},
+    "Rename view": {},
+    "Rename “%@”…": {},
+    "Renamed to %@.": {},
+    "Reopen %@?": {},
+    "Repair “%@”": {},
+    "Replace %@'s own target with the loan's": {},
+    "Reply hidden while amounts are hidden": {},
+    "Reset": {},
+    "Reset to Automatic": {},
+    "Restore %@": {},
+    "Restored %@.": {},
+    "Restored the %@ for %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Restored the %1$@ for %2$@."
+          }
+        }
+      }
+    },
+    "Restores %@'s archived subcategory %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Restores %1$@'s archived subcategory %2$@."
+          }
+        }
+      }
+    },
+    "Resume transfers": {},
+    "Resumed the transfers to %@.": {},
+    "Review payment lines": {},
+    "Review payment lines…": {},
+    "Review the categories this plan changes first.": {},
+    "Same amount, another payee: choose the matching transaction, or add it as new": {},
+    "Same amount, days apart: choose the matching transaction, or add it as new": {},
+    "Save plan": {},
+    "Save the change": {},
+    "Save view": {},
+    "Save view…": {},
+    "Saved the lender's charge as the %@ statement.": {},
+    "Saved the payoff plan for %@.": {},
+    "Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.": {},
+    "Saving resets it to Automatic.": {},
+    "Scheduled extra": {},
+    "Scheduled loan payment": {},
+    "Scheduled transactions that use this account stay as they are.": {},
+    "Scheduled transactions that use this account stay as they are: %@.": {},
+    "See bills": {},
+    "Set aside for card payments": {},
+    "Set the money aside in %@ each month": {},
+    "Set the money aside in its payment category each month": {},
+    "Set up a plan like this": {},
+    "Set up in a newer version": {},
+    "Set up payoff plan": {},
+    "Setting money aside": {},
+    "Several transactions could be this one: choose one, or add it as new": {},
+    "Share real amounts?": {},
+    "Show amounts": {},
+    "Show card": {},
+    "Show reply": {},
+    "Show steps": {},
+    "Show subcategories of %@": {},
+    "Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. Use the eye beside a hidden amount to see it for a moment. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.": {},
+    "Skip it: a payment stood in for it": {},
+    "Skipped the scheduled transfer due %@.": {},
+    "Smallest balance first": {},
+    "Some of this loan's history couldn't be read, so these figures may be off.": {},
+    "Spending by subcategory": {},
+    "Split into a statement…": {},
+    "Split the interest and fees out of the payment.": {},
+    "Split the lender's charge": {},
+    "Starts at %@": {},
+    "Steps hidden while amounts are hidden": {},
+    "Still needed": {},
+    "Stop funding it from a category": {},
+    "Subcategories": {},
+    "Subcategory": {},
+    "Subcategory name": {},
+    "Subcategory unavailable": {},
+    "Suggested everyday spending becomes %@ a month.": {},
+    "Suggested from the day of your last payment. Check it against your statement.": {},
+    "Suggested from the monthly transfer into this loan. Check it against your statement.": {},
+    "Suggested: same payee": {},
+    "Suggested: same transfer": {},
+    "Suggested: scheduled transaction": {},
+    "Suggested: your payee rule": {},
+    "That installment is paid, so removing its estimate waives the %@: the loan won't count it. Undo brings it back.": {},
+    "That takes %@ a month.": {},
+    "The %@ installment has its charges recorded more than once.": {},
+    "The %@ of interest and fees is its own line, spending the category; the rest goes to the loan.": {},
+    "The %@ payment came without its interest and fees: about %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The %1$@ payment came without its interest and fees: about %2$@."
+          }
+        }
+      }
+    },
+    "The %@ payment is the scheduled transfer; the other stays a payment.": {},
+    "The %@ transfer on the %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The %1$@ transfer on the %2$@"
+          }
+        }
+      }
+    },
+    "The amounts differ a little: choose the matching transaction, or add it as new": {},
+    "The category is for this payment only; the plan keeps its own.": {},
+    "The category or its history changed since you checked. Check the figures again and confirm.": {},
+    "The estimated %@ of %@ for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The estimated %1$@ of %2$@ for the installment due %3$@."
+          }
+        }
+      }
+    },
+    "The expense or the deposit changed since you checked. Check what will be recorded and confirm again.": {},
+    "The first transfer is after the first due date: that installment would be late.": {},
+    "The installment due %@ is paid.": {},
+    "The installment due %@ is waived.": {},
+    "The lender's charge for the installment due %@": {},
+    "The lender's charge for the installment due %@ · replaces the estimate of %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The lender's charge for the installment due %1$@ · replaces the estimate of %2$@"
+          }
+        }
+      }
+    },
+    "The linked transfer is on.": {},
+    "The linked transfer is paused.": {},
+    "The loans funded from this category don't match its target. Open the planner to review them.": {},
+    "The minimums together are %@ a month. Enter at least that.": {},
+    "The next installment due": {},
+    "The next installment, due %@": {},
+    "The parts add up to %@ of the %@ charge.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The parts add up to %1$@ of the %2$@ charge."
+          }
+        }
+      }
+    },
+    "The payment's category": {},
+    "The required payment (%@)": {},
+    "The transfer due %@ hasn't been recorded yet.": {},
+    "This category's target comes from its loan payment plan. Change the plan to change what it asks for.": {},
+    "This change uses features that need a newer budget format: %@.": {},
+    "This changes reconciled entries in an account that asks before they change.": {},
+    "This deposit can only take 100 lines, so each category's share goes on one line without its subcategories.": {},
+    "This is the transfer": {},
+    "This loan has no payoff plan.": {},
+    "This loan was set up in a newer version of UrBudget. Update the app to see its plan.": {},
+    "This loan's details need repair before anything is worked out from them.": {},
+    "This payment doesn't cover the interest, so the loan is never paid off.": {},
+    "Time": {},
+    "Turning this on needs a newer budget format. You'll be asked before the budget is upgraded.": {},
+    "Unpaid from earlier months": {},
+    "Unsaved changes. The plan and the planner below use the saved details until you save.": {},
+    "Until then, %@ stays in its current format and you can keep editing it. To finish, choose Move to the new sync (or Account & sync, then Move to the new sync), then make your change again.": {},
+    "Update UrBudget on this device to open this budget. Your other budgets stay available.": {},
+    "Update UrBudget on your other devices to keep syncing this budget. Undoing this change will not undo the format update.": {},
+    "Update “%@”": {},
+    "Upgrade %@?": {},
+    "Upgrade this budget": {},
+    "Use as my plan": {},
+    "Uses %@'s subcategory %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Uses %1$@'s subcategory %2$@."
+          }
+        }
+      }
+    },
+    "View name": {},
+    "Waive all": {},
+    "Waive and remove": {},
+    "Waive the %@ (%@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waive the %1$@ (%2$@)"
+          }
+        }
+      }
+    },
+    "Waived": {},
+    "Waived the %@ for %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waived the %1$@ for %2$@."
+          }
+        }
+      }
+    },
+    "Waived the charges for %@.": {},
+    "Waived: %@ of %@ for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waived: %1$@ of %2$@ for the installment due %3$@."
+          }
+        }
+      }
+    },
+    "Weekly on %@ at %@, on this phone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Weekly on %1$@ at %2$@, on this phone."
+          }
+        }
+      }
+    },
+    "What changes": {},
+    "What if": {},
+    "Where this payment goes": {},
+    "Which payment is the %@ transfer due %@?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Which payment is the %1$@ transfer due %2$@?"
+          }
+        }
+      }
+    },
+    "You typed everyday spending of %@ a month on the Forecast, which it uses instead.": {},
+    "Your last three months of spending set the Forecast now, so this choice doesn't change it.": {},
+    "Your plan: %@ a month, due on the %@ from %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Your plan: %1$@ a month, due on the %2$@ from %3$@."
+          }
+        }
+      }
+    },
+    "due %@": {},
+    "escrow": {},
+    "fees": {},
+    "installment": {},
+    "interest": {},
+    "its assigned money": {},
+    "other charges": {},
+    "planned loan payment": {},
     "%@ available in %@": {
       "comment": "Search answer: what's available in a category.",
       "localizations": {

@@ -89,6 +89,100 @@ struct AmountText: View {
     }
 }
 
+/// An amount as VoiceOver reads it: "Amount hidden" while amounts are hidden (unless a reveal
+/// above holds), else the figure. For an accessibility label or value built around an amount.
+func spokenMoney(_ cents: Int64, _ currency: String, revealed: Bool = false) -> String {
+    AmountText.spoken(cents, currency, revealed: revealed)
+}
+
+extension AmountPrivacy {
+    /// Text written with the formatters, as VoiceOver reads it: "Amount hidden" in place of each
+    /// mask, so a label never reads "•••" as bullets. Only the mask is replaced: the rest of the
+    /// words, and the person's own text, are read as they are.
+    static func spoken(_ text: String) -> String {
+        guard shared.hidden, text.contains(mask) else { return text }
+        return text.replacingOccurrences(of: mask, with: String(localized: "Amount hidden"))
+    }
+}
+
+extension Text {
+    /// Text that may carry the mask (written with `money()` and the other formatters): shown as
+    /// it is, read by VoiceOver with "Amount hidden" in place of the mask.
+    init(amounts text: String) {
+        let spoken = AmountPrivacy.spoken(text)
+        self = spoken == text ? Text(verbatim: text) : Text(verbatim: text).accessibilityLabel(Text(verbatim: spoken))
+    }
+
+    /// The same for styled text (a guide phrase with its figures in bold).
+    init(amounts text: AttributedString) {
+        let plain = String(text.characters)
+        let spoken = AmountPrivacy.spoken(plain)
+        self = spoken == plain ? Text(text) : Text(text).accessibilityLabel(Text(verbatim: spoken))
+    }
+}
+
+extension Button where Label == Text {
+    /// A button whose title may carry the mask ("Use the ••• left"): VoiceOver reads "Amount
+    /// hidden" in its place.
+    init(amounts title: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.init(role: role, action: action) { Text(amounts: title) }
+    }
+}
+
+/// An amount field's figure while amounts are hidden: a field that opens with a figure in it shows
+/// the mask until it's tapped (or reached and focused), then the figure, to change it. What the
+/// person types shows. VoiceOver reads the field's name and "Amount hidden". Every reveal ends at
+/// the next `remask()`.
+private struct PrivateAmountModifier: ViewModifier {
+    var text: String
+    var title: String
+    var alignment: Alignment
+    @State private var reveal = AmountReveal()
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        let masked = PrivateAmount.masked(text, revealed: reveal.revealed)
+        content
+            .focused($focused)
+            .opacity(masked ? 0 : 1)
+            .accessibilityHidden(masked)
+            .overlay(alignment: alignment) {
+                if masked {
+                    Button {
+                        reveal.reveal()
+                        focused = true
+                    } label: {
+                        Text(verbatim: AmountPrivacy.mask).monospacedDigit().frame(maxWidth: .infinity, alignment: alignment)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: title))
+                    .accessibilityValue(Text("Amount hidden"))
+                }
+            }
+            .onChange(of: focused) { _, now in if now { reveal.reveal() } }
+    }
+}
+
+/// What an amount field shows while amounts are hidden (`privateAmount`).
+enum PrivateAmount {
+    /// Whether a field holding `text` shows the mask: amounts hidden, a figure in it, no reveal.
+    static func masked(_ text: String, revealed: Bool) -> Bool {
+        AmountPrivacy.shared.hidden && !revealed && !text.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// A field's prompt: a figure of the budget's as the hint only while amounts show.
+    static func prompt(_ cents: Int64) -> String { AmountPrivacy.shared.hidden ? Money.editable(0) : Money.editable(cents) }
+}
+
+extension View {
+    /// An amount text field under hidden amounts: the figure it holds shows as the mask until the
+    /// field is tapped or focused (`title` is its name for VoiceOver).
+    func privateAmount(_ text: String, title: String, alignment: Alignment = .trailing) -> some View {
+        modifier(PrivateAmountModifier(text: text, title: title, alignment: alignment))
+    }
+}
+
 /// The eye beside hidden amounts, as the passphrase field's (AccountSyncView): only while they're
 /// hidden, and pressed while its reveal holds.
 struct AmountRevealButton: View {

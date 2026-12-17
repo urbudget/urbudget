@@ -8,7 +8,7 @@ import { span } from "./LoanPlanner";
 import type { Comparison, Strategy } from "./loanQuote";
 import { today, type Budget } from "./types";
 import { t } from "./i18n";
-import { PrivateAmountInput } from "./ui/privacy";
+import { PrivateAmountInput, useMasked } from "./ui/privacy";
 import "./loans.css";
 
 const EXCLUDED = {
@@ -25,6 +25,8 @@ const EXCLUDED = {
  */
 export function LoanCompare({ budget, close }: { budget: Budget; close: () => void }) {
   const actions = useLoanActions();
+  // Hide amounts (F16): the minimums' total suggested in the empty field is an amount too.
+  const masked = useMasked();
   const [limitText, setLimitText] = useState("");
   const [strategy, setStrategy] = useState<Strategy>("highestRate");
   let limit: number | null = null;
@@ -46,7 +48,7 @@ export function LoanCompare({ budget, close }: { budget: Budget; close: () => vo
       <div className="form-grid">
         <label>
           {t("Each month for all of them")}
-          <PrivateAmountInput aria-label={t("Monthly amount for debts")} inputMode="decimal" placeholder={c ? editableAmount(c.required) : ""} value={limitText} onChange={(e) => setLimitText(e.target.value)} />
+          <PrivateAmountInput aria-label={t("Monthly amount for debts")} inputMode="decimal" placeholder={c && !masked ? editableAmount(c.required) : ""} value={limitText} onChange={(e) => setLimitText(e.target.value)} />
         </label>
         <fieldset className="radio-row">
           <legend>{t("Pay extra to")}</legend>

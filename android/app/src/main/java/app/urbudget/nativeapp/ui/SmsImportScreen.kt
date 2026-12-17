@@ -793,7 +793,10 @@ private fun SmsMessageRow(message: BankSms, showSender: Boolean, checked: Boolea
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(listOfNotNull(Money.own(message.sender).takeIf { showSender }, Money.date(message.receivedDate), time).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1)
-                Text(message.body, style = SmsBodyStyle, color = ur.text, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                // The bank's words hold its figures: while amounts are hidden (AmountPrivacy) the text stays behind its own eye, whole.
+                MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_amount_hidden), stringResource(R.string.privacy_show_amounts)) {
+                    Text(message.body, style = SmsBodyStyle, color = ur.text, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

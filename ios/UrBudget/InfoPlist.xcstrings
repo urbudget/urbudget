@@ -256,6 +256,18 @@
         }
       }
     },
+    "CFBundleName": {
+      "comment": "Bundle name",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "UrBudget"
+          }
+        }
+      }
+    },
     "MT940 bank statement": {
       "comment": "File type description (MT940).",
       "localizations": {

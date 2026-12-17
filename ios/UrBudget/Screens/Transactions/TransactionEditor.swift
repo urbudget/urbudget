@@ -310,7 +310,7 @@ struct TransactionEditor: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                         }
-                        .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
+                        .accessibilityLabel(Text("Amount, \(pad.spoken(currency)). Edit amount"))
                     }
                     .guideField("amount", part: 1, scrollsHere: false)
                     .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
@@ -555,7 +555,7 @@ struct TransactionEditor: View {
                             switch status {
                             case .full: Text("Reimbursed").font(.subheadline).foregroundStyle(Color.urPositive).lineLimit(1)
                             case .partial(let back):
-                                Text("\(money(back, currency)) of \(money(links.spent, currency)) reimbursed")
+                                Text(amounts: String(localized: "\(money(back, currency)) of \(money(links.spent, currency)) reimbursed"))
                                     .font(.subheadline).monospacedDigit().foregroundStyle(Color.urPositive).lineLimit(1).minimumScaleFactor(0.8)
                             case .none: EmptyView()
                             }
@@ -567,7 +567,7 @@ struct TransactionEditor: View {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(paidTitle(paid)).lineLimit(1)
-                                Text([Money.date(paid.expense.text("date")), money(paid.expense.long("amount"), currency)].joined(separator: " · "))
+                                Text(amounts: [Money.date(paid.expense.text("date")), money(paid.expense.long("amount"), currency)].joined(separator: " · "))
                                     .font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1)
                             }
                         } icon: {
@@ -787,7 +787,7 @@ struct TransactionEditor: View {
                         PadReader {
                             let left = (pad.cents ?? 0) - assigned
                             if left != 0 {
-                                Button("Use the \(money(Int64(left.magnitude), currency)) left") { part.amount = Money.editable(left) }
+                                Button(amounts: String(localized: "Use the \(money(Int64(left.magnitude), currency)) left")) { part.amount = Money.editable(left) }
                                     .font(.subheadline).buttonStyle(.borderless)
                             }
                         }
@@ -815,7 +815,8 @@ struct TransactionEditor: View {
                 PadReader {
                     let total = pad.cents ?? 0
                     let left = total - assigned
-                    Text(left == 0 ? "Fully split" : (total < 0) == (left < 0) ? "\(money(Int64(left.magnitude), currency)) left to split" : "\(money(Int64(left.magnitude), currency)) over the total")
+                    Text(amounts: left == 0 ? String(localized: "Fully split") : (total < 0) == (left < 0) ? String(localized: "\(money(Int64(left.magnitude), currency)) left to split")
+                         : String(localized: "\(money(Int64(left.magnitude), currency)) over the total"))
                         .textCase(nil)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(left == 0 ? Color.urPositive : Color.urWarning)

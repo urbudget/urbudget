@@ -877,8 +877,9 @@ private struct SyncConflictSheet: View {
                     if difference["about"].flag("wholeBudget") {
                         Text("This choice replaces all budget changes with the selected version.").foregroundStyle(.secondary)
                     }
-                    LabeledContent("This device", value: masked ? AmountPrivacy.mask : describe(difference["local"]))
-                    LabeledContent("Cloud", value: masked ? AmountPrivacy.mask : describe(difference["remote"]))
+                    // While masked, read as "Amount hidden" (AmountPrivacy), never as bullets.
+                    LabeledContent { Text(amounts: masked ? AmountPrivacy.mask : describe(difference["local"])) } label: { Text("This device") }
+                    LabeledContent { Text(amounts: masked ? AmountPrivacy.mask : describe(difference["remote"])) } label: { Text("Cloud") }
                     Picker("Keep", selection: Binding(get: { choices[difference.text("key")] ?? "" },
                                                       set: { choices[difference.text("key")] = $0 })) {
                         Text("This device").tag("local")

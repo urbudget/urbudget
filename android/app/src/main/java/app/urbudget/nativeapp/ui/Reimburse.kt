@@ -217,8 +217,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                             Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(ur.text.copy(alpha = .08f))) {
                                 Box(Modifier.fillMaxHeight().fillMaxWidth(reach).clip(RoundedCornerShape(2.dp)).background(ur.positive))
                             }
-                            Text(stringResource(R.string.reimburse_progress, money(read.optLong("reimbursed"), currency), money(spent, currency)),
-                                style = MaterialTheme.typography.bodyMedium, color = ur.text)
+                            val progress = stringResource(R.string.reimburse_progress, money(read.optLong("reimbursed"), currency), money(spent, currency))
+                            Text(progress, Modifier.spokenAmounts(progress), style = MaterialTheme.typography.bodyMedium, color = ur.text)
                         }
                         Hairline()
                         back.forEachIndexed { index, line ->
@@ -245,7 +245,7 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2)
                         .then(if (howMuch == "partial") Modifier.clickable(onClickLabel = stringResource(R.string.amount_edit)) { keypad = true; pad.fresh = true } else Modifier)
                         .padding(vertical = 14.dp).testTag("reimburse-amount"), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (howMuch == "full") Text(Money.signed(remaining, currency), color = ur.positive, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
+                        if (howMuch == "full") Money.signed(remaining, currency).let { Text(it, Modifier.spokenAmounts(it), color = ur.positive, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1) }
                         else {
                             PadAmount(pad, currency, color = ur.positive, sign = "+")
                             Text(if (keypad) stringResource(R.string.amount_type) else stringResource(R.string.amount_tap_to_change), color = ur.muted, style = MaterialTheme.typography.bodySmall)
@@ -253,10 +253,12 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                     }
                     if (howMuch == "partial") when {
                         pad.cents == null -> Unit
-                        typed > remaining -> Text(stringResource(R.string.reimburse_too_much, money(remaining, currency)), Modifier.padding(horizontal = 4.dp),
-                            color = ur.negative, style = MaterialTheme.typography.bodySmall)
-                        typed in 1 until remaining -> Text(stringResource(R.string.reimburse_left_after, money(remaining - typed, currency)), Modifier.padding(horizontal = 4.dp),
-                            color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                        typed > remaining -> stringResource(R.string.reimburse_too_much, money(remaining, currency)).let {
+                            Text(it, Modifier.padding(horizontal = 4.dp).spokenAmounts(it), color = ur.negative, style = MaterialTheme.typography.bodySmall)
+                        }
+                        typed in 1 until remaining -> stringResource(R.string.reimburse_left_after, money(remaining - typed, currency)).let {
+                            Text(it, Modifier.padding(horizontal = 4.dp).spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     if (candidates.isNotEmpty()) {
                         SheetSection(stringResource(R.string.reimburse_money_in))
@@ -310,8 +312,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     confirming?.let { line ->
         AlertDialog(onDismissRequest = { confirming = null }, containerColor = ur.surface,
             title = { Text(stringResource(R.string.transaction_delete_title)) },
-            text = { Text(Money.joined(listOf(line.text("payee"), accountNames[line.text("accountId")].orEmpty(),
-                Money.date(line.text("date")), Money.signed(line.optLong("amount"), currency)).filter { it.isNotBlank() })) },
+            text = { Money.joined(listOf(line.text("payee"), accountNames[line.text("accountId")].orEmpty(),
+                Money.date(line.text("date")), Money.signed(line.optLong("amount"), currency)).filter { it.isNotBlank() }).let { Text(it, Modifier.spokenAmounts(it)) } },
             confirmButton = { TextButton({ reverse(line, true) }, Modifier.testTag("reimburse-delete")) {
                 Text(stringResource(R.string.transaction_delete), color = ur.negative)
             } },
@@ -382,7 +384,8 @@ private fun ExpenseCard(expense: JSONObject, budget: JSONObject, accountNames: M
                     style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 category?.let { TagChip(it) }
             }
-            Text(Money.signed(expense.optLong("amount"), currency), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular),
+            val amount = Money.signed(expense.optLong("amount"), currency)
+            Text(amount, Modifier.padding(start = 10.dp).spokenAmounts(amount), style = MaterialTheme.typography.bodyLarge.merge(Tabular),
                 fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)
         }
     }
@@ -412,12 +415,13 @@ private fun CandidateRow(deposit: JSONObject, selected: Boolean, accountNames: M
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(Money.own(deposit.text("payee").ifBlank { stringResource(R.string.payee_none) }), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
                     color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(Money.joined(listOfNotNull(Money.date(deposit.text("date")), accountNames[deposit.text("accountId")]?.takeIf { it.isNotBlank() },
-                    if (free != whole) stringResource(R.string.reimburse_free_left, money(free, currency)) else null)),
-                    style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val detail = Money.joined(listOfNotNull(Money.date(deposit.text("date")), accountNames[deposit.text("accountId")]?.takeIf { it.isNotBlank() },
+                    if (free != whole) stringResource(R.string.reimburse_free_left, money(free, currency)) else null))
+                Text(detail, Modifier.spokenAmounts(detail), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (deposit.optBoolean("exact")) TagChip(stringResource(R.string.reimburse_match), Modifier.padding(start = 8.dp), fill = ur.positiveSoft, color = ur.positive)
-            Text(Money.signed(whole, currency), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
+            val amount = Money.signed(whole, currency)
+            Text(amount, Modifier.padding(start = 8.dp).spokenAmounts(amount), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
                 color = ur.positive, maxLines = 1)
         }
         if (divider) Hairline(start = 52.dp)

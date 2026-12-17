@@ -144,7 +144,7 @@ struct AccountsView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Net worth").font(.subheadline).foregroundStyle(Color.secondary)
-                                    Text(money(netWorth, currency))
+                                    Text(amounts: money(netWorth, currency))
                                         .font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                                         .foregroundStyle(netWorth < 0 ? Color.urNegative : .primary)
                                         // A change from an edit or sync rolls in, as Unassigned does on Budget.
@@ -267,7 +267,7 @@ struct AccountsView: View {
                     .flipsForRightToLeftLayoutDirection(true).foregroundStyle(Color.secondary)
                 Text(section.name).font(.title3.bold())
                 Spacer()
-                Text(total).monospacedDigit().lineLimit(1)
+                Text(amounts: total).monospacedDigit().lineLimit(1)
                     .foregroundStyle(section.id != "closed" && section.total < 0 ? Color.urNegative : .primary)
             }
             .font(.headline)
@@ -275,7 +275,8 @@ struct AccountsView: View {
             .textCase(nil)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(open ? "\(section.name), \(total). Collapse" : "\(section.name), \(total). Expand")
+        // A hidden total is read "Amount hidden" (AmountPrivacy).
+        .accessibilityLabel(open ? "\(section.name), \(AmountPrivacy.spoken(total)). Collapse" : "\(section.name), \(AmountPrivacy.spoken(total)). Expand")
     }
 
     private func row(_ line: AccountLine) -> some View {
@@ -306,7 +307,7 @@ struct AccountsView: View {
                     .accessibilityLabel("\(line.approvals) to approve")
             }
             // The balance is never broken over two lines; a long name gives way to it.
-            Text(line.balanceText).font(.body.weight(.semibold)).monospacedDigit().lineLimit(1).fixedSize().layoutPriority(1)
+            Text(amounts: line.balanceText).font(.body.weight(.semibold)).monospacedDigit().lineLimit(1).fixedSize().layoutPriority(1)
                 .foregroundStyle(!line.inNetWorth ? .secondary : line.balance < 0 ? Color.urNegative : .primary)
                 .contentTransition(.numericText())
         }
@@ -507,7 +508,7 @@ struct AccountForm: View {
                     }
                     .pickerStyle(.segmented)
                     if let preview = openingPreview {
-                        Text("Starts at \(money(preview, store.currency))").font(.footnote).monospacedDigit()
+                        Text(amounts: String(localized: "Starts at \(money(preview, store.currency))")).font(.footnote).monospacedDigit()
                             .foregroundStyle(preview < 0 ? Color.urNegative : .secondary)
                     }
                 }
@@ -624,7 +625,7 @@ struct ReconcileSheet: View {
                         // The account's whole name, which the bar between its two buttons would cut short.
                         Text(account.text("name")).font(.headline).multilineTextAlignment(.center).padding(.bottom, 6)
                         Text("Is your cleared balance").foregroundStyle(Color.secondary)
-                        Text(money(cleared, currency)).font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                        Text(amounts: money(cleared, currency)).font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         Text("what your bank shows?").foregroundStyle(Color.secondary)
                     }
                     .frame(maxWidth: .infinity)

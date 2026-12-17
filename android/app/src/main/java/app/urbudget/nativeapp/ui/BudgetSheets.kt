@@ -75,7 +75,8 @@ internal fun categoryMoves(budget: JSONObject, categoryId: String, month: String
             "move" -> if (other != null) { val name = names[other.text("categoryId")] ?: Words[R.string.move_deleted_category]; Words[if (amount > 0) R.string.move_moved_from else R.string.move_moved_to, name] }
                 else Words[if (amount > 0) R.string.move_assigned else R.string.move_returned]
             "assign" -> Words[if (amount > 0) R.string.move_assigned else R.string.move_returned]
-            else -> m.text("description")
+            // Any other kind's description has its figures in its words: while amounts are hidden it's named alone.
+            else -> m.text("description").let { if (AmountPrivacy.hidden && it.isNotBlank()) Words[R.string.privacy_change_hidden] else it }
         }
         lines.add(MoveLine("$i", m.text("at"), what, null, amount))
     }
@@ -143,7 +144,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     if (editingAssigned) retainEditorDraft(vm, "assignment", budget, JSONObject().put("categoryId", id).put("month", month).put("expression", pad.text))
     val paymentAccount = category.text("paymentAccountId")
     val payment = paymentAccount.isNotBlank()
-    val moves = remember(budget, id, month, assigned, language) { categoryMoves(budget, id, month, assigned) }
+    val moves = remember(budget, id, month, assigned, language, AmountPrivacy.hidden) { categoryMoves(budget, id, month, assigned) }
     // What the per-category Quick assign options would set Assigned to, worked out while the keypad is open.
     val suggestions = remember(id, month) { mutableStateMapOf<String, Long>() }
     val jobs = rememberPreviewJobs(id, month, editingAssigned)
@@ -203,21 +204,23 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             }
             val colors = statusColors(state.status)
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(money(available, currency), color = if (state.status == "zero") ur.text else colors.ink, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular)
+                val shownAvailable = money(available, currency)
+                Text(shownAvailable, Modifier.spokenAmounts(shownAvailable), color = if (state.status == "zero") ur.text else colors.ink, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular)
                 Text(when {
                     state.status == "negative" -> stringResource(R.string.category_overspent)
                     state.status == "credit" -> stringResource(R.string.category_overspent_card)
                     payment -> stringResource(R.string.card_set_aside)
                     else -> stringResource(R.string.budget_available)
                 }, color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-                if (words != null) Text(words.text(money(words.amount ?: 0, currency)),
-                    Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
-                    color = when { state.status == "underfunded" -> ur.warning; state.eventually > 0 -> ur.muted; else -> ur.positive })
+                if (words != null) words.text(money(words.amount ?: 0, currency)).let { said -> Text(said,
+                    Modifier.padding(top = 6.dp).spokenAmounts(said), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
+                    color = when { state.status == "underfunded" -> ur.warning; state.eventually > 0 -> ur.muted; else -> ur.positive }) }
                 if (state.progress != null) {
                     Text(stringResource(R.string.target_progress_percent, state.progress.toString()), Modifier.padding(top = 8.dp),
                         color = ur.muted, style = MaterialTheme.typography.bodySmall)
                     if (state.progress < 100) total?.optJSONObject("targetPeriod")?.let { period ->
-                        Text(stringResource(R.string.widget_of, money(period.optLong("funded"), currency), money(period.optLong("total"), currency)),
+                        val funded = stringResource(R.string.widget_of, money(period.optLong("funded"), currency), money(period.optLong("total"), currency))
+                        Text(funded, Modifier.spokenAmounts(funded),
                             color = ur.text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                     }
                     TargetBar(state.progress, state.status, Modifier.padding(top = 6.dp).fillMaxWidth(.7f), state.eventually > 0 && state.needed == 0L)
@@ -230,9 +233,12 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 Column(Modifier.fillMaxWidth().background(if (editingAssigned) ur.accentSoft else Color.Transparent)) {
                     ListRow(stringResource(R.string.category_assigned_in, shortMonthLabel(month)), onClick = { editingAssigned = true; pad.set(assigned) }, chevron = false,
                         trailing = {
-                            if (editingAssigned) Text(if (pad.isSum) Money.ltr(pad.display()) else money(pad.cents ?: 0, currency), color = ur.accent, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, style = Tabular)
+                            // While amounts are hidden the figure it opened with stays masked; what's typed shows (PadAmount).
+                            if (editingAssigned) (if (pad.isSum) Money.ltr(pad.display()) else if (pad.fresh) money(pad.cents ?: 0, currency) else Money.exact(pad.cents ?: 0, currency)).let { typed ->
+                                Text(typed, Modifier.spokenAmounts(typed), color = ur.accent, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, style = Tabular) }
                             else Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(money(assigned, currency), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.accent)
+                                val shownAssigned = money(assigned, currency)
+                                Text(shownAssigned, Modifier.spokenAmounts(shownAssigned), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.accent)
                                 Icon(Icons.Outlined.Edit, null, Modifier.padding(start = 6.dp).size(16.dp), tint = ur.accent)
                             }
                         }, divider = true)
@@ -414,7 +420,7 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
     var hidden by remember { mutableStateOf(category.optBoolean("hidden")) }
     var renameGroup by remember { mutableStateOf(category.text("group")) }
     var error by remember { mutableStateOf<String?>(null) }
-    val moves = remember(budget, category, month, total, languageKey()) { categoryMoves(budget, category.text("id"), month, total?.optLong("assigned") ?: 0) }
+    val moves = remember(budget, category, month, total, languageKey(), AmountPrivacy.hidden) { categoryMoves(budget, category.text("id"), month, total?.optLong("assigned") ?: 0) }
     if (section != "history") retainEditorDraft(vm, "category:$section", openedBudget,
         JSONObject().put("categoryId", category.text("id")).put("name", name).put("note", note).put("group", group)
             .put("hidden", hidden).put("renameGroup", renameGroup))
@@ -657,17 +663,19 @@ private fun ForecastTreatmentField(read: JSONObject, treatment: String, currency
             "everyday" to stringResource(R.string.forecast_treatment_everyday),
             "setAside" to stringResource(R.string.forecast_treatment_set_aside),
         ), choose)
-        Text(forecastTreatmentHelp(read, treatment, currency), Modifier.padding(start = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+        val help = forecastTreatmentHelp(read, treatment, currency)
+        Text(help, Modifier.padding(start = 4.dp).spokenAmounts(help), color = ur.muted, style = MaterialTheme.typography.bodySmall)
     } else if (saved.isNotEmpty() && (stale || read.optString("suppressed").isNotEmpty())) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ListCard {
             ListRow(stringResource(R.string.forecast_treatment),
                 value = if (!stale && treatment == "automatic") stringResource(R.string.forecast_treatment_automatic_plain) else forecastTreatmentName(saved))
         }
-        Text(when {
+        val said = when {
             stale -> stringResource(R.string.forecast_treatment_removed)
             treatment == "automatic" -> stringResource(R.string.forecast_treatment_resets)
             else -> forecastTreatmentHelp(read, treatment, currency)
-        }, Modifier.padding(start = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+        }
+        Text(said, Modifier.padding(start = 4.dp).spokenAmounts(said), color = ur.muted, style = MaterialTheme.typography.bodySmall)
         if (!stale && treatment != "automatic") TextButton({ choose("automatic") }) { Text(stringResource(R.string.forecast_treatment_reset), color = ur.accent) }
     }
 }
@@ -971,7 +979,8 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
         SheetHeader(monthLabel(month), close, null, null)
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(money(rta, currency), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular,
+                val shownRta = money(rta, currency)
+                Text(shownRta, Modifier.spokenAmounts(shownRta), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tabular,
                     color = when { rta > 0 -> ur.positive; rta < 0 -> ur.negative; else -> ur.text })
                 Text(when { rta > 0 -> stringResource(R.string.unassigned_ready); rta < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) }, color = ur.muted)
             }
@@ -1223,7 +1232,8 @@ internal fun BudgetPlanningDialog(budget: JSONObject, month: String, vm: BudgetV
         runCatching { requireCurrentBudget(openedBudget, vm); val expected = if (income.isBlank()) null else amountValue(income).also { require(it >= 0) { Words[R.string.expected_income_not_negative] } }; vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setBudgetPlanning").put("month", month).put("note", note).put("expectedIncome", expected ?: JSONObject.NULL))); close() }.onFailure { error = it.message }
     }) {
         Field(note, { note = it }, stringResource(R.string.month_note), lines = 5)
-        Field(income, { income = it }, stringResource(R.string.expected_income_field, budget.text("currency")), true)
+        // A saved expected income is the budget's figure: masked until it's shown, while amounts are hidden.
+        PrivateAmountField(income, { income = it }, stringResource(R.string.expected_income_field, budget.text("currency")), ltr = false)
         Text(stringResource(R.string.expected_income_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         FormError(error)
     }
@@ -1304,7 +1314,7 @@ private fun ActivityByChild(vm: BudgetViewModel, budget: JSONObject, total: JSON
             }
         }
         if (spending != null && page.current && spending.excluded != 0L)
-            Text(stringResource(R.string.activity_spending_excluded, money(spending.excluded, currency)), Modifier.padding(start = 4.dp, top = 6.dp),
-                style = MaterialTheme.typography.bodySmall, color = ur.muted)
+            stringResource(R.string.activity_spending_excluded, money(spending.excluded, currency)).let { excluded -> Text(excluded, Modifier.padding(start = 4.dp, top = 6.dp).spokenAmounts(excluded),
+                style = MaterialTheme.typography.bodySmall, color = ur.muted) }
     }
 }

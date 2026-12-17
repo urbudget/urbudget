@@ -184,7 +184,8 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.net_worth), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-                            Text(money(worth, currency), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, color = if (worth < 0) ur.negative else ur.text)
+                            val shown = money(worth, currency)
+                            Text(shown, Modifier.spokenAmounts(shown), fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, color = if (worth < 0) ur.negative else ur.text)
                         }
                         Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(28.dp), tint = ur.accent)
                     }
@@ -239,7 +240,7 @@ private fun AccountRow(line: AccountLine, modifier: Modifier, divider: Boolean, 
                     val approvals = remember { intArrayOf(0) }
                     if (line.approvals > 0) approvals[0] = line.approvals
                     AnimatedVisibility(line.approvals > 0, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) { CountBadge(approvals[0]) }
-                    Text(line.balanceText, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    Text(line.balanceText, Modifier.spokenAmounts(line.balanceText), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1,
                         color = when { outside -> ur.muted; line.balance < 0 -> ur.negative; else -> ur.text })
                 }
             })
@@ -377,24 +378,26 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
         Box(Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "type"))) { Choice(stringResource(R.string.account_type), type, typeChoices, { type = it }) }
         Notice(when (kind) { "cash" -> stringResource(R.string.account_kind_cash_help); "credit" -> stringResource(R.string.account_kind_credit_help); else -> stringResource(R.string.account_kind_tracking_help) },
             tone = "info", icon = iconForType(type, kind))
-        Field(balance, { typedNow ->
+        // An existing account's opening balance is a figure of the budget's: masked until shown (Hide amounts).
+        PrivateAmountField(balance, { typedNow ->
             // A debt's size: a pasted minus means owed, and goes.
             if (sized && typedNow.trimStart().startsWith("-") || sized && typedNow.trimStart().startsWith("−")) { mode = "owed"; balance = typedNow.trimStart().drop(1).trimStart() }
             else balance = typedNow
-        }, if (original == null) stringResource(R.string.account_current_balance, budget.text("currency")) else stringResource(R.string.account_opening_balance, budget.text("currency")), true,
-            modifier = Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "balance")))
+        }, if (original == null) stringResource(R.string.account_current_balance, budget.text("currency")) else stringResource(R.string.account_opening_balance, budget.text("currency")),
+            Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "balance")), ltr = false)
         if (sized) {
             Segmented(listOf("owed" to stringResource(R.string.account_balance_owed), "positive" to stringResource(R.string.account_balance_positive)), mode, { mode = it })
             val preview = runCatching { AccountTypes.signedOpening(amountValue(balance.ifBlank { "0" }), mode) }.getOrNull()
-            if (preview != null) Text(stringResource(R.string.account_balance_starts, money(preview, budget.text("currency"))), style = MaterialTheme.typography.bodySmall.merge(Tabular),
-                color = if (preview < 0) ur.negative else ur.muted)
+            if (preview != null) stringResource(R.string.account_balance_starts, money(preview, budget.text("currency"))).let {
+                Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = if (preview < 0) ur.negative else ur.muted)
+            }
         }
         // How to write what's owed, on an account that is a debt; a checking account's form doesn't mention debt.
         val balanceHelp = listOfNotNull(if (AccountTypes.isLiability(type) && !sized) stringResource(R.string.account_owed_negative) else null,
             if (original == null) null else stringResource(R.string.account_opening_changes_history)).joinToString(" ")
         if (balanceHelp.isNotEmpty()) Text(balanceHelp, style = MaterialTheme.typography.bodySmall, color = ur.muted)
         if (kind == "credit") {
-            Field(limit, { limit = it }, stringResource(R.string.account_credit_limit, budget.text("currency")), true)
+            PrivateAmountField(limit, { limit = it }, stringResource(R.string.account_credit_limit, budget.text("currency")), ltr = false)
             Text(stringResource(R.string.account_credit_limit_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         }
         if (original != null) Text(stringResource(R.string.account_kind_switch_help),
@@ -465,7 +468,8 @@ internal fun ReconcileDialog(account: JSONObject, budget: JSONObject, summary: J
     }, enabled = total != null && !loading && (differs || preview != null)) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(stringResource(R.string.reconcile_question_start), color = ur.text2, style = MaterialTheme.typography.bodyLarge)
-            Text(money(total?.optLong("cleared") ?: 0, currency), fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, color = ur.text)
+            val cleared = money(total?.optLong("cleared") ?: 0, currency)
+            Text(cleared, Modifier.spokenAmounts(cleared), fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, color = ur.text)
             Text(stringResource(R.string.reconcile_question_end), color = ur.text2, style = MaterialTheme.typography.bodyLarge)
         }
         if (!differs && preview == null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -473,7 +477,8 @@ internal fun ReconcileDialog(account: JSONObject, budget: JSONObject, summary: J
             PrimaryButton(stringResource(R.string.common_yes), { balance = amountText(total?.optLong("cleared") ?: 0); review() }, Modifier.weight(1f), enabled = total != null && !loading, color = ur.positive)
         }
         if (differs) {
-            Field(balance, { balance = it; preview = null; loading = false }, stringResource(R.string.reconcile_bank_balance), true)
+            // It starts at the cleared balance, a figure of the budget's: masked until shown (Hide amounts).
+            PrivateAmountField(balance, { balance = it; preview = null; loading = false }, stringResource(R.string.reconcile_bank_balance), ltr = false)
             DateField(date, { date = it; preview = null; loading = false }, stringResource(R.string.reconcile_statement_date))
             Text(stringResource(R.string.reconcile_help), color = ur.muted, style = MaterialTheme.typography.bodySmall)
         }

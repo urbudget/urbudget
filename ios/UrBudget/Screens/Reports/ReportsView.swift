@@ -803,7 +803,7 @@ private struct ReportChip: View {
         .background(active ? Color.urAccent.opacity(0.14) : Color.cardBackground, in: Capsule())
         .contentShape(Capsule())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(text)")
+        .accessibilityLabel("\(title): \(AmountPrivacy.spoken(text))")
     }
 }
 
@@ -2387,10 +2387,10 @@ private struct ReportDrillView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.payee).lineLimit(1)
-                Text(line.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
+                Text(amounts: line.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
             }
             Spacer(minLength: 10)
-            Text(line.amount).fontWeight(.semibold).monospacedDigit().lineLimit(1)
+            Text(amounts: line.amount).fontWeight(.semibold).monospacedDigit().lineLimit(1)
                 .foregroundStyle(line.positive ? Color.urPositive : Color.primary)
         }
         .foregroundStyle(Color.primary)
