@@ -189,9 +189,26 @@ describe("the category picker", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("keeps the amounts in one column and the closed chevron unmirrored for the stylesheet to mirror (A6-F16, A6-F18)", () => {
+    const { field } = picker(null);
+    fireEvent.click(field);
+    // Every row keeps room for the button that opens a category; a highlighted row is highlighted whole.
+    expect(screen.getByRole("listbox").classList.contains("expands")).toBe(true);
+    // One icon in either direction: right to left, the stylesheet mirrors chevron-right, so a
+    // chevron-left there would be mirrored back to point right.
+    const show = screen.getByRole("button", { name: "Show subcategories of Food & Drinks" });
+    expect(show.querySelector(".lucide-chevron-right")).toBeTruthy();
+    expect(show.querySelector(".lucide-chevron-left")).toBeNull();
+    // A search lists rows without the buttons, so none keeps room for one.
+    fireEvent.change(field, { target: { value: "coff" } });
+    expect(screen.getByRole("listbox").classList.contains("expands")).toBe(false);
+  });
+
   it("picking the category alone clears the child", () => {
     const { field, onChange } = picker("food", "sc-coffee");
     expect(field).toHaveProperty("value", coffee);
+    // The whole path is the field's tooltip, for a field too narrow to show the child (A6-F17).
+    expect(field.getAttribute("title")).toBe(coffee);
     fireEvent.change(field, { target: { value: "Food" } });
     fireEvent.click(screen.getByRole("option", { name: /^Food & Drinks/ }));
     expect(onChange).toHaveBeenLastCalledWith("food", null);

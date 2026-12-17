@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { Popover } from "./Popover";
 import { t, tn, useLanguage } from "../i18n";
 
@@ -259,8 +259,9 @@ export function Combobox({
   };
 
   let lastGroup: string | undefined;
-  // The closed sign points the way the list opens: right, or left in right-to-left text.
-  const Chevron = typeof document !== "undefined" && document.documentElement.dir === "rtl" ? ChevronLeft : ChevronRight;
+  // While browsing a list where some options open (a category's subcategories), every row keeps
+  // room for the button that opens them, so the amounts line up in one column (A6-F18).
+  const expands = !search && matches.some((o) => nesting.has(o.id));
   return (
     <div className={`combobox ${className}`} ref={box}>
       <input
@@ -272,7 +273,8 @@ export function Combobox({
         aria-activedescendant={open && matches[active] ? `${id}-${active}` : undefined}
         placeholder={placeholder ?? (freeText ? undefined : selected ? undefined : t("Choose…"))}
         value={shown}
-        title={selected?.description ? `${selected.label} · ${selected.description}` : undefined}
+        // The whole choice, for a field too narrow to show it (a subcategory's path, A6-F17).
+        title={selected ? (selected.description ? `${selected.label} · ${selected.description}` : selected.label) : undefined}
         autoFocus={autoFocus}
         disabled={disabled}
         onFocus={(e) => {
@@ -322,7 +324,7 @@ export function Combobox({
         role="presentation"
         className={`combobox-popover ${popoverClassName}`}
       >
-        <ul id={`${id}-list`} role="listbox" aria-label={label} ref={list} onMouseDown={(e) => e.preventDefault()}>
+        <ul id={`${id}-list`} role="listbox" aria-label={label} ref={list} className={expands ? "expands" : undefined} onMouseDown={(e) => e.preventDefault()}>
           {matches.map((o, i) => {
             const heading = grouped && o.group !== lastGroup ? o.group : undefined;
             lastGroup = o.group;
@@ -367,7 +369,7 @@ export function Combobox({
               ),
               under ? (
                 // What's under an option opens with its own button, beside the option rather than in it.
-                <li key={o.id} role="none" className="combobox-row">
+                <li key={o.id} role="none" className={`combobox-row${i === active ? " active" : ""}`}>
                   {option}
                   <button
                     type="button"
@@ -378,7 +380,8 @@ export function Combobox({
                     title={shown ? t("Hide subcategories") : t("Show subcategories")}
                     onClick={() => toggle(o.id)}
                   >
-                    {shown ? <ChevronDown size={14} aria-hidden /> : <Chevron size={14} aria-hidden />}
+                    {/* Closed, it points the way the list opens; right to left, the stylesheet mirrors it (A6-F16). */}
+                    {shown ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
                   </button>
                 </li>
               ) : (
