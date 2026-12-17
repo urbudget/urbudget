@@ -155,7 +155,8 @@ pub struct Checkin {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
-    /// "spending", "categorize", "reconcile", "cover" or "assign".
+    /// "spending", "categorize", "reconcile", "cover", "loans" (a budget with a payoff plan only)
+    /// or "assign".
     pub id: &'static str,
     pub title: &'static str,
     pub detail: Phrase,
@@ -332,7 +333,86 @@ pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
         (ready != 0).then(|| action("assign", tr("Assign"))),
     );
 
-    Ok(Checkin { steps: vec![spending, categorize, reconcile, cover, assign], closing: closing(budget, &summary, today) })
+    let mut steps = vec![spending, categorize, reconcile, cover];
+    steps.extend(loans(budget, today)?);
+    steps.push(assign);
+    Ok(Checkin { steps, closing: closing(budget, &summary, today) })
+}
+
+/// The loans' step, on a budget with a payoff plan (plan section 9.7): a minimum or scheduled
+/// payment its category's money doesn't cover yet, else a payment that needs a look, else a loan
+/// paid off whose transfers still run, so its payment can be freed. Only required amounts count
+/// here: an optional extra is never past due. Seen on `today`, as Budget's figures are.
+fn loans(budget: &Budget, today: &str) -> Result<Option<Step>, String> {
+    let planned: Vec<_> = crate::loan_records::read_loans(budget)
+        .into_iter()
+        .filter(|l| l.plan().is_some())
+        .filter_map(|l| Some((l.account_id.clone()?, l.plan()?.linked_schedule_id.clone())))
+        .filter(|(id, _)| budget.accounts.iter().any(|a| &a.id == id && !a.archived))
+        .collect();
+    if planned.is_empty() {
+        return Ok(None);
+    }
+    let month = today.get(..7).unwrap_or(today);
+    let summary = engine::calculate_in(budget, month, &crate::calendar::CalculationContext::new(month, today)?)?;
+    let name = |id: &str| budget.accounts.iter().find(|a| a.id == id).map_or(String::new(), |a| a.name.clone());
+    let step = |detail, done, action, category_id| Step {
+        id: "loans",
+        title: tr("Check your loan payments"),
+        detail,
+        done,
+        action,
+        other: None,
+        account_id: None,
+        category_id,
+    };
+
+    let hidden = |id: &str| budget.categories.iter().any(|c| c.id == id && super::hidden(c));
+    let short: Vec<_> = summary
+        .categories
+        .iter()
+        .filter(|c| !hidden(&c.id))
+        .filter_map(|c| c.effective_target.as_ref().filter(|e| e.unmet_required > 0).map(|e| (c, e)))
+        .collect();
+    if let Some((first, e)) = short.first() {
+        let total: i64 = short.iter().map(|(_, e)| e.unmet_required).sum();
+        let category = budget.categories.iter().find(|c| c.id == first.id).map_or("", |c| c.name.as_str());
+        let detail = match short.len() {
+            1 if e.overdue => t!("A minimum payment is past due, and {category} needs {amount} more for it.", category = category, amount = "{amount}"),
+            1 => t!("{category} needs {amount} more for a loan's minimum or scheduled payment.", category = category, amount = "{amount}"),
+            count => t!("{count|# loan category needs|# loan categories need} {amount} more for minimums and scheduled payments.", count, amount = "{amount}"),
+        };
+        return Ok(Some(step(Phrase::new(detail).amounts(vec![total]), false, Some(action("fund", tr("Assign"))), Some(first.id.clone()))));
+    }
+
+    let look: Vec<_> = planned
+        .iter()
+        .filter(|(id, _)| match crate::loan_timeline::for_loan(budget, id, today) {
+            Ok(t) => !t.reviews.is_empty() || !t.repairs.is_empty(),
+            Err(why) => why == crate::loan_timeline::Unavailable::NeedsRepair,
+        })
+        .collect();
+    if let Some((id, _)) = look.first() {
+        let detail = match look.len() {
+            1 => t!("{account} has a payment or charge that needs a look.", account = name(id)),
+            count => t!("{count|# loan has|# loans have} a payment or charge that needs a look.", count),
+        };
+        return Ok(Some(step(Phrase::new(detail), false, None, None)));
+    }
+
+    // Paid off, with its transfer still running: Confirm paid off stops it.
+    let running = |schedule: &Option<String>| {
+        let Some(schedule) = schedule else { return false };
+        crate::schedules::read(budget).unwrap_or_default().iter().any(|s| &s.id == schedule && !s.paused)
+    };
+    let freed = planned.iter().find(|(id, schedule)| {
+        crate::loan_timeline::for_loan(budget, id, today).is_ok_and(|t| t.balance <= 0) && running(schedule)
+    });
+    if let Some((id, _)) = freed {
+        let detail = t!("{account} is paid off. Confirm paid off on it to stop its transfers, and its payment is free for something else.", account = name(id));
+        return Ok(Some(step(Phrase::new(detail), false, None, None)));
+    }
+    Ok(Some(step(Phrase::new(t!("Every loan payment is covered.")), true, None, None)))
 }
 
 /// "Groceries has 75.80 left for the 9 days left this month": of the categories with money left,
@@ -378,6 +458,75 @@ mod tests {
         p.amount = -1_000;
         p.splits[0].amount = -1_000;
         b.transactions.push(p);
+    }
+
+    /// The plan's car loan (loan_records::tests): 12,000.00 at 6%, a 350.00 minimum due on the
+    /// 20th from January 2027, and a 450.00 plan funded from Auto.
+    fn car(assigned_in_january: i64) -> Budget {
+        let mut b = crate::loan_records::tests::planned(crate::loan_records::tests::plan());
+        b.assignments.push(Assignment { extra: Default::default(), month: "2027-01".into(), category_id: "auto".into(), amount: assigned_in_january });
+        b
+    }
+    fn loans_step(b: &Budget, today: &str) -> Option<Step> {
+        checkin(b, today).unwrap().steps.into_iter().find(|s| s.id == "loans")
+    }
+
+    #[test]
+    fn a_budget_without_a_payoff_plan_keeps_its_five_steps() {
+        let ids: Vec<_> = checkin(&sample(), TODAY).unwrap().steps.iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["spending", "categorize", "reconcile", "cover", "assign"]);
+        // Loan details alone, with no plan, ask for nothing either.
+        assert!(loans_step(&crate::loan_records::tests::car_budget(), "2027-01-10").is_none());
+    }
+
+    #[test]
+    fn the_check_in_asks_for_an_unmet_minimum_before_assigning() {
+        // X14: January's minimum missed with 200 assigned. By February 5 it's past due.
+        let b = car(20_000);
+        let ids: Vec<_> = checkin(&b, "2027-02-05").unwrap().steps.iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["spending", "categorize", "reconcile", "cover", "loans", "assign"]);
+        let step = loans_step(&b, "2027-02-05").unwrap();
+        assert!(!step.done);
+        assert!(step.detail.text.starts_with("A minimum payment is past due"), "{}", step.detail.text);
+        // 350 unpaid + February's 350, less the 200 held: only required amounts, never the extra.
+        assert_eq!(step.detail.amounts, vec![50_000]);
+        assert_eq!((step.action.map(|a| a.kind), step.category_id.as_deref()), (Some("fund"), Some("auto")));
+        // Covered in January, before its due day: nothing to do.
+        let covered = loans_step(&car(45_000), "2027-01-10").unwrap();
+        assert!(covered.done && covered.action.is_none(), "{covered:?}");
+        // Only the minimum covered: the optional extra isn't asked for here.
+        assert!(loans_step(&car(35_000), "2027-01-10").unwrap().done);
+    }
+
+    #[test]
+    fn a_payment_that_needs_a_look_or_a_loan_paid_off_with_its_transfer_running() {
+        let mut b = car(45_000);
+        // A 450 paid two days before the January 20 due date, with no interest saved for it yet:
+        // the loan's Needs a look offers Add estimate (a repair), and the check-in says so.
+        b.transactions.push(crate::loan_records::tests::transfer("early", "2027-01-18", 45_000));
+        let repairs = crate::loan_timeline::for_loan(&b, "car", "2027-01-19").unwrap().repairs;
+        assert!(matches!(repairs.as_slice(), [crate::loan_timeline::Repair::MissingCharge { .. }]), "{repairs:?}");
+        let step = loans_step(&b, "2027-01-19").unwrap();
+        assert_eq!(step.detail.text, "Car loan has a payment or charge that needs a look.");
+        assert!(!step.done && step.action.is_none());
+        // Paid off by one big transfer while its linked transfer still runs.
+        let mut paid = crate::loan_records::tests::planned({
+            let mut p = crate::loan_records::tests::plan();
+            p["linkedScheduleId"] = serde_json::json!("car-transfer");
+            p["firstScheduleDate"] = serde_json::json!("2027-01-18");
+            p
+        });
+        paid.extra.insert("schedules".into(), serde_json::json!([{
+            "id": "car-transfer", "nextDate": "2027-01-18", "anchorDate": "2027-01-18", "frequency": "monthly", "paused": false,
+            "transaction": crate::loan_records::tests::transfer("template", "2027-01-18", 45_000)
+        }]));
+        paid.transactions.push(crate::loan_records::tests::transfer("big", "2026-12-10", 1_250_000));
+        let step = loans_step(&paid, "2026-12-17").unwrap();
+        assert!(step.detail.text.contains("is paid off"), "{step:?}");
+        assert!(!step.done);
+        // Confirmed: the transfer pauses, and the step is done.
+        let confirmed = crate::loan_writes::confirm_payoff(paid, &serde_json::json!({"loanAccountId": "car", "asOfDate": "2026-12-17"})).unwrap();
+        assert!(loans_step(&confirmed, "2026-12-17").unwrap().done);
     }
 
     #[test]
