@@ -129,4 +129,22 @@ class BankReviewDefaultsTest {
         assertNull(prepared[1].statement)
         assertFalse(statementChargeText(JSONObject("""{"dueDate":"2027-01-20","interest":6010,"replaces":[],"estimated":0}"""), "USD").contains("·"))
     }
+
+    /** Brief 04 wave 3 (Requests 36, 44): a schedule's unentered occurrence is offered after adding plainly, never chosen. */
+    @Test fun aScheduleOccurrenceIsOfferedButNeverChosenForThePerson() = runTest {
+        val link = """{"scheduleId":"rent","scheduledDate":"2027-01-05","payee":"Rent"}"""
+        val rows = listOf(JSONObject("""{"id":"1","date":"2027-01-06","payee":"ACME","amount":-9000,"candidates":[],"suggestedAction":"new","matchReason":"noCandidates","scheduleLink":$link}"""))
+        val prepared = prepareBankReview(rows, JSONObject().put("currency", "USD"), false)
+        val row = prepared.single()
+        val at = row.options.indexOfFirst { it.first == "new" }
+        assertEquals("schedule", row.options[at + 1].first)
+        assertTrue(row.options[at + 1].second, row.options[at + 1].second.startsWith("Add as the scheduled Rent due "))
+        assertEquals("new", row.initial)
+        val sent = bankReviewChoices(prepared, mapOf(0 to "schedule"), false).getJSONObject(0)
+        assertEquals("schedule", sent.getString("action"))
+        assertEquals("rent", sent.getJSONObject("row").getJSONObject("scheduleLink").getString("scheduleId"))
+        // Offered no more: the choice falls back to the row's own.
+        val unlinked = prepareBankReview(listOf(JSONObject(rows[0].toString()).apply { remove("scheduleLink") }), JSONObject(), false).single()
+        assertEquals("new", unlinked.decision("schedule"))
+    }
 }

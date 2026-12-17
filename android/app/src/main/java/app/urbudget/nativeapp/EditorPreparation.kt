@@ -35,9 +35,16 @@ internal data class BankReviewRow(
     /** The row's decision, given the choices made so far. An account chosen for it that it can no longer be a transfer with is forgotten. */
     fun decision(chosen: String?): String = when {
         locked -> "skip"
-        chosen != null && chosen.startsWith("transfer:") && options.none { it.first == chosen } -> initial
+        chosen != null && (chosen.startsWith("transfer:") || chosen == "schedule") && options.none { it.first == chosen } -> initial
         else -> chosen ?: initial
     }
+}
+
+/** Adding a row as a schedule's occurrence not entered yet ("Add as the scheduled Rent due 5 Jan 2027"). */
+internal fun scheduleLinkLabel(link: JSONObject): String {
+    val date = Money.date(link.optString("scheduledDate"))
+    val payee = link.optString("payee")
+    return if (payee.isBlank()) Words[R.string.bank_option_schedule_plain, date] else Words[R.string.bank_option_schedule, payee, date]
 }
 
 /**
@@ -272,7 +279,7 @@ internal suspend fun prepareBankReview(
             else -> set.choose
         }
         // After adding it plainly, each account it could be a transfer with; a row that already names its other account is only added as that transfer.
-        val options = if (duplicate || plain == null && others.isEmpty()) listed else listed.flatMap { option ->
+        val plainOptions = if (duplicate || plain == null && others.isEmpty()) listed else listed.flatMap { option ->
             when {
                 option.first != "new" -> listOf(option)
                 target.isNotBlank() -> listOf("new" to Words[R.string.bank_option_add_transfer])
@@ -280,6 +287,11 @@ internal suspend fun prepareBankReview(
                     "transfer:$id" to Words[if (row.optLong("amount") > 0) R.string.bank_option_transfer_from else R.string.bank_option_transfer_to, name]
                 }
             }
+        }
+        // A schedule's occurrence not entered yet: the person says whether this is it, after adding it plainly.
+        val link = row.optJSONObject("scheduleLink")?.takeUnless { duplicate }
+        val options = if (link == null || plainOptions.none { it.first == "new" }) plainOptions else plainOptions.flatMap { option ->
+            if (option.first == "new") listOf(option, "schedule" to scheduleLinkLabel(link)) else listOf(option)
         }
         val manual = "bank:manual:${UUID.randomUUID()}"
         val rename = row.editorText("rename").takeIf { it.isNotBlank() && it != row.editorText("payee") }

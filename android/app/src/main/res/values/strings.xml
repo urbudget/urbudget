@@ -3941,4 +3941,8 @@
     <!-- Under a lender's row on a planned loan's account in an import review: imported, it's that installment's statement. %1$s is a date, %2$s an amount. -->
     <string name="bank_statement_charge">The lender\'s charge for the installment due %1$s</string>
     <string name="bank_statement_charge_replaces">The lender\'s charge for the installment due %1$s · replaces the estimate of %2$s</string>
+    <!-- An import row's action: add the row as a saved schedule's occurrence that isn't entered yet. %1$s is the schedule's payee, %2$s its due date. -->
+    <string name="bank_option_schedule">Add as the scheduled %1$s due %2$s</string>
+    <!-- The same, for a schedule with no payee. %1$s is its due date. -->
+    <string name="bank_option_schedule_plain">Add as the scheduled transaction due %1$s</string>
 </resources>
