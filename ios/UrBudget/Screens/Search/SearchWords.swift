@@ -85,9 +85,8 @@ enum SearchWords {
             return both({ String(localized: "\(subject): \($0) on \(day)", comment: "Search answer: a holding's value on its valuation day.") }, amount("value"))
         case "attention":
             let parts = answer.figures.map { figure -> String in
-                let kind = attentionKind(figure.role)
-                guard let n = figure.count else { return kind }
-                return String(localized: "\(n) \(kind)", comment: "Search answer: a count of something that needs attention.")
+                guard let n = figure.count else { return attentionKind(figure.role) }
+                return attentionCount(figure.role, n)
             }
             let line = parts.isEmpty ? String(localized: "Nothing needs attention") : parts.joined(separator: " · ")
             return Sentence(shown: line, spoken: line)
@@ -109,6 +108,24 @@ enum SearchWords {
         }
     }
 
+    /// One part of the attention answer: a count and what it counts, each its own sentence so
+    /// the words agree with the number ("1 needs a category", "2 need a category").
+    static func attentionCount(_ role: String, _ n: Int) -> String {
+        switch role {
+        case "overspent": return String(localized: "\(n) overspent", comment: "Search answer, attention: how many categories are overspent.")
+        case "underfunded": return String(localized: "\(n) underfunded", comment: "Search answer, attention: how many categories are underfunded.")
+        case "missed", "overdue": return String(localized: "\(n) overdue bills", comment: "Search answer, attention: how many bills are overdue.")
+        case "loanRepairs": return String(localized: "\(n) loans to review", comment: "Search answer, attention: how many loans need a look.")
+        case "bills", "billFunding": return String(localized: "\(n) bills to fund", comment: "Search answer, attention: how many bills still need money.")
+        case "forecast": return String(localized: "\(n) forecast gaps", comment: "Search answer, attention: how many gaps the forecast shows.")
+        case "needsCategory": return String(localized: "\(n) need a category", comment: "Search answer, attention: how many transactions need a category.")
+        case "unapproved": return String(localized: "\(n) need approval", comment: "Search answer, attention: how many transactions need approval.")
+        case "flagged": return String(localized: "\(n) flagged", comment: "Search answer, attention: how many transactions are flagged.")
+        default: return String(localized: "\(n) to review", comment: "Search answer, attention: how many other things need a look.")
+        }
+    }
+
+    /// What an attention group is, where it has no count.
     static func attentionKind(_ role: String) -> String {
         switch role {
         case "overspent": return String(localized: "overspent")

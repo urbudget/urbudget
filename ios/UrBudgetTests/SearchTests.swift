@@ -322,6 +322,21 @@ final class SearchWordsTests: XCTestCase {
         XCTAssertTrue(masked.spoken.contains(String(localized: "Amount hidden")))
     }
 
+    /// Counted words agree with their number in English, from the catalog's plural forms.
+    func testCountsAgreeWithTheirNumbers() {
+        func words(_ summary: String, _ figures: [SearchFigure]) -> String {
+            SearchWords.answer(SearchAnswer(intent: .spending, asOf: "2026-12-17", figures: figures, summary: summary),
+                               currency: "USD", budget: nil, masked: false).shown
+        }
+        let attention = words("attention", [SearchFigure(role: "needsCategory", count: 1), SearchFigure(role: "missed", count: 2),
+                                            SearchFigure(role: "unapproved", count: 3), SearchFigure(role: "loanRepairs", count: 1)])
+        XCTAssertEqual(attention, "1 needs a category · 2 overdue bills · 3 need approval · 1 loan to review")
+        XCTAssertTrue(words("spentAcross", [SearchFigure(role: "spent", amount: 2000), SearchFigure(role: "count", count: 1)]).hasSuffix("spent across 1 transaction"))
+        XCTAssertTrue(words("spentAcross", [SearchFigure(role: "spent", amount: 2000), SearchFigure(role: "count", count: 2)]).hasSuffix("spent across 2 transactions"))
+        XCTAssertEqual(String(localized: "\(1) filters on"), "1 filter on")
+        XCTAssertEqual(String(localized: "\(1) of these transactions are no longer in the budget.", locale: .app), "1 of these transactions is no longer in the budget.")
+    }
+
     func testPeriodShowsBothEndpoints() {
         let words = SearchWords.period(SearchPeriod(from: "2026-11-01", to: "2026-11-30", rule: "lastMonth"))
         XCTAssertTrue(words.contains(Dates.shortDay("2026-11-01")))
