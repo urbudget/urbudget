@@ -59,7 +59,7 @@ When a PR exists, add its link to each request's details.
 | 05 occurrences and loan posting | 1, 2 | wave 1: calendar context, loan records, charges/classifier, occurrences, timeline, reads. Wave 2: twelve typed loan writes, planned charges, lifecycle impact, `sections.loans` | waves 1 and 2 merged; client screens are 06 (wave 3) | fba40d08, b7d12107 | Callers must pass only new payment IDs to charge generation (no saved "estimate removed" marker). |
 | 06 payoff screens | 3 | whole brief on all clients, mobile Balance Sheet loan rows, loan-payment reshape sheet (L07) | running from `1c45906d`; merges 07 wave 2 when told | — | |
 | 07 funding and Forecast | 1, 2 | wave 1: F11/B06 and F08 on all platforms. Wave 2: context threading, effective target, reservations, Quick assign loan stages, B02 | waves 1 and 2 merged; widgets switch to reservations in 09 wave 2 | 4fb86624, bf4ea282 | Day-aware totals after an edit assigned to 01 integration. |
-| 08 reports, views, read tools | 1, 2 | wave 1: spending visitor and F07 saved views. Wave 2: breakdown, selector, CSV, report origin, assistant/MCP reads, `project_loan` | waves 1 and 2 merged; open: Activity by child (needs 03a sheets), phone pinned-month detail; mobile loan rows moved to 06 | 1dc77e4c, fbf2d483 | |
+| 08 reports, views, read tools | 1, 2 | wave 1: spending visitor and F07 saved views. Wave 2: breakdown, selector, CSV, report origin, assistant/MCP reads, `project_loan` | waves 1 and 2 merged; Activity by child and phone pinned month done in the editors integration; mobile loan rows moved to 06 | 1dc77e4c, fbf2d483, 7e3cf2a3 | |
 | 09 widgets and reminders | 1, 3 | wave-1 agent: F18, snapshot contract (F19, B08), phones. Wave 2 (in wave 3): reservations, occurrences, The usual pair, X17 | waves 1 and 2 merged | 7f6faf8b, b22788d6 | Missed loan installment's open extra shown inside the same bill (plan 8.5 silent): lead accepted. |
 | 10 privacy | 1 | wave-1 agent: steps 1–4 on all platforms | wave 1 merged; sweep of new surfaces in wave 3 | b8201034 | |
 | Integration: imports | 3 | 03a picker in imports, 03b evidence for additions, X05 with 05, classifier fix, F05 in import flows | merged | 051f3a42 | |
@@ -67,6 +67,9 @@ When a PR exists, add its link to each request's details.
 | Integration: storage and sync | 3 | payees/rules in sync merge, day-aware totals, coverage conflicts, YNAB repair, Later consistency, F05 transfer side, X18/A28 tests | running from `bad50ec6` | — | |
 | QA tooling | 3 | accounting invariant, performance before/after, labeled QA budget, sync harness with old release builds | merged | 35506086 | X13 defect and merge speed with storage integration. |
 | Help and guide | 3 | subcategory help and links, assistant guide, Explain this number and check-in for loans, getting started; loan lesson after 06 | running from `20b58fc9` | — | |
+| Review 1: financial calculations | 4 | independent review of engine and client money paths against the plan | running from `c742a0d7` | — | Findings to owners. |
+| Review 4: subcategories, imports, editing, rules | 4 | independent review | running from `c742a0d7` | — | Findings to owners. |
+| Reviews 2, 3, 5, 7 and visual (6) | 4 | storage and sync after its integration pass; loans and cross-platform after 06; performance, privacy and regressions last; visual capture and reviewer after 06 | queued | — | |
 | UI references | 1 | baseline captures and reference map | merged (`ui-references.md`; 196 captures in `reports/release-2026-12/reference/`, git-ignored) | 02e5e81e | |
 
 ## Integration log
