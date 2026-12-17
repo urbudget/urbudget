@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   addCategory,
   addGroup,
-  deleteCategory,
   deleteGroup,
   moveCategory,
   moveGroup,
@@ -55,26 +54,7 @@ const base: Budget = {
 const layout = (b: Budget) => orderedGroups(b, { empty: true }).map((g) => `${g.name}: ${g.categories.map((c) => c.id).join(",")}`);
 
 describe("category and group edits", () => {
-  it("deleting a category moves its history and merges its assignments", () => {
-    const b = produce(base, (d) => deleteCategory(d, "food", "fun"));
-    expect(b.categories.map((c) => c.id)).not.toContain("food");
-    expect(b.transactions[0].splits[0].categoryId).toBe("fun");
-    expect(b.schedules![0].transaction.splits[0].categoryId).toBe("fun");
-    expect(b.payeeRules![0].categoryId).toBe("fun");
-    expect(b.loans![0].categoryId).toBe("fun");
-    expect(b.assignments).toEqual([
-      { month: "2026-10", categoryId: "fun", amount: 350 },
-      { month: "2026-11", categoryId: "fun", amount: 200 },
-    ]);
-  });
-  it("deleting into Unassigned releases assignments and unpairs loan terms", () => {
-    const b = produce(base, (d) => deleteCategory(d, "food", null));
-    expect(b.transactions[0].splits[0].categoryId).toBeNull();
-    // Moved there on purpose, so it doesn't then ask for a category.
-    expect(b.transactions[0].splits[0].unassigned).toBe(true);
-    expect(b.assignments.map((a) => a.categoryId)).toEqual(["fun"]);
-    expect(b.loans).toEqual([{ ...base.loans![0], categoryId: "" }]);
-  });
+  // Deleting a category is the engine's (category_replace.rs and its tests, brief 03b).
   it("adds categories at the end of their group, and empty groups", () => {
     const b = produce(base, (d) => {
       addCategory(d, "Bills", "Water");

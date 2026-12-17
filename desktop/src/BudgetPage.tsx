@@ -32,13 +32,13 @@ import { autoAssignAction, type UnderfundedChoice } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
 import { ActivityPopover } from "./ActivityPopover";
 import { MovesPopover } from "./MovesPopover";
+import { DeleteCategory } from "./CategoryReplacement";
 import { monthMoveStats } from "./moves";
 import { usePref } from "./prefs";
 import {
   addCategory,
   addGroup,
   assignAmount,
-  deleteCategory,
   deleteGroup,
   moveCategory,
   moveGroup,
@@ -48,7 +48,6 @@ import {
   stepCategory,
 } from "./budgetEdits";
 import {
-  CategoryPicker,
   Menu,
   READY_TO_ASSIGN,
   Reveal,
@@ -1079,13 +1078,13 @@ export function BudgetPage({
           budget={budget}
           category={deleting.category}
           available={available}
+          transform={transform}
           close={() => setDeleting(null)}
-          confirm={(replacement) => {
+          done={(message) => {
             const c = deleting.category;
-            edit((d) => deleteCategory(d, c.id, replacement));
             setSelected((s) => s.filter((id) => id !== c.id));
             setDeleting(null);
-            undoToast(t("Deleted {name}.", { name: c.name }));
+            undoToast(message);
           }}
         />
       )}
@@ -1104,61 +1103,6 @@ export function BudgetPage({
         />
       )}
     </div>
-  );
-}
-
-function DeleteCategory({
-  budget,
-  category,
-  available,
-  close,
-  confirm,
-}: {
-  budget: Budget;
-  category: Category;
-  available: Map<string, number>;
-  close: () => void;
-  confirm: (replacement: string | null) => void;
-}) {
-  const [target, setTarget] = useState<string | null>(READY_TO_ASSIGN);
-  const used =
-    budget.transactions.some((t) => t.splits.some((s) => s.categoryId === category.id)) ||
-    budget.assignments.some((a) => a.categoryId === category.id);
-  return (
-    <Modal title={t("Delete {name}?", { name: category.name })} close={close}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          confirm(target === READY_TO_ASSIGN ? null : target);
-        }}
-      >
-        {used ? (
-          <label>
-            {t("Move its transactions, scheduled transactions and assigned money to")}
-            <CategoryPicker
-              budget={budget}
-              value={target}
-              onChange={setTarget}
-              available={available}
-              exclude={category.id}
-              readyToAssign={t("Unassigned (release its money)")}
-              includeHidden
-              label={t("Move history to")}
-            />
-          </label>
-        ) : (
-          <p>{t("It has no transactions or assigned money.")}</p>
-        )}
-        <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
-          <button className="danger" disabled={!target}>
-            {t("Delete category")}
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 

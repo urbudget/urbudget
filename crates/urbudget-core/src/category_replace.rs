@@ -92,7 +92,7 @@ pub struct Counts {
     pub schedules: usize,
     pub payees: usize,
     pub rules: usize,
-    /// Months with money assigned to the category.
+    /// Months with money assigned to the category (not counting empty assignments).
     pub assignments: usize,
     pub loans: usize,
     /// The category's own subcategories, which go with it.
@@ -116,7 +116,8 @@ fn usage(b: &Budget, id: &str) -> Counts {
     c.payees = list(b, "payees").filter(|p| p["categoryId"] == id).count();
     c.rules = list(b, "payeeRules").filter(|r| r["categoryId"] == id).count();
     c.loans = list(b, "loans").filter(|l| l["categoryId"] == id).count();
-    c.assignments = b.assignments.iter().filter(|a| a.category_id == id).count();
+    // An empty assignment holds no money: it goes with the category.
+    c.assignments = b.assignments.iter().filter(|a| a.category_id == id && a.amount != 0).count();
     c.subcategories = Index::new(b).children(id).count();
     c
 }

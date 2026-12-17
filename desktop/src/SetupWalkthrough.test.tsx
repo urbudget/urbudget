@@ -486,6 +486,10 @@ it("leaves out a budget's categories that nothing uses yet, and keeps the ones i
     groupOrder: ["Bills", "Needs", "Savings"],
     assignments: [{ month: MONTH, categoryId: "c-food", amount: 5000 }],
   };
+  // The engine deletes what nothing uses (category_replace.rs); here, by its outcome.
+  vi.mocked(api.action).mockImplementation(async (b: Budget, a: Record<string, unknown>) =>
+    a.type === "deleteCategory" ? { ...b, categories: b.categories.filter((c) => c.id !== a.id) } : b,
+  );
   render(<Harness start={{ mode: "budget", step: 2 }} budget={template} />);
   await heading("What do you spend on?");
   expect(screen.getByText("These are your categories. Click one to leave it out, and add any that are missing.")).toBeTruthy();
@@ -506,6 +510,7 @@ it("leaves out a budget's categories that nothing uses yet, and keeps the ones i
   expect(world.open!.groupOrder).toEqual(["Bills", "Needs"]);
   expect(world.undoSteps).toBe(before + 1);
   expect(world.open!.assignments).toEqual(template.assignments);
+  expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "deleteCategory", id: "c-gifts" });
   cleanup();
 
   // Leaving them all out, with nothing added, can't go on.

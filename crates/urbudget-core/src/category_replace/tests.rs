@@ -172,9 +172,19 @@ fn a_category_used_only_by_plans_or_defaults_is_not_deleted_as_unused() {
             assert!(!serde_json::to_string(&cleared.extra.get(key)).unwrap().contains("coffee"), "{what} {key}");
         }
     }
-    // Unused: deleted without a replacement.
-    let unused = only("none");
-    assert!(act(unused, json!({"type": "deleteCategory", "id": "coffee"})).is_ok());
+    // Unused (an empty assignment holds nothing): deleted without a replacement.
+    let mut unused = only("none");
+    unused.assignments.push(crate::domain::Assignment { extra: Default::default(), month: "2026-11".into(), category_id: "coffee".into(), amount: 0 });
+    let gone = act(unused, json!({"type": "deleteCategory", "id": "coffee"})).unwrap();
+    assert!(!gone.assignments.iter().any(|a| a.category_id == "coffee"));
+    // A loan's category without a payoff plan funding it follows the replacement, or is unpaired.
+    let mut loan = only("none");
+    loan.extra.insert("loans".into(), json!([{"accountId": "card", "categoryId": "coffee", "annualRateBasisPoints": 0, "monthlyPayment": 0, "monthlyFees": 0}]));
+    assert!(act(loan.clone(), json!({"type": "deleteCategory", "id": "coffee"})).is_err());
+    let moved = act(loan.clone(), json!({"type": "deleteCategory", "id": "coffee", "replacement": "food"})).unwrap();
+    assert_eq!(moved.extra["loans"][0]["categoryId"], "food");
+    let unpaired = act(loan, json!({"type": "deleteCategory", "id": "coffee", "replacement": "__rta"})).unwrap();
+    assert_eq!(unpaired.extra["loans"][0]["categoryId"], "");
 }
 
 /// A10: deleting a parent with children into another category leaves no stale or crossed pairs.

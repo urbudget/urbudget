@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { assignAmount, deleteCategory } from "./budgetEdits";
+import { assignAmount } from "./budgetEdits";
 import { categoryMoves, monthMoveStats } from "./moves";
 import type { Budget } from "./types";
 
@@ -70,7 +70,17 @@ it("a deleted category's assignments arrive in its replacement as a merge move",
   const b = budget();
   b.assignments.push({ month: "2026-10", categoryId: "old", amount: 7_500 });
   b.assignments.push({ month: "2026-10", categoryId: "fun", amount: 10_000 });
-  deleteCategory(b, "old", "fun");
+  // As the engine's deleteCategory leaves it (workflows::merge_assignments, brief 03b).
+  b.assignments = [...b.assignments.filter((a) => a.categoryId !== "old" && a.categoryId !== "fun"), { month: "2026-10", categoryId: "fun", amount: 17_500 }];
+  b.categories = b.categories.filter((c) => c.id !== "old");
+  (b.moneyMoves ??= []).push({
+    at: new Date().toISOString(),
+    month: "2026-10",
+    description: "Moved history from Coffee",
+    kind: "merge",
+    detail: "Coffee",
+    changes: [{ categoryId: "fun", amount: 7_500 }, { categoryId: "old", amount: -7_500 }],
+  });
   const lines = categoryMoves(b, "fun", "2026-10", 17_500);
   expect(lines.map((l) => [l.what, l.amount])).toEqual([
     ["Earlier changes", 10_000],
