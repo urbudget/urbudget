@@ -2936,15 +2936,10 @@ extension ReportMath {
             return ReportDrillEntry(transaction: t, index: i, date: part.text("date"),
                                     payee: peer.map { transferText(ctx.accountName($0)) } ?? (payee.isEmpty ? String(localized: "No payee") : payee),
                                     account: ctx.accountName(account),
-                                    category: child.map { subcategoryPath(category, $0.name) } ?? category,
+                                    category: child.map { subcategoryPath(category, children.displayName($0)) } ?? category,
                                     amount: -part.long("amount"), subcategoryId: child?.id)
         }
         return drillModel(entries, ctx, income: false, from: from, to: to, accounts: accounts, total: items.map { $0.long("amount") }.reportSum)
-    }
-
-    /// A category and one of its subcategories, as a line or a filter names them: "Food › Coffee".
-    static func subcategoryPath(_ category: String, _ child: String) -> String {
-        String(localized: "\(category) › \(child)", comment: "A category and one of its subcategories, as a report line or a register filter names them.")
     }
 
     /// The drill narrowed to a category's choice of lines: its figures worked out again from them.

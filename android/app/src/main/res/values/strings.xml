@@ -3723,8 +3723,6 @@
     <string name="reports_no_subcategory">No subcategory</string>
     <string name="reports_subcategory_archived">Archived</string>
     <string name="reports_subcategories_failed">Couldn\'t work out the subcategories.</string>
-    <!-- A category and one of its subcategories, as a line or a filter names them: "Food › Coffee". -->
-    <string name="reports_subcategory_path">%1$s › %2$s</string>
     <!-- Brief 01 -->
     <!-- Brief 01: the review of a change that needs approval (the newer budget format, protected reconciled entries). -->
     <string name="review_not_saved">Not saved. Your change is still here to try again.</string>
@@ -3851,4 +3849,41 @@
     <!-- %1$s: the deleted category, %2$s: where its history went. -->
     <string name="category_deleted_moved">Deleted %1$s. Its history moved to %2$s.</string>
     <string name="category_kept_as_subcategory">Deleted %1$s. It\'s a subcategory of %2$s now.</string>
+    <!-- Brief 03a -->
+    <!-- A line's category with its subcategory: "Food & Drinks › Coffee". Each name arrives already isolated for right-to-left text. -->
+    <string name="subcategory_path">%1$s › %2$s</string>
+    <!-- Two subcategories of one category with the same name (added offline on two devices): its place among them, "Coffee (2)". -->
+    <string name="subcategory_numbered">%1$s (%2$s)</string>
+    <string name="subcategory_label">Subcategory</string>
+    <string name="subcategory_none">No subcategory</string>
+    <!-- Under a category field: the line's saved subcategory no longer holds here (removed, another category's, or the line can't have one). -->
+    <string name="subcategory_unavailable">Subcategory unavailable</string>
+    <string name="subcategory_clear">Clear</string>
+    <string name="subcategory_archived">Archived</string>
+    <!-- The button beside a category in the category list that lists its subcategories under it. -->
+    <string name="subcategory_show">Show subcategories of %1$s</string>
+    <string name="subcategory_hide">Hide subcategories of %1$s</string>
+    <plurals name="subcategory_count">
+        <item quantity="one">%1$s subcategory</item>
+        <item quantity="other">%1$s subcategories</item>
+    </plurals>
+    <!-- A subcategory found by search, with its category's Available: the money is the category's. -->
+    <string name="subcategory_available_in">Available in %1$s</string>
+    <!-- A category's subcategories, in its sheet. -->
+    <string name="subcategories_title">Subcategories</string>
+    <string name="subcategories_explain">Every subcategory spends from %1$s: its money, target and Available stay the category’s.</string>
+    <string name="subcategory_new">New subcategory</string>
+    <string name="subcategory_name">Subcategory name</string>
+    <string name="subcategory_rename_title">Rename subcategory</string>
+    <string name="subcategory_rename">Rename %1$s</string>
+    <string name="subcategory_archive">Archive %1$s</string>
+    <string name="subcategory_restore">Restore %1$s</string>
+    <plurals name="subcategories_archived">
+        <item quantity="one">%1$s archived</item>
+        <item quantity="other">%1$s archived</item>
+    </plurals>
+    <string name="subcategory_added">Added %1$s to %2$s.</string>
+    <string name="subcategory_renamed">Renamed to %1$s.</string>
+    <string name="subcategory_archived_done">Archived %1$s.</string>
+    <string name="subcategory_restored_done">Restored %1$s.</string>
 </resources>

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The pages a category's sheet leads to; a long press on a category can open one directly.
-enum CategoryRoute: Hashable { case target, details, delete, history }
+enum CategoryRoute: Hashable { case target, details, delete, history, subcategories }
 
 /// The engine request for a Quick assign option over the given (default: every visible) categories.
 func quickAssignParams(_ budget: JSON, month: String, mode: String, categories: [String]? = nil, limit: Bool = true) -> JSON {
@@ -133,6 +133,7 @@ struct CategorySheet: View {
                 case .details: CategoryDetailsEditor(categoryId: categoryId) { finished() }
                 case .delete: DeleteCategoryView(categoryId: categoryId) { leave() }
                 case .history: MovesView(categoryId: categoryId)
+                case .subcategories: SubcategoriesView(categoryId: categoryId)
                 }
             }
         }
@@ -397,6 +398,7 @@ struct CategorySheet: View {
                             .lineLimit(4)
                     }
                 }
+                SubcategoriesSection(categoryId: categoryId)
                 if !moves.isEmpty {
                     Section("Moves this month") {
                         ForEach(moves.suffix(5)) { line in moveRow(line, currency) }

@@ -510,6 +510,14 @@ final class BudgetStore {
     @ObservationIgnored private var lastForeground = Date.distantPast
 
     var currency: String { budget?.text("currency") ?? "SAR" }
+    /// The open budget's subcategories, indexed once per version (Request 35).
+    var subcategories: SubcategoryIndex {
+        if let cached = subcategoryCache, cached.version == version { return cached.index }
+        let index = SubcategoryIndex(budget: budget ?? [:])
+        subcategoryCache = (version, index)
+        return index
+    }
+    @ObservationIgnored private var subcategoryCache: (version: Int, index: SubcategoryIndex)?
     /// The open budget's file name, for settings kept per budget on this device (the container's path can move).
     /// What this device remembers a budget by (its folded groups, its getting-started steps).
     var budgetKey: String? { identity.map { BudgetStore.key(forDatabase: $0) } }

@@ -264,6 +264,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                         icon = Icons.AutoMirrored.Outlined.Notes, iconTint = ur.text2, iconFill = ur.zeroSoft,
                         titleColor = if (category.text("note").isBlank()) ur.accent else ur.text, onClick = { noting = true })
                 }
+                SubcategoriesRow(category, budget, Modifier.padding(horizontal = Gutter).padding(top = 12.dp)) { page = "subcategories" }
                 if (moves.isNotEmpty()) {
                     Text(stringResource(R.string.category_moves_this_month), Modifier.padding(start = Gutter + 4.dp, top = 16.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)
                     ListCard(Modifier.padding(horizontal = Gutter)) {
@@ -386,6 +387,7 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
     if (section == "target") { TargetEditor(category, budget, month, vm, back, close); return }
     // Deleting reads the engine's replacement preview and can keep it as a subcategory (CategoryReplacement.kt, brief 03b).
     if (section == "delete") { DeleteCategorySheet(category, budget, vm, back, close); return }
+    if (section == "subcategories") { SubcategoriesEditor(category, budget, vm, back, close); return }
     val openedBudget = remember { budget }
     val toast = LocalToast.current
     val currency = budget.text("currency")
@@ -813,7 +815,10 @@ private data class PickerGroup(val name: String, val hidden: Boolean, val entrie
 @Composable
 internal fun CategoryPickerSheet(budget: JSONObject, summary: JSONObject?, month: String, selected: String, title: String,
                                  includeUnassigned: Boolean = false, includeUncategorized: Boolean = false, includePayment: Boolean = true,
-                                 top: (@Composable () -> Unit)? = null, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+                                 top: (@Composable () -> Unit)? = null, onPick: (String) -> Unit,
+                                 /** A spending line's subcategories, offered under each category (SubcategoryViews.kt). */
+                                 children: ChildOffer? = null, onDismiss: () -> Unit) {
+    if (children != null) return CategoryAndChildrenSheet(budget, summary, month, selected, title, includeUnassigned, includeUncategorized, includePayment, top, onPick, children, onDismiss)
     val currency = budget.text("currency")
     var search by remember { mutableStateOf("") }
     val entries by produceState(emptyList<PickerGroup>(), budget, summary, month, includePayment) {

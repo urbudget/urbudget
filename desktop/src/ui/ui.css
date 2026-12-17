@@ -650,3 +650,45 @@
     opacity: 0;
   }
 }
+/* A category with subcategories: the option, and beside it the button that lists them under it. */
+.combobox-row {
+  display: flex;
+  align-items: center;
+}
+.combobox-row > .combobox-option {
+  flex: 1;
+  min-width: 0;
+}
+.combobox-expand {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.combobox-expand:hover {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.combobox-option.nested {
+  padding-inline-start: 24px;
+}
+/* A saved subcategory that no longer holds, under its category field. */
+.with-subcategory-note {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.subcategory-unavailable {
+  color: var(--warning);
+  font-size: 11px;
+}
+.subcategory-unavailable .link-button {
+  font-size: inherit;
+}

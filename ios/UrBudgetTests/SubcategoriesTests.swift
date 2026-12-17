@@ -110,7 +110,7 @@ final class SubcategoriesTests: XCTestCase {
                      line("a4-cash", 0, "cash", "Kiosk", 1000, nil), line("a4-refund", 0, "card", "Market", -500, "sc-groceries")]
         let all = ReportMath.drillFromDetails(items, budget, ctx, from: "2026-10-01", to: "2026-10-31", accounts: [])
         XCTAssertEqual(all.count, "3")
-        XCTAssertTrue(all.lines.contains { $0.detail.hasSuffix(ReportMath.subcategoryPath("Food & Drinks", "Coffee")) })
+        XCTAssertTrue(all.lines.contains { $0.detail.hasSuffix(subcategoryPath("Food & Drinks", "Coffee")) })
         XCTAssertEqual(all.lines.map(\.subcategoryId).filter { $0 == nil }.count, 1)
         let currency = budget.text("currency")
         for (choice, total, count) in [(SubcategoryChoice.child("sc-coffee"), Int64(500), "1"), (.child("sc-groceries"), 4000, "2"), (.plain, 1000, "1"), (.all, 5500, "3")] {

@@ -777,3 +777,63 @@ fn eligibility_follows_the_side_spending_counts() {
     assert!(ledger::starting_balance(&opening));
     assert!(!lines.eligible(&opening, &opening.splits[0]));
 }
+
+#[test]
+fn a20_a_label_only_schedule_edit_persists_after_restart_and_posts_once() {
+    let mut b = case("A2");
+    b.extra.insert("schedules".into(), json!([{"id": "coffee", "nextDate": "2026-10-25", "anchorDate": "2026-10-25", "frequency": "monthly", "paused": false,
+        "transaction": entry("template-coffee", "card", vec![line("food", None, -500)])}]));
+    validate(&b).unwrap();
+    let (dir, mut store, token) = store_with(&b);
+    // The editors save a schedule as its record: only the line's subcategory changes.
+    let mut schedules = b.extra["schedules"].clone();
+    schedules[0]["transaction"]["splits"][0][REFERENCE] = json!("sc-coffee");
+    let patch: Patch = serde_json::from_value(json!({"extras": {"set": {"schedules": schedules}, "delete": []}})).unwrap();
+    let (edit, _) = store.edit_steps(&token, vec![Step::Patch { patch }], "2026-10", Some("2026-10")).unwrap();
+    assert!(edit.patch.transactions.is_none(), "a label alone touches no transaction");
+    let before = summary(&b, "2026-10");
+    drop(store);
+    // After a restart the label is still there, and the figures are the parent's as before.
+    let mut store = Store::open(&dir.path().join("budget.db")).unwrap();
+    let reopened = store.load().unwrap();
+    assert_eq!(reopened.budget.extra["schedules"][0]["transaction"]["splits"][0][REFERENCE], "sc-coffee");
+    assert_eq!(serde_json::to_value(summary(&reopened.budget, "2026-10")).unwrap(), serde_json::to_value(&before).unwrap());
+    // Posting it enters one occurrence with the label, and posting again adds nothing.
+    let (posted, _) = store.edit_steps(&reopened.token, vec![step(json!({"method": "applySchedules", "params": {"through": "2026-10-25"}}))], "2026-10", Some("2026-10")).unwrap();
+    assert_eq!(posted.patch.transactions.as_ref().unwrap().upsert.len(), 1);
+    let saved = store.load().unwrap();
+    let occurrences: Vec<_> = saved.budget.transactions.iter().filter(|t| t.id.starts_with("scheduled:")).collect();
+    assert_eq!(occurrences.len(), 1);
+    assert_eq!(child_of(&occurrences[0].splits[0]), Some("sc-coffee"));
+    store.edit_steps(&saved.token, vec![step(json!({"method": "applySchedules", "params": {"through": "2026-10-25"}}))], "2026-10", Some("2026-10")).ok();
+    assert_eq!(store.load().unwrap().budget.transactions.iter().filter(|t| t.id.starts_with("scheduled:")).count(), 1, "no duplicate payment");
+}
+
+#[test]
+fn an_editor_cant_reshape_a_loan_payments_lines_and_other_edits_still_save() {
+    let mut b = case("A2");
+    b.accounts.push(serde_json::from_value(json!({"id": "loan", "name": "Car loan", "kind": "tracking", "openingBalance": -900000, "archived": false})).unwrap());
+    let mut payment = entry("payment", "cash", vec![line("food", None, -45000)]);
+    payment["transferAccountId"] = json!("loan");
+    payment["transferStatus"] = json!("uncleared");
+    payment["loanAllocations"] = json!([{"version": 1, "loanAccountId": "loan", "kind": "installment", "amount": 45000, "dueDate": "2026-10-01"}]);
+    b.transactions.push(serde_json::from_value(payment.clone()).unwrap());
+    validate(&b).unwrap();
+    // A memo or a subcategory on its one category line saves as usual.
+    let mut labeled = payment.clone();
+    labeled["memo"] = json!("October");
+    labeled["splits"][0][REFERENCE] = json!("sc-coffee");
+    let saved = save(b.clone(), labeled).unwrap();
+    assert_eq!(tx(&saved, "payment").memo, "October");
+    // Splitting the whole transfer into a payment leg and a cost would move the header's
+    // allocation: refused with a message, and nothing changes.
+    let mut legs = payment.clone();
+    legs["transferAccountId"] = json!(null);
+    legs["transferStatus"] = json!(null);
+    legs["splits"] = json!([
+        {"categoryId": "food", "amount": -39000, "transferAccountId": "loan", "transferStatus": "uncleared"},
+        {"categoryId": "food", "amount": -6000},
+    ]);
+    let refused = save(b.clone(), legs).unwrap_err();
+    assert_eq!(refused, t!("This entry records a loan payment, so its lines can't be split or combined."));
+}

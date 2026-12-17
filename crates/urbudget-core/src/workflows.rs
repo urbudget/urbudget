@@ -1064,6 +1064,8 @@ pub fn upsert_transaction_through(mut budget: Budget, mut transaction: Transacti
     }
     let id = transaction.id.clone();
     if let Some(existing) = budget.transactions.iter_mut().find(|t| t.id == id) {
+        // Loan evidence stays with its owner: reshaping a loan payment's lines needs a remap.
+        crate::split_identity::check_loan_lines(existing, &transaction)?;
         // An edit never changes when the transaction was added, whatever the window sends
         // (an editor that rebuilds the record leaves it out).
         match existing.created_at() {

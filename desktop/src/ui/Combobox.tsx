@@ -7,9 +7,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { ChevronDown, Plus } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Popover } from "./Popover";
-import { t, useLanguage } from "../i18n";
+import { t, tn, useLanguage } from "../i18n";
 
 /** The id of the "Create “…”" row that `create` adds. */
 const CREATE = "\u0000create";
@@ -27,8 +27,21 @@ export type Option = {
   /** Extra words that match a search but are not shown. */
   keywords?: string;
   disabled?: boolean;
+  /**
+   * The option this one is listed under while browsing (a subcategory under its category). It
+   * shows once that option is opened (its button, or → on it), and search finds it at any time.
+   */
+  parent?: string;
+  /** The text it shows while listed under its parent; `label` (the whole path, which the field
+   * shows once it's chosen) is what search shows. */
+  short?: string;
+  /** Shown in place of `detail` while searching only: a subcategory's parent's balance, once a
+   * search lists it on its own. */
+  searchDetail?: ReactNode;
 };
 const LIMIT = 200;
+/** Bidi isolation marks, which labels may carry for right-to-left text: not part of a search. */
+const plain = (text: string) => text.replace(/[\u2066-\u2069]/g, "");
 
 /**
  * A text field with a filtered list. In select mode `value` is an option id; in free-text
@@ -92,6 +105,13 @@ export function Combobox({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
   const [active, setActive] = useState(0);
+  // Options opened while browsing, to list what's under them (a category's subcategories).
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const nesting = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of options) if (o.parent && !o.disabled) counts.set(o.parent, (counts.get(o.parent) ?? 0) + 1);
+    return counts;
+  }, [options]);
   useEffect(() => {
     if (disabled) {
       setOpen(false);
@@ -99,6 +119,10 @@ export function Combobox({
     }
   }, [disabled]);
   const selected = options.find((o) => o.id === value);
+  // Opening the list shows the chosen option where it is: under its parent, opened.
+  useEffect(() => {
+    if (open) setOpened(new Set(selected?.parent ? [selected.parent] : []));
+  }, [open]);
   const shown = freeText ? (text ?? "") : (query ?? selected?.label ?? "");
   const search = (freeText ? (text ?? "") : (query ?? "")).trim().toLowerCase();
   // The field was emptied by hand: with onClear, that's a choice of nothing.
@@ -109,15 +133,15 @@ export function Combobox({
   const { matches, strong } = useMemo(() => {
     let found: Option[],
       strong = 0;
-    if (!search) found = options.filter((o) => !o.disabled).slice(0, LIMIT);
+    if (!search) found = options.filter((o) => !o.disabled && (!o.parent || opened.has(o.parent))).slice(0, LIMIT);
     else {
       const starts: Option[] = [],
         words: Option[] = [],
         contains: Option[] = [];
       for (const o of options) {
         if (o.disabled) continue;
-        const name = o.label.toLowerCase();
-        if (name.startsWith(search)) starts.push(o);
+        const name = plain(o.label).toLowerCase();
+        if (name.startsWith(search) || (o.short && plain(o.short).toLowerCase().startsWith(search))) starts.push(o);
         else if (name.includes(` ${search}`)) words.push(o);
         else if (
           name.includes(search) ||
@@ -132,14 +156,20 @@ export function Combobox({
       found = [...starts, ...words, ...contains].slice(0, LIMIT);
       strong = Math.min(found.length, starts.length + words.length);
     }
-    const exact = !!search && options.some((o) => o.label.toLowerCase() === search);
+    // Only a top-level option of that name counts: a subcategory called that still offers to create it.
+    const exact = !!search && options.some((o) => !o.parent && plain(o.label).toLowerCase() === search);
     const row = search && !exact ? t("{action} “{name}”", { action: create?.label ?? "", name: typed }) : create?.blank;
     return { matches: create && row ? [...found, { id: CREATE, label: row }] : found, strong };
-  }, [options, search, create, typed, language]);
+  }, [options, search, create, typed, language, opened]);
   const grouped = !search && options.some((o) => o.group);
   const creating = matches.at(-1)?.id === CREATE;
 
+  // The option opened or closed stays highlighted as the list changes around it.
+  const stay = useRef<string | null>(null);
   useEffect(() => {
+    const kept = stay.current === null ? -1 : matches.findIndex((o) => o.id === stay.current);
+    stay.current = null;
+    if (kept >= 0) return setActive(kept);
     const index = matches.findIndex((o) => o.id === value);
     // Typing a new name keeps it: nothing starts like it, so the create row comes first.
     if (freeText && search && creating && !strong) setActive(matches.length - 1);
@@ -153,6 +183,15 @@ export function Combobox({
       ?.scrollIntoView?.({ block: "nearest" });
   }, [active, open]);
 
+  const toggle = (id: string, show = !opened.has(id)) => {
+    stay.current = id;
+    setOpened((now) => {
+      const next = new Set(now);
+      if (show) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
   const choose = (option: Option | undefined) => {
     if (!option || disabled) return;
     setOpen(false);
@@ -162,6 +201,24 @@ export function Combobox({
     onChange(option.id, option);
   };
   const key = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Browsing (nothing typed): → opens the highlighted option's list and ← closes it, or goes
+    // back up to the option a listed one is under (mirrored right to left).
+    if (open && !search && query === null && (e.key === "ArrowRight" || e.key === "ArrowLeft") && matches[active]) {
+      const rtl = box.current?.closest("[dir]")?.getAttribute("dir") === "rtl";
+      const forward = (e.key === "ArrowRight") !== rtl;
+      const o = matches[active];
+      if (forward && nesting.has(o.id) && !opened.has(o.id)) {
+        e.preventDefault();
+        toggle(o.id, true);
+        return;
+      }
+      const up = !forward ? (opened.has(o.id) ? o.id : o.parent) : undefined;
+      if (up) {
+        e.preventDefault();
+        toggle(up, false);
+        return;
+      }
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!open) return setOpen(true);
@@ -202,6 +259,8 @@ export function Combobox({
   };
 
   let lastGroup: string | undefined;
+  // The closed sign points the way the list opens: right, or left in right-to-left text.
+  const Chevron = typeof document !== "undefined" && document.documentElement.dir === "rtl" ? ChevronLeft : ChevronRight;
   return (
     <div className={`combobox ${className}`} ref={box}>
       <input
@@ -267,30 +326,64 @@ export function Combobox({
           {matches.map((o, i) => {
             const heading = grouped && o.group !== lastGroup ? o.group : undefined;
             lastGroup = o.group;
+            const nested = !search && !!o.parent;
+            const under = !search ? nesting.get(o.id) : undefined;
+            const detail = search && o.searchDetail !== undefined ? o.searchDetail : o.detail;
+            const Option = under ? "div" : "li";
+            const option = (
+              <Option
+                key={o.id}
+                id={`${id}-${i}`}
+                data-index={i}
+                role="option"
+                aria-selected={o.id === value}
+                className={`combobox-option${i === active ? " active" : ""}${o.id === value ? " selected" : ""}${o.id === CREATE ? " create" : ""}${nested ? " nested" : ""}`}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => choose(o)}
+              >
+                {o.id === CREATE && <Plus size={14} aria-hidden />}
+                <span>
+                  {nested ? (
+                    <>
+                      <span aria-hidden>{o.short ?? o.label}</span>
+                      <span className="sr-only">{o.label}</span>
+                    </>
+                  ) : (
+                    o.label
+                  )}
+                  {o.description && <> <small className="combobox-description">{o.description}</small></>}
+                  {under && <span className="sr-only">{tn(under, "{count} subcategory", "{count} subcategories")}</span>}
+                </span>
+                {!grouped && search && groupHints && o.group && <small>{o.group}</small>}
+                {detail !== undefined && <span className={`combobox-detail ${o.detailTone ?? ""}`}>{detail}</span>}
+              </Option>
+            );
+            const shown = opened.has(o.id);
             return [
               heading && (
                 <li key={`g-${heading}-${i}`} className="combobox-group" role="presentation">
                   {heading}
                 </li>
               ),
-              <li
-                key={o.id}
-                id={`${id}-${i}`}
-                data-index={i}
-                role="option"
-                aria-selected={o.id === value}
-                className={`combobox-option${i === active ? " active" : ""}${o.id === value ? " selected" : ""}${o.id === CREATE ? " create" : ""}`}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => choose(o)}
-              >
-                {o.id === CREATE && <Plus size={14} aria-hidden />}
-                <span>
-                  {o.label}
-                  {o.description && <> <small className="combobox-description">{o.description}</small></>}
-                </span>
-                {!grouped && search && groupHints && o.group && <small>{o.group}</small>}
-                {o.detail !== undefined && <span className={`combobox-detail ${o.detailTone ?? ""}`}>{o.detail}</span>}
-              </li>,
+              under ? (
+                // What's under an option opens with its own button, beside the option rather than in it.
+                <li key={o.id} role="none" className="combobox-row">
+                  {option}
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    className="combobox-expand"
+                    aria-expanded={shown}
+                    aria-label={shown ? t("Hide subcategories of {category}", { category: o.label }) : t("Show subcategories of {category}", { category: o.label })}
+                    title={shown ? t("Hide subcategories") : t("Show subcategories")}
+                    onClick={() => toggle(o.id)}
+                  >
+                    {shown ? <ChevronDown size={14} aria-hidden /> : <Chevron size={14} aria-hidden />}
+                  </button>
+                </li>
+              ) : (
+                option
+              ),
             ];
           })}
           {!matches.length && <li className="combobox-empty">{emptyText}</li>}

@@ -17,6 +17,7 @@
 //!
 //! Memo, amount and income habits are separate and stay with each editor.
 use crate::domain::{Budget, Transaction};
+use crate::subcategories::{Index, Lines};
 use crate::{ledger, workflows};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -122,11 +123,12 @@ impl<'a> Pick<'a> {
     }
 }
 
-/// The configured child as it reads under `parent`: only an active, unambiguous child of exactly
-/// this parent, through the shared resolver (`payee_rules::active_child`). An editor's line can
-/// still turn out unable to carry it; the editor checks that as it fills the line.
-fn active_child<'a>(index: &'a crate::subcategories::Index, parent: &str, child: &str) -> Option<&'a str> {
-    crate::payee_rules::active_child(index, parent, Some(child), || true).0
+/// The child a saved default may fill in: an active, unambiguous child of exactly this parent, on
+/// a line that can carry one, through the shared resolver (`payee_rules::active_child`). An
+/// archived, unknown, ambiguous or other parent's child gives none, and the default then offers
+/// its parent alone.
+fn active_child(index: &Index, lines: &Lines, parent: &str, child: &str) -> Option<String> {
+    crate::payee_rules::active_child(index, parent, Some(child), || lines.ordinary(parent)).0.map(str::to_owned)
 }
 
 /// A saved payee the budget lists as its own: named, not deleted, and not one of YNAB's transfer
@@ -203,7 +205,8 @@ pub fn projection(b: &Budget) -> Projection {
     // An eligible saved default replaces history, as a whole pair. The first saved payee with
     // one wins when two spellings read the same.
     let mut defaulted: HashSet<(String, Direction)> = HashSet::new();
-    let index = crate::subcategories::Index::new(b);
+    let index = Index::new(b);
+    let lines = Lines::new(b);
     for p in b.extra.get("payees").and_then(Value::as_array).into_iter().flatten() {
         let Some(name) = listed(p) else { continue };
         let key = workflows::normalize_payee(name);
@@ -211,14 +214,15 @@ pub fn projection(b: &Budget) -> Projection {
         if key.is_empty() {
             continue;
         }
-        let (directions, child, unavailable): (&[Direction], Option<&str>, bool) = if category == UNASSIGNED {
+        let (directions, child, unavailable): (&[Direction], Option<String>, bool) = if category == UNASSIGNED {
             // Unassigned as a default is for money in; spending left to it isn't filled in, as
             // `payee_rules::fill` never fills it either.
             (&[Direction::Inflow], None, false)
         } else if ordinary.contains(category) {
             let wanted = p.get("subcategoryId").and_then(Value::as_str).filter(|c| !c.is_empty());
-            let child = wanted.and_then(|c| active_child(&index, category, c));
-            (&[Direction::Outflow, Direction::Inflow], child, wanted.is_some() && child.is_none())
+            let child = wanted.and_then(|c| active_child(&index, &lines, category, c));
+            let unavailable = wanted.is_some() && child.is_none();
+            (&[Direction::Outflow, Direction::Inflow], child, unavailable)
         } else {
             continue;
         };
@@ -231,7 +235,7 @@ pub fn projection(b: &Budget) -> Projection {
                 Choice {
                     source: Source::Default,
                     category_id: category.to_owned(),
-                    subcategory_id: child.map(str::to_owned),
+                    subcategory_id: child.clone(),
                     settled: true,
                     child_unavailable: unavailable,
                 },
