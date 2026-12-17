@@ -1,0 +1,628 @@
+{
+  "about": "The lead's notes for consolidate.mjs: meanings for strings no agent inventory lists (keyed by entry id, or \"*:\" and the English for the same text on every platform), verdicts on the reconciliation buckets, lead-found cases for (e), and English decisions. English interface text only.",
+  "meanings": {
+    "*:Back to {name}": {
+      "meaning": "Tooltip of the header's Back button on a page opened from a report: goes back to that report. {name} is the report's name (\"Back to Net worth\"); the keyboard shortcut follows in brackets.",
+      "constraints": "Tooltip; keep short."
+    },
+    "*:Target {percent}% funded": {
+      "meaning": "How much of a category's target this period is funded, as a percentage: the small label under the target in the inspector, and the row's progress label (\"Target 40% funded\").",
+      "constraints": "{percent} is a whole number; keep the percent sign with it as the language writes percentages."
+    },
+    "android:target_progress_percent": {
+      "meaning": "How much of a category's target this period is funded, as a percentage: said in the Budget row's spoken description and shown in the category sheet (\"Target 40% funded\"). %% is a literal percent sign.",
+      "constraints": "%1$s is a whole number; keep %% after it (Android's escaped percent sign) or move it as the language writes percentages."
+    },
+    "*:Hide target progress bars": {
+      "meaning": "Tooltip of the Budget toolbar's bar-chart toggle while the bars are on: turns off the progress bar under each category's target."
+    },
+    "*:Show target progress bars": {
+      "meaning": "The setting that shows a progress bar for each category's target on the Budget page: a switch title in Settings (Preferences on the phones) and, on desktop, also the Budget toolbar toggle's tooltip and accessible name.",
+      "constraints": "Switch title; an instruction-like label, not a sentence."
+    },
+    "*:Status icons stay visible in Available.": {
+      "meaning": "Help line under that switch: turning the bars on doesn't hide the status icons in the Available column.",
+      "constraints": "\"Available\" is the Budget column's name; use its translation."
+    },
+    "*:On track": {
+      "meaning": "A category's status when its target isn't fully funded yet but nothing more is needed this period (desktop row status; iPhone and Android category status reuse the widget's words).",
+      "constraints": "Status label; keep short."
+    },
+    "*:Positive balances": {
+      "meaning": "The whole a holding's share is measured against: the sum of the holdings with a positive value. Shown as the note under Share in a holding's details.",
+      "constraints": "Noun phrase; short."
+    },
+    "ios:Localizable:Positive balances %@": {
+      "meaning": "A note on the iPhone's holdings allocation when net value differs: the total of positive balances (\"Positive balances $12,000\").",
+      "constraints": "%@ is an amount."
+    },
+    "*:All holdings": {
+      "meaning": "Link in the holdings allocation: clears the chosen kind or type and lists every holding again.",
+      "constraints": "Link label; short."
+    },
+    "*:Balance only": {
+      "meaning": "A kind of holding, from the engine's kind names: an account that has only a balance, with no positions, cash or accrued interest behind it.",
+      "constraints": "Short label in allocation lists and slices."
+    },
+    "*:Difference": {
+      "meaning": "A kind of holding: the part of an account's balance its positions, cash and accrued interest don't account for. Also, after an account's statement and register balances under the allocation, the gap between them (\"Difference +$12\").",
+      "constraints": "Short label."
+    },
+    "ios:Localizable:Difference %@": {
+      "meaning": "In the iPhone allocation's reconciliation note: the gap between the account balance and the holdings' net (\"Account balance $5,000 · 12/01/2026 · Difference +$12\").",
+      "constraints": "%@ is a signed amount."
+    },
+    "android:inspect_difference": {
+      "meaning": "A kind of holding (the part of an account's balance its positions, cash and accrued interest don't account for), and in the allocation's reconciliation note the gap between account balance and holdings' net (\"Difference +$12\")."
+    },
+    "desktop:Add the loan's details to see when it's paid off.": {
+      "meaning": "Why a loan shows no payoff estimate: its loan details (balance, rate, payment) haven't been entered.",
+      "constraints": "A sentence where the estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:This loan has no payoff plan.": {
+      "meaning": "Why no payoff estimate: the loan has no payoff plan set up.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:This loan's details need repair before anything is worked out from them.": {
+      "meaning": "Why no payoff estimate: the loan's saved details don't agree with each other and must be fixed first.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:This loan was set up in a newer version of UrBudget. Update the app to see its plan.": {
+      "meaning": "Why no payoff estimate: the loan was saved by a newer UrBudget than this one.",
+      "constraints": "A sentence shown where the payoff estimate would be; same English as Android's payoff_unavailable_newer_version. UrBudget stays in Latin letters.",
+      "brief": "06"
+    },
+    "desktop:Check the loan's dates: one of them isn't valid.": {
+      "meaning": "Why no payoff estimate: one of the loan's dates can't be used.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:This payment doesn't cover the interest, so the loan is never paid off.": {
+      "meaning": "Why no payoff estimate: the planned monthly payment is smaller than the interest charged each month.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:No payment pays it off by that date.": {
+      "meaning": "Why no payoff estimate: the chosen pay-off-by date can't be reached with any payment.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:Paid off.": {
+      "meaning": "Why no payoff estimate: the loan is already paid off. A whole sentence, not the status label \"Paid off\".",
+      "constraints": "A sentence shown where the payoff estimate would be; keep the full stop. Same English as Android's payoff_unavailable_paid_off.",
+      "brief": "06"
+    },
+    "desktop:Some of this loan's history couldn't be read, so these figures may be off.": {
+      "meaning": "Shown with an estimate when part of the loan's history couldn't be read.",
+      "constraints": "A sentence shown where the payoff estimate would be (loanQuote.ts unavailableText); same English as Android's payoff_unavailable_* names.",
+      "brief": "06"
+    },
+    "desktop:interest": {
+      "meaning": "A loan charge part's name, lower case, placed into sentences such as \"Waived: {amount} of {part} for the installment due {date}.\" and \"Waived the {part} for {date}.\" (loanQuote.ts partName, LoanHeader.tsx:71-94).",
+      "constraints": "A noun used mid-sentence; new on desktop in this range (06.md says it was already translated: only capitalised \"Interest\" was). Same English as Android payoff_part_interest.",
+      "brief": "06"
+    },
+    "desktop:fees": {
+      "meaning": "A charge part's name, lower case, placed into the same waive and restore sentences.",
+      "constraints": "A lower-case noun used mid-sentence (loanQuote.ts partName); same English as Android's payoff_part_* names.",
+      "brief": "06"
+    },
+    "desktop:escrow": {
+      "meaning": "A charge part's name, lower case: the escrow (taxes and insurance) part of a payment, placed into the same sentences.",
+      "constraints": "A lower-case noun used mid-sentence (loanQuote.ts partName); same English as Android's payoff_part_* names.",
+      "brief": "06"
+    },
+    "desktop:other charges": {
+      "meaning": "A charge part's name, lower case: what the lender charged that isn't classified as interest, fees or escrow, placed into the same sentences.",
+      "constraints": "A lower-case noun used mid-sentence (loanQuote.ts partName); same English as Android's payoff_part_* names.",
+      "brief": "06"
+    },
+    "*:Transfers to investment accounts leave budget surplus unchanged. Categorized loan payments can reduce it.": {
+      "meaning": "Help line under the Income and spending report's budget surplus: money moved to an investment account isn't spending, but loan payments given a category count as spending.",
+      "constraints": "Replaces \"Budget surplus compares income with spending…\"; \"budget surplus\" as the report names it."
+    },
+    "desktop:Previous": {
+      "meaning": "Accessible name of the left arrow in a chart's point controls: picks the chart's previous month or point (\"Next\" is reused for the right arrow).",
+      "constraints": "Screen-reader label only."
+    },
+    "*:Whole range": {
+      "meaning": "Link next to a chart's chosen month: clears the choice so the figures cover the whole date range again (Android: also the chart's click label while a month is pinned).",
+      "constraints": "Link label; short."
+    },
+    "desktop:Not every account gives a cost and gain, so they aren't added up here.": {
+      "meaning": "In a holding's details, when it's held in several accounts and some don't report what it cost: why no total cost and gain are shown.",
+      "constraints": "Sentence; same idea as Android report_cost_incomplete and the iPhone's own wording (see the decisions)."
+    },
+    "*:Cost unavailable": {
+      "meaning": "In a holding's details on desktop, when its one account doesn't report what it cost. The iPhone catalog has it too, but no Swift code shows it.",
+      "constraints": "Short note."
+    },
+    "*:Cumulative": {
+      "meaning": "Start of the Performance chart's readout for a chosen month: the gain and return that follow are totals from the start of the range to that month, not that month alone (\"Cumulative · Gain +$120 · Return 3.2%\").",
+      "constraints": "One word or a short adjective; on Android and iPhone a heading-like label."
+    },
+    "desktop:{share} of {parent}": {
+      "meaning": "An investment type's share of its parent kind in the holdings allocation: \"80% of Funds\". {share} is a percentage; {parent} is the kind's name.",
+      "constraints": "Same as Android report_share_of_group and iPhone reports.shareOfGroup."
+    },
+    "desktop:{share} of {parent} · {whole}": {
+      "meaning": "A type's button in the allocation while a kind is chosen: its share of that kind, then its share of all holdings (\"80% of Funds · 32%\").",
+      "constraints": "{share} and {whole} are percentages; {parent} is a kind's name."
+    },
+    "*:Net at statement dates": {
+      "meaning": "Label in the middle of the holdings donut: the holdings' net value at each account's latest statement date, shown instead of \"Value\" when the engine gives a net.",
+      "constraints": "Short; sits under an amount in a ring."
+    },
+    "*:Account balance": {
+      "meaning": "Under the holdings allocation, the start of a disclosure comparing the account's balance with the holdings: \"Account balance · $5,000 · 12/01/2026\". The iPhone catalog has the bare key too, but the iPhone shows \"Account balance %@\".",
+      "constraints": "Short label before an amount."
+    },
+    "ios:Localizable:Account balance %@": {
+      "meaning": "Start of the iPhone allocation's reconciliation note: \"Account balance $5,000 · 12/01/2026 · Difference +$12\".",
+      "constraints": "%@ is an amount."
+    },
+    "android:inspect_account_balance": {
+      "meaning": "Start of the allocation's reconciliation note: \"Account balance $5,000 · 12/01/2026 · Difference +$12\"."
+    },
+    "*:Unattributed dividends": {
+      "meaning": "Per account, under the investment income table: dividends the statement reports that aren't tied to any holding.",
+      "constraints": "Label before an amount."
+    },
+    "*:Not among current holdings": {
+      "meaning": "Said of a holding in the history that the account no longer holds: under its name in the holdings table, and on Balance sheet when the holding picked isn't held any more.",
+      "constraints": "Short note."
+    },
+    "*:View performance": {
+      "meaning": "Link that opens the Performance report for the accounts and months on screen (a dialog on desktop, a page on the phones).",
+      "constraints": "Link label."
+    },
+    "*:Use report settings": {
+      "meaning": "Link in that Performance view: switch to the Performance report's own account choice, which includes accounts left out of net worth.",
+      "constraints": "Link label."
+    },
+    "desktop:From {report}": {
+      "meaning": "Where the Performance or Balance sheet dialog was opened from, before its months: \"From Net worth · Jan 2026 – Dec 2026\". {report} is a report's name.",
+      "constraints": "Android has one name per report (inspect_from_balance, inspect_from_net_worth); the iPhone reuses \"From %@\" (see the decisions)."
+    },
+    "*:View balance sheet": {
+      "meaning": "Link next to a chosen month on the Net worth chart: opens that month's Balance sheet.",
+      "constraints": "Link label; \"Balance sheet\" is the report's name."
+    },
+    "desktop:First valued in this period, with that value counted as money put in: {accounts}.": {
+      "meaning": "Footnote under Balance sheet's Investment change card: investment accounts first valued during the range, each \"name (date)\"; their first value counts as money put in.",
+      "constraints": "{accounts} is a list of \"name (date)\". The iPhone words it differently (see the decisions)."
+    },
+    "android:report_change_first_tracked": {
+      "meaning": "Footnote under Balance sheet's Investment change card: investment accounts first valued during the range, each \"name (date)\"; their first value counts as money put in."
+    },
+    "ios:Localizable:First tracked in this period, so the value that day counts as money added: %@.": {
+      "meaning": "The iPhone's footnote under the Investment change rows: accounts first tracked in the range; their value that day counts as money added.",
+      "constraints": "%@ is a list of account names. Desktop and Android say \"First valued in this period, with that value counted as money put in\" (see the decisions)."
+    },
+    "desktop:In the statement their balances changed by {change}, a difference of {difference}.": {
+      "meaning": "Footnote under the Investment change card: how much those accounts' balances in the statement above changed, and how far that is from this card's change.",
+      "constraints": "{change} and {difference} are signed amounts."
+    },
+    "*:Budget cash": {
+      "meaning": "Row of Balance sheet's Cash card: cash in the budget's own cash and bank accounts.",
+      "constraints": "Row label."
+    },
+    "*:Broker cash": {
+      "meaning": "Row of the Cash card: cash held inside investment (broker) accounts.",
+      "constraints": "Row label."
+    },
+    "*:Other cash": {
+      "meaning": "Row of the Cash card: the rest of the cash and liquid assets, neither budget accounts nor broker cash. Replaces \"Cash on hand\".",
+      "constraints": "Row label."
+    },
+    "*:Budget cash covers more than 10 years of budget spending.": {
+      "meaning": "Footnote under the Cash card when budget cash would cover more than 120 months of the range's average monthly budget spending.",
+      "constraints": "Sentence."
+    },
+    "desktop:Budget cash covers {count} months of budget spending.": {
+      "meaning": "Footnote under the Cash card: how many months of the range's average monthly budget spending the budget's cash would cover.",
+      "constraints": "{count} has one decimal under ten months (\"2.4\"), whole numbers above; tn picks the form, so a decimal count takes the language's form for fractions."
+    },
+    "*:Asset class": {
+      "meaning": "Tab of Balance sheet's \"What you own\" switch: group what you own by asset class (stocks, bonds, cash…), the other tab being Account.",
+      "constraints": "Tab label; short."
+    },
+    "*:View rows": {
+      "meaning": "Link shown on desktop when a slice of Balance sheet's chart is picked: moves focus to the picked rows in the table. The iPhone catalog has it too, but no Swift code shows it.",
+      "constraints": "Link label."
+    },
+    "*:Stocks and funds together fell {amount}": {
+      "meaning": "Help line on Balance sheet when an account's holdings were split into stocks and funds at only one end of the range: the combined fall of stocks and funds, since each alone can't be compared.",
+      "constraints": "{amount} is a positive amount; no full stop."
+    },
+    "*:Stocks and funds together rose {amount}": {
+      "meaning": "Help line on Balance sheet when an account's holdings were split into stocks and funds at only one end of the range: the combined rise of stocks and funds, since each alone can't be compared.",
+      "constraints": "{amount} is a positive amount; no full stop."
+    },
+    "ios:Localizable:Stocks and funds together fell %@": {
+      "meaning": "Added to the iPhone Balance sheet's help when an account's holdings were split into stocks and funds at only one end of the range: the combined fall.",
+      "constraints": "%@ is a positive amount."
+    },
+    "ios:Localizable:Stocks and funds together rose %@": {
+      "meaning": "Added to the iPhone Balance sheet's help when an account's holdings were split into stocks and funds at only one end of the range: the combined rise.",
+      "constraints": "%@ is a positive amount."
+    },
+    "*:Investment change": {
+      "meaning": "Title of Balance sheet's card on how tracked investments changed over the range: Start, Money put in, Gain, End.",
+      "constraints": "Card title."
+    },
+    "*:From Balance sheet": {
+      "meaning": "Where the Performance view was opened from: Balance sheet's Investment change card (desktop dialog line; Android page subtitle; iPhone origin).",
+      "constraints": "\"Balance sheet\" is the report's name."
+    },
+    "android:inspect_from_net_worth": {
+      "meaning": "Subtitle of the Performance page opened from the Net worth report.",
+      "constraints": "\"Net worth\" is the report's name."
+    },
+    "android:holdings_cost_label": {
+      "meaning": "Label before a holding's cost in its details (\"Cost $1,200\"); with \"—\" and the cost-incomplete note when no cost is known.",
+      "constraints": "Noun: what was paid."
+    },
+    "android:holdings_share_label": {
+      "meaning": "Row title in a holding's details: its share of a whole, as a percentage, with the whole named under it (\"Positive balances $12,000\").",
+      "constraints": "Noun (a portion), not the verb \"share\"."
+    },
+    "android:inspect_details": {
+      "meaning": "Added with translations by the reports work, but no Kotlin code uses it.",
+      "constraints": "Nothing shows it."
+    },
+    "*:Type": {
+      "meaning": "Tab of the holdings allocation switch: group by instrument type (ETF, common stock…), between By kind and By currency.",
+      "constraints": "Tab label; noun."
+    },
+    "android:report_end": {
+      "meaning": "Last row of Balance sheet's Investment change card: the investments' value at the end of the range, after Start, Money put in and Gain.",
+      "constraints": "Noun (the end value), not the verb."
+    },
+    "android:report_cash_covers": {
+      "meaning": "Footnote under the Cash card: how many whole months of average monthly budget spending the budget's cash would cover.",
+      "constraints": "Plural on the month count."
+    },
+    "android:report_cash_covers_part": {
+      "meaning": "As report_cash_covers, for a count with a decimal (\"2.4\"): the form a fraction takes.",
+      "constraints": "%1$s is a decimal number."
+    },
+    "android:report_account_on_date": {
+      "meaning": "An account and a date in a list: \"Trading (08/03/2026)\", inside report_change_first_tracked.",
+      "constraints": "Kept on one line."
+    },
+    "android:report_change_ledger": {
+      "meaning": "Footnote under the Investment change card: how much those accounts' balances in the statement changed, and how far that is from this card's change.",
+      "constraints": "%1$s and %2$s are signed amounts."
+    },
+    "android:report_cost_incomplete": {
+      "meaning": "Note in a holding's details when an account holding it doesn't report what it paid: why cost, gain and return aren't shown.",
+      "constraints": "Desktop and iPhone say this in their own words (see the decisions)."
+    },
+    "android:report_costs_only": {
+      "meaning": "Row note in investment income for an account whose statement reports no dividends or interest, only trading costs.",
+      "constraints": "Short note."
+    },
+    "android:report_share_of_group": {
+      "meaning": "An investment type's share of its parent kind: \"80% of Funds\". %1$s is a percentage, %2$s a kind's name.",
+      "constraints": "Same as desktop \"{share} of {parent}\"."
+    },
+    "ios:Localizable:What it cost isn't known for every account holding it, so its gain and return aren't shown.": {
+      "meaning": "A muted row in a holding's details on iPhone when an account holding it doesn't report what it cost.",
+      "constraints": "Desktop and Android say this in their own words (see the decisions)."
+    },
+    "ios:Localizable:Cost": {
+      "meaning": "Row title in a holding's details: what the holding cost.",
+      "constraints": "Noun."
+    },
+    "ios:Localizable:Cost %@": {
+      "meaning": "Part of a holding's per-account note: \"Cost $1,200\".",
+      "constraints": "%@ is an amount."
+    },
+    "ios:Localizable:Gain %@": {
+      "meaning": "Part of an account's or holding's note in Net worth and Performance: \"Start $10,000 · Money put in +$500 · Gain +$300\".",
+      "constraints": "%@ is a signed amount."
+    },
+    "ios:Localizable:Money put in %@": {
+      "meaning": "Part of the same note: the money added to the account in the period.",
+      "constraints": "%@ is a signed amount."
+    },
+    "ios:Localizable:Start %@": {
+      "meaning": "Part of the same note: the account's value at the start of the period.",
+      "constraints": "%@ is an amount."
+    },
+    "ios:Localizable:Tax withheld %@": {
+      "meaning": "Subtitle of a dividend payment's row: the tax withheld from it.",
+      "constraints": "%@ is a signed amount."
+    },
+    "ios:Localizable:Next day": {
+      "meaning": "VoiceOver name of the right arrow when a report chart's points are days: picks the next day. \"Next month\" is used when they are months.",
+      "constraints": "Screen-reader label."
+    },
+    "ios:Localizable:Previous day": {
+      "meaning": "VoiceOver name of the left arrow when a report chart's points are days: picks the previous day.",
+      "constraints": "Screen-reader label."
+    },
+    "ios:Localizable:Starting value": {
+      "meaning": "First row of a chosen month's Net worth breakdown on iPhone: net worth at the start of the month, before From markets and Everything else.",
+      "constraints": "Desktop and Android call the same row \"Start\" (see the decisions)."
+    },
+    "ios:Localizable:reports.shareOfGroup": {
+      "meaning": "An investment type's share of its parent kind: \"80% of Funds\".",
+      "constraints": "First %@ is a percentage, second a kind's name."
+    },
+    "ios:Localizable:reports.age.change": {
+      "meaning": "How many days the cash age moved since the month before: \"Change +3\".",
+      "constraints": "%@ is a signed whole number of days."
+    },
+    "ios:Localizable:${show}": {
+      "meaning": "The widget's configuration summary when nothing else is chosen: only the Show parameter's value (an App Intents parameterSummary, written by the system from metadata).",
+      "constraints": "Keep ${show} exactly; nothing to translate around it unless the language needs a word."
+    },
+    "ios:Localizable:${show} ${categories}": {
+      "meaning": "The widget's configuration summary: the Show parameter's value, then the chosen categories (App Intents parameterSummary).",
+      "constraints": "Keep ${show} and ${categories} exactly; reorder only if the language needs it."
+    },
+    "ios:Localizable:${show} ${group}": {
+      "meaning": "The widget's configuration summary: the Show parameter's value, then the chosen category group (App Intents parameterSummary).",
+      "constraints": "Keep ${show} and ${group} exactly."
+    },
+    "ios:Localizable:%lld already imported": {
+      "meaning": "Part of a bank file's review summary (\"120 rows, 4 already imported, 3 renamed by your payee rules\"): rows found to be imported before.",
+      "constraints": "Plural on the count; one of the 13 existing entries whose English gained plural forms in this range."
+    },
+    "ios:Localizable:%lld budget, %lld credit, %lld tracking": {
+      "meaning": "How many accounts of each kind a budget has: budget (cash) accounts, credit accounts and tracking accounts (\"4 budget, 1 credit, 2 tracking\").",
+      "constraints": "Three counts, each with its own plural; the words are account kinds."
+    },
+    "ios:Localizable:%lld of %lld requests used today": {
+      "meaning": "A bank connection's daily allowance: requests made today out of the provider's daily limit.",
+      "constraints": "Plural on the limit."
+    },
+    "ios:Localizable:%lld renamed by your payee rules": {
+      "meaning": "Part of a bank file's review summary: rows whose payee a payee rule renamed.",
+      "constraints": "Plural on the count."
+    },
+    "ios:Localizable:%lld selected": {
+      "meaning": "How many items are selected while choosing categories or transactions (\"3 selected\").",
+      "constraints": "Plural on the count; short."
+    },
+    "ios:Localizable:%lld · %lld paused": {
+      "meaning": "Scheduled transactions count: active ones, then how many are paused (\"12 · 2 paused\").",
+      "constraints": "Plural on the paused count."
+    },
+    "ios:Localizable:Checked %lld category months against YNAB's plan: every amount matches.": {
+      "meaning": "After a YNAB import: how many category-months were compared with YNAB's assigned amounts, all matching.",
+      "constraints": "Plural on the count; YNAB stays in Latin letters."
+    },
+    "ios:Localizable:Enter all %lld due": {
+      "meaning": "Button on Scheduled: enter every scheduled transaction that's due now (\"Enter all 3 due\"); one due uses \"Enter the one that's due\".",
+      "constraints": "Plural on the count; button label."
+    },
+    "ios:Localizable:Entered the %lld schedules that were due.": {
+      "meaning": "Toast after entering every due scheduled transaction at once.",
+      "constraints": "Plural on the count; one uses \"Entered %@.\"."
+    },
+    "ios:Localizable:Through %@ · %lld of %lld requests today": {
+      "meaning": "Footer of a bank connection's Downloaded activity: the date activity was downloaded through, then today's requests out of the daily limit.",
+      "constraints": "%@ is a date; plural on the limit."
+    },
+    "ios:Localizable:Only the first 200 of %lld selected transactions are attached.": {
+      "meaning": "Assistant note when more than 200 transactions were selected to attach: only the first 200 go with the question.",
+      "constraints": "Plural on the count (always over 200)."
+    },
+    "ios:Localizable:%lld of %lld tasks done": {
+      "meaning": "A Learn lesson row's detail: how many of its practice tasks are done.",
+      "constraints": "Plural on the total."
+    },
+    "ios:Localizable:%lld. %@": {
+      "meaning": "A numbered item in a ranked list: the order a payoff strategy pays debts off in (\"1. Credit card\").",
+      "constraints": "Number, full stop, name; keep the order unless the language numbers differently."
+    },
+    "ios:Localizable:Confirm %@ is paid off?": {
+      "meaning": "Title of the dialog that confirms a loan is paid off and stops its scheduled payment. %@ is the loan account's name.",
+      "constraints": "Question; dialog title."
+    },
+    "ios:Localizable:Opens the loan's register": {
+      "meaning": "VoiceOver hint on the loan's row in a report: opening it shows the loan account's transactions.",
+      "constraints": "Hint: describes the result, no full stop."
+    },
+    "ios:Localizable:Remove the payoff plan?": {
+      "meaning": "Title of the dialog that removes a loan's payoff plan.",
+      "constraints": "Question; dialog title."
+    },
+    "ios:Localizable:Unsaved changes. The plan and the planner below use the saved details until you save.": {
+      "meaning": "Notice on the loan details form while it has unsaved edits: the plan and the planner still use the saved details.",
+      "constraints": "Replaces \"Unsaved changes. The planner below already tries them; Save keeps them.\"."
+    },
+    "ios:Localizable:Budget cash covers %@ months of budget spending.": {
+      "meaning": "Footnote under Balance sheet's Cash card for a count with a decimal (\"2.4\"): how many months of average monthly budget spending the budget's cash would cover.",
+      "constraints": "%@ is a decimal number; the form a fraction takes."
+    },
+    "ios:Localizable:Budget cash covers %lld months of budget spending.": {
+      "meaning": "Footnote under the Cash card for a whole number of months (ten and over): how many months of average monthly budget spending the budget's cash would cover.",
+      "constraints": "Plural on the count."
+    },
+    "ios:Localizable:The accounts' balances changed by %@, a difference of %@.": {
+      "meaning": "Footnote under the iPhone's Investment change rows: how much the tracked accounts' balances changed, and how far that is from the investment change shown.",
+      "constraints": "Both %@ are signed amounts. Desktop and Android word it \"In the statement their balances changed by …\" (see the decisions)."
+    }
+  },
+  "verdicts": {
+    "b:03a-part1.md:38": "Superseded: the engine's message is now longer (split_identity.rs:137, \"…can't be split or combined here. Use Review payment lines on the payment in the loan's register.\"), which is in the Rust table.",
+    "b:03b.md:21": "Not a t! message: format!(\"Invalid reimbursement: {error}\") in commands.rs:219 and :465 reports a malformed request (a developer error) and isn't translated. No action.",
+    "b:06.md:16": "Reworded in wave 2: now \"A payment may be for the next installment, due {date}. It counts as extra principal until you choose.\" (loanQuote.ts:246), in the desktop table.",
+    "b:06.md:17": "Reworded in wave 2: now \"A scheduled transfer for the installment due {date} came after it, with more than it needed.\" (loanQuote.ts:252).",
+    "b:06.md:126": "Reworded in wave 2: now \"Count it toward the installment due {date}\" (LoanHeader.tsx:156).",
+    "b:06.md:127": "Reworded in wave 2: now \"Counted it toward the installment due {date}.\" (LoanHeader.tsx:155).",
+    "b:06.md:187": "Reworded on iPhone too: \"Count it toward the installment due %@\" (LoanPayoffViews.swift:369).",
+    "b:06.md:219": "No \"%@. %@\" key in the catalog or the Swift code at head. Nothing to translate.",
+    "b:08.md:109": "Misnamed in 08.md: the string is subcategory_path (strings.xml:3889, \"%1$s › %2$s\"), shared with 03a and in the Android table.",
+    "name:reports_subcategory_path": "Misnamed in 08.md: the string is subcategory_path (strings.xml:3889).",
+    "b:08.md:60": "\"Views\" existed before this range (BudgetView.swift:912); 08 reuses it for the saved views menu (SavedViewsMenu.swift:76). See the reuse check.",
+    "d:desktop:To pay it off by {month}, pay {amount} a month: {more} more than now, tried below as the extra.": "Reworded; the 13 old catalog entries are what the desktop test reports as unused. Drop them when the new English is translated.",
+    "d:desktop:Only a sandbox: nothing here changes your budget or the loan's details. Interest compounds monthly and each charge is rounded to the cent, so a lender's own figures may differ a little.": "Reworded to the \"A what-if…\" sentence; the 13 old entries are unused. Drop them.",
+    "d:desktop:Budget accounts": "The desktop no longer calls t(\"Budget accounts\"); the only hit is the engine's own tr(\"Budget accounts\") in guide/content.rs:740, translated in the Rust catalogs. The 13 desktop entries are unused: drop them.",
+    "d:android:guide_reminder_detail": "No Kotlin code uses it; 13 translations remain. Remove from every values*/ file, or leave (the test doesn't fail on unused names).",
+    "d:android:category_delete_confirm_required": "No Kotlin code uses it (03b.md says so too); 13 translations remain. Remove or leave.",
+    "d:android:account_exists": "No Kotlin code uses it; 13 translations remain. Remove or leave.",
+    "d:android:loan_pay_by_needed": "No Kotlin code uses it since the 06 planner changes; 13 translations remain. Remove or leave.",
+    "d:android:loan_planner_note": "No Kotlin code uses it since the 06 planner changes; 13 translations remain. Remove or leave.",
+    "d:android:widget_all_clear_detail": "No Kotlin code uses it since the widget's bill window changed; 13 translations remain. Remove or leave.",
+    "d:android:inspect_details": "Added with translations in the reports work, never used. Nothing to translate.",
+    "d:ios:Localizable:Account balance": "Added with translations in the reports work; the iPhone shows \"Account balance %@\" instead. Stale on arrival.",
+    "d:ios:Localizable:Cost unavailable": "Added with translations in the reports work; nothing on iPhone shows it. Stale on arrival.",
+    "d:ios:Localizable:View rows": "Added with translations in the reports work; nothing on iPhone shows it. Stale on arrival.",
+    "e:desktop:Archived": "Same meaning: both describe an archived subcategory. One translation, agreeing with \"subcategory\".",
+    "e:desktop:Before and after, {month}": "Same meaning; visual-fixes only changed which month fills it.",
+    "e:desktop:Before": "Same meaning in both: the state before a change (an edit's review, the figures table). One translation.",
+    "e:desktop:After": "Same meaning in both: the state after a change. One translation.",
+    "e:desktop:No subcategory": "Same meaning: the category's own spending or lines with no subcategory. One translation.",
+    "e:desktop:Subcategories": "Same meaning (the feature, the section, the group of rows). One translation.",
+    "e:ios:Localizable:%@ › %@": "Same meaning: a category and its subcategory. One translation.",
+    "e:ios:Localizable:Archived": "Same meaning: an archived subcategory. One translation.",
+    "e:ios:Localizable:Before and after, %@": "Same meaning; visual-fixes only changed which month fills it.",
+    "e:ios:Localizable:No subcategory": "Same meaning: the category alone. One translation.",
+    "e:ios:Localizable:Subcategories": "Same meaning. One translation.",
+    "e:android:Restore": "Same verb; common_restore restores a trashed budget, payoff_restore restores a waived charge. Translate both as the verb.",
+    "e:android:Due %1$s": "Same meaning (a due date). One wording for both.",
+    "e:android:All transactions": "Same words; settings_all_transactions names the Transactions page as a start page, reports_subcategory_all is a category's lines with every subcategory. Fits both in most languages.",
+    "e:android:%1$s of %2$s": "Separate names on purpose: guide_step_of and report_x_of_y are counts, widget_of and payoff_set_aside_of amounts, report_share_of_group a percentage of a kind. Word order may differ per use.",
+    "e:android:No payee": "Same meaning. One wording.",
+    "e:android:Export": "Same verb. One wording.",
+    "e:android:Views": "Same meaning (saved views): a button and a sheet title.",
+    "e:android:Clear": "Same verb in all three (clear an arrangement, the conversation, a field).",
+    "e:android:Set aside": "Different senses: target_kind_set_aside names a kind of target (an action, as desktop and iPhone translate it); widget_funded is a status (money is set aside); payoff_set_aside labels an amount already set aside. Translate each in its own sense.",
+    "e:android:First due date": "Same meaning (a target's or a plan's first due date).",
+    "e:android:Loan details & payoff": "Same page name.",
+    "e:android:None": "Different subjects: filter_none (no categories chosen), widget_key_none (a day with nothing), review_none (no entry before or after an edit). Languages with gender may need different forms.",
+    "e:android:Everyday spending": "Same term.",
+    "e:android:Pay from": "Same meaning (the account a payment comes from).",
+    "e:android:Copy": "Same verb.",
+    "e:android:Deleted": "Same status (a record that was deleted).",
+    "e:android:%1$s (%2$s)": "A format only: a name with a detail, an account with a date, a numbered subcategory. Keep the brackets' order per language.",
+    "e:android:Change %1$s": "Same verb: change a proposal's field; change a category's target to the loan's plan.",
+    "e:android:Share": "Different parts of speech: assistant_share and privacy_share are the verb (send to another app); holdings_share_label is the noun (a holding's portion of a whole). Translate each in its own sense.",
+    "e:android:Ready to Assign": "Same fixed term.",
+    "e:android:Later": "Same meaning (put off a choice).",
+    "e:android:Overspending": "Same noun: the widget's switch and the delete review's choice both mean overspent money.",
+    "e:android:Automatic": "Same word, different nouns it qualifies (a widget's category choice, a forecast treatment); languages with gender may need different forms.",
+    "e:android:End": "Different parts of speech: widget_shopping_end is the verb on a notification button (end the shopping run); report_end is the noun (the value at the end). Translate each in its own sense.",
+    "e:android:Time": "Different senses: guide_reminder_time is a time of day; payoff_time is how long the loan takes to pay off. Translate each in its own sense (the iPhone has one key for both: see the decisions).",
+    "e:android:Save view": "Same words: a row that saves the view and the dialog's title. A language may want a noun phrase for the title.",
+    "e:android:Subcategory": "Same field label.",
+    "e:android:Ask before reconciled entries change": "Same setting, named where it's switched and where a sync conflict shows it.",
+    "e:android:Subcategories": "Same noun.",
+    "e:android:No subcategory": "Same meaning; sms_label_none is a chip that files a bank text under its category alone.",
+    "e:android:Archived": "Same status of a subcategory.",
+    "r:desktop:Set aside": "Doesn't fit: translated as the target kind, a verb (de \"Zurücklegen\"); LoanPlanner.tsx:204 now labels money already set aside (\"Set aside: $300 of $1,200\").",
+    "r:ios:Pay": "Doesn't fit, and the old uses don't either: 12 of 13 translations mean salary (de \"Gehalt\", es \"Sueldo\", ja \"給料\"); every use is the verb (CardPaymentSheet.swift:174, LoanPlannerView.swift:1179, LoanPayoffViews.swift:587).",
+    "r:ios:From %@": "Needs a look: comment and translations are for a date filter (\"from a day\"); ReportBodies.swift:756 names the report a page was opened from (\"From Net worth\").",
+    "r:ios:Day": "Check: was a chart's day; GuideLearn.swift:158 picks a day of the week for the reminder.",
+    "r:desktop:Restore": "Fits (restore a subcategory, a waived charge). WindowControls already used it for a window's size before this range.",
+    "r:desktop:{done} of {total}": "Fits: amounts here (\"$50 of $200\") where the guide had counts.",
+    "f:⟨⟩ of ⟨⟩ tasks done": "Real: only the iPhone varies \"tasks\" by count. Desktop (\"{done} of {total} tasks done\") and Android guide_tasks_done have one form, wrong for some totals in Polish, Russian and Arabic. A code change (tn, <plurals>) fixes it; until then they're translated for the general count.",
+    "f:only the first 200 of ⟨⟩ selected transactions are attached": "Real, minor: desktop isn't plural. The count is always over 200, but Polish, Russian and Arabic still change form by the last digits.",
+    "f:⟨⟩ · ⟨⟩ paused": "Real: Android schedules_active_paused has one form; the iPhone varies \"paused\" by count.",
+    "f:⟨⟩ of ⟨⟩ requests used today": "Real: Android bank_requests_used has one form; the iPhone varies \"requests\" by count.",
+    "f:through ⟨⟩ · ⟨⟩ of ⟨⟩ requests today": "Real: Android bank_downloaded_detail has one form; the iPhone varies \"requests\" by count.",
+    "f:monthly amount for debts": "Fine: Android shows the currency code in the label's brackets; desktop shows it elsewhere. Keep (%1$s).",
+    "f:of which interest and fees": "Fine: Android adds the currency code in brackets; desktop and iPhone show it elsewhere.",
+    "f:charge amount": "Fine: Android adds the currency code in brackets.",
+    "f:confirm and record": "Fine: desktop puts the amount in the button; the phones show it above.",
+    "f:due date": "Fine: Android's conflict_due_date is a \"label: value\" line; desktop and iPhone show label and value apart.",
+    "f:planned loan payment": "Fine: Android puts the amount before it; desktop and iPhone show it apart.",
+    "f:enter all due": "Fine: the Android button has no count; the iPhone's does (one of the 13 entries whose translations are stale, see (c))."
+  },
+  "extraE": [
+    {
+      "platform": "ios",
+      "key": "Time",
+      "sites": [
+        "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift:892",
+        "ios/UrBudget/Screens/Budget/GuideLearn.swift:168"
+      ],
+      "text": "One new key for two senses: how long a loan takes to pay off (a duration) and the check-in reminder's time of day. Many languages use different words (de Dauer / Uhrzeit, fr durée / heure). Desktop uses \"Time\" only for the duration (LoanCompare.tsx:124); Android has payoff_time and guide_reminder_time."
+    },
+    {
+      "platform": "desktop",
+      "key": "Set aside",
+      "sites": [
+        "desktop/src/BudgetInspector.tsx:403",
+        "desktop/src/LoanPlanner.tsx:204"
+      ],
+      "text": "An unchanged key reused with a different meaning: the existing translations name a kind of target as an action (de \"Zurücklegen\", fr \"Mettre de côté\"); the loan planner now uses it as the label of money already set aside. The iPhone's target kind uses it as desktop did; Android has separate names."
+    },
+    {
+      "platform": "ios",
+      "key": "From %@",
+      "sites": [
+        "ios/UrBudget/Screens/Transactions/TransactionsList.swift:261",
+        "ios/UrBudget/Widgets/WidgetMore.swift:811",
+        "ios/UrBudget/Screens/Reports/ReportBodies.swift:756"
+      ],
+      "text": "One key, three senses: a date filter (\"From 3 Dec\", the catalog comment), a transfer's other account in a widget, and now the report a Performance page was opened from (\"From Net worth\"). Desktop has \"From {report}\"; Android has one name per report."
+    }
+  ],
+  "decisions": [
+    {
+      "text": "iPhone \"Pay\" is translated as salary in 12 of 13 languages (de \"Gehalt\", es \"Sueldo\", fr \"Paie\", it \"Stipendio\", ja \"給料\", ko \"급여\", pl \"Wypłata\", pt-BR \"Salário\", ru \"Зарплата\", tr \"Maaş\", zh \"薪资/薪資\"; only Arabic says paying). Every use is the verb: the card payment and loan planner buttons, and now the loan payoff page's \"Pay\" picker, which the help quotes. Gemini should retranslate it as the verb.",
+      "site": "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift:587"
+    },
+    {
+      "text": "Desktop \"Set aside\" now labels money already set aside in the loan planner (\"Set aside: $300 of $1,200\") while its translations are the target kind's action. Either a new English key for the figure (Android has payoff_set_aside) or a translation that fits both.",
+      "site": "desktop/src/LoanPlanner.tsx:204"
+    },
+    {
+      "text": "iPhone \"Time\" is one key for a loan's time to pay off and the reminder's time of day. Split the key, or tell Gemini to pick a word that fits both.",
+      "site": "ios/UrBudget/Screens/Budget/GuideLearn.swift:168"
+    },
+    {
+      "text": "iPhone \"From %@\" (comment: \"Date filter: from a day\") now also names the report the Performance page was opened from. Desktop and Android have their own strings; the iPhone could too, or the comment should name all its uses.",
+      "site": "ios/UrBudget/Screens/Reports/ReportBodies.swift:756"
+    },
+    {
+      "text": "Balance sheet's investment notes are worded differently on iPhone: \"First tracked in this period, so the value that day counts as money added: %@.\" against desktop and Android \"First valued in this period, with that value counted as money put in: …\"; \"The accounts' balances changed by %@, a difference of %@.\" against \"In the statement their balances changed by …, a difference of ….\". Pick one wording.",
+      "site": "ios/UrBudget/Screens/Reports/ReportModels.swift:2006"
+    },
+    {
+      "text": "A holding whose cost isn't known has three wordings: desktop \"Not every account gives a cost and gain, so they aren't added up here.\" (with \"Cost unavailable\" for one account), Android \"Cost, gain and return aren't shown: an account doesn't know what it paid.\", iPhone \"What it cost isn't known for every account holding it, so its gain and return aren't shown.\".",
+      "site": "desktop/src/reports/Inspection.tsx:98"
+    },
+    {
+      "text": "The first row of a month's Net worth breakdown is \"Starting value\" on iPhone and \"Start\" on desktop and Android.",
+      "site": "ios/UrBudget/Screens/Reports/ReportModels.swift:421"
+    },
+    {
+      "text": "\"interest\", \"fees\", \"escrow\" and \"other charges\" (lower case) are new on desktop and missing in all 13; 06.md says they were already translated, but only capitalised \"Interest\" was. They fill \"Waived the {part} for {date}.\" and similar, with the agreement problem ios-catalog.md describes.",
+      "site": "desktop/src/loanQuote.ts:351"
+    },
+    {
+      "text": "Nine new desktop sentences for a loan without a payoff estimate are missing in all 13 and listed in no inventory (06.md lists Android's payoff_unavailable_* with the same English).",
+      "site": "desktop/src/loanQuote.ts:218"
+    },
+    {
+      "text": "Android's bank texts hide a whole message behind the reused \"Amount hidden\" / \"Show amounts\"; the desktop hides a message (the YNAB import's failure text) under \"Message hidden while amounts are hidden\". A phone key in the desktop's words may read better (from reports/10-sweep-android.md §5).",
+      "site": "desktop/src/YnabImport.tsx:283"
+    },
+    {
+      "text": "Help and screens disagree: no YNAB import screen says that replacing a budget from YNAB loses its subcategories, though the lesson and the assistant guide do (from reports/help-wave3.md §9).",
+      "site": "desktop/src/YnabImport.tsx"
+    },
+    {
+      "text": "Help and screens disagree: the iPhone's loan planner has no \"What if\" heading where desktop (LoanPlanner.tsx:232) and Android show one (from reports/help-wave3.md §9).",
+      "site": "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift"
+    },
+    {
+      "text": "Plurals on one platform only: \"{done} of {total} tasks done\", \"Only the first 200 of {n} selected…\" (desktop), and Android schedules_active_paused, bank_requests_used, bank_downloaded_detail have one form where the iPhone varies by count. See (f).",
+      "site": "desktop/src/GuideLearn.tsx:232"
+    },
+    {
+      "text": "Thirteen existing iPhone entries were given English plural forms in this range while their 13 translations kept one form; each needs its plural forms written. See (c).",
+      "site": "ios/UrBudget/Localizable.xcstrings"
+    }
+  ]
+}
