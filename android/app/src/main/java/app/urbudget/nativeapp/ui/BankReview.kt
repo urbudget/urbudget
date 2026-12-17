@@ -103,6 +103,8 @@ internal fun BankReviewItem(row: BankReviewRow, decision: String, enabled: Boole
             row.bankText?.let { Text(stringResource(R.string.bank_row_bank, it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             // Imported, a refund takes its purchase's category when it has none.
             row.refund?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            // Imported, a lender's charge is its installment's statement, in the estimate's place.
+            row.statement?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (row.locked) Text(stringResource(R.string.bank_already_imported_skipped), style = MaterialTheme.typography.bodySmall, color = ur.muted, fontWeight = FontWeight.SemiBold)
             else {

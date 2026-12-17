@@ -623,6 +623,64 @@ final class EditReviewStoreTests: XCTestCase {
         XCTAssertEqual(asked.count, quiet)
     }
 
+    /// Brief 04 (Request 45, F05 in imports): a bank connection's import that changes protected
+    /// reconciled entries is reviewed first; declined, nothing is saved; approved, it's saved with
+    /// the review's key. Here the lender's interest row replaces a reconciled estimate on a
+    /// protected, planned car loan.
+    func testABankConnectionImportNeedingApprovalIsReviewedFirst() async throws {
+        let repository = try await TestLibrary.repository()
+        let store = BudgetStore(repository: repository)
+        store.createBudget(name: "Loan import", currency: "USD", sample: true)
+        await settled(store)
+        var asked: [JSON] = []
+        var answer = EditReviewAnswer.approve
+        store.answerReview = { review in asked.append(review); return answer }
+        try await store.editing { b in
+            try b.upsertRecord("accounts", ["id": "car", "name": "Car loan", "kind": "tracking", "openingBalance": -1_200_000,
+                                            "archived": false, "simplefin": ["id": "sf-car"]])
+            try b.upsertRecord("categories", ["id": "auto", "name": "Auto", "group": "Bills", "target": 0,
+                                              "goal": ["goal_type": "LOAN", "loanAccountIds": ["car"]]])
+            b["loans"] = [["accountId": "car", "categoryId": "auto", "annualRateBasisPoints": 600, "monthlyPayment": 35000,
+                           "monthlyFees": 0, "rateHistory": [],
+                           "payoffPlan": ["version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-20", "dueDay": 20,
+                                          "mode": "monthly", "acceptedMonthly": 45000, "fundFromCategory": true,
+                                          "sourceAccountId": "sample-checking"]]]
+        }
+        try await store.committing("loanRecordPayment", ["id": "pay", "loanAccountId": "car", "fromAccountId": "sample-checking",
+                                                         "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"])
+        let estimate = try XCTUnwrap(store.budget?.rows("transactions").first { $0.text("id").hasPrefix("loan-charge:") }).text("id")
+        try await store.editing { b in
+            for id in ["pay", estimate] {
+                guard var t = b.row("transactions", id: id) else { continue }
+                t["status"] = "reconciled"
+                if t.text("transferAccountId") == "car" { t["transferStatus"] = "reconciled" }
+                try b.upsertRecord("transactions", t)
+            }
+        }
+        try await store.committing("workflow", ["action": ["type": "setReconciledProtection", "accountId": "car", "enabled": true]])
+        let preview = try await store.query("bankPreview", ["accountId": "car", "content": "Date,Payee,Amount\n2027-01-21,INTEREST,-60.00", "format": "csv"])
+        let row = try XCTUnwrap(preview["items"].array.first)
+        XCTAssertTrue(row["statementCharge"].isObject)
+        let request: JSON = ["account": "car", "through": "2027-01-21", "choices": [["row": row, "action": "new", "matchId": .null]]]
+        // Later: nothing saved, the estimate stays.
+        answer = .later
+        let reviews = asked.count
+        let protected = store.revision
+        do { try await store.importService("simplefin_import", request); XCTFail("Declined") } catch is ReviewDeclined {}
+        XCTAssertEqual(asked.count, reviews + 1)
+        XCTAssertEqual(asked.last?["approvals"], ["reconciled"])
+        XCTAssertEqual(store.revision, protected)
+        XCTAssertNotNil(store.budget?.row("transactions", id: estimate))
+        // Approved: saved with the review's key, the statement in the estimate's place.
+        answer = .approve
+        try await store.importService("simplefin_import", request)
+        XCTAssertNotEqual(store.revision, protected)
+        XCTAssertNil(store.budget?.row("transactions", id: estimate))
+        let charge = try XCTUnwrap(store.budget?.rows("transactions").first { $0.text("accountId") == "car" && $0.long("amount") == -6000 })
+        XCTAssertEqual(charge["loanCharge"].text("source"), "statement")
+        XCTAssertEqual(store.budget?.row("accounts", id: "car")?["simplefin"].text("lastSync"), "2027-01-21")
+    }
+
     func testTheOldSyncAndAnAccountChangesImpactReadAsSaid() {
         let status: JSON = ["email": "someone@example.test", "sync": ["protocol": 1, "last": ["budgets": [
             ["id": "home", "state": "synced"], ["id": "local", "state": "local_only"]]]]]

@@ -154,4 +154,33 @@ class EditReviewTest {
         assertFalse(IllegalStateException("CONFLICT: The budget changed.").needsReview())
         assertEquals("Subcategories", EditReview.reason("subcategories"))
     }
+
+    /**
+     * Brief 04 (Request 45, F05 in imports): a bank connection's or brokerage's import that needs
+     * approval answers with its review and saves nothing; approved, it's sent again with that
+     * review's key (asked again when the key went stale); declined, it's not sent again.
+     */
+    @Test fun anImportNeedingApprovalIsSentAgainOnlyWithItsReviewsKey() = runTest {
+        val review = { key: String -> JSONObject().put("review", JSONObject().put("approvals", JSONArray().put("reconciled")).put("previewKey", key)) }
+        val saved = JSONObject().put("token", "token-2")
+        assertEquals(setOf("simplefin_import", "ibkr_apply", "ibkr_import"), EditReview.reviewedImports)
+        // Saved at once: nothing asked.
+        var asked = 0
+        assertSame(saved, EditReview.untilApproved(saved, JSONObject(), { asked++; ReviewAnswer.APPROVE }) { fail("sent again"); null })
+        assertEquals(0, asked)
+        // Approved, stale once, approved again: sent with each review's key in turn.
+        val sent = mutableListOf<String>()
+        val replies = ArrayDeque(listOf<Any?>(review("key-2"), saved))
+        val request = JSONObject().put("account", "car")
+        val reply = EditReview.untilApproved(review("key-1"), request, { asked++; ReviewAnswer.APPROVE }) {
+            sent += it.getJSONObject("approval").getString("previewKey"); replies.removeFirst()
+        }
+        assertSame(saved, reply)
+        assertEquals(listOf("key-1", "key-2"), sent)
+        assertEquals(2, asked)
+        assertEquals("car", request.getString("account"))
+        // Later: not sent again, and nothing saved.
+        val declined = runCatching { EditReview.untilApproved(review("key-3"), JSONObject(), { ReviewAnswer.LATER }) { fail("sent"); null } }
+        assertEquals(ReviewAnswer.LATER, (declined.exceptionOrNull() as ReviewDeclined).answer)
+    }
 }

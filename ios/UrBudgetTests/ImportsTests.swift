@@ -454,6 +454,49 @@ final class BankStatementTests: XCTestCase {
         XCTAssertEqual(BankStatementText.refund(many, categories: [:], currency: "EUR"), "Possible refund · 2 purchases from Amazon EU match")
     }
 
+    /// Brief 04 wave 3 (Requests 36, 44): a lender's row on a planned loan's account says which installment's statement it
+    /// is, and the estimate it replaces.
+    func testALendersChargeSaysWhichInstallmentItIsTheStatementFor() throws {
+        let replacing = try JSON.parse(#"{"dueDate":"2027-01-20","interest":6000,"fees":0,"escrow":0,"replaces":["loan-charge:x"],"estimated":6000}"#)
+        let text = BankStatementText.statementCharge(replacing, currency: "USD")
+        XCTAssertTrue(text.hasPrefix("The lender's charge for the installment due ") && text.contains(" · replaces the estimate of ") && text.contains("60"), text)
+        let first = try JSON.parse(#"{"dueDate":"2027-01-20","interest":6010,"replaces":[],"estimated":0}"#)
+        XCTAssertFalse(BankStatementText.statementCharge(first, currency: "USD").contains("·"))
+        // In the review, only on a row still to import.
+        let preview = try JSON.parse(#"""
+        {"items":[{"id":"a","date":"2027-01-21","payee":"INTEREST","memo":"","amount":-6000,"duplicate":false,"candidateSet":0,
+                   "statementCharge":{"dueDate":"2027-01-20","interest":6000,"replaces":["loan-charge:x"],"estimated":6000}},
+                  {"id":"b","date":"2027-01-21","payee":"INTEREST","memo":"","amount":-6000,"duplicate":true,"candidateSet":0,
+                   "statementCharge":{"dueDate":"2027-01-20","interest":6000,"replaces":[],"estimated":0}}],
+         "candidateSets":[{"candidates":[],"previouslyMatchedCandidates":[],"candidateDetails":[],"transferCandidates":[],"transferSure":false}]}
+        """#)
+        let rows = try BankReview.prepare(rows: preview.rows("items"), budget: ["currency": "USD"], allowIdlessDuplicate: false,
+                                          candidateSets: preview["candidateSets"].array)
+        XCTAssertEqual(rows.map { $0.statement != nil }, [true, false])
+    }
+
+    /// Brief 04 wave 3 (Requests 36, 44): a schedule's unentered occurrence is offered after adding
+    /// plainly, never chosen for the person; chosen, the row goes as the `schedule` action.
+    func testAScheduleOccurrenceIsOfferedButNeverChosenForThePerson() throws {
+        let preview = try JSON.parse(#"""
+        {"items":[{"id":"a","date":"2027-01-06","payee":"ACME","memo":"","amount":-9000,"duplicate":false,"candidateSet":0,
+                   "suggestedAction":"new","matchReason":"noCandidates",
+                   "scheduleLink":{"scheduleId":"rent","scheduledDate":"2027-01-05","payee":"Rent"}}],
+         "candidateSets":[{"candidates":[],"previouslyMatchedCandidates":[],"candidateDetails":[],"transferCandidates":[],"transferSure":false}]}
+        """#)
+        let rows = try BankReview.prepare(rows: preview.rows("items"), budget: ["currency": "USD"], allowIdlessDuplicate: false,
+                                          candidateSets: preview["candidateSets"].array)
+        let row = try XCTUnwrap(rows.first)
+        let at = try XCTUnwrap(row.options.firstIndex { $0.id == "new" })
+        XCTAssertEqual(row.options[at + 1].id, "schedule")
+        XCTAssertTrue(row.options[at + 1].label.hasPrefix("Add as the scheduled Rent due "), row.options[at + 1].label)
+        XCTAssertEqual(row.decision(nil), "new")
+        let sent = BankReview.choices(rows, [0: "schedule"], allowIdlessDuplicate: false)
+        XCTAssertEqual(sent[0]["action"].string, "schedule")
+        XCTAssertEqual(sent[0]["row"]["scheduleLink"]["scheduleId"].string, "rent")
+        XCTAssertTrue(BankStatementText.scheduleLink(["scheduledDate": "2027-01-05"]).hasPrefix("Add as the scheduled transaction due "))
+    }
+
     func testTheAssistantsFixesSayWhichAppliedAndWhyOthersDidnt() throws {
         let some = BankStatementText.outcome(try JSON.parse(#"""
         {"session":{},"results":[{"line":"30","fix":"field","applied":true},
