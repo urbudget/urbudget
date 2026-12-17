@@ -35,6 +35,7 @@ pub mod occurrences;
 pub mod patch;
 pub mod reconciled;
 pub mod payee_choice;
+pub mod payee_rules;
 pub mod positions_file;
 pub mod quick_assign;
 pub mod reimburse;
