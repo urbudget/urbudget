@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { uncategorizedTest } from "./uncategorized";
 import type { Account, Budget, Split, Transaction } from "./types";
+import fixture from "../../shared/fixtures/needs-category.json";
 
 const account = (id: string, kind: Account["kind"] = "cash"): Account => ({ id, name: id, kind, openingBalance: 0, archived: false });
 const budget = (transactions: Transaction[]): Budget => ({
@@ -80,4 +81,26 @@ describe("spending that needs a category", () => {
   });
   // How many, and by account: the engine's set (attention.rs tests it_counts_them_by_the_budget_account_they_spend
   // and a_tracking_side_split_counts_once_for_every_account_it_spends_with_no_category).
+});
+
+/**
+ * The engine's one set (shared/fixtures/needs-category.json, attention.rs): every count is its
+ * answer, and the row label's rule marks exactly its transactions. The first seven cases are the
+ * search review's measured ones (S04).
+ */
+describe("the engine's Needs-a-category set", () => {
+  it.each(fixture.cases.map((c) => [c.name, c] as const))("%s: the row label marks exactly its transactions", (_name, c) => {
+    const budget = c.budget as unknown as Budget;
+    const needs = uncategorizedTest(budget, fixture.asOfDate);
+    const marked = budget.transactions.filter((t) => needs(t)).map((t) => t.id).sort();
+    expect(marked).toEqual(c.read.transactions.map((t) => t.transactionId).sort());
+    // Each line it lists is one the rule marks, and no other.
+    for (const t of budget.transactions) {
+      const lines = c.read.transactions.find((e) => e.transactionId === t.id)?.lines.map((l) => l.ordinal) ?? [];
+      expect(t.splits.flatMap((s, i) => (needs(t, s) ? [i] : []))).toEqual(lines);
+    }
+  });
+  it("counts the seven measured cases as the review expects", () => {
+    expect(fixture.cases.slice(0, 7).map((c) => c.read.count)).toEqual([0, 0, 1, 1, 0, 1, 0]);
+  });
 });

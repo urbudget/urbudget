@@ -206,6 +206,9 @@ targets:
       # The payoff experience's quotes, plans and comparison, as the engine gives them (LoanPayoffTests, brief 06).
       - path: ../shared/fixtures/loan-payoff.json
         buildPhase: resources
+      # The engine's Needs-a-category answers the desktop and Android check too (NeedsCategorySetTests).
+      - path: ../shared/fixtures/needs-category.json
+        buildPhase: resources
     dependencies:
       - target: UrBudget
     settings:

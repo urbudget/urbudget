@@ -458,3 +458,29 @@ fn a_tracking_side_split_counts_once_for_every_account_it_spends_with_no_categor
     assert_eq!(set.transactions[0].budget_account_ids, ["checking", "savings"]);
     assert_eq!(set.transactions[0].lines.iter().map(|l| l.ordinal).collect::<Vec<_>>(), [1, 2, 3]);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The shared fixture every client checks its line rule and counts against.
+
+#[test]
+fn the_shared_fixture_is_the_engines_answer() {
+    let path = format!("{}/../../shared/fixtures/needs-category.json", env!("CARGO_MANIFEST_DIR"));
+    let mut fixture: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let day = fixture["asOfDate"].as_str().unwrap().to_owned();
+    let write = std::env::var_os("URBUDGET_WRITE_FIXTURES").is_some();
+    for case in fixture["cases"].as_array_mut().unwrap() {
+        let b: Budget = serde_json::from_value(case["budget"].clone()).unwrap();
+        crate::domain::validate(&b).unwrap();
+        let read = crate::commands::read(&b, "needsCategory", &json!({"asOfDate": day})).unwrap();
+        if write {
+            case["read"] = read;
+        } else {
+            assert_eq!(case["read"], read, "{}", case["name"]);
+        }
+    }
+    if write {
+        std::fs::write(&path, serde_json::to_string_pretty(&fixture).unwrap() + "\n").unwrap();
+    }
+    let counts: Vec<u64> = fixture["cases"].as_array().unwrap().iter().map(|c| c["read"]["count"].as_u64().unwrap()).collect();
+    assert_eq!(counts[..7], [0, 0, 1, 1, 0, 1, 0], "the seven measured cases");
+}
