@@ -88,7 +88,7 @@ const release = [
   { name: 'quick-assign-limit', steps: [budget, 'clickLabel("Assign what targets still need and cover overspending.")'] },
   { name: 'category-delete-replacement', steps: [budget, 'context("Snacks")', 'click("Delete…")'] },
   // The destination is a combobox: type the category, pick its option, then turn on "Keep Snacks as a subcategory".
-  { name: 'category-delete-keep', steps: [budget, 'context("Snacks")', 'click("Delete…")', { js: 'const i = byLabel("Move history to")[0] || [...document.querySelectorAll("input[role=combobox]")].filter(vis).pop(); i.focus(); i.click(); await wait(500); setValue(i, tr("Groceries")); await wait(800); const o = [...document.querySelectorAll("[role=option]")].filter(vis)[0]; if (!o) throw new Error("NOTFOUND option Groceries"); hit(o); return o.innerText;', after: 1 }, { js: 'const d = [...document.querySelectorAll("[role=dialog], .modal, dialog")].filter(vis).pop(); const c = [...d.querySelectorAll("input[type=checkbox], [role=switch]")].filter(vis)[0]; if (!c) throw new Error("NOTFOUND keep switch"); c.click(); return c.closest("label")?.innerText || "kept";', after: 0.8 }], conditions: ['light', 'ar'] },
+  { name: 'category-delete-keep', steps: [budget, 'context("Snacks")', 'click("Delete…")', { js: 'const i = byLabel("Move history to")[0] || [...document.querySelectorAll("input[role=combobox]")].filter(vis).pop(); i.focus(); i.click(); await wait(500); setValue(i, tr("Groceries")); await wait(800); const o = [...document.querySelectorAll("[role=option]")].filter(vis)[0]; if (!o) throw new Error("NOTFOUND option Groceries"); hit(o); return o.innerText;', after: 1 }, { js: 'const d = [...document.querySelectorAll("[role=dialog], .modal, dialog")].filter(vis).pop(); const c = [...d.querySelectorAll("input[type=checkbox], [role=switch]")].filter(vis)[0]; if (!c) throw new Error("NOTFOUND keep switch"); c.click(); return c.closest("label")?.innerText || "kept";', after: 0.8 }], conditions: ['light', 'ar', 'hidden'] },
 
   // Registers and transactions
   { name: 'register-paths', steps: [card], conditions: WIDE },
@@ -109,7 +109,7 @@ const release = [
   { name: 'payee-rule-child', steps: [payees, 'clickC("Import rules")', 'clickLabel(trf("Edit rule {number}", { number: 1 }))'] },
 
   // Reports
-  { name: 'report-subcategory-rows', steps: [...reports('Spending'), 'clickC("Everyday Spending")', 'click("Groceries", 0, document.querySelector(".bar-list") || document.querySelector("main"))'], conditions: WIDE },
+  { name: 'report-subcategory-rows', steps: [...reports('Spending'), '// The report keeps its drill across a reload, and in Category mode the group cell on the Groceries row opens Groceries itself: stop once its breakdown is open.\nif (find("Pantry staples").length && find("Household supplies").length) return "open"; clickC("Everyday Spending"); await wait(1000); if (find("Pantry staples").length) return "opened from its group cell"; click("Groceries", 0, document.querySelector(".bar-list") || document.querySelector("main")); return "drilled";'], conditions: WIDE },
   { name: 'forecast-planned-loan-row', steps: reports('Forecast'), stable: false },
   { name: 'forecast-due-now', steps: [...reports('Forecast'), { js: 'scrollTo("Due now")', optional: true }], stable: false },
   { name: 'balance-sheet-loans', steps: [...reports('Balance sheet'), { js: 'scrollTo("Auto Loan")', optional: true }], stable: false },
@@ -119,7 +119,7 @@ const release = [
   { name: 'loan-student-register', steps: ['nav("Student Loan")'], stable: false },
   { name: 'loan-planner-planned', steps: [loan, planner], stable: false },
   { name: 'loan-plan-form', steps: [loan, planner, { js: 'await until(() => find("Edit plan").length, 30000); click("Edit plan"); return "edit";', after: 1.5 }], stable: false },
-  { name: 'loan-compare', steps: [loan, planner, { js: 'await until(() => find("Compare debts").length, 30000); click("Compare debts"); return "compare";', after: 1.5 }], stable: false },
+  { name: 'loan-compare', conditions: ['light', 'hidden'], steps: [loan, planner, { js: 'await until(() => find("Compare debts").length, 30000); click("Compare debts"); return "compare";', after: 1.5 }], stable: false },
   { name: 'loan-payment-planned', steps: [loan, recordPayment], stable: false },
   { name: 'loan-reshape', steps: [loan, 'contextTx("tx-loanpay-2026-11")', 'click("Review payment lines…")'], stable: false },
   // A payment counted toward the next installment carries a loan allocation (it is matched); changing
@@ -139,11 +139,11 @@ const release = [
   { name: 'card-payment-sources', steps: [card, 'press("Make payment")'] },
   { name: 'edit-review-upgrade', seed: 'reference', budget: 'upgrade', fresh: true, steps: [checking, 'press("Edit account")', 'clickC("Ask before reconciled entries change")', { js: 'press("Update account")', after: 2.5 }], stable: false },
   { name: 'review-declined', seed: 'reference', budget: 'upgrade', fresh: true, steps: [checking, 'press("Edit account")', 'clickC("Ask before reconciled entries change")', { js: 'press("Update account")', after: 2.5 }, { js: 'press("Later")', after: 1.5 }], stable: false },
-  { name: 'edit-review-reconciled', budget: 'reconciled', fresh: true, steps: [checking, 'contextTx("tx-ins-2026-11")', { js: 'click("Delete")', after: 2.5 }], stable: false },
+  { name: 'edit-review-reconciled', conditions: ['light', 'hidden'], budget: 'reconciled', fresh: true, steps: [checking, 'contextTx("tx-ins-2026-11")', { js: 'click("Delete")', after: 2.5 }], stable: false },
 
   // Settings, Learn, privacy
   { name: 'settings-privacy', steps: settings('General') },
-  { name: 'real-amounts-prompt', steps: [...settings('Backup & export'), { js: 'clickC("Export")', after: 1.5 }], conditions: ['hidden'] },
+  { name: 'real-amounts-prompt', steps: [...settings('Backup & export'), { js: 'const b = [...document.querySelectorAll("button")].find((e) => e.textContent.trim() === tr("Export")); if (!b) throw new Error("NOTFOUND Export button"); b.click(); return "export";', after: 1.5 }], conditions: ['hidden'] },
   { name: 'learn-exact-examples', steps: ['nav("Learn")'], conditions: ['hidden'], stable: false },
 ];
 

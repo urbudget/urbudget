@@ -48,8 +48,8 @@ const reference = [
   { name: 'quick-assign-modes', launch: ['-open', 'unassigned'], steps: [{ swipe: 'up', after: 1 }] },
   { name: 'quick-assign-preview', launch: ['-open', 'unassigned'], steps: [{ scrollTo: 'Underfunded', contains: true }, { tap: 'Underfunded', contains: true, after: 1.5 }] },
   { name: 'quick-assign-unassigned', launch: ['-open', 'unassigned'], ipad: true },
-  { name: 'reconcile', launch: ['-tab', 'accounts', '-open', 'reconcile'] },
-  { name: 'register-filters', launch: ['-tab', 'transactions', '-open', 'filters'], ipad: true },
+  { name: 'reconcile', conditions: ['light', 'hidden'], launch: ['-tab', 'accounts', '-open', 'reconcile'] },
+  { name: 'register-filters', conditions: ['light', 'hidden'], launch: ['-tab', 'transactions', '-open', 'filters'], ipad: true },
   { name: 'register-toolbar', launch: ['-tab', 'transactions'], ipad: true },
   { name: 'reimburse-sheet', launch: ['-tab', 'transactions', '-open', 'reimbursePartial'], steps: [{ tap: 'Full', optional: true }], ipad: true },
   { name: 'report-balance-sheet', launch: ['-tab', 'reports', '-open', 'report:balance'], conditions: ['light', 'dark', 'ar'], ipad: true },
@@ -58,7 +58,7 @@ const reference = [
   { name: 'report-spending-drill', launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ wait: 4 }, { scrollTo: 'Spending by group', contains: true, optional: true, max: 4 }, { waitFor: 'Category', timeout: 10, optional: true }, { tap: 'Category', index: 1, optional: true, after: 1 }, { scrollTo: 'Groceries', direction: 'down', optional: true, max: 4 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', after: 1.5 }] },
   { name: 'report-spending-group', isolate: true, launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }] },
   { name: 'schedule-editor', launch: ['-open', 'schedules'], steps: [{ tap: 'Movie Streaming', contains: true, after: 1.5 }] },
-  { name: 'schedules-list', launch: ['-open', 'schedules'], ipad: true },
+  { name: 'schedules-list', conditions: ['light', 'hidden'], launch: ['-open', 'schedules'], ipad: true },
   { name: 'settings', launch: ['-open', 'settings'], ipad: true },
   { name: 'sync', launch: ['-open', 'sync'] },
   { name: 'transaction-editor', launch: ['-open', 'transaction'], conditions: ['light', 'dark', 'ar'], ipad: true },
@@ -84,7 +84,7 @@ const release = [
   { name: 'quick-assign-limit', launch: ['-open', 'assign'] },
   { name: 'quick-assign-limit-unassigned', launch: ['-open', 'unassigned'], steps: [{ scrollTo: 'Underfunded', contains: true }, { tap: 'Underfunded', contains: true, after: 2 }, { scrollTo: 'Only use available money', optional: true }] },
   { name: 'category-delete-replacement', steps: [...budgetRow('Snacks'), { tap: 'Category actions', contains: true }, { tap: 'Delete category', contains: true, after: 1.5 }], ipad: true },
-  { name: 'category-delete-keep', steps: [...budgetRow('Snacks'), { tap: 'Category actions', contains: true }, { tap: 'Delete category', contains: true, after: 1.5 }, { tap: 'Move its history into', contains: true, after: 1.5 }, { tap: 'Groceries', after: 1.5 }, { scrollTo: 'subcategory', contains: true, optional: true }], conditions: ['light', 'ar'] },
+  { name: 'category-delete-keep', steps: [...budgetRow('Snacks'), { tap: 'Category actions', contains: true }, { tap: 'Delete category', contains: true, after: 1.5 }, { tap: 'Move its history into', contains: true, after: 1.5 }, { tap: 'Groceries', after: 1.5 }, { scrollTo: 'subcategory', contains: true, optional: true }], conditions: ['light', 'ar', 'hidden'] },
   { name: 'budget-actions-menu', steps: [{ tap: 'More actions', after: 1.2 }] },
 
   // Transactions
@@ -115,12 +115,12 @@ const release = [
 
   // Loans (06 wave 2 is changing them)
   { name: 'loan-header', launch: ['-open', 'loanRegister'], stable: false, ipad: true },
-  { name: 'loan-details-planner', launch: ['-tab', 'accounts', '-open', 'loanDetails'], stable: false, ipad: true },
+  { name: 'loan-details-planner', conditions: ['light', 'hidden'], launch: ['-tab', 'accounts', '-open', 'loanDetails'], stable: false, ipad: true },
   { name: 'loan-issues', launch: ['-tab', 'accounts', '-open', 'loanDetails'], steps: [{ scrollTo: 'Payoff plan' }], stable: false },
   { name: 'loan-plan-section', launch: ['-tab', 'accounts', '-open', 'loanDetails'], steps: [{ scrollTo: 'Edit plan' }, up], stable: false },
-  { name: 'loan-plan-form', launch: ['-tab', 'accounts', '-open', 'loanDetails'], steps: [{ scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 1.5 }], stable: false, ipad: true },
+  { name: 'loan-plan-form', conditions: ['light', 'hidden'], launch: ['-tab', 'accounts', '-open', 'loanDetails'], steps: [{ scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 1.5 }], stable: false, ipad: true },
   { name: 'loan-list-planner', launch: ['-open', 'loans'], stable: false, ipad: true },
-  { name: 'loan-compare', launch: ['-open', 'loans'], steps: [{ tap: 'Compare debts', after: 1.5 }], stable: false, ipad: true },
+  { name: 'loan-compare', conditions: ['light', 'hidden'], launch: ['-open', 'loans'], steps: [{ tap: 'Compare debts', after: 1.5 }], stable: false, ipad: true },
   { name: 'loan-payment-planned', launch: ['-open', 'loanRegister'], steps: [{ tap: 'Record payment', after: 1.5 }], stable: false },
   { name: 'loan-payment-lines', launch: ['-open', 'loanRegister'], steps: [{ tap: 'Record payment', after: 1.5 }, up], stable: false },
   { name: 'loan-reshape', launch: ['-open', 'loanRegister'], steps: [{ scrollTo: 'Everyday Checking', contains: true }, { press: 'Everyday Checking', contains: true, after: 1.2 }, { tap: 'Review payment lines', contains: true, after: 1.5 }], stable: false },
@@ -134,7 +134,7 @@ const release = [
   { name: 'card-payment-sources', launch: ['-tab', 'accounts', '-open', 'pay'] },
   { name: 'edit-review-upgrade', seed: 'reference', isolate: true, launch: ['-tab', 'accounts', '-open', 'editAccount'], steps: [{ scrollTo: 'Ask before reconciled entries change' }, { tap: 'Ask before reconciled entries change', kind: 'switch', dx: 0.92, after: 0.8 }, { tap: 'Save', after: 2 }], stable: false, ipad: true },
   { name: 'review-declined', seed: 'reference', isolate: true, launch: ['-tab', 'accounts', '-open', 'editAccount'], steps: [{ scrollTo: 'Ask before reconciled entries change' }, { tap: 'Ask before reconciled entries change', kind: 'switch', dx: 0.92, after: 0.8 }, { tap: 'Save', after: 2 }, { tap: 'Later', after: 1.5 }], stable: false },
-  { name: 'edit-review-reconciled', isolate: true, launch: ['-open', 'register'], steps: [{ scrollTo: 'Shield Auto Insurance, -$135.00, Reconciled', contains: true, max: 14 }, { tap: 'Shield Auto Insurance, -$135.00, Reconciled', contains: true, after: 1.5 }, { scrollTo: 'Delete transaction' }, { tap: 'Delete transaction', after: 1.2 }, { tap: 'Delete', after: 2.5 }], stable: false },
+  { name: 'edit-review-reconciled', conditions: ['light', 'hidden'], isolate: true, launch: ['-open', 'register'], steps: [{ scrollTo: 'Shield Auto Insurance, -$135.00, Reconciled', contains: true, max: 14 }, { tap: 'Shield Auto Insurance, -$135.00, Reconciled', contains: true, after: 1.5 }, { scrollTo: 'Delete transaction' }, { tap: 'Delete transaction', after: 1.2 }, { tap: 'Delete', after: 2.5 }], stable: false },
 
   // Settings, Learn, widgets, privacy
   { name: 'settings-privacy', launch: ['-open', 'settings'], steps: [{ scrollTo: 'Hide amounts', contains: true, max: 16 }], ipad: true },

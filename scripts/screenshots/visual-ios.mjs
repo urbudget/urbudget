@@ -82,7 +82,7 @@ const localize = (step, lang, seed) => {
 const masked = (step, c) => {
   if (c.suffix !== '-hidden') return step;
   const s = { ...step };
-  for (const k of LABEL_KEYS) if (typeof s[k] === 'string') s[k] = s[k].replace(/[-+]?\$[\d,]+\.\d\d/g, '•••');
+  for (const k of LABEL_KEYS) if (typeof s[k] === 'string') s[k] = s[k].replace(/[-+]?\$[\d,]+\.\d\d/g, 'Amount hidden');
   return s;
 };
 

@@ -21,7 +21,7 @@ const reference = [
   { name: 'budget-underfunded', steps: [{ tap: 'Views', contains: true, after: 1.2 }, { tap: 'Underfunded', after: 1.5 }] },
   { name: 'card-payment', route: link('account?id=acc-card'), steps: [{ tap: 'Make a payment', after: 1.5 }] },
   { name: 'card-register', route: link('account?id=acc-card') },
-  { name: 'category-assign', route: link('assign?id=cat-coffee&amount=4500') },
+  { name: 'category-assign', conditions: ['light', 'hidden'], route: link('assign?id=cat-coffee&amount=4500') },
   { name: 'category-delete', route: coffee, steps: [menu, { tap: 'Delete category', after: 1.5 }] },
   { name: 'category-details', route: coffee, steps: [menu, { tap: 'Name, group & note', after: 1.5 }] },
   { name: 'category-menu', route: coffee, steps: [menu] },
@@ -42,7 +42,7 @@ const reference = [
   { name: 'quick-assign-unassigned', steps: [{ tap: 'Unassigned', after: 1.5 }] },
   { name: 'quick-assign-modes', steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Quick assign' }, { swipe: 'up' }] },
   { name: 'quick-assign-preview', steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Underfunded' }, { tap: 'Underfunded', after: 1.5 }] },
-  { name: 'reconcile', route: link('account?id=acc-card'), steps: [{ tap: 'Reconcile', after: 1.5 }] },
+  { name: 'reconcile', conditions: ['light', 'hidden'], route: link('account?id=acc-card'), steps: [{ tap: 'Reconcile', after: 1.5 }] },
   { name: 'register-dates', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Dates', contains: true, after: 1.2 }] },
   { name: 'register-filters', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Filters', contains: true, after: 1.2 }] },
   { name: 'register-search-pills', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }] },
@@ -63,7 +63,7 @@ const reference = [
   { name: 'sync', route: page('Account & sync') },
   { name: 'transaction-editor', route: link('new'), conditions: ['light', 'dark', 'ar'] },
   { name: 'transaction-editor-existing', route: roasters },
-  { name: 'transaction-split-lines', route: roasters, steps: [{ scrollTo: 'Split between categories' }, { tap: 'Split between categories', after: 1.5 }] },
+  { name: 'transaction-split-lines', conditions: ['light', 'hidden'], route: roasters, steps: [{ scrollTo: 'Split between categories' }, { tap: 'Split between categories', after: 1.5 }] },
   { name: 'widget-settings', route: link('widgets') },
 ].map((s) => ({ ...s, seed: 'reference', conditions: s.conditions ?? ['light'] }));
 
@@ -114,12 +114,12 @@ const release = [
   // Loans (06 wave 2 is changing them)
   { name: 'loan-header', route: loan, stable: false, conditions: ['light', 'wide'] },
   { name: 'loan-issues', route: loan, steps: [{ scrollTo: 'Needs a look' }, { swipe: 'up' }], stable: false },
-  { name: 'loan-planner-planned', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }], stable: false },
+  { name: 'loan-planner-planned', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }], stable: false },
   { name: 'loan-planner-plan', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { swipe: 'up' }], stable: false },
-  { name: 'loan-plan-form', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 2 }], stable: false },
-  { name: 'loan-compare', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Compare debts' }, { tap: 'Compare debts', after: 2 }], stable: false },
+  { name: 'loan-plan-form', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 2 }], stable: false },
+  { name: 'loan-compare', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Compare debts' }, { tap: 'Compare debts', after: 2 }], stable: false },
   { name: 'loan-payment-planned', route: loan, steps: [{ tap: 'Record payment', after: 2 }], stable: false },
-  { name: 'loan-details-planned', route: loan, steps: [{ scrollTo: 'Loan details' }, { tap: 'Loan details', after: 2 }], stable: false },
+  { name: 'loan-details-planned', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Loan details' }, { tap: 'Loan details', after: 2 }], stable: false },
 
   // Accounts and reviews
   { name: 'accounts-list-rules', route: link('accounts'), conditions: WIDE },
