@@ -28,7 +28,12 @@ function shown(request: Record<string, unknown>, key: string): CategoryReplaceme
     fundedLoans: [],
     replacementTarget: request.replacement ? "none" : null,
     counts: { ...usage, labeled: keep ? 1 : 0 },
-    months: [{ month: "2026-10", before: figures(47500, 2500), after: figures(46000, 4000) }],
+    // October, then November as the rollover after it.
+    months: [
+      { month: "2026-10", before: figures(47500, 2500), after: figures(46000, 4000) },
+      { month: "2026-11", before: figures(47500, 2500), after: figures(46000, 9900) },
+    ],
+    summaryMonth: "2026-10",
     sameAsPlain: true,
     previewKey: key,
   };
@@ -55,8 +60,10 @@ it("keeps a deleted category as a subcategory of its replacement, with the previ
   fireEvent.click(screen.getByRole("option", { name: /^Groceries/ }));
   fireEvent.click(await screen.findByRole("checkbox", { name: "Keep Dining out as a subcategory of Groceries" }));
   expect(await screen.findByText("1 line gets the subcategory.")).toBeTruthy();
-  const figures = screen.getByRole("table", { name: "Before and after, 2026-10" });
+  // The engine's summary month, not the rollover after it (V-ios-month).
+  const figures = screen.getByRole("table", { name: "Before and after, October 2026" });
   expect(within(figures).getByRole("row", { name: /Set aside for card payments/ }).textContent).toContain("40.00");
+  expect(within(figures).getByRole("row", { name: /Set aside for card payments/ }).textContent).not.toContain("99.00");
   fireEvent.click(screen.getByRole("button", { name: "Delete category" }));
   await waitFor(() => expect(done).toHaveBeenCalledWith("Deleted Dining out. It's a subcategory of Groceries now."));
   const sent = vi.mocked(api.action).mock.calls[0][1];

@@ -408,15 +408,29 @@ fn next_month(month: &str) -> String {
     if m == 12 { format!("{:04}-01", y + 1) } else { format!("{y:04}-{:02}", m + 1) }
 }
 
+/// The months the category's assignments and postings fall in.
+fn touched(b: &Budget, source: &str) -> BTreeSet<String> {
+    let mut touched: BTreeSet<String> = b.assignments.iter().filter(|a| a.category_id == source).map(|a| a.month.clone()).collect();
+    touched.extend(b.transactions.iter().filter(|t| t.splits.iter().any(|s| s.category_id.as_deref() == Some(source))).filter_map(|t| t.date.get(..7)).map(str::to_owned));
+    touched
+}
+
+/// The month a client's before-and-after summary shows (`summaryMonth`): the later of the
+/// calculation month and the last month the change moves. Not the last of `months`: that one is
+/// the rollover after it, which holds none of the category's own money or lines, so on 17
+/// December it would name January and miss December's overspending.
+fn summary_month(b: &Budget, source: &str) -> Option<String> {
+    let last = touched(b, source).last().cloned()?;
+    let now = engine::calculation_month(b);
+    Some(if last > now { last } else { now })
+}
+
 /// The affected months, before and after: from the earliest assignment or posting the change
-/// moves through the later of the calculation month and the last one it moves, and the month
-/// after (where a rollover lands).
+/// moves through the later of the calculation month and the last one it moves (the summary
+/// month), and the month after (where a rollover lands).
 fn months(before: &Budget, after: &Budget, source: &str, replacement: Option<&str>) -> Result<Vec<Month>, String> {
-    let mut touched: BTreeSet<String> = before.assignments.iter().filter(|a| a.category_id == source).map(|a| a.month.clone()).collect();
-    touched.extend(before.transactions.iter().filter(|t| t.splits.iter().any(|s| s.category_id.as_deref() == Some(source))).filter_map(|t| t.date.get(..7)).map(str::to_owned));
-    let (Some(first), Some(last)) = (touched.first().cloned(), touched.last().cloned()) else { return Ok(vec![]) };
-    let now = engine::calculation_month(before);
-    let end = next_month(if last > now { &last } else { &now });
+    let (Some(first), Some(summary)) = (touched(before, source).first().cloned(), summary_month(before, source)) else { return Ok(vec![]) };
+    let end = next_month(&summary);
     let old = engine::calculate_history(before, &end)?;
     let new = engine::calculate_history(after, &end)?;
     Ok(old
@@ -441,7 +455,8 @@ fn result(b: &Budget, r: &Request) -> Result<(Budget, Counts), String> {
     Ok((after, counts))
 }
 
-/// `categoryReplacementPreview`: what `deleteCategory` with the same request would do.
+/// `categoryReplacementPreview`: what `deleteCategory` with the same request would do, with
+/// `months` before and after and `summaryMonth`, the one of them a summary shows.
 pub fn preview(b: &Budget, p: &Value) -> Result<Value, String> {
     let r = read(p)?;
     let category = b.categories.iter().find(|c| c.id == r.id).ok_or_else(|| t!("Category not found."))?;
@@ -495,6 +510,7 @@ pub fn preview(b: &Budget, p: &Value) -> Result<Value, String> {
                 format!("{:x}", Sha256::digest(crate::edit_review::canonical(&body).as_bytes()))
             };
             out["counts"] = json!(counts);
+            out["summaryMonth"] = json!(summary_month(b, &r.id).filter(|_| !months.is_empty()));
             out["months"] = json!(months);
             out["sameAsPlain"] = json!(same_as_plain);
             out["previewKey"] = json!(key);

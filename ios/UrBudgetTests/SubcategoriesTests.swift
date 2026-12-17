@@ -238,6 +238,24 @@ final class SubcategoriesTests: XCTestCase {
         XCTAssertEqual(after.rows("subcategories").first { $0.text("id") == "sc-dining" }?.text("categoryId"), "food")
     }
 
+    /// V-ios-month on the phone's path: the delete's figures are of this month, the engine's
+    /// `summaryMonth`, headed with its year, never the rollover after it that `months` ends with:
+    /// on 17 December, December 2026, not January.
+    func testTheDeletesFiguresAreOfThisMonthNotTheRolloverAfterIt() throws {
+        var budget = try fixture("subcategories")["budget"]
+        budget["subcategories"] = .array(budget.rows("subcategories").filter { $0.text("categoryId") != "dining" })
+        budget["calculationAsOfMonth"] = .string("2026-12")
+        budget["transactions"] = [["id": "lunch", "date": "2026-10-07", "accountId": "card", "payee": "Cafe", "memo": "", "amount": -2_000, "status": "cleared",
+                                   "splits": [["categoryId": "dining", "amount": -2_000]], "transferAccountId": .null, "transferStatus": .null]]
+        let shown = try NativeCore.engine("categoryReplacementPreview", budget: budget, params: ["id": "dining", "replacement": .string(Unassigned)])
+        XCTAssertEqual(shown["months"].array.last?.text("month"), "2027-01")
+        let month = try XCTUnwrap(replacementSummary(shown))
+        XCTAssertEqual(month.text("month"), "2026-12")
+        XCTAssertEqual(Dates.monthLabel(month.text("month")), "December 2026")
+        // Nothing moves: no month is named, so no figures.
+        XCTAssertNil(replacementSummary(["summaryMonth": .null, "months": [], "used": false]))
+    }
+
     /// A13 on the phone's path: a rule's whole pair is saved, and its preview lists what Apply changes.
     func testARulesPairIsSavedAndItsPreviewIsWhatApplyChanges() throws {
         var budget = try fixture("subcategories")["budget"]
