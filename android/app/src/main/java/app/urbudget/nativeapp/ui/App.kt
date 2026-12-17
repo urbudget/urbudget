@@ -194,6 +194,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     // Add an account): its tour may start by itself (formTourStarts), where an ordinary open's never does.
     var editorFromGuide by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<JSONObject?>(null) }
+    // Brief 06: the what-if a payoff plan opens with, and the planned loan payment whose lines are reviewed.
+    var planSeed by remember { mutableStateOf(LoanPlanSeed()) }
+    var reshaping by remember { mutableStateOf<Pair<String, String>?>(null) }
     // A new transaction's payee, category and account from a widget (Quick add, a shopping run's + Add).
     var prefill by remember { mutableStateOf<JSONObject?>(null) }
     // What a widget asked Budget to open, taken there once (BudgetScreen).
@@ -567,7 +570,12 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                     open("loanPlanner", account)
                 }
             },
-            details = { account -> open("loanDetails", account) })
+            details = { account -> open("loanDetails", account) },
+            // Brief 06: every entry point opens the same plan; without details, the details first.
+            setup = { account -> planSeed = LoanPlanSeed(); open(if (terms(account.text("id")) != null) "loanPlan" else "loanDetails", account) },
+            compare = { leaveFormLater { editor = "loanCompare" } },
+            reshape = { transaction, loan -> leaveFormLater { reshaping = transaction to loan; editor = "loanReshape" } },
+            find = { id -> vm.state.value.budget?.row("accounts", id) })
     }
     // The old Loan planner page, which a restored session may still be on: loans are on their
     // accounts now, so it opens the first loan's register (one with details first), as the desktop does.
@@ -956,12 +964,18 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         // A loan's details are in its account form; its payment and planner need them saved.
         "loanDetails" -> selected?.let { budget.row("accounts", it.text("id")) }?.let { AccountDialog(it, budget, vm, focusLoan = true) { editor = null } }
             ?: LaunchedEffect(Unit) { editor = null }
-        "loanPayment", "loanPlanner" -> selected?.let { budget.row("accounts", it.text("id")) }?.let { account ->
+        "loanPayment", "loanPlanner", "loanPlan" -> selected?.let { budget.row("accounts", it.text("id")) }?.let { account ->
             val terms = remember(budget, account) { budget.rows("loans").firstOrNull { it.text("accountId") == account.text("id") } }
             if (terms == null) LaunchedEffect(Unit) { editor = null }
             else if (editor == "loanPayment") LoanPaymentSheet(account, terms, budget, state.summary, vm) { editor = null }
-            else LoanPlannerSheet(account, terms, budget, state.summary, vm) { editor = null }
+            else if (editor == "loanPlan") LoanPlanSheet(account, budget, vm, planSeed) { editor = null }
+            // "Use as my plan" and "Edit plan" open the plan in the planner's place; "Compare debts" the comparison.
+            else LoanPlannerSheet(account, terms, budget, state.summary, vm, setup = { seed -> planSeed = seed; editor = "loanPlan" },
+                compare = { editor = "loanCompare" }) { editor = null }
         }
+        "loanCompare" -> LoanCompareSheet(budget, vm, open = { id -> budget.row("accounts", id)?.let { selected = it; planSeed = LoanPlanSeed(); editor = "loanPlan" } }) { editor = null }
+        "loanReshape" -> reshaping?.let { (transaction, loan) -> LoanReshapeSheet(transaction, loan, budget, state.summary, vm) { editor = null; reshaping = null } }
+            ?: LaunchedEffect(Unit) { editor = null }
         "reconcile" -> selected?.let { ReconcileDialog(it, budget, state.summary, vm) { editor = null } }
         "schedule" -> ScheduleDialog(selected, budget, vm) { editor = null }
         "payee" -> PayeeDialog(selected, budget, vm) { editor = null }

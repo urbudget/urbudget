@@ -1687,6 +1687,10 @@ private fun BulkTransactionDialog(ids: Set<String>, account: String, budget: JSO
     val openedBudget = remember { budget }
     // One expense selected that money can come back for: it can be reimbursed from here.
     val reimbursable = remember(budget, ids) { ids.singleOrNull()?.takeIf { id -> Reimbursements.find(budget, id)?.let { Reimbursements.eligible(it, budget) } == true } }
+    // Brief 06: one planned loan payment selected: its lines can be reviewed (LoanReshapeSheet).
+    val loans = LocalLoanActions.current
+    val loanPaid = remember(budget, ids) { ids.singleOrNull()?.let { id -> budget.row("transactions", id)?.let { LoanQuote.plannedLoanPaid(budget, it) }?.let { id to it } } }
+        ?.takeIf { loans?.reshape != null }
     var operation by remember { mutableStateOf(initial) }
     var value by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -1704,10 +1708,14 @@ private fun BulkTransactionDialog(ids: Set<String>, account: String, budget: JSO
         }
         // The selection can go to the assistant instead, to ask about: its panel opens on it, with nothing sent.
         val ask = LocalAssistantAsk.current
-        if (ask != null || reimbursable != null) ListCard {
+        if (ask != null || reimbursable != null || loanPaid != null) ListCard {
             reimbursable?.let { id ->
-                ListRow(stringResource(R.string.reimburse_action), Modifier.testTag("bulk-reimburse"), icon = ReimburseIcon, chevron = false, divider = ask != null,
+                ListRow(stringResource(R.string.reimburse_action), Modifier.testTag("bulk-reimburse"), icon = ReimburseIcon, chevron = false, divider = ask != null || loanPaid != null,
                     onClick = { reimburse(id) })
+            }
+            loanPaid?.let { (id, loan) ->
+                ListRow(stringResource(R.string.payoff_review_lines_action), Modifier.testTag("bulk-loan-lines"), icon = Icons.Outlined.AccountBalance, chevron = false, divider = ask != null,
+                    onClick = { loans?.reshape?.invoke(id, loan); done() })
             }
             ask?.let { ListRow(stringResource(R.string.assistant_ask_assistant), Modifier.testTag("bulk-ask-assistant"), icon = Icons.AutoMirrored.Outlined.Chat, chevron = false,
                 onClick = { it.transactions(ids.toList()); done() }) }

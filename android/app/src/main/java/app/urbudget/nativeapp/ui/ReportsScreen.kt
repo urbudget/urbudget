@@ -937,7 +937,8 @@ private fun ReportPage(
     // The ways out of a report are the app's of the moment, without making the report's actions anew each time.
     val openHoldingsNow by rememberUpdatedState(openHoldings)
     val setUpHoldingsNow by rememberUpdatedState(setUpHoldings)
-    val actions = remember(key, info.id, pick, openHoldings != null, setUpHoldings != null) {
+    val openRegisterNow by rememberUpdatedState(openRegister)
+    val actions = remember(key, info.id, pick, openHoldings != null, setUpHoldings != null, openRegister != null) {
         ReportActions(
             drill = { target -> drillScope = DrillScope.of(key, target) },
             // A slice picked under one grouping is no part of another's: a new grouping starts with none.
@@ -956,6 +957,7 @@ private fun ReportPage(
             setBy = { allocationBy = it },
             openHoldings = if (openHoldings != null) ({ account -> openHoldingsNow?.invoke(account) }) else null,
             setUpHoldings = if (setUpHoldings != null) ({ account -> setUpHoldingsNow?.invoke(account) }) else null,
+            openRegister = if (openRegister != null) ({ account -> openRegisterNow?.invoke(RegisterTarget(account = account)) }) else null,
         )
     }
     OnTapAway { if (info.id != "allocation") pick.key = null }
@@ -967,7 +969,7 @@ private fun ReportPage(
     val jumpToPayees: () -> Unit = { payeeView?.let { v -> coroutines.launch { listState.animateScrollToItem(chromeItems + payeeListOffset(v)) } } }
     val bodyActions = remember(actions, payeeView, chromeItems) {
         ReportActions(actions.drill, actions.setGroup, actions.setByGroup, actions.toggleChart, actions.toggleExpand, jumpToPayees, actions.setBy, actions.openHoldings, actions.setUpHoldings,
-            actions.setFlat)
+            actions.setFlat, actions.openRegister)
     }
 
     // The details opened over the report stay open while new figures come, on the last ones, dimmed and waiting.

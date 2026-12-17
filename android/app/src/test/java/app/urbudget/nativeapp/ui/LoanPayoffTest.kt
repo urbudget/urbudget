@@ -1,0 +1,180 @@
+package app.urbudget.nativeapp.ui
+
+import app.urbudget.nativeapp.BudgetEngine
+import app.urbudget.nativeapp.BudgetRepository
+import app.urbudget.nativeapp.BudgetStorage
+import app.urbudget.nativeapp.EnglishWords
+import app.urbudget.nativeapp.Money
+import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Brief 06 (Request 36): what the phone's payoff screens ask the engine and send it, against the
+ * cases of shared/fixtures/loan-payoff.json, whose answers the engine's own tests (loan_views) and
+ * the iPhone's replay (LoanPayoffTests) check to the cent. The JVM has no engine: the questions,
+ * the words and the writes are what's checked here, and one plan save goes through the repository's
+ * command path, the one BudgetViewModel.runCommand takes.
+ */
+class LoanPayoffTest {
+    private fun resource(name: String) = javaClass.classLoader!!.getResourceAsStream(name)!!.bufferedReader().use { it.readText() }
+    private val fixture by lazy { JSONObject(resource("loan-payoff.json")) }
+    private fun case(prefix: String) = fixture.getJSONArray("cases").let { a -> (0 until a.length()).map(a::getJSONObject).first { it.getString("name").startsWith(prefix) } }
+
+    @Before fun english() = EnglishWords.install()
+
+    @Before fun plainAmounts() {
+        Money.configure(JSONObject().put("currency", "USD").put("dateFormat", "iso")
+            .put("numberFormat", JSONObject().put("decimal", ".").put("group", ",").put("symbol", "none")))
+    }
+
+    @After fun resetFormat() { Money.configure(JSONObject().put("currency", "SAR")) }
+
+    /** The planner's what-ifs ask the fixture's questions: more each month, a lump sum, a date. */
+    @Test fun thePlannerAsksTheEnginesQuestions() {
+        val today = "2026-12-17"
+        fun asked(scenario: JSONObject) = LoanQuote.ask("car", today, JSONObject().put("scenario", scenario))
+        // As LoanPlannerSheet builds them: the regular payment plus the extra, a lump, a date.
+        val extra = asked(JSONObject().put("acceptedMonthly", 35_000L + 10_000L).put("lump", 0L))
+        val lump = asked(JSONObject().put("acceptedMonthly", 35_000L).put("lump", 100_000L))
+        val deadline = asked(JSONObject().put("payoffBy", "2028-12-20").put("lump", 0L))
+        for ((prefix, sent) in listOf("Extra:" to extra, "Lump sum:" to lump, "Deadline: paid off" to deadline)) {
+            val wanted = case(prefix).getJSONObject("params")
+            assertEquals(prefix, wanted.getString("accountId"), sent.getString("accountId"))
+            assertEquals(prefix, wanted.getString("asOfDate"), sent.getString("asOfDate"))
+            val scenario = wanted.getJSONObject("scenario")
+            scenario.keys().forEach { key -> assertEquals("$prefix $key", scenario.get(key).toString(), sent.getJSONObject("scenario").get(key).toString()) }
+        }
+        assertEquals(case("Minimum:").getJSONObject("params").toString(), LoanQuote.ask("car", today).toString())
+    }
+
+    /** "Paid off" only for a confirmed payoff; else the estimate's month, or a dash. */
+    @Test fun theWordsComeFromTheQuote() {
+        val minimum = case("Minimum:").getJSONObject("expect")
+        val quote = JSONObject().put("basis", "plan").put("owed", minimum.getLong("/quote/owed"))
+            .put("estimate", JSONObject().put("payoffDate", minimum.getString("/quote/estimate/payoffDate"))
+                .put("remainingInterest", minimum.getLong("/quote/estimate/remainingInterest")).put("regularMonthly", minimum.getLong("/quote/estimate/regularMonthly")))
+        assertEquals(shortMonthLabel("2030-02"), LoanQuote.payoff(quote))
+        assertEquals("1,196.75", LoanQuote.interest(quote, "USD"))
+        assertEquals(35_000L, LoanQuote.payment(quote, null, null))
+
+        val paidOff = case("Payoff with a balance credit").getJSONObject("expect")
+        val confirmed = JSONObject().put("unavailable", paidOff.getString("/unavailable")).put("owed", paidOff.getLong("/owed"))
+        assertEquals("Paid off", LoanQuote.payoff(confirmed))
+        assertEquals("0.00", LoanQuote.interest(confirmed, "USD"))
+        // Not worked out is never paid off.
+        assertEquals("—", LoanQuote.payoff(JSONObject().put("unavailable", "needsRepair")))
+        assertEquals("This loan's details need repair before anything is worked out from them.", LoanQuote.unavailable("needsRepair"))
+
+        // Upcoming, late, part paid and paid are told apart.
+        val missed = case("Missed period: nothing paid").getJSONObject("expect")
+        val late = JSONObject().put("dueDate", missed.getString("/firstOpen/dueDate")).put("required", missed.getLong("/firstOpen/required"))
+            .put("creditedRequired", 0).put("waived", 0).put("status", missed.getString("/firstOpen/status")).put("overdue", missed.getBoolean("/firstOpen/overdue"))
+        assertEquals("Late: 350.00 was due 2027-01-20.", LoanQuote.installment(late, "USD"))
+        assertEquals("Next: 350.00 due 2027-01-20.", LoanQuote.installment(late.copyJson().put("overdue", false), "USD"))
+        assertEquals("200.00 still to pay by 2027-01-20.", LoanQuote.installment(late.copyJson().put("overdue", false).put("creditedRequired", 15_000), "USD"))
+        assertEquals("The installment due 2027-01-20 is paid.", LoanQuote.installment(late.copyJson().put("status", "covered"), "USD"))
+        // Funding only once brief 07 has read it.
+        assertNull(LoanQuote.funding(JSONObject().put("funded", JSONObject.NULL).put("remaining", JSONObject.NULL), "USD"))
+        assertEquals("100.00 set aside · 250.00 still needed", LoanQuote.funding(JSONObject().put("funded", 10_000).put("remaining", 25_000), "USD"))
+    }
+
+    /** A loan's reservations are its installments' and its linked transfer's, never another loan's. */
+    @Test fun aLoanShowsOnlyItsOwnReservations() {
+        fun item(key: JSONObject, status: String) = JSONObject().put("key", key).put("dueDate", key.getString("dueDate")).put("remaining", 35_000).put("reserved", 20_000).put("status", status)
+        val reply = JSONObject().put("items", JSONArray()
+            .put(item(JSONObject().put("kind", "loan").put("loanAccountId", "car").put("dueDate", "2027-01-20"), "short"))
+            .put(item(JSONObject().put("kind", "loan").put("loanAccountId", "bike").put("dueDate", "2027-01-05"), "funded"))
+            .put(item(JSONObject().put("kind", "schedule").put("scheduleId", "car-transfer").put("dueDate", "2027-01-18"), "funded"))
+            .put(item(JSONObject().put("kind", "schedule").put("scheduleId", "other").put("dueDate", "2027-01-18"), "funded")))
+        val plan = JSONObject().put("linkedScheduleId", "car-transfer")
+        assertEquals(listOf("2027-01-20", "2027-01-18"), LoanQuote.reservations(reply, "car", plan).map { it.getString("dueDate") })
+        assertEquals(listOf("2027-01-20"), LoanQuote.reservations(reply, "car", null).map { it.getString("dueDate") })
+        assertEquals("2027-01-20: 150.00 short of 350.00", LoanQuote.reservation(LoanQuote.reservations(reply, "car", plan)[0], "USD"))
+        assertEquals("2027-02-28", LoanQuote.reservationsThrough("2026-12-17"))
+    }
+
+    /**
+     * A plan is saved with the exact funding sets its setup read showed (loanSavePlan), through the
+     * repository's command, as the plan form's Save sends it; the plan keeps what this app doesn't
+     * know of and never moves its first month later.
+     */
+    @Test fun aPlanIsSavedWithTheFundingSetItsSetupShowed() = runTest {
+        val shared = case("Shared funding: a bike plan")
+        val funding = shared.getJSONObject("expect").getJSONArray("/funding").let { a -> (0 until a.length()).map(a::getJSONObject) }
+        val plan = LoanQuote.draft(null, "2027-01-05", 5, "required", 15_000, null, true, "cash", null, null)
+        assertEquals(shared.getJSONObject("params").getJSONObject("plan").toString(), JSONObject(plan.toString()).let { p ->
+            JSONObject().put("version", p.get("version")).put("effectiveMonth", p.get("effectiveMonth")).put("firstDueDate", p.get("firstDueDate"))
+                .put("dueDay", p.get("dueDay")).put("mode", p.get("mode")).put("acceptedMonthly", p.get("acceptedMonthly"))
+                .put("fundFromCategory", p.get("fundFromCategory")).put("sourceAccountId", p.get("sourceAccountId"))
+        }.toString())
+        val params = LoanQuote.saveParams("bike", plan, funding, "loan-new" to "2027-01-03")
+        assertEquals("""[{"categoryId":"auto","loanAccountIds":["bike","car"]}]""", params.getJSONArray("funding").toString())
+        assertEquals("2027-01-03", params.getJSONObject("schedule").getString("firstDate"))
+
+        // The save, as BudgetViewModel.runCommand sends it: the engine gets loanSavePlan with these
+        // parameters and the budget it returns is what's saved.
+        val sent = mutableListOf<JSONObject>()
+        val engine = BudgetEngine { text ->
+            val request = JSONObject(text)
+            val value: Any = when (request.getString("method")) {
+                "loanSavePlan" -> {
+                    sent += request
+                    val budget = request.getJSONObject("budget")
+                    budget.put("loans", JSONArray().put(JSONObject().put("accountId", "bike").put("payoffPlan", request.getJSONObject("params").get("plan"))))
+                }
+                "validate" -> JSONObject.NULL
+                else -> JSONObject()
+            }
+            JSONObject().put("ok", true).put("value", value).toString()
+        }
+        val storage = Memory(fixture.getJSONObject("budget").toString())
+        val repository = BudgetRepository(storage, engine, "2026-12")
+        repository.load()
+        repository.command("loanSavePlan", params)
+        assertEquals(params.toString(), sent.single().getJSONObject("params").toString())
+        assertEquals("2027-01-05", LoanQuote.plan(JSONObject(storage.saved!!), "bike")!!.getString("firstDueDate"))
+
+        val edited = LoanQuote.draft(JSONObject().put("effectiveMonth", "2027-01").put("note", "kept").put("payoffBy", "2029-01-01"), "2027-03-31", 31,
+            "monthly", 20_000, "2029-01-01", false, null, null, null)
+        assertEquals("2027-01", edited.getString("effectiveMonth"))
+        assertEquals(31, edited.getInt("dueDay"))
+        assertEquals("kept", edited.getString("note"))
+        assertFalse(edited.has("payoffBy"))
+        // Removing a plan sends no plan, with the sets that release its category.
+        assertTrue(LoanQuote.saveParams("car", null, emptyList()).isNull("plan"))
+    }
+
+    /** A planned payment sends its choices; the category is the payment's; its lines can be reviewed from the register. */
+    @Test fun aPlannedPaymentSendsItsChoicesAndItsLinesCanBeReviewed() {
+        val params = LoanQuote.paymentParams("pay-1", "car", "cash", 40_000, "2026-12-17", "2026-12-17", "fun", match = "principal")
+        assertEquals("principal", params.getString("match"))
+        assertEquals("fun", params.getString("categoryId"))
+        assertFalse(params.has("costs"))
+        val costs = LoanQuote.paymentParams("pay-2", "car", "cash", 35_000, "2026-12-17", "2026-12-17", "auto", cost = 6_000, component = "interest")
+        assertEquals("""[{"component":"interest","amount":6000}]""", costs.getJSONArray("costs").toString())
+        assertFalse(costs.has("match"))
+
+        val budget = fixture.getJSONObject("budget")
+        fun payment(transfer: String?, splits: JSONArray = JSONArray()) = JSONObject().put("id", "p").put("accountId", "cash").put("amount", -40_000)
+            .put("transferAccountId", transfer ?: JSONObject.NULL).put("splits", splits)
+        assertEquals("car", LoanQuote.plannedLoanPaid(budget, payment("car")))
+        assertNull("the bike has no plan", LoanQuote.plannedLoanPaid(budget, payment("bike")))
+        // A split payment with one line to the loan, as the review sheet leaves one.
+        val split = JSONArray().put(JSONObject().put("transferAccountId", "car").put("amount", -34_000)).put(JSONObject().put("categoryId", "auto").put("amount", -6_000))
+        assertEquals("car", LoanQuote.plannedLoanPaid(budget, payment(null, split)))
+    }
+
+    private class Memory(var saved: String?) : BudgetStorage {
+        override var identity: String? = "payoff-budget"
+        override fun read() = saved
+        override fun write(json: String) { saved = json }
+        override fun retainRecovery(json: String) {}
+        override fun readRecovery(): String? = null
+        override fun hasRecovery() = false
+    }
+}
