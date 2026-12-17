@@ -97,7 +97,8 @@ class RegisterTypingDeviceCheck {
             val (a, b) = percentile(samples, 0.5) to percentile(samples, 0.95)
             p50.getValue(label).add(a); p95.getValue(label).add(b)
             rounds.put(JSONObject().put("label", label).put("round", round / 2 + 1).put("p50", rounded(a)).put("p95", rounded(b)).put("max", rounded(samples.last()))
-                .put("load", File("/proc/loadavg").readText().trim()))
+                // Apps can't read /proc/loadavg; the host's load is sampled beside the run by this time.
+                .put("at", System.currentTimeMillis()))
         }
         val result = JSONObject()
             .put("client", "android device")
