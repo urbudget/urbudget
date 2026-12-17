@@ -154,3 +154,29 @@ it("after an edit, keeps the rows, holds the count, export and bulk actions unti
   expect((screen.getByTitle("Save these transactions as a CSV file") as HTMLButtonElement).disabled).toBe(false);
   expect(screen.getByRole("toolbar", { name: "Selected transactions" })).toBeTruthy();
 });
+
+// S01 in the desktop register itself: the README's ten examples and the bounds at 72.40, typed
+// into the search field (a chip for the Groceries filter), counted as receipts on screen.
+const shown = () => new Set(dataRows().map((r) => r.id.replace(/^reg-/, "").split(":")[0]));
+for (const c of fixture.cases.filter((c) => c.check?.includes("README") || /^[<>≥≤]=?72\.40$/.test(c.query.text)))
+  it(`S01 in the register: ${c.name}`, () => {
+    const chip = c.query.terms.find((t) => t.field === "category") as { id: string } | undefined;
+    setup(c.account || "all", chip ? { category: chip.id } : undefined);
+    if (c.query.text) search(c.query.text);
+    if (c.expect.count === 0) expect(screen.getByText("No transactions match these filters.")).toBeTruthy();
+    else expect([...shown()].sort()).toEqual(c.expect.hits.map((h) => h.id).sort());
+    expect(dataRows().filter((r) => r.id.includes(":part:"))).toHaveLength(c.expect.receivingRows);
+  });
+
+it("S01: apples marks the grocery line only; 72.40 matches the receipt as a whole, no line singled out", () => {
+  setup("all");
+  const marked = () => screen.getAllByRole("row").filter((r) => r.className.includes("split-line")).map((r) => r.className.includes("matched"));
+  search("apples");
+  fireEvent.click(within(dataRows()[0]).getByRole("button", { name: /split|lines/i }));
+  expect(marked()).toEqual([true, false]);
+  // Both lines contribute (the fixture's hit lists mixed:0 and mixed:1): the receipt is listed,
+  // and the lines are marked only when some of them matched on their own.
+  search("72.40");
+  expect(shown()).toEqual(new Set(["mixed"]));
+  expect(marked()).toEqual([false, false]);
+});
