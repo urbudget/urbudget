@@ -156,7 +156,43 @@ it("inline: the engine's late answer changes nothing after the category was clea
   await act(async () => answer(fixture.projection as unknown as PayeeChoices));
   expect(inlineCategory()).toHaveProperty("value", "");
   fireEvent.change(screen.getByLabelText("Outflow"), { target: { value: "3" } });
-  expect((await saveInline(onSave)).splits).toEqual([{ categoryId: null, unassigned: false, amount: -300 }]);
+  const saved = await saveInline(onSave);
+  expect(saved.splits).toEqual([{ categoryId: null, unassigned: false, amount: -300 }]);
+  // Cleared on purpose: a payee rule must not fill it in on save (brief 03b's hint).
+  expect(saved).toHaveProperty("keepCategory", true);
+});
+
+it("keepCategory: sent only for a new entry's category cleared by hand (brief 03b), from the row and the form", async () => {
+  // Never chosen: a rule may still fill it.
+  let row = inline();
+  typeAndLeave(row.payee, "Brand new shop");
+  fireEvent.change(screen.getByLabelText("Outflow"), { target: { value: "5" } });
+  expect(await saveInline(row.onSave)).not.toHaveProperty("keepCategory");
+  cleanup();
+  // A suggestion taken and then cleared by hand.
+  row = inline();
+  choose(row.payee, "Elec", "Electricity");
+  clearCategory(inlineCategory());
+  fireEvent.change(screen.getByLabelText("Outflow"), { target: { value: "5" } });
+  expect(await saveInline(row.onSave)).toMatchObject({ keepCategory: true, splits: [{ categoryId: null }] });
+  cleanup();
+  // A saved transaction edited: the engine never fills one on an edit, so nothing is said.
+  const b = budget();
+  row = inline(b, b.transactions.find((t) => t.id === "a1")!);
+  clearCategory(inlineCategory());
+  expect(await saveInline(row.onSave)).not.toHaveProperty("keepCategory");
+  cleanup();
+
+  const { payee, save } = form();
+  choose(payee(), "Elec", "Electricity");
+  clearCategory(formCategory());
+  fireEvent.change(screen.getByLabelText("Amount (SAR)"), { target: { value: "4" } });
+  expect(await submitForm(save)).toMatchObject({ keepCategory: true, splits: [{ categoryId: null }] });
+  cleanup();
+  const untouched = form();
+  typeAndLeave(untouched.payee(), "Brand new shop");
+  fireEvent.change(screen.getByLabelText("Amount (SAR)"), { target: { value: "4" } });
+  expect(await submitForm(untouched.save)).not.toHaveProperty("keepCategory");
 });
 
 it("inline: a lookup waiting for the engine takes its answer when it comes", async () => {

@@ -13,6 +13,7 @@ import {
   committed,
   contextOf,
   handChoice,
+  keepingCleared,
   lookupKey,
   opening,
   passes,
@@ -525,7 +526,9 @@ export function TransactionEditor({
       setBusy(true);
       setError("");
       const frequency = !initial && repeat !== "never" ? repeat : undefined;
-      await (frequency ? onSave(build(amount, false, final), frequency) : onSave(build(amount, false, final)));
+      // A new single-line entry whose category was cleared on purpose keeps it cleared (brief 03b).
+      const saved = keepingCleared(build(amount, false, final), final, !initial && !lines && !transfer);
+      await (frequency ? onSave(saved, frequency) : onSave(saved));
       setBusy(false);
       if (another) {
         setAdded((n) => n + 1);

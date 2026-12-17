@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { api } from "./bridge";
 import { CommitInput, Modal } from "./forms";
-import { HIDDEN_GROUP, groupNames, orderedGroups } from "./categories";
+import { HIDDEN_GROUP, groupNames, orderedGroups, type SubcategorySelector } from "./categories";
 import { errorText, money, monthName, shiftMonth, tone } from "./format";
 import { uncategorizedCounts } from "./uncategorized";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
@@ -170,7 +170,7 @@ export function BudgetPage({
   onPayCard?: (accountId: string) => void;
   /** Opens a register (an account, or "all") filtered to a category and dates, or to spending
    * that needs a category. */
-  onOpenRegister?: (target: { accountId: string; category?: string; from?: string; to?: string; uncategorized?: boolean }) => void;
+  onOpenRegister?: (target: { accountId: string; category?: string; subcategory?: SubcategorySelector; from?: string; to?: string; uncategorized?: boolean }) => void;
   budget: Budget;
   budgetId?: string;
   summary: Summary;
@@ -1024,9 +1024,9 @@ export function BudgetPage({
           month={month}
           anchor={activity.anchor}
           onClose={() => setActivity(null)}
-          onOpenRegister={() => {
+          onOpenRegister={(subcategory) => {
             setActivity(null);
-            onOpenRegister?.({ accountId: "all", category: activity.category.id, from: `${month}-01`, to: monthEnd(month) });
+            onOpenRegister?.({ accountId: "all", category: activity.category.id, ...(subcategory ? { subcategory } : {}), from: `${month}-01`, to: monthEnd(month) });
           }}
         />
       )}

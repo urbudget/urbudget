@@ -2,7 +2,7 @@ import { READY_TO_ASSIGN } from "./ui";
 import { evaluateAmount, money } from "./format";
 import { FLAGS, flagName } from "./TransactionRow";
 import type { Budget, Status } from "./types";
-import { subcategoryIndex, subcategoryPath } from "./categories";
+import { subcategoryIndex, subcategoryPath, type SubcategorySelector } from "./categories";
 import { msg, t } from "./i18n";
 
 /**
@@ -10,8 +10,7 @@ import { msg, t } from "./i18n";
  * widen the search (Payee: A or Payee: B); different fields narrow it. Text chips each have
  * to match somewhere.
  */
-/** Which of a category's lines: its own spending with no subcategory (`none`) or one child's. Left out for all of them. */
-export type SubcategorySelector = { mode: "none" } | { mode: "id"; id: string };
+export type { SubcategorySelector };
 export type Term =
   | { field: "text" | "payee" | "memo"; value: string }
   /**

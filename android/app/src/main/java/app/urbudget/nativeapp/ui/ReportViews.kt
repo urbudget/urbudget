@@ -768,6 +768,11 @@ private fun LazyListScope.overTimeBody(v: OverTimeView, a: ReportActions, folds:
         ColumnChart(v.chart, v.legend, pin = pick)
         PointStepper(v.chart.keys, v.chart.titles, pick)
     }) { row, divider -> FigureRowView(row, null, divider) }
+    // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+    val month = pick.month?.takeIf { !v.monthCategories[it].isNullOrEmpty() }
+    if (month != null) card("trends:categories", v.monthCategories[month].orEmpty(), { it.key }, "figure", fold = folds.of("trends:categories"), head = {
+        PanelTitle(stringResource(R.string.reports_spending_by_category), pinnedTitle(v.chart.keys, v.chart.titles, month))
+    }) { row, divider -> FigureRowView(row, row.drill?.let { t -> { a.drill(t) } }, divider) }
 }
 
 /** The payee picked on the map: its figures, and the way to its transactions. */

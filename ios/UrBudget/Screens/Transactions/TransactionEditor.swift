@@ -892,6 +892,8 @@ struct TransactionEditor: View {
                                 : String(localized: "Scheduled \(often) from \(Money.date(date))."))
             } else {
                 let rules = budget.rows("payeeRules")
+                // A new entry's category cleared on purpose stays cleared: no payee rule fills it in (brief 03b).
+                if needsCategory && !splitMode && PayeeChoices.clearedOnPurpose(final, isNew: original == nil) { record[PayeeChoices.keepCategory] = true }
                 try await store.saveTransaction(record, original: original)
                 // A new transaction saved by hand counts toward asking for a rating, which waits for the form to close.
                 if original == nil { AppRating.shared.saved(closing: !another) }

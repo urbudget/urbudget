@@ -3945,4 +3945,9 @@
     <string name="bank_option_schedule">Add as the scheduled %1$s due %2$s</string>
     <!-- The same, for a schedule with no payee. %1$s is its due date. -->
     <string name="bank_option_schedule_plain">Add as the scheduled transaction due %1$s</string>
+    <!-- Brief 03 wave 3 -->
+    <!-- A category's sheet on the budget: the heading over this month's spending by subcategory, beside its Activity. -->
+    <string name="activity_spending_by_subcategory">Spending by subcategory</string>
+    <!-- Under that spending, when the month's Activity also has money moved to or from investments, which spending leaves out. %1$s is the amount. -->
+    <string name="activity_spending_excluded">Activity also counts %1$s moved to or from investments, which Spending leaves out.</string>
 </resources>

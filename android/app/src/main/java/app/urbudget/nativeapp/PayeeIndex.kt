@@ -189,6 +189,12 @@ internal object PayeeChoices {
     /** Chosen by hand, even the category already showing: kept from then on. A clear is a choice too. */
     fun picked(category: String, subcategory: String? = null) = Choice(category, "manual", subcategory)
 
+    /** Brief 03b's save-time hint: the engine reads it once, keeps a payee rule from filling the category, and never stores it. */
+    const val KEEP_CATEGORY = "keepCategory"
+
+    /** Whether a new single-line entry's category was cleared on purpose, so it's saved with [KEEP_CATEGORY]: a rule may still rename the payee. */
+    fun clearedOnPurpose(c: Choice, isNew: Boolean) = isNew && c.provenance == "manual" && c.category.isBlank()
+
     /** The direction, the account or a transfer changed: an untouched suggestion is looked up again for the payee committed last. */
     fun reevaluated(c: Choice, key: String, choices: Projection?): Choice = if (!c.follows || (c.key == null && c.pending == null)) c else committed(c, key, choices)
 

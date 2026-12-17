@@ -290,6 +290,27 @@ class ReportMathTest {
         assertEquals(listOf("G1", "Other"), trends.chart.series.map { it.label })
     }
 
+    @Test fun aPinnedMonthOnOverTimeListsItsCategoriesEachOpeningThatMonth() {
+        // As the desktop's Over time: the pinned month's categories, largest first, each opening its transactions that month alone.
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c2", "Takeaway", "Food"), Triple("c3", "Rent", "Bills"))), today)
+        val trends = overTimeView(data(listOf(month("2026-09", spending = 1500, categories = mapOf("c1" to 500L, "c3" to 1000L)),
+            month("2026-10", spending = 300, categories = mapOf("c2" to 400L, "c1" to -100L, "c3" to 0L)))), ctx, byGroup = true)
+        val september = trends.monthCategories.getValue("2026-09")
+        assertEquals(listOf("Rent", "Groceries"), september.map { it.title })
+        assertEquals(listOf("10.00", "5.00"), september.map { it.value })
+        assertEquals("Bills · 66.7%", september[0].subtitle)
+        assertEquals(DrillTarget("Rent", "category", "c3", "2026-09-01", "2026-09-30"), september[0].drill)
+        assertEquals("2026-09" to "2026-09", drillMonths(september[0].drill!!))
+        // A refund makes the month's figures signed: no shares, and no zero rows.
+        val october = trends.monthCategories.getValue("2026-10")
+        assertEquals(listOf("c2", "c1"), october.map { it.key })
+        assertEquals("Food", october[1].subtitle)
+        assertEquals(Tone.Positive, october[1].tone)
+        // A category opened from the report's own list reads the report's months.
+        assertNull(drillMonths(DrillTarget("Rent", "category", "c3")))
+        assertNull(drillMonths(DrillTarget("1 Sep", "day", "2026-09-01", "2026-09-01", "2026-09-01")))
+    }
+
     @Test fun lowestMonthIsAFinishedOne() {
         // The month in progress and one still to come have spent little or nothing yet: neither is the lowest.
         val ctx = parseReportBudget(budget(), today)

@@ -22,10 +22,13 @@ struct ReviewDeclined: LocalizedError {
 }
 
 enum EditReview {
-    /// A refusal the person can answer by reviewing the edit.
-    static func needsReview(_ error: Error) -> Bool {
+    /// A refusal the person can answer by reviewing the edit: the newer format, protected reconciled
+    /// entries, or, for an edit sent with a review's key (`keySent`), that review gone stale. Without
+    /// a key, `STALE_PREVIEW:` is a sheet's own preview gone stale (brief 03b: money back, a
+    /// category's delete, a payee rule's apply): never a review, the sheet reads again and asks.
+    static func needsReview(_ error: Error, keySent: Bool = false) -> Bool {
         let message = error.localizedDescription
-        return ["CONFIRM_UPGRADE:", "CONFIRM_RECONCILED:", "STALE_PREVIEW:"].contains { message.hasPrefix($0) }
+        return ["CONFIRM_UPGRADE:", "CONFIRM_RECONCILED:"].contains { message.hasPrefix($0) } || keySent && message.hasPrefix("STALE_PREVIEW:")
     }
 
     /// The open budget is synced by the old sync (protocol 1), so the newer format waits for the

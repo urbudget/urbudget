@@ -1,4 +1,4 @@
-import type { SubcategorySelector } from "../search";
+import type { SubcategorySelector } from "../categories";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { money, plusMoney } from "../format";
 import { ltr, t } from "../i18n";

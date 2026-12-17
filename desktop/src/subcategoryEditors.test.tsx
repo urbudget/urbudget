@@ -18,6 +18,8 @@ import { ScheduleDialog, TransactionForm } from "./forms";
 import { BulkBar } from "./RegisterToolbar";
 import { SubcategoryManager } from "./SubcategoryManager";
 import { api } from "./bridge";
+import { produce } from "immer";
+import { setHidden } from "./budgetEdits";
 import type { Budget, Schedule, Transaction } from "./types";
 
 // Request 35 (A2, A8, A16, A20, A26) in the desktop's editors, on the shared subcategory budget
@@ -78,9 +80,14 @@ describe("display and matching helpers", () => {
 
   it("select A4's lines as the engine's selectors do (brief 08's filters use this)", () => {
     const b = { ...budget(), transactions: fixture.cases.A4.transactions } as unknown as Budget;
+    // The fixture writes Rust's selector (`detail`: all, plain or child); the desktop's one
+    // selector leaves it out for all, and says `none` or the child's `id` (brief 03 wave 3).
+    const short = (s: { detail?: string; subcategoryId?: string }): SubcategorySelector | undefined =>
+      s.detail === "plain" ? { mode: "none" } : s.detail === "child" ? { mode: "id", id: s.subcategoryId ?? "" } : undefined;
     for (const want of expected.cases.A4.selectors) {
+      const selector = want.selector as { categoryId: string; detail?: string; subcategoryId?: string };
       const found = b.transactions.flatMap((t) =>
-        t.splits.flatMap((s, i) => (subcategoryMatches(b, t, s, want.selector as SubcategorySelector) ? [`${t.id}:${i}`] : [])),
+        t.splits.flatMap((s, i) => (subcategoryMatches(b, t, s, selector.categoryId, short(selector)) ? [`${t.id}:${i}`] : [])),
       );
       expect(found, JSON.stringify(want.selector)).toEqual(want.lines);
     }
@@ -340,6 +347,71 @@ describe("the full form and schedules", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save schedule" })));
     const moved = (again.mock.calls[0][0] as Schedule).transaction.splits;
     expect(moved.map((s) => [s.categoryId, s.subcategoryId ?? null, s.amount])).toEqual([["dining", null, -4000]]);
+  });
+});
+
+// A10's client paths (brief 03 wave 3): a saved line's category cleared or changed leaves no
+// child behind, never a crossed pair; hiding the parent (A14's hiding re-tested) keeps every
+// line's pair and its path, and an edit of such a line keeps it.
+describe("A10 on the desktop's editors: clear, change parent and hide", () => {
+  const saved = tx({ id: "saved", splits: [{ categoryId: "food", subcategoryId: "sc-coffee", amount: -4000 }] });
+  const withSaved = () => ({ ...budget(), transactions: [saved] });
+  const clear = (field: HTMLElement) => {
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.blur(field);
+  };
+  function inline(b: Budget) {
+    const onSave = vi.fn(async (_t: Transaction) => {});
+    render(<TransactionEditor budget={b} accountId="cash" initial={saved} onSave={onSave} onCancel={() => {}} onMore={vi.fn()} />);
+    return { onSave, category: () => screen.getByRole("combobox", { name: "Category" }) };
+  }
+  const saveRow = async (onSave: ReturnType<typeof vi.fn>) => {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    return onSave.mock.calls.at(-1)![0] as Transaction;
+  };
+
+  it("clearing a saved line's category in the row drops its child", async () => {
+    const { onSave, category } = inline(withSaved());
+    expect(category()).toHaveProperty("value", coffee);
+    clear(category());
+    const line = (await saveRow(onSave)).splits[0];
+    expect(line).toMatchObject({ categoryId: null, amount: -4000 });
+    expect(line).not.toHaveProperty("subcategoryId");
+  });
+
+  it("another parent in the row or the form leaves no child, never the old one under it", async () => {
+    let row = inline(withSaved());
+    pick(row.category(), "Dining", /^Dining Out/);
+    expect((await saveRow(row.onSave)).splits).toEqual([{ categoryId: "dining", amount: -4000 }]);
+    cleanup();
+    // Another parent's child, chosen in one step: that child, never Coffee under Dining.
+    row = inline(withSaved());
+    pick(row.category(), "lun", subcategoryPath("Dining Out", "Lunch"));
+    expect((await saveRow(row.onSave)).splits).toEqual([{ categoryId: "dining", subcategoryId: "sc-lunch", amount: -4000 }]);
+    cleanup();
+    const save = vi.fn();
+    render(<TransactionForm budget={withSaved()} initial={saved} close={() => {}} save={save} />);
+    pick(screen.getByRole("combobox", { name: "Category 1" }), "Dining", /^Dining Out/);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update transaction" })));
+    const line = (save.mock.calls[0][0] as Transaction).splits[0];
+    expect(line).toMatchObject({ categoryId: "dining" });
+    expect(line.subcategoryId ?? null).toBeNull();
+  });
+
+  it("hiding the parent keeps every line's pair and path; editing such a line keeps its child", async () => {
+    const before = withSaved();
+    const hidden = produce(before, (d) => setHidden(d, ["food"], true));
+    expect(hidden.categories.find((c) => c.id === "food")!.hidden).toBe(true);
+    // A flag only: history, definitions and money stay as they were.
+    expect(hidden.transactions).toEqual(before.transactions);
+    expect(hidden.subcategories).toEqual(before.subcategories);
+    expect(hidden.assignments).toEqual(before.assignments);
+    expect(lineCategoryName(hidden, saved, saved.splits[0])).toBe(coffee);
+    const { onSave, category } = inline(hidden);
+    expect(category()).toHaveProperty("value", coffee);
+    fireEvent.change(screen.getByLabelText("Memo"), { target: { value: "kept" } });
+    expect((await saveRow(onSave)).splits[0]).toMatchObject({ categoryId: "food", subcategoryId: "sc-coffee" });
   });
 });
 

@@ -1,11 +1,14 @@
-import { useMemo, type RefObject } from "react";
+import { useMemo, useState, type RefObject } from "react";
 import { ArrowRight } from "lucide-react";
-import { Popover } from "./ui";
+import { Popover, usePageData } from "./ui";
 import { money, monthName } from "./format";
+import { read } from "./bridge";
 import { TransactionLines, type ActivityLine } from "./TransactionLines";
 import { newestFirst } from "./order";
 import type { Account, Budget, Transaction } from "./types";
 import { onBudget as inBudget } from "./accounts";
+import { subcategoryIndex, type SubcategorySelector } from "./categories";
+import { hasDetail, rowName, selectorOf, type SubcategoryBreakdown, type SubcategoryRequest } from "./reports/subcategoryBreakdown";
 import { t, tn, useLanguage } from "./i18n";
 
 export type { ActivityLine };
@@ -45,6 +48,24 @@ export function categoryActivity(b: Budget, categoryId: string, month: string): 
   return newestFirst(lines, (l) => l.t).map((l) => l.line);
 }
 
+/**
+ * What an ordinary category's Activity reads by subcategory for a budget month (Request 35, plan
+ * section 4.2): the engine's `subcategoryBreakdown` for that month, every eligible account and no
+ * report's exclusions. Null for a card payment category, or one with no subcategory detail.
+ */
+export function activityRequest(b: Budget, categoryId: string, month: string): SubcategoryRequest | null {
+  const category = b.categories.find((c) => c.id === categoryId);
+  if (!category || category.paymentAccountId || !subcategoryIndex(b).canHaveChildren(categoryId) || !hasDetail(b, categoryId)) return null;
+  return { from: month, to: month, accountIds: [], categoryIds: [], parentCategoryId: categoryId };
+}
+
+/**
+ * The Activity a category's budget figure links to: its lines and total as the budget counts them,
+ * unchanged. With subcategories, its **Spending** by child as well, which is narrower: money moved
+ * to or from investments is Activity, not Spending, and the difference is said. A child chosen
+ * there is what View in register opens on (`onOpenRegister`'s selector); nothing here shows a
+ * child's available, assigned or progress, which are the category's alone.
+ */
 export function ActivityPopover({
   budget,
   categoryId,
@@ -60,18 +81,43 @@ export function ActivityPopover({
   month: string;
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
-  onOpenRegister: () => void;
+  onOpenRegister: (subcategory?: SubcategorySelector) => void;
 }) {
   // "No payee" and "Transfer: …" are in the language in use.
   const language = useLanguage();
   const lines = useMemo(() => categoryActivity(budget, categoryId, month), [budget.transactions, budget.accounts, categoryId, month, language]);
   const total = lines.reduce((n, l) => n + l.amount, 0);
+  const request = useMemo(() => activityRequest(budget, categoryId, month), [budget, categoryId, month]);
+  const spending = usePageData<SubcategoryBreakdown>(
+    "activity-subcategories",
+    JSON.stringify(request),
+    request ? (signal) => read<SubcategoryBreakdown>(budget, "subcategory_breakdown", { request }, signal) : null,
+    [budget],
+  );
+  const [selected, setSelected] = useState<SubcategorySelector | undefined>(undefined);
+  const data = request ? spending.data : undefined;
+  // A child that's gone from the rows (relabeled meanwhile) falls back to the whole category.
+  const chosen = selected && data?.rows.some((r) => same(selected, r.subcategoryId)) ? selected : undefined;
+  // Spending is positive and Activity signed as the budget counts it: what's left over is movement
+  // Spending leaves out (money moved to or from investments).
+  const excluded = data && spending.current ? total + data.total : 0;
   return (
     <Popover open onClose={onClose} anchor={anchor} placement="bottom-end" label={t("{name} activity", { name: categoryName })} className="activity-popover">
       <div className="activity-head">
         <strong>{categoryName}</strong>
         <span className="muted">{t("Activity in {month}", { month: monthName(month) })}</span>
       </div>
+      {request && (
+        <ActivitySpending
+          data={data}
+          current={spending.current}
+          error={spending.error}
+          excluded={excluded}
+          selected={chosen}
+          onSelect={setSelected}
+          onRetry={spending.reload}
+        />
+      )}
       {lines.length ? (
         <TransactionLines lines={lines} label={t("{name} transactions", { name: categoryName })} />
       ) : (
@@ -81,10 +127,69 @@ export function ActivityPopover({
         <span>
           {tn(lines.length, "{count} transaction · {amount}", "{count} transactions · {amount}", { amount: <strong>{money(total)}</strong> })}
         </span>
-        <button className="link-button" data-autofocus onClick={onOpenRegister}>
+        <button className="link-button" data-autofocus onClick={() => onOpenRegister(chosen)}>
           {t("View in register")} <ArrowRight size={13} />
         </button>
       </div>
     </Popover>
+  );
+}
+
+const same = (s: SubcategorySelector | undefined, child: string | null) =>
+  !!s && (child === null ? s.mode === "none" : s.mode === "id" && s.id === child);
+
+/** The Spending rows: the subtotal, a row per child and No subcategory, each chosen like a tab. */
+function ActivitySpending({
+  data,
+  current,
+  error,
+  excluded,
+  selected,
+  onSelect,
+  onRetry,
+}: {
+  data: SubcategoryBreakdown | undefined;
+  current: boolean;
+  error: string | undefined;
+  excluded: number;
+  selected: SubcategorySelector | undefined;
+  onSelect: (s: SubcategorySelector | undefined) => void;
+  onRetry: () => void;
+}) {
+  if (error && !data)
+    return (
+      <div className="activity-spending" role="status">
+        <p className="muted">
+          {t("Couldn't work out the subcategories.")} <button className="link-button" onClick={onRetry}>{t("Retry")}</button>
+        </p>
+      </div>
+    );
+  if (!data) return <div className="activity-spending" aria-busy="true" />;
+  const option = (key: string, label: string, amount: number, pressed: boolean, choose: () => void, archived = false) => (
+    <button key={key} type="button" className={`activity-spending-row${pressed ? " selected" : ""}`} aria-pressed={pressed} disabled={!current} onClick={choose}>
+      <span className="activity-spending-name">
+        {label}
+        {archived && <span className="muted"> · {t("Archived")}</span>}
+      </span>
+      <span>{money(amount)}</span>
+    </button>
+  );
+  return (
+    <div className="activity-spending" role="group" aria-label={t("Spending by subcategory")} aria-busy={!current || undefined}>
+      {option("all", t("Spending"), data.total, !selected, () => onSelect(undefined))}
+      {data.rows.map((row) =>
+        option(row.subcategoryId ?? "", rowName(row), row.amount, same(selected, row.subcategoryId), () => onSelect(same(selected, row.subcategoryId) ? undefined : selectorOf(row)), row.archived),
+      )}
+      {excluded !== 0 && (
+        <p className="muted activity-spending-note">
+          {t("Activity also counts {amount} moved to or from investments, which Spending leaves out.", { amount: money(excluded) })}
+        </p>
+      )}
+      {error && (
+        <p className="muted" role="status">
+          {t("Couldn't work out the subcategories.")} <button className="link-button" onClick={onRetry}>{t("Retry")}</button>
+        </p>
+      )}
+    </div>
   );
 }
