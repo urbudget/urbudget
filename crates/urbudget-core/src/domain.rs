@@ -153,10 +153,10 @@ pub(crate) fn valid_date(value: &str) -> bool {
 pub fn valid_month(value: &str) -> bool {
     value.len() == 7 && valid_date(&format!("{value}-01"))
 }
-fn valid_id(value: &str) -> bool {
+pub(crate) fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 100
 }
-fn valid_text(value: &str) -> bool {
+pub(crate) fn valid_text(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 200
 }
 pub(crate) fn valid_money(value: i64) -> bool {
@@ -307,6 +307,7 @@ pub fn validate(b: &Budget) -> Result<(), String> {
                 if s.category_id.as_ref().is_some_and(|id| payment_categories.contains(id)) {
                     return Err(t!("Card payments must be recorded as transfers, not expense categories."));
                 }
+                crate::subcategories::check_line(s)?;
                 if let Some(other) = crate::ledger::transfer(s) {
                     if t.transfer_account_id.is_some()
                         || other == t.account_id
@@ -340,6 +341,7 @@ pub fn validate(b: &Budget) -> Result<(), String> {
     if absolute_total > i128::from(MAX_SAFE_TOTAL) {
         return Err(t!("Budget totals exceed the safe numeric range."));
     }
+    crate::subcategories::validate_lists(b)?;
     crate::schedules::validate_schedules(b)?;
     Ok(())
 }

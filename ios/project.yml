@@ -188,6 +188,11 @@ targets:
         buildPhase: resources
       - path: ../shared/fixtures/investments-report-legacy.json
         buildPhase: resources
+      # The subcategory examples Rust, Kotlin and TypeScript read too (SubcategoriesTests).
+      - path: ../shared/fixtures/subcategories.json
+        buildPhase: resources
+      - path: ../shared/fixtures/subcategories-expected.json
+        buildPhase: resources
     dependencies:
       - target: UrBudget
     settings:

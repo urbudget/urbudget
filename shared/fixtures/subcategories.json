@@ -1,0 +1,155 @@
+{
+  "about": "Request 35, subcategories (plan section 11.1). Synthetic data. USD, October 2026, $1,000 in cash, a zero-balance card linked to its payment category and $500 assigned to Food & Drinks. Amounts are integer cents. Each case adds its transactions to `budget`; `lines` is a separate budget for reading choices. Expected values are in subcategories-expected.json.",
+  "month": "2026-10",
+  "nextMonth": "2026-11",
+  "budget": {
+    "schemaVersion": 2,
+    "name": "Subcategory fixture",
+    "currency": "USD",
+    "accounts": [
+      {"id": "cash", "name": "Cash", "kind": "cash", "openingBalance": 100000, "archived": false},
+      {"id": "card", "name": "Card", "kind": "credit", "openingBalance": 0, "archived": false}
+    ],
+    "categories": [
+      {"id": "food", "name": "Food & Drinks", "group": "Everyday", "target": 0},
+      {"id": "dining", "name": "Dining Out", "group": "Everyday", "target": 0},
+      {"id": "card-payment", "name": "Card", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "card"}
+    ],
+    "transactions": [],
+    "assignments": [
+      {"month": "2026-10", "categoryId": "food", "amount": 50000}
+    ],
+    "subcategories": [
+      {"id": "sc-groceries", "categoryId": "food", "name": "Groceries"},
+      {"id": "sc-coffee", "categoryId": "food", "name": "Coffee"},
+      {"id": "sc-old", "categoryId": "food", "name": "Old label", "archived": true},
+      {"id": "sc-lunch", "categoryId": "dining", "name": "Lunch"}
+    ]
+  },
+  "cases": {
+    "A2": {
+      "about": "$40 Coffee purchase on credit.",
+      "transactions": [
+        {"id": "a2-coffee", "date": "2026-10-05", "accountId": "card", "payee": "Corner Cafe", "memo": "", "amount": -4000, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -4000}], "transferAccountId": null, "transferStatus": null}
+      ]
+    },
+    "A3": {
+      "about": "$450 cash groceries, then $65 coffee on credit.",
+      "transactions": [
+        {"id": "a3-groceries", "date": "2026-10-03", "accountId": "cash", "payee": "Market", "memo": "", "amount": -45000, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-groceries", "amount": -45000}], "transferAccountId": null, "transferStatus": null},
+        {"id": "a3-coffee", "date": "2026-10-10", "accountId": "card", "payee": "Corner Cafe", "memo": "", "amount": -6500, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -6500}], "transferAccountId": null, "transferStatus": null}
+      ]
+    },
+    "A3cash": {
+      "about": "A3 with the $65 coffee paid in cash.",
+      "transactions": [
+        {"id": "a3-groceries", "date": "2026-10-03", "accountId": "cash", "payee": "Market", "memo": "", "amount": -45000, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-groceries", "amount": -45000}], "transferAccountId": null, "transferStatus": null},
+        {"id": "a3-coffee", "date": "2026-10-10", "accountId": "cash", "payee": "Corner Cafe", "memo": "", "amount": -6500, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -6500}], "transferAccountId": null, "transferStatus": null}
+      ]
+    },
+    "A4": {
+      "about": "$45 Groceries and $5 Coffee on one card receipt, $10 cash with no detail, a $5 Groceries refund on that card.",
+      "transactions": [
+        {"id": "a4-receipt", "date": "2026-10-07", "accountId": "card", "payee": "Market", "memo": "", "amount": -5000, "status": "cleared",
+         "splits": [
+           {"categoryId": "food", "subcategoryId": "sc-groceries", "amount": -4500},
+           {"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -500}
+         ], "transferAccountId": null, "transferStatus": null},
+        {"id": "a4-cash", "date": "2026-10-08", "accountId": "cash", "payee": "Kiosk", "memo": "", "amount": -1000, "status": "cleared",
+         "splits": [{"categoryId": "food", "amount": -1000}], "transferAccountId": null, "transferStatus": null},
+        {"id": "a4-refund", "date": "2026-10-12", "accountId": "card", "payee": "Market", "memo": "Returned", "amount": 500, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-groceries", "amount": 500}], "transferAccountId": null, "transferStatus": null}
+      ]
+    }
+  },
+  "lines": {
+    "about": "How stored choices read. `loan` is a tracking account on the other side of the budget, `brokerage` an investment account Reports keeps out of spending, `uncat` an imported placeholder. Two definitions share `sc-dup`; two children of Dining Out share a name.",
+    "budget": {
+      "schemaVersion": 2,
+      "name": "Subcategory lines",
+      "currency": "USD",
+      "accounts": [
+        {"id": "cash", "name": "Cash", "kind": "cash", "openingBalance": 100000, "archived": false},
+        {"id": "card", "name": "Card", "kind": "credit", "openingBalance": 0, "archived": false},
+        {"id": "loan", "name": "Loan to a friend", "kind": "tracking", "openingBalance": 0, "archived": false},
+        {"id": "brokerage", "name": "Brokerage", "kind": "tracking", "openingBalance": 0, "archived": false, "accountType": "investment"}
+      ],
+      "categories": [
+        {"id": "food", "name": "Food & Drinks", "group": "Everyday", "target": 0},
+        {"id": "dining", "name": "Dining Out", "group": "Everyday", "target": 0},
+        {"id": "uncat", "name": "Uncategorized", "group": "Imported", "target": 0},
+        {"id": "card-payment", "name": "Card", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "card"}
+      ],
+      "transactions": [
+        {"id": "r-valid", "date": "2026-10-01", "accountId": "cash", "payee": "Cafe", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -100}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-archived", "date": "2026-10-01", "accountId": "cash", "payee": "Old shop", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-old", "amount": -100}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-plain", "date": "2026-10-01", "accountId": "cash", "payee": "Kiosk", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "amount": -100}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-null", "date": "2026-10-01", "accountId": "cash", "payee": "Kiosk", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": null, "amount": -100}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-unknown", "date": "2026-10-01", "accountId": "cash", "payee": "Cafe", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-missing", "amount": -100, "futureLineField": "keep"}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-ambiguous", "date": "2026-10-01", "accountId": "cash", "payee": "Cafe", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-dup", "amount": -100}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-other-parent", "date": "2026-10-01", "accountId": "cash", "payee": "Bistro", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "dining", "subcategoryId": "sc-coffee", "amount": -100}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-tracking", "date": "2026-10-01", "accountId": "loan", "payee": "Friend", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -100}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-boundary", "date": "2026-10-01", "accountId": "cash", "payee": "Lunch for a friend", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -100}], "transferAccountId": "loan", "transferStatus": "cleared"},
+        {"id": "r-invested", "date": "2026-10-01", "accountId": "cash", "payee": "Broker", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -100}], "transferAccountId": "brokerage", "transferStatus": "cleared"},
+        {"id": "r-same-side", "date": "2026-10-01", "accountId": "cash", "payee": "Card payment", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "food", "subcategoryId": "sc-coffee", "amount": -100}], "transferAccountId": "card", "transferStatus": "cleared"},
+        {"id": "r-placeholder", "date": "2026-10-01", "accountId": "cash", "payee": "Imported", "memo": "", "amount": -100, "status": "cleared",
+         "splits": [{"categoryId": "uncat", "subcategoryId": "sc-stray", "amount": -100}], "transferAccountId": null, "transferStatus": null},
+        {"id": "r-split", "date": "2026-10-01", "accountId": "cash", "payee": "Market", "memo": "", "amount": -500, "status": "cleared",
+         "splits": [
+           {"categoryId": "food", "subcategoryId": "sc-groceries", "amount": -300},
+           {"categoryId": "food", "amount": -100},
+           {"categoryId": null, "subcategoryId": "sc-coffee", "amount": -100}
+         ], "transferAccountId": null, "transferStatus": null}
+      ],
+      "assignments": [],
+      "subcategories": [
+        {"id": "sc-groceries", "categoryId": "food", "name": "Groceries"},
+        {"id": "sc-coffee", "categoryId": "food", "name": "Coffee", "futureDefinitionField": {"keep": true}},
+        {"id": "sc-old", "categoryId": "food", "name": "Old label", "archived": true},
+        {"id": "sc-dup", "categoryId": "food", "name": "Copy one"},
+        {"id": "sc-dup", "categoryId": "food", "name": "Copy two"},
+        {"id": "sc-snacks-b", "categoryId": "dining", "name": "Snacks"},
+        {"id": "sc-snacks-a", "categoryId": "dining", "name": "snacks "},
+        {"id": "sc-stray", "categoryId": "uncat", "name": "Stray"},
+        {"id": "sc-orphan", "categoryId": "deleted-category", "name": "Orphan"}
+      ],
+      "payees": [
+        {"id": "p-cafe", "name": "Cafe", "categoryId": "food", "subcategoryId": "sc-coffee"},
+        {"id": "p-stale", "name": "Bistro", "categoryId": "dining", "subcategoryId": "sc-coffee"}
+      ],
+      "payeeRules": [
+        {"id": "rule-cafe", "match": "CAFE", "payee": "Cafe", "categoryId": "food", "subcategoryId": "sc-coffee"}
+      ]
+    }
+  },
+  "names": [
+    "Coffee",
+    "  Eating   Out  ",
+    "Café Latte",
+    "Tab\tand\nnewline",
+    "Ideographic　space",
+    "Line separator",
+    "Next\u0085line",
+    "Mixed  Em Thin",
+    "Zero﻿width",
+    "İstanbul",
+    "STRASSE ß",
+    "ÀÉÎ Ünïcödé"
+  ]
+}

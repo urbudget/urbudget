@@ -1147,6 +1147,8 @@ impl Store {
                     }
                 }
                 let mut diff = Patch::diff(&cache.persisted, &cache.draft);
+                // The window's draft is refused, never changed behind it.
+                crate::subcategories::check_patch(&cache.persisted, &cache.draft, &diff, crate::subcategories::Mode::Draft)?;
                 let incoming = cache.draft.schema_version;
                 let (schema, adopts) = self.review_edit(&diff, incoming)?;
                 let cache = self.cache.as_mut().expect("cache loaded");
@@ -1310,7 +1312,7 @@ impl Store {
         Ok(result)
     }
 
-    fn status_change(
+    pub(crate) fn status_change(
         &self, expected: &str, steps: &[Step], month: &str, as_of: Option<&str>,
     ) -> Result<Option<(usize, Cleared, Summary)>> {
         let [Step::Command { method, params }] = steps else { return Ok(None) };
@@ -1467,6 +1469,10 @@ impl Store {
         // with a budget that has them would record undoing as deleting them. A patch never lowers
         // the schema, so undoing an edit that adopted schema 3 restores the content and keeps it.
         let inverse = Patch::diff(&after, &cache.persisted);
+        // A user's change, against the saved budget; undo and redo replay history as it was.
+        if recover {
+            crate::subcategories::check_patch(&cache.persisted, &after, &patch, crate::subcategories::Mode::Check)?;
+        }
         if let Some(c) = &patch.transactions {
             keep_hidden(&mut cache.hidden, &c.upsert);
         }

@@ -90,6 +90,19 @@ export type Split = {
   reimburses?: string | null;
   /** True for money recorded as a new reimbursement, false for an existing deposit. */
   reimbursementDeposit?: boolean;
+  /** Optional detail under the line's category: a `Subcategory` id. Read it with
+   * `subcategoryIndex` (categories.ts); one that doesn't resolve counts as the parent's own. */
+  subcategoryId?: string | null;
+};
+/** Optional detail under an ordinary category (subcategories.rs). Money stays the parent's. */
+export type Subcategory = {
+  /** `sc-` and an opaque id for new ones; older ones are read as they are. */
+  id: string;
+  /** The parent, which never changes. */
+  categoryId: string;
+  name: string;
+  /** Kept on past lines and schedules, but not offered for new ones. */
+  archived?: boolean;
 };
 export type Transaction = {
   id: string;
@@ -548,7 +561,10 @@ export type Budget = {
     match: string;
     payee: string;
     categoryId: string | null;
+    subcategoryId?: string | null;
   }[];
+  /** Subcategories in their saved order (subcategories.rs). */
+  subcategories?: Subcategory[];
   moneyMoves?: MoneyMove[];
   categoryOrder?: string[];
   groupOrder?: string[];
@@ -584,7 +600,7 @@ export type Budget = {
   };
   sourceExport?: unknown;
   /** Known payees. `categoryId` is a default category for new transactions ("__rta" for Ready to Assign). */
-  payees?: { id: string; name: string; categoryId?: string | null }[];
+  payees?: { id: string; name: string; categoryId?: string | null; subcategoryId?: string | null }[];
   ynabMonths?: { month: string; note: string }[];
   /** Set on the sample budget the welcome screen opens; `from` is the budget it was opened from. */
   sample?: { from?: string };
