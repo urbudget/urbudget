@@ -536,6 +536,24 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
         Review::NextInstallment { due_date, .. } | Review::OpenOccurrence { due_date, .. } => Some(due_date.clone()),
         _ => None,
     }).collect();
+    // The smaller last installment (plan 9.5, A3-9): what's still asked of the installments, in
+    // due order, never exceeds what's owed, so a loan paid off by a smaller last payment has
+    // nothing overdue and nothing left to ask for. The planned extra of a month not yet over
+    // counts after its minimum, as funding and the projection count it.
+    let mut left = balance.saturating_add(estimates).max(0);
+    for inst in &mut installments {
+        let open = inst.required_remaining();
+        let kept = open.min(left);
+        inst.required -= open - kept;
+        left -= kept;
+        let live = parse_date(&inst.due_date).is_ok_and(|d| calendar::month_end(d).to_string().as_str() >= as_of);
+        if live {
+            let extra = inst.extra_remaining();
+            let kept = extra.min(left);
+            inst.planned_extra -= extra - kept;
+            left -= kept;
+        }
+    }
     for inst in &mut installments {
         if let Some(occ) = &mut inst.occurrence {
             occ.remaining = if occ.posted || occ.skipped { 0 } else { (occ.amount - occ.covered).max(0) };

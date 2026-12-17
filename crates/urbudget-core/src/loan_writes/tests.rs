@@ -687,6 +687,49 @@ fn an_estimate_a_confirmed_statement_replaces_can_be_removed_without_a_waiver() 
     assert!(run(&both, "loanRepairCharge", waive).is_err());
 }
 
+/// A3-1 after the hold: once the person keeps the early payment as extra principal, automatic
+/// entry posts February's transfer, which the question had held.
+#[test]
+fn a_held_occurrence_posts_once_its_question_is_answered_as_extra_principal() {
+    let mut b = base(json!({"firstDueDate": "2027-01-01", "dueDay": 1, "mode": "required", "acceptedMonthly": 35000,
+        "linkedScheduleId": "car-transfer", "firstScheduleDate": "2027-01-01"}));
+    b.extra.insert("schedules".into(), json!([{
+        "id": "car-transfer", "nextDate": "2027-01-01", "anchorDate": "2027-01-01", "frequency": "monthly", "paused": false,
+        "transaction": transfer("template", "2027-01-01", 35000)
+    }]));
+    let mut b = run(&b, "applySchedules", json!({"through": "2027-01-01"})).unwrap();
+    b.transactions.push(transfer("early", "2027-01-30", 35000));
+    let held = run(&b, "applySchedules", json!({"through": "2027-02-01"})).unwrap();
+    assert!(!held.transactions.iter().any(|t| t.id == "scheduled:car-transfer:2027-02-01"));
+    assert_eq!(schedule(&held, "car-transfer").next_date.as_deref(), Some("2027-02-01"), "it waits at February");
+    let answered = run(&held, "loanRematch", json!({"transactionId": "early", "loanAccountId": "car", "match": "principal"})).unwrap();
+    let entered = run(&answered, "applySchedules", json!({"through": "2027-02-01"})).unwrap();
+    let row = entered.transactions.iter().find(|t| t.id == "scheduled:car-transfer:2027-02-01").expect("February entered");
+    assert_eq!((row.amount, row.date.as_str()), (-35000, "2027-02-01"));
+    // The person's own Enter is never held.
+    let entered_now = run(&held, "applySchedules", json!({"through": "2027-02-01", "selected": "car-transfer"})).unwrap();
+    assert!(entered_now.transactions.iter().any(|t| t.id == "scheduled:car-transfer:2027-02-01"));
+}
+
+/// A3-2 after the catch-up: the late 450 is entered on the day it's entered, and its review is
+/// answered by the same choices as a typed late entry (loanRepairChoices' late extra).
+#[test]
+fn a_late_automatic_catch_up_is_answered_like_a_typed_late_entry() {
+    let b = linked("car-full", 45000);
+    let auto = run(&b, "applySchedules", json!({"through": "2027-02-05"})).unwrap();
+    let row = auto.transactions.iter().find(|t| t.id == "scheduled:car-full:2027-01-18").unwrap();
+    assert_eq!((row.amount, row.date.as_str()), (-45000, "2027-02-05"));
+    let t = tl(&auto, "2027-02-05");
+    assert_eq!(t.reviews, vec![loan_timeline::Review::LateScheduledExtra { transaction_id: row.id.clone(), due_date: "2027-01-20".into() }]);
+    let choices = crate::loan_views::read(&auto, "loanRepairChoices", &json!({"loanAccountId": "car", "asOfDate": "2027-02-05"})).unwrap();
+    let late = &choices["lateExtras"][0];
+    assert_eq!(late["extra"], 10000);
+    let w = &late["principal"];
+    let kept = run(&auto, w["method"].as_str().unwrap(), w["params"].clone()).unwrap();
+    assert_eq!(tl(&kept, "2027-02-05").reviews, vec![]);
+    assert_eq!(tl(&kept, "2027-02-05").owed(), t.owed());
+}
+
 // ---------- Review area 3 (reviews/area3-loans.md) ----------
 
 mod review_area3;

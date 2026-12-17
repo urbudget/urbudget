@@ -1100,9 +1100,11 @@ pub fn repair_charge(b: Budget, p: &Value) -> Result<Budget, String> {
         RepairAction::UseStatement { transaction_id, interest, fees, escrow, unclassified, replaces } => {
             let index = b.transactions.iter().position(|t| t.id == transaction_id).ok_or_else(invalid)?;
             let row = &b.transactions[index];
+            // A generated estimate of any period is never the lender's statement (A3-7): its
+            // contract ID stays its own period's, so a statement can only replace it.
             if row.account_id != loan || row.transfer_account_id.is_some() || row.amount >= 0
                 || row.splits.iter().any(|s| crate::ledger::transfer(s).is_some())
-                || generated(row, loan, due).is_some()
+                || records::header_charge(row).is_some_and(|c| c.source == ChargeSource::Generated)
             {
                 return Err(invalid());
             }
@@ -1120,8 +1122,9 @@ pub fn repair_charge(b: Budget, p: &Value) -> Result<Budget, String> {
             b.transactions[index].extra.insert(keys::LOAN_CHARGE.into(), json!(charge));
             b.transactions[index].extra.insert("loanInterest".into(), json!(true));
             // Only the estimates the person saw replaced go, and only generated ones of this period.
+            // One already gone was removed by this same request before: a retry (A3-6).
             for id in &replaces {
-                let ok = b.transactions.iter().find(|t| &t.id == id).is_some_and(|t| generated(t, loan, due).is_some());
+                let ok = b.transactions.iter().find(|t| &t.id == id).is_none_or(|t| generated(t, loan, due).is_some());
                 if !ok {
                     return Err(invalid());
                 }
@@ -1142,7 +1145,15 @@ pub fn repair_charge(b: Budget, p: &Value) -> Result<Budget, String> {
             }
         }
         RepairAction::Delete { transaction_id, waive, waiver_id } => {
-            let index = b.transactions.iter().position(|t| t.id == transaction_id).ok_or_else(invalid)?;
+            let Some(index) = b.transactions.iter().position(|t| t.id == transaction_id) else {
+                // Already removed (A3-6): a retry changes nothing when it was this period's
+                // estimate and, with a waiver, that waiver is the one saved for its part.
+                let component = ChargeComponent::ALL.into_iter().find(|c| crate::loan_charges::charge_id(loan, due, *c) == transaction_id)
+                    .ok_or_else(invalid)?;
+                let saved = !waive || waiver_id.as_deref().is_some_and(|id| l.record.period_adjustments.iter()
+                    .any(|a| a.id == id && a.due_date == due && component_of(a.component) == Some(component)));
+                return if saved { Ok(before) } else { Err(invalid()) };
+            };
             let (c, value) = generated(&b.transactions[index], loan, due).ok_or_else(invalid)?;
             let t = timeline(&b, loan, &horizon(&b, due))?;
             let credited = t.installments.iter().find(|i| i.due_date == due).is_some_and(|i| i.credited() > 0);
@@ -1269,7 +1280,7 @@ pub fn confirm_payoff(b: Budget, p: &Value) -> Result<Budget, String> {
     let l = loan(&b, &req.loan_account_id)?;
     let plan = l.plan()?.clone();
     let t = timeline(&b, l.id(), &req.as_of_date)?;
-    if t.balance > 0 {
+    if t.owed() > 0 {
         return Err(t!("This loan still has a balance on that day."));
     }
     let Some(linked) = plan.linked_schedule_id else { return Ok(b) };
@@ -1394,6 +1405,9 @@ pub enum Linked {
     Covered,
     /// The loan is paid off: nothing to enter, the schedule pauses.
     PaidOff,
+    /// Automatic entry waits (plan 9.5): a question about this installment is open, so the
+    /// schedule stays at this occurrence until the person answers it.
+    Hold,
 }
 
 /// The plan-linked loan a schedule pays, when automation may act on it.
@@ -1420,7 +1434,18 @@ pub fn linked_schedules(b: &Budget) -> HashSet<String> {
 /// again first, so a partial payment, an import or another device's entry is never paid twice.
 /// The residual is bounded by what is owed, and uses the occurrence's canonical ID with its
 /// `scheduledAmount`. A template with more than its one transfer line is entered whole.
-pub fn linked_occurrence(b: &Budget, s: &Schedule, due: &str, date: &str, portion: Portion) -> Linked {
+///
+/// `automatic` is the day of an automatic catch-up (`schedules::apply` with nothing selected);
+/// the person's own Enter passes none. Automatic entry also (review area 3):
+/// - holds the occurrence while a `NextInstallment` or `OpenOccurrence` question names its
+///   installment (A3-1, plan 9.5: "Pending review must not suppress a real payment or enable a
+///   second automatic posting");
+/// - enters no more than the installment still holds, so a payment the person counted toward
+///   it is not paid again (A3-1, answered);
+/// - enters a late occurrence's scheduled extra on the day it's entered, once the installment's
+///   month is over, so the timeline asks about it as it does for `loanPostResidual` (A3-2,
+///   plan 9.7: a late scheduled extra is reviewed).
+pub fn linked_occurrence(b: &Budget, s: &Schedule, due: &str, date: &str, portion: Portion, automatic: Option<&str>) -> Linked {
     let Some(record) = linked_loan(b, &s.id) else { return Linked::Full };
     let loan = record.account_id.as_str();
     let Ok(t) = loan_timeline::for_loan(b, loan, date.max(due)) else { return Linked::Full };
@@ -1436,7 +1461,29 @@ pub fn linked_occurrence(b: &Budget, s: &Schedule, due: &str, date: &str, portio
     if inst.credited() == 0 && inst.charge_posted == 0 {
         owed = owed.saturating_add(loans::interest(owed, loans::rate_at(t.terms(), &inst.due_date)) + t.terms().monthly_fees);
     }
-    let open = (occ.amount - occ.covered).max(0);
+    let mut open = (occ.amount - occ.covered).max(0);
+    let mut date = date;
+    if let Some(today) = automatic {
+        let asked = t.reviews.iter().any(|r| match r {
+            loan_timeline::Review::NextInstallment { due_date, .. } => *due_date == inst.due_date,
+            loan_timeline::Review::OpenOccurrence { schedule_id, scheduled_date, .. } => *schedule_id == s.id && scheduled_date == due,
+            _ => false,
+        });
+        if asked {
+            return Linked::Hold;
+        }
+        let over = parse_date(&inst.due_date).is_ok_and(|d| calendar::month_end(d).to_string().as_str() < today);
+        // The plan's own minimum and extra still open; what is owed (with the charge this posting
+        // brings) bounds the amount below, as for every entry.
+        let monthly = t.terms().monthly_payment;
+        let required = (monthly - inst.waived - inst.credited_required).max(0);
+        let extra = ((t.plan().accepted_monthly - monthly).max(0) - inst.credited_extra).max(0);
+        if over && required > 0 && open > required {
+            date = today;
+        } else {
+            open = open.min(required + if over { 0 } else { extra });
+        }
+    }
     let amount = match portion {
         Portion::Residual => open,
         Portion::Required => inst.required_remaining().min(open),
@@ -1446,8 +1493,12 @@ pub fn linked_occurrence(b: &Budget, s: &Schedule, due: &str, date: &str, portio
     }
     let template = &s.transaction;
     let whole = template.transfer_account_id.is_some() && template.splits.len() <= 1;
-    if amount == occ.amount || !whole {
+    if (amount == occ.amount || !whole) && automatic.is_none_or(|_| date == due) {
         return Linked::Full;
+    }
+    if amount == occ.amount || !whole {
+        // The whole occurrence, entered late on the day it's entered (A3-2).
+        return Linked::Post(schedules::occurrence(s, due, date));
     }
     let mut entry = schedules::occurrence(s, due, date);
     let sign = if entry.amount < 0 { -1 } else { 1 };
@@ -1499,8 +1550,10 @@ pub fn post_residual(b: Budget, p: &Value) -> Result<Budget, String> {
     if b.transactions.iter().any(|t| t.id == id) {
         return Err(t!("Invalid or duplicate payment."));
     }
-    let entry = match linked_occurrence(&b, &list[index], &req.scheduled_date, &req.date, req.portion) {
+    let entry = match linked_occurrence(&b, &list[index], &req.scheduled_date, &req.date, req.portion, None) {
         Linked::PaidOff => return Err(t!("This account has no loan balance to repay on the payment date.")),
+        // Only automatic entry holds.
+        Linked::Hold => return Err(invalid()),
         Linked::Covered => None,
         Linked::Post(t) => Some(t),
         Linked::Full if req.portion == Portion::Required => return Err(invalid()),
