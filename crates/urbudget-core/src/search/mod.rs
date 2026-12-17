@@ -5,11 +5,17 @@
 //! - `registry`: every destination key, its platforms, capabilities and arguments.
 //! - `intents` and `catalog/*.json`: the offline phrase catalog and question recognition.
 //! - `text`: discovery folding, an adapter until the matcher's `normalize` merges.
+//! - `query`, `normalize`, `matcher`: the transaction query (text, chips, dates), folding and
+//!   amount reading, and the one register matcher with its prepared index
+//!   (docs/plans/2026-12-17-search-review/register-contract.md).
 //!
 //! The matcher agent owns `query`, `normalize` and `matcher` (transaction membership, amounts,
 //! saved views); the shared-reads agent owns the Needs-a-category and attention reads. This
 //! module calls them through the thin adapters named in each file.
 pub mod contract;
 pub mod intents;
+pub mod matcher;
+pub mod normalize;
+pub mod query;
 pub mod registry;
 pub mod text;
