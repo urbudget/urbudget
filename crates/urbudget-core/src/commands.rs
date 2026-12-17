@@ -240,12 +240,16 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         }
         "ledger" => encode(ledger::transactions(budget)),
         "editPreview" => encode(crate::edit_review::preview(budget, p)?),
-        "reportDetails" => encode(reports::details(
+        "reportDetails" => encode(reports::details_of(
             budget,
             &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,
             &required::<String>(p, "dimension")?,
             &required::<String>(p, "key")?,
+            crate::spending::LineSelector::read(p, "selector")?.as_ref(),
         )?),
+        // A parent's spending by subcategory and its CSV (spending/breakdown.rs).
+        "subcategoryBreakdown" => encode(crate::spending::breakdown(budget, &crate::spending::Request::read(p)?)?),
+        "subcategoryCsv" => encode(crate::spending::csv(budget, &crate::spending::Request::read(p)?)?),
         "reportCsv" => encode(reports::csv(budget, &reports::calculate(budget, &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?)?)?),
         "reports" => encode(reports::calculate(
             budget,
@@ -488,7 +492,7 @@ mod tests {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview"] {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv"] {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
         }
