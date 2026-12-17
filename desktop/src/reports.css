@@ -1693,3 +1693,24 @@ rect.heat-cell.selectable {
     transform: translateY(-3px);
   }
 }
+
+/* Forecast: what is due now and not entered (B02). */
+.due-now-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.due-now-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.due-now-list li:last-child {
+  border-bottom: 0;
+}
+.due-now-list li > .muted:last-child {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}

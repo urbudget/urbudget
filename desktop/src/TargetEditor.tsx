@@ -9,6 +9,8 @@ import { t } from "./i18n";
 import { api } from "./bridge";
 import { usePageData } from "./ui";
 import { treatmentHelp, treatmentName, treatmentToSave, type ForecastTreatment, type TreatmentChoice } from "./forecastTreatment";
+import { isLinked } from "./effectiveTarget";
+import { useLoanActions } from "./Planning";
 
 type Edit = (fn: (b: Budget) => void) => void;
 const newGoal = (): Record<string, unknown> => ({
@@ -20,7 +22,7 @@ const newGoal = (): Record<string, unknown> => ({
 });
 
 /** The choice saved on a category: its `forecastTreatment`, absent as Automatic. */
-const savedTreatment = (c: Category): TreatmentChoice =>
+export const savedTreatment = (c: Category): TreatmentChoice =>
   c.forecastTreatment === "everyday" || c.forecastTreatment === "setAside" ? c.forecastTreatment : "automatic";
 
 /**
@@ -79,17 +81,7 @@ export function TargetEditor({
   })();
   const draft =
     typed === null || typed <= 0 || (typed === category.target && !changed) ? null : { target: typed, goal: { ...goal, goal_target: typed * 10 } };
-  const offered = open && !!budget && !!transform;
-  const forecast = usePageData<ForecastTreatment>(
-    "forecastTreatment",
-    [category.id, draft],
-    offered ? (signal) => api.forecastTreatment(budget, category.id, today(), draft, signal) : null,
-    [budget],
-  );
-  // While a changed amount's read comes in, the last one stays, so the field doesn't come and go.
-  const lastRead = useRef<ForecastTreatment | undefined>(undefined);
-  if (forecast.data) lastRead.current = forecast.data;
-  const read = offered ? (forecast.data ?? (lastRead.current?.categoryId === category.id ? lastRead.current : undefined)) : undefined;
+  const read = useTreatmentRead(category.id, open && !!transform ? budget : undefined, draft);
   const update = (fn: (c: Category) => void) =>
     edit((d) => {
       const c = d.categories.find((x) => x.id === category.id);
@@ -111,14 +103,10 @@ export function TargetEditor({
         setSaving(true);
         // The target and its treatment as one change, so one Undo takes both back. What the
         // treatment becomes is worked out for the target as saved: a choice it can't keep goes.
-        await transform(async (b) => {
-          const next = produce(b, (d) => {
-            const c = d.categories.find((x) => x.id === category.id);
-            if (c) apply(c);
-          });
-          const change = treatmentToSave(await api.forecastTreatment(next, category.id, today(), null), treatment);
-          return change ? api.action(next, { type: "setForecastTreatment", categoryId: category.id, treatment: change }) : next;
-        });
+        await saveWithTreatment(transform, category.id, (d) => {
+          const c = d.categories.find((x) => x.id === category.id);
+          if (c) apply(c);
+        }, treatment);
       } else update(apply);
       onOpenChange(false);
       onSaved(has ? t("Updated the target for {name}.", { name: category.name }) : t("Set the target for {name}.", { name: category.name }));
@@ -128,6 +116,15 @@ export function TargetEditor({
       setSaving(false);
     }
   };
+  // A linked loan goal's target is its plan: edited in the planner, never as an amount here.
+  if (isLinked(category))
+    return open ? (
+      <LinkedTarget category={category} budget={budget} onClose={() => onOpenChange(false)} />
+    ) : (
+      <button className="secondary" onClick={() => onOpenChange(true)}>
+        <Pencil size={14} /> {t("Edit plan")}
+      </button>
+    );
   if (!open)
     return (
       <button className="secondary" onClick={() => onOpenChange(true)}>
@@ -161,35 +158,7 @@ export function TargetEditor({
           setChanged(true);
         }}
       />
-      {read?.offer && (
-        <label>
-          {t("Forecast treatment")}
-          <select aria-label={t("Forecast treatment")} value={treatment} onChange={(e) => setTreatment(e.target.value as TreatmentChoice)}>
-            <option value="automatic">{t("Automatic: {choice}", { choice: treatmentName(read.automatic ?? "everyday") })}</option>
-            <option value="everyday">{t("Everyday spending")}</option>
-            <option value="setAside">{t("Money set aside")}</option>
-          </select>
-          <span className="help">{treatmentHelp(read, treatment)}</span>
-        </label>
-      )}
-      {read && !read.offer && (read.stale || (read.saved && read.suppressed)) && (
-        // A choice that's dormant now, or that this target can't keep: said, and reset on Save.
-        <div className="target-treatment" role="group" aria-label={t("Forecast treatment")}>
-          {t("Forecast treatment")}
-          <span className="help">
-            {read.stale
-              ? t("Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.")
-              : treatment === "automatic"
-                ? t("Saving resets it to Automatic.")
-                : treatmentHelp(read, treatment)}
-          </span>
-          {!read.stale && treatment !== "automatic" && (
-            <button type="button" className="link-button" onClick={() => setTreatment("automatic")}>
-              {t("Reset to Automatic")}
-            </button>
-          )}
-        </div>
-      )}
+      <TreatmentField read={read} treatment={treatment} onChange={setTreatment} />
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -249,5 +218,97 @@ export function CategoryNotes({ category, edit }: { category: Category; edit: Ed
         }}
       />
     </label>
+  );
+}
+
+/** A linked loan goal in the target editor's place: its target is the loans' plans, so this opens the planner. */
+function LinkedTarget({ category, budget, onClose }: { category: Category; budget?: Budget; onClose: () => void }) {
+  const actions = useLoanActions();
+  const ids: string[] = Array.isArray(category.goal?.loanAccountIds) ? (category.goal!.loanAccountIds as string[]) : [];
+  const accounts = (budget?.accounts ?? []).filter((a) => ids.includes(a.id));
+  return (
+    <section className="target-editor" aria-label={t("Target for {name}", { name: category.name })}>
+      <div className="target-editor-head">
+        <h3>{t("Edit plan")}</h3>
+      </div>
+      <p className="help">{t("This category's target comes from its loan payment plan. Change the plan to change what it asks for.")}</p>
+      <div className="button-row">
+        {actions && accounts.map((a) => (
+          <button key={a.id} className="primary" onClick={() => { onClose(); actions.plan(a); }}>
+            {accounts.length > 1 ? t("Open planner for {account}", { account: a.name }) : t("Open planner")}
+          </button>
+        ))}
+        <button className="secondary" onClick={onClose}>{t("Close")}</button>
+      </div>
+    </section>
+  );
+}
+
+type Draft = { target: number; goal: Record<string, unknown> } | null;
+
+/**
+ * How the Forecast counts `categoryId`'s target (F11) as it would be saved (`draft`, null when
+ * unchanged), read from the engine while `budget` is given. While a changed amount's read comes
+ * in, the last one stays, so the field doesn't come and go. The target editor and the category
+ * dialog both use it.
+ */
+export function useTreatmentRead(categoryId: string, budget: Budget | undefined, draft: Draft) {
+  const forecast = usePageData<ForecastTreatment>(
+    "forecastTreatment",
+    [categoryId, draft],
+    budget ? (signal) => api.forecastTreatment(budget, categoryId, today(), draft, signal) : null,
+    [budget],
+  );
+  const lastRead = useRef<ForecastTreatment | undefined>(undefined);
+  if (forecast.data) lastRead.current = forecast.data;
+  return budget ? (forecast.data ?? (lastRead.current?.categoryId === categoryId ? lastRead.current : undefined)) : undefined;
+}
+
+/** Saves a target change and its Forecast treatment as one change, so one Undo takes both back.
+ * What the treatment becomes is worked out for the target as saved: a choice it can't keep goes. */
+export async function saveWithTreatment(
+  transform: (fn: (b: Budget) => Promise<Budget>) => Promise<void>,
+  categoryId: string,
+  apply: (d: Budget) => void,
+  treatment: TreatmentChoice,
+) {
+  await transform(async (b) => {
+    const next = produce(b, apply);
+    const change = treatmentToSave(await api.forecastTreatment(next, categoryId, today(), null), treatment);
+    return change ? api.action(next, { type: "setForecastTreatment", categoryId, treatment: change }) : next;
+  });
+}
+
+/** The Forecast treatment's choice, or a dormant or stale one said and reset on Save. */
+export function TreatmentField({ read, treatment, onChange }: { read: ForecastTreatment | undefined; treatment: TreatmentChoice; onChange: (t: TreatmentChoice) => void }) {
+  if (read?.offer)
+    return (
+      <label>
+        {t("Forecast treatment")}
+        <select aria-label={t("Forecast treatment")} value={treatment} onChange={(e) => onChange(e.target.value as TreatmentChoice)}>
+          <option value="automatic">{t("Automatic: {choice}", { choice: treatmentName(read.automatic ?? "everyday") })}</option>
+          <option value="everyday">{t("Everyday spending")}</option>
+          <option value="setAside">{t("Money set aside")}</option>
+        </select>
+        <span className="help">{treatmentHelp(read, treatment)}</span>
+      </label>
+    );
+  if (!read || !(read.stale || (read.saved && read.suppressed))) return null;
+  return (
+    <div className="target-treatment" role="group" aria-label={t("Forecast treatment")}>
+      {t("Forecast treatment")}
+      <span className="help">
+        {read.stale
+          ? t("Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.")
+          : treatment === "automatic"
+            ? t("Saving resets it to Automatic.")
+            : treatmentHelp(read, treatment)}
+      </span>
+      {!read.stale && treatment !== "automatic" && (
+        <button type="button" className="link-button" onClick={() => onChange("automatic")}>
+          {t("Reset to Automatic")}
+        </button>
+      )}
+    </div>
   );
 }

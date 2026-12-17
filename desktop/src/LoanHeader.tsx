@@ -186,7 +186,14 @@ function CategoryLoan({
           )}
         </div>
       )}
-      {!targeted && (
+      {category.goal?.goal_type === "LOAN" ? (
+        // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
+        actions && owed > 0 && (
+          <button className="link-button" onClick={() => actions.plan(account)}>
+            {t("Edit plan")}
+          </button>
+        )
+      ) : !targeted && (
         <button className="link-button" onClick={useAsTarget}>
           {t("Use this payment as target")}
         </button>

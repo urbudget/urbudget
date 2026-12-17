@@ -1363,6 +1363,8 @@ export default function App() {
         <CategoryForm
           initial={dialog.category}
           groups={groups}
+          budget={budget}
+          transform={model.transform}
           month={month}
           currentMonth={thisMonth}
           close={close}

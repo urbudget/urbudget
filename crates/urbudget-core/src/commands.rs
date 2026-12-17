@@ -74,11 +74,6 @@ pub(crate) fn apply_workflow(
             "The calendar month changed. Refresh the Quick assign preview before applying it."
         ));
     }
-    // A preview made on another day is refreshed first (funding.rs reads the day).
-    if let Some(day) = action.get("expectedAsOfDate").and_then(Value::as_str) {
-        crate::calendar::ensure_current(&crate::calendar::CalculationContext::new(&reference, day)
-            .map_err(|_| t!("The date changed. Refresh the preview before applying it."))?, &crate::calendar::local_today())?;
-    }
     let previous = budget
         .extra
         .insert("calculationAsOfMonth".into(), json!(reference));

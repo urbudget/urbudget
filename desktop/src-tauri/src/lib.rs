@@ -135,19 +135,30 @@ fn database_status(db: State<'_, Database>) -> Result<Status, String> {
     db.store()?.status()
 }
 #[tauri::command(async)]
-fn calculate_budget(db: State<'_, Database>, patch: Option<Patch>, month: String, as_of_month: Option<String>) -> Result<Summary, String> {
+fn calculate_budget(db: State<'_, Database>, patch: Option<Patch>, month: String, as_of_month: Option<String>,
+    as_of_date: Option<String>) -> Result<Summary, String> {
     let mut b = db.snapshot(patch)?;
     calculation_context(&mut b, as_of_month.as_deref())?;
+    // The day, for day rules such as a loan minimum past due (funding.rs); never saved.
+    if let Some(day) = as_of_date.filter(|d| as_of_month.as_deref().is_some_and(|m| d.starts_with(m))) {
+        b.extra.insert("calculationAsOfDate".into(), serde_json::json!(day));
+    }
     domain::calculate(&b, &month)
 }
 
 // The window's reference month is ephemeral calculation context, never a saved budget edit.
+// In this month, today's day comes with it, for day rules such as a loan minimum past due
+// (funding.rs), so previews and the budget screen agree.
 fn calculation_context(b: &mut Budget, as_of_month: Option<&str>) -> Result<(), String> {
     if let Some(month) = as_of_month {
         if !domain::valid_month(month) {
             return Err("Invalid calculation reference month.".into());
         }
         b.extra.insert("calculationAsOfMonth".into(), serde_json::json!(month));
+        let today = urbudget_core::calendar::local_today();
+        if today.starts_with(month) {
+            b.extra.insert("calculationAsOfDate".into(), serde_json::json!(today));
+        }
     }
     Ok(())
 }

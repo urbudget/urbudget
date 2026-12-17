@@ -548,6 +548,7 @@ fn run(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 // wall clock rolls over during a large plan. Restore the original metadata below.
                 Some(b.extra.insert("calculationAsOfMonth".into(), expected.clone()))
             } else { None };
+            let original_day = crate::quick_assign::accept_day(&mut b, action)?;
             let selected: HashSet<_> = action["categories"]
                 .as_array()
                 .ok_or_else(|| t!("Select categories"))?
@@ -575,6 +576,7 @@ fn run(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 Some(label),
                 &before,
             );
+            crate::quick_assign::restore_day(&mut b, original_day);
             if let Some(original) = original_reference {
                 match original {
                     Some(value) => { b.extra.insert("calculationAsOfMonth".into(), value); }

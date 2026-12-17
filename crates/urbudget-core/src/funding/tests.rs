@@ -308,3 +308,27 @@ fn clients_ask_with_a_day_and_a_preview_from_another_day_is_refused() {
         "mode": "underfunded", "categories": ["auto"], "limitToAvailable": true, "expectedAsOfDate": "2000-01-01"}}), &month);
     assert_eq!(stale.err().as_deref(), Some("The date changed. Refresh the preview before applying it."));
 }
+
+#[test]
+fn quick_assign_applied_directly_checks_the_preview_day_and_keeps_no_day() {
+    // The desktop applies through workflows::apply, without commands.rs, on the real calendar.
+    let mut b = budget("2027-02");
+    b.extra.remove("calculationAsOfMonth");
+    b.extra.remove("calculationAsOfDate");
+    let month = crate::engine::current_month();
+    let today = crate::calendar::local_today();
+    let action = |day: &str| json!({"type": "autoAssign", "month": month, "mode": "underfunded", "categories": ["auto"],
+        "limitToAvailable": false, "expectedAsOfMonth": month, "expectedAsOfDate": day});
+    let yesterday = crate::calendar::parse_date(&today).unwrap().pred_opt().unwrap().format("%Y-%m-%d").to_string();
+    for stale in [yesterday.as_str(), "2000-01-01", "not a day"] {
+        // Yesterday in last month fails the month check first, which asks for a refresh too.
+        let refused = crate::workflows::apply(b.clone(), &action(stale)).err().unwrap();
+        assert!(refused.starts_with("The date changed") || refused.starts_with("The calendar month changed"), "{refused}");
+    }
+    let applied = crate::workflows::apply(b.clone(), &action(&today)).unwrap();
+    assert!(!applied.extra.contains_key("calculationAsOfDate"));
+    assert!(!applied.extra.contains_key("calculationAsOfMonth"));
+    // The preview reports the day it used, which is what the client sends back.
+    let preview = crate::quick_assign::underfunded_preview(&b, &month, &["auto".into()], false, Some(&month)).unwrap();
+    assert_eq!(preview.as_of_date.as_deref(), Some(today.as_str()));
+}

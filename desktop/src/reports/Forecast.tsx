@@ -24,9 +24,39 @@ type Event = {
   spending: number;
   /** Money out with no category, not taken from Unassigned on purpose. */
   needsCategory?: boolean;
+  /** A scheduled payment already due and not entered: its original due date (the earliest of
+   * `count`), while `date` is the first future day it's counted on. */
+  dueDate?: string;
+  count?: number;
 };
-/** A bill from a target on its due date (with its category), or income on payday. */
-type Planned = { date: string; amount: number; categoryId?: string };
+/** A bill from a target on its due date (with its category), income on payday, or a planned
+ * loan payment: what entered and scheduled payments leave of an installment (funding.rs). */
+type Planned = {
+  date: string;
+  amount: number;
+  categoryId?: string;
+  kind?: "bill" | "income" | "loan";
+  loanAccountId?: string;
+  /** The original due date when `date` isn't it. */
+  dueDate?: string;
+  sourceAccountId?: string;
+  count?: number;
+};
+/** Unentered money already due: a schedule's occurrences or a loan's installments, grouped (B02). */
+export type DueNow = {
+  kind: "schedule" | "loan";
+  scheduleId?: string;
+  loanAccountId?: string;
+  payee: string;
+  accountId: string;
+  categoryId?: string;
+  amount: number;
+  dueDate: string;
+  latest: string;
+  count: number;
+  /** The first future day it's counted on; none when it isn't (income, or a forecast ending today). */
+  date?: string;
+};
 /** What the forecast assumes beyond the known transactions (the engine's ahead.rs). */
 export type Ahead = {
   /** Everyday spending a month, spread evenly over each day. */
@@ -58,7 +88,7 @@ const NO_AHEAD: Ahead = {
   everyday: 0, suggested: 0, everydaySource: "none", everydayTyped: false, historyMonths: 0, historySpending: 0, covered: 0, income: 0,
   incomeMonthly: 0, incomeSource: "none", payday: null, paydayTyped: false, wholeBudget: false, planned: [], change: [],
 };
-type ForecastData = { balances: Record<string, number>; events: Event[]; recentSpending: number; ahead?: Ahead };
+type ForecastData = { balances: Record<string, number>; events: Event[]; recentSpending: number; ahead?: Ahead; dueNow?: DueNow[]; incomplete?: boolean };
 /** A line of Coming up: a known transaction, or a planned bill or income. */
 type Row = { date: string; amount: number; event?: Event; planned?: Planned };
 const ROW = 37;
@@ -111,7 +141,7 @@ export function projection(data: ForecastData, accounts: Set<string>, start: str
   ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.amount - a.amount));
   let running = opening;
   const balances = rows.map((r) => (running += r.amount));
-  return { ids, events, rows, opening, ahead, days, knownLine, balances };
+  return { ids, events, rows, opening, ahead, days, knownLine, balances, dueNow: data.dueNow ?? [], incomplete: !!data.incomplete };
 }
 /**
  * The balance each day: the known one with what the forecast assumes added. With `monthly` of
@@ -207,6 +237,35 @@ function incomeHelp(a: Ahead) {
   return `${from} ${a.payday ? t("It arrives on the {day}.", { day: dayName(a.payday) }) : t("Spread over the month until you choose a payday.")}`;
 }
 const dayName = (day: number) => (getLanguage() === "en" ? ordinal(day) : String(day));
+/** "due 17 Dec", or "3 due since 10 Oct" for several. */
+const dueLabel = (date: string, count: number) =>
+  count > 1 ? tn(count, "{count} due since {date}", "{count} due since {date}", { date: formatDate(date) }) : t("due {date}", { date: formatDate(date) });
+
+/**
+ * What is due today or overdue and not entered (B02): each schedule's and loan's, with its
+ * original due date, and whether the line counts it on the first future day. Today's balance is
+ * the actual one; nothing here is backdated.
+ */
+function DueNowList({ items, name, category }: { items: DueNow[]; name: (id: string) => string; category: (id?: string | null) => string }) {
+  if (!items.length) return null;
+  return (
+    <ul className="due-now-list">
+      {items.map((d) => (
+        <li key={`${d.kind}-${d.scheduleId ?? d.loanAccountId}-${d.dueDate}`}>
+          <span>
+            <strong>{d.kind === "loan" ? (d.payee || name(d.loanAccountId ?? "")) : d.payee || category(d.categoryId) || t("No payee")}</strong>
+            <span className="muted">{` · ${dueLabel(d.dueDate, d.count)}`}</span>
+          </span>
+          <span className={`num${d.amount < 0 ? "" : " positive"}`}>{money(d.amount)}</span>
+          <span className="muted">
+            {d.date ? t("Counted on {date}", { date: formatDate(d.date) })
+              : d.amount > 0 ? t("Not counted until it's entered") : t("Not counted: the forecast ends today")}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /**
  * Where the money in budget accounts is heading: today's balance, every transaction already
@@ -416,6 +475,14 @@ export function Forecast({
         </div>
         </Held>
       </Panel>
+      {(view.dueNow.length > 0 || view.incomplete) && (
+        <Panel title={t("Due now")} aside={<span className="muted">{t("Not entered yet")}</span>}>
+          <Held when={held}>
+            <DueNowList items={view.dueNow} name={name} category={category} />
+            {view.incomplete && <p className="notice warning" role="status">{t("A planned loan couldn't be projected, so its payments are missing here.")}</p>}
+          </Held>
+        </Panel>
+      )}
       <Panel
         title={t("Coming up")}
         aside={<span className="muted">{tn(view.rows.length, "{count} transactions", "{count} transactions")}</span>}
@@ -450,9 +517,10 @@ export function Forecast({
                     <tr data-picked={point.selected === r.date} key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
                       <td><button className="link-button" onClick={() => point.onSelect(r.date)}>{formatDate(r.date)}</button></td>
                       <td>
-                        {e ? (e.payee || t("No payee")) : p?.categoryId ? category(p.categoryId) : t("Income")}
+                        {e ? (e.payee || t("No payee")) : p?.kind === "loan" ? name(p.loanAccountId ?? "") : p?.categoryId ? category(p.categoryId) : t("Income")}
                         {e ? (!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>)
-                          : <span className="muted">{` · ${p?.categoryId ? t("target") : t("expected")}`}</span>}
+                          : <span className="muted">{` · ${p?.kind === "loan" ? t("planned loan payment") : p?.categoryId ? t("target") : t("expected")}`}</span>}
+                        {(e?.dueDate ?? p?.dueDate) && <span className="warning-text">{` · ${dueLabel(e?.dueDate ?? p!.dueDate!, e?.count ?? p?.count ?? 1)}`}</span>}
                       </td>
                       <td>{e ? name(e.accountId) : ""}</td>
                       <td>{e ? (e.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : e.categoryId ? category(e.categoryId)

@@ -14,6 +14,9 @@ import {
   X,
 } from "lucide-react";
 import { TargetFields, type TargetMonthContext } from "./TargetFields";
+import { saveWithTreatment, savedTreatment, TreatmentField, useTreatmentRead } from "./TargetEditor";
+import type { TreatmentChoice } from "./forecastTreatment";
+import { isLinked } from "./effectiveTarget";
 import { FormHelpButton } from "./GuideTour";
 import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
@@ -466,6 +469,8 @@ export function CategoryForm({
   groups,
   close,
   save,
+  budget,
+  transform,
   month,
   currentMonth,
 }: {
@@ -473,6 +478,9 @@ export function CategoryForm({
   groups: string[];
   close: () => void;
   save: (c: Category) => void;
+  /** With both, an existing category's target offers how the Forecast counts it (F11), saved with it in one change. */
+  budget?: Budget;
+  transform?: (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
 } & TargetMonthContext) {
   const [name, setName] = useState(initial?.name ?? "");
   const [group, setGroup] = useState(
@@ -494,6 +502,19 @@ export function CategoryForm({
     editableAmount(initial?.target ?? 0),
   );
   const [error, setError] = useState("");
+  const [treatment, setTreatment] = useState<TreatmentChoice>(initial ? savedTreatment(initial) : "automatic");
+  const [saving, setSaving] = useState(false);
+  // The target as it would be saved, for the treatment's read: none while unfinished or unchanged.
+  const typed = (() => {
+    try {
+      return target.trim() ? evaluateAmount(target) : 0;
+    } catch {
+      return null;
+    }
+  })();
+  const draft = typed === null || typed <= 0 || (typed === initial?.target && !goalChanged) ? null : { target: typed, goal: { ...goal, goal_target: typed * 10 } };
+  const linked = isLinked(initial ?? { goal } as Category);
+  const read = useTreatmentRead(initial?.id ?? "", initial && transform && !linked ? budget : undefined, draft);
   return (
     <Modal
       title={initial ? t("Edit category") : t("New category")}
@@ -507,7 +528,7 @@ export function CategoryForm({
             if (!name.trim() || !group.trim())
               throw new Error(t("Enter a category name and group."));
             if (amount < 0) throw new Error(t("Targets cannot be negative."));
-            save({
+            const category: Category = {
               ...initial,
               id: initial?.id ?? id(),
               name: name.trim(),
@@ -519,7 +540,17 @@ export function CategoryForm({
                 amount === initial?.target && !goalChanged
                   ? initial?.goal
                   : { ...goal, goal_target: amount * 10 },
-            });
+            };
+            const saved = initial ? savedTreatment(initial) : "automatic";
+            if (initial && transform && read && (treatment !== saved || saved !== "automatic")) {
+              setSaving(true);
+              saveWithTreatment(transform, category.id, (d) => {
+                const index = d.categories.findIndex((c) => c.id === category.id);
+                if (index >= 0) d.categories[index] = category;
+              }, treatment)
+                .then(close, (e) => setError(errorText(e)))
+                .finally(() => setSaving(false));
+            } else save(category);
           } catch (e) {
             setError(String(e));
           }
@@ -551,19 +582,28 @@ export function CategoryForm({
               ))}
             </datalist>
           </label>
-          <label>
-            {t("Target amount")}
-            <input
-              inputMode="decimal"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-            />
-          </label>
+          {!linked && (
+            <label>
+              {t("Target amount")}
+              <input
+                inputMode="decimal"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+              />
+            </label>
+          )}
         </div>
-        <p className="help">
-          {t("A target helps you plan. Set it to zero if you prefer to decide as you go.")}
-        </p>
-        <TargetFields
+        {linked ? (
+          // A linked loan goal's target is its plan, edited in the planner; saving keeps it.
+          <p className="help">
+            {t("This category's target comes from its loan payment plan. Change the plan to change what it asks for.")}
+          </p>
+        ) : (
+          <p className="help">
+            {t("A target helps you plan. Set it to zero if you prefer to decide as you go.")}
+          </p>
+        )}
+        {!linked && <TargetFields
           goal={goal}
           month={month}
           currentMonth={currentMonth}
@@ -572,7 +612,8 @@ export function CategoryForm({
             setGoal(g);
             setGoalChanged(true);
           }}
-        />
+        />}
+        <TreatmentField read={read} treatment={treatment} onChange={setTreatment} />
         <label>
           {t("Category notes")}
           <textarea
@@ -594,7 +635,7 @@ export function CategoryForm({
           <button type="button" className="secondary" onClick={close}>
             {t("Cancel")}
           </button>
-          <button className="primary">
+          <button className="primary" disabled={saving}>
             {initial ? t("Update category") : t("Add category")}
           </button>
         </div>

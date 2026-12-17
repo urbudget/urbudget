@@ -671,7 +671,40 @@ export type Summary = {
      * date in this month ("by October 1st"). Absent when it's needed over the month. */
     targetDue?: { date: string; monthly: boolean };
     upcoming?: number;
+    /** A linked loan goal's target, which its stored amount (0) can't say (funding.rs). */
+    effectiveTarget?: EffectiveTarget;
   }[];
+};
+/** Part of a linked goal's queue: an earlier unpaid minimum, this month's minimum, a scheduled extra or the plan's unscheduled extra. */
+export type FundingPart = "arrears" | "required" | "scheduledExtra" | "extra";
+/** A linked loan goal's month (crates/urbudget-core/src/funding.rs EffectiveTarget). */
+export type EffectiveTarget = {
+  kind: "loan";
+  /** This month's installments, capped at payoff, kept after payment. */
+  amount: number;
+  loanIds: string[];
+  active: boolean;
+  snoozed: boolean;
+  edit: "plan";
+  paid: number;
+  arrears: number;
+  required: number;
+  scheduledExtra: number;
+  unscheduledExtra: number;
+  otherScheduled: number;
+  /** A later month: what its money holds for earlier months, the first of their due dates, and what's free. */
+  heldForEarlier: number;
+  heldUntil?: string;
+  free: number;
+  unmetRequired: number;
+  unmetOptional: number;
+  overdue: boolean;
+  queue: { loanAccountId: string; dueDate: string; part: FundingPart; amount: number; reserved: number }[];
+  loans: { loanAccountId: string; dueDate?: string; cost: number; paid: number; open: number; reserved: number; paidOff: boolean }[];
+  /** Only for the month asked for. */
+  removableSurplus?: number;
+  review?: "membership" | "unavailable";
+  incomplete?: boolean;
 };
 export const id = () => crypto.randomUUID();
 export const today = () => {
