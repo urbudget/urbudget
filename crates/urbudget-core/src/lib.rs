@@ -19,6 +19,7 @@ pub mod engine;
 pub mod flex;
 pub mod forecast_treatment;
 pub mod format;
+pub mod funding;
 pub mod fresh_start;
 pub mod guide;
 pub mod i18n;

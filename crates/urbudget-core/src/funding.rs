@@ -1,0 +1,819 @@
+//! One funding result for linked loan goals and dated bills (plan sections 8.5 and 9.7).
+//!
+//! - **Effective target.** A category whose goal is `LOAN` stores `target: 0`; what it asks for
+//!   comes from its loans' plans. `Loans` works it out for the engine, month by month, before the
+//!   stored-zero shortcuts in `targets.rs` can skip it: the month's cost (the installment, capped
+//!   at payoff, kept after it is paid), what is paid, the open minimums, earlier arrears, scheduled
+//!   and unscheduled extra, and what the category's money covers of each, in due order.
+//! - **One queue.** A category's loans share one queue: earlier uncovered minimums and still-open
+//!   scheduled payments, then this month's minimums and scheduled extras by due date (ties by loan
+//!   ID), then unscheduled extras. Money is allocated down it once, so two loans never claim the
+//!   same cash. A later month first holds its money for earlier months' open commitments.
+//! - **Snooze** drops this month's unscheduled extra only. Minimums, arrears, scheduled payments
+//!   and overspending are still funded.
+//! - **Removable surplus** is worked out only for the month asked for: what of this month's
+//!   assignment the full plan, earlier reservations and schedules don't need. Pure carry is never
+//!   removable. Reduce Overfunding uses the same figure (`removable`).
+//! - **Reservations** (`reservations`): the immutable result by occurrence for bills and widgets.
+//!   Each outflow due through a day, with its category's money allocated in due order: funded,
+//!   short (with the gap) or unknown, and the evidence behind it.
+//! - **Forecast** (`loan_projection`): each planned installment's cash beyond what is already
+//!   entered or scheduled, once.
+//!
+//! A month-only context (no day) uses month rules alone: nothing is overdue within the month.
+use crate::calendar::{self, CalculationContext};
+use crate::domain::*;
+use crate::loan_records::{self, keys, LoanRecord, LoanState, PayoffPlan};
+use crate::loan_timeline::{self, Installment, Timeline};
+use crate::occurrences::{self, Key, Source};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// The loans a category's `LOAN` goal names, when it has one.
+pub fn linked_loans(c: &Category) -> Option<Vec<String>> {
+    let goal = c.extra.get("goal").filter(|g| g["goal_type"] == keys::GOAL_TYPE_LOAN)?;
+    Some(goal.get(keys::LOAN_ACCOUNT_IDS).and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned)).collect())
+}
+
+/// Whether a category's target comes from linked loans rather than its stored amount.
+pub fn is_linked(c: &Category) -> bool {
+    linked_loans(c).is_some()
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TargetKind {
+    /// A `LOAN` goal: the plans of its loans.
+    #[default]
+    Loan,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditAction {
+    /// Edit the loan's plan, not an amount on the category.
+    #[default]
+    Plan,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Review {
+    /// The goal's loans differ from the plans that fund from this category.
+    Membership,
+    /// A member's plan can't be read or laid out.
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Part {
+    /// A minimum from an earlier month still unpaid.
+    Arrears,
+    /// This month's minimum.
+    Required,
+    /// The part of a still-open scheduled payment beyond the minimum.
+    ScheduledExtra,
+    /// The plan's extra with no schedule: optional, and snoozable.
+    Extra,
+}
+
+impl Part {
+    fn protected(self) -> bool {
+        self != Part::Extra
+    }
+}
+
+/// One open amount in a category's queue, and what its money covers of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueItem {
+    pub loan_account_id: String,
+    pub due_date: String,
+    pub part: Part,
+    pub amount: i64,
+    pub reserved: i64,
+}
+
+/// One loan's share of its category's month.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoanShare {
+    pub loan_account_id: String,
+    /// The earliest open due date in the queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    /// This month's installment, capped at payoff.
+    pub cost: i64,
+    /// Credited to this month's installment so far.
+    pub paid: i64,
+    /// Open in the queue, and what the category covers of it.
+    pub open: i64,
+    pub reserved: i64,
+    pub paid_off: bool,
+}
+
+/// What a category's target is when the stored amount can't say: a linked loan goal.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveTarget {
+    pub kind: TargetKind,
+    /// This month's cost: the installments due in it, capped at payoff, kept after payment.
+    pub amount: i64,
+    pub loan_ids: Vec<String>,
+    /// Whether the plan asks for anything this month or has anything open.
+    pub active: bool,
+    pub snoozed: bool,
+    pub edit: EditAction,
+    /// Credited to this month's installments.
+    pub paid: i64,
+    /// Open amounts: earlier minimums, this month's minimums, scheduled and unscheduled extra.
+    pub arrears: i64,
+    pub required: i64,
+    pub scheduled_extra: i64,
+    pub unscheduled_extra: i64,
+    /// Scheduled outflows in the category that aren't the loans' payments.
+    pub other_scheduled: i64,
+    /// A later month: what its money holds for earlier months' commitments, the first of their
+    /// due dates, and what is free after that.
+    pub held_for_earlier: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_until: Option<String>,
+    pub free: i64,
+    /// What the category's money leaves uncovered of the minimums and scheduled payments, and of
+    /// the unscheduled extra.
+    pub unmet_required: i64,
+    pub unmet_optional: i64,
+    /// A minimum is past due (as of the day, or from an earlier month without one).
+    pub overdue: bool,
+    pub queue: Vec<QueueItem>,
+    pub loans: Vec<LoanShare>,
+    /// What of this month's assignment can be removed safely; only for the month asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removable_surplus: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
+}
+
+/// The figures a linked category's row takes from its loans for one month.
+pub(crate) struct LoanMonth {
+    pub needed: i64,
+    pub cost: i64,
+    pub funded: i64,
+    pub target_due: Option<TargetDue>,
+    pub effective: EffectiveTarget,
+}
+
+impl LoanMonth {
+    pub(crate) fn funding(&self) -> crate::targets::Funding {
+        crate::targets::Funding {
+            needed: self.needed,
+            required: self.cost,
+            month_target: self.cost,
+            period: (self.cost > 0).then_some(TargetPeriod { funded: self.funded, total: self.cost }),
+        }
+    }
+    /// Snoozed shows only while nothing protected is left uncovered.
+    pub(crate) fn snoozed(&self) -> bool {
+        self.effective.snoozed && self.effective.unmet_required == 0
+    }
+}
+
+struct Member {
+    loan: String,
+    record: LoanRecord,
+    plan: PayoffPlan,
+}
+
+struct Group {
+    ids: Vec<String>,
+    members: Vec<Member>,
+    review: Option<Review>,
+    incomplete: bool,
+}
+
+/// The engine's per-calculation index of linked categories. Built only when a budget has one.
+pub(crate) struct Loans {
+    small: Budget,
+    groups: HashMap<usize, Group>,
+    as_of_month: String,
+    as_of_date: Option<String>,
+    /// Schedules that aren't paused: a paused one's occurrences cover nothing.
+    live: HashSet<String>,
+    cache: HashMap<(String, String), Option<Timeline>>,
+}
+
+/// What a loan's timelines need of a budget: its accounts, the loan-related transactions and the
+/// loan, schedule and Fresh Start records. Replaying a loan then never walks unrelated rows.
+fn subset(b: &Budget, loans: &HashSet<String>) -> Budget {
+    let touches = |t: &Transaction| loans.contains(&t.account_id)
+        || t.transfer_account_id.as_ref().is_some_and(|p| loans.contains(p))
+        || t.extra.contains_key(keys::LOAN_ALLOCATIONS) || t.extra.contains_key(keys::LOAN_CHARGE)
+        || t.splits.iter().any(|s| crate::ledger::transfer(s).is_some_and(|p| loans.contains(p))
+            || s.extra.contains_key(keys::LOAN_ALLOCATIONS) || s.extra.contains_key(keys::LOAN_CHARGE));
+    let mut extra = Map::new();
+    for key in [keys::LOANS, "schedules", "freshStartHistory"] {
+        if let Some(v) = b.extra.get(key) {
+            extra.insert(key.into(), v.clone());
+        }
+    }
+    Budget {
+        extra,
+        schema_version: b.schema_version,
+        name: b.name.clone(),
+        currency: b.currency.clone(),
+        accounts: b.accounts.clone(),
+        categories: b.categories.clone(),
+        transactions: b.transactions.iter().filter(|t| touches(t)).cloned().collect(),
+        assignments: vec![],
+    }
+}
+
+/// `YYYY-MM-DD` of the last day of `month`.
+fn month_end(month: &str) -> Option<String> {
+    calendar::parse_month(month).ok().map(|d| calendar::month_end(d).to_string())
+}
+
+fn snoozed_in(c: &Category, month: &str) -> bool {
+    c.extra.get("goal").and_then(|g| g["goal_snoozed_at"].as_str()).is_some_and(|d| d.starts_with(month))
+}
+
+/// An installment's open parts: minimum, scheduled extra and unscheduled extra.
+fn open_parts(inst: &Installment, schedule_live: bool) -> (i64, i64, i64) {
+    let required = inst.required_remaining().max(0);
+    let extra = inst.extra_remaining().max(0);
+    let scheduled = inst.occurrence.as_ref()
+        .filter(|o| schedule_live && !o.posted && !o.skipped)
+        .map_or(0, |o| (o.amount - o.covered).max(0));
+    let scheduled_extra = extra.min((scheduled - required).max(0));
+    (required, scheduled_extra, extra - scheduled_extra)
+}
+
+impl Loans {
+    /// The index for `b`, or None when no category has a linked goal.
+    pub(crate) fn new(b: &Budget, as_of_month: &str, as_of_date: Option<&str>) -> Option<Self> {
+        let linked: Vec<(usize, Vec<String>)> = b.categories.iter().enumerate()
+            .filter_map(|(i, c)| linked_loans(c).map(|ids| (i, ids))).collect();
+        if linked.is_empty() {
+            return None;
+        }
+        let linked_ids: HashSet<&str> = linked.iter().map(|(i, _)| b.categories[*i].id.as_str()).collect();
+        let mut loans: HashSet<String> = linked.iter().flat_map(|(_, ids)| ids.iter().cloned()).collect();
+        for raw in b.extra.get(keys::LOANS).and_then(Value::as_array).into_iter().flatten() {
+            if raw.get("categoryId").and_then(Value::as_str).is_some_and(|c| linked_ids.contains(c)) {
+                if let Some(account) = raw.get("accountId").and_then(Value::as_str) {
+                    loans.insert(account.to_owned());
+                }
+            }
+        }
+        let small = subset(b, &loans);
+        let entries = loan_records::read_loans(&small);
+        let mut groups = HashMap::new();
+        for (index, ids) in linked {
+            let cat = &b.categories[index];
+            let expected: BTreeSet<&str> = entries.iter()
+                .filter_map(|e| e.record.as_ref())
+                .filter(|r| r.category_id == cat.id && r.payoff_plan.as_ref().is_some_and(|p| p.fund_from_category))
+                .map(|r| r.account_id.as_str()).collect();
+            let named: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+            let mut group = Group { ids: ids.clone(), members: vec![], review: None, incomplete: false };
+            if expected != named || named.is_empty() {
+                group.review = Some(Review::Membership);
+            } else {
+                for loan in &ids {
+                    let mut found = entries.iter().filter(|e| e.account_id.as_deref() == Some(loan.as_str()));
+                    let entry = found.next().filter(|_| found.next().is_none());
+                    match entry.and_then(|e| Some((e.record.clone()?, e.plan()?.clone()))) {
+                        Some((record, plan)) => group.members.push(Member { loan: loan.clone(), record, plan }),
+                        None => group.incomplete = true,
+                    }
+                }
+                if group.members.is_empty() {
+                    group.review = Some(Review::Unavailable);
+                }
+            }
+            groups.insert(index, group);
+        }
+        let live = crate::schedules::read(&small).unwrap_or_default().into_iter()
+            .filter(|s| !s.paused).map(|s| s.id).collect();
+        Some(Self {
+            small,
+            live,
+            groups,
+            as_of_month: as_of_month.to_owned(),
+            as_of_date: as_of_date.filter(|d| d.starts_with(as_of_month)).map(str::to_owned),
+            cache: HashMap::new(),
+        })
+    }
+
+    /// Whether `c` is a linked category this index answers for.
+    pub(crate) fn has(&self, c: usize) -> bool {
+        self.groups.contains_key(&c)
+    }
+
+    /// The linked category `c`'s figures in `month`, from its row's money. `removable` works out
+    /// the removable surplus too (the month asked for only).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn month(&mut self, cat: &Category, c: usize, month: &str, assigned: i64, available: i64,
+        upcoming: i64, removable: bool) -> Option<LoanMonth> {
+        let Self { small, groups, as_of_month, as_of_date, live, cache } = self;
+        let group = groups.get(&c)?;
+        let mut effective = EffectiveTarget {
+            loan_ids: group.ids.clone(),
+            snoozed: snoozed_in(cat, month),
+            review: group.review,
+            incomplete: group.incomplete,
+            ..Default::default()
+        };
+        let quiet = |mut effective: EffectiveTarget| {
+            effective.removable_surplus = removable.then(|| 0);
+            Some(LoanMonth { needed: 0, cost: 0, funded: 0, target_due: None, effective })
+        };
+        if group.review.is_some() {
+            return quiet(effective);
+        }
+        let Some(through) = month_end(month) else { return quiet(effective) };
+        let future = month > as_of_month.as_str();
+        // (part, loan, due, amount, month): every open amount through `month`.
+        let mut items: Vec<(Part, String, String, i64)> = vec![];
+        let mut earlier: Vec<(String, i64)> = vec![];
+        let mut cost = 0i64;
+        let mut paid = 0i64;
+        let mut shares = vec![];
+        let mut linked_open = 0i64;
+        for m in &group.members {
+            let key = (m.loan.clone(), through.clone());
+            let timeline = cache.entry(key)
+                .or_insert_with(|| loan_timeline::build(small, &m.record, &m.plan, &through).ok());
+            let Some(t) = timeline.as_ref() else {
+                effective.incomplete = true;
+                continue;
+            };
+            let schedule_live = m.plan.linked_schedule_id.as_ref().is_some_and(|id| live.contains(id));
+            let owed = t.owed().max(0);
+            let mut cap = owed;
+            let mut share = LoanShare { loan_account_id: m.loan.clone(), ..Default::default() };
+            for inst in t.installments.iter().filter(|i| i.due_date.get(..7).is_some_and(|k| k <= month)) {
+                let key = &inst.due_date[..7];
+                if key == month {
+                    let whole = inst.required + inst.planned_extra;
+                    share.paid += inst.credited();
+                    share.cost += whole.min((owed + inst.credited()).max(0));
+                }
+                if let Some(o) = inst.occurrence.as_ref().filter(|o| schedule_live && !o.posted && !o.skipped && o.scheduled_date.starts_with(month)) {
+                    linked_open += (o.amount - o.covered).max(0);
+                }
+                let (required, scheduled_extra, extra) = open_parts(inst, schedule_live);
+                // Open amounts never pass what is owed, in due order.
+                let mut push = |items: &mut Vec<(Part, String, String, i64)>, part: Part, amount: i64| {
+                    let amount = amount.min(cap);
+                    cap -= amount;
+                    if amount > 0 {
+                        items.push((part, m.loan.clone(), inst.due_date.clone(), amount));
+                    }
+                };
+                let before_as_of = key < as_of_month.as_str();
+                if key < month {
+                    // Earlier months: an unscheduled extra lapses with its month, unless it is still
+                    // ahead of the as-of month (a later month holds money for it).
+                    let lapsed = before_as_of || !future;
+                    let first = items.len();
+                    push(&mut items, if lapsed { Part::Arrears } else { Part::Required }, required);
+                    push(&mut items, Part::ScheduledExtra, scheduled_extra);
+                    if !lapsed && !snoozed_in(cat, key) {
+                        push(&mut items, Part::Extra, extra);
+                    }
+                    if future {
+                        // Held by a later month, not part of its own request.
+                        for (_, _, due, amount) in items.drain(first..) {
+                            earlier.push((due, amount));
+                        }
+                    }
+                } else {
+                    push(&mut items, Part::Required, required);
+                    push(&mut items, Part::ScheduledExtra, scheduled_extra);
+                    let before = items.len();
+                    push(&mut items, Part::Extra, extra);
+                    effective.unscheduled_extra += items[before..].iter().map(|i| i.3).sum::<i64>();
+                    if effective.snoozed {
+                        // Snooze drops this month's unscheduled extra from the request only.
+                        items.truncate(before);
+                    }
+                }
+            }
+            share.paid_off = owed == 0;
+            cost += share.cost;
+            paid += share.paid;
+            shares.push(share);
+        }
+        items.sort_by(|a, b| (!a.0.protected(), &a.2, &a.1, a.0).cmp(&(!b.0.protected(), &b.2, &b.1, b.0)));
+        let held: i64 = earlier.iter().map(|(_, n)| n).sum();
+        let reserve = if future { available.max(0).min(held) } else { 0 };
+        let pool = available - reserve;
+        let other = (upcoming - linked_open).max(0);
+        let mut left = pool.max(0);
+        let mut queue = vec![];
+        for (part, loan, due, amount) in items {
+            let reserved = amount.min(left);
+            left -= reserved;
+            queue.push(QueueItem { loan_account_id: loan, due_date: due, part, amount, reserved });
+        }
+        let request: i64 = queue.iter().map(|q| q.amount).sum();
+        let sum = |pick: &dyn Fn(&QueueItem) -> bool, value: &dyn Fn(&QueueItem) -> i64| -> i64 {
+            queue.iter().filter(|q| pick(q)).map(value).sum()
+        };
+        effective.arrears = sum(&|q| q.part == Part::Arrears, &|q| q.amount);
+        effective.required = sum(&|q| q.part == Part::Required, &|q| q.amount);
+        effective.scheduled_extra = sum(&|q| q.part == Part::ScheduledExtra, &|q| q.amount);
+        effective.unmet_required = sum(&|q| q.part.protected(), &|q| q.amount - q.reserved);
+        effective.unmet_optional = sum(&|q| !q.part.protected(), &|q| q.amount - q.reserved);
+        let reserved_now = sum(&|q| q.due_date.starts_with(month), &|q| q.reserved);
+        for share in &mut shares {
+            let mine = |q: &&QueueItem| q.loan_account_id == share.loan_account_id;
+            share.open = queue.iter().filter(mine).map(|q| q.amount).sum();
+            share.reserved = queue.iter().filter(mine).map(|q| q.reserved).sum();
+            share.due_date = queue.iter().filter(mine).map(|q| q.due_date.clone()).min();
+        }
+        let funded = cost.min(paid + reserved_now).max(0);
+        let day_overdue = as_of_date.as_deref().filter(|_| month == as_of_month.as_str()).is_some_and(|day|
+            queue.iter().any(|q| q.part == Part::Required && q.due_date.as_str() < day));
+        effective.overdue = effective.arrears > 0 || day_overdue;
+        effective.amount = cost;
+        effective.paid = paid;
+        effective.other_scheduled = other;
+        effective.held_for_earlier = reserve;
+        effective.held_until = earlier.iter().map(|(d, _)| d.clone()).min().filter(|_| reserve > 0);
+        effective.free = if future { pool } else { available };
+        effective.active = cost > 0 || !queue.is_empty();
+        let target_due = queue.iter().map(|q| q.due_date.clone()).min()
+            .map(|date| TargetDue { date, monthly: false });
+        if removable {
+            // The full plan, snooze or not, the earlier months' reservation and other schedules.
+            let unsnoozed = if effective.snoozed { effective.unscheduled_extra } else { 0 };
+            let protect = reserve + request + unsnoozed + other;
+            effective.removable_surplus = Some((available - protect).clamp(0, assigned.max(0)));
+        }
+        effective.queue = queue;
+        effective.loans = shares;
+        Some(LoanMonth { needed: (request + other - pool).max(0), cost, funded, target_due, effective })
+    }
+}
+
+/// What Reduce Overfunding can take from a linked category in the month its summary is for.
+pub fn removable(row: &CategorySummary) -> Option<i64> {
+    row.effective_target.as_ref().and_then(|e| e.removable_surplus)
+}
+
+/// Limited Underfunded's requests for a linked category, each cumulative over the category's
+/// Assigned: (stage, due date, amount). Stage 0 is the deficit alone, and the category stays in
+/// later stages; stage 1 covers arrears, minimums and scheduled payments by due date. The last
+/// amount is the whole request with unscheduled extras, for the pass after card payments.
+pub(crate) fn underfunded_requests(row: &CategorySummary) -> Option<(Vec<(u8, String, i64)>, i64)> {
+    let e = row.effective_target.as_ref()?;
+    let deficit = (-row.available).max(0);
+    let pool = if e.held_for_earlier > 0 { e.free } else { row.available }.max(0);
+    let mut out = vec![];
+    if deficit > 0 {
+        out.push((0, String::new(), deficit));
+    }
+    let mut cumulative = 0i64;
+    for q in e.queue.iter().filter(|q| q.part.protected()) {
+        cumulative += q.amount;
+        out.push((1, q.due_date.clone(), deficit + (cumulative - pool).max(0)));
+    }
+    if e.other_scheduled > 0 {
+        cumulative += e.other_scheduled;
+        let last = e.queue.iter().map(|q| q.due_date.clone()).max().unwrap_or_default();
+        out.push((1, last, deficit + (cumulative - pool).max(0)));
+    }
+    let optional: i64 = e.queue.iter().filter(|q| !q.part.protected()).map(|q| q.amount).sum();
+    Some((out, deficit + (cumulative + optional - pool).max(0)))
+}
+
+/// A loan's funding today, for `LoanRead`: (funded, remaining). Funded is what is paid on its
+/// current installment plus what its category holds for it; remaining is what is still open and
+/// not covered.
+pub fn loan_share(b: &Budget, context: &CalculationContext, loan: &str) -> Option<(i64, i64)> {
+    let summary = crate::engine::calculate_in(b, &context.as_of_month, context).ok()?;
+    summary.categories.iter().filter_map(|r| r.effective_target.as_ref())
+        .flat_map(|e| e.loans.iter())
+        .find(|s| s.loan_account_id == loan)
+        .map(|s| (s.paid + s.reserved, (s.open - s.reserved).max(0)))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reservations by occurrence
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    Funded,
+    Short,
+    Unknown,
+}
+
+/// What a status rests on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Evidence {
+    /// Nothing left to pay.
+    Paid,
+    /// The category's money in the as-of month.
+    Available,
+    /// Money carried from the as-of month covers it.
+    Carry,
+    /// An assignment in its month.
+    Assignment,
+    /// A posted transaction in its category in its month.
+    Posting,
+    /// Nothing to judge it by: no category, an inflow, or a later month with no funding yet.
+    None,
+}
+
+/// One occurrence's funding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reservation {
+    pub key: Key,
+    pub source: Source,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+    pub due_date: String,
+    pub projection_date: String,
+    /// Magnitude still to pay, and what the category's money holds for it.
+    pub remaining: i64,
+    pub reserved: i64,
+    pub status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortfall: Option<i64>,
+    pub evidence: Evidence,
+    pub overdue: bool,
+}
+
+/// Older open occurrences of one schedule or loan, funded as one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArrearsReservation {
+    #[serde(flatten)]
+    pub arrears: occurrences::Arrears,
+    pub reserved: i64,
+    pub status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortfall: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reservations {
+    pub as_of_date: String,
+    pub through: String,
+    pub items: Vec<Reservation>,
+    pub arrears: Vec<ArrearsReservation>,
+    pub incomplete: bool,
+}
+
+impl Reservations {
+    /// The reservation of the schedule occurrence due on `due_date`, as a widget's bill names it.
+    pub fn schedule(&self, schedule_id: &str, due_date: &str) -> Option<&Reservation> {
+        self.items.iter().find(|r| matches!(&r.key, Key::Schedule { schedule_id: s, due_date: d } if s == schedule_id && d == due_date))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct State {
+    /// The as-of month's Available not yet allocated.
+    left: i64,
+    /// What open items allocated so far hold.
+    held: i64,
+}
+
+fn verdict(remaining: i64, reserved: i64) -> (Status, Option<i64>) {
+    if reserved >= remaining { (Status::Funded, Some(0)) } else { (Status::Short, Some(remaining - reserved)) }
+}
+
+/// Every outflow due from the context's day through `through`, and the grouped arrears, with
+/// each category's money allocated once in due order (plan section 8.5):
+///
+/// - Arrears and the as-of month's items share the category's Available in that month.
+/// - A later month's item is funded when carry left over covers it. Otherwise it is short only
+///   with funding evidence in its month (an assignment or a posting): its month's Available less
+///   what earlier open items hold. Without evidence it is unknown and keeps the carry it has.
+pub fn reservations(b: &Budget, context: &CalculationContext, through: &str) -> Result<Reservations, String> {
+    let occ = occurrences::read(b, context, through)?;
+    let as_of = context.as_of_month.clone();
+    let last = through.get(..7).filter(|m| *m > as_of.as_str()).unwrap_or(&as_of).to_owned();
+    let history = crate::engine::calculate_history_in(b, &last, context)?;
+    let available = |month: &str, category: &str| history.get(month)
+        .and_then(|s| s.categories.iter().find(|c| c.id == category)).map(|c| c.available);
+    let mut evidence: HashMap<(String, String), Evidence> = HashMap::new();
+    for a in b.assignments.iter().filter(|a| a.month > as_of && a.amount != 0) {
+        evidence.entry((a.category_id.clone(), a.month.clone())).or_insert(Evidence::Assignment);
+    }
+    for t in b.transactions.iter().filter(|t| t.date.get(..7).is_some_and(|m| m > as_of.as_str() && m <= last.as_str())) {
+        for s in t.splits.iter() {
+            if let Some(c) = &s.category_id {
+                evidence.entry((c.clone(), t.date[..7].to_owned())).or_insert(Evidence::Posting);
+            }
+        }
+    }
+    let mut states: HashMap<String, State> = HashMap::new();
+    let state = |states: &mut HashMap<String, State>, category: &str| -> State {
+        *states.entry(category.to_owned()).or_insert_with(|| State {
+            left: available(&as_of, category).unwrap_or(0).max(0), held: 0,
+        })
+    };
+    let mut out = Reservations { as_of_date: occ.as_of_date.clone(), through: occ.through.clone(), incomplete: occ.incomplete, ..Default::default() };
+    // Arrears first, earliest first: they are the oldest claims on the money.
+    let mut arrears = occ.arrears.clone();
+    arrears.sort_by(|a, b| (&a.earliest, &a.schedule_id, &a.loan_account_id).cmp(&(&b.earliest, &b.schedule_id, &b.loan_account_id)));
+    for a in arrears {
+        let known = a.category_id.as_deref().filter(|c| !a.inflow && available(&as_of, c).is_some());
+        let (reserved, status, shortfall) = match known {
+            Some(c) => {
+                let mut s = state(&mut states, c);
+                let reserved = a.total.min(s.left);
+                s.left -= reserved;
+                s.held += reserved;
+                states.insert(c.to_owned(), s);
+                let (status, gap) = verdict(a.total, reserved);
+                (reserved, status, gap)
+            }
+            None => (0, Status::Unknown, None),
+        };
+        out.arrears.push(ArrearsReservation { arrears: a, reserved, status, shortfall });
+    }
+    // Then by month, protected before optional, then by due date and key.
+    let mut items = occ.items.clone();
+    items.sort_by(|a, b| {
+        let rank = |i: &occurrences::Item| (i.due_date.get(..7).map(str::to_owned), i.source == Source::LoanPlan && i.required == 0);
+        (rank(a), &a.due_date, &a.key).cmp(&(rank(b), &b.due_date, &b.key))
+    });
+    let mut month_free: HashMap<(String, String), i64> = HashMap::new();
+    for i in items {
+        let month = i.due_date.get(..7).unwrap_or_default().to_owned();
+        let category = i.category_id.clone().filter(|c| i.amount < 0 && available(&as_of, c).is_some());
+        let (reserved, status, shortfall, evidence) = if i.remaining == 0 {
+            (0, Status::Funded, Some(0), Evidence::Paid)
+        } else if let Some(c) = category {
+            let mut s = state(&mut states, &c);
+            let result = if month <= as_of {
+                let reserved = i.remaining.min(s.left);
+                s.left -= reserved;
+                s.held += reserved;
+                let (status, gap) = verdict(i.remaining, reserved);
+                (reserved, status, gap, Evidence::Available)
+            } else if s.left >= i.remaining {
+                s.left -= i.remaining;
+                s.held += i.remaining;
+                (i.remaining, Status::Funded, Some(0), Evidence::Carry)
+            } else if let Some(proof) = evidence.get(&(c.clone(), month.clone())).copied() {
+                let held = s.held;
+                let free = month_free.entry((c.clone(), month.clone()))
+                    .or_insert_with(|| (available(&month, &c).unwrap_or(0) - held).max(0));
+                let reserved = i.remaining.min(*free);
+                *free -= reserved;
+                s.left = 0;
+                s.held += reserved;
+                let (status, gap) = verdict(i.remaining, reserved);
+                (reserved, status, gap, proof)
+            } else {
+                // No funding yet in its month: unknown, keeping what carry already holds for it.
+                let reserved = s.left.min(i.remaining);
+                s.left -= reserved;
+                s.held += reserved;
+                (reserved, Status::Unknown, None, Evidence::None)
+            };
+            states.insert(c, s);
+            result
+        } else {
+            (0, Status::Unknown, None, Evidence::None)
+        };
+        out.items.push(Reservation {
+            key: i.key,
+            source: i.source,
+            category_id: i.category_id,
+            due_date: i.due_date,
+            projection_date: i.projection_date,
+            remaining: i.remaining,
+            reserved,
+            status,
+            shortfall,
+            evidence,
+            overdue: i.overdue,
+        });
+    }
+    out.items.sort_by(|a, b| (&a.projection_date, &a.key).cmp(&(&b.projection_date, &b.key)));
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Forecast
+
+/// A planned loan payment's cash beyond what is entered or scheduled for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LoanPayment {
+    pub loan_account_id: String,
+    pub category_id: Option<String>,
+    pub source_account_id: Option<String>,
+    /// The original due date (the earliest, for grouped arrears) and when the cash moves.
+    pub due_date: String,
+    pub date: String,
+    /// Magnitude.
+    pub amount: i64,
+    /// How many installments it stands for: more than one for grouped arrears.
+    pub count: usize,
+}
+
+/// Each planned loan's installments from the context's day through `through`, less what entered
+/// transactions (future-dated ones included) and its linked schedule's open occurrences already
+/// cover: a 350 schedule and a 450 plan leave 100 here, never 450 again. Minimums still unpaid from
+/// before the day are grouped into one payment per loan on the first future day. An unscheduled
+/// extra lapses when its month ends. Totals are capped at what is owed.
+pub(crate) fn loan_projection(b: &Budget, today: &str, through: &str) -> (Vec<LoanPayment>, bool) {
+    let mut out = vec![];
+    let mut incomplete = false;
+    let Ok(day) = calendar::parse_date(today) else { return (out, true) };
+    let Ok(tomorrow) = calendar::next_day(day).map(|d| d.to_string()) else { return (out, true) };
+    let entries: Vec<_> = loan_records::read_loans(b).into_iter().filter(|e| e.plan().is_some()).collect();
+    if entries.is_empty() {
+        return (out, false);
+    }
+    let loans: HashSet<String> = entries.iter().filter_map(|e| e.account_id.clone()).collect();
+    let small = subset(b, &loans);
+    let schedules = crate::schedules::read(b).unwrap_or_default();
+    for entry in entries {
+        let (Some(record), Some(plan)) = (entry.record.as_ref(), entry.plan()) else { continue };
+        let Ok(t) = loan_timeline::build(&small, record, plan, through) else {
+            incomplete = true;
+            continue;
+        };
+        if t.incomplete {
+            incomplete = true;
+        }
+        let schedule_live = plan.linked_schedule_id.as_ref().is_some_and(|id| schedules.iter().any(|s| &s.id == id && !s.paused));
+        let category = Some(record.category_id.clone()).filter(|c| !c.is_empty());
+        let mut cap = t.owed().max(0);
+        let mut backlog: Option<LoanPayment> = None;
+        for inst in t.installments.iter().filter(|i| i.due_date.as_str() <= through) {
+            let lapsed = calendar::parse_date(&inst.due_date).map(|d| calendar::month_end(d).to_string().as_str() < today).unwrap_or(true);
+            let (required, scheduled_extra, extra) = open_parts(inst, schedule_live);
+            let scheduled = inst.occurrence.as_ref().filter(|o| schedule_live && !o.posted && !o.skipped)
+                .map_or(0, |o| (o.amount - o.covered).max(0));
+            let open = required + scheduled_extra + if lapsed { 0 } else { extra };
+            let total = open.max(scheduled).min(cap);
+            cap -= total;
+            let amount = (total - scheduled).max(0);
+            if amount == 0 {
+                continue;
+            }
+            let payment = |date: String| LoanPayment {
+                loan_account_id: record.account_id.clone(),
+                category_id: category.clone(),
+                source_account_id: plan.source_account_id.clone(),
+                due_date: inst.due_date.clone(),
+                date,
+                amount,
+                count: 1,
+            };
+            if inst.due_date.as_str() < today {
+                match &mut backlog {
+                    Some(p) => { p.amount += amount; p.count += 1; }
+                    None => backlog = Some(payment(tomorrow.clone())),
+                }
+            } else {
+                out.push(payment(inst.due_date.as_str().max(tomorrow.as_str()).to_owned()));
+            }
+        }
+        out.extend(backlog);
+    }
+    out.sort_by(|a, b| (&a.date, &a.loan_account_id, &a.due_date).cmp(&(&b.date, &b.loan_account_id, &b.due_date)));
+    (out, incomplete)
+}
+
+/// The categories and schedules of planned loans, for the everyday estimate: their history is
+/// loan payments the plan now stands for.
+pub(crate) fn loan_categories_and_schedules(b: &Budget) -> (HashSet<String>, HashSet<String>) {
+    let mut categories: HashSet<String> = b.categories.iter().filter(|c| is_linked(c)).map(|c| c.id.clone()).collect();
+    let mut schedules = HashSet::new();
+    for entry in loan_records::read_loans(b) {
+        let Some(record) = entry.record.as_ref() else { continue };
+        let Some(plan) = record.payoff_plan.as_ref() else { continue };
+        if entry.state != LoanState::Ready {
+            continue;
+        }
+        if !record.category_id.is_empty() {
+            categories.insert(record.category_id.clone());
+        }
+        if let Some(id) = &plan.linked_schedule_id {
+            schedules.insert(id.clone());
+        }
+    }
+    (categories, schedules)
+}
+
+#[cfg(test)]
+mod tests;

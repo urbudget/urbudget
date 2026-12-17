@@ -389,6 +389,9 @@ pub struct CategorySummary {
     /// When this month's target funding is due, for the target text ("needed by the 31st").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_due: Option<TargetDue>,
+    /// The target when the stored amount can't say it: a linked loan goal (funding.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_target: Option<crate::funding::EffectiveTarget>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TargetPeriod {

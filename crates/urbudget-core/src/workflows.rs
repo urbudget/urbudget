@@ -123,6 +123,10 @@ fn auto_assign_plan(
                     // target_funding_required) and its scheduled payments, as in YNAB.
                     let keep = s.target_funding_required.max(s.upcoming).max(0);
                     s.assigned - (s.available - keep).max(0)
+                } else if let Some(removable) = crate::funding::removable(s) {
+                    // A linked loan goal stores no amount: keep its whole plan, earlier months'
+                    // reservations and schedules, snoozed or not (funding.rs).
+                    s.assigned - removable
                 } else if c.target == 0 || c.payment_account().is_some() {
                     s.assigned
                 } else {
@@ -232,8 +236,19 @@ fn underfunded_plan(
     };
     let mut requests = vec![];
     let mut payment_requests = vec![];
+    let mut extras = vec![];
     for (index, c) in chosen.iter().enumerate() {
         let r = row(&first, &c.id)?;
+        if let Some((checkpoints, whole)) = crate::funding::underfunded_requests(r).filter(|_| limit) {
+            // Linked loans only: stage 0 is the deficit alone and the category stays in later
+            // stages; minimums and scheduled payments go by due date; the voluntary extra waits
+            // for the pass after card payments, so it never jumps ahead of a bill (funding.rs).
+            for (stage, due, amount) in checkpoints {
+                requests.push(Request { category: index, stage, due, amount });
+            }
+            extras.push((index, whole));
+            continue;
+        }
         if c.payment_account().is_some() {
             if !limit {
                 payment_requests.push(Request { category: index, stage: 0, due: String::new(), amount: 0 });
@@ -316,6 +331,22 @@ fn underfunded_plan(
             let amount = working.assignments.iter().find(|a| a.month == month && a.category_id == c.id)
                 .map(|a| a.amount).unwrap_or(0);
             plan.push((c.id.clone(), amount));
+        }
+    }
+    if !extras.is_empty() {
+        let mut working = b.clone();
+        for (id, n) in &plan {
+            assign(&mut working, month, id, *n);
+        }
+        let current = engine::calculate(&working, month)?;
+        let mut room = engine::assignment_capacity(&working, month, &current);
+        for (index, whole) in extras {
+            let id = &chosen[index].id;
+            let start = row(&first, id)?.assigned;
+            let Some(entry) = plan.iter_mut().find(|(c, _)| c == id) else { continue };
+            let n = (whole - (entry.1 - start)).max(0).min(room.max(0));
+            room -= n;
+            entry.1 += n;
         }
     }
     Ok(plan)
