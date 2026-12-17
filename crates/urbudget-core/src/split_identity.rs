@@ -114,7 +114,7 @@ const LOAN_EVIDENCE: &[&str] = &[crate::loan_records::keys::LOAN_ALLOCATIONS, cr
 /// and so does adding evidence.
 pub fn check_loan_lines(before: &Transaction, after: &Transaction) -> Result<(), String> {
     let present = |v: Option<&Value>| v.is_some_and(|v| !v.is_null());
-    let refused = || Err(crate::t!("This entry records a loan payment, so its lines can't be split or combined."));
+    let refused = || Err(crate::t!("This entry records a loan payment, so its lines can't be split or combined here. Use Review payment lines on the payment in the loan's register."));
     for key in LOAN_EVIDENCE {
         if present(before.extra.get(*key)) {
             if !present(after.extra.get(*key)) {

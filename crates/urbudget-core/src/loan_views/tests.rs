@@ -289,3 +289,41 @@ fn the_reads_answer_through_the_engine_and_change_nothing() {
     }
     assert_eq!(b, planned(plan()));
 }
+
+// ---------- loanReshapeSetup ----------
+
+#[test]
+fn the_reshape_sheet_asks_for_the_costs_and_previews_with_the_review_section() {
+    let b = planned(plan());
+    let b = run_method(b, "loanRecordPayment", &json!({"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000,
+        "date": "2027-01-20", "asOfDate": "2027-01-20"})).unwrap().budget;
+    let kept = b.clone();
+    let ask = |extra: Value| {
+        let mut p = json!({"loanAccountId": "car", "transactionId": "pay", "asOfDate": "2027-01-20"});
+        merge(&mut p, &extra);
+        reshape_setup(&b, &p)
+    };
+    let setup = ask(json!({})).unwrap();
+    assert_eq!((setup.shape, setup.due_date.as_str(), setup.gross, setup.preview.is_none()), (ReshapeShape::Split, "2027-01-20", 45000, true));
+    let estimate = &setup.estimates[0];
+    assert_eq!((setup.estimates.len(), estimate.interest), (1, 6000), "January's generated interest");
+    // The answers: one interest line in place of the estimate. What's owed stays; the section shows it.
+    let answered = ask(json!({"costs": [{"component": "interest", "amount": 6000, "categoryId": "auto"}], "replaces": [estimate.transaction_id]})).unwrap();
+    let preview = answered.preview.unwrap();
+    assert_eq!(preview.owed_before, preview.owed_after);
+    let section = preview.section.unwrap();
+    assert!(section["transactions"].as_array().unwrap().iter().any(|x| x["transactionId"] == estimate.transaction_id && x["after"].is_null()));
+    assert_eq!(b, kept, "nothing saved");
+    // Saved through the typed write, then the split collapses back with a fresh charge ID.
+    let split = run_method(b.clone(), "loanReshapePayment", &json!({"transactionId": "pay", "loanAccountId": "car", "shape": "split",
+        "costs": [{"component": "interest", "amount": 6000, "categoryId": "auto"}], "replaces": [estimate.transaction_id]})).unwrap().budget;
+    let back = reshape_setup(&split, &json!({"loanAccountId": "car", "transactionId": "pay", "asOfDate": "2027-01-20"})).unwrap();
+    assert_eq!((back.shape, back.cost_lines.len(), back.cost_lines[0].amount), (ReshapeShape::Collapse, 1, 6000));
+    let collapsed = reshape_setup(&split, &json!({"loanAccountId": "car", "transactionId": "pay", "asOfDate": "2027-01-20", "chargeId": "pay-charge"})).unwrap();
+    assert_eq!(collapsed.preview.unwrap().owed_after, preview.owed_after);
+    // Not a loan payment, or a loan without a plan.
+    assert!(ask(json!({"transactionId": "nope"})).is_err());
+    let mut legacy = car_budget();
+    legacy.transactions.push(transfer("old", "2026-12-05", 35000));
+    assert!(reshape_setup(&legacy, &json!({"loanAccountId": "car", "transactionId": "old", "asOfDate": "2026-12-17"})).is_err());
+}

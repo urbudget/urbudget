@@ -17,6 +17,10 @@
 //!   a strategy changes nothing.
 //! - `loanUncharged`: this month's payments into a loan without a plan whose month has no
 //!   interest charge yet, by the core classifier (`loan_charges`), never by a flag alone.
+//! - `loanReshapeSetup`: the loan-payment review sheet (03a's proposal): what reshaping a
+//!   payment's lines asks for (each cost line's charge type, the estimates it replaces) and,
+//!   with the answers, what `loanReshapePayment` would change, read with `edit_preview`'s own
+//!   `sections.loans` (`loan_writes::section`) and what the loan owes before and after.
 use crate::calendar::{self, CalculationContext};
 use crate::domain::{Budget, Category};
 use crate::loan_charges::{self, ChargeIndex};
@@ -30,7 +34,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The reads this module answers, through `commands::read`.
-pub const METHODS: &[&str] = &["loanSchedule", "loanPlanSetup", "loanCompare", "loanUncharged"];
+pub const METHODS: &[&str] = &["loanSchedule", "loanPlanSetup", "loanCompare", "loanUncharged", "loanReshapeSetup"];
 
 pub fn read(b: &Budget, method: &str, p: &Value) -> Result<Value, String> {
     let encode = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
@@ -39,6 +43,7 @@ pub fn read(b: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "loanPlanSetup" => encode(serde_json::to_value(setup(b, p)?)),
         "loanCompare" => encode(serde_json::to_value(compare(b, p)?)),
         "loanUncharged" => Ok(json!({"transactionIds": uncharged(b, p)?})),
+        "loanReshapeSetup" => encode(serde_json::to_value(reshape_setup(b, p)?)),
         _ => Err(format!("Unknown engine method: {method}")),
     }
 }
@@ -712,6 +717,141 @@ pub fn uncharged(b: &Budget, p: &Value) -> Result<Vec<String>, String> {
         .collect();
     ids.dedup();
     Ok(ids)
+}
+
+// ---------- loanReshapeSetup ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReshapeShape {
+    /// A whole transfer to the loan: its costs become their own lines.
+    Split,
+    /// A split payment: its cost lines become one statement charge on the loan.
+    Collapse,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EstimateRow {
+    pub transaction_id: String,
+    pub date: String,
+    pub interest: i64,
+    pub fees: i64,
+    pub escrow: i64,
+    pub unclassified: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostLine {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leg_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+    pub amount: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReshapeResult {
+    pub owed_before: i64,
+    pub owed_after: i64,
+    /// `edit_preview`'s `sections.loans` for this change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReshapeSetup {
+    pub transaction_id: String,
+    pub loan_account_id: String,
+    pub shape: ReshapeShape,
+    /// The installment the payment counts for: it stays the same.
+    pub due_date: String,
+    /// What leaves the paying account: it stays the same.
+    pub gross: i64,
+    /// Generated estimates of that installment a split can replace.
+    pub estimates: Vec<EstimateRow>,
+    /// A split payment's cost lines, for a collapse.
+    pub cost_lines: Vec<CostLine>,
+    /// With the answers (`costs` and `replaces`, or `chargeId`): what saving would change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<ReshapeResult>,
+}
+
+/// `loanReshapeSetup {loanAccountId, transactionId, asOfDate, costs?, replaces?, legId?, chargeId?}`.
+pub fn reshape_setup(b: &Budget, p: &Value) -> Result<ReshapeSetup, String> {
+    let loan = text(p, "loanAccountId")?;
+    let id = text(p, "transactionId")?;
+    let context = context(p)?;
+    let as_of = context.as_of_date.as_str();
+    let entry = loan_records::loan_for(b, loan).ok_or_else(invalid)?;
+    if entry.plan().is_none() {
+        return Err(t!("Missing plan"));
+    }
+    let t = b.transactions.iter().find(|t| t.id == id).ok_or_else(invalid)?;
+    let whole = t.transfer_account_id.as_deref() == Some(loan) && t.amount < 0 && t.splits.len() == 1;
+    let leg = t.splits.iter().position(|s| crate::ledger::transfer(s) == Some(loan));
+    let (shape, due, cost_lines) = if whole {
+        let saved = loan_records::header_allocations(t).into_iter()
+            .find(|a| a.loan_account_id == loan && a.due_date.is_some()).and_then(|a| a.due_date);
+        let due = match saved {
+            Some(due) => due,
+            None => loan_timeline::for_loan(b, loan, as_of.max(t.date.as_str())).map_err(|_| invalid())?
+                .applied.iter().find(|a| a.transaction_id == t.id)
+                .and_then(|a| a.installments.keys().next().cloned()).ok_or_else(invalid)?,
+        };
+        (ReshapeShape::Split, due, vec![])
+    } else if let (None, Some(at)) = (&t.transfer_account_id, leg) {
+        let allocations = loan_records::split_allocations(&t.splits[at]);
+        let due = allocations.iter().find_map(|a| a.due_date.clone()).ok_or_else(invalid)?;
+        let costs: BTreeSet<&String> = allocations.iter().flat_map(|a| a.cost_leg_ids.iter()).collect();
+        let lines = t.splits.iter().filter(|s| loan_records::leg_id(s).is_some_and(|l| costs.contains(&l.to_owned())))
+            .map(|s| CostLine { leg_id: loan_records::leg_id(s).map(str::to_owned), category_id: s.category_id.clone(), amount: s.amount.saturating_abs() })
+            .collect();
+        (ReshapeShape::Collapse, due, lines)
+    } else {
+        return Err(invalid());
+    };
+    let estimates = b.transactions.iter().filter_map(|x| {
+        let ch = loan_records::header_charge(x)?;
+        (ch.source == loan_records::ChargeSource::Generated && ch.loan_account_id == loan && ch.due_date == due).then(|| EstimateRow {
+            transaction_id: x.id.clone(), date: x.date.clone(),
+            interest: ch.interest, fees: ch.fees, escrow: ch.escrow, unclassified: ch.unclassified,
+        })
+    }).collect();
+    let step = match shape {
+        ReshapeShape::Split if p.get("costs").is_some_and(|c| c.as_array().is_some_and(|c| !c.is_empty())) => Some(json!({
+            "transactionId": id, "loanAccountId": loan, "shape": "split", "costs": p["costs"],
+            "replaces": p.get("replaces").cloned().unwrap_or(json!([])), "legId": p.get("legId").cloned().unwrap_or(Value::Null),
+        })),
+        ReshapeShape::Collapse if p.get("chargeId").is_some_and(Value::is_string) => Some(json!({
+            "transactionId": id, "loanAccountId": loan, "shape": "collapse", "chargeId": p["chargeId"],
+        })),
+        _ => None,
+    };
+    let preview = match step {
+        None => None,
+        Some(mut step) => {
+            if step["legId"].is_null() {
+                step.as_object_mut().map(|o| o.remove("legId"));
+            }
+            let after = crate::loan_writes::reshape(b.clone(), &step)?;
+            let owed = |b: &Budget| loan_reads::summary(b, &json!({"accountId": loan, "asOfDate": as_of})).map(|r| r.owed);
+            Some(ReshapeResult { owed_before: owed(b)?, owed_after: owed(&after)?, section: crate::loan_writes::section(b, &after) })
+        }
+    };
+    Ok(ReshapeSetup {
+        transaction_id: id.to_owned(),
+        loan_account_id: loan.to_owned(),
+        shape,
+        due_date: due,
+        gross: t.amount.saturating_abs(),
+        estimates,
+        cost_lines,
+        preview,
+    })
 }
 
 #[cfg(test)]
