@@ -143,6 +143,7 @@ targets:
       - path: UrBudget/Core/SubcategoryPath.swift
       - path: UrBudget/Widgets/WidgetModel.swift
       - path: UrBudget/Widgets/WidgetViews.swift
+      - path: UrBudget/Widgets/WidgetMore.swift
       - path: UrBudget/Widgets/WidgetIntents.swift
       - path: UrBudget/Localizable.xcstrings
     info:
