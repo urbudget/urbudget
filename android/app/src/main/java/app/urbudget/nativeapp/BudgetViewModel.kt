@@ -12,8 +12,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
@@ -108,6 +111,11 @@ class BudgetViewModel internal constructor(application: Application, private val
     val review: StateFlow<PendingReview?> = mutableReview.asStateFlow()
     /** How a review is answered: shown and waited for; tests answer it themselves. */
     internal var askReview: suspend (JSONObject) -> ReviewAnswer = ::ask
+    /** Brief 01 wave 3: a change declined at its review, kept for its message's Try again ([tryAgain]). */
+    private val declined = DeclinedChanges()
+    private val mutableNotSaved = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+    /** A change was declined at its review and kept: its number, for the message that says so and offers Try again. */
+    val notSaved: SharedFlow<Long> = mutableNotSaved.asSharedFlow()
 
     init {
         viewModelScope.launch {
@@ -117,10 +125,12 @@ class BudgetViewModel internal constructor(application: Application, private val
                     withContext(Dispatchers.IO) { operation() }
                 } catch (cancel: CancellationException) {
                     throw cancel
-                } catch (declined: ReviewDeclined) {
-                    // Later or Cancel at its review: nothing was saved and there's nothing to say. An
-                    // editor that sent it keeps its draft, as for any change that wasn't saved.
+                } catch (_: ReviewDeclined) {
+                    // Later or Cancel at its review: nothing was saved. The change is kept for the
+                    // message's Try again, and an editor that sent it keeps its draft, as for any
+                    // change that wasn't saved.
                     operationFailureEpoch++; retryOperation = operation
+                    mutableNotSaved.tryEmit(declined.decline(operation))
                 } catch (error: Throwable) {
                     // publish clears the error and the retry, so it goes first.
                     when (error) {
@@ -228,6 +238,8 @@ class BudgetViewModel internal constructor(application: Application, private val
             if (snapshot.identity != mutableState.value.budgetIdentity || replacement) {
                 if (replacement) replacements++
                 pages.forget(); warmer.forget()
+                // A change declined at its review was for that content.
+                declined.forget()
                 // Another budget ends every reveal of hidden amounts.
                 AmountPrivacy.remask()
                 // Whatever a message's Undo spoke of isn't what Undo takes back in this content.
@@ -249,6 +261,8 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun dismissError() { mutableState.update { it.copy(error = null, exportFailure = null) } }
     // What's tried again saves after whatever was sent since it failed: it becomes the change Undo takes back.
     fun retry() { retryOperation?.let { edits.sending(); enqueue(operation = it) } ?: refresh() }
+    /** Sends the change declined at its review again, for its message's Try again: it's reviewed again. Nothing once it was tried or forgotten. */
+    fun tryAgain(number: Long) { declined.take(number)?.let { edits.sending(); enqueue(operation = it) } }
     fun createBudget(name: String, currency: String, sample: Boolean = false, localOnly: Boolean = sample, template: String? = null, onSuccess: () -> Unit = {}) = enqueue {
         publish(repository.create(name, currency, sample, localOnly, template)); withContext(Dispatchers.Main) { onSuccess() }
     }

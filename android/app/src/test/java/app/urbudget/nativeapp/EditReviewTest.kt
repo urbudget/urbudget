@@ -26,6 +26,9 @@ class EditReviewTest {
         /** The key the store's review gives now: changed to make an approval stale. */
         var key = "key-1"
         private var undoPatch: JSONObject? = null
+        /** The last edit's own patch, which Redo makes again after its Undo. */
+        private var redoPatch: JSONObject? = null
+        private var lastPatch: JSONObject? = null
         val sent = mutableListOf<String?>()
         val reviews = mutableListOf<String>()
 
@@ -52,13 +55,13 @@ class EditReviewTest {
             if (protectedChange(steps)) approved(approval) else sent += approval
             val patch = steps.getJSONObject(0).optJSONObject("patch") ?: JSONObject().put("name", steps.getJSONObject(0).getJSONObject("params").getString("name"))
             undoPatch = JSONObject().put("transactions", JSONObject().put("delete", JSONArray()).put("upsert", JSONArray().put(stored.records("transactions")[0])))
-            stored = applyBudgetPatch(stored, patch); token++; seen = token; canUndo = true
+            stored = applyBudgetPatch(stored, patch); token++; seen = token; canUndo = true; canRedo = false; lastPatch = patch
             return BudgetEdit(patch, null)
         }
         override fun historyEdit(redo: Boolean, month: String, asOfMonth: String, approval: String?): BudgetEdit {
             approved(approval)
-            val patch = undoPatch!!
-            stored = applyBudgetPatch(stored, patch); token++; seen = token; canUndo = false; canRedo = true
+            val patch = if (redo) redoPatch!! else undoPatch!!.also { redoPatch = lastPatch }
+            stored = applyBudgetPatch(stored, patch); token++; seen = token; canUndo = redo; canRedo = !redo
             return BudgetEdit(patch, null)
         }
         override fun reviewEdit(steps: JSONArray, asOfMonth: String): JSONObject { reviews += "edit"; return review() }
@@ -126,6 +129,48 @@ class EditReviewTest {
         val undone = repository.approve(reviewOf { repository.undo() }.getString("previewKey"))
         assertEquals(-9000, undone.amount())
         assertTrue(undone.redoAvailable)
+
+        // Redo after that protected Undo is its own review (X18): Later moves nothing and keeps Redo.
+        val afterUndo = storage.revision
+        reviewOf { repository.redo() }
+        assertEquals(listOf("edit", "undo", "undo", "redo"), storage.reviews)
+        val waiting = repository.release()
+        assertEquals(afterUndo, storage.revision)
+        assertEquals(-9000, waiting.amount())
+        assertTrue(waiting.redoAvailable)
+        // Approved, it moves once with its own key, and Undo is back.
+        val redone = repository.approve(reviewOf { repository.redo() }.getString("previewKey"))
+        assertEquals(-11200, redone.amount())
+        assertTrue(redone.undoAvailable)
+        assertFalse(redone.redoAvailable)
+        // The rename needed no key; each protected step was refused without one, then made with it.
+        assertEquals(listOf(null, null, "key-1", null, null, "key-1", null, null, "key-1"), storage.sent)
+    }
+
+    /** Brief 01 wave 3: Later says "Not saved" with Try again; the change waits for it, as on the desktop (Redo) and the iPhone (its sheet). */
+    @Test fun laterKeepsTheChangeForItsMessagesTryAgainOnce() = runTest {
+        val storage = ReviewingStorage(budget())
+        val repository = BudgetRepository(storage, engine, "2026-12")
+        repository.load()
+        val changes = DeclinedChanges()
+        val change: suspend () -> Unit = { repository.upsertEntry(-11200) }
+        // Later: nothing saved, the change kept under the message's number.
+        reviewOf(change)
+        repository.release()
+        val first = changes.decline(change)
+        assertEquals(-9000, storage.stored.records("transactions")[0].getLong("amount"))
+        assertEquals("Not saved. Your change is still here to try again.", ReviewDeclined(ReviewAnswer.LATER).message)
+        // A newer declined change takes its place: the older message's Try again sends nothing.
+        val newer = changes.decline(change)
+        assertNull(changes.take(first))
+        // Try again sends it once: reviewed again, and saved with that review's key.
+        val again = changes.take(newer) ?: throw AssertionError("Kept for Try again")
+        assertNull(changes.take(newer))
+        assertEquals(-11200, repository.approve(reviewOf(again).getString("previewKey")).amount())
+        // Another budget forgets it.
+        val other = changes.decline(change)
+        changes.forget()
+        assertNull(changes.take(other))
     }
 
     @Test fun theOldSyncAndAnAccountChangesImpactReadAsSaid() {
