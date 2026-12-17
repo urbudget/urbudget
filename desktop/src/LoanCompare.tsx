@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
 import { usePageData } from "./ui";
@@ -36,10 +36,19 @@ export function LoanCompare({ budget, close }: { budget: Budget; close: () => vo
     limit = null;
   }
   const asOfDate = today();
-  // Without an amount, the minimums together: the comparison starts from what's needed.
-  const ask = { asOfDate, limit: limit ?? 0, strategy };
-  const page = usePageData<Comparison>("loanCompare", JSON.stringify(ask), (signal) => api.loanRead<Comparison>(budget, "loanCompare", ask, signal), [budget], { typed: limitText });
-  const c = page.current && !page.error ? page.data : undefined;
+  // Without an amount, the minimums together: the comparison starts from what's needed (A6-F36).
+  // The engine says what they come to, from a first read at none; the comparison shows from the
+  // read at them, so the empty field never says "Enter at least that".
+  const [minimums, setMinimums] = useState<number | null>(null);
+  const empty = !limitText.trim();
+  const ask = { asOfDate, limit: limit ?? (empty ? (minimums ?? 0) : 0), strategy };
+  // Nothing typed is nothing to wait for: the read at the minimums goes at once.
+  const page = usePageData<Comparison>("loanCompare", JSON.stringify(ask), (signal) => api.loanRead<Comparison>(budget, "loanCompare", ask, signal), [budget], { typed: empty ? undefined : limitText });
+  const required = page.data?.required;
+  useEffect(() => {
+    if (required !== undefined) setMinimums(required);
+  }, [required]);
+  const c = page.current && !page.error && !(empty && minimums === null) ? page.data : undefined;
   const byId = new Map(c?.debts.map((d) => [d.accountId, d]) ?? []);
   const ordered = c?.order.map((id) => byId.get(id)!).filter(Boolean) ?? [];
   const account = (id: string) => budget.accounts.find((a) => a.id === id);
@@ -48,7 +57,7 @@ export function LoanCompare({ budget, close }: { budget: Budget; close: () => vo
       <div className="form-grid">
         <label>
           {t("Each month for all of them")}
-          <PrivateAmountInput aria-label={t("Monthly amount for debts")} inputMode="decimal" placeholder={c && !masked ? editableAmount(c.required) : ""} value={limitText} onChange={(e) => setLimitText(e.target.value)} />
+          <PrivateAmountInput aria-label={t("Monthly amount for debts")} inputMode="decimal" placeholder={minimums !== null && !masked ? editableAmount(minimums) : ""} value={limitText} onChange={(e) => setLimitText(e.target.value)} />
         </label>
         <fieldset className="radio-row">
           <legend>{t("Pay extra to")}</legend>
@@ -72,11 +81,14 @@ export function LoanCompare({ budget, close }: { budget: Budget; close: () => vo
                 ? t("Paying these off takes more than 100 years at this amount.")
                 : c.unavailable === "noDebts"
                   ? t("No debts with loan details to compare.")
-                  : t("{extra} a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.", { extra: money(c.extra) })}
+                  : c.extra > 0
+                    ? t("{extra} a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.", { extra: money(c.extra) })
+                    : t("The minimums together, {amount} a month. When a debt is paid off, its payment moves to the next; enter more to pay them off sooner.", { amount: money(c.required) })}
         </p>
       )}
       {c && ordered.length > 0 && (
-        <table className="data-table">
+        // Debt names read as the first column, not as headings, as in the planner's table (A6-F37).
+        <table className="data-table loan-compare">
           <thead>
             <tr>
               <th>{t("Order")}</th>

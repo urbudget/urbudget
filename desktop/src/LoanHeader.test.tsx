@@ -211,6 +211,20 @@ it("explains a planned loan's next installment, its funding and what needs a loo
   await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanRematch", { transactionId: "t1", loanAccountId: "loan", match: "principal" }, expect.any(String)));
 });
 
+it("says which amount the set-aside figures are of when the month's transfer has an extra (A6-F41)", async () => {
+  api.loanRead.mockResolvedValue(quote({
+    basis: "plan",
+    firstOpen: { index: 0, dueDate: "2027-01-20", required: 18500, waived: 0, plannedExtra: 6500, creditedRequired: 0, creditedExtra: 0,
+      chargePosted: 0, chargeEstimated: 0, status: "open", overdue: false },
+    funded: 17000,
+    remaining: 8000,
+  }));
+  page(planned(), actions());
+  const header = screen.getByRole("region", { name: "Loan" });
+  await waitFor(() => expect(header.textContent).toContain("Next: 185.00 SAR due"));
+  expect(header.textContent).toContain("250.00 SAR planned this month: 170.00 SAR set aside · 80.00 SAR still needed");
+});
+
 it("answers the questions imports raise: a charge that says no month and a transfer a payment stood in for", async () => {
   api.loanRead.mockResolvedValue(quote({
     basis: "plan",
@@ -296,6 +310,17 @@ it("removes a still-needed estimate only with its part waived in the same change
     action: "delete", transactionId: "loan-charge:x", waive: true, waiverId: expect.stringMatching(/^adj-/) } }], expect.any(String)));
   expect(close).toHaveBeenCalled();
   expect(api.loanRead).toHaveBeenCalledWith(expect.anything(), "loanRepairChoices", { loanAccountId: "loan", asOfDate: today(), transactionId: "loan-charge:x" }, expect.anything());
+});
+
+it("says a late installment in Pay in the warning colour, as the loan's card does (A6-F45)", async () => {
+  api.loanRead.mockImplementation(async () =>
+    quote({ basis: "plan", firstOpen: { index: 0, dueDate: "2026-11-20", required: 100000, waived: 0, plannedExtra: 0, creditedRequired: 0, creditedExtra: 0,
+      chargePosted: 0, chargeEstimated: 0, status: "open", overdue: true } }));
+  const b = planned();
+  render(<LoanPaymentForm budget={b} loan={b.accounts[1]} terms={terms}
+    balances={new Map([["loan", { balance: -1200000 }], ["cash", { balance: 500000 }]])} close={vi.fn()} record={vi.fn()} />);
+  const late = await screen.findByText(/^Late: 1,000\.00 SAR was due/);
+  expect(late.classList.contains("warning-text")).toBe(true);
 });
 
 it("asks at entry whether a payment made after this month's installment pays the next one (L03), else it's extra principal", async () => {

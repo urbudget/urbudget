@@ -209,6 +209,11 @@
   height: 30px;
   text-overflow: ellipsis;
 }
+/* A row waiting for a choice: its reason in the warning colour, as the phones say it (A6-F25). */
+.import-review .combobox.needs-choice input {
+  border-color: var(--warning);
+  color: var(--warning);
+}
 /* The register's searchable picker, with full memos wrapped below each possible match. */
 .import-match-popover {
   width: min(520px, calc(100vw - 16px));

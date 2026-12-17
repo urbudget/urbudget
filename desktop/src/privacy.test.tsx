@@ -254,6 +254,8 @@ describe("real figures leaving the app", () => {
     render(<PrivacyPrompt />);
     let answer = confirmRealValues("copy");
     expect(await screen.findByRole("dialog", { name: "Copy real amounts?" })).toBeTruthy();
+    // Cancel has focus, so Enter doesn't send the real figures out (A6-F28).
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await answer).toBe(false);
     answer = confirmRealValues("export");

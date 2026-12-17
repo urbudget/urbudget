@@ -7,7 +7,7 @@
 import { useEffect, useRef } from "react";
 import { Modal } from "./forms";
 import { formatDate, money } from "./format";
-import { msg, t } from "./i18n";
+import { formatCount, list, msg, t, tn } from "./i18n";
 import { useToast } from "./ui";
 import type { Account, Budget } from "./types";
 import type { AccountUpdateImpact } from "./accounts";
@@ -148,7 +148,7 @@ export function EditReviewDialog({
         {upgrade && (
           <section className="edit-review-upgrade">
             <p>
-              {t("This change uses features that need a newer budget format: {features}.", { features: reasons.join(", ") })}
+              {t("This change uses features that need a newer budget format: {features}.", { features: list(reasons) })}
             </p>
             {oldSync ? (
               <>
@@ -244,7 +244,7 @@ export function EditReviewDialog({
   );
 }
 
-const IMPACT_KNOWN = new Set(["paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules"]);
+const IMPACT_KNOWN = new Set(["paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans"]);
 /** What an account's close, reopen, type change or removal touches beyond the account, as lines to
  * show before it's saved (accounts.rs `update_impact`). Fields this build doesn't know yet (brief 05
  * adds some) are shown generically. Empty when it touches nothing else. */
@@ -257,7 +257,7 @@ export function impactLines(impact: AccountUpdateImpact & Record<string, unknown
       .filter(Boolean);
     lines.push(
       names.length
-        ? t("Scheduled transactions that use this account stay as they are: {schedules}.", { schedules: names.join(", ") })
+        ? t("Scheduled transactions that use this account stay as they are: {schedules}.", { schedules: list(names) })
         : t("Scheduled transactions that use this account stay as they are."),
     );
   }
@@ -266,8 +266,13 @@ export function impactLines(impact: AccountUpdateImpact & Record<string, unknown
   if (!impact.loanCapableBefore && impact.loanCapableAfter) lines.push(t("Loan details will be offered for this account type."));
   if (impact.paymentCategory) lines.push(t("Its payment category is renamed {name}.", { name: impact.paymentCategory[1] }));
   if (impact.paymentCategoryAdded) lines.push(t("A payment category is added for it."));
+  // The loan payoff plans this account is the loan or the payment source of (loan_writes.rs
+  // `account_effects`): a sentence to translate, not the field's name (A6-F13).
+  const loans = impact.loans;
+  if (Array.isArray(loans) && loans.length)
+    lines.push(tn(loans.length, "{count} loan payoff plan uses this account.", "{count} loan payoff plans use this account.", { count: formatCount(loans.length) }));
   for (const [key, value] of Object.entries(impact)) {
-    if (IMPACT_KNOWN.has(key)) continue;
+    if (IMPACT_KNOWN.has(key) && !(key === "loans" && !Array.isArray(value))) continue;
     const line = genericLine(key, value);
     if (line) lines.push(line);
   }

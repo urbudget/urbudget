@@ -708,14 +708,26 @@
 .statement-actions .help {
   margin-inline-end: auto;
 }
-/* In the review: what a row of money in may be a refund of. */
-.import-review .refund-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-inline-start: 8px;
-  color: var(--positive);
+/* In the review: what a row may be (a refund of a purchase, a lender's charge), on its own line
+   under the payee, both inside the fixed row. Cut at its end; the cell's tooltip has it whole. */
+.import-review .import-payee,
+.import-review .import-row-note {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-review .import-row-note {
+  color: var(--text-2);
   font-size: 0.85em;
+  line-height: 1.3;
+}
+.import-review .import-row-note svg {
+  vertical-align: -1px;
+}
+/* A refund is money in. */
+.import-review .refund-note {
+  color: var(--positive);
 }
 .import-page-actions {
   display: flex;

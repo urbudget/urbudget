@@ -4,6 +4,7 @@ import { useEditorCheckpoint } from "./editorCheckpoint";
 import { api } from "./bridge";
 import { normalizePayee, ruleFor } from "./bankNames";
 import { ChildSelect, pairLabel } from "./ChildSelect";
+import { lineCategoryName } from "./categories";
 import type { PayeeRulePreview } from "./engineReads";
 import { payeeIndex } from "./payees";
 import { unassignedLine } from "./accounting";
@@ -383,7 +384,8 @@ function PayeeManager({ budgetId = "", budget, transform, undo, payees }: Props 
                         {tx.splits.length > 1
                           ? t("Split ({count})", { count: tx.splits.length })
                           : tx.splits[0]?.categoryId
-                            ? (categoryName.get(tx.splits[0].categoryId) ?? t("Deleted category"))
+                            ? // The path with a subcategory, as the register names the line (A6-F71).
+                              (lineCategoryName(budget, tx, tx.splits[0], categoryName) ?? t("Deleted category"))
                             : tx.splits[0]
                               ? noCategory(tx)
                               : ""}
@@ -611,7 +613,7 @@ function RuleEditor({
           )}
         </div>
       </div>
-      <ChildSelect budget={budget} parent={category} value={child} onChange={setChild} label={t("Rule subcategory")} />
+      <ChildSelect budget={budget} parent={category} value={child} onChange={setChild} label={t("Subcategory")} name={t("Rule subcategory")} />
       <div className="rule-editor-actions">
         {onCancel && (
           <button type="button" className="secondary" onClick={() => { draft.discard(); onCancel?.(); }}>
@@ -656,7 +658,7 @@ function RuleList({ budgetId = "", budget, transform, undo }: Props) {
         <RuleEditor budgetId={budgetId} budget={budget} onSave={save} />
       </section>
       {pending > 0 && (
-        <div className="rule-apply">
+        <div className="notice rule-apply">
           <span>
             {tn(
               pending,

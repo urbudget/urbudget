@@ -86,13 +86,16 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
       {repairs.map((r, i) => (
         <li key={`r${i}`}>
           <span>{repairText(r)}</span>
-          {r.kind === "missingCharge" && actions?.change && (
+          {/* An issue's answers wrap as one group, never one of them alone on a line (A6-F84). */}
+          {r.kind === "missingCharge" && (
+          <span className="loan-answers">
+          {actions?.change && (
             <button className="link-button" disabled={busy}
               onClick={run("loanRepairCharge", { loanAccountId: loan, dueDate: r.dueDate, action: "addEstimate" }, t("Added the estimated charges."))}>
               {t("Add estimate")}
             </button>
           )}
-          {r.kind === "missingCharge" && choices?.missing.filter((m) => m.dueDate === r.dueDate).map((m) => (
+          {choices?.missing.filter((m) => m.dueDate === r.dueDate).map((m) => (
             <span key={m.dueDate} className="loan-choices">
               {m.components.map((c) => (
                 <button key={c.component} className="link-button" disabled={busy}
@@ -107,6 +110,8 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
               )}
             </span>
           ))}
+          </span>
+          )}
           {r.kind === "chargeOverlap" && choices?.overlaps.filter((o) => o.dueDate === r.dueDate && o.component === r.component).map((o) => (
             <ul key={o.dueDate + o.component} className="loan-choices">
               {o.charges.map((c) => (
@@ -153,7 +158,7 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
         <li key={`v${i}`}>
           <span>{reviewText(r)}</span>
           {r.kind === "nextInstallment" && actions?.change && (
-            <>
+            <span className="loan-answers">
               <button className="link-button" disabled={busy}
                 onClick={run("loanRematch", { transactionId: r.transactionId, loanAccountId: loan, match: r.dueDate }, t("Counted it toward the installment due {date}.", { date: formatDate(r.dueDate) }))}>
                 {t("Count it toward the installment due {date}", { date: formatDate(r.dueDate) })}
@@ -162,7 +167,7 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
                 onClick={run("loanRematch", { transactionId: r.transactionId, loanAccountId: loan, match: "principal" }, t("Counted it as extra principal."))}>
                 {t("Count as extra principal")}
               </button>
-            </>
+            </span>
           )}
           {r.kind === "lateScheduledExtra" && choices?.lateExtras.filter((l) => l.transactionId === r.transactionId && l.dueDate === r.dueDate).map((l) => (
             <span key={l.transactionId} className="loan-choices">
@@ -183,7 +188,7 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
             </button>
           )}
           {r.kind === "openOccurrence" && actions?.change && (
-            <>
+            <span className="loan-answers">
               <button className="link-button" disabled={busy}
                 onClick={run("loanPostResidual", { scheduleId: r.scheduleId, scheduledDate: r.scheduledDate, date: today(), asOfDate: today() }, t("Entered the scheduled transfer."))}>
                 {t("Enter the transfer")}
@@ -204,7 +209,7 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
                   {t("Skip it: a payment stood in for it")}
                 </button>
               )}
-            </>
+            </span>
           )}
         </li>
       ))}
@@ -216,10 +221,17 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
 }
 
 /** What the plan has set aside and still needs (brief 07's funding), when the loan funds from its category. */
-const funding = (q: LoanRead | undefined) =>
-  q && q.funded !== null && q.remaining !== null
-    ? t("{funded} set aside · {remaining} still needed", { funded: money(q.funded), remaining: money(q.remaining) })
-    : "";
+const funding = (q: LoanRead | undefined) => {
+  if (!q || q.funded === null || q.remaining === null) return "";
+  const parts = { funded: money(q.funded), remaining: money(q.remaining) };
+  // The two add up to the month's whole amount, extra included: when that isn't the installment
+  // named before them, the sentence says which amount they're of (A6-F41).
+  const month = q.funded + q.remaining;
+  const next = q.firstOpen ? Math.max(0, q.firstOpen.required - q.firstOpen.creditedRequired) : month;
+  return month === next
+    ? t("{funded} set aside · {remaining} still needed", parts)
+    : t("{amount} planned this month: {funded} set aside · {remaining} still needed", { amount: money(month), ...parts });
+};
 
 /**
  * Where a loan stands, over its register: what's owed, the rate and payment, when it's paid off

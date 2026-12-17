@@ -376,18 +376,9 @@ export function AccountForm({
               }}
             />
           </label>
-          {kind === "credit" && (
-            <label>
-              {t("Credit limit")}
-              <PrivateAmountInput
-                inputMode="decimal"
-                placeholder={t("Optional")}
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-              />
-            </label>
-          )}
         </div>
+        {/* Money owed or a positive balance belongs to the opening balance: right under it, before
+            the credit limit (A6-F79). */}
         {sized && (
           <div className="balance-mode">
             <div className="segmented small" role="radiogroup" aria-label={t("Balance")}>
@@ -400,6 +391,17 @@ export function AccountForm({
             </div>
             {opening !== null && <span className={`num ${tone(opening)}`}>{t("Starts at {amount}", { amount: money(opening) })}</span>}
           </div>
+        )}
+        {kind === "credit" && (
+          <label>
+            {t("Credit limit")}
+            <PrivateAmountInput
+              inputMode="decimal"
+              placeholder={t("Optional")}
+              value={limit}
+              onChange={(e) => setLimit(e.target.value)}
+            />
+          </label>
         )}
         {initial && (
           <p className="help">

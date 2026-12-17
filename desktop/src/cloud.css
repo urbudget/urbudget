@@ -375,3 +375,13 @@
   font-size: 12px;
   font-weight: 500;
 }
+/* An account's name reads as the row's first cell, not as a column heading (A6-F30). */
+.edit-review-accounts tbody th {
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+}
