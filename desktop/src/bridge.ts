@@ -24,6 +24,7 @@ import type {
 import type { SetupAnswers, SetupPreview } from "./setup";
 import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
 import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
+import type { PayeeChoices } from "./payeeChoice";
 export const desktop = isTauri();
 
 // The engine writes the templates in its language, so they're asked once it has the window's and
@@ -356,6 +357,8 @@ export const api = {
     }),
   action: (budget: Budget, action: Record<string, unknown>) =>
     change(budget, "budget_action", { action }),
+  /** Which category each editor fills in for a payee, for this revision (payeeChoice.ts). */
+  payeeChoices: (budget: Budget, signal?: AbortSignal) => read<PayeeChoices>(budget, "payee_choices", {}, signal),
   /** An expense's reimbursements, what's left to come back, and money in that could be it. */
   reimbursement: (budget: Budget, expenseId: string, signal?: AbortSignal) =>
     read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),

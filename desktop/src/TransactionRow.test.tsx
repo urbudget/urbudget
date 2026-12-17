@@ -248,9 +248,11 @@ it("fills in a payee's latest category but stops there when it has had others la
   tab(category);
   await focused(screen.getByLabelText("Outflow"));
   cleanup();
-  // With the gifts more than 10 of its categorized transactions ago, it's one category again.
-  for (let n = 6; n <= 15; n++) budget.transactions.push(shop(n, "groceries"));
-  const row = newRow(budget);
+  // With the gifts more than 10 of its categorized transactions ago, it's one category again (a
+  // new revision of the budget, as an edit makes).
+  const later = { ...budget, transactions: [...budget.transactions] };
+  for (let n = 6; n <= 15; n++) later.transactions.push(shop(n, "groceries"));
+  const row = newRow(later);
   fireEvent.change(row.payee, { target: { value: "Amaz" } });
   tab(row.payee);
   await focused(screen.getByLabelText("Outflow"));

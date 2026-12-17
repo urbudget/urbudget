@@ -15,38 +15,8 @@ it("learns which way a payee's money goes and its latest amount that way", () =>
   expect(payeeHabits(budget).get("Employer")).toMatchObject({ income: true, amount: 260000 });
 });
 
-it("takes a payee's category as read only when its latest 10 with one all had it", () => {
-  const budget = demoBudget();
-  budget.transactions = [
-    at(1, "Amazon", -100, "gifts"),
-    ...Array.from({ length: 10 }, (_, i) => at(i + 2, "Amazon", -100, "groceries")),
-    // Not yet categorized, a split, YNAB's Uncategorized: none of them count.
-    at(20, "Amazon", -100, null, "", { hasImportSource: true }),
-    { ...at(21, "Amazon", -100, "dining"), splits: [{ categoryId: "dining", amount: -60 }, { categoryId: "gifts", amount: -40 }] },
-    at(22, "Amazon", -100, "local-uncategorized"),
-    at(1, "Corner shop", -100, "groceries"),
-    at(2, "Corner shop", -100, "dining"),
-  ];
-  const habits = payeeHabits(budget);
-  expect(habits.get("Amazon")).toMatchObject({ category: "groceries", oneCategory: true });
-  expect(habits.get("Corner shop")).toMatchObject({ category: "dining", oneCategory: false });
-  budget.transactions.push(at(12, "Amazon", -100, "gifts"));
-  expect(payeeHabits(budget).get("Amazon")).toMatchObject({ category: "gifts", oneCategory: false });
-});
-
-it("takes a payee's default category as read, and keeps one for a payee with no transactions", () => {
-  const budget = demoBudget();
-  budget.transactions = [at(1, "Corner shop", -100, "groceries"), at(2, "Corner shop", -100, "dining")];
-  budget.payees = [
-    { id: "a", name: "Corner shop", categoryId: "groceries" },
-    { id: "b", name: "Landlord", categoryId: "rent" },
-    { id: "c", name: "Gone", categoryId: "deleted-category" },
-  ];
-  const habits = payeeHabits(budget);
-  expect(habits.get("Corner shop")).toMatchObject({ category: "groceries", oneCategory: true });
-  expect(habits.get("Landlord")).toEqual({ income: false, category: "rent", oneCategory: true, memo: false });
-  expect(habits.get("Gone")).toBeUndefined();
-});
+// Which category a payee fills in is the engine's (payee_choice.rs, whose tests keep what these
+// did), shared with every editor through payeeChoice.ts; habits are its money and memo.
 
 it("stops at the memo for a payee whose latest 10 typed in mostly had one, not the bank's", () => {
   const budget = demoBudget();
@@ -74,37 +44,10 @@ it("lists a payee's latest single-category transaction's category, whatever orde
   expect(payeeIndex(budget).find((p) => p.name === "Amazon")).toMatchObject({ categoryId: "groceries", last: "2026-09-20" });
 });
 
-it("counts income left to Unassigned on purpose as the payee's category", () => {
-  const budget = demoBudget();
-  const pay = (n: number) => ({ ...at(n, "Employer", 250000, null), splits: [{ categoryId: null, amount: 250000, unassigned: true }] });
-  budget.transactions = [pay(1), at(5, "Employer", 4000, "gifts"), pay(10)];
-  // Not the one categorized refund in between, as if the pay had no category.
-  expect(payeeHabits(budget).get("Employer")).toMatchObject({ income: true, category: "__rta", oneCategory: false });
-  budget.transactions = [pay(1), pay(10)];
-  expect(payeeHabits(budget).get("Employer")).toMatchObject({ category: "__rta", oneCategory: true });
-});
-
-it("counts income with no category as Unassigned, marked or not, but not spending waiting for one", () => {
-  const budget = demoBudget();
-  // An older expense doesn't stand for the pay that came since (Codex review R4).
-  budget.transactions = [at(1, "Employer", -5000, "gifts"), at(5, "Employer", 250000, null), at(10, "Employer", 250000, null)];
-  expect(payeeHabits(budget).get("Employer")).toMatchObject({ income: true, category: "__rta", oneCategory: false });
-  budget.transactions = [at(1, "Shop", -100, "groceries"), at(5, "Shop", -100, null)];
-  expect(payeeHabits(budget).get("Shop")).toMatchObject({ category: "groceries", oneCategory: true });
-});
-
-it("leaves accounts off the budget out of a payee's categories", () => {
-  const budget = demoBudget();
-  budget.accounts = [...budget.accounts, { ...budget.accounts[0], id: "brokerage", kind: "tracking" }];
-  budget.transactions = [at(1, "Fund", -100, "bills"), at(5, "Fund", 900, null, "", { accountId: "brokerage" })];
-  expect(payeeHabits(budget).get("Fund")).toMatchObject({ category: "bills", oneCategory: true });
-});
-
 it("ignores a deleted payee's default category", () => {
   const budget = demoBudget();
   budget.transactions = [at(1, "Netflix", -100, "bills")];
   budget.payees = [{ id: "a", name: "Netflix", categoryId: "gifts", deleted: true } as NonNullable<typeof budget.payees>[number]];
-  expect(payeeHabits(budget).get("Netflix")).toMatchObject({ category: "bills" });
   expect(payeeIndex(budget).find((p) => p.name === "Netflix")).toMatchObject({ categoryId: "bills" });
   expect(payeeIndex(budget).find((p) => p.name === "Netflix")?.fixed).toBeUndefined();
 });
