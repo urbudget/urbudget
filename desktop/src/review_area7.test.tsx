@@ -53,7 +53,7 @@ const budget: Budget = {
 const firstOpen = { index: 0, dueDate: "2027-01-20", required: SMALL, waived: 0, plannedExtra: 0, creditedRequired: 0, creditedExtra: 0,
   chargePosted: 0, chargeEstimated: 0, status: "open", overdue: false } as const;
 const quote: LoanRead = {
-  loanAccountId: "loan", asOfDate: today(), basis: "plan", state: "ready", balance: BIG, owed: BIG,
+  loanAccountId: "loan", asOfDate: today(), basis: "plan", state: "ready", balance: BIG, owed: BIG, estimatedCharges: 0,
   estimate: { regularMonthly: SMALL, firstDueDate: "2027-01-20", firstRemaining: SMALL, payoffDate: "2029-12-20", paymentsLeft: 36,
     lastAmount: SMALL, remainingInterest: SMALL, remainingFees: 0 } as LoanRead["estimate"],
   firstOpen, funded: SMALL, remaining: BIG, reviews: [], ids: { loanAccountId: "loan", categoryId: "car" }, incomplete: false, previewKey: "lp1:x",
@@ -94,7 +94,7 @@ const loanRead = (method: string) => {
         excluded: [], total: { payoffDate: "2029-12-01", months: 36, interest: SMALL, fees: 0 }, minimumsOnly: { payoffDate: "2029-12-01", months: 36, interest: SMALL, fees: 0 } };
     case "loanPaymentPreview":
       return { ...quote, basis: "preview", owed: BIG - SMALL,
-        payment: { transactionId: "p", date: today(), amount: SMALL, applied: { installments: { "2027-01-20": [SMALL, 0] }, principal: 0 }, reviews: [] } };
+        payment: { transactionId: "p", date: today(), amount: SMALL, applied: { installments: { "2027-01-20": [SMALL, 0] }, principal: 0 }, charges: 0, reviews: [] } };
     default:
       throw new Error(method);
   }

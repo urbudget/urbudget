@@ -207,11 +207,34 @@ final class FundingFixtureTests: XCTestCase {
             XCTAssertEqual(state.needed, v["expected"].long("needed"), name)
             XCTAssertEqual(state.status, "underfunded", name)
             XCTAssertNotNil(state.progress, name)
-            XCTAssertEqual(EffectiveTarget.of(row)?.long("arrears"), v["expected"].long("arrears"), name)
+            let e = try XCTUnwrap(EffectiveTarget.of(row))
+            XCTAssertEqual(e.long("arrears"), v["expected"].long("arrears"), name)
+            // A6-F74: the rows under the plan add up to it; earlier months come on top.
+            XCTAssertEqual(EffectiveTarget.planParts(e).reduce(0) { $0 + $1.amount }, e.long("amount"), name)
+            XCTAssertEqual(EffectiveTarget.earlier(e), e.long("arrears") + e.long("earlierScheduledExtra"), name)
             XCTAssertFalse(EffectiveTarget.overfunded(category: category, summary: row), name)
             seen.append("\(name)=\(state.needed)")
         }
         XCTAssertEqual(seen, ["unscheduled=60000", "schedule350=60000", "openSchedule450=70000", "skipped450=60000"])
+    }
+
+    /// A6-F74: the review's shared category on December 17 (funding/tests.rs a6_f74_…): a 400.00 plan
+    /// of 335.00 minimums and 65.00 scheduled extra, and November's missed 150.00 on top. X14's
+    /// openSchedule450 asks January's open 100 on top as well.
+    func testALinkedGoalsPlanPartsAddUpToItAndEarlierMonthsComeOnTop() throws {
+        func parts(_ e: JSON) -> [String] { EffectiveTarget.planParts(e).map { "\($0.key)=\($0.amount)" } }
+        let shared: JSON = ["amount": 40_000, "paid": 0, "required": 33_500, "scheduledExtra": 6_500, "unscheduledExtra": 0, "arrears": 15_000, "earlierScheduledExtra": 0]
+        XCTAssertEqual(parts(shared), ["required=33500", "scheduledExtra=6500"])
+        XCTAssertEqual(EffectiveTarget.earlier(shared), 15_000)
+        var partPaid = shared
+        partPaid["paid"] = 10_000
+        partPaid["required"] = 23_500
+        XCTAssertEqual(parts(partPaid), ["paid=10000", "required=23500", "scheduledExtra=6500"])
+
+        let open450 = try XCTUnwrap(try fixture("loan-funding-x14")["variants"].array.first { $0.text("name") == "openSchedule450" })
+        let e = try XCTUnwrap(EffectiveTarget.of(open450["row"]))
+        XCTAssertEqual(parts(e), ["required=35000", "scheduledExtra=10000"])
+        XCTAssertEqual(EffectiveTarget.earlier(e), 45_000)
     }
 
     func testALinkedGoalSnoozesOnlyItsExtraAndIsOverfundedOnlyByWhatIsRemovable() {
