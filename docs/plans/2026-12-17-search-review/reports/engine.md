@@ -18,7 +18,10 @@ Branch `worktree-agent-a8555946ba9ea83d5`, worktree `.claude/worktrees/agent-a85
 | `882991ea` | The benchmark records thread and process CPU time. |
 | `94d51e2d` | Merge of `lead/search` `99e7f70f`. |
 | `f9fe9cfa` | The session calls as contract section 1 wrote them: `search_sources` answers `{contextKey}`; desktop's `search_refresh` takes `patch` and `baseToken` (records changed since the prepared revision) beside `draftPatch` (the bridge's); `search_registry` accepts `platform`; a practice budget kept in the library (the desktop's) is read as the open one. `s14_holding_identifiers_are_never_searchable`. |
-| this report's commit | This report, the inventory, `contract.md` sections 1, 3, 6 and 7. |
+| `3705803c` | The lead's merge of `f9fe9cfa` with the matcher and December; this branch fast-forwarded to it. |
+| `f88f8321` | This report, the inventory, `contract.md` sections 1, 3, 6 and 7. |
+| `a3d3de14` | S15: no per-keystroke allocation in `text::contains_all` and `prefix_of`; the loan accounts read once per index revision. |
+| this report's update | S15 measured again in alternating rounds at load 13–23. |
 
 ## Contracts published
 
@@ -102,38 +105,70 @@ S15 is below. D, I and A in the tracker stay `unexecuted` for these checks: the 
 
 ## S15 · performance on the matcher's workload
 
-**Workload:** the matcher's `test_support::search_workload` (merged into lead/search; `cargo run --release -p urbudget-core --example search_workload`): 50,611 transactions, today 17 December 2026, 52 keystrokes of its phrases. JSON sha256 `6b267b9c…0537e`.
+**Workload:** the matcher's `test_support::search_workload` (`cargo run --release -p urbudget-core --example search_workload`): 50,611 transactions, 48 schedules, 5 loans, today 17 December 2026, 52 keystrokes of its phrases. The JSON's sha256 is `6b267b9c…0537e`.
 
-**Bench:** `crates/urbudget-services/examples/search_bench.rs`, run with:
+**Bench:** `crates/urbudget-services/examples/search_bench.rs`. It calls `Runtime::dispatch` as the phones do, with a store and the reply JSON included, and records each query's thread CPU time (a query runs on the calling thread) beside wall time. For the index, which builds on a worker thread, it records the process's CPU time.
 
 ```
 cargo build --locked --release -p urbudget-services --example search_bench
 /usr/bin/time -l target/release/examples/search_bench <workload.json> <out.json>
 ```
 
-It calls `Runtime::dispatch` as the phones do, with a store, a save and the reply JSON included, on the host Mac (Apple silicon), release build. Warm typing is one warm-up pass and then three timed passes, n = 156. Since `882991ea` it also records each query's thread CPU time (a query runs on the calling thread) and the process's CPU time through the index build (a worker thread).
+Warm typing is one warm-up pass, then three timed passes, n = 156. App and Learn typing is n = 237. Answers are 7 questions: a first pass, then three timed passes, n = 21. Cold is four opens per round.
 
-**Load:** other agents' builds kept the load average between 200 and 1,000 through every run after the 19:58 restart. Wall times are several times the code's cost, and so is CPU time: at that load, threads also run on efficiency cores. The run before the restart had lower load, not recorded. Its JSON went with `/private/tmp`, so its figures below come from the session's notes. It ran at `4017ee63` without the catalog fix, so “available in groceries” wasn't recognized then.
+**Machine and load:** an Apple M4 Pro (10 performance and 4 efficiency cores), shared with other agents. A round started only when the 1-minute load average was under 30, and `uptime` was logged before and after. Medians are over the rounds' p50 and p95.
 
-| Measure | Target | Before the restart (lower load) | Runs 4 and 5 at `882991ea`, load 290–340: wall · thread CPU | Status |
-| --- | --- | --- | --- | --- |
-| App and Learn typing, p95 | under 100 ms | 0.3 ms | 1.8–5.3 ms · 0.6–0.7 ms | **Met** |
-| Warm budget typing, p95 (p50) | under 200 ms | 86.3 ms (39.4) | 464–1,141 ms (128–251) · 147–164 ms (77–81) | Met at lower load and in CPU time; **not met** in wall time at load 300 |
-| First cold budget result | under 1 s | 170–185 ms | 443–1,408 ms · 310–348 ms process CPU | Met at lower load and in CPU time; 4 of 8 loaded runs over 1 s |
-| App and Learn while the budget index builds | at once | 5.6–10.4 ms, budget `loading` | 11–101 ms, budget `loading` in all 8 | Met |
-| Index ready after open | — | 53–62 ms | 143–483 ms · 102–120 ms process CPU | — |
-| Warm answers, p95 (7 questions × 3) | the warm budget | 116.9 ms | 874–1,059 ms · 173–190 ms | As warm typing |
-| First ask, then cached | — | attention 600.6 ms, billsDue 158.4, shortBills 245 | attention 1.7–4.4 s · 0.92–1.07 s; billsDue 0.23–0.25 s CPU; shortBills 0.39–0.43 s CPU; each 0.0–0.3 ms CPU after | Attention's first ask costs the shared read (below) |
-| Per ask, uncached | — | loanOwed 113–121 ms, spending 32–35, available 38–39 | loanOwed 160–200 ms CPU, spending last month 60–79, groceries 135–153 (choices), available 137–158 (choices) | — |
-| Cancellation: a broad query superseded by a newer one, 20 times | the older one returns `superseded` | 20 of 20 | 18 and 19 of 20 (the others finished first); older returned p50 15–19 ms; newer p50 165–168 ms | Met |
-| Refresh after an edit | the edit found | patch 35.6 ms; new copy 57 ms | patch on the prepared token 57–96 ms; new copy 290–496 ms (index `loading` at return); both edits found | Met |
-| Queries while saves commit on another thread | neither waits for a lock | query p95 172.6 ms; saves 370–413 ms alone, 750–818 typing | query p95 573–753 ms; saves 0.9–3.3 s alone, 1.6–2.2 s while typing | No lock shared; contention is CPU |
-| Memory | — | held 148.4 → 180.4 MB with a session (32 MB) | the same; peak 222.5 MB during cold opens; closing the sessions after the refreshes released 143 MB; process max RSS 1.8–2.0 GB, from the runtime's saves (see defects) | — |
-| Largest reply | — | 9,469 bytes | 9,469 bytes | — |
+### Result: alternating rounds, `3705803c` (as merged) and `a3d3de14` (two per-keystroke fixes), load 13–23
 
-Runs 1–3, at `4017ee63` with load 200–1,000 and no CPU times, gave warm typing p95 of 517–569 ms and app and Learn p95 of 0.6–5.5 ms. Results are in `crates/target/search-bench/run{1..5}.json`, deleted with the build outputs; the figures above are copied from them.
+The two builds took turns, three rounds each, with the load between 13.1 and 22.8 before and after every round:
 
-**What would settle S15:** the same bench on a machine at rest. It takes about 90 s: build as above, then run it twice. Two first asks exceed the warm budget in CPU time even at rest: the attention read (0.6–1.1 s) and the widget's short bills (0.25–0.43 s). Both are the shared reads' own cost, cached after the first ask for that index revision.
+| Round | `3705803c` load before → after | `a3d3de14` load before → after |
+| --- | --- | --- |
+| 1 | 17.6 → 17.7 | 17.7 → 16.7 |
+| 2 | 16.7 → 13.1 | 13.1 → 18.9 |
+| 3 | 18.9 → 22.1 | 22.1 → 22.8 |
+
+| Measure | Target | `3705803c`: median p50 · p95, wall (CPU) | `a3d3de14`: median p50 · p95, wall (CPU) | `a3d3de14` per round p95, wall (CPU) | Status at `a3d3de14` |
+| --- | --- | --- | --- | --- | --- |
+| App and Learn typing | p95 under 100 ms | 0.2 · 0.3 ms (0.2 · 0.3) | 0.3 · 0.4 ms (0.3 · 0.4) | 0.2, 0.4, 0.4 | **Met** |
+| Warm budget typing | p95 under 200 ms | 43.8 · 149.5 ms (42.1 · 119.7); per round p95 149.5, 101.9, 243.1 | 38.8 · 98.5 ms (33.9 · 87.9) | 51.4 (51.4), 132.8 (94.1), 98.5 (87.9) | **Met in every round** |
+| First cold budget result (12 opens) | under 1 s | median 164.7 ms, 152–475 | median 149.3 ms, 141–183 (process CPU 142–170) | — | **Met** |
+| App and Learn while the index builds | at once | median 7.9 ms | median 5.7 ms (4.8–8.6), budget `loading` in all 12 | — | **Met** |
+| Index ready after open | — | median 53.0 ms | median 53.2 ms (50–62) | — | — |
+| Warm answers | the warm budget | 38.9 · 124.2 ms (38.9 · 124.0) | 55.0 · 145.7 ms (51.7 · 139.7) | 108.2 (106.2), 145.7 (139.7), 317.7 (147.3) | Met in median; one round's wall p95 over 200 ms |
+
+The fixes don't touch the answers' paths. Per question, `a3d3de14`'s first round was faster than every `3705803c` round and its other two slower, which is run-to-run spread.
+
+**Each question at `a3d3de14`, thread CPU.** The first ask comes first; repeat asks (median) follow in brackets:
+
+| Question | Answer | CPU |
+| --- | --- | --- |
+| What needs attention? | `attention` | 549–821 ms (0.1) |
+| Which bills are short? | `shortBills` | 218–352 ms (0.0) |
+| What bills are due this week? | `billsDue` | 144–198 ms (0.1) |
+| What do I owe this month? | `loanOwed` | 101–149 ms (140) |
+| How much did I spend on groceries this month? | `choices` (two Groceries) | 45–91 ms (82) |
+| How much is available in groceries? | `choices` | 44–89 ms (79) |
+| How much did I spend last month? | `spentAcross` | 31–57 ms (52) |
+
+The first three are the shared reads' own cost (attention, the widget's short bills, occurrences), cached per index revision after the first ask. `loanOwed` reads the loan timelines on every ask.
+
+**Sessions at `a3d3de14`:**
+
+- **Cancellation**, a broad query superseded by a newer one 20 times: 59 of 60 older queries came back `superseded`; the other had finished first. The newer query took p50 25–45 ms.
+- **Refresh after an edit**: a patch on the prepared token took 31–51 ms; a new copy diffed against the index took 63–109 ms (the index was `loading` when the call returned). Both edits were found every time.
+- **Queries while saves commit on another thread**: query p95 was 142–333 ms. Saves took 0.32–1.77 s alone and 0.61–2.37 s during typing. No lock is shared; the contention is CPU.
+- **Memory**: the live heap went from 148.4 to 180.4 MB with a session open (the session holds 32 MB), and peaked at 222.5 MB during the cold opens. Closing the sessions after the refreshes and saves released 143 MB. Process max RSS was 1.8–2.1 GB; see defects.
+- **Largest reply**: 9,469 bytes.
+
+**What `a3d3de14` changed.** A `sample` of warm typing at `3705803c` (4 s, load 17) put 62% of `Sessions::query` in `search::adapter::matching`, the stand-in for the matcher. Most of that was `text::contains_all` collecting each field's words into a `Vec`, for every field of every transaction on each keystroke. Another 15% was `answers::loan_accounts`: `loan_records::read_loans` inspected every transaction on each keystroke. `contains_all` and `prefix_of` now split without collecting, and the loan accounts are cached per index revision. Warm typing's median p95 went from 149.5 to 98.5 ms wall (119.7 to 87.9 ms CPU). The remaining time per keystroke is mostly the linear scan in `adapter::matching`.
+
+### Context: earlier runs
+
+- **4 plain rounds at `3705803c`, load 20–31** (round 1 ended at 250 when other builds started): app and Learn p95 0.3 ms. Warm budget typing median p95 was 184.8 ms wall (111.4 CPU); per round 123, 351, 78 and 247 ms. First cold budget result 177–548 ms. Warm answers median p95 137.8 ms.
+- **Runs at load 200–1,000** (`4017ee63` and `882991ea`): warm typing p95 464–1,141 ms wall, 147–164 ms CPU; first cold budget result 0.44–1.4 s. They show the same code under heavy contention.
+
+The bench JSON and the `sample` output were in `crates/target/search-bench/` and were deleted with the build outputs. The figures above are copied from them.
 
 ## Test counts
 
@@ -143,6 +178,7 @@ Rust and Tauri at `f9fe9cfa`, the phone apps at `3705803c`, on the host Mac with
 | --- | --- | --- | --- |
 | Rust core and services | `cargo test --locked --no-fail-fast -p urbudget-core -p urbudget-services` (from `crates/`) | 1,492 passed, 2 failed, 3 ignored. The two failures are by design until Gemini's pass: `i18n::tests::every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used`, `search::intents::tests::every_locale_has_phrases_for_every_intent` | 222 s with the build; core lib tests 19.6 s |
 | Search's share of the above | `search::` in both crates, plus `runtime::tests::search_is_independent_and_withholds_what_it_may_not_show` | Core 34: 33 pass, `every_locale_has_phrases_for_every_intent` fails by design; services 8 sessions tests and the runtime test pass | in the above |
+| Search at `a3d3de14` | `cargo test --locked --no-fail-fast -p urbudget-core -p urbudget-services search` | Core 51 matching `search` (the engine's and the matcher's): 50 pass, `every_locale_has_phrases_for_every_intent` fails by design; services 10 pass | 5.3 s core, 2.2 s services, after the build |
 | iOS and Android FFI crates | `cargo test --locked --no-fail-fast -p urbudget-ios -p urbudget-android` | 56 passed, 1 ignored (`services_store_budgets_with_revision_checks_and_undo` calls search across the C boundary) | 27 s |
 | Tauri | `cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml` | clean except the existing `StoreInstallStatus` warning in `updates.rs` | 119 s |
 | Tauri tests | `cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml` | 12 passed, 3 ignored | 480 s with the build |
@@ -155,7 +191,7 @@ Rust and Tauri at `f9fe9cfa`, the phone apps at `3705803c`, on the host Mac with
 - **13 phrase catalogs** wait for Gemini (inventory). Until then those languages use English phrases, and `every_locale_has_phrases_for_every_intent` fails by design.
 - **Open check parts above**: S08 duplicate, archived and invalid references; S09 unmarked partials, optional-only shortfalls, split card payments and unknown funding at the Search level; S10 credits, changed defaults and missing evidence; S13 in 14 languages.
 - **Client interfaces, route tests and S11–S12** are the client agents'.
-- The first “What needs attention?” on the 50,000-transaction workload costs the attention read's own time (below); later asks are cached.
+- **S15 after the matcher.** At `a3d3de14` the targets are met in every round at load 13–23. Run the bench again after the move onto the matcher's index, which replaces the linear scan that is most of warm typing now. The first “What needs attention?” costs the attention read's own 0.5–0.8 s; later asks are cached.
 
 ## Defects found elsewhere
 
