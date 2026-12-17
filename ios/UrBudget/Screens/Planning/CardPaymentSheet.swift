@@ -54,7 +54,11 @@ private struct CardPaymentForm: View {
 
     private var card: JSON? { store.budget?.row("accounts", id: accountId) }
     private var category: JSON? { store.budget?.rows("categories").first { $0.text("paymentAccountId") == accountId } }
-    private var sources: [JSON] { (store.budget?.rows("accounts") ?? []).filter { $0.text("kind") == "cash" && !$0.flag("archived") } }
+    /// Only an open cash account in the budget pays a card, and only an open card in the budget with
+    /// its payment category takes one (AccountTypes, accounts.rs).
+    private var sources: [JSON] { card.map { AccountTypes.paymentSources(store.budget ?? [:], card: $0) } ?? [] }
+    /// An account being added from here, when none can pay the card.
+    @State private var adding: AccountFormRequest?
     private var amount: Int64 {
         switch choice {
         case "aside": return aside
@@ -132,7 +136,8 @@ private struct CardPaymentForm: View {
             }
             Section {
                 if sources.isEmpty {
-                    Notice(text: String(localized: "Add a cash account in your budget to pay the card from."), tone: "info")
+                    Notice(text: String(localized: "Add a cash account in your budget to pay the card from."), tone: "info",
+                           action: String(localized: "Add account")) { adding = AccountFormRequest(type: "checking") }
                 } else {
                     NavigationLink(value: CardPaymentRoute.from) {
                         PlanningPickerRow(icon: "building.columns", label: String(localized: "From"), value: source?.text("name"),
@@ -150,6 +155,7 @@ private struct CardPaymentForm: View {
         }
         .navigationTitle("Pay \(card.text("name"))")
         .inlineTitle()
+        .sheet(item: $adding) { AccountForm(request: $0) }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
@@ -252,11 +258,11 @@ private struct CardPaymentForm: View {
             let value = amount
             guard value > 0 else { throw AppError(String(localized: "Enter an amount to pay.")) }
             guard Dates.day(date) != nil else { throw AppError(String(localized: "Choose a date.")) }
-            let record: JSON = [
-                "id": .string(paymentId), "accountId": .string(from), "date": .string(date), "payee": "", "memo": .string(memo),
-                "amount": .int(-value), "status": "uncleared", "approved": true, "flag": .null,
-                "transferAccountId": .string(accountId), "transferStatus": "uncleared",
-                "splits": [["categoryId": .null, "unassigned": false, "amount": .int(-value)]],
+            // A transfer with no category line, checked and recorded in the engine (accounts.rs card_payment):
+            // not income, it uses up what's set aside. An account that can't pay it is refused, never swapped.
+            let payment: JSON = [
+                "id": .string(paymentId), "cardId": .string(accountId), "fromId": .string(from), "amount": .int(value),
+                "date": .string(date), "memo": .string(memo), "status": "uncleared", "through": .string(Dates.today),
             ]
             let name = card.text("name")
             let currency = store.currency
@@ -266,7 +272,7 @@ private struct CardPaymentForm: View {
             Task {
                 defer { saving = false }
                 do {
-                    try await store.planningCommand("saveTransaction", ["transaction": record, "through": .string(Dates.today)])
+                    try await store.planningCommand("cardPayment", payment)
                     let paid = money(value, currency)
                     store.showToast(ahead ? String(localized: "Scheduled \(paid) to \(name) for \(Money.date(when)).")
                                     : String(localized: "Paid \(paid) to \(name)."), undo: true)

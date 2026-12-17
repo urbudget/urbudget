@@ -354,7 +354,9 @@ struct CategorySheet: View {
                 }
             } else {
                 Section {
-                    if payment {
+                    // Only an open card in the budget takes a payment (AccountTypes.cardDestination).
+                    if payment, let budget = store.budget, let card = budget.row("accounts", id: category.text("paymentAccountId")),
+                       AccountTypes.cardDestination(card, paymentAccounts: AccountTypes.paymentAccounts(budget)) {
                         Button { paying = category.text("paymentAccountId") } label: { Label("Make a payment", systemImage: "creditcard") }
                             .fontWeight(.semibold)
                     }

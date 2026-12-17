@@ -1485,7 +1485,7 @@ private struct AccountSummary: View {
                 Figure(label: String(localized: "Cleared"), value: money(total?.long("cleared") ?? 0, currency))
                 Figure(label: String(localized: "Uncleared"), value: money(total?.long("uncleared") ?? 0, currency))
             }
-            if account.text("kind") == "credit" && !account.flag("archived") {
+            if AccountTypes.cardDestination(account, paymentAccounts: AccountTypes.paymentAccounts(store.budget ?? [:])) {
                 Button(action: pay) { Label("Make a payment", systemImage: "creditcard").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
             }
@@ -1519,11 +1519,10 @@ private struct AccountSummary: View {
         .contentShape(Capsule())
     }
 
-    /// A tracking debt, or any account with loan details saved (Planning.tsx's hasLoan).
+    /// A tracked debt of a loan type, or any account with loan details saved (LoanMath.hasLoan, as
+    /// Accounts reads it): never an imported tracking card or line of credit without them.
     private func hasLoan(_ balance: Int64) -> Bool {
-        let loans = Set(store.budget?.rows("loans").map { $0.text("accountId") } ?? [])
-        let type = AccountTypes.infer(account, balance: balance)
-        return loans.contains(account.text("id")) || account.text("kind") == "tracking" && AccountTypes.isLiability(type)
+        LoanMath.hasLoan(account, balance: balance, saved: Set(store.budget?.rows("loans").map { $0.text("accountId") } ?? []))
     }
 }
 

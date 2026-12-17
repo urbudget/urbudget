@@ -133,6 +133,73 @@ enum AccountTypes {
         rest.insert(moving, at: at + (after ? 1 : 0))
         return rest
     }
+    // MARK: What an account is for (brief 02; crates/urbudget-core/src/accounts.rs is the reference)
+
+    /// Where the accounts list shows an account: Closed when archived, else by its stored kind.
+    static func section(_ account: JSON) -> String { account.flag("archived") ? "closed" : account.text("kind") }
+
+    /// An open account whose money is in the budget: where an ordinary purchase can start.
+    static func purchaseEligible(_ account: JSON) -> Bool { !account.flag("archived") && onBudget(account) }
+
+    /// An account a card can be paid from: open, cash and in the budget.
+    static func paymentSource(_ account: JSON) -> Bool { purchaseEligible(account) && account.text("kind") == "cash" }
+
+    /// The accounts that have a payment category (by `paymentAccountId`).
+    static func paymentAccounts(_ budget: JSON) -> Set<String> {
+        Set(budget.rows("categories").map { $0.text("paymentAccountId") }.filter { !$0.isEmpty })
+    }
+
+    /// A card the payment shortcut can pay: open, credit, in the budget and with its payment category.
+    static func cardDestination(_ account: JSON, paymentAccounts: Set<String>) -> Bool {
+        purchaseEligible(account) && account.text("kind") == "credit" && paymentAccounts.contains(account.text("id"))
+    }
+
+    /// The accounts a card can be paid from, in their saved order; none when the card can't take a payment.
+    static func paymentSources(_ budget: JSON, card: JSON) -> [JSON] {
+        guard cardDestination(card, paymentAccounts: paymentAccounts(budget)) else { return [] }
+        return budget.rows("accounts").filter { paymentSource($0) && $0.text("id") != card.text("id") }
+    }
+
+    /// The saved order with `id` moved next to `neighbour` (after it when `after`), changing only the
+    /// places its own section's accounts hold. Nil when it isn't a move: another section, an unknown
+    /// account, itself, no change, or (with `shown`) a section whose order changed since the move began.
+    static func moveWithinSection(_ accounts: [JSON], id: String, neighbour: String, after: Bool, shown: [String]? = nil) -> [JSON]? {
+        guard id != neighbour, let moving = accounts.first(where: { $0.text("id") == id }),
+              let next = accounts.first(where: { $0.text("id") == neighbour }), section(moving) == section(next) else { return nil }
+        let home = section(moving)
+        let slots = accounts.indices.filter { section(accounts[$0]) == home }
+        let current = slots.map { accounts[$0].text("id") }
+        if let shown, shown != current { return nil }
+        var order = current.filter { $0 != id }
+        guard let at = order.firstIndex(of: neighbour) else { return nil }
+        order.insert(id, at: at + (after ? 1 : 0))
+        guard order != current else { return nil }
+        let byId = Dictionary(accounts.map { ($0.text("id"), $0) }, uniquingKeysWith: { first, _ in first })
+        var result = accounts
+        for (slot, account) in zip(slots, order) { result[slot] = byId[account]! }
+        return result
+    }
+
+    /// The account an ordinary purchase starts in: the record's own, a valid draft's, an explicit
+    /// scope's, then the one Save & add another just used; with none of those, the first open budget
+    /// account as the sections show them, Cash then Credit. Nil when none qualifies: the person
+    /// chooses or adds one. Tracking, closed and off-budget accounts are never chosen silently.
+    static func purchaseAccount(_ accounts: [JSON], existing: String = "", draft: String = "", scope: String = "", previous: String = "") -> String? {
+        if !existing.isEmpty && accounts.contains(where: { $0.text("id") == existing }) { return existing }
+        func open(_ id: String) -> String? { !id.isEmpty && accounts.contains { $0.text("id") == id && !$0.flag("archived") } ? id : nil }
+        return open(draft) ?? open(scope) ?? open(previous)
+            ?? (accounts.first { $0.text("kind") == "cash" && purchaseEligible($0) } ?? accounts.first { $0.text("kind") == "credit" && purchaseEligible($0) })?.text("id")
+    }
+
+    /// A new account's opening balance in signed cents from its typed size: owed is below zero and a
+    /// positive balance above, whatever the typed sign; `signed` is as typed (accounts.rs signed_opening).
+    static func signedOpening(_ entered: Int64, mode: String) -> Int64 {
+        switch mode {
+        case "owed": return entered == .min ? entered : -Int64(entered.magnitude)
+        case "positive": return entered == .min ? .max : Int64(entered.magnitude)
+        default: return entered
+        }
+    }
 }
 
 /// What an account row marks: transactions waiting for approval, and spending that needs a category.
