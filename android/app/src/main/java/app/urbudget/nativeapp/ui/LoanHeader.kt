@@ -31,6 +31,7 @@ import app.urbudget.nativeapp.rateIn
 import app.urbudget.nativeapp.rateText
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.LocalDate
@@ -115,7 +116,7 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
             Text(LoanQuote.installment(open, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = if (open.optBoolean("overdue")) ur.warning else ur.text2)
         if (paidOff && owed < 0) Text(stringResource(R.string.payoff_credit, money(-owed, currency)), style = MaterialTheme.typography.bodySmall, color = ur.text2)
-        if (quote != null) LoanIssues(quote, currency, vm)
+        if (quote != null) LoanIssues(quote, budget, vm)
         if (owed > 0 && !archived) PrimaryButton(stringResource(R.string.loan_record_payment), { actions.record(account) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Payments)
         if (paidOff && linked != null && !linked.optBoolean("paused"))
             PrimaryButton(stringResource(R.string.payoff_confirm_paid_off), { asking = true }, Modifier.fillMaxWidth(), enabled = !confirming, icon = Icons.Outlined.CheckCircle)
@@ -285,7 +286,7 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
         else LoanQuote.ask(loanId, today, JSONObject().put("amount", shown).put("date", date).put("id", paymentId).put("from", from)
             .apply { if (match.isNotEmpty() && !ahead) put("match", match) }).toString()
     val applied = rememberPage(vm, "loanPaymentPreview", loanId to ask, budget, ask) {
-        if (ask == null) null else { kotlinx.coroutines.delay(150); vm.await("loanPaymentPreview", JSONObject(ask)).getOrThrow() }
+        if (ask == null) null else { delay(150); vm.await("loanPaymentPreview", JSONObject(ask)).getOrThrow() }
     }.let { if (it.current) it.value else null }
     val owed = maxOf(0L, -(balances[loanId] ?: loan.optLong("openingBalance")))
     val mortgage = AccountTypes.infer(loan, balances[loanId] ?: loan.optLong("openingBalance")) == "mortgage"

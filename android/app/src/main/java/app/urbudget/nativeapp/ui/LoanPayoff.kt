@@ -201,8 +201,10 @@ internal fun rememberLoanQuote(vm: BudgetViewModel, budget: JSONObject, accountI
  * installment. Every fix is a typed write with brief 01's review; nothing is fixed by itself.
  */
 @Composable
-internal fun LoanIssues(quote: JSONObject, currency: String, vm: BudgetViewModel) {
+internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewModel) {
     val toast = LocalToast.current
+    val currency = budget.text("currency")
+    var splitting by remember { mutableStateOf<String?>(null) }
     val repairs = remember(quote) { quote.rows("repairs") }
     val reviews = remember(quote) { quote.rows("reviews") }
     if (repairs.isEmpty() && reviews.isEmpty()) return
@@ -232,7 +234,97 @@ internal fun LoanIssues(quote: JSONObject, currency: String, vm: BudgetViewModel
                 TextButton({ run("loanRematch", JSONObject().put("transactionId", r.text("transactionId")).put("loanAccountId", loan).put("match", "principal"),
                     Words[R.string.payoff_counted_principal]) }, enabled = !busy) { Text(stringResource(R.string.payoff_count_principal), color = ur.accent) }
             }
+            // 04's lender's row and 05's charge that says no month: the person splits it.
+            if (r.text("kind") == "unknownCharge") TextButton({ splitting = r.text("transactionId") }, enabled = !busy) {
+                Text(stringResource(R.string.payoff_split_statement), color = ur.accent)
+            }
+            // A payment stood in for the plan's scheduled transfer, or the transfer went too.
+            if (r.text("kind") == "openOccurrence") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val today = LocalDate.now().toString()
+                TextButton({ run("loanPostResidual", JSONObject().put("scheduleId", r.text("scheduleId")).put("scheduledDate", r.text("scheduledDate"))
+                    .put("date", today).put("asOfDate", today), Words[R.string.payoff_entered_transfer]) }, enabled = !busy) {
+                    Text(stringResource(R.string.payoff_enter_transfer), color = ur.accent)
+                }
+                TextButton({ run("applySchedules", JSONObject().put("through", r.text("scheduledDate")).put("selected", r.text("scheduleId")).put("skip", true),
+                    Words[R.string.payoff_skipped_transfer, Money.date(r.text("scheduledDate"))]) }, enabled = !busy) {
+                    Text(stringResource(R.string.payoff_skip_transfer), color = ur.accent)
+                }
+            }
         }
+    }
+    splitting?.let { id -> LoanStatementSheet(id, loan, budget, vm) { splitting = null } }
+}
+
+/**
+ * A lender's charge on a planned loan that says no month (05's UnknownCharge review, 04's lender's
+ * row with fees or escrow and no estimate to split from): the installment it's the statement of, its
+ * parts adding up to it and the estimates it replaces, previewed by loanStatementSetup and saved
+ * through loanRepairCharge's useStatement with brief 01's review (LoanReshape.tsx's LoanStatement).
+ */
+@Composable
+internal fun LoanStatementSheet(transactionId: String, loanAccountId: String, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
+    val toast = LocalToast.current
+    val currency = budget.text("currency")
+    val today = remember { LocalDate.now().toString() }
+    var due by remember { mutableStateOf("") }
+    val parts = remember { mutableStateMapOf("interest" to "", "fees" to "", "escrow" to "", "unclassified" to "") }
+    var replaces by remember { mutableStateOf<Set<String>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val base = JSONObject().put("loanAccountId", loanAccountId).put("transactionId", transactionId).put("asOfDate", today).apply { if (due.isNotEmpty()) put("dueDate", due) }
+    val baseText = base.toString()
+    val setupPage = rememberPage(vm, "loanStatement", transactionId to due, budget, baseText) { vm.await("loanStatementSetup", JSONObject(baseText)).getOrThrow() }
+    val setup = setupPage.value
+    val estimates = remember(setup) { setup?.rows("estimates").orEmpty() }
+    val chosen = replaces ?: estimates.map { it.text("transactionId") }.toSet()
+    val keys = listOf("interest", "fees", "escrow", "unclassified")
+    val values = keys.associateWith { k -> parts[k].orEmpty().let { if (it.isBlank()) 0L else runCatching { amountValue(it) }.getOrNull()?.takeIf { v -> v >= 0 } } }
+        .takeIf { m -> m.values.all { it != null } }?.mapValues { it.value!! }
+    val total = values?.values?.sum() ?: 0L
+    val answers = if (setup != null && values != null && total == setup.optLong("amount"))
+        JSONObject(baseText).apply { values.forEach { (k, v) -> put(k, v) }; put("replaces", JSONArray(chosen.sorted())) } else null
+    val answersText = answers?.toString()
+    val previewPage = rememberPage(vm, "loanStatementPreview", transactionId to answersText, budget, answersText) {
+        if (answersText == null) null else { delay(150); vm.await("loanStatementSetup", JSONObject(answersText)).getOrThrow() }
+    }
+    val preview = if (answersText != null && previewPage.current) previewPage.value?.optJSONObject("preview") else null
+    fun save() {
+        val s = setup ?: return
+        val a = answers ?: return
+        if (busy) return
+        busy = true
+        val params = JSONObject().put("loanAccountId", loanAccountId).put("dueDate", s.text("dueDate")).put("action", "useStatement").put("transactionId", transactionId)
+        keys.forEach { params.put(it, a.optLong(it)) }
+        params.put("replaces", a.optJSONArray("replaces"))
+        vm.runCommand("loanRepairCharge", params, onFailure = { busy = false }) {
+            toast(Words[R.string.payoff_saved_statement, Money.date(s.text("dueDate"))], true); close()
+        }
+    }
+    FormDialog(stringResource(R.string.payoff_split_title), close, onConfirm = ::save, enabled = preview != null && !busy) {
+        if (setup != null) {
+            Text(stringResource(R.string.payoff_statement_intro, money(setup.optLong("amount"), currency), Money.date(setup.text("date"))),
+                style = MaterialTheme.typography.bodyMedium, color = ur.text)
+            val dates = setup.optJSONArray("dueDates")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+            Choice(stringResource(R.string.payoff_installment), setup.text("dueDate"), dates.map { it to Words[R.string.payoff_due_on, Money.date(it)] }) { due = it; replaces = null }
+            val labels = mapOf("interest" to R.string.loan_interest, "fees" to R.string.loan_fee_fees, "escrow" to R.string.loan_fee_escrow, "unclassified" to R.string.payoff_other_charges)
+            keys.forEach { k -> Field(parts[k].orEmpty(), { parts[k] = it }, stringResource(labels.getValue(k)), numeric = true, ltr = true) }
+            if (values == null) FormError(stringResource(R.string.loan_amounts_format))
+            else if (total != setup.optLong("amount")) Text(stringResource(R.string.payoff_parts_total, money(total, currency), money(setup.optLong("amount"), currency)),
+                style = MaterialTheme.typography.bodySmall, color = ur.muted)
+            if (estimates.isNotEmpty()) {
+                Text(stringResource(R.string.payoff_reshape_replaces), style = MaterialTheme.typography.labelLarge, color = ur.text2)
+                estimates.forEach { e ->
+                    val id = e.text("transactionId")
+                    val sum = e.optLong("interest") + e.optLong("fees") + e.optLong("escrow") + e.optLong("unclassified")
+                    CheckRow(stringResource(R.string.payoff_estimated_on, money(sum, currency), Money.date(e.text("date"))), id in chosen, { on ->
+                        replaces = if (on) chosen + id else chosen - id
+                    })
+                }
+            }
+            if (preview != null) Text(stringResource(R.string.payoff_reshape_owed, money(maxOf(0L, preview.optLong("owedBefore")), currency),
+                money(maxOf(0L, preview.optLong("owedAfter")), currency)), style = MaterialTheme.typography.bodyMedium, color = ur.text, fontWeight = FontWeight.Medium)
+            FormError(previewPage.error)
+        }
+        FormError(setupPage.error)
     }
 }
 

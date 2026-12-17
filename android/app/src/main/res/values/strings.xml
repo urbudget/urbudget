@@ -4107,6 +4107,23 @@
     <string name="payoff_reshape_removed">%1$s estimated charges are removed.</string>
     <string name="payoff_reshaped_split">Split the interest and fees out of the payment.</string>
     <string name="payoff_reshaped_collapse">Combined the payment\'s lines into one transfer.</string>
+    <!-- The questions imports raise on a loan's screens. -->
+    <string name="payoff_split_statement">Split into a statement…</string>
+    <string name="payoff_enter_transfer">Enter the transfer</string>
+    <string name="payoff_entered_transfer">Entered the scheduled transfer.</string>
+    <string name="payoff_skip_transfer">Skip it: a payment stood in for it</string>
+    <!-- %1$s is the transfer's due date. -->
+    <string name="payoff_skipped_transfer">Skipped the scheduled transfer due %1$s.</string>
+    <string name="payoff_split_title">Split the lender\'s charge</string>
+    <!-- %1$s is the charge's amount, %2$s its date. -->
+    <string name="payoff_statement_intro">A %1$s charge on %2$s. Choose the installment it\'s the statement of and what it\'s made of.</string>
+    <string name="payoff_installment">Installment</string>
+    <!-- %1$s is a due date. -->
+    <string name="payoff_due_on">Due %1$s</string>
+    <!-- %1$s is what the typed parts add up to, %2$s the charge. -->
+    <string name="payoff_parts_total">The parts add up to %1$s of the %2$s charge.</string>
+    <!-- %1$s is the installment's due date. -->
+    <string name="payoff_saved_statement">Saved the lender\'s charge as the %1$s statement.</string>
     <!-- A Balance sheet loan row's actions. -->
     <string name="payoff_open_register">Open register</string>
     <string name="payoff_loan_details_payoff">Loan details &amp; payoff</string>
