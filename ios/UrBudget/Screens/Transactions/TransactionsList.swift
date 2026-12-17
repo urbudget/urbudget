@@ -183,7 +183,9 @@ extension TransactionsList {
         guard let budget = store.budget else { return nil }
         // Its lines say which are in the future, so the day is part of what they're of.
         let keep = PageKeep.shared, owner = store.pageOwner, version = DayVersion(store.version)
-        if let kept: PageKeep.Kept<RegisterBase> = keep.kept("register.base", scope: account, owner: owner), kept.version == AnyHashable(version) {
+        // Its lines' amounts are written as the setting stood (AmountPrivacy.scope).
+        let hidden = AmountPrivacy.shared.hidden, scope = AmountPrivacy.scope(account, hidden: hidden)
+        if let kept: PageKeep.Kept<RegisterBase> = keep.kept("register.base", scope: scope, owner: owner), kept.version == AnyHashable(version) {
             return kept.value
         }
         let kept: PageKeep.Kept<RegisterIndex>? = keep.kept("register.index", scope: "", owner: owner)
@@ -196,14 +198,16 @@ extension TransactionsList {
         // Each holds a copy of the whole budget and is only ever used at its own snapshot: the
         // last snapshot's go as these are kept.
         keep.keep("register.index", scope: "", version: version, owner: owner, built.0, onlyThisVersion: true)
-        keep.keep("register.base", scope: account, version: version, owner: owner, built.1, onlyThisVersion: true)
+        // The setting changed meanwhile: these lines are for the other one, and aren't kept.
+        guard hidden == AmountPrivacy.shared.hidden else { return built.1 }
+        keep.keep("register.base", scope: scope, version: version, owner: owner, built.1, onlyThisVersion: true)
         return built.1
     }
 
     /// A filter's rows at the budget's snapshot, where its base is in hand and the register is
     /// short enough to work them out as the filter changes (`mostRowsPickedAtOnce`).
     @MainActor fileprivate static func instant(_ store: BudgetStore, _ filter: RegisterIndex.Filter, schedules: [JSON]) -> RegisterShown? {
-        guard let kept: PageKeep.Kept<RegisterBase> = PageKeep.shared.kept("register.base", scope: filter.account, owner: store.pageOwner),
+        guard let kept: PageKeep.Kept<RegisterBase> = PageKeep.shared.kept("register.base", scope: AmountPrivacy.scope(filter.account), owner: store.pageOwner),
               kept.version == AnyHashable(DayVersion(store.version)), picksAtOnce(rows: kept.value.lines.count) else { return nil }
         return kept.value.shown(filter, schedules: schedules)
     }
@@ -322,6 +326,8 @@ struct TransactionsList: View {
     @State private var confirmDelete = false
     @State private var exportFile: TextFile?
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     @Environment(\.horizontalSizeClass) private var widthClass
     /// The search field, open, where it's opened from the filter menu.
     @State private var searching = false
@@ -601,6 +607,7 @@ struct TransactionsList: View {
             } message: {
                 Text("Both sides of transfers are removed too. You can undo this.")
             }
+            .realValuesConfirmation($realValues)
             .fileExporter(isPresented: $exporting, document: exportFile, contentType: .commaSeparatedText, defaultFilename: exportName) { _ in }
     }
 
@@ -1120,7 +1127,7 @@ struct TransactionsList: View {
             do {
                 let csv = try await store.query("exportRegister", params)
                 exportFile = TextFile(data: Data(csv.string.utf8))
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
                 store.error = BudgetStore.readable(error)
             }

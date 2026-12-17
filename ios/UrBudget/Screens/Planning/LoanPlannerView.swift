@@ -200,6 +200,11 @@ private struct LoanPayoffChart: View, Equatable {
     }
 
     var body: some View {
+        // Hidden amounts (AmountPrivacy): its axis and shape are the balance owed, so it's concealed whole.
+        if AmountPrivacy.shared.hidden { ConcealedChart(height: 200).padding(.vertical, 6) } else { chart }
+    }
+
+    @ViewBuilder private var chart: some View {
         // The series' names are the legend's words.
         let current = String(localized: "Current plan")
         let changes = String(localized: "With changes")

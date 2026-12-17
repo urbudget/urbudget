@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BankReviewRow
 import app.urbudget.nativeapp.BankReviewSummary
 import app.urbudget.nativeapp.BankStatement
@@ -530,11 +531,13 @@ private fun ImportQuestion(text: String, answers: List<Pair<String, () -> Unit>>
 @Composable
 private fun StatementLineItem(line: StatementLine, state: String, tone: androidx.compose.ui.graphics.Color, actions: List<Pair<String, () -> Unit>>, enabled: Boolean,
                               onClick: (() -> Unit)? = null) {
+    // Hidden amounts (AmountPrivacy): the file's amount, and a problem that can say figures, show in the line's own sheet.
+    val hidden = AmountPrivacy.hidden
     Column(Modifier.cardSegment(0, 1, cardFill())) {
         ListRow(line.title, subtitle = Money.joined(listOf(line.fields["date"].orEmpty(), line.fields["memo"].orEmpty()).filter { it.isNotBlank() }).ifBlank { null },
-            value = line.fields["amount"]?.ifBlank { null }?.let(Money::ltr), onClick = onClick?.takeIf { enabled }, chevron = onClick != null)
+            value = line.fields["amount"]?.ifBlank { null }?.let { if (hidden) AmountPrivacy.MASK else Money.ltr(it) }, onClick = onClick?.takeIf { enabled }, chevron = onClick != null)
         Column(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 8.dp)) {
-            Text(state, style = MaterialTheme.typography.bodySmall, color = tone, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(if (hidden && state == line.problem && state.isNotEmpty()) stringResource(R.string.privacy_reason_hidden) else state, style = MaterialTheme.typography.bodySmall, color = tone, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (actions.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 actions.forEach { (label, act) -> TextButton(act, enabled = enabled) { Text(label, color = ur.accent, fontWeight = FontWeight.SemiBold) } }
             }

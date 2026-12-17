@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { money } from "../format";
+import { money, plusMoney } from "../format";
 import { ltr, t } from "../i18n";
 import { tableWidth, textWidth, useColumns } from "../ui/columns";
 import { useChanged } from "../ui/page";
@@ -92,7 +92,7 @@ export const fmt = (n: number) => money(n, { symbol: true });
 export const sum = (values: number[]) => values.reduce((n, v) => n + v, 0);
 export const share = (n: number, total: number) => (total > 0 ? ltr(`${((n / total) * 100).toFixed(1)}%`) : "—");
 // The sign stays with the amount in Arabic too.
-export const signed = (n: number) => ltr(`${n > 0 ? "+" : ""}${money(n)}`);
+export const signed = (n: number) => plusMoney(n);
 /** How a signed figure is tinted: gains and growth green, losses red. */
 export const toned = (n: number) => (n < 0 ? "negative" : n > 0 ? "positive" : undefined);
 export const firstDay = (month: string) => `${month}-01`;

@@ -78,7 +78,7 @@ enum ImportYnabText {
         if !text.isEmpty { return text }
         switch value {
         case .string(let string): return string.isEmpty ? String(localized: "(empty)") : string
-        case .int(let number): return field == "amount" ? money(number, currency) : String(number)
+        case .int(let number): return field == "amount" ? exactMoney(number, currency) : String(number)
         case .double(let number): return String(number)
         case .bool(let flag): return flag ? String(localized: "Yes") : String(localized: "No")
         default:
@@ -122,6 +122,8 @@ struct YnabImportView: View {
     @State private var differences: JSON?
     @State private var conflicts: JSON?
     @State private var choices: [String: String] = [:]
+    /// Hidden amounts (AmountPrivacy): the competing values, written with their figures, show with this review's eye.
+    @State private var reveal = AmountReveal()
     @State private var reviewRevision = ""
     @State private var planName = ""
 
@@ -410,6 +412,13 @@ struct YnabImportView: View {
                 Label("Choose for all", systemImage: "checklist")
             }
             .disabled(busy)
+            if AmountPrivacy.shared.hidden {
+                HStack {
+                    Text("Amounts are hidden. Show them to compare the versions.").font(.footnote).foregroundStyle(Color.secondary)
+                    Spacer()
+                    AmountRevealButton(reveal: reveal)
+                }
+            }
         } header: {
             Text("Choose which changes to keep")
         }
@@ -417,8 +426,9 @@ struct YnabImportView: View {
             let path = conflict.text("path")
             let field = conflict.text("field")
             Section {
-                ValueBlock(title: "This budget", value: ImportYnabText.conflictValue(conflict["local"], field: field, text: conflict.text("localText"), currency: currency))
-                ValueBlock(title: "In YNAB", value: ImportYnabText.conflictValue(conflict["remote"], field: field, text: conflict.text("remoteText"), currency: currency))
+                let masked = AmountPrivacy.shared.hidden && !reveal.revealed
+                ValueBlock(title: "This budget", value: masked ? AmountPrivacy.mask : ImportYnabText.conflictValue(conflict["local"], field: field, text: conflict.text("localText"), currency: currency))
+                ValueBlock(title: "In YNAB", value: masked ? AmountPrivacy.mask : ImportYnabText.conflictValue(conflict["remote"], field: field, text: conflict.text("remoteText"), currency: currency))
                 Picker("Keep", selection: Binding(get: { choices[path] ?? "" }, set: { choices[path] = $0 })) {
                     Text("This budget's").tag("local")
                     Text("YNAB's").tag("remote")

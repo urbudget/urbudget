@@ -114,7 +114,11 @@ object Money {
         return cents
     }
 
-    fun format(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = false))
+    /** [amount] as the budget writes it; while amounts are hidden ([AmountPrivacy]), the mask. */
+    fun format(amount: Long, currency: String = "SAR"): String = if (AmountPrivacy.hidden) AmountPrivacy.MASK else exact(amount, currency)
+
+    /** [format]'s figure even while amounts are hidden: for what's kept, searched, sent or typed. */
+    fun exact(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = false))
 
     /** [amount] in [format] rather than the open budget's: see [starting]. */
     fun format(amount: Long, currency: String, format: Format): String = ltr(plain(amount, currency, plus = false, format))
@@ -130,7 +134,10 @@ object Money {
     }
 
     /** An amount with its sign either way: "+12.00" for money in, "-12.00" for money out. */
-    fun signed(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = true))
+    fun signed(amount: Long, currency: String = "SAR"): String = if (AmountPrivacy.hidden) AmountPrivacy.MASK else exactSigned(amount, currency)
+
+    /** [signed]'s figure even while amounts are hidden. */
+    fun exactSigned(amount: Long, currency: String = "SAR"): String = ltr(plain(amount, currency, plus = true))
 
     /** A count grouped the way the budget writes amounts ("2,730", "2.730"), in Western digits. */
     fun count(n: Long): String = (if (n < 0) "-" else "") + group(n.toString().removePrefix("-"), settings.group)

@@ -260,6 +260,7 @@ enum ReportMath {
 
     /// Axis label for an amount in cents: 0, 950, 1.5K, 12K, 1.2M.
     static func compactMoney(_ cents: Double, decimal: String = Money.decimalMark()) -> String {
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
         let value = cents / 100 + 0.0
         let size = abs(value)
         func part(_ number: Double, _ digits: Int) -> String {
@@ -1355,7 +1356,7 @@ struct ReportBudget: Sendable {
         self.earliestMonth = earliestMonth
         accountsById = Dictionary(accounts.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         // Without the direction marks Arabic adds around an amount, which aren't a currency sign.
-        let zero = Money.plain(0, currency: currency)
+        let zero = Money.plainExact(0, currency: currency)
         axisUnit = zero.contains { !("0"..."9").contains($0) && !".,' -".contains($0) } ? currency : nil
     }
 
@@ -1366,7 +1367,7 @@ struct ReportBudget: Sendable {
 
     /// The same, for a model that keeps amounts and words them later.
     static func signed(_ cents: Int64, currency: String) -> String {
-        cents > 0 ? AppLanguage.leftToRight("+" + Money.plain(cents, currency: currency)) : Money.format(cents, currency: currency)
+        Money.plus(cents, currency: currency)
     }
 
     /// A group's colour: the first seven groups in budget order have their own.

@@ -127,7 +127,8 @@ private fun minuteLesson(): LearnLesson? = guideLearn()?.lesson("minute")
 @Composable
 internal fun LessonScreen(end: LessonEnd, currency: String, close: () -> Unit, finish: () -> Unit) {
     val format = remember(end, currency) { if (end == LessonEnd.Create) Money.starting(currency) else null }
-    val amount: (Long) -> String = { if (format != null) Money.format(it, currency, format) else money(it, currency) }
+    // A lesson's figures are made up, not the budget's: shown even while amounts are hidden (AmountPrivacy).
+    val amount: (Long) -> String = { if (format != null) Money.format(it, currency, format) else Money.exact(it, currency) }
     val prefs = LocalPreferences.current
     // The engine is told the app's language with the configuration, so a change asks again.
     val language = LocalConfiguration.current.locales[0].toLanguageTag()

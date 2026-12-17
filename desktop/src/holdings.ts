@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { change } from "./bridge";
 import { activeFormat } from "./format";
+import { amountsHidden, MASK } from "./privacy";
 import { ltr, msg, t } from "./i18n";
 import type { Budget, Holdings } from "./types";
 
@@ -121,7 +122,7 @@ export const decimal = (text: string) => {
   return `${parts[1]}${parts[2].replace(/\B(?=(\d{3})+(?!\d))/g, group)}${parts[3] ? mark + parts[3] : ""}`;
 };
 /** An amount in its own currency ("61,476.00 USD"), kept left to right in Arabic too. */
-export const inCurrency = (amount: string, currency: string) => ltr(`${decimal(amount)} ${currency}`);
+export const inCurrency = (amount: string, currency: string) => (amountsHidden() ? MASK : ltr(`${decimal(amount)} ${currency}`));
 /**
  * What a holding is worth in its own currency, where that says more than its value in the
  * budget's: nothing when it isn't known or is already in the budget's currency.

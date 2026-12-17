@@ -1,4 +1,5 @@
 import { useMemo, type KeyboardEvent } from "react";
+import { useAmountsHidden } from "./privacy";
 import { Combobox, type Option } from "./Combobox";
 import { HIDDEN_GROUP, orderedGroups } from "../categories";
 import { payeeIndex, type PayeeInfo } from "../payees";
@@ -54,6 +55,8 @@ export function CategoryPicker({
   onClear?: () => void;
 }) {
   const language = useLanguage();
+  // Hide amounts: the amounts beside categories follow it.
+  const hidden = useAmountsHidden();
   const create = useMemo(
     () => (onCreate ? { label: t("Create category"), blank: t("New category…"), onCreate } : undefined),
     [onCreate, language],
@@ -83,7 +86,7 @@ export function CategoryPicker({
         });
       }
     return readyToAssignLast ? [...list, ...unassigned] : list;
-  }, [budget.categories, budget.categoryOrder, budget.groupOrder, available, readyToAssign, readyToAssignLast, includeHidden, includePayment, exclude, language]);
+  }, [budget.categories, budget.categoryOrder, budget.groupOrder, available, readyToAssign, readyToAssignLast, includeHidden, includePayment, exclude, language, hidden]);
   return (
     <Combobox
       options={options}

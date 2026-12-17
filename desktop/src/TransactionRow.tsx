@@ -11,6 +11,7 @@ import { payeeHabits } from "./payees";
 import { keyLabel, os } from "./platform";
 import { msg, t, tn } from "./i18n";
 import { purchaseAccount } from "./accounts";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /** The flags and their colors' names (translate a name with t() when showing it). */
 export const FLAGS: [string, string][] = [
@@ -585,7 +586,7 @@ export function TransactionEditor({
     return (
     <>
       <span role="cell" data-field={`${label}Outflow`}>
-        <input
+        <PrivateAmountInput
           aria-label={line ? t("Line {number} Outflow", { number: line }) : t("Outflow")}
           inputMode="decimal"
           className="num-input"
@@ -600,7 +601,7 @@ export function TransactionEditor({
         />
       </span>
       <span role="cell" data-field={`${label}Inflow`}>
-        <input
+        <PrivateAmountInput
           aria-label={line ? t("Line {number} Inflow", { number: line }) : t("Inflow")}
           inputMode="decimal"
           className="num-input"

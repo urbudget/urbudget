@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.ColumnModel
 import app.urbudget.nativeapp.ColumnSeries
@@ -148,7 +149,7 @@ private fun dayTicks(days: List<String>): List<XTick?> {
 }
 
 /** The currency named beside the axis, when amounts are written with a sign or code of their own. */
-private fun axisUnit(currency: String) = Money.format(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
+private fun axisUnit(currency: String) = Money.exact(0, currency).takeIf { text -> text.any { !it.isDigit() && it !in ".,' - " } }?.let { currency }
 
 /**
  * What the account is worth, over what it would be worth with no gain or loss since the period
@@ -285,12 +286,13 @@ private fun buildView(page: JSONObject, period: String, sort: String, currency: 
                 what = Money.joined(listOfNotNull(HoldingsPage.shownSymbol(row.text("symbol"), title)?.let { Money.ltr(it) }, what.ifBlank { null }?.let(HoldingsPage::instrumentName))),
                 value = money(row.optLong("value")), asOf = page.text("asOf").ifEmpty { null }?.let { Words[R.string.ibkr_prices_from_date, Money.date(it)] },
                 mark = HoldingsPage.mark(row.optString("symbol"), row.optString("name")), color = kindColor(row.optString("group")),
-                note = Money.joined(listOfNotNull(HoldingsPage.rate(row, "share")?.let { ofAccount(percent(it)) }, Money.ltr("${Investments.plain(row.optString("quantity"))} × ${Investments.plain(row.optString("price"))} ${row.optString("currency")}"))).ifEmpty { null }),
+                note = Money.joined(listOfNotNull(HoldingsPage.rate(row, "share")?.let { ofAccount(percent(it)) }, if (AmountPrivacy.hidden) AmountPrivacy.MASK else Money.ltr("${Investments.plain(row.optString("quantity"))} × ${Investments.plain(row.optString("price"))} ${row.optString("currency")}"))).ifEmpty { null }),
             // Under the same keys as the ring's parts (the totals' byKind, byInstrument and byCurrency), so picking a part finds its rows.
             groups = mapOf("kind" to row.text("group"), "type" to row.text("instrument").trim().ifEmpty { row.text("group") }, "currency" to row.text("currency")))
     }
     val others = page.rows("cash").map { row ->
-        HoldingLine("cash:${row.optString("currency")}", Words[R.string.ibkr_cash], Money.ltr("${Investments.plain(row.optString("amount"), 2)} ${row.optString("currency")}"),
+        HoldingLine("cash:${row.optString("currency")}", Words[R.string.ibkr_cash],
+            if (AmountPrivacy.hidden) AmountPrivacy.MASK else Money.ltr("${Investments.plain(row.optString("amount"), 2)} ${row.optString("currency")}"),
             money(row.optLong("value")), null, null, 0L, HoldingsPage.rate(row, "share")?.let { percent(it) }, bar(row.optLong("value")), kindColor("Cash"),
             row.optString("currency").uppercase(Locale.ROOT), groups = mapOf("kind" to "Cash", "type" to "Cash", "currency" to row.text("currency")))
     } + listOfNotNull(page.optLong("accrued").takeIf { it != 0L }?.let { accrued ->

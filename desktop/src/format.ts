@@ -2,6 +2,7 @@
 // (not Intl per call) because tables format thousands of amounts.
 import { today } from "./types";
 import { getLanguage, ltr, monthNames, stripIsolates, t } from "./i18n";
+import { amountsHidden, MASK } from "./privacy";
 export type NumberFormat = {
   decimal: "." | ",";
   group: "," | "." | " " | "'" | "";
@@ -97,12 +98,19 @@ const grouped = (whole: number, group: string) => {
  * Minor units (cents) in the budget's number format and currency placement. Never shows "-0.00".
  * `symbol: false` omits currency. Overrides format previews or another currency without changing
  * the open budget's settings; a null currency means the source currency is unknown.
+ *
+ * While amounts are hidden (privacy.ts) this is the mask, "•••", for every value: text for people
+ * only. Anything kept, searched, sent, measured against or put in a field to edit uses
+ * `exactMoney` (or `exact: true`), and a component under a reveal uses `useMoney()` (ui/privacy.tsx).
  */
 export function money(value: number, options?: {
   symbol?: boolean;
   currency?: string | null;
   numberFormat?: Partial<NumberFormat>;
+  /** The real figure whatever the privacy setting: exports, stored text, search, previews of a format. */
+  exact?: boolean;
 }) {
+  if (!options?.exact && amountsHidden()) return MASK;
   const { decimal, group, symbol } = options?.numberFormat ? { ...active.number, ...options.numberFormat } : active.number;
   const currency = options?.currency === undefined ? active.currency : options.currency;
   const cents = Math.round(Math.abs(value));
@@ -121,6 +129,14 @@ export function money(value: number, options?: {
       : `${text} ${sign}`,
   );
 }
+/** `money` with a "+" before a gain; while amounts are hidden, just the mask (the sign is hidden too). */
+export const plusMoney = (value: number, options?: Parameters<typeof money>[1]) => {
+  const text = money(value, options);
+  return value > 0 && text !== MASK ? ltr(`+${text}`) : text;
+};
+/** `money` with the real figure even while amounts are hidden: for text that's kept, searched or sent, never just shown. */
+export const exactMoney = (value: number, options?: Omit<NonNullable<Parameters<typeof money>[1]>, "exact">) =>
+  money(value, { ...options, exact: true });
 /** "2026-10-15" in the budget's date format (whatever the app's language), kept left to right. */
 export function formatDate(iso: string) {
   const [y, m, d] = iso.split("-");

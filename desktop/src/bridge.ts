@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { apply, diff, type Patch } from "./patch";
 import { today } from "./types";
 import { getPref } from "./prefs";
+import { confirmRealValues } from "./privacy";
 import { engineLanguageSet, getLanguage, type Language } from "./i18n";
 import type {
   BankColumns,
@@ -140,6 +141,9 @@ export const reset = <T>(command: string, args: Record<string, unknown>, budget:
 
 export type Applied = { recoveryError?: string | null };
 export type CalculationOptions = { asOfMonth?: string; signal?: AbortSignal };
+/** An export, once the person has said yes to real figures while amounts are hidden; null (a cancel) if not. */
+const asked = (run: () => Promise<string | null>) => confirmRealValues("export").then((go) => (go ? run() : null));
+
 export const api = {
   load: () => reset<OpenSnapshot>("load_budget", { legacyBackupKeep: getPref("keepBackups") }, (s) => s.budget, true),
   /** Makes `budget` the draft. Rust writes the unsaved changes to its recovery file. */
@@ -272,14 +276,15 @@ export const api = {
   /** Deletes all but the newest `keep` backups. */
   pruneBackups: (keep: number) => invoke<number>("prune_backups", { keep }),
   // Exports open a save panel in Downloads and return where the file went, or null when cancelled.
-  export: (budget: Budget) => read<string | null>(budget, "export_budget"),
+  // While amounts are hidden each asks first (privacy.ts): the file has the real figures. No is a cancel.
+  export: (budget: Budget) => asked(() => read<string | null>(budget, "export_budget")),
   /** Preserve an invalid unsaved draft for repair; ordinary backup exports still validate. */
-  exportRecoveryDraft: (budget: Budget) => read<string | null>(budget, "export_budget", { recovery: true }),
+  exportRecoveryDraft: (budget: Budget) => asked(() => read<string | null>(budget, "export_budget", { recovery: true })),
   /** A folder with YNAB's Register and Plan CSVs. */
-  exportYnab: (budget: Budget) => read<string | null>(budget, "export_ynab_csv"),
+  exportYnab: (budget: Budget) => asked(() => read<string | null>(budget, "export_ynab_csv")),
   /** One account's transactions (or all), optionally just the listed ones, as a register CSV. */
   exportTransactions: (budget: Budget, accountId: string | null, ids: string[] | null) =>
-    read<string | null>(budget, "export_transactions", { accountId, ids }),
+    asked(() => read<string | null>(budget, "export_transactions", { accountId, ids })),
   /** Saves a CSV the app made (a template), suggesting `name`. */
   writeExport: (name: string, contents: string) => invoke<string | null>("write_export", { name, contents }),
   upsertTransaction: (budget: Budget, transaction: Transaction) =>
@@ -406,7 +411,7 @@ export const api = {
   reports: (budget: Budget, filter: ReportFilter, signal?: AbortSignal) =>
     read<Report>(budget, "calculate_reports", { filter }, signal),
   exportReports: (budget: Budget, filter: ReportFilter) =>
-    read<string | null>(budget, "export_reports", { filter }),
+    asked(() => read<string | null>(budget, "export_reports", { filter })),
   /** An investment account's page: how it did, what it holds, earned and was charged. Null for one no source fills. */
   investmentPage: (budget: Budget, accountId: string, signal?: AbortSignal) =>
     read<HoldingsPage | null>(budget, "investment_page", { accountId }, signal),
@@ -415,7 +420,7 @@ export const api = {
     read<Portfolio>(budget, "investments_report", { filter, today: today() }, signal),
   /** Saves the investments report as CSV: its months, today's holdings, and the income by month. */
   exportInvestments: (budget: Budget, filter: ReportFilter) =>
-    read<string | null>(budget, "export_investments", { filter, today: today() }),
+    asked(() => read<string | null>(budget, "export_investments", { filter, today: today() })),
   previewSchedules: (
     budget: Budget,
     through: string,

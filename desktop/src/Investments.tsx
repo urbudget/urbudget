@@ -24,7 +24,8 @@ import { Modal } from "./forms";
 import { PositionsFileDialog, TypedValueDialog } from "./HoldingsSetup";
 import { kindName, pickPositionsFile, plain, sourceName, whatItIs } from "./holdings";
 import { ColumnChart, Donut, Legend, LinesChart } from "./charts/Charts";
-import { activeFormat, errorText, formatDate, money, monthName, percent, tone } from "./format";
+import { activeFormat, errorText, formatDate, money, monthName, percent, plusMoney, tone } from "./format";
+import { Masked } from "./ui/privacy";
 import { ibkr, type IbkrLink, type IbkrReview, type IbkrReviewAccount, type IbkrStatus } from "./ibkr";
 import type { Tile } from "./reports/shared";
 import { id, today, type Account, type Budget, type Holdings, type HoldingsPage } from "./types";
@@ -1312,12 +1313,7 @@ export function HoldingsHeader({
   const positive = sums.byKind.reduce((total, part) => total + (part.positive ?? Math.max(0, part.value)), 0);
   const ofTotal = (value: number) => (positive > 0 && value > 0 ? value / positive : null);
   // A gain's sign stays in front of its amount in a right-to-left language too.
-  const signed = (amount: number) => (
-    <span dir="ltr">
-      {amount > 0 ? "+" : ""}
-      {money(amount)}
-    </span>
-  );
+  const signed = (amount: number) => <span dir="ltr">{plusMoney(amount)}</span>;
   const rate = (r: number | null) => (r === null ? null : <span dir="ltr">{percent(r, true)}</span>);
   const sorted = p.holdings.filter(h => !partKey || partKey === (grouping === "type" ? h.instrument || h.group : grouping === "currency" ? h.currency : h.group)).sort((a, b) => {
     const by =
@@ -1369,7 +1365,7 @@ export function HoldingsHeader({
     return d.slice(5, 7) === "01" ? d.slice(0, 4) : monthLabel(d);
   };
   // A gain in a tooltip or an axis: plain text, its sign in front.
-  const gainText = (amount: number) => `${amount > 0 ? "+" : ""}${money(amount)}`;
+  const gainText = (amount: number) => plusMoney(amount);
   const toned = (amount: number) => (amount < 0 ? "negative" : amount > 0 ? "positive" : undefined);
   // A share written to a tenth of a percent, for the small ones a whole percent would round away.
   const tenths = (part: number) => <span dir="ltr">{part !== 0 && Math.abs(part) < 0.0005 ? "<0.1%" : percent(Math.abs(part), true).replace("+", "")}</span>;
@@ -1692,7 +1688,8 @@ export function HoldingsHeader({
                               {/* A bond's name is its symbol, and an option's code only spells its
                                   name out again at length: the symbol is shown when it adds something. */}
                               {h.name !== h.symbol && h.symbol.length <= 12 ? `${h.symbol} · ` : ""}
-                              {plain(h.quantity)} × {plain(h.price)} {h.currency}
+                              {/* With the price, a quantity tells the holding's value: hidden with amounts. */}
+                              <Masked>{plain(h.quantity)} × {plain(h.price)} {h.currency}</Masked>
                             </span>
                           </small>
                         </div>
@@ -1729,7 +1726,7 @@ export function HoldingsHeader({
                         <span className="holdings-name">{t("Cash")}</span>
                         <small>
                           <span dir="ltr">
-                            {plain(c.amount, 2)} {c.currency}
+                            <Masked>{plain(c.amount, 2)} {c.currency}</Masked>
                           </span>
                         </small>
                       </div>

@@ -1,5 +1,6 @@
 import { activeFormat } from "../format";
 import { monthNames } from "../i18n";
+import { amountsHidden, MASK } from "../privacy";
 
 /** Round tick values (in the data's units) covering [min, max], always including 0. */
 export function niceTicks(min: number, max: number, count = 5): number[] {
@@ -34,8 +35,9 @@ export function spanTicks(min: number, max: number, count = 4): number[] {
 export const linear = ([d0, d1]: [number, number], [r0, r1]: [number, number]) => (v: number) =>
   d1 === d0 ? r0 : r0 + ((v - d0) / (d1 - d0)) * (r1 - r0);
 
-/** Axis label for an amount in cents: 0, 950, 1.5K, 12K, 1.2M. */
+/** Axis label for an amount in cents: 0, 950, 1.5K, 12K, 1.2M; the mask while amounts are hidden. */
 export function compactMoney(cents: number) {
+  if (amountsHidden()) return MASK;
   const v = cents / 100,
     abs = Math.abs(v),
     decimal = activeFormat().number.decimal;
@@ -51,6 +53,7 @@ export function compactMoney(cents: number) {
  */
 export function compactMoneyBy(step: number) {
   return (cents: number) => {
+    if (amountsHidden()) return MASK;
     const v = cents / 100,
       abs = Math.abs(v);
     const [unit, suffix] = abs >= 1e6 ? [1e6, "M"] : abs >= 1e3 ? [1e3, "K"] : [1, ""];

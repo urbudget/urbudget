@@ -627,14 +627,14 @@ enum AssistantExport {
                 let card = proposal["card"]
                 if card.isObject {
                     for stat in card.rows("stats") {
-                        let value = stat["amount"].isNull ? stat.text("text") : money(stat.long("amount"), currency)
+                        let value = stat["amount"].isNull ? stat.text("text") : exactMoney(stat.long("amount"), currency)
                         out += "- \(stat.text("label")): \(value)\n"
                     }
                     for row in card.rows("rows") + (card["total"].isObject ? [card["total"]] : []) {
                         out += "- \(row.text("label")): \(row.text("detail"))"
-                        if row.has("amount") { out += " \(money(row.long("amount"), currency))" }
+                        if row.has("amount") { out += " \(exactMoney(row.long("amount"), currency))" }
                         if row.has("before") && row.has("after") {
-                            out += " (\(money(row.long("before"), currency)) → \(money(row.long("after"), currency)))"
+                            out += " (\(exactMoney(row.long("before"), currency)) → \(exactMoney(row.long("after"), currency)))"
                         }
                         if !row.text("badge").trimmingCharacters(in: .whitespaces).isEmpty { out += " · \(row.text("badge"))" }
                         out += "\n"

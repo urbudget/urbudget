@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
@@ -38,6 +39,8 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
     var mode by remember { mutableStateOf("api") }
     var result by remember { mutableStateOf<JSONObject?>(null) }
     val choices = remember { mutableStateMapOf<String, String>() }
+    // Hidden amounts (AmountPrivacy): the competing values, written with their figures, show with this review's eye.
+    val reveal = rememberAmountReveal()
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var filePreview by remember { mutableStateOf<ScopedResult<JSONObject>?>(null) }
@@ -124,12 +127,19 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
             }
             if (reviewId.isNotBlank() && conflicts.isNotEmpty()) {
                 item { Text(stringResource(R.string.ynab_choose_each), style = MaterialTheme.typography.titleMedium) }
+                if (AmountPrivacy.hidden) item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.privacy_compare_hidden), Modifier.weight(1f), color = ur.muted)
+                        AmountRevealButton(reveal)
+                    }
+                }
                 items(conflicts) { conflict ->
                     val deleted = stringResource(R.string.conflict_deleted)
                     OutlinedCard { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(conflict.text("about").ifBlank { conflict.text("path") }); Text(conflict.text("field"), style = MaterialTheme.typography.labelMedium)
-                        Text(stringResource(R.string.ynab_local_value, conflict.text("localText").ifBlank { conflict.opt("local")?.toString() ?: deleted }))
-                        Text(stringResource(R.string.ynab_remote_value, conflict.text("remoteText").ifBlank { conflict.opt("remote")?.toString() ?: deleted }))
+                        val masked = AmountPrivacy.hidden && !reveal.revealed
+                        Text(stringResource(R.string.ynab_local_value, if (masked) AmountPrivacy.MASK else conflict.text("localText").ifBlank { conflict.opt("local")?.toString() ?: deleted }))
+                        Text(stringResource(R.string.ynab_remote_value, if (masked) AmountPrivacy.MASK else conflict.text("remoteText").ifBlank { conflict.opt("remote")?.toString() ?: deleted }))
                         Choice(stringResource(R.string.conflict_keep), choices[conflict.text("path")] ?: "", listOf("" to stringResource(R.string.ynab_choose_version), "local" to stringResource(R.string.ynab_local), "remote" to "YNAB"), { choices[conflict.text("path")] = it })
                     } }
                 }

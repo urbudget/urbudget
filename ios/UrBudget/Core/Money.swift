@@ -66,15 +66,32 @@ enum Money {
 
     /// Cents as text in the budget's format: no floating point, and no abs(Int64.min). In Arabic the
     /// amount is kept left to right as a whole, so its sign and symbol stay where the budget puts them.
+    /// While amounts are hidden (AmountPrivacy), the mask; `exact` is the figure whatever the setting.
     static func format(_ amount: Int64, currency: String) -> String {
-        AppLanguage.leftToRight(plain(amount, currency: currency))
+        AmountPrivacy.shared.hidden ? AmountPrivacy.mask : exact(amount, currency: currency)
     }
 
     /// `format` without the direction marks, for text that's built on further (a sign added in front).
     static func plain(_ amount: Int64, currency: String) -> String {
+        AmountPrivacy.shared.hidden ? AmountPrivacy.mask : plainExact(amount, currency: currency)
+    }
+
+    /// `format`'s figure even while amounts are hidden: for what's kept, searched, sent or typed.
+    static func exact(_ amount: Int64, currency: String) -> String {
+        AppLanguage.leftToRight(plainExact(amount, currency: currency))
+    }
+
+    /// `plain`'s figure even while amounts are hidden.
+    static func plainExact(_ amount: Int64, currency: String) -> String {
         let style = format
         return CurrencyText.format(amount, currency: currency, decimal: style.decimal, group: style.group,
                                    placement: style.symbol, symbol: currencySymbol(currency))
+    }
+
+    /// A gain with its "+" ("+12.00"), as `format` writes everything else; the mask has no sign.
+    static func plus(_ amount: Int64, currency: String) -> String {
+        AmountPrivacy.shared.hidden ? AmountPrivacy.mask
+            : amount > 0 ? AppLanguage.leftToRight("+" + plainExact(amount, currency: currency)) : exact(amount, currency: currency)
     }
 
     /// Text typed in a field ("1,200.50", "-12", "7") in cents.

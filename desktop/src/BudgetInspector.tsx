@@ -9,10 +9,11 @@ import { AvailableMark, categoryState, followAmount, progressAmounts, progressLa
 import { MoveList, moveDay } from "./MovesPopover";
 import { categoryMoves } from "./moves";
 import { CategoryLoans } from "./LoanHeader";
-import type { Budget, Category, Summary } from "./types";
+import type { Budget, Category, MoneyMove, Summary } from "./types";
 import { cardDestination } from "./accounts";
 import type { TargetMonthContext } from "./TargetFields";
 import { Reveal, useToast } from "./ui";
+import { PrivateAmountInput, useMasked } from "./ui/privacy";
 import { t, tn } from "./i18n";
 
 /**
@@ -31,6 +32,12 @@ const moveParts = (text: string) => {
   const m = moveText(text).match(/^(.*?) \((\d+ categor(?:y|ies))\)$/);
   return m ? { what: m[1], detail: m[2] } : { what: moveText(text), detail: "" };
 };
+/**
+ * Hide amounts (F16): a move's description is kept text with its figures written in (by this app
+ * or the engine), so while they're hidden it's named by its kind instead, never filtered.
+ */
+const maskedMove = (m: MoneyMove) =>
+  m.kind === "assign" ? t("Assigned") : m.kind === "move" ? t("Moved money") : m.kind === "merge" ? t("Merged categories") : m.kind === "quickAssign" ? t("Quick assign") : t("Change hidden while amounts are hidden");
 /** A sign column for the month's sum, so the amounts line up as one addition. */
 const Op = ({ n }: { n: number }) => <span className="op">{n < 0 ? "−" : "+"}</span>;
 
@@ -68,7 +75,9 @@ function OptionalAmountInput({
     }
   };
   return (
-    <input
+    // Hide amounts (F16): masked until chosen, and hidden again once left.
+    <PrivateAmountInput
+      remaskOnBlur
       ref={field}
       id={id}
       className={`amount-input${invalid ? " invalid" : ""}`}
@@ -211,6 +220,7 @@ export function BudgetInspector({
 } & TargetMonthContext) {
   const [showMoves, setShowMoves] = useState(false);
   const [allCategoryMoves, setAllCategoryMoves] = useState(false);
+  const masked = useMasked();
   const blank = (c: Category): CategorySummary => ({ id: c.id, assigned: 0, activity: 0, available: 0, carried: 0, needed: c.target });
   const of = (c: Category) => summaries.get(c.id) ?? blank(c);
   if (!selected.length) {
@@ -289,7 +299,7 @@ export function BudgetInspector({
           {moves.length ? (
             <ul>
               {(showMoves ? moves : moves.slice(0, 4)).map((m, i) => {
-                const { what, detail } = moveParts(m.description);
+                const { what, detail } = masked ? { what: maskedMove(m), detail: "" } : moveParts(m.description);
                 return (
                   <li key={i}>
                     <time>{moveDay(m.at)}</time>

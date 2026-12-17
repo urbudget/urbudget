@@ -48,6 +48,10 @@ class NativePreferences(context: Context) {
     var reportsByCategory: Boolean
         get() = preferences.getBoolean("reportsByCategory", false)
         set(value) { preferences.edit().putBoolean("reportsByCategory", value).apply() }
+    /** Hide amounts in the app (AmountPrivacy): this device's alone. */
+    var hideAmounts: Boolean
+        get() = preferences.getBoolean(AmountPrivacy.KEY, false)
+        set(value) { preferences.edit().putBoolean(AmountPrivacy.KEY, value).apply() }
     /** Count this copy as in use on urbudget.app, anonymously, once a day (UsageCounts). */
     var usageCounts: Boolean
         get() = preferences.getBoolean("usageCounts", true)

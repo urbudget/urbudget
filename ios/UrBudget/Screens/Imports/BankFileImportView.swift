@@ -422,7 +422,10 @@ struct BankFileImportView: View {
                     }
                     Spacer(minLength: 8)
                     // The amount as the file writes it, kept left to right ("-12.00", never "12.00-").
-                    Text(AppLanguage.leftToRight(line.fields["amount"] ?? "")).font(.body.weight(.semibold)).monospacedDigit().foregroundStyle(Color.primary).lineLimit(1)
+                    // Hidden amounts (AmountPrivacy): the figure shows in the line's own sheet.
+                    Text(AmountPrivacy.shared.hidden ? AmountPrivacy.mask : AppLanguage.leftToRight(line.fields["amount"] ?? ""))
+                        .accessibilityLabel(AmountPrivacy.shared.hidden ? Text("Amount hidden") : Text(AppLanguage.leftToRight(line.fields["amount"] ?? "")))
+                        .font(.body.weight(.semibold)).monospacedDigit().foregroundStyle(Color.primary).lineLimit(1)
                     if edit != nil { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary) }
                 }
             }

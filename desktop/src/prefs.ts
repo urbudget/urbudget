@@ -32,6 +32,8 @@ export type Prefs = {
   autoUpdate: boolean;
   /** Tips on Budget at the moments they help, for a budget in its first months (Guide.tsx). */
   tips: boolean;
+  /** Amounts show as a mask in this app on this computer (privacy.ts); never stored in a budget. */
+  hideAmounts: boolean;
 };
 export const DEFAULT_PREFS: Prefs = {
   weekStart: "auto",
@@ -49,6 +51,7 @@ export const DEFAULT_PREFS: Prefs = {
   usageCounts: true,
   autoUpdate: true,
   tips: true,
+  hideAmounts: false,
 };
 const KEY = "lb:prefs";
 /** The window event `setPref` sends, with the changed key and value as its detail. */

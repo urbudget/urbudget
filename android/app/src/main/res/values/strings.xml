@@ -3674,4 +3674,34 @@
     <string name="views_problem_unreadable">It has a filter this version of UrBudget can\'t use.</string>
     <string name="views_repair_open">Remove them and open</string>
     <string name="views_repair_delete">Delete view</string>
+    <!-- Brief 10 -->
+    <!-- Settings › Privacy & data: hides every amount in the app on this device (••• in their place). -->
+    <string name="settings_hide_amounts">Hide amounts in the app</string>
+    <string name="settings_hide_amounts_detail">Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. Use the eye beside a hidden amount to see it for a moment. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.</string>
+    <!-- The More actions menu and the eye beside hidden amounts. -->
+    <string name="privacy_hide_amounts">Hide amounts</string>
+    <string name="privacy_show_amounts">Show amounts</string>
+    <!-- What TalkBack reads in place of a hidden amount (•••). -->
+    <string name="privacy_amount_hidden">Amount hidden</string>
+    <string name="privacy_chart_hidden">Chart hidden while amounts are hidden</string>
+    <string name="privacy_reply_hidden">Reply hidden while amounts are hidden</string>
+    <string name="privacy_show_reply">Show reply</string>
+    <string name="privacy_steps_hidden">Steps hidden while amounts are hidden</string>
+    <string name="privacy_show_steps">Show steps</string>
+    <string name="privacy_card_hidden">Card hidden while amounts are hidden</string>
+    <string name="privacy_show_card">Show card</string>
+    <string name="privacy_change_hidden">Change hidden while amounts are hidden</string>
+    <string name="privacy_reason_hidden">Reason hidden while amounts are hidden</string>
+    <!-- Over a sync or YNAB conflict review while amounts are hidden; its eye shows the versions' values. -->
+    <string name="privacy_compare_hidden">Amounts are hidden. Show them to compare the versions.</string>
+    <!-- Asked before real figures leave the app while amounts are hidden. -->
+    <string name="privacy_copy_title">Copy real amounts?</string>
+    <string name="privacy_copy_message">Amounts are hidden in the app, but what you copy has the real figures.</string>
+    <string name="privacy_copy">Copy</string>
+    <string name="privacy_share_title">Share real amounts?</string>
+    <string name="privacy_share_message">Amounts are hidden in the app, but what you share has the real figures.</string>
+    <string name="privacy_share">Share</string>
+    <string name="privacy_export_title">Export real amounts?</string>
+    <string name="privacy_export_message">Amounts are hidden in the app, but the file you export has the real figures.</string>
+    <string name="privacy_export">Export</string>
 </resources>

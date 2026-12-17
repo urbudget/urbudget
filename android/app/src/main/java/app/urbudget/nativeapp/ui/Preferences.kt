@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.NativePreferences
 
 /**
@@ -66,6 +67,10 @@ internal class UiPreferences(private val store: NativePreferences?) {
     fun setIbkrPromptHidden(value: Boolean) { brokerPromptHidden = value; store?.ibkrPromptHidden = value }
     fun setTypedValues(value: Boolean) { typed = value; store?.typedValues = value }
     fun setUsageCounts(value: Boolean) { counted = value; store?.usageCounts = value }
+
+    /** Hide amounts in the app (AmountPrivacy): this device's alone; its state is AmountPrivacy's own. */
+    val hideAmounts get() = AmountPrivacy.hidden
+    fun setHideAmounts(value: Boolean) { AmountPrivacy.setHidden(value) { store?.hideAmounts = it } }
 
     /** Tips for new budgets: a card on Budget at the moments that matter (docs/plans/learn-the-method.md). */
     val guideTips get() = tips

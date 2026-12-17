@@ -161,7 +161,7 @@ struct RegisterIndex: Sendable {
                 let size = Int64(amount.magnitude)
                 return Self.folded([t.text("payee"), registerMemo(t, account: account), t.text("date"),
                                     accounts[t.text("accountId")] ?? "", accounts[t.text("transferAccountId")] ?? "",
-                                    splitWords, Money.editable(size), money(size, currency)].joined(separator: "\n"))
+                                    splitWords, Money.editable(size), exactMoney(size, currency)].joined(separator: "\n"))
             }
             var receivingSearch: [String: String] = [:]
             for (account, value) in amounts where account != t.text("accountId") {

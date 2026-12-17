@@ -9,6 +9,7 @@ import { t } from "./i18n";
 import { api } from "./bridge";
 import { usePageData } from "./ui";
 import { treatmentHelp, treatmentName, treatmentToSave, type ForecastTreatment, type TreatmentChoice } from "./forecastTreatment";
+import { PrivateAmountInput } from "./ui/privacy";
 
 type Edit = (fn: (b: Budget) => void) => void;
 const newGoal = (): Record<string, unknown> => ({
@@ -142,7 +143,7 @@ export function TargetEditor({
       </div>
       <label data-form-stop="amount">
         {t("Amount")}
-        <input
+        <PrivateAmountInput
           autoFocus
           inputMode="decimal"
           placeholder={editableAmount(0)}

@@ -165,7 +165,8 @@ export function LessonBody({
     }
   }, [last]);
   useEffect(() => next.current?.focus(), [index]);
-  const show = (cents: number) => money(cents, { symbol: true, ...(currency ? { currency } : {}), ...(numberFormat ? { numberFormat } : {}) });
+  // A lesson's example figures are made up, not the budget's: shown even while amounts are hidden.
+  const show = (cents: number) => money(cents, { symbol: true, exact: true, ...(currency ? { currency } : {}), ...(numberFormat ? { numberFormat } : {}) });
   return (
     <div
       className="guide-card"
