@@ -311,3 +311,67 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+/* Brief 01: the review of an edit before it's saved (EditReview.tsx): the budget format update,
+   and reconciled entries with their accounts' balances before and after. Cards as the sync
+   conflicts' are; logical properties keep it right in Arabic. */
+.edit-review {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(64vh, 560px);
+  overflow: auto;
+}
+.edit-review p {
+  margin: 0 0 8px;
+}
+.edit-review-warning {
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.edit-review-changes,
+.edit-review-other {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.edit-review-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+.edit-review-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 4px 12px;
+  inline-size: 100%;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.edit-review-accounts {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.edit-review-accounts th,
+.edit-review-accounts td {
+  padding: 6px 8px;
+  border-block-end: 1px solid var(--border);
+  text-align: start;
+}
+.edit-review-accounts thead th {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+}

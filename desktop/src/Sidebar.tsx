@@ -266,8 +266,9 @@ export function Sidebar({
   onSyncDetails?: (a: Account) => void;
   /** A debt's loan details and payoff planner (LoanHeader.tsx). */
   onLoan?: (a: Account) => void;
-  /** Closes or reopens an account as one change (accounts.rs `update`); left out, a plain edit. */
-  onSetArchived?: (a: Account, archived: boolean) => Promise<void>;
+  /** Closes or reopens an account as one change (accounts.rs `update`); left out, a plain edit.
+   * False when it didn't (canceled at what it touches, or refused). */
+  onSetArchived?: (a: Account, archived: boolean) => Promise<boolean | void>;
   onSwitchBudget: (id: string) => void;
   onNewBudget: () => void;
   /** An import in progress, by the account it's into: a way back to it. */
@@ -322,9 +323,11 @@ export function Sidebar({
     const neighbour = list[list.indexOf(a) + delta];
     if (neighbour) move(a.id, neighbour.id, delta > 0, list.map((x) => x.id));
   };
-  const setClosed = (a: Account, archived: boolean) => {
-    if (onSetArchived) void onSetArchived(a, archived);
-    else
+  const setClosed = async (a: Account, archived: boolean) => {
+    // Said only once it's done: one that touches more first asks, and can be canceled.
+    if (onSetArchived) {
+      if ((await onSetArchived(a, archived)) === false) return;
+    } else
       edit((d) => {
         d.accounts.find((x) => x.id === a.id)!.archived = archived;
       });

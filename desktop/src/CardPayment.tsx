@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CreditCard, Plus } from "lucide-react";
 import { Modal } from "./forms";
 import { DateInput } from "./ui";
@@ -8,6 +8,7 @@ import { AppliedChangeError } from "./useBudget";
 import { id, today, type Account, type Budget, type Transaction } from "./types";
 import { t } from "./i18n";
 import { cardDestination, paymentSource } from "./accounts";
+import { api } from "./bridge";
 
 type Choice = "aside" | "balance" | "other";
 
@@ -32,7 +33,9 @@ export function CardPaymentForm({
   /** This month's available amounts by category id. */
   available?: Map<string, number>;
   close: () => void;
-  pay: (t: Transaction) => Promise<void>;
+  /** `revision` is what the form was shown (accounts.rs `payment_revision`): sent with the payment so
+   * a card, source or payment category changed since is refused. */
+  pay: (t: Transaction, revision?: string) => Promise<void>;
   /** Adds an account, when none can pay the card. */
   onAddAccount?: () => void;
 }) {
@@ -62,6 +65,22 @@ export function CardPaymentForm({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retrySave, setRetrySave] = useState<(() => Promise<void>) | null>(null);
+  // What the payment depends on as the form shows it, read as it opens and whenever the source
+  // changes, and again after a refusal.
+  const [revision, setRevision] = useState<string | undefined>();
+  const [revisionRead, setRevisionRead] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setRevision(undefined);
+    if (from && cardDestination(budget, card))
+      Promise.resolve()
+        .then(() => api.cardPaymentPreview(budget, card.id, from))
+        .then((p) => { if (live) setRevision(p.revision); })
+        // Unread, the payment goes without one, checked as before.
+        .catch(() => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the budget as the form shows it then.
+  }, [from, revisionRead]);
   const amount = () => (choice === "aside" ? aside : choice === "balance" ? owed : evaluateAmount(other || "0"));
   let shown = 0;
   try {
@@ -113,9 +132,10 @@ export function CardPaymentForm({
               transferStatus: "uncleared",
               transferSource: { memo },
               splits: [],
-            });
+            }, ...(revision ? [revision] : []));
           } catch (err) {
             if (err instanceof AppliedChangeError) setRetrySave(() => err.retrySave);
+            else setRevisionRead((n) => n + 1);
             setError(errorText(err));
             setBusy(false);
           }

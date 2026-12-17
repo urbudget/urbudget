@@ -4,6 +4,8 @@ import { getPref } from "./prefs";
 import { listen } from "@tauri-apps/api/event";
 import { produce, setAutoFreeze } from "immer";
 import { api, desktop } from "./bridge";
+import { diff } from "./patch";
+import { needsReview, protectsReconciled, ReviewDeclined, type Approval, type Review, type ReviewAnswer } from "./EditReview";
 import { useCalculationMonth } from "./useCalculationMonth";
 import { shiftMonth } from "./format";
 import { msg, t } from "./i18n";
@@ -67,6 +69,14 @@ export function useBudget(month: string, editorOpen = false) {
   const [recoveryReady, setRecoveryReady] = useState(false);
   const [operation, setOperation] = useState("");
   const operationRef = useRef(false);
+  /** What `operation` says while it runs, so a review shown meanwhile can hide it and bring it back. */
+  const operationLabel = useRef("");
+  // Brief 01: an edit waiting on the person's review (EditReview.tsx), and what they answered last.
+  const [reviewing, setReviewing] = useState<{ review: Review; answer: (answer: ReviewAnswer) => void } | null>(null);
+  /** The last save the person chose not to approve, until the next save starts. */
+  const declined = useRef<ReviewDeclined | null>(null);
+  /** The draft an Undo or Redo made, and which: it is saved as history (Store::commit_history). */
+  const replaying = useRef<{ budget: Budget; redo: boolean } | null>(null);
   const updateReadyToClose = useRef(false);
   /** Runs after everything is saved when the window closes, such as installing an update. */
   const exitTask = useRef<(() => Promise<unknown>) | null>(null);
@@ -131,10 +141,73 @@ export function useBudget(month: string, editorOpen = false) {
     setError("");
   }, []);
 
+  /** Shows the review of an edit and waits for the answer. Edits and history wait meanwhile, and
+   * the operation's progress dialog gives way to it. */
+  const ask = (review: Review) =>
+    new Promise<ReviewAnswer>((resolve) => {
+      const was = operationRef.current;
+      const label = operationLabel.current;
+      operationRef.current = true;
+      setOperation("");
+      setReviewing({
+        review,
+        answer: (answer) => {
+          setReviewing(null);
+          operationRef.current = was;
+          setOperation(label);
+          resolve(answer);
+        },
+      });
+    });
+  /** Commits the draft; an edit that needs approval is reviewed and, once approved, committed with
+   * the review's key. A review gone stale is shown again. Declined, nothing is saved. */
+  const commitReviewed = async (history: boolean) => {
+    let approval: Approval | undefined;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await (approval || history ? api.commit(token.current, approval, history) : api.commit(token.current));
+      } catch (e) {
+        if (!needsReview(e) || attempt > 3) throw e;
+        const review = await api.editPreview(token.current);
+        approval = undefined;
+        if (!review.approvals.length) continue;
+        const answer = await ask(review);
+        if (answer !== "approve") throw new ReviewDeclined(answer);
+        approval = { previewKey: review.previewKey };
+      }
+    }
+  };
+  /** The draft goes back to the saved budget after its review was declined. An Undo or Redo goes
+   * back where it was in the history; an edit waits in Redo, to be made (and reviewed) again. */
+  const declineDraft = (e: ReviewDeclined) => {
+    const kept = current.current;
+    const base = saved.current;
+    const replay = replaying.current;
+    replaying.current = null;
+    if (kept && replay?.budget === kept) {
+      const from = replay.redo ? future : past,
+        to = replay.redo ? past : future;
+      to.current.pop();
+      from.current.push(kept);
+    } else if (kept) {
+      const at = base ? past.current.lastIndexOf(base) : -1;
+      if (at >= 0) past.current = past.current.slice(0, at);
+      future.current = [kept];
+    }
+    current.current = base;
+    setBudget(base);
+    if (base) void push(base);
+    updateHistory();
+    declined.current = e;
+    setSync("saved");
+    setError("");
+  };
+
   const flush = useCallback(async (): Promise<boolean> => {
     clearTimeout(timer.current);
     if (running.current) return running.current;
     if (blocked.current || pendingRecovery.current) return false;
+    declined.current = null;
     const work = async () => {
       try {
         if (!dirty() && current.current) {
@@ -150,7 +223,9 @@ export function useBudget(month: string, editorOpen = false) {
           setSync("saving");
           const snapshot = current.current;
           await api.push(snapshot);
-          const status = await api.commit(token.current);
+          // An Undo or Redo is put back as it was saved; anything else is checked as a new edit.
+          const status = await commitReviewed(replaying.current?.budget === snapshot);
+          if (replaying.current?.budget === snapshot) replaying.current = null;
           // Edits made meanwhile were queued behind this save and are already
           // in the draft; the loop saves them next.
           saved.current = snapshot;
@@ -161,6 +236,10 @@ export function useBudget(month: string, editorOpen = false) {
         setError("");
         return true;
       } catch (e) {
+        if (e instanceof ReviewDeclined) {
+          declineDraft(e);
+          return false;
+        }
         const message = String(e);
         blocked.current = message.includes("CONFLICT:");
         setSync(blocked.current ? "conflict" : "error");
@@ -205,27 +284,100 @@ export function useBudget(month: string, editorOpen = false) {
     [flush],
   );
 
-  /** Goes a step back in the history, or forward again. Says whether it did: it doesn't while something else is going on, or with nowhere to go. */
-  const travel = useCallback(
-    (redo = false) => {
-      if (
-        !current.current ||
-        pendingRecovery.current ||
-        operationRef.current ||
-        blocked.current
-      )
-        return false;
+  /**
+   * An Undo or Redo that could change a protected reconciled entry (F05): its review first, then
+   * the save, and only then does the history move. Declined or failed, neither stack moves and
+   * the draft stays as it was. "moved", "declined" or "failed".
+   */
+  const guardedTravel = (redo: boolean) =>
+    exclusive(msg("Saving changes…"), async (): Promise<"moved" | "declined"> => {
       const from = redo ? future : past,
         to = redo ? past : future;
-      const next = from.current.pop();
-      if (!next) return false;
-      to.current.push(current.current);
+      const here = current.current;
+      const next = from.current[from.current.length - 1];
+      if (!here || !next) return "declined";
+      const patch = diff(here, next);
+      let review = await api.editPreview(token.current, patch);
+      for (let attempt = 0; ; attempt++) {
+        let approval: Approval | undefined;
+        if (review.approvals.length) {
+          const answer = await ask(review);
+          if (answer !== "approve") {
+            declined.current = new ReviewDeclined(answer);
+            return "declined";
+          }
+          approval = { previewKey: review.previewKey };
+        }
+        await api.push(next);
+        try {
+          const status = await api.commit(token.current, approval, true);
+          from.current.pop();
+          to.current.push(here);
+          current.current = next;
+          saved.current = next;
+          token.current = status.token;
+          setBudget(next);
+          setMetadata(status);
+          updateHistory();
+          setSync("saved");
+          setError("");
+          return "moved";
+        } catch (e) {
+          await push(here);
+          // The budget or the edit changed since the review: reviewed and asked again.
+          if (!needsReview(e) || attempt >= 3) throw e;
+          review = await api.editPreview(token.current, patch);
+        }
+      }
+    }).catch((e: unknown): "declined" | "failed" => {
+      // A draft saved first was declined at its review: nothing moved.
+      if (e instanceof ReviewDeclined) return "declined";
+      const message = String(e);
+      if (message.includes("CONFLICT:")) {
+        blocked.current = true;
+        setSync("conflict");
+      }
+      setError(message.replace(/^(Error: )?[A-Z_]{3,}: /, ""));
+      return "failed";
+    });
+  /** Whether Undo (or Redo) can go now: something to go to, and nothing else going on. */
+  const canTravel = (redo: boolean) =>
+    !!current.current && !pendingRecovery.current && !operationRef.current && !blocked.current &&
+    (redo ? future : past).current.length > 0;
+  /** Goes a step back in the history, or forward again. Says whether it started: it doesn't while
+   * something else is going on, or with nowhere to go. Ordinary steps are immediate; one that
+   * could change a protected reconciled entry is reviewed first (guardedTravel). */
+  const travel = useCallback(
+    (redo = false) => {
+      if (!canTravel(redo)) return false;
+      const from = redo ? future : past,
+        to = redo ? past : future;
+      const next = from.current[from.current.length - 1];
+      if (protectsReconciled(current.current, next)) {
+        void guardedTravel(redo);
+        return true;
+      }
+      from.current.pop();
+      to.current.push(current.current!);
       updateHistory();
+      replaying.current = { budget: next, redo };
       change(next);
+      // Saved at once, as history: a line it brings back is put back as it was.
+      void flush();
       return true;
     },
     [flush],
   );
+  /** `travel`, finished: "moved" once the step is saved, "declined" when its review was declined,
+   * "busy" when it couldn't start, or "failed". */
+  const travelNow = async (redo = false): Promise<"moved" | "declined" | "busy" | "failed"> => {
+    if (!canTravel(redo)) return "busy";
+    const next = (redo ? future : past).current[(redo ? future : past).current.length - 1];
+    if (protectsReconciled(current.current, next)) return guardedTravel(redo);
+    travel(redo);
+    if (await flush()) return "moved";
+    return declined.current ? "declined" : "failed";
+  };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -525,13 +677,15 @@ export function useBudget(month: string, editorOpen = false) {
     if (operationRef.current || pendingRecovery.current)
       throw new Error(t("Finish the current operation or recovery first."));
     operationRef.current = true;
+    operationLabel.current = label;
     setOperation(label);
     try {
       if (!(await flush()))
-        throw new Error(t("Resolve unsaved changes before continuing."));
+        throw declined.current ?? new Error(t("Resolve unsaved changes before continuing."));
       return await work();
     } finally {
       operationRef.current = false;
+      operationLabel.current = "";
       setOperation("");
     }
   };
@@ -579,8 +733,11 @@ export function useBudget(month: string, editorOpen = false) {
       current.current = next;
       setBudget(next);
       await push(next);
-      if (!(await flush()))
+      if (!(await flush())) {
+        // Its review was declined: nothing was saved, and the form that sent it can try again.
+        if (declined.current) throw declined.current;
         throw new AppliedChangeError(() => exclusive(msg("Saving changes…"), async () => {}));
+      }
     });
   useEffect(() => {
     if (!desktop) return;
@@ -672,6 +829,10 @@ export function useBudget(month: string, editorOpen = false) {
     canRedo: history.redo,
     undo: () => travel(),
     redo: () => travel(true),
+    /** Undo (or Redo), finished: whether it was saved, declined at its review, or couldn't go. */
+    travelNow,
+    /** The review of an edit waiting on the person (EditReview.tsx), with how to answer it. */
+    reviewing,
     operation,
     importYnab,
     acceptYnab,

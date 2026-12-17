@@ -236,6 +236,8 @@ export function AccountForm({
   });
   const [accountNote, setAccountNote] = useState(initial?.note ?? "");
   const [archived, setArchived] = useState(initial?.archived ?? false);
+  // F05 (brief 01): changes to this account's reconciled entries are reviewed first.
+  const [protect, setProtect] = useState(initial?.confirmReconciledChanges === true);
   const [error, setError] = useState("");
   const [accountId] = useState(() => initial?.id ?? id());
   const saved = budget && initial ? loanTerms(budget, initial.id) : undefined;
@@ -291,6 +293,7 @@ export function AccountForm({
               openingBalance: sized ? signedOpening(evaluateAmount(balance), mode) : evaluateAmount(balance),
               archived,
             };
+            if (initial) account.confirmReconciledChanges = protect;
             // A type left as the form found it stays as saved: renaming an imported tracked card
             // never makes it a debt with loan details.
             if (initial && type === startType) {
@@ -437,6 +440,20 @@ export function AccountForm({
             onChange={(e) => setAccountNote(e.target.value)}
           />
         </label>
+        {initial && (
+          <>
+            <label className="checkbox-label">
+              <input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} />
+              {t("Ask before reconciled entries change")}
+            </label>
+            <p className="help">
+              {t("Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after.")}
+              {protect && !(initial.confirmReconciledChanges === true) && budget && budget.schemaVersion < 3
+                ? ` ${t("Turning this on needs a newer budget format. You'll be asked before the budget is upgraded.")}`
+                : ""}
+            </p>
+          </>
+        )}
         {initial && (
           <label className="checkbox-label">
             <input
