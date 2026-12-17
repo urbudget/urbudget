@@ -69,7 +69,9 @@ When a PR exists, add its link to each request's details.
 | Help and guide | 3 | subcategory help and links, assistant guide, Explain this number and check-in for loans, getting started; loan lesson after 06 | running from `20b58fc9` | — | |
 | Review 1: financial calculations | 4 | independent review of engine and client money paths against the plan | running from `c742a0d7` | — | Findings to owners. |
 | Review 4: subcategories, imports, editing, rules | 4 | independent review | running from `c742a0d7` | — | Findings to owners. |
-| Reviews 2, 3, 5, 7 and visual (6) | 4 | storage and sync after its integration pass; loans and cross-platform after 06; performance, privacy and regressions last; visual capture and reviewer after 06 | queued | — | |
+| Review 3: loans | 4 | independent review of loan identity, charges, partial payments and funding | running from `801a57e9` | — | 06 wave 2 gaps excluded. |
+| Review 5: cross-platform, navigation, accessibility | 4 | independent review | running from `801a57e9` | — | |
+| Reviews 2, 7 and visual (6) | 4 | storage and sync after its integration pass; performance, privacy and regressions last; visual capture and reviewer after 06 wave 2 | queued | — | |
 | UI references | 1 | baseline captures and reference map | merged (`ui-references.md`; 196 captures in `reports/release-2026-12/reference/`, git-ignored) | 02e5e81e | |
 
 ## Integration log
