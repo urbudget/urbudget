@@ -245,10 +245,6 @@ final class PayeePlanningTests: XCTestCase {
         let usage = PayeeUsage(budget: budget, name: "Grocer")
         XCTAssertEqual([usage.transactions, usage.schedules, usage.rules], [3, 1, 1])
         XCTAssertEqual(usage.description, "3 transactions, 1 schedule, 1 rule")
-        let before: [JSON] = [["id": "a", "payee": "AMZN", "splits": [["categoryId": .null]]], ["id": "b", "payee": "Cafe", "splits": []]]
-        let after: [JSON] = [["id": "a", "payee": "Amazon", "splits": [["categoryId": .null]]], ["id": "b", "payee": "Cafe", "splits": []]]
-        XCTAssertEqual(PayeeRulePreview.differences(before: before, after: after), 1)
-        XCTAssertEqual(PayeeRulePreview.differences(before: before, after: Array(after.reversed())), 1)
     }
 
     /// The bank text a payee's editor offers as bank names: what its transactions carry that the
@@ -343,13 +339,28 @@ final class PlanningEngineTests: XCTestCase {
                 "status": "uncleared", "transferAccountId": .null, "transferStatus": .null, "splits": [["categoryId": .null, "amount": -1_000]]]])
         }
         let rule: JSON = ["id": "r", "match": "amzn", "payee": "Amazon", "categoryId": "sample-groceries"]
-        XCTAssertEqual(try PayeeRulePreview.changes(budget: budget), 0)
-        XCTAssertEqual(try PayeeRulePreview.changes(budget: budget, rules: [rule]), 1)
-        XCTAssertEqual(try PayeeRulePreview.changes(budget: budget, rules: [rule], only: ["other"]), 0)
-        budget["payeeRules"] = [rule]
-        let applied = try NativeCore.engine("workflow", budget: budget, params: ["action": ["type": "reapplyPayeeRules"]])
-        XCTAssertEqual(applied.row("transactions", id: "t1")?.text("payee"), "Amazon")
-        XCTAssertEqual(try PayeeRulePreview.changes(budget: applied), 0)
+        XCTAssertEqual(try PayeeRulePreview.read(budget: budget).count, 0)
+        let proposed = try PayeeRulePreview.read(budget: budget, rule: rule, only: ["r"])
+        XCTAssertEqual(proposed.count, 1)
+        XCTAssertEqual(proposed.transactionIds, ["t1"])
+        XCTAssertEqual(try PayeeRulePreview.read(budget: budget, rule: rule, only: ["other"]).count, 0)
+        // Saved and applied with the preview's key, it changes exactly the transactions it listed (A13).
+        let saved = try NativeCore.engine("workflow", budget: budget, params: ["action": [
+            "type": "savePayeeRule", "rule": rule, "apply": true, "confirmedPreviewKey": .string(proposed.key)]])
+        XCTAssertEqual(saved.row("transactions", id: "t1")?.text("payee"), "Amazon")
+        XCTAssertEqual(saved.row("transactions", id: "t1")?.rows("splits").first?.text("categoryId"), "sample-groceries")
+        XCTAssertEqual(saved.row("transactions", id: "t2")?.text("payee"), "Corner Cafe")
+        XCTAssertEqual(try PayeeRulePreview.read(budget: saved).count, 0)
+        // A key from before the transactions changed is refused, with nothing changed.
+        var moved = budget
+        moved = try NativeCore.engine("saveTransaction", budget: moved, params: ["transaction": [
+            "id": "t3", "date": .string(Dates.today), "accountId": "sample-checking", "payee": "AMZN Digital", "memo": "", "amount": -500,
+            "status": "uncleared", "transferAccountId": .null, "transferStatus": .null, "splits": [["categoryId": .null, "amount": -500]]]])
+        XCTAssertThrowsError(try NativeCore.engine("workflow", budget: moved, params: ["action": [
+            "type": "savePayeeRule", "rule": rule, "apply": true, "confirmedPreviewKey": .string(proposed.key)]])) { error in
+            XCTAssertTrue(error.localizedDescription.hasPrefix("STALE_PREVIEW:"))
+        }
+        XCTAssertEqual(try PayeeRulePreview.read(budget: moved, rule: rule, only: ["r"]).transactionIds.sorted(), ["t1", "t3"])
     }
 
     /// Save & enter asks the engine for the schedule being saved alone ("only"): every occurrence

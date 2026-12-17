@@ -7,7 +7,23 @@ import type { Budget } from "./types";
 vi.mock("./bridge", () => ({
   desktop: false,
   api: {
-    action: vi.fn(async (b: Budget, a: { type: string; from: string; to: string; ruleIds?: string[] }) => {
+    // What payee_rules.rs reads, by way of bankNames.ts's mirror.
+    payeeRulePreview: vi.fn(async (b: Budget, request: { ruleIds?: string[] }) => {
+      const { ruleChanges } = await import("./bankNames");
+      const count = ruleChanges(b, request.ruleIds && new Set(request.ruleIds));
+      return { count, renamed: 0, filled: 0, transactionIds: [], previewKey: `key-${count}` };
+    }),
+    action: vi.fn(async (b: Budget, a: Action) => {
+      // savePayee and savePayeeRule merge a record by id; a new category drops the old child.
+      const merge = <R extends { id: string; categoryId?: string | null; subcategoryId?: string | null }>(list: R[], record: R) => {
+        const old = list.find((r) => r.id === record.id);
+        const next = { ...old, ...record } as R;
+        if (old && "categoryId" in record && record.categoryId !== old.categoryId && !("subcategoryId" in record)) delete next.subcategoryId;
+        return old ? list.map((r) => (r === old ? next : r)) : [...list, next];
+      };
+      if (a.type === "savePayee") return { ...b, payees: merge(b.payees ?? [], a.record!) };
+      if (a.type === "savePayeeRule") return { ...b, payeeRules: merge(b.payeeRules ?? [], a.rule!) };
+      if (a.type === "deletePayeeRule") return { ...b, payeeRules: (b.payeeRules ?? []).filter((r) => r.id !== a.id) };
       if (a.type === "reapplyPayeeRules") {
         // What workflows.rs does, by way of its mirror.
         const { reapplied } = await import("./bankNames");
@@ -31,6 +47,15 @@ vi.mock("./bridge", () => ({
     previewSchedules: vi.fn(async (b: Budget) => b),
   },
 }));
+type Action = {
+  type: string;
+  from: string;
+  to: string;
+  id?: string;
+  ruleIds?: string[];
+  record?: NonNullable<Budget["payees"]>[number];
+  rule?: NonNullable<Budget["payeeRules"]>[number];
+};
 import { api } from "./bridge";
 import { demoBudget } from "./demo";
 import { Payees, payeeUsage, tidyPayees } from "./PayeesPage";
@@ -114,7 +139,11 @@ it("sets a payee's default category", async () => {
   const detail = screen.getByRole("region", { name: "Payee Electricity" });
   fireEvent.change(within(detail).getByRole("combobox", { name: "Default category" }), { target: { value: "Gift" } });
   fireEvent.click(screen.getByRole("option", { name: /^Gifts/ }));
-  expect(budget().payees).toEqual([expect.objectContaining({ name: "Electricity", categoryId: "gifts" })]);
+  await waitFor(() => expect(budget().payees).toEqual([expect.objectContaining({ name: "Electricity", categoryId: "gifts" })]));
+  expect(api.action).toHaveBeenCalledWith(expect.anything(), {
+    type: "savePayee",
+    record: { id: expect.any(String), name: "Electricity", categoryId: "gifts" },
+  });
   expect(await screen.findByText("Electricity now defaults to Gifts.")).toBeTruthy();
 });
 
@@ -173,21 +202,28 @@ it("adds and deletes import rules, and applies them to transactions already ther
   fireEvent.change(within(form).getByRole("combobox", { name: "Rule category" }), { target: { value: "Bills" } });
   fireEvent.click(screen.getByRole("option", { name: /^Bills/ }));
   fireEvent.click(within(form).getByRole("button", { name: /Add rule/ }));
-  expect(budget().payeeRules![2]).toMatchObject({ match: "DEWA", payee: "", categoryId: "bills" });
+  await waitFor(() => expect(budget().payeeRules![2]).toMatchObject({ match: "DEWA", payee: "", categoryId: "bills" }));
+  // Both halves of the pair go to the engine, so "no subcategory" is said, not left out.
+  expect(api.action).toHaveBeenCalledWith(expect.anything(), {
+    type: "savePayeeRule",
+    rule: { id: expect.any(String), match: "DEWA", payee: "", categoryId: "bills", subcategoryId: null },
+  });
 
-  expect(screen.getByText("The rules would rename or categorize 1 transaction you already have.")).toBeTruthy();
+  expect(await screen.findByText("The rules would rename or categorize 1 transaction you already have.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Apply to 1 transaction" }));
   await screen.findByText("Updated 1 transaction.");
-  expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "reapplyPayeeRules" });
+  // The apply carries the key of the count the person saw.
+  expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "reapplyPayeeRules", confirmedPreviewKey: "key-1" });
   expect(budget().transactions.find((t) => t.id === "bill")).toMatchObject({
     payee: "DEWA 0042",
     splits: [{ categoryId: "bills" }],
   });
-  expect(screen.queryByRole("button", { name: /^Apply to/ })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^Apply to/ })).toBeNull());
 
   fireEvent.click(screen.getByRole("button", { name: "Delete rule 1" }));
-  expect(budget().payeeRules!.map((r) => r.match)).toEqual(["cafe", "DEWA"]);
-  fireEvent.click(screen.getAllByRole("button", { name: "Undo" }).at(-1)!);
+  await waitFor(() => expect(budget().payeeRules!.map((r) => r.match)).toEqual(["cafe", "DEWA"]));
+  expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "deletePayeeRule", id: "a" });
+  fireEvent.click((await screen.findAllByRole("button", { name: "Undo" })).at(-1)!);
   expect(undo).toHaveBeenCalled();
 });
 
@@ -210,15 +246,16 @@ it("keeps a payee's bank names, learns the ones seen in bank files and applies t
   const seen = within(detail).getByRole("list", { name: "Seen in bank files" });
   expect(seen.textContent).toContain("SQ *LITTLE CAFE 0042");
   fireEvent.click(within(seen).getByRole("button", { name: "Add “little cafe”" }));
-  expect(budget().payeeRules!.at(-1)).toMatchObject({ match: "little cafe", payee: "Little café", categoryId: null });
+  await waitFor(() => expect(budget().payeeRules!.at(-1)).toMatchObject({ match: "little cafe", payee: "Little café", categoryId: null }));
   expect(within(detail).queryByRole("list", { name: "Seen in bank files" })).toBeNull();
 
   // The other transaction from that place still has the bank's name; apply the rule to it.
-  fireEvent.click(within(detail).getByRole("button", { name: "Apply to 1 earlier transaction" }));
+  fireEvent.click(await within(detail).findByRole("button", { name: "Apply to 1 earlier transaction" }));
   await screen.findByText("Updated 1 transaction.");
   expect(api.action).toHaveBeenCalledWith(expect.anything(), {
     type: "reapplyPayeeRules",
     ruleIds: ["r", budget().payeeRules![1].id],
+    confirmedPreviewKey: "key-1",
   });
   expect(budget().transactions.find((t) => t.id === "i2")!.payee).toBe("Little café");
 
@@ -228,8 +265,36 @@ it("keeps a payee's bank names, learns the ones seen in bank files and applies t
   expect(within(detail).getByRole("alert").textContent).toBe("“Little-Cafe” is already one of Little café's bank names.");
   fireEvent.change(within(add).getByLabelText("Bank name"), { target: { value: "LTL CAFE" } });
   fireEvent.click(within(add).getByRole("button", { name: /Add/ }));
-  expect(budget().payeeRules!.map((r) => r.match)).toEqual(["corner", "little cafe", "LTL CAFE"]);
+  await waitFor(() => expect(budget().payeeRules!.map((r) => r.match)).toEqual(["corner", "little cafe", "LTL CAFE"]));
 
   fireEvent.click(within(detail).getByRole("button", { name: "Remove bank name corner" }));
-  expect(budget().payeeRules!.map((r) => r.match)).toEqual(["little cafe", "LTL CAFE"]);
+  await waitFor(() => expect(budget().payeeRules!.map((r) => r.match)).toEqual(["little cafe", "LTL CAFE"]));
+});
+
+it("saves a rule's and a payee's default subcategory with its category, and a new category drops it", async () => {
+  const b = demoBudget();
+  b.subcategories = [
+    { id: "sc-fruit", categoryId: "groceries", name: "Fruit" },
+    { id: "sc-old", categoryId: "groceries", name: "Old", archived: true },
+  ];
+  b.payees = [{ id: "p", name: "Electricity", categoryId: "groceries", subcategoryId: "sc-old" }];
+  b.payeeRules = [{ id: "a", match: "market", payee: "The neighborhood market", categoryId: "groceries", subcategoryId: "sc-fruit" }];
+  const { budget } = harness(b, (p) => <Payees {...p} />);
+  // A default whose subcategory was archived needs updating; the parent alone is filled meanwhile.
+  fireEvent.click(screen.getByRole("option", { name: /^Electricity/ }));
+  const detail = screen.getByRole("region", { name: "Payee Electricity" });
+  expect(within(detail).getByText(/Needs updating: Old can't be chosen any more/)).toBeTruthy();
+  fireEvent.change(within(detail).getByRole("combobox", { name: "Default subcategory" }), { target: { value: "sc-fruit" } });
+  await waitFor(() => expect(budget().payees![0]).toMatchObject({ categoryId: "groceries", subcategoryId: "sc-fruit" }));
+  expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "savePayee", record: { id: "p", name: "Electricity", subcategoryId: "sc-fruit" } });
+
+  fireEvent.click(screen.getByRole("tab", { name: /Import rules/ }));
+  expect(screen.getByText("Groceries › Fruit")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit rule 1" }));
+  const form = screen.getByRole("form", { name: "Edit rule" });
+  expect((within(form).getByRole("combobox", { name: "Rule subcategory" }) as HTMLSelectElement).value).toBe("sc-fruit");
+  fireEvent.change(within(form).getByRole("combobox", { name: "Rule category" }), { target: { value: "Bills" } });
+  fireEvent.click(screen.getByRole("option", { name: /^Bills/ }));
+  fireEvent.click(within(form).getByRole("button", { name: "Save rule" }));
+  await waitFor(() => expect(budget().payeeRules![0]).toMatchObject({ categoryId: "bills", subcategoryId: null }));
 });

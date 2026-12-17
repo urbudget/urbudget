@@ -41,6 +41,9 @@ struct ReimburseSheet: View {
     @State private var error: String?
     @State private var saving = false
     @State private var confirming: JSON?
+    /// Money back that fits the deposit only with less detail, as the engine's preview shows it
+    /// for the person to confirm (brief 03b, reimburse.rs).
+    @State private var reduced: JSON?
     @State private var route: [ReimburseRoute] = []
     /// The desktop's "New transactions start cleared" (Settings), as the transaction editor has it.
     @AppStorage("newCleared") private var newCleared = false
@@ -160,8 +163,11 @@ struct ReimburseSheet: View {
             } else if slowLoad {
                 Section { ProgressRow() }
             }
+            if let reduced, remaining > 0 { reducedSection(reduced, currency) }
             if let error { FormErrorView(message: error) }
         }
+        // A consent belongs to the request it was given for: any change to it asks again.
+        .onChange(of: "\(existing)|\(candidate)|\(account)|\(date)|\(recorded)") { _, _ in reduced = nil }
         .navigationTitle("Reimburse")
         .inlineTitle()
         .toolbar {
@@ -171,7 +177,10 @@ struct ReimburseSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.lockedWhileSaving(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     // Whether a part can be recorded follows the keypad.
-                    PadReader { SaveButton(title: String(localized: "Record"), saving: saving, action: record).disabled(!valid) }
+                    PadReader {
+                        SaveButton(title: reduced == nil ? String(localized: "Record") : String(localized: "Confirm and record"), saving: saving, action: record)
+                            .disabled(!valid)
+                    }
                 }
             }
         }
@@ -464,10 +473,27 @@ struct ReimburseSheet: View {
         return Text("Recorded as money back into the categories it was spent from, so the spending there nets out.")
     }
 
+    /// The shares the engine would write with less detail, for the person to confirm.
+    private func reducedSection(_ preview: JSON, _ currency: String) -> some View {
+        Section {
+            ForEach(Array(preview.rows("allocations").enumerated()), id: \.offset) { _, share in
+                HStack {
+                    Text(categoryName(share.text("categoryId")))
+                    Spacer()
+                    AmountText(share.long("amount"), currency).monospacedDigit()
+                }
+            }
+        } header: {
+            Text("Less detail")
+        } footer: {
+            Text("This deposit can only take 100 lines, so each category's share goes on one line without its subcategories.")
+        }
+    }
+
     // MARK: Changes
 
     private func record() {
-        guard valid else { return }
+        guard valid, !saving else { return }
         let value = recorded
         var params: JSON = ["expenseId": .string(expenseId), "amount": .int(value)]
         if existing {
@@ -481,13 +507,38 @@ struct ReimburseSheet: View {
         }
         let payee = expense?.text("payee") ?? ""
         let currency = store.currency
+        let asking = params
+        if let reduced { params["confirmedPreviewKey"] = .string(reduced.text("previewKey")) }
         keypad = false
-        attempt($error, saving: $saving) {
-            try await store.committing("reimburse", params)
-            let back = money(value, currency)
-            store.showToast(payee.isEmpty ? String(localized: "Recorded \(back) back.") : String(localized: "Recorded \(back) back for \(payee)."), undo: true)
-            dismiss()
-            // The same deposit id stays when it fails, so a retry records one deposit, not two.
+        saving = true
+        error = nil
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                try await store.committing("reimburse", params)
+                let back = money(value, currency)
+                store.showToast(payee.isEmpty ? String(localized: "Recorded \(back) back.") : String(localized: "Recorded \(back) back for \(payee)."), undo: true)
+                dismiss()
+                // The same deposit id stays when it fails, so a retry records one deposit, not two.
+            } catch {
+                // The engine's coded refusals, read before any formatting: nothing was written.
+                // Read afresh what would be, and ask again; never retried by itself.
+                let raw = error.localizedDescription
+                guard raw.hasPrefix(EngineCodes.reduced) || raw.hasPrefix(EngineCodes.stale) else {
+                    self.error = BudgetStore.readable(error)
+                    return
+                }
+                reduced = nil
+                do {
+                    let fresh = try await store.query("reimbursementPreview", asking)
+                    if fresh.flag("reducedDetail") { reduced = fresh }
+                    if raw.hasPrefix(EngineCodes.stale) {
+                        self.error = String(localized: "The expense or the deposit changed since you checked. Check what will be recorded and confirm again.")
+                    }
+                } catch {
+                    self.error = BudgetStore.readable(error)
+                }
+            }
         }
     }
 
@@ -499,6 +550,12 @@ struct ReimburseSheet: View {
             store.showToast(delete ? String(localized: "Deleted the transaction.") : String(localized: "Unlinked the reimbursement."), undo: true)
         }
     }
+}
+
+/// The engine's coded refusals that sheets answer themselves (edit_review.rs, reimburse.rs).
+enum EngineCodes {
+    static let reduced = "CONFIRM_REDUCED_DETAIL:"
+    static let stale = "STALE_PREVIEW:"
 }
 
 private extension JSON {

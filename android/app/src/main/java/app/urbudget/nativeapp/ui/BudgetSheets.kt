@@ -384,31 +384,22 @@ private val targetBehaviours = listOf(
 private fun CategoryEditor(section: String, category: JSONObject, budget: JSONObject, total: JSONObject?, month: String, vm: BudgetViewModel,
                            back: () -> Unit, close: () -> Unit) {
     if (section == "target") { TargetEditor(category, budget, month, vm, back, close); return }
+    // Deleting reads the engine's replacement preview and can keep it as a subcategory (CategoryReplacement.kt, brief 03b).
+    if (section == "delete") { DeleteCategorySheet(category, budget, vm, back, close); return }
     val openedBudget = remember { budget }
     val toast = LocalToast.current
     val currency = budget.text("currency")
-    val categories = remember(budget, category) { budget.rows("categories").filter { it.text("id") != category.text("id") } }
-    val unassignedName = stringResource(R.string.category_unassigned)
-    val replacements = remember(categories, unassignedName) { listOf(Unassigned to unassignedName) + categories.filter { it.text("paymentAccountId").isBlank() }.map { it.text("id") to it.text("name") } }
     val groups = remember(budget) { groupNames(budget) }
     var note by remember { mutableStateOf(category.text("note")) }
     var name by remember { mutableStateOf(category.text("name")) }
     var group by remember { mutableStateOf(category.text("group")) }
     var hidden by remember { mutableStateOf(category.optBoolean("hidden")) }
     var renameGroup by remember { mutableStateOf(category.text("group")) }
-    var replacement by remember { mutableStateOf(Unassigned) }
-    var deleteConfirmed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // Whether anything refers to the category: an unused one is deleted without choosing where its history goes.
-    val used = remember(budget, category) {
-        val id = category.text("id")
-        budget.rows("assignments").any { it.text("categoryId") == id && it.optLong("amount") != 0L } ||
-            budget.rows("transactions").any { t -> t.rows("splits").any { it.text("categoryId") == id } }
-    }
     val moves = remember(budget, category, month, total, languageKey()) { categoryMoves(budget, category.text("id"), month, total?.optLong("assigned") ?: 0) }
     if (section != "history") retainEditorDraft(vm, "category:$section", openedBudget,
         JSONObject().put("categoryId", category.text("id")).put("name", name).put("note", note).put("group", group)
-            .put("hidden", hidden).put("renameGroup", renameGroup).put("replacement", replacement))
+            .put("hidden", hidden).put("renameGroup", renameGroup))
     val save: (() -> Unit)? = if (section == "history") null else ({
         runCatching {
             requireCurrentBudget(openedBudget, vm)
@@ -419,19 +410,14 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
                     vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "renameGroup").put("from", category.text("group")).put("to", renameGroup.trim())))
                     if (renameGroup.trim() in groups && renameGroup.trim() != category.text("group")) toast(Words[R.string.group_merged, category.text("group"), renameGroup.trim()], true)
                 }
-                "delete" -> {
-                    require(!used || deleteConfirmed) { Words[R.string.category_delete_confirm_required] }
-                    vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "deleteCategory").put("id", category.text("id")).put("replacement", if (used) replacement else Unassigned)))
-                    toast(Words[R.string.deleted_named, category.text("name")], true)
-                }
                 "details" -> { require(name.isNotBlank() && group.isNotBlank()) { Words[R.string.category_name_group_required] }; vm.upsert("categories", category.copyJson().put("name", name.trim()).put("group", group.trim()).put("note", note).put("hidden", hidden)) }
             }
         }.onSuccess { close() }.onFailure { error = it.message }
     })
     val title = when (section) { "details" -> stringResource(R.string.category_details)
-        "renameGroup" -> stringResource(R.string.group_rename); "history" -> stringResource(R.string.category_money_moves); else -> stringResource(R.string.category_delete) }
+        "renameGroup" -> stringResource(R.string.group_rename); else -> stringResource(R.string.category_money_moves) }
     UrSheet(close) {
-        SheetHeader(title, close, if (section == "delete") stringResource(R.string.common_delete) else stringResource(R.string.common_save), save, enabled = section != "delete" || !used || deleteConfirmed, onBack = back)
+        SheetHeader(title, close, stringResource(R.string.common_save), save, onBack = back)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = screenHeight() * .8f),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (section == "history") {
@@ -455,13 +441,6 @@ private fun CategoryEditor(section: String, category: JSONObject, budget: JSONOb
                             ListCard { SwitchRow(stringResource(R.string.category_hidden), hidden, { hidden = it }, subtitle = stringResource(R.string.category_hidden_detail)) }
                         }
                         "renameGroup" -> { Field(renameGroup, { renameGroup = it }, stringResource(R.string.group_name)); Text(stringResource(R.string.group_rename_help), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
-                        "delete" -> if (!used) {
-                            Text(stringResource(R.string.category_delete_unused), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
-                        } else {
-                            Choice(stringResource(R.string.category_delete_move_history), replacement, replacements, { replacement = it })
-                            Text(stringResource(R.string.category_delete_help), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
-                            CheckRow(stringResource(R.string.category_delete_confirm), deleteConfirmed, { deleteConfirmed = it })
-                        }
                     }
                     FormError(error)
                 }

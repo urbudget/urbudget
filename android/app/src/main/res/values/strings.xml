@@ -3788,4 +3788,67 @@
     <string name="account_protect_reconciled_upgrade">Turning this on needs a newer budget format. You\'ll be asked before the budget is upgraded.</string>
     <!-- A budget in the library made by a newer UrBudget. -->
     <string name="library_update_required">Update UrBudget on this device to open this budget. Your other budgets stay available.</string>
+    <!-- Brief 03b -->
+    <!-- A payee's default and an import rule: the subcategory filled in with the category. -->
+    <string name="payee_default_subcategory">Default subcategory</string>
+    <string name="rule_subcategory">Subcategory</string>
+    <string name="subcategory_none">No subcategory</string>
+    <string name="subcategory_gone">Deleted subcategory</string>
+    <string name="subcategory_name">Subcategory name</string>
+    <!-- %1$s: the subcategory, %2$s: its category. -->
+    <string name="subcategory_needs_updating">Needs updating: %1$s can\'t be chosen any more, so %2$s alone is filled in.</string>
+    <!-- %1$s: the category. -->
+    <string name="subcategory_needs_updating_gone">Needs updating: its subcategory no longer exists, so %1$s alone is filled in.</string>
+    <!-- Money back that fits the deposit only with less detail; %1$s: the deposit's line limit, 100. -->
+    <string name="reimburse_reduced_detail">This deposit can only take %1$s lines, so each category\'s share goes on one line without its subcategories.</string>
+    <string name="reimburse_confirm_record">Confirm and record</string>
+    <string name="reimburse_stale">The expense or the deposit changed since you checked. Check what will be recorded and confirm again.</string>
+    <!-- Deleting a category. %1$s: what uses it, "3 transactions, 1 rule". -->
+    <string name="category_delete_has">It has %1$s.</string>
+    <plurals name="category_usage_schedules">
+        <item quantity="one">%1$s schedule</item>
+        <item quantity="other">%1$s schedules</item>
+    </plurals>
+    <plurals name="category_usage_payees">
+        <item quantity="one">%1$s payee default</item>
+        <item quantity="other">%1$s payee defaults</item>
+    </plurals>
+    <plurals name="category_usage_rules">
+        <item quantity="one">%1$s rule</item>
+        <item quantity="other">%1$s rules</item>
+    </plurals>
+    <plurals name="category_usage_loans">
+        <item quantity="one">%1$s loan</item>
+        <item quantity="other">%1$s loans</item>
+    </plurals>
+    <string name="category_usage_assigned">its assigned money</string>
+    <!-- %1$s: the category being deleted, %2$s: the one its history moves to. -->
+    <string name="category_delete_keep">Keep %1$s as a subcategory of %2$s</string>
+    <!-- %1$s: the destination category, %2$s: its subcategory of the same name. -->
+    <string name="category_delete_keep_reuse">Uses %1$s\'s subcategory %2$s.</string>
+    <string name="category_delete_keep_restore">Restores %1$s\'s archived subcategory %2$s.</string>
+    <plurals name="category_delete_keep_lines">
+        <item quantity="one">%1$s line gets the subcategory.</item>
+        <item quantity="other">%1$s lines get the subcategory.</item>
+    </plurals>
+    <!-- %1$s: lines labeled, %2$s: lines that can't have one, %3$s: the destination category. -->
+    <plurals name="category_delete_keep_lines_plain">
+        <item quantity="one">%1$s line gets the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
+        <item quantity="other">%1$s lines get the subcategory; %2$s can\'t have one and stay %3$s\'s own.</item>
+    </plurals>
+    <string name="category_delete_loan_plan">Loan payoff plan</string>
+    <!-- %1$s: the destination category. -->
+    <string name="category_delete_loan_move">Fund it from %1$s</string>
+    <string name="category_delete_loan_unlink">Stop funding it from a category</string>
+    <string name="category_delete_loan_relink">Replace %1$s\'s own target with the loan\'s</string>
+    <string name="category_delete_loan_shared">Fund this loan from %1$s along with the loans it funds already</string>
+    <!-- %1$s: a month, "October 2026". -->
+    <string name="category_delete_figures">Before and after, %1$s</string>
+    <string name="category_delete_ready_to_assign">Ready to Assign</string>
+    <string name="category_delete_overspending">Overspending</string>
+    <string name="category_delete_reserved">Set aside for card payments</string>
+    <string name="category_delete_stale">The category or its history changed since you checked. Check the figures again and confirm.</string>
+    <!-- %1$s: the deleted category, %2$s: where its history went. -->
+    <string name="category_deleted_moved">Deleted %1$s. Its history moved to %2$s.</string>
+    <string name="category_kept_as_subcategory">Deleted %1$s. It\'s a subcategory of %2$s now.</string>
 </resources>

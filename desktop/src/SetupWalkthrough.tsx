@@ -8,7 +8,7 @@ import { Check, Plus, X } from "lucide-react";
 import { accountType, typeName } from "./accounts";
 import { api } from "./bridge";
 import { cloud } from "./cloud";
-import { deleteCategory } from "./budgetEdits";
+import { produce } from "immer";
 import { groupNames, orderedCategories } from "./categories";
 import { currencySymbol, errorText, money, numberFormatFor, type NumberFormat } from "./format";
 import { stripIsolates, t, tn, useLanguage } from "./i18n";
@@ -1074,14 +1074,18 @@ function BudgetSetup({
   const [leftOut, setLeftOut] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
   const own = ownCategories(budget);
-  // A category nothing uses yet can still be left out: no spending or schedule in it, and no money.
+  // A category nothing uses yet can still be left out: no spending or schedule in it, no money,
+  // and no payee default, rule, loan or subcategory of its own. The engine refuses the rest
+  // (category_replace.rs, check A14).
   const inUse = useMemo(() => {
     const ids = new Set<string>();
     for (const tx of budget.transactions) for (const s of tx.splits) if (s.categoryId) ids.add(s.categoryId);
     for (const s of budget.schedules ?? []) for (const part of s.transaction.splits) if (part.categoryId) ids.add(part.categoryId);
     for (const a of budget.assignments) if (a.amount) ids.add(a.categoryId);
+    for (const r of [...(budget.payees ?? []), ...(budget.payeeRules ?? []), ...(budget.loans ?? []), ...(budget.subcategories ?? [])])
+      if (r.categoryId) ids.add(r.categoryId);
     return ids;
-  }, [budget.transactions, budget.schedules, budget.assignments]);
+  }, [budget.transactions, budget.schedules, budget.assignments, budget.payees, budget.payeeRules, budget.loans, budget.subcategories]);
   const [removed, setRemoved] = useState<string[]>([]);
   const existing = own.length
     ? groupNames(budget)
@@ -1176,18 +1180,30 @@ function BudgetSetup({
         action={() => {
           const leaving = removed.filter((id) => own.some((c) => c.id === id) && !inUse.has(id));
           if (own.length - leaving.length + adding.length <= 0) return setError(t("Keep or add at least one category to go on."));
-          if (leaving.length || adding.length)
-            edit((d) => {
-              const groups = new Set(d.categories.filter((c) => leaving.includes(c.id)).map((c) => c.group));
-              for (const id of leaving) deleteCategory(d, id, null);
+          const next = () => {
+            setRemoved([]);
+            setLeftOut([]);
+            setAdded([]);
+            go(3);
+          };
+          if (!leaving.length) {
+            if (adding.length) edit((d) => addCategories(d, adding));
+            return next();
+          }
+          // Deleting goes through the engine, which deletes only what nothing uses (one undo step).
+          setBusy(true);
+          void transform(async (b) => {
+            const groups = new Set(b.categories.filter((c) => leaving.includes(c.id)).map((c) => c.group));
+            let after = b;
+            for (const id of leaving) after = await api.action(after, { type: "deleteCategory", id });
+            return produce(after, (d) => {
               // A group left with nothing in it goes too, unless a new category is about to fill it.
               if (d.groupOrder) d.groupOrder = d.groupOrder.filter((g) => !groups.has(g) || d.categories.some((c) => c.group === g));
               if (adding.length) addCategories(d, adding);
             });
-          setRemoved([]);
-          setLeftOut([]);
-          setAdded([]);
-          go(3);
+          })
+            .then(next, (e) => setError(errorText(e)))
+            .finally(() => setBusy(false));
         }}
       >
         <CategoryChoice

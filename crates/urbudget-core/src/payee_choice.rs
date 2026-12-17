@@ -122,20 +122,11 @@ impl<'a> Pick<'a> {
     }
 }
 
-/// INTEGRATION POINT for 03a `subcategories.rs`: replace the body with the shared definition
-/// resolver once it lands (active, unambiguous child of exactly this parent). Until then this
-/// reads `Budget.extra.subcategories` directly and refuses anything ambiguous.
-fn active_child<'a>(b: &'a Budget, parent: &str, child: &str) -> Option<&'a str> {
-    let list = b.extra.get("subcategories")?.as_array()?;
-    let mut found = list.iter().filter(|d| d.get("id").and_then(Value::as_str) == Some(child));
-    let definition = found.next()?;
-    if found.next().is_some() {
-        return None;
-    }
-    let archived = definition.get("archived").and_then(Value::as_bool).unwrap_or(false);
-    (definition.get("categoryId").and_then(Value::as_str) == Some(parent) && !archived)
-        .then(|| definition.get("id").and_then(Value::as_str))
-        .flatten()
+/// The configured child as it reads under `parent`: only an active, unambiguous child of exactly
+/// this parent, through the shared resolver (`payee_rules::active_child`). An editor's line can
+/// still turn out unable to carry it; the editor checks that as it fills the line.
+fn active_child<'a>(index: &'a crate::subcategories::Index, parent: &str, child: &str) -> Option<&'a str> {
+    crate::payee_rules::active_child(index, parent, Some(child), || true).0
 }
 
 /// A saved payee the budget lists as its own: named, not deleted, and not one of YNAB's transfer
@@ -212,6 +203,7 @@ pub fn projection(b: &Budget) -> Projection {
     // An eligible saved default replaces history, as a whole pair. The first saved payee with
     // one wins when two spellings read the same.
     let mut defaulted: HashSet<(String, Direction)> = HashSet::new();
+    let index = crate::subcategories::Index::new(b);
     for p in b.extra.get("payees").and_then(Value::as_array).into_iter().flatten() {
         let Some(name) = listed(p) else { continue };
         let key = workflows::normalize_payee(name);
@@ -221,11 +213,11 @@ pub fn projection(b: &Budget) -> Projection {
         }
         let (directions, child, unavailable): (&[Direction], Option<&str>, bool) = if category == UNASSIGNED {
             // Unassigned as a default is for money in; spending left to it isn't filled in, as
-            // `workflows::fill_category` never fills it either.
+            // `payee_rules::fill` never fills it either.
             (&[Direction::Inflow], None, false)
         } else if ordinary.contains(category) {
             let wanted = p.get("subcategoryId").and_then(Value::as_str).filter(|c| !c.is_empty());
-            let child = wanted.and_then(|c| active_child(b, category, c));
+            let child = wanted.and_then(|c| active_child(&index, category, c));
             (&[Direction::Outflow, Direction::Inflow], child, wanted.is_some() && child.is_none())
         } else {
             continue;

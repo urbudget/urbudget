@@ -24,7 +24,8 @@ import type {
 } from "./types";
 import type { SetupAnswers, SetupPreview } from "./setup";
 import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
-import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
+import type { ReimbursementDetails, ReimbursementPreview, ReimburseRequest } from "./reimbursements";
+import type { CategoryReplacementPreview, PayeeRulePreview } from "./engineReads";
 import type { AccountUpdateImpact, AccountUpdateRequest, CardPaymentRequest, NewAccountRequest } from "./accounts";
 import type { Approval, Review } from "./EditReview";
 import type { UnderfundedPreview } from "./quickAssignLimit";
@@ -379,6 +380,15 @@ export const api = {
     read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),
   /** Money back for an expense, as a new deposit or out of one recorded already. */
   reimburse: (budget: Budget, request: ReimburseRequest) => change(budget, "reimburse_transaction", { request }),
+  /** Brief 03b: what `reimburse` would write for the same request (reimburse::preview). */
+  reimbursementPreview: (budget: Budget, request: ReimburseRequest, signal?: AbortSignal) =>
+    read<ReimbursementPreview>(budget, "reimbursement_preview", { request }, signal),
+  /** Brief 03b: what a rule edit and running the rules again would change (payee_rules::preview). */
+  payeeRulePreview: (budget: Budget, request: { rule?: Record<string, unknown>; ruleIds?: string[] }, signal?: AbortSignal) =>
+    read<PayeeRulePreview>(budget, "payee_rule_preview", { request }, signal),
+  /** Brief 03b: what deleting a category into a replacement would do (category_replace::preview). */
+  categoryReplacementPreview: (budget: Budget, request: Record<string, unknown>, signal?: AbortSignal) =>
+    read<CategoryReplacementPreview>(budget, "category_replacement_preview", { request }, signal),
   unreimburse: (budget: Budget, transactionId: string, expenseId: string, deleteTransaction: boolean) =>
     change(budget, "unreimburse_transaction", { transactionId, expenseId, deleteTransaction }),
   /** Brief 02 (accounts.rs): a card paid from a budget cash account, as one transfer; refused,

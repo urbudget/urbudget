@@ -144,19 +144,17 @@ extension BudgetStore {
     private func addPayeeRule(_ rule: JSON) {
         Task {
             do {
-                try await editing { budget in
-                    var rules = budget["payeeRules"].array
-                    rules.append(rule)
-                    budget["payeeRules"] = .array(rules)
-                }
+                // Saved through the engine, which checks the rule (payee_rules.rs, brief 03b).
+                try await committingWorkflow(["type": "savePayeeRule", "rule": rule])
                 let id = rule.text("id")
                 let budget = budget
-                let others = await Task.detached(priority: .userInitiated) {
-                    budget.flatMap { try? PayeeRulePreview.changes(budget: $0, only: [id]) } ?? 0
+                // The engine's count, with the key Apply carries: a budget that moved on asks again.
+                let found = await Task.detached(priority: .userInitiated) {
+                    budget.flatMap { try? PayeeRulePreview.read(budget: $0, only: [id]) }
                 }.value
-                if others > 0 {
-                    showToast(Self.applyRuleOffer(others),
-                              action: ToastAction(label: String(localized: "Apply")) { self.reapplyPayeeRule(id, count: others) })
+                if let found, found.count > 0 {
+                    showToast(Self.applyRuleOffer(found.count),
+                              action: ToastAction(label: String(localized: "Apply")) { self.reapplyPayeeRule(id, preview: found) })
                 } else {
                     showToast(String(localized: "Rule added."), undo: true)
                 }
@@ -166,9 +164,9 @@ extension BudgetStore {
         }
     }
 
-    private func reapplyPayeeRule(_ id: String, count: Int) {
-        workflow(["type": "reapplyPayeeRules", "ruleIds": JSON([id])]) {
-            self.showToast(Self.updatedText(count), undo: true)
+    private func reapplyPayeeRule(_ id: String, preview: PayeeRulePreview.Result) {
+        workflow(["type": "reapplyPayeeRules", "ruleIds": JSON([id]), "confirmedPreviewKey": .string(preview.key)]) {
+            self.showToast(Self.updatedText(preview.count), undo: true)
         }
     }
 

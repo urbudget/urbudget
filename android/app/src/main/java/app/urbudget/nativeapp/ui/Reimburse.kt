@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.EngineCodes
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.R
@@ -112,6 +113,9 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     val payees by produceState(emptyList<PayeeInfo>(), budget) { value = withContext(Dispatchers.Default) { payeeIndex(budget) } }
     var saving by remember { mutableStateOf(false) }
     var confirming by remember(budget) { mutableStateOf<JSONObject?>(null) }
+    // Money back that fits the deposit only with less detail: the engine's preview of it, shown for
+    // the person to confirm (reimburse.rs, brief 03b). Any change to what's recorded asks again.
+    var reduced by remember { mutableStateOf<JSONObject?>(null) }
     // Read when it opens, and again whenever the budget changes (one unlinked here, a sync), the last
     // reading staying in view meanwhile. A reading a newer budget overtook is read again, not said.
     DisposableEffect(budget, expenseId) {
@@ -152,6 +156,7 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
         vm.runCommand(method, params, onSuccess = done)
         vm.afterPending { if (vm.operationFailureEpoch != failures) { saving = false; error = vm.state.value.error ?: Words[R.string.model_action_not_saved] } }
     }
+    LaunchedEffect(using, candidate, account, date, amount) { reduced = null }
     val record = record@{
         if (!valid || saving) return@record
         val params = JSONObject().put("expenseId", expenseId).put("amount", amount)
@@ -159,10 +164,24 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
         else params.put("deposit", JSONObject().put("id", depositId).put("accountId", account).put("date", date).put("payee", from.trim()).put("memo", memo.trim())
             // As a new transaction starts in the form: cleared as Settings says.
             .put("status", if (startCleared) "cleared" else "uncleared"))
+        val asking = JSONObject(params.toString())
+        reduced?.text("previewKey")?.ifBlank { null }?.let { params.put("confirmedPreviewKey", it) }
         val payee = expense?.text("payee").orEmpty()
         val said = if (payee.isBlank()) Words[R.string.reimburse_recorded, money(amount, currency)] else Words[R.string.reimburse_recorded_for, money(amount, currency), payee]
         saving = true
-        command("reimburse", params) { close(); toast(said, true) }
+        error = null
+        val failures = vm.operationFailureEpoch
+        vm.runCommand("reimburse", params, onSuccess = { close(); toast(said, true) })
+        vm.afterPending {
+            if (vm.operationFailureEpoch == failures) return@afterPending
+            saving = false
+            val code = vm.operationFailureCode
+            if (code == null) { error = vm.state.value.error ?: Words[R.string.model_action_not_saved]; return@afterPending }
+            // Nothing was written: read afresh what would be, and ask again. Never sent again by itself.
+            reduced = null
+            if (code == EngineCodes.STALE) error = Words[R.string.reimburse_stale]
+            vm.query("reimbursementPreview", asking, onError = { error = it }) { fresh -> if (fresh.optBoolean("reducedDetail")) reduced = fresh }
+        }
     }
     fun reverse(line: JSONObject, delete: Boolean) {
         if (saving) return
@@ -180,7 +199,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     UrSheet(close) {
         // Paid back in full there's nothing to record: Done closes it.
         if (read != null && remaining == 0L) SheetHeader(stringResource(R.string.reimburse_action), close, null, null)
-        else SheetHeader(stringResource(R.string.reimburse_action), close, stringResource(R.string.reimburse_record), { record() }, enabled = valid && !saving)
+        else SheetHeader(stringResource(R.string.reimburse_action), close,
+            stringResource(if (reduced == null) R.string.reimburse_record else R.string.reimburse_confirm_record), { record() }, enabled = valid && !saving)
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (expense != null) ExpenseCard(expense, budget, accountNames, currency)
@@ -282,6 +302,7 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                             Notice(stringResource(R.string.reimburse_deposit_covers, money(chosen.optLong("free"), currency)), tone = "info")
                     }
                     Text(helpLine(expense, budget), Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    reduced?.let { preview -> ReducedDetail(preview, budget, currency) }
                 }
                 FormError(error)
             }
@@ -311,6 +332,22 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
 }
 
 /** A heading over a part of the sheet. */
+/** The shares the engine would write with less detail, one line per category, for the person to confirm. */
+@Composable
+private fun ReducedDetail(preview: JSONObject, budget: JSONObject, currency: String) {
+    val names = remember(budget) { budget.rows("categories").associate { it.text("id") to it.text("name") } }
+    val shares = preview.rows("allocations")
+    Column(Modifier.testTag("reimburse-reduced"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Notice(stringResource(R.string.reimburse_reduced_detail, "%,d".format(java.util.Locale.ROOT, preview.optInt("lineCount"))), tone = "attention")
+        ListCard {
+            shares.forEachIndexed { index, share ->
+                ListRow(names[share.text("categoryId")] ?: stringResource(R.string.category_unassigned), value = money(share.optLong("amount"), currency),
+                    chevron = false, divider = index < shares.lastIndex)
+            }
+        }
+    }
+}
+
 @Composable
 private fun SheetSection(text: String) {
     Text(text, Modifier.padding(start = 4.dp, top = 6.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)

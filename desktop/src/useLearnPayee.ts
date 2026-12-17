@@ -1,5 +1,6 @@
 import { api } from "./bridge";
-import { learnFromRename, ruleChanges } from "./bankNames";
+import { learnFromRename } from "./bankNames";
+import type { PayeeRulePreview } from "./engineReads";
 import { errorText } from "./format";
 import { useToast } from "./ui";
 import { formatCount, t, tn } from "./i18n";
@@ -21,14 +22,20 @@ export function useLearnPayee(transform: Transform, undo?: () => void) {
     if (!learned) return;
     const rule = { ...learned, id: id() };
     const add = async () => {
-      let others = 0;
+      // The engine saves the rule and says what it would change on earlier transactions, with the
+      // key that applying it checks (payee_rules.rs): one logic for the count and the change.
+      let shown: PayeeRulePreview | null = null;
       await transform(async (b) => {
-        const next = { ...b, payeeRules: [...(b.payeeRules ?? []), rule] };
-        others = ruleChanges(next, new Set([rule.id]));
+        const next = await api.action(b, { type: "savePayeeRule", rule });
+        shown = await api.payeeRulePreview(next, { ruleIds: [rule.id] });
         return next;
       });
+      const preview = shown as PayeeRulePreview | null;
+      const others = preview?.count ?? 0;
       const reapply = () =>
-        transform((b) => api.action(b, { type: "reapplyPayeeRules", ruleIds: [rule.id] })).then(
+        transform((b) =>
+          api.action(b, { type: "reapplyPayeeRules", ruleIds: [rule.id], confirmedPreviewKey: preview?.previewKey }),
+        ).then(
           () =>
             toast({
               message: tn(others, "Updated {count} transaction.", "Updated {count} transactions.", { count: count(others) }),

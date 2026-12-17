@@ -3,7 +3,7 @@
 // (which also keeps groups that have no categories yet).
 import { groupNames, orderedCategories } from "./categories";
 import { exactMoney } from "./format";
-import { id, type Budget, type Split } from "./types";
+import { id, type Budget } from "./types";
 
 const fullCategoryOrder = (d: Budget) => (d.categoryOrder = orderedCategories(d).map((c) => c.id));
 const fullGroupOrder = (d: Budget) => (d.groupOrder = groupNames(d, { empty: true }));
@@ -93,47 +93,6 @@ export function deleteGroup(d: Budget, name: string, moveTo?: string) {
 
 export function setHidden(d: Budget, categoryIds: string[], hidden: boolean) {
   for (const c of d.categories) if (categoryIds.includes(c.id)) c.hidden = hidden;
-}
-
-/**
- * Deletes a category. Its history moves to `replacement` (a category id, or null for Ready
- * to Assign): transaction and schedule splits, payee rules and loan terms are reassigned,
- * and its monthly assignments are added to the replacement's (dropped for Ready to Assign).
- */
-export function deleteCategory(d: Budget, categoryId: string, replacement: string | null) {
-  const target = d.categories.find((c) => c.id === categoryId);
-  if (!target || target.paymentAccountId || replacement === categoryId) return;
-  // Moved to Unassigned on purpose, its spending doesn't then ask for a category (uncategorized.ts).
-  const move = (s: Split) => {
-    s.categoryId = replacement;
-    if (replacement === null) s.unassigned = true;
-  };
-  for (const t of d.transactions) for (const s of t.splits) if (s.categoryId === categoryId) move(s);
-  for (const s of d.schedules ?? []) for (const part of s.transaction.splits) if (part.categoryId === categoryId) move(part);
-  for (const r of d.payeeRules ?? []) if (r.categoryId === categoryId) r.categoryId = replacement;
-  // A loan's details belong to its account, so losing the payment category only unpairs it.
-  for (const l of d.loans ?? []) if (l.categoryId === categoryId) l.categoryId = replacement ?? "";
-  const moved = d.assignments.filter((a) => a.categoryId === categoryId);
-  d.assignments = d.assignments.filter((a) => a.categoryId !== categoryId);
-  const into = d.categories.find((c) => c.id === replacement)?.name;
-  if (replacement)
-    for (const a of moved) {
-      const existing = d.assignments.find((x) => x.categoryId === replacement && x.month === a.month);
-      if (existing) existing.amount += a.amount;
-      else d.assignments.push({ month: a.month, categoryId: replacement, amount: a.amount });
-      // The replacement's moves show where the extra came from.
-      if (a.amount)
-        (d.moneyMoves ??= []).push({
-          at: new Date().toISOString(),
-          month: a.month,
-          description: `Merged ${target.name} into ${into ?? "another category"}`,
-          kind: "merge",
-          detail: target.name,
-          changes: [{ categoryId: replacement, amount: a.amount }],
-        });
-    }
-  d.categories = d.categories.filter((c) => c.id !== categoryId);
-  if (d.categoryOrder) d.categoryOrder = d.categoryOrder.filter((x) => x !== categoryId);
 }
 
 /** Moves a category into `group`, before `beforeId` (or to the end of the group). */
