@@ -1001,11 +1001,12 @@ button.available:hover {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-/* Inspector: summary, quick assign, recent changes */
+/* Inspector: summary, quick assign, recent changes, subcategories (A6-F80) */
 .quick-assign h3,
 .month-cost h3,
 .recent-moves h3,
-.target-editor h3 {
+.target-editor h3,
+.subcategory-manager h3 {
   display: flex;
   align-items: center;
   gap: 6px;
