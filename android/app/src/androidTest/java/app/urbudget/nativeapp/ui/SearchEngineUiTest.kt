@@ -103,4 +103,25 @@ class SearchEngineUiTest {
         compose.onNodeWithText("3 transactions", substring = true).assertIsDisplayed()
         compose.runOnIdle { search().close() }
     }
+
+    /**
+     * Typing on into a question: a half-typed word leaves only Learn, and the finished question puts its
+     * answer and the budget's groups above Learn. The list starts at the top again, so the answer is in
+     * sight (it held on to Learn's row before, the answer scrolled out above it).
+     */
+    @Test fun aFinishedQuestionShowsItsAnswerAtTheTopAfterAHalfTypedOne() {
+        val search = show()
+        compose.runOnIdle { search().show("How much did I spend on groceries this mo") }
+        compose.waitUntil(20_000) { search().page?.let { p -> p.source("budget") == SourceState.Complete && !search().loading && p.groups.isNotEmpty() } == true }
+        compose.runOnIdle {
+            val first = search().page!!
+            assertTrue("the half-typed question has no answer, only Learn: ${first.groups.map { it.kind }}", first.best == null && first.groups.all { it.kind == "learn" })
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { search().type("How much did I spend on groceries this month") }
+        compose.waitUntil(20_000) { search().page?.best?.answer != null }
+        compose.waitForIdle()
+        compose.onNodeWithText(context.getString(R.string.search_best_match)).assertIsDisplayed()
+        compose.runOnIdle { search().close() }
+    }
 }

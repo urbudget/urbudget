@@ -59,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -229,6 +230,9 @@ internal class SearchController(private val scope: CoroutineScope, private val s
     /** Visible titles for the handlers, in the interface's language, sent with the context. */
     var titles: Map<String, String> = emptyMap()
     val list = SearchListPlace()
+    /** The question the page shown answers; a page for another one starts the list at the top ([toTop]). */
+    private var shownQuestion: Triple<String, SearchScope, String?>? = null
+    var toTop by mutableStateOf(false)
     var focusKey: String? = null
     /** A link's follow-up query (a category's Spending this month), sent with the next request. */
     private var link: QueryLink? = null
@@ -290,7 +294,7 @@ internal class SearchController(private val scope: CoroutineScope, private val s
         session = null; openedFor = null
         page = null; groupRows = null; text = ""; expanded = null; related = null; notice = null; confirm = null; link = null
         scopeChoice = SearchScope.All; loading = false; unavailable = false; returning = false; covered = false
-        revealed.clear(); list.index = 0; list.offset = 0; focusKey = null
+        revealed.clear(); list.index = 0; list.offset = 0; focusKey = null; shownQuestion = null; toTop = false
         if (ending != null) scope.launch(io) { ending.close() }
     }
 
@@ -367,7 +371,14 @@ internal class SearchController(private val scope: CoroutineScope, private val s
                 }
                 loading = false
                 result.onSuccess { reply ->
-                    if (reply != null) { page = reply; unavailable = false; groupRows = null; if (expanded != null) expand(expanded!!) }
+                    if (reply != null) {
+                        // Another question, or the budget's rows arriving after its build: the list starts at
+                        // the top again (a keyed list would otherwise hold the row it showed first, the best
+                        // match and the groups above it out of sight).
+                        val question = Triple(ask, within, follow?.json?.toString())
+                        if (question != shownQuestion || page?.source("budget") == SourceState.Loading) { shownQuestion = question; toTop = true }
+                        page = reply; unavailable = false; groupRows = null; if (expanded != null) expand(expanded!!)
+                    }
                     else if (session == null) unavailable = true
                 }.onFailure { failure ->
                     val message = failure.message.orEmpty()
@@ -602,6 +613,9 @@ private fun SearchScreen(search: SearchController, keyboard: androidx.compose.ui
         androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .collect { (i, o) -> search.list.index = i; search.list.offset = o }
     }
+    // A page for another question starts at the top, asked for before the list measures it: a keyed list
+    // otherwise keeps the row it showed first, and what the new page puts above it is out of sight.
+    if (search.toTop) SideEffect { listState.requestScrollToItem(0); search.toTop = false }
     Column(Modifier.fillMaxSize().imePadding()) {
         // The field at the top, with Close.
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
