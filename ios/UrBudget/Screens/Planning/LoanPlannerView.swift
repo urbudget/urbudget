@@ -694,7 +694,7 @@ struct LoanEditor: View {
                     .foregroundStyle(r.text("status") == "short" || r.flag("overdue") ? Color.urWarning : Color.secondary)
             }
             NavigationLink(value: LoanRoute.plan(accountId, LoanPlanSeed())) {
-                Label(savedPlan == nil ? String(localized: "Set up payoff plan") : String(localized: "Edit plan"), systemImage: "target")
+                Label(savedPlan == nil ? String(localized: "Set up payoff plan") : String(localized: "Edit plan"), systemImage: CategorySheet.planSymbol)
             }
             .disabled(dirty)
             NavigationLink(value: LoanRoute.compare) { Label("Compare debts", systemImage: "chart.bar.xaxis") }
