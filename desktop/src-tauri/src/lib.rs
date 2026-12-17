@@ -52,10 +52,12 @@ fn practice_budget(month: String, today: String, currency: Option<String>) -> Re
     urbudget_core::guide::practice::practice_budget(&month, &today, currency)
 }
 
-/// How Unassigned or a category's Available adds up (guide/explain.rs).
+/// How Unassigned or a category's Available adds up (guide/explain.rs), seen on `as_of_date`
+/// (today) as Budget's figures are, for day rules such as a loan minimum past due.
 #[tauri::command]
-fn guide_explain(db: State<'_, Database>, patch: Option<Patch>, month: String, subject: urbudget_core::guide::explain::Subject) -> Result<urbudget_core::guide::explain::Explanation, String> {
-    urbudget_core::guide::explain::explain(&db.snapshot(patch)?, &month, &subject)
+fn guide_explain(db: State<'_, Database>, patch: Option<Patch>, month: String, subject: urbudget_core::guide::explain::Subject,
+    as_of_date: Option<String>) -> Result<urbudget_core::guide::explain::Explanation, String> {
+    urbudget_core::guide::explain::explain_on(&db.snapshot(patch)?, &month, &subject, as_of_date.as_deref())
 }
 
 /// Which practice tasks the budget shows done (guide/practice.rs). `month` is today's.
