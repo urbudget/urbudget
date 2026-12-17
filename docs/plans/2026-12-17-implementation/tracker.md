@@ -51,18 +51,18 @@ When a PR exists, add its link to each request's details.
 
 | Brief | Wave | Agent / branch | Status | Integrated at | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 01 storage, sync, F05 | 1 | — | not started | — | |
-| 02 accounts | 1 | — | not started | — | |
-| 03a subcategories and entry | 1 | — | not started | — | |
+| 01 storage, sync, F05 | 1 | wave-1 agent: format floor, storage protocol 4, adoption, update-required access, patches, edit review envelope, F05 core | in progress | — | |
+| 02 accounts | 1 | wave-1 agent: whole brief on all platforms | in progress | — | |
+| 03a subcategories and entry | 1 | two wave-1 agents: Rust core + client read models; B01/B04 provenance + editor split identity | in progress | — | |
 | 03b rules, reimbursements, conversion | 2 | — | not started | — | |
 | 04 imports | 2 | — | not started | — | |
-| 05 occurrences and loan posting | 1 | — | not started | — | |
+| 05 occurrences and loan posting | 1 | wave-1 agent: calendar context, loan records, charges/classifier, occurrences, timeline, reads | in progress | — | |
 | 06 payoff screens | 3 | — | not started | — | |
-| 07 funding and Forecast | 1 | — | not started | — | |
-| 08 reports, views, read tools | 1 | — | not started | — | |
-| 09 widgets and reminders | 1 | — | not started | — | |
-| 10 privacy | 1 | — | not started | — | |
-| UI references | 1 | — | not started | — | |
+| 07 funding and Forecast | 1 | wave-1 agent: F11/B06 and F08 on all platforms | in progress | — | |
+| 08 reports, views, read tools | 1 | wave-1 agent: spending visitor and F07 saved views | in progress | — | |
+| 09 widgets and reminders | 1 | wave-1 agent: F18, snapshot contract (F19, B08), phones | in progress | — | |
+| 10 privacy | 1 | wave-1 agent: steps 1–4 on all platforms | in progress | — | |
+| UI references | 1 | wave-1 agent: baseline captures and reference map | in progress | — | |
 
 ## Integration log
 
