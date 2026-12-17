@@ -123,8 +123,11 @@ object EditReview {
         if (schedules.isNotEmpty()) {
             val names = schedules.mapNotNull { id -> budget.records("schedules").firstOrNull { it.optString("id") == id }?.optJSONObject("transaction")?.optString("payee") }
                 .filter { it.isNotBlank() }
-            lines += if (names.isEmpty()) Words[R.string.review_impact_schedules] else Words[R.string.review_impact_schedules_named, names.joinToString(", ")]
+            // The names in the language's own list ("Rent، Salary و…" in Arabic), each keeping its direction.
+            lines += if (names.isEmpty()) Words[R.string.review_impact_schedules] else Words[R.string.review_impact_schedules_named, Words.list(names.map(Money::own))]
         }
+        // The payoff plans the account is the loan or the payment source of, as a sentence to translate.
+        impact.optJSONArray("loans")?.length()?.takeIf { it > 0 }?.let { lines += Words.count(R.plurals.review_impact_loans, it.toLong()) }
         if (impact.optBoolean("loanTerms")) lines += Words[R.string.review_impact_loan_terms]
         val before = impact.optBoolean("loanCapableBefore")
         val after = impact.optBoolean("loanCapableAfter")
@@ -132,7 +135,7 @@ object EditReview {
         if (!before && after) lines += Words[R.string.review_impact_loan_on]
         impact.optJSONArray("paymentCategory")?.takeIf { it.length() == 2 }?.let { lines += Words[R.string.review_impact_payment_renamed, it.optString(1)] }
         if (impact.optBoolean("paymentCategoryAdded")) lines += Words[R.string.review_impact_payment_added]
-        val known = setOf("paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules")
+        val known = setOf("paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans")
         for (key in impact.keys().asSequence().filter { it !in known }.sorted()) genericLine(key, impact.opt(key))?.let { lines += it }
         return lines
     }

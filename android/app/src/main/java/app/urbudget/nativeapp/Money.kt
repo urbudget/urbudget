@@ -91,6 +91,8 @@ object Money {
      * when neighbours are both Latin ("Checking · Groceries") or a name runs into a date.
      */
     fun joined(pieces: Iterable<String>): String = pieces.joinToString(" · ") { own(it) }
+    /** Between an amount and its currency code or symbol: a no-break space. */
+    const val CodeSpace = "\u00A0"
     private const val FSI = "\u2068"
     private const val PDI = "\u2069"
 
@@ -161,10 +163,11 @@ object Money {
         val number = unsigned(amount, currency, format.decimal, format.group)
         val sign = if (amount < 0) "-" else if (plus && amount > 0) "+" else ""
         val symbol = currencySymbol(currency)
+        // A no-break space between the figure and its code, so a line never breaks between them ("107.06 / SAR").
         return when (format.symbol) {
-            "before" -> "$sign$symbol${if (symbol == currency) " " else ""}$number"
+            "before" -> "$sign$symbol${if (symbol == currency) CodeSpace else ""}$number"
             "none" -> "$sign$number"
-            else -> "$sign$number $symbol"
+            else -> "$sign$number$CodeSpace$symbol"
         }
     }
 

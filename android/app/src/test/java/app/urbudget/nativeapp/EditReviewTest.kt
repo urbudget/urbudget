@@ -221,6 +221,38 @@ class EditReviewTest {
      * approval answers with its review and saves nothing; approved, it's sent again with that
      * review's key (asked again when the key went stale); declined, it's not sent again.
      */
+    /** Review 6 (A6-F13, A6-F14): the loan plans an account is part of read as a sentence, and payees as the language lists them. */
+    @Test fun anAccountsLoanPlansAndSchedulesReadAsSentences() {
+        val budget = JSONObject().put("schedules", JSONArray()
+            .put(JSONObject().put("id", "s1").put("transaction", JSONObject().put("payee", "Rent")))
+            .put(JSONObject().put("id", "s2").put("transaction", JSONObject().put("payee", "Gym"))))
+        val plans = JSONArray().put(JSONObject().put("loanAccountId", "l1").put("role", "source"))
+            .put(JSONObject().put("loanAccountId", "l2").put("role", "source")).put(JSONObject().put("loanAccountId", "l3").put("role", "source"))
+        assertEquals(listOf("Scheduled transactions that use this account stay as they are: Rent, Gym.", "3 payoff plans use this account."),
+            EditReview.impactLines(JSONObject().put("schedules", JSONArray().put("s1").put("s2")).put("loans", plans), budget))
+        assertEquals(listOf("1 payoff plan uses this account."),
+            EditReview.impactLines(JSONObject().put("loans", JSONArray().put(JSONObject().put("loanAccountId", "l1").put("role", "loan"))), budget))
+        assertTrue(EditReview.impactLines(JSONObject().put("loans", JSONArray()), budget).isEmpty())
+    }
+
+    /** Before Android 13 (and here) a list is joined with the language's own separator: Arabic's "، ", never a Latin comma. */
+    @Test fun aListUsesTheLanguagesSeparator() {
+        assertEquals("", Words.list(emptyList()))
+        assertEquals("Rent", Words.list(listOf("Rent")))
+        assertEquals("Rent, Gym, Salary", Words.list(listOf("Rent", "Gym", "Salary")))
+        val arabic = StringFile.of("values-ar")
+        Words.source = object : WordSource {
+            override fun text(id: Int, args: Array<out Any>) =
+                if (id == R.string.list_separator) arabic.strings.getValue("list_separator") else EnglishWords.text(id, args)
+            override fun plural(id: Int, count: Int, args: Array<out Any>) = EnglishWords.plural(id, count, args)
+        }
+        try {
+            assertEquals("الإيجار، النادي", Words.list(listOf("الإيجار", "النادي")))
+        } finally {
+            EnglishWords.install()
+        }
+    }
+
     @Test fun anImportNeedingApprovalIsSentAgainOnlyWithItsReviewsKey() = runTest {
         val review = { key: String -> JSONObject().put("review", JSONObject().put("approvals", JSONArray().put("reconciled")).put("previewKey", key)) }
         val saved = JSONObject().put("token", "token-2")

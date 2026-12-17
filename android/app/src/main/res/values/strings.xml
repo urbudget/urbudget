@@ -3823,7 +3823,7 @@
     <string name="review_save">Save the change</string>
     <!-- What closing, reopening or retyping an account touches beyond it, said before it's saved. -->
     <string name="review_impact_schedules">Scheduled transactions that use this account stay as they are.</string>
-    <!-- %1$s: the schedules' payees, e.g. "Rent, Gym". -->
+    <!-- %1$s: the schedules' payees, listed as the language lists names, e.g. "Rent, Gym, and Salary". -->
     <string name="review_impact_schedules_named">Scheduled transactions that use this account stay as they are: %1$s.</string>
     <string name="review_impact_loan_terms">Its loan details are kept.</string>
     <string name="review_impact_loan_off">Loan details won\'t be offered for this account type.</string>
@@ -3831,6 +3831,11 @@
     <!-- %1$s: the payment category's new name. -->
     <string name="review_impact_payment_renamed">Its payment category is renamed %1$s.</string>
     <string name="review_impact_payment_added">A payment category is added for it.</string>
+    <!-- %1$s: how many payoff plans have this account as their loan or as the account their payments come from. -->
+    <plurals name="review_impact_loans">
+        <item quantity="one">%1$s payoff plan uses this account.</item>
+        <item quantity="other">%1$s payoff plans use this account.</item>
+    </plurals>
     <!-- %1$s: the account's name. -->
     <string name="account_close_title">Close %1$s?</string>
     <string name="account_reopen_title">Reopen %1$s?</string>
