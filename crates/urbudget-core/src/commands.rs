@@ -113,6 +113,9 @@ pub fn changes_budget(method: &str) -> bool {
 pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, String> {
     let mut count = None;
     let mut reference = None;
+    // Subcategory choices are checked against the ones before (`workflows::apply` does its own).
+    let touched = crate::subcategories::Touched::all();
+    let before = (method != "workflow").then(|| crate::subcategories::Before::capture(&budget, &touched));
     match method {
         "workflow" => {
             let (changed, month) = apply_workflow(budget, p, &engine::current_month())?;
@@ -195,6 +198,9 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
                 optional::<bool>(p, "deleteTransaction")?)?;
         }
         _ => return Err(format!("Unknown engine method: {method}")),
+    }
+    if let Some(before) = before {
+        crate::subcategories::settle(&before, &mut budget, &touched)?;
     }
     domain::validate(&budget)?;
     Ok(Outcome { budget, count, reference })
@@ -363,7 +369,10 @@ pub fn apply_steps(mut budget: Budget, steps: Vec<Step>) -> Result<Budget, Strin
     for step in steps {
         budget = match step {
             Step::Patch { patch } => {
+                let touched = crate::subcategories::Touched::patch(&patch);
+                let before = crate::subcategories::Before::capture(&budget, &touched);
                 patch.apply(&mut budget);
+                crate::subcategories::settle(&before, &mut budget, &touched)?;
                 domain::validate(&budget)?;
                 budget
             }

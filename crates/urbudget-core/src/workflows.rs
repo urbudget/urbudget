@@ -357,9 +357,22 @@ pub fn auto_assign_preview(
         })
         .collect())
 }
-pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
+/// Runs a budget action. Choices of a subcategory it leaves behind are checked against the ones
+/// before it, and children it carried into a category or line where they no longer hold are
+/// cleared (`subcategories::settle`).
+pub fn apply(b: Budget, action: &Value) -> Result<Budget, String> {
+    let touched = crate::subcategories::Touched::all();
+    let before = crate::subcategories::Before::capture(&b, &touched);
+    let mut b = run(b, action)?;
+    crate::subcategories::settle(&before, &mut b, &touched)?;
+    Ok(b)
+}
+fn run(mut b: Budget, action: &Value) -> Result<Budget, String> {
     validate(&b)?;
     match strarg(action, "type")? {
+        "createSubcategory" => crate::subcategories::create(&mut b, action)?,
+        "renameSubcategory" => crate::subcategories::rename(&mut b, action)?,
+        "setSubcategoryArchived" => crate::subcategories::set_archived(&mut b, action)?,
         "assignAmount" => {
             let month = strarg(action, "month")?; let id = strarg(action, "categoryId")?;
             if !valid_month(month) || !b.categories.iter().any(|c| c.id == id) { return Err(t!("Choose a valid category and month.")); }
@@ -652,7 +665,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             let from = index.and_then(|i| payees[i]["name"].as_str()).or_else(|| action["from"].as_str()).unwrap_or(&name).to_owned();
             record.insert("name".into(), json!(from));
             if let Some(index) = index { payees[index] = json!(record); } else { payees.push(json!(record)); }
-            b = apply(b, &json!({"type":"renamePayee","from":from,"to":name}))?;
+            b = run(b, &json!({"type":"renamePayee","from":from,"to":name}))?;
         }
         "reorderPayeeRule" => {
             let id = strarg(action, "id")?;
@@ -681,10 +694,14 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             let account = action["accountId"].as_str().unwrap_or("all");
             if op == "delete" {
                 b.transactions.retain(|t| !ids.contains(t.id.as_str()));
+            } else if op == "category" {
+                bulk_category(&mut b, &ids, action)?;
             } else if op == "duplicate" {
                 let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
                 // A copy is added now, after the transaction it copies.
                 let added = stamp_now();
+                let index = crate::subcategories::Index::new(&b);
+                let lines = crate::subcategories::Lines::new(&b);
                 let copies: Vec<_> = b
                     .transactions
                     .iter()
@@ -704,17 +721,17 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                         t.extra.insert("approved".into(), json!(true));
                         t.set_created_at(&added);
                         for s in &mut t.splits {
-                            s.extra.remove("bankImportIds");
-                            // A copy pays nothing back: the money came back once.
-                            s.extra.remove(crate::reimburse::LINK);
-                            s.extra.remove(crate::reimburse::NEW_DEPOSIT);
-                            s.extra.remove("id");
+                            // A copy is a new line: none of the original's identity, bank rows or
+                            // loan facts, and it pays nothing back: the money came back once.
+                            crate::split_identity::forget(s);
                             s.extra.remove("source");
                             s.extra.remove("transferSource");
                             if crate::ledger::transfer(s).is_some() {
                                 s.extra.insert("transferStatus".into(), json!("uncleared"));
                             }
                         }
+                        // A new entry can't pick an archived child, nor keep one that doesn't hold.
+                        crate::subcategories::keep_active(&index, &lines, &mut t);
                         t
                     })
                     .collect();
@@ -753,18 +770,6 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                         }
                         "payee" => t.payee = strarg(action, "value")?.into(),
                         "memo" => t.memo = strarg(action, "value")?.into(),
-                        "category" => {
-                            if t.transfer_account_id.is_some()
-                                || t.splits.len() != 1
-                                || t.splits
-                                    .iter()
-                                    .any(|s| crate::ledger::transfer(s).is_some())
-                            {
-                                return Err(t!("Bulk categorization only supports ordinary, unsplit transactions. Select those entries separately."));
-                            }
-                            let category = action["value"].as_str().filter(|x| *x != "__rta").map(String::from);
-                            crate::ledger::set_category(&mut t.splits[0], category);
-                        }
                         "status" => {
                             let status: Cleared = serde_json::from_value(action["value"].clone())
                                 .map_err(|_| t!("Invalid status"))?;
@@ -1094,7 +1099,8 @@ fn fill_category(b: &Budget, t: &mut Transaction, fresh: bool, rule: Option<&str
         .filter(|id| !placeholder(b, id) && b.categories.iter().any(|c| c.id == *id));
     match category {
         Some(id) if split.category_id.as_deref() != Some(id) => {
-            crate::ledger::set_category(&mut t.splits[0], Some(id.into()));
+            // Another category's child doesn't come along.
+            crate::subcategories::set_pair(&mut t.splits[0], Some(id.into()), None);
             true
         }
         _ => false,
@@ -1115,6 +1121,10 @@ pub fn reapply_payee_rules(b: &mut Budget, only: Option<&HashSet<&str>>) -> usiz
 /// Adds `transaction`, or puts it in place of the one with its id.
 pub fn upsert_transaction(mut budget: Budget, mut transaction: Transaction) -> Result<Budget, String> {
     crate::reimburse::clean_links(&budget, &mut transaction);
+    // An editor that copied a line's object to its new lines leaves the identity on the first.
+    crate::split_identity::keep_unique(&mut transaction);
+    let touched = crate::subcategories::Touched::transaction(&transaction);
+    let before = crate::subcategories::Before::capture(&budget, &touched);
     let is_new = !budget.transactions.iter().any(|t| t.id == transaction.id);
     if is_new {
         apply_payee_rules(&budget, &mut transaction);
@@ -1139,8 +1149,55 @@ pub fn upsert_transaction(mut budget: Budget, mut transaction: Transaction) -> R
         // The loan helper validates the assembled input before any derived ledger work.
         crate::loans::apply_new_payments(&mut budget, &std::collections::HashSet::from([id]))?;
     }
+    crate::subcategories::settle(&before, &mut budget, &touched)?;
     validate(&budget)?;
     Ok(budget)
+}
+
+/// `bulk` with `operation: "category"`: `value` is the category (or `__rta`/null for
+/// Unassigned) and `subcategoryId` an optional child of it; without one, the lines become the
+/// parent's own spending. Every selected entry is checked before any changes, and an entry
+/// already so is left alone, so the patch counts only real changes. Returns how many changed.
+pub fn bulk_category(b: &mut Budget, ids: &HashSet<&str>, action: &Value) -> Result<usize, String> {
+    use crate::subcategories::{Choice, Index, Lines, Resolution, Unavailable};
+    let category = action["value"].as_str().filter(|x| *x != "__rta").map(String::from);
+    let child = match Choice::read(action, crate::subcategories::REFERENCE)? {
+        Choice::Set(id) => Some(id),
+        Choice::Unchanged | Choice::Clear => None,
+    };
+    {
+        let index = Index::new(b);
+        let lines = Lines::new(b);
+        for t in b.transactions.iter().filter(|t| ids.contains(t.id.as_str())) {
+            if t.transfer_account_id.is_some()
+                || t.splits.len() != 1
+                || t.splits.iter().any(|s| crate::ledger::transfer(s).is_some())
+            {
+                return Err(t!("Bulk categorization only supports ordinary, unsplit transactions. Select those entries separately."));
+            }
+            let Some(child) = child.as_deref() else { continue };
+            let kept = t.splits[0].category_id == category && crate::subcategories::child_of(&t.splits[0]) == Some(child);
+            match index.resolve(category.as_deref(), Some(child), || lines.eligible_at(&t.account_id, None, category.as_deref())) {
+                Resolution::Valid(d) if !d.archived || kept => {}
+                Resolution::Valid(_) => return Err(t!("This subcategory is archived. Restore it or choose another.")),
+                Resolution::Unavailable(Unavailable::Ineligible) => return Err(t!("Only spending from a budget account can have a subcategory.")),
+                _ => return Err(t!("This subcategory isn't available here. Choose another or clear it.")),
+            }
+        }
+    }
+    let mut changed = 0;
+    for t in b.transactions.iter_mut().filter(|t| ids.contains(t.id.as_str())) {
+        let s = &t.splits[0];
+        let unassigned = s.extra.get("unassigned").and_then(Value::as_bool);
+        let same = s.category_id == category
+            && crate::subcategories::child_of(s) == child.as_deref()
+            && if category.is_some() { unassigned.is_none() } else { unassigned == Some(true) };
+        if !same {
+            crate::subcategories::set_pair(&mut t.splits[0], category.clone(), child.clone());
+            changed += 1;
+        }
+    }
+    Ok(changed)
 }
 
 #[cfg(test)]

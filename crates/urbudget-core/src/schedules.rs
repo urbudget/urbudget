@@ -342,6 +342,13 @@ pub fn occurrence(s: &Schedule, due: &str, date: &str) -> Transaction {
     t.transfer_status = t.transfer_account_id.as_ref().map(|_| Cleared::Uncleared);
     for part in &mut t.splits {
         part.extra.remove("bankImportIds");
+        // A new line: the template line's legId and loan facts aren't its own. Its provider ID
+        // stays: an imported schedule's occurrences are read by it (`ynab::normalize_import_metadata`).
+        for key in [crate::split_identity::LEG, "loanAllocations", "loanCharge"] {
+            if part.extra.contains_key(key) {
+                part.extra.remove(key);
+            }
+        }
         if crate::ledger::transfer(part).is_some() {
             part.extra
                 .insert("transferStatus".into(), json!("uncleared"));
@@ -383,6 +390,8 @@ pub fn apply(
     let mut occurrences = 0usize;
     let now = stamp_now();
     let asked = selected.is_some() || only.is_some();
+    let index = crate::subcategories::Index::new(b);
+    let lines = crate::subcategories::Lines::new(b);
     for s in &mut schedules {
         if selected.is_some_and(|id| id != s.id) || only.is_some_and(|id| id != s.id) || (!asked && s.paused) {
             continue;
@@ -402,6 +411,8 @@ pub fn apply(
             }
             if !skip {
                 let mut t = occurrence(s, &due, if selected.is_some() { through } else { &due });
+                // A child that no longer holds stays off the new entry; an archived one recurs.
+                crate::subcategories::keep_valid(&index, &lines, &mut t);
                 t.set_created_at(&now);
                 if !existing.contains(t.id.as_str()) {
                     split_count = split_count.saturating_add(t.splits.len());

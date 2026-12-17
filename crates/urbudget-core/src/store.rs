@@ -936,6 +936,8 @@ impl Store {
             Some(patch) => patch,
             None => {
                 computed = Patch::diff(&cache.persisted, &cache.draft);
+                // The window's draft is refused, never changed behind it.
+                crate::subcategories::check_patch(&cache.persisted, &cache.draft, &computed, crate::subcategories::Mode::Draft)?;
                 &computed
             }
         };
@@ -1054,7 +1056,7 @@ impl Store {
         Ok(result)
     }
 
-    fn status_change(
+    pub(crate) fn status_change(
         &self, expected: &str, steps: &[Step], month: &str, as_of: Option<&str>,
     ) -> Result<Option<(usize, Cleared, Summary)>> {
         let [Step::Command { method, params }] = steps else { return Ok(None) };
@@ -1206,6 +1208,10 @@ impl Store {
         // Light against light: a `before` from the cache has no heavy extras, so comparing it
         // with a budget that has them would record undoing as deleting them.
         let inverse = Patch::diff(&after, &cache.persisted);
+        // A user's change, against the saved budget; undo and redo replay history as it was.
+        if recover {
+            crate::subcategories::check_patch(&cache.persisted, &after, &patch, crate::subcategories::Mode::Check)?;
+        }
         if let Some(c) = &patch.transactions {
             keep_hidden(&mut cache.hidden, &c.upsert);
         }
