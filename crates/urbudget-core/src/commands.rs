@@ -132,6 +132,10 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
     // Subcategory choices are checked against the ones before (`workflows::apply` does its own).
     let touched = crate::subcategories::Touched::all();
     let before = (method != "workflow").then(|| crate::subcategories::Before::capture(&budget, &touched));
+    // Loan records are checked against the ones before, whichever method wrote them (A3-3). The
+    // typed loan writes and a transaction save check their own.
+    let loans = (method != "saveTransaction" && !crate::loan_writes::METHODS.contains(&method))
+        .then(|| crate::loan_records::Baseline::of(&budget));
     match method {
         "workflow" => {
             let (changed, month) = apply_workflow(budget, p, &engine::current_month())?;
@@ -252,6 +256,9 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
         crate::subcategories::settle(&before, &mut budget, &touched)?;
     }
     domain::validate(&budget)?;
+    if let Some(loans) = loans {
+        loans.check(&budget)?;
+    }
     Ok(Outcome { budget, count, reference })
 }
 
@@ -484,9 +491,11 @@ pub fn apply_steps(mut budget: Budget, steps: Vec<Step>) -> Result<Budget, Strin
             Step::Patch { patch } => {
                 let touched = crate::subcategories::Touched::patch(&patch);
                 let before = crate::subcategories::Before::capture(&budget, &touched);
+                let loans = crate::loan_records::Baseline::of(&budget);
                 patch.apply(&mut budget);
                 crate::subcategories::settle(&before, &mut budget, &touched)?;
                 domain::validate(&budget)?;
+                loans.check(&budget)?;
                 budget
             }
             Step::Command { method, params } => apply(budget, &method, &params)?.budget,
