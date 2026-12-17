@@ -457,11 +457,12 @@ struct WidgetContext {
     var spentThisMonth: Int64 { snapshot?.spending.spent ?? 0 }
 
     /// The category Left to spend shows: the chosen one, or else the one bought from most this
-    /// month that still has money (a bill paid once isn't one to watch), then the week's spending.
+    /// month that still has money (a bill paid once isn't one to watch, nor a loan's envelope,
+    /// held for its payments), then the week's spending.
     func spendCategory(_ id: String?) -> WidgetSnapshot.Category? {
         guard let snapshot else { return nil }
         if let id, let chosen = snapshot.category(id) { return chosen }
-        let ordinary = snapshot.ordinary
+        let ordinary = snapshot.ordinary.filter { $0.loan != true }
         let left = ordinary.filter { $0.available > 0 }
         return (left.isEmpty ? ordinary : left).max {
             ($0.purchases, $0.spentWeek, $1.name) < ($1.purchases, $1.spentWeek, $0.name)

@@ -670,6 +670,12 @@ final class WidgetModelTests: XCTestCase {
         }
         XCTAssertFalse(unmarked.safeCategories().contains { $0.id == "fuel" })
         XCTAssertEqual(loaned.safeCategories(show: .pinned, pinned: ["fuel"]).map(\.id), ["fuel"])
+        // Nor is it Left to spend's own pick, though it may be chosen.
+        let busiest = sample { s in
+            for index in s.categories.indices where s.categories[index].id == "fuel" { s.categories[index].purchases = 99; s.categories[index].loan = true }
+        }
+        XCTAssertNotEqual(busiest.spendCategory(nil)?.id, "fuel")
+        XCTAssertEqual(busiest.spendCategory("fuel")?.id, "fuel")
     }
 
     /// X06 through the engine the app runs: the Forecast's B02 fixture with December's money, as
