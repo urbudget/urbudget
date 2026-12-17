@@ -133,7 +133,7 @@ export function EditReviewDialog({
                   {t("{budget} is synced with the old sync. Before it can use the newer format, your sync account needs to move to the new sync. The move is for your whole account: devices too old for the new sync stop syncing until they're updated.", { budget: budgetName })}
                 </p>
                 <p className="muted">
-                  {t("Until then, {budget} stays in its current format and you can keep editing it. To finish, choose Move to the new sync (or Sync settings, then Move to the new sync), then make your change again.", { budget: budgetName })}
+                  {t("Until then, {budget} stays in its current format and you can keep editing it. To finish, choose Move to the new sync (or Account & sync, then Move to the new sync), then make your change again.", { budget: budgetName })}
                 </p>
               </>
             ) : (
