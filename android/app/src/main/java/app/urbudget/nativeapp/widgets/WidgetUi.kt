@@ -60,6 +60,20 @@ import java.time.format.TextStyle as DayStyle
 import java.util.Locale
 
 /**
+ * Needs you's and Month's line when nothing needs the person: only what the nudges switched on looked at, overspending
+ * and the short bills of [WidgetData.billDaysChecked] days; none when neither is on. [text] and [count] are [WidgetWords]'.
+ */
+internal fun allClearLine(data: WidgetData, text: (Int) -> String, count: (Int, Int) -> String): String? {
+    val days = data.billDaysChecked
+    return when {
+        data.settings.overspent && days != null -> count(R.plurals.widget_all_clear_window, days)
+        data.settings.overspent -> text(R.string.widget_all_clear_overspent)
+        days != null -> count(R.plurals.widget_all_clear_bills, days)
+        else -> null
+    }
+}
+
+/**
  * The widgets' words in the app's language, which may not be the phone's: the file says which,
  * and these resources follow it. Amounts are kept left to right as a whole inside Arabic.
  */
@@ -73,6 +87,8 @@ internal class WidgetWords(context: Context, val language: String, private val f
     operator fun get(@StringRes id: Int, vararg args: Any): String = if (args.isEmpty()) resources.getString(id) else resources.getString(id, *args)
     /** A counted phrase; the count is written in Western digits, as everywhere in the app. */
     fun count(@PluralsRes id: Int, count: Int, vararg more: Any): String = resources.getQuantityString(id, count, count.toString(), *more)
+    /** What the all-clear may say was looked at ([allClearLine]). */
+    fun allClear(data: WidgetData): String? = allClearLine(data, { get(it) }, { id, n -> count(id, n) })
 
     private fun ltr(text: String) = if (rtl) "\u2066$text\u2069" else text
     fun money(cents: Long, plus: Boolean = false): String = ltr(format.money(cents, plus))

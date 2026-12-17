@@ -488,6 +488,24 @@ struct WidgetContext {
         return due < max(snapshot?.today ?? "", WidgetDates.iso(date))
     }
 
+    /// How many days ahead the bill nudges looked: the window chosen, or until the app writes the
+    /// file for it, the narrower of that and the file's own (a week in an earlier app's). None
+    /// with bill nudges switched off.
+    var billDaysChecked: Int? {
+        prefs.bills ? min(prefs.billDays, snapshot?.billNudgeDays ?? 7) : nil
+    }
+
+    /// Needs you's words under All clear: only what the nudges switched on looked at, overspending
+    /// and the short bills of `billDaysChecked` days; none when neither is on.
+    var allClearDetail: String? {
+        switch (prefs.overspent, billDaysChecked) {
+        case (true, let days?): t("Nothing overspent, and bills due in the next \(days) days have what they need.")
+        case (true, nil): t("Nothing overspent.")
+        case (false, let days?): t("Bills due in the next \(days) days have what they need.")
+        case (false, nil): nil
+        }
+    }
+
     /// The nudges that are switched on, most pressing first, with the assistant's last.
     var nudges: [WidgetNudge] {
         guard let snapshot else { return [] }
