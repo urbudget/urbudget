@@ -308,15 +308,36 @@ struct EndShoppingRunIntent: LiveActivityIntent {
 }
 
 /// A shopping run: what's left in a category while you shop, on the Lock Screen and in the
-/// Dynamic Island. The app formats the amounts, so the extension needs no budget.
+/// Dynamic Island. The app formats the amounts, so the extension needs no budget. It follows
+/// Settings › Widgets' two privacy switches as the widgets do (`ShoppingRuns.content`).
 struct ShoppingRunAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        /// What's left, and what was assigned, as the app writes amounts.
-        var left: String
-        var assigned: String
+        /// What's left, and what was assigned, as the app writes amounts. Neither with "Show
+        /// colours without amounts": the run then carries no figure at all, so the system never
+        /// holds one.
+        var left: String?
+        var assigned: String?
         /// The spent share, 0–1.
         var spent: Double
         var over: Bool
+        /// "Hide amounts while locked": the figures are privacy-sensitive, which the system hides
+        /// on the Lock Screen and in StandBy until the device is unlocked.
+        var hideLocked = true
+        /// How the category stands, said in place of the figures when there are none.
+        var standing = Standing.left
+
+        enum Standing: String, Codable, Hashable {
+            /// Money left to spend.
+            case left
+            /// All of it spent, none over.
+            case spent
+            /// Nothing assigned, nothing spent.
+            case empty
+            /// Spent more than it had.
+            case over
+        }
+
+        enum CodingKeys: String, CodingKey { case left, assigned, spent, over, hideLocked, standing }
     }
 
     var categoryId: String
@@ -326,4 +347,55 @@ struct ShoppingRunAttributes: ActivityAttributes {
 
     /// How long a run lasts before it ends itself.
     static let length: TimeInterval = 2 * 3600
+}
+
+extension ShoppingRunAttributes.ContentState {
+    /// A run an earlier app started has neither switch in its state: its figures stay hidden while
+    /// the device is locked, as the setting's default has it.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        left = try values.decodeIfPresent(String.self, forKey: .left)
+        assigned = try values.decodeIfPresent(String.self, forKey: .assigned)
+        spent = try values.decode(Double.self, forKey: .spent)
+        over = try values.decode(Bool.self, forKey: .over)
+        hideLocked = try values.decodeIfPresent(Bool.self, forKey: .hideLocked) ?? true
+        standing = (try? values.decodeIfPresent(Standing.self, forKey: .standing)) ?? (over ? .over : .left)
+    }
+
+    // What each presentation shows, decided here once so the Lock Screen, StandBy and the Dynamic
+    // Island follow the same rules (WidgetViews.swift draws them).
+
+    /// Its figures are hidden while the device is locked: every view that shows one marks it
+    /// privacy-sensitive.
+    var sensitive: Bool { hideLocked && left != nil }
+
+    /// The large line on the Lock Screen and in the expanded Dynamic Island: what's left, or how
+    /// the category stands when the run shows no figures.
+    enum Headline: Equatable {
+        case amount(String)
+        case standing(Standing)
+    }
+
+    var headline: Headline { left.map(Headline.amount) ?? .standing(standing) }
+
+    /// The words under it: what was assigned, Ended once a run has outlived its stale date, or
+    /// nothing without figures.
+    enum Caption: Equatable {
+        case leftOf(String)
+        case ended
+        case none
+    }
+
+    func caption(stale: Bool) -> Caption {
+        if stale { return .ended }
+        return assigned.map(Caption.leftOf) ?? .none
+    }
+
+    /// The compact Dynamic Island's trailing side: what's left, or the spent share as a ring.
+    enum Compact: Equatable {
+        case amount(String)
+        case ring(Double)
+    }
+
+    var compact: Compact { left.map(Compact.amount) ?? .ring(min(1, max(0, spent))) }
 }

@@ -1107,3 +1107,121 @@ struct WeeklyNoteView: View {
         }
     }
 }
+
+// MARK: - Shopping run
+
+// The shopping run's Live Activity (UrBudgetWidgets.swift) draws its figures with these, here so
+// the app's tests can render them. Each follows the run's state, which carries Settings ›
+// Widgets' privacy switches (`ShoppingRuns.content`): a figure that's there is privacy-sensitive
+// while "Hide amounts while locked" is on, and with "Show colours without amounts" there's none,
+// only how the category stands, in its colour.
+
+/// A run's words, from the app's catalog in the language the run was started in.
+struct ShoppingRunWords {
+    var language: String
+
+    func callAsFunction(_ key: String.LocalizationValue) -> String {
+        String(localized: key, bundle: WidgetL10n.bundle(language))
+    }
+
+    /// How the category stands, in place of its figures: the widgets' own words for it.
+    func standing(_ standing: ShoppingRunAttributes.ContentState.Standing) -> String {
+        switch standing {
+        case .left: return self("On track")
+        case .spent: return self("Fully spent")
+        case .empty: return self("Nothing assigned")
+        case .over: return self("Overspent")
+        }
+    }
+}
+
+extension ShoppingRunAttributes.ContentState {
+    /// Green while there's money left, red once it's over, on the run's dark background.
+    var ink: Color { over ? Color(red: 1, green: 0.5, blue: 0.47) : Color(red: 0.34, green: 0.78, blue: 0.5) }
+}
+
+/// The Lock Screen's and StandBy's figures: what's left, large, with what was assigned under it.
+/// The amount never gives way: it shrinks before it's cut, and its words go under it.
+struct ShoppingRunFigures: View {
+    var state: ShoppingRunAttributes.ContentState
+    var stale: Bool
+    var words: ShoppingRunWords
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            switch state.headline {
+            case .amount(let left):
+                Text(left).font(.title.weight(.bold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .foregroundStyle(state.ink)
+                    .privacySensitive(state.sensitive)
+            case .standing(let standing):
+                Text(words.standing(standing)).font(.title2.weight(.bold))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .foregroundStyle(state.ink)
+            }
+            switch state.caption(stale: stale) {
+            case .leftOf(let assigned):
+                Text(words("left of \(assigned)")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    .privacySensitive(state.sensitive)
+            case .ended:
+                Text(words("Ended")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            case .none:
+                EmptyView()
+            }
+        }
+    }
+}
+
+/// The expanded Dynamic Island's trailing side: what's left, or how the category stands.
+struct ShoppingRunIslandAmount: View {
+    var state: ShoppingRunAttributes.ContentState
+    var words: ShoppingRunWords
+
+    var body: some View {
+        switch state.headline {
+        case .amount(let left):
+            Text(left).font(.title3.weight(.bold)).monospacedDigit()
+                .foregroundStyle(state.ink)
+                .privacySensitive(state.sensitive)
+        case .standing(let standing):
+            Text(words.standing(standing)).font(.subheadline.weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(state.ink)
+        }
+    }
+}
+
+/// The words beside the expanded Dynamic Island's buttons: what was assigned, when there are figures.
+struct ShoppingRunIslandCaption: View {
+    var state: ShoppingRunAttributes.ContentState
+    var words: ShoppingRunWords
+
+    var body: some View {
+        switch state.caption(stale: false) {
+        case .leftOf(let assigned):
+            Text(words("left of \(assigned)")).font(.caption).foregroundStyle(.secondary)
+                .privacySensitive(state.sensitive)
+        case .ended, .none:
+            EmptyView()
+        }
+    }
+}
+
+/// The compact Dynamic Island's trailing side: what's left, or, with no figures, the spent share
+/// as a ring in the category's colour.
+struct ShoppingRunCompact: View {
+    var state: ShoppingRunAttributes.ContentState
+
+    var body: some View {
+        switch state.compact {
+        case .amount(let left):
+            Text(left).font(.caption.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(state.over ? .red : .green)
+                .privacySensitive(state.sensitive)
+        case .ring(let spent):
+            ProgressView(value: spent).progressViewStyle(.circular)
+                .tint(state.over ? .red : .green)
+        }
+    }
+}
