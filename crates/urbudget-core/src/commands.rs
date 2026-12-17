@@ -404,6 +404,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "auditYnab" => ynab::audit(budget),
         // An expense's reimbursements, what's left to come back, and money in that could be it.
         "reimbursement" => encode(reimburse::details(budget, &required::<String>(p, "expenseId")?)?),
+        // What `reimburse` would write for the same request (reimburse.rs, plan 3.4).
+        "reimbursementPreview" => encode(reimburse::preview(budget, &serde_json::from_value(p.clone()).map_err(|e| format!("Invalid reimbursement: {e}"))?)?),
         // Accounts' sections, membership and eligibility (`accounts::view`); what an account edit
         // touches; a card payment's sources and figures; where an ordinary purchase starts.
         "accountView" => encode(accounts::view(budget)?),
