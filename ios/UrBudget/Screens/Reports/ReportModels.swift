@@ -614,13 +614,39 @@ struct ReportForecastEvent: Equatable, Sendable {
     var spending: Int64 = 0
     /// Money out with no category, not taken from Unassigned on purpose.
     var needsCategory = false
+    /// Already due and not entered (B02): its original due date (the earliest of `count`), counted on the first future day.
+    var dueDate: String?
+    var count = 1
 }
 
-/// A bill from a target on its due date (with its category), or income on payday.
+/// A bill from a target on its due date (with its category), income on payday, or (`kind` "loan")
+/// what a loan's plan asks beyond its entered and scheduled payments (funding.rs). `dueDate` is
+/// the original due date when `date` isn't it.
 struct ReportPlannedEvent: Equatable, Sendable {
     var date: String
     var amount: Int64
     var categoryId: String?
+    var kind = "bill"
+    var loanAccountId: String?
+    var dueDate: String?
+    var count = 1
+}
+
+/// Unentered money already due (B02): a schedule's occurrences or a loan's installments, grouped,
+/// with the original `dueDate` (earliest) and `latest`; `date` is the first future day it's counted
+/// on, nil when it isn't (income until entered, or a forecast ending today).
+struct ReportForecastDue: Equatable, Sendable {
+    var kind: String
+    var scheduleId: String?
+    var loanAccountId: String?
+    var payee: String
+    var accountId: String
+    var categoryId: String?
+    var amount: Int64
+    var dueDate: String
+    var latest: String
+    var count: Int
+    var date: String?
 }
 
 /// What the forecast assumes beyond the known transactions (the engine's ahead.rs): everyday
@@ -650,6 +676,9 @@ struct ReportForecastData: Sendable {
     var events: [ReportForecastEvent]
     var recentSpending: Int64
     var ahead = ReportForecastAhead()
+    var dueNow: [ReportForecastDue] = []
+    /// A planned loan couldn't be projected.
+    var incomplete = false
 }
 
 /// A line of Coming up: a known transaction, or a bill or income from the plan.
@@ -681,6 +710,19 @@ struct ReportForecastRow: Identifiable, Hashable, Sendable {
     var amountPositive: Bool
     var balance: String
     var balanceNegative: Bool
+    /// "due 17 Dec" or "3 due since 10 Oct" for money already due, else nil.
+    var due: String?
+    var id: String { key }
+}
+
+/// A line of Due now (B02): the payee or loan, its due date(s), the amount, and where (or whether) the line counts it.
+struct ReportForecastDueRow: Identifiable, Hashable, Sendable {
+    var key: String
+    var title: String
+    var due: String
+    var amount: String
+    var amountPositive: Bool
+    var counted: String
     var id: String { key }
 }
 
@@ -704,6 +746,9 @@ struct ReportForecastModel: Hashable, Sendable {
     var footnote = ""
     /// The budget's expected income when that's what it goes by; nil when it goes by what came in.
     var expected: Int64?
+    /// What is due now and not entered (B02), and whether a planned loan couldn't be projected.
+    var dueNow: [ReportForecastDueRow] = []
+    var incomplete = false
 }
 
 struct ReportDrillLine: Identifiable, Hashable, Sendable {
@@ -2664,7 +2709,9 @@ extension ReportMath {
             everydayTyped: a["everydayTyped"] == .bool(true), historyMonths: Int(a.long("historyMonths")), historySpending: a.long("historySpending"),
             covered: a.long("covered"), income: a.long("income"), incomeMonthly: a.long("incomeMonthly"), incomeSource: optional(a, "incomeSource") ?? "none",
             payday: payday.flatMap { (1...31).contains($0) ? $0 : nil }, paydayTyped: a["paydayTyped"] == .bool(true), wholeBudget: a["wholeBudget"] == .bool(true),
-            planned: a.rows("planned").map { ReportPlannedEvent(date: $0.text("date"), amount: $0.long("amount"), categoryId: optional($0, "categoryId")) },
+            planned: a.rows("planned").map { ReportPlannedEvent(date: $0.text("date"), amount: $0.long("amount"), categoryId: optional($0, "categoryId"),
+                                                                kind: optional($0, "kind") ?? "bill", loanAccountId: optional($0, "loanAccountId"),
+                                                                dueDate: optional($0, "dueDate"), count: max(1, Int($0.long("count")))) },
             change: a["change"].array.map(\.int))
         return ReportForecastData(
             balances: ReportAmounts(json: json["balances"]),
@@ -2672,10 +2719,16 @@ extension ReportMath {
                 ReportForecastEvent(date: e.text("date"), amount: e.long("amount"), payee: e.text("payee"), accountId: e.text("accountId"),
                                     peerId: optional(e, "peerId"), categoryId: optional(e, "categoryId"), scheduleId: optional(e, "scheduleId"),
                                     invested: e["invested"] == .bool(true), spending: e.long("spending"),
-                                    needsCategory: e["needsCategory"] == .bool(true))
+                                    needsCategory: e["needsCategory"] == .bool(true), dueDate: optional(e, "dueDate"), count: max(1, Int(e.long("count"))))
             },
             recentSpending: json.long("recentSpending"),
-            ahead: ahead)
+            ahead: ahead,
+            dueNow: json.rows("dueNow").map { d in
+                ReportForecastDue(kind: d.text("kind"), scheduleId: optional(d, "scheduleId"), loanAccountId: optional(d, "loanAccountId"),
+                                  payee: d.text("payee"), accountId: d.text("accountId"), categoryId: optional(d, "categoryId"), amount: d.long("amount"),
+                                  dueDate: d.text("dueDate"), latest: d.text("latest"), count: max(1, Int(d.long("count"))), date: optional(d, "date"))
+            },
+            incomplete: json["incomplete"] == .bool(true))
     }
 
     static func forecastPlan(_ data: ReportForecastData, accounts: Set<String>, start: String, through: String) -> ReportForecastPlan {
@@ -2794,6 +2847,9 @@ extension ReportMath {
                 other = [ctx.accountName(e.accountId), e.peerId != nil ? String(localized: "Transfer: \(peer)")
                     : e.categoryId.map { categoryName[$0] ?? "" } ?? (e.needsCategory ? ReportMath.needsCategory : String(localized: "Unassigned"))]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
+            } else if let p = item.planned, p.kind == "loan" {
+                title = ctx.accountName(p.loanAccountId) + " · " + String(localized: "planned loan payment")
+                other = p.categoryId.map { categoryName[$0] ?? "" } ?? ""
             } else if let category = item.planned?.categoryId {
                 title = (categoryName[category] ?? "") + " · " + String(localized: "target")
                 other = String(localized: "From your target")
@@ -2805,7 +2861,16 @@ extension ReportMath {
             return ReportForecastRow(key: "\(i):\(item.date):\(key)", title: title,
                                      detail: [Money.date(item.date), other].filter { !$0.isEmpty }.joined(separator: " · "),
                                      amount: ctx.money(item.amount), amountPositive: item.amount >= 0, balance: ctx.money(plan.balances[i]),
-                                     balanceNegative: plan.balances[i] < 0)
+                                     balanceNegative: plan.balances[i] < 0,
+                                     due: (item.event?.dueDate ?? item.planned?.dueDate).map { dueLabel($0, item.event?.count ?? item.planned?.count ?? 1) })
+        }
+        // Due now, as the engine scoped it to the accounts asked for (either side of a transfer).
+        let dueNow = data.dueNow.map { d -> ReportForecastDueRow in
+            let named = d.payee.isEmpty ? (d.kind == "loan" ? ctx.accountName(d.loanAccountId) : d.categoryId.map { categoryName[$0] ?? "" } ?? "") : d.payee
+            let counted = d.date.map { String(localized: "Counted on \(Money.date($0))") }
+                ?? (d.amount > 0 ? String(localized: "Not counted until it's entered") : String(localized: "Not counted: the forecast ends today"))
+            return ReportForecastDueRow(key: "\(d.kind):\(d.scheduleId ?? d.loanAccountId ?? ""):\(d.dueDate)", title: named.isEmpty ? noPayee : named,
+                                        due: dueLabel(d.dueDate, d.count), amount: ctx.money(d.amount), amountPositive: d.amount >= 0, counted: counted)
         }
         let fromToday = ctx.signed(end &- plan.opening)
         let scheduledOrEntered = String(localized: "scheduled or entered")
@@ -2826,7 +2891,12 @@ extension ReportMath {
            income: a.incomeMonthly, incomeText: ctx.money(a.incomeMonthly), incomeHelp: incomeHelp(a), payday: a.payday, wholeBudget: a.wholeBudget,
            footnote: a.planned.isEmpty ? String(localized: "Balances here count known transactions only.")
                : String(localized: "Balances here count known transactions, and bills and income from your plan; not everyday spending."),
-           expected: a.incomeSource == "expected" ? a.incomeMonthly : nil)
+           expected: a.incomeSource == "expected" ? a.incomeMonthly : nil, dueNow: dueNow, incomplete: data.incomplete)
+    }
+
+    /// "due 2026-12-17", or "3 due since 2026-10-10" for several.
+    static func dueLabel(_ date: String, _ count: Int) -> String {
+        count > 1 ? String(localized: "\(count) due since \(Money.date(date))", locale: .app) : String(localized: "due \(Money.date(date))")
     }
 
     // MARK: The transactions behind a figure

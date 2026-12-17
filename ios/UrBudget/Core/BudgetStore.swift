@@ -330,14 +330,18 @@ actor BudgetRepository {
         var snapshot = BudgetSnapshot(budget: current, summary: nil, calculationError: nil, month: month, version: version,
                                       identity: identity, revision: token, undoAvailable: undoAvailable, redoAvailable: redoAvailable)
         guard current != nil else { return snapshot }
-        let asOf = Dates.currentMonth
+        // One clock read for the day and its month. The day lets day rules apply, such as a loan
+        // minimum past due (funding.rs); totals after an edit come by month, with the same amounts.
+        let today = Dates.today
+        let asOf = String(today.prefix(7))
         if let figures, figures.version == version, figures.month == month, figures.asOf == asOf {
             snapshot.summary = figures.value
             return snapshot
         }
         do {
             // calculate validates through the shared engine before producing any totals.
-            let value = try NativeCore.service("query_budget", ["method": "calculate", "params": ["month": .string(month), "asOfMonth": .string(asOf)],
+            let value = try NativeCore.service("query_budget", ["method": "calculate", "params": ["month": .string(month), "asOfMonth": .string(asOf),
+                                                                                                    "asOfDate": .string(today)],
                                                                 "expectedToken": .string(token)])
             figures = (version, month, asOf, value)
             snapshot.summary = value

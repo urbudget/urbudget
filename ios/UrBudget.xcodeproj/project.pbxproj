@@ -151,6 +151,8 @@
 		FDD2372F14708F26F35C4EC0 /* patch-cases.json in Resources */ = {isa = PBXBuildFile; fileRef = D3372B068BF2510B43FEBF10 /* patch-cases.json */; };
 		6F5144910D04B9ABB035C126 /* accounts.json in Resources */ = {isa = PBXBuildFile; fileRef = 581665395E64AF78F6907E39 /* accounts.json */; };
 		8E0E2CE4B5771AA58B05E97A /* payee-choices.json in Resources */ = {isa = PBXBuildFile; fileRef = 0564AC124295B01AFD693F86 /* payee-choices.json */; };
+		CB4DD79F64F6BD63C9D0CF35 /* loan-funding-x14.json in Resources */ = {isa = PBXBuildFile; fileRef = D5B430C996818992607FF46D /* loan-funding-x14.json */; };
+		9BB83F7E2540E3757BBF5A03 /* forecast-due-now.json in Resources */ = {isa = PBXBuildFile; fileRef = B07DCCFBB2CDC4799D1CA6C5 /* forecast-due-now.json */; };
 		FE9E42F0F847011D8DB25450 /* BudgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 434CC7B1D9814E9D19D051CB /* BudgetView.swift */; };
 /* End PBXBuildFile section */
 
@@ -315,6 +317,8 @@
 		D3372B068BF2510B43FEBF10 /* patch-cases.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "patch-cases.json"; sourceTree = "<group>"; };
 		581665395E64AF78F6907E39 /* accounts.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = accounts.json; sourceTree = "<group>"; };
 		0564AC124295B01AFD693F86 /* payee-choices.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "payee-choices.json"; sourceTree = "<group>"; };
+		D5B430C996818992607FF46D /* loan-funding-x14.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "loan-funding-x14.json"; sourceTree = "<group>"; };
+		B07DCCFBB2CDC4799D1CA6C5 /* forecast-due-now.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "forecast-due-now.json"; sourceTree = "<group>"; };
 		D4E211269D62E11E4E7CAB32 /* CurrencyText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurrencyText.swift; sourceTree = "<group>"; };
 		D64D5DA00F2C36E6B25A365E /* AppStoreSubscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreSubscription.swift; sourceTree = "<group>"; };
 		D6F8E93B276C4CF835D8517A /* RegisterIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterIndex.swift; sourceTree = "<group>"; };
@@ -462,6 +466,8 @@
 				41CB37D137EA246F120DCAA3 /* investments-report.json */,
 				D3372B068BF2510B43FEBF10 /* patch-cases.json */,
 				0564AC124295B01AFD693F86 /* payee-choices.json */,
+				D5B430C996818992607FF46D /* loan-funding-x14.json */,
+				B07DCCFBB2CDC4799D1CA6C5 /* forecast-due-now.json */,
 			);
 			path = fixtures;
 			sourceTree = "<group>";
@@ -845,6 +851,8 @@
 				33CBB3433E43940AD15223CE /* investments-report.json in Resources */,
 				FDD2372F14708F26F35C4EC0 /* patch-cases.json in Resources */,
 				8E0E2CE4B5771AA58B05E97A /* payee-choices.json in Resources */,
+				CB4DD79F64F6BD63C9D0CF35 /* loan-funding-x14.json in Resources */,
+				9BB83F7E2540E3757BBF5A03 /* forecast-due-now.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

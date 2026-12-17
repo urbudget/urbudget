@@ -21,20 +21,21 @@ struct CategoryStatus: Equatable, Sendable {
         let goal = category["goal"]
         let balanceTarget = goal.text("goal_type") == "TB"
         let available = s.long("available")
-        let target = category.long("target")
-        let snoozed = target > 0 && goal.text("goal_snoozed_at").hasPrefix(month)
+        let target = EffectiveTarget.amount(category: category, summary: s)
+        let hasTarget = EffectiveTarget.has(category: category, summary: s)
+        let snoozed = EffectiveTarget.snoozed(category: category, summary: s, month: month)
         self.snoozed = snoozed
         let commitments = max(0, -available, s.long("upcoming") - available)
         // Snoozing suppresses the target, not scheduled payments or money already overspent. An
         // undated balance asks for nothing this month: what it lacks is `eventually`.
         needed = snoozed || balanceTarget ? commitments
-            : max(commitments, s.has("needed") ? s.long("needed") : target > 0 ? target - s.long("assigned") : 0)
+            : max(commitments, s.has("needed") ? s.long("needed") : hasTarget ? target - s.long("assigned") : 0)
         let creditOverspending = s.long("creditOverspending")
         credit = available < 0 && creditOverspending >= -available
         let required = s.long("targetFundingRequired")
         let funded = s.long("targetFundingFunded")
         var progress: Int?
-        if target > 0 && !snoozed {
+        if hasTarget && !snoozed {
             if s.has("targetProgress") {
                 progress = Int(min(100, max(0, s.long("targetProgress"))))
             } else if !s.has("availableIndicator") && required > 0 {
@@ -72,7 +73,7 @@ struct CategoryStatus: Equatable, Sendable {
         if eventually > 0 {
             return Words(amount: eventually, words: available > 0 ? String(localized: "more needed eventually") : String(localized: "needed eventually"))
         }
-        guard category.long("target") > 0, !snoozed, let progress else { return nil }
+        guard EffectiveTarget.has(category: category, summary: s), !snoozed, let progress else { return nil }
         if progress < 100 { return Words(amount: nil, words: String(localized: "On track")) }
         if available > 0 { return Words(amount: nil, words: String(localized: "Funded")) }
         return s.long("activity") < 0 ? Words(amount: nil, words: String(localized: "Fully spent")) : nil
@@ -89,5 +90,47 @@ struct CategoryStatus: Equatable, Sendable {
         }
         let date = Dates.deadline(due.text("date"), monthFirst: monthFirst)
         return more ? String(localized: "more needed by \(date)") : String(localized: "needed by \(date)")
+    }
+}
+
+/// A category's target as the engine works it out (crates/urbudget-core/src/funding.rs,
+/// desktop/src/effectiveTarget.ts). A linked loan goal stores no amount (`target` is 0): its plan
+/// says what the month costs, and it is edited in the planner. Use these instead of the stored
+/// amount to decide whether there's a target, whether it's snoozed and whether it's overfunded.
+enum EffectiveTarget {
+    /// The engine's effective target for this month, if it has one (only linked loan goals do).
+    static func of(_ summary: JSON?) -> JSON? {
+        guard let value = summary?["effectiveTarget"], value.isObject else { return nil }
+        return value
+    }
+
+    static func linked(category: JSON, summary: JSON? = nil) -> Bool {
+        category["goal"].text("goal_type") == "LOAN" || of(summary) != nil
+    }
+
+    static func has(category: JSON, summary: JSON? = nil) -> Bool {
+        category.long("target") > 0 || linked(category: category, summary: summary)
+    }
+
+    /// What it asks for this month: the installments for a linked goal, else the stored amount.
+    static func amount(category: JSON, summary: JSON?) -> Int64 {
+        of(summary)?.long("amount") ?? category.long("target")
+    }
+
+    /// A linked goal's snooze drops only its voluntary extra: an uncovered minimum stays visible.
+    static func snoozed(category: JSON, summary: JSON?, month: String) -> Bool {
+        if let e = of(summary) { return e.flag("snoozed") && e.long("unmetRequired") == 0 }
+        return category.long("target") > 0 && category["goal"].text("goal_snoozed_at").hasPrefix(month)
+    }
+
+    /// Reduce Overfunding has something to take: a linked goal's removable surplus, else Available beyond the target.
+    static func overfunded(category: JSON, summary: JSON) -> Bool {
+        if let e = of(summary) { return e.long("removableSurplus") > 0 }
+        return category.long("target") > 0 && summary.long("available") > category.long("target")
+    }
+
+    /// The linked loans' account IDs.
+    static func loanIds(_ category: JSON) -> [String] {
+        category["goal"]["loanAccountIds"].array.map(\.string)
     }
 }

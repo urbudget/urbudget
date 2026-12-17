@@ -1593,6 +1593,29 @@ struct ReportForecastBody: View {
                     .hiddenWhileUnseen()
             }
         }
+        // Due now and not entered (B02): counted once on the first future day, never backdated into today.
+        if let model, !model.dueNow.isEmpty || model.incomplete {
+            Section {
+                ForEach(model.dueNow) { row in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title).lineLimit(1)
+                            Text(row.due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1)
+                            Text(row.counted).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Text(row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary).lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } header: {
+                ReportSectionHeader(title: String(localized: "Due now"), aside: String(localized: "Not entered yet"))
+            } footer: {
+                if model.incomplete { Text("A planned loan couldn't be projected, so its payments are missing here.") }
+            }
+            .disabled(stale)
+            .opacity(stale && slow ? 0.55 : 1)
+        }
         if let model {
             let events = model.rows.filter { row in
                 guard let pinned else { return true }
@@ -1609,6 +1632,8 @@ struct ReportForecastBody: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title).lineLimit(1)
                             Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
+                            // Money already due keeps its original date; the row is dated the day it's counted on.
+                            if let due = row.due { Text(due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1) }
                         }
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 2) {
