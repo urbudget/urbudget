@@ -466,11 +466,11 @@ struct GuideExplainSection: View {
 }
 
 extension Guide {
-    /// How Unassigned or a category's Available adds up, for the month on screen; none if the
-    /// engine can't say.
+    /// How Unassigned or a category's Available adds up, for the month on screen, seen today as
+    /// Budget's figures are (a loan minimum past due); none if the engine can't say.
     @MainActor static func explain(_ store: BudgetStore, _ subject: JSON) async -> GuideExplanation? {
         guard store.budget != nil else { return nil }
-        let reply = try? await store.query("guideExplain", ["month": .string(store.month), "subject": subject])
+        let reply = try? await store.query("guideExplain", ["month": .string(store.month), "subject": subject, "asOfDate": .string(Dates.today)])
         return reply.flatMap(GuideExplanation.init)
     }
 }

@@ -562,7 +562,9 @@ internal fun rememberExplanation(vm: BudgetViewModel, budget: JSONObject, summar
     val language = languageKey()
     val key = subject.toString()
     return rememberPrepared(budget, summary, month, key, language) {
-        vm.await("guideExplain", JSONObject().put("month", month).put("subject", JSONObject(key))).getOrNull()?.let(::parseExplanation)
+        // Seen today, as Budget's figures are: day rules such as a loan minimum past due apply.
+        vm.await("guideExplain", JSONObject().put("month", month).put("subject", JSONObject(key))
+            .put("asOfDate", java.time.LocalDate.now().toString())).getOrNull()?.let(::parseExplanation)
     }
 }
 
