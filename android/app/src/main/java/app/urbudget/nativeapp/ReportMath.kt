@@ -983,7 +983,9 @@ data class PayeeView(
 ) : ReportView { override val id get() = "payees" }
 
 @Immutable
-data class OverTimeView(val byGroup: Boolean, val tiles: List<Tile>, val chart: ColumnModel, val legend: List<LegendItem>, val rows: List<FigureRow>) : ReportView { override val id get() = "trends" }
+data class OverTimeView(val byGroup: Boolean, val tiles: List<Tile>, val chart: ColumnModel, val legend: List<LegendItem>, val rows: List<FigureRow>,
+    /** A pinned month's categories, largest first, each opening its transactions that month (as the desktop's Over time). */
+    val monthCategories: Map<String, List<FigureRow>> = emptyMap()) : ReportView { override val id get() = "trends" }
 
 @Immutable data class HeatMonth(val index: Int, val text: String)
 
@@ -1306,13 +1308,34 @@ fun overTimeView(data: ReportData, ctx: ReportBudget, byGroup: Boolean, today: L
     } + FigureRow("__average", Words[R.string.report_average], ctx.money(average),
         if (byGroup) shown.joinToString(" · ") { s -> "${Money.own(s.label)} ${ctx.money(Math.round(s.values.sum() / max(1, keys.size)))}" }.ifEmpty { null } else null,
         style = RowStyle.Total)
+    val monthCategories = data.months.associate { m -> m.month to overTimeMonthCategories(m, ctx) }
     return OverTimeView(byGroup, listOf(
         Tile(Words[R.string.report_monthly_average], ctx.money(average)),
         Tile(Words[R.string.report_highest_month], byAmount.firstOrNull()?.let { ctx.money(it.spending) } ?: "—", byAmount.firstOrNull()?.let { reportMonthName(it.month) }),
         Tile(Words[R.string.report_lowest_month], lowest?.let { ctx.money(it.spending) } ?: "—", lowest?.let { reportMonthName(it.month) }),
         trendTile(totals),
-    ), chart, if (byGroup) shown.map { LegendItem(it.label, it.color) } else emptyList(), rows)
+    ), chart, if (byGroup) shown.map { LegendItem(it.label, it.color) } else emptyList(), rows, monthCategories)
 }
+
+/**
+ * A month's categories on Over time, as the desktop pins them: largest first, its group beside it, its
+ * share of the month's spending (none once a refund makes the month's figures signed), each opening its
+ * transactions in that month alone.
+ */
+fun overTimeMonthCategories(m: ReportMonth, ctx: ReportBudget): List<FigureRow> {
+    val picked = m.categories.entries.filter { it.value != 0L }.sortedByDescending { it.value }
+    val signed = picked.any { it.value < 0 }
+    return picked.map { (id, value) ->
+        val name = ctx.nameOf[id] ?: id
+        val group = ctx.groupOf[id]?.takeIf { id != UNCATEGORIZED_BUCKET }?.let(ctx::groupLabel)?.ifEmpty { null }
+        FigureRow(id, name, ctx.money(value), Money.joined(listOfNotNull(group, if (signed) null else share(value, m.spending))).ifEmpty { null },
+            if (value < 0) Tone.Positive else Tone.None, drill = DrillTarget(name, "category", id, firstDay(m.month), lastDay(m.month)), amount = value)
+    }
+}
+
+/** The months ("YYYY-MM") a category drill opened for its own dates reads (Over time's pinned month); null for the report's. */
+fun drillMonths(target: DrillTarget): Pair<String, String>? =
+    if (target.dimension == "category" && target.from != null && target.to != null) target.from.take(7) to target.to.take(7) else null
 
 /** Every day of the range up to today, at most 3,700 of them. */
 fun calendarDays(from: String, to: String, today: LocalDate): List<String> {
@@ -3093,6 +3116,33 @@ fun subcategoryRows(json: JSONObject, ctx: ReportBudget): List<SubcategoryRow> =
     val ordinal = row.optInt("ordinal", 0)
     val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) "$it ($ordinal)" else it }
     SubcategoryRow(id, name, row.optBoolean("archived"), ctx.money(row.optLong("amount")), row.optInt("transactionCount"), row.optLong("amount") < 0)
+}
+
+/**
+ * An ordinary category's Spending by subcategory beside its budget month's Activity (Request 35, plan
+ * section 4.2): the engine's breakdown for that month, every eligible account and no report's
+ * exclusions. [total] is Spending (positive spent, refunds negative); [excluded] is the Activity it
+ * leaves out (money moved to or from investments), signed as Activity is, zero when there's none.
+ * Never a child's available, assigned or progress: those are the category's alone.
+ */
+@Immutable data class ActivitySpending(val total: Long, val rows: List<Row>, val excluded: Long) {
+    /** A child's spending, or the category's own ([choice] [SubcategoryChoice.PLAIN]), as the register filters it. */
+    @Immutable data class Row(val choice: String, val name: String, val archived: Boolean, val amount: Long)
+}
+
+/** The breakdown request for [parent]'s Activity in [month] ("YYYY-MM"): every account, every category. */
+fun activitySpendingRequest(parent: String, month: String): JSONObject = subcategoryRequest(month, month, emptyList(), emptyList(), parent)
+
+/** [answer] (`subcategoryBreakdown`) beside the month's [activity] for the same category. */
+fun activitySpending(answer: JSONObject, activity: Long): ActivitySpending {
+    val total = answer.optLong("total")
+    val rows = answer.list("rows").map { row ->
+        val id = row.str("subcategoryId").takeIf { it.isNotEmpty() && !row.isNull("subcategoryId") }
+        val ordinal = row.optInt("ordinal", 0)
+        val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) "$it ($ordinal)" else it }
+        ActivitySpending.Row(id ?: SubcategoryChoice.PLAIN, name, row.optBoolean("archived"), row.optLong("amount"))
+    }
+    return ActivitySpending(total, rows, activity + total)
 }
 
 /** The request a category drill's breakdown and its export are made from: the report's months, accounts and categories. */

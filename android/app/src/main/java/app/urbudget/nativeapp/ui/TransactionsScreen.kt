@@ -1254,6 +1254,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     toast(if (date <= today) Words[R.string.transaction_saved_repeats, often] else Words[R.string.transaction_scheduled_repeating, often, Money.date(date)], false)
                 }
                 else -> {
+                    // A new entry's category cleared on purpose stays cleared: no payee rule fills it in (brief 03b).
+                    if (needsCategory && !splitMode && PayeeChoices.clearedOnPurpose(final, fresh)) record.put(PayeeChoices.KEEP_CATEGORY, true)
                     vm.saveTransaction(record, BudgetEditGuard.record(openedBudget, openedIdentity, "transactions", record.getString("id")), saved)
                     if (schedule) toast(Words[R.string.transaction_scheduled_for, Money.date(date)], false)
                 }
