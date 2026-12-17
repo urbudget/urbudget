@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PayeeInfo
-import app.urbudget.nativeapp.PayeeRules
+import app.urbudget.nativeapp.SubcategoryIndex
 import app.urbudget.nativeapp.payeeDetail
 import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.R
@@ -37,8 +37,22 @@ private data class PayeeLine(val name: String, val record: JSONObject, val subti
 /** An import rule row. */
 private data class RuleLine(val rule: JSONObject, val title: String, val subtitle: String)
 
-/** What Payees & rules shows: the payees, the rules, and how many transactions the rules would change. */
-private class PayeesContent(val payees: List<PayeeLine>, val rules: List<RuleLine>, val pending: Int)
+/**
+ * What Payees & rules shows: the payees, the rules, and the engine's `payeeRulePreview` of what
+ * they'd change (payee_rules.rs, brief 03b): its count, and the key Apply carries.
+ */
+private class PayeesContent(val payees: List<PayeeLine>, val rules: List<RuleLine>, val preview: JSONObject?) {
+    val pending: Int get() = preview?.optInt("count") ?: 0
+}
+
+/** A rule's or a payee default's category with its subcategory, "Food › Coffee"; `names` are the categories'. */
+internal fun pairName(budget: JSONObject, record: JSONObject, names: Map<String, String>, index: SubcategoryIndex? = null): String? {
+    val category = record.text("categoryId").ifBlank { return null }
+    val parent = if (category == Unassigned) Words[R.string.category_unassigned] else names[category] ?: Words[R.string.category_deleted]
+    val child = record.text("subcategoryId").ifBlank { return parent }
+    val name = (index ?: SubcategoryIndex(budget)).get(child)?.name ?: return parent
+    return "$parent › $name"
+}
 
 private suspend fun payeeLines(budget: JSONObject): List<PayeeLine> {
     val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
@@ -53,9 +67,10 @@ private suspend fun payeeLines(budget: JSONObject): List<PayeeLine> {
 
 private fun ruleLines(budget: JSONObject): List<RuleLine> {
     val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
+    val index = SubcategoryIndex(budget)
     return budget.rows("payeeRules").map { rule ->
         RuleLine(rule, Words[R.string.rule_contains, rule.text("match")], Money.joined(listOfNotNull(rule.text("payee").ifBlank { null }?.let { Words[R.string.rule_rename_to_named, it] },
-            rule.text("categoryId").ifBlank { null }?.let { if (it == Unassigned) Words[R.string.category_unassigned] else categories[it] ?: Words[R.string.category_deleted] }))
+            pairName(budget, rule, categories, index)))
             .ifBlank { Words[R.string.rule_keep_name] })
     }
 }
@@ -69,7 +84,7 @@ internal fun PayeesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String, 
     // a loading bar and then a notice of rules to apply arriving over them. With no search the list is
     // all of them as they are, not a search worked out a moment later.
     val page = rememberPage(vm, "payees", language, budget) {
-        PayeesContent(payeeLines(budget), ruleLines(budget), PayeeRules.changes(budget, budget.rows("payeeRules")))
+        PayeesContent(payeeLines(budget), ruleLines(budget), if (budget.rows("payeeRules").isEmpty()) null else vm.read("payeeRulePreview", JSONObject()))
     }
     val all = page.value?.payees
     val found = rememberPrepared(all, search) {
@@ -79,7 +94,12 @@ internal fun PayeesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String, 
     val shown = if (search.isBlank()) all else found
     val rules = page.value?.rules
     val pending = page.value?.pending
-    val reapply = { withCurrentBudget(budget, vm) { vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules"))) } }
+    // With the key of the count shown: the engine refuses it (STALE_PREVIEW) when the transactions moved on.
+    val reapply = { withCurrentBudget(budget, vm) {
+        val action = JSONObject().put("type", "reapplyPayeeRules")
+        page.value?.preview?.optString("previewKey")?.ifBlank { null }?.let { action.put("confirmedPreviewKey", it) }
+        vm.runCommand("workflow", JSONObject().put("action", action))
+    } }
     PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom)) {
         // Under the page's bar: where a slow update says so, the same height whether it shows or not.
         item(key = "payees:progress") { PageProgress(page) }
@@ -159,6 +179,8 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
     val originalName = original?.text("name")?.ifBlank { null }
     var name by remember { mutableStateOf(originalName ?: "") }
     var category by remember { mutableStateOf(original?.text("categoryId") ?: "") }
+    // The default's subcategory under it, or none (brief 03b); another category starts without one.
+    var child by remember { mutableStateOf(original?.text("subcategoryId") ?: "") }
     var picking by remember { mutableStateOf(false) }
     // The categories' available amounts as the picker opens.
     var pickerSummary by remember { mutableStateOf<JSONObject?>(null) }
@@ -171,11 +193,12 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
     val placeholder = if (lastUsed != null) stringResource(R.string.payee_last_used, if (lastUsed.isBlank()) stringResource(R.string.payee_no_category) else categoryName(lastUsed).orEmpty())
         else stringResource(R.string.payee_no_default)
     val merging = name.trim().let { it.isNotEmpty() && it != originalName && sheet?.names?.contains(it) == true }
-    retainEditorDraft(vm, "payee", openedBudget, JSONObject().put("name", name).put("category", category))
+    retainEditorDraft(vm, "payee", openedBudget, JSONObject().put("name", name).put("category", category).put("child", child))
     FormDialog(if (original == null) stringResource(R.string.payee_add) else stringResource(R.string.payee_label), close, onConfirm = {
         withCurrentBudget(openedBudget, vm) {
             vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "savePayee").put("from", originalName ?: JSONObject.NULL)
-                .put("record", (original?.copyJson() ?: JSONObject().put("id", UUID.randomUUID().toString())).put("name", name.trim()).put("categoryId", category.ifBlank { null } ?: JSONObject.NULL))))
+                .put("record", (original?.copyJson() ?: JSONObject().put("id", UUID.randomUUID().toString())).put("name", name.trim()).put("categoryId", category.ifBlank { null } ?: JSONObject.NULL)
+                    .put("subcategoryId", child.takeIf { category.isNotBlank() }?.ifBlank { null } ?: JSONObject.NULL))))
             close()
         }
     }, enabled = name.isNotBlank()) {
@@ -184,7 +207,8 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
             Text(if (sheet == null) "…" else if (sheet.count == 0) stringResource(R.string.payee_no_transactions) else counted(R.plurals.payee_count_total, sheet.count, sheet.totalText),
                 style = MaterialTheme.typography.bodyMedium, color = ur.muted)
         }
-        PickerField(stringResource(R.string.payee_default_category), categoryName(category), placeholder, { pickerSummary = vm.state.value.summary; picking = true }, onClear = { category = "" })
+        PickerField(stringResource(R.string.payee_default_category), categoryName(category), placeholder, { pickerSummary = vm.state.value.summary; picking = true }, onClear = { category = ""; child = "" })
+        ChildChoice(budget, category, child, stringResource(R.string.payee_default_subcategory)) { child = it }
         Text(stringResource(R.string.payee_default_category_help),
             style = MaterialTheme.typography.bodySmall, color = ur.muted)
         Field(name, { name = it }, if (original == null) stringResource(R.string.payee_name) else stringResource(R.string.name_label))
@@ -203,7 +227,28 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
         }
     }
     if (picking) CategoryPickerSheet(budget, pickerSummary, YearMonth.now().toString(), category, stringResource(R.string.payee_default_category), includeUnassigned = true, includePayment = false,
-        onPick = { category = it; picking = false }) { picking = false }
+        onPick = { if (it != category) child = ""; category = it; picking = false }) { picking = false }
+}
+
+/**
+ * A payee default's or a rule's subcategory under [category] (brief 03b): none, or one of its active
+ * subcategories. A saved one that can't be chosen any more says so: the category alone is filled in.
+ */
+@Composable
+private fun ChildChoice(budget: JSONObject, category: String, child: String, label: String, onChange: (String) -> Unit) {
+    val index = remember(budget) { SubcategoryIndex(budget) }
+    val active = remember(index, category) { if (index.canHaveChildren(category)) index.children(category).filter { !it.archived } else emptyList() }
+    val available = child.isBlank() || active.any { it.id == child }
+    if (active.isEmpty() && available) return
+    val saved = if (available) null else index.get(child)
+    val none = stringResource(R.string.subcategory_none)
+    val gone = stringResource(R.string.subcategory_gone)
+    Choice(label, child, listOf("" to none) + active.map { it.id to it.name } + if (available) emptyList() else listOf(child to (saved?.name ?: gone)), onChange)
+    if (!available) {
+        val parent = budget.rows("categories").firstOrNull { it.text("id") == category }?.text("name").orEmpty()
+        Text(if (saved != null) stringResource(R.string.subcategory_needs_updating, saved.name, parent) else stringResource(R.string.subcategory_needs_updating_gone, parent),
+            style = MaterialTheme.typography.bodySmall, color = ur.warning)
+    }
 }
 
 @Composable
@@ -214,30 +259,31 @@ internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVie
     var match by remember { mutableStateOf(original?.text("match") ?: "") }
     var payee by remember { mutableStateOf(original?.text("payee") ?: "") }
     var category by remember { mutableStateOf(original?.text("categoryId") ?: "") }
+    var child by remember { mutableStateOf(original?.text("subcategoryId") ?: "") }
     val categories = remember(budget, languageKey()) { listOf("" to Words[R.string.rule_keep_category], Unassigned to Words[R.string.category_unassigned]) + budget.rows("categories").filter { it.text("paymentAccountId").isBlank() }.map { it.text("id") to it.text("name") } }
     val ready = match.isNotBlank() && (payee.isNotBlank() || category.isNotBlank())
     // The rule as typed, keeping any fields this editor doesn't show.
     fun record() = (original?.copyJson() ?: JSONObject().put("id", id)).put("match", match.trim()).put("payee", payee.trim())
         .put("categoryId", category.ifBlank { null } ?: JSONObject.NULL)
+        .put("subcategoryId", child.takeIf { category.isNotBlank() }?.ifBlank { null } ?: JSONObject.NULL)
     // Where the saved rule stands among the rules, and whether a move of it is still on its way.
     val saved = remember(budget) { budget.rows("payeeRules").map { it.text("id") } }
     val place = saved.indexOf(id)
     var moving by remember { mutableStateOf(false) }
-    // What this rule, as typed, would change in the transactions you already have.
-    val changes = rememberPrepared(openedBudget, match, payee, category) {
-        if (match.isBlank()) 0 else {
-            val draft = (original?.copyJson() ?: JSONObject().put("id", id)).put("match", match.trim()).put("payee", payee.trim()).put("categoryId", category.ifBlank { null } ?: JSONObject.NULL)
-            val rules = openedBudget.rows("payeeRules").map { if (it.text("id") == id) draft else it }.let { if (it.any { rule -> rule === draft }) it else it + draft }
-            PayeeRules.changes(openedBudget, rules, setOf(id))
-        }
+    // What this rule, as typed, would change in the transactions you already have: the engine's
+    // `payeeRulePreview` with the rule saved first, whose key Save & apply carries.
+    val preview = rememberPrepared(openedBudget, match, payee, category, child) {
+        if (!ready) null else runCatching { vm.read("payeeRulePreview", JSONObject().put("rule", record()).put("ruleIds", org.json.JSONArray().put(id))) }.getOrNull()
     }
-    retainEditorDraft(vm, "payeeRule", openedBudget, JSONObject().put("match", match).put("payee", payee).put("category", category))
+    val changes = preview?.optInt("count")
+    retainEditorDraft(vm, "payeeRule", openedBudget, JSONObject().put("match", match).put("payee", payee).put("category", category).put("child", child))
     FormDialog(if (original == null) stringResource(R.string.rule_add) else stringResource(R.string.rule_title), close, onConfirm = {
-        withCurrentBudget(openedBudget, vm) { vm.upsert("payeeRules", record()); close() }
+        withCurrentBudget(openedBudget, vm) { vm.saveRule(record()); close() }
     }, enabled = ready && !moving) {
         Field(match, { match = it }, stringResource(R.string.rule_match_field))
         Field(payee, { payee = it }, stringResource(R.string.rule_rename_to))
-        Choice(stringResource(R.string.category_label), category, categories, { category = it })
+        Choice(stringResource(R.string.category_label), category, categories, { if (it != category) child = ""; category = it })
+        ChildChoice(budget, category, child, stringResource(R.string.rule_subcategory)) { child = it }
         when {
             match.isBlank() -> Text(stringResource(R.string.rule_match_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
             !ready -> Text(stringResource(R.string.rule_choose_something), style = MaterialTheme.typography.bodySmall, color = ur.warning)
@@ -249,7 +295,7 @@ internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVie
         // Saves the rule as typed and applies it to the transactions already here, as one change, for a
         // new rule as for a saved one: offered when it would change some.
         if (ready && !moving && (changes ?: 0) > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ withCurrentBudget(openedBudget, vm) { vm.saveRuleAndApply(record()); close() } }) {
+            TextButton({ withCurrentBudget(openedBudget, vm) { vm.saveRule(record(), preview?.optString("previewKey")?.ifBlank { null }); close() } }) {
                 Text(stringResource(R.string.rule_apply_existing), color = ur.accent, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -271,7 +317,9 @@ internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVie
                 }
             }
             Text(stringResource(R.string.rule_order_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-            TextButton({ withCurrentBudget(openedBudget, vm) { vm.remove("payeeRules", id); close() } }) { Text(stringResource(R.string.rule_delete), color = ur.negative) }
+            TextButton({ withCurrentBudget(openedBudget, vm) { vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "deletePayeeRule").put("id", id))); close() } }) {
+                Text(stringResource(R.string.rule_delete), color = ur.negative)
+            }
         }
     }
 }

@@ -88,6 +88,8 @@ class BudgetViewModel internal constructor(application: Application, private val
     private val backgroundWorkers = Semaphore(1)
     private val refreshQueued = AtomicBoolean(false)
     var operationFailureEpoch = 0L; private set
+    /** The engine's code on the last failure ([EngineCodes]), for a sheet that answers it itself; its message shows without it. */
+    var operationFailureCode: String? = null; private set
     private var retryOperation: (suspend () -> Unit)? = null
     /** What each page last showed, so coming back to one opens on it at once (PageKeep.kt). */
     internal val pages = PageKeep()
@@ -116,8 +118,12 @@ class BudgetViewModel internal constructor(application: Application, private val
                         is SavedNotShown -> error.snapshot?.let { publish(it) }
                     }
                     // Saved is saved: nothing to retry, and no failure for an editor to keep its draft over.
-                    if (error is SavedNotShown) retryOperation = null else { operationFailureEpoch++; retryOperation = operation }
-                    mutableState.update { it.copy(error = error.message ?: Words[R.string.model_action_not_saved], recoveryAvailable = repository.hasRecovery()) }
+                    operationFailureCode = EngineCodes.of(error.message)
+                    // A coded refusal wrote nothing and asks for a fresh look: Retry would only send it again.
+                    if (error is SavedNotShown || operationFailureCode != null) retryOperation = null
+                    if (error !is SavedNotShown) operationFailureEpoch++
+                    if (error !is SavedNotShown && operationFailureCode == null) retryOperation = operation
+                    mutableState.update { it.copy(error = error.message?.let(EngineCodes::readable) ?: Words[R.string.model_action_not_saved], recoveryAvailable = repository.hasRecovery()) }
                     if (error is SavedNotShown) refresh()
                 } finally {
                     mutableState.update { it.copy(busy = false, loading = false) }
@@ -456,16 +462,24 @@ class BudgetViewModel internal constructor(application: Application, private val
     }
 
     /**
-     * An import rule saved as typed and applied to the transactions already here that it matches, as
-     * one change: what one Undo takes back, as the desktop and the iPhone save and apply one.
+     * An import rule saved through the engine (payee_rules.rs, brief 03b), which keeps the fields an
+     * editor doesn't show and checks the category and subcategory together. With [applyKey], also
+     * applied to the transactions already here that it matches, as one change (one Undo): the key
+     * is the `payeeRulePreview` whose count the editor showed, and a budget that moved on since is
+     * refused with STALE_PREVIEW.
      */
-    fun saveRuleAndApply(rule: JSONObject) {
-        val frozen = rule.toString()
+    fun saveRule(rule: JSONObject, applyKey: String? = null, onSuccess: () -> Unit = {}) {
+        val action = JSONObject().put("type", "savePayeeRule").put("rule", JSONObject(rule.toString()))
+        if (applyKey != null) action.put("apply", true).put("confirmedPreviewKey", applyKey)
+        runCommand("workflow", JSONObject().put("action", action), onSuccess = onSuccess)
+    }
+
+    /** An engine read of the published budget, awaited off the main thread, for content prepared away from composition. */
+    suspend fun read(method: String, params: JSONObject): JSONObject {
         val shown = state.value
-        // The whole budget, as applying a rule alone asks: what it changes is worked out from all of it.
-        val guard = BudgetEditGuard.whole(shown.budget, shown.budgetIdentity)
-        val reapply = JSONObject().put("action", JSONObject().put("type", "reapplyPayeeRules").put("ruleIds", JSONArray().put(rule.optString("id"))))
-        change { publish(repository.editThenCommands(guard, { it.upsertRecord("payeeRules", JSONObject(frozen)) }, listOf("workflow" to reapply))) }
+        return withContext(Dispatchers.Default) {
+            queryWorkers.withPermit { repository.querySnapshot(method, JSONObject(params.toString()), shown.budget) as? JSONObject ?: JSONObject() }
+        }
     }
 
     /**
