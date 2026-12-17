@@ -1,0 +1,240 @@
+/*
+ * Brief 06 (Request 36): one quote for every loan screen. The header, the category's loan card,
+ * the planner, the plan form, the payment form and the comparison all read the engine's loan
+ * reads (loan_reads.rs, loan_views.rs) for the same day, and save through its typed writes
+ * (loan_writes.rs) with brief 01's review. Nothing here works a figure out itself.
+ */
+import { api } from "./bridge";
+import { usePageData } from "./ui";
+import { formatDate, money } from "./format";
+import { today, type Budget, type LoanProjection, type LoanTerms } from "./types";
+import { msg, t } from "./i18n";
+
+export type PlanMode = "required" | "monthly" | "deadline";
+/** `loans[].payoffPlan` (loan_records.rs). Unknown keys are kept by the engine. */
+export type PayoffPlan = {
+  version: 1;
+  effectiveMonth: string;
+  firstDueDate: string;
+  dueDay: number;
+  mode: PlanMode;
+  acceptedMonthly: number;
+  fundFromCategory: boolean;
+  payoffBy?: string;
+  sourceAccountId?: string;
+  linkedScheduleId?: string;
+  firstScheduleDate?: string;
+  monthlyEscrow?: number;
+  [key: string]: unknown;
+};
+export type Unavailable =
+  | "noLoan" | "noPlan" | "needsRepair" | "newerVersion" | "invalidDate" | "notAmortizing" | "infeasible" | "paidOff" | "incomplete";
+export type Estimate = {
+  regularMonthly: number;
+  firstDueDate: string;
+  firstRemaining: number;
+  payoffDate: string;
+  paymentsLeft: number;
+  lastAmount: number;
+  remainingInterest: number;
+  remainingFees: number;
+  solvedMonthly?: number;
+};
+export type Installment = {
+  index: number;
+  dueDate: string;
+  required: number;
+  waived: number;
+  plannedExtra: number;
+  creditedRequired: number;
+  creditedExtra: number;
+  chargePosted: number;
+  chargeEstimated: number;
+  occurrence?: { scheduleId: string; scheduledDate: string; amount: number; covered: number; remaining: number; posted: boolean; skipped: boolean };
+  status: "open" | "partial" | "covered" | "skipped" | "review";
+  overdue: boolean;
+};
+export type Review =
+  | { kind: "nextInstallment"; transactionId: string; dueDate: string }
+  | { kind: "lateScheduledExtra"; [key: string]: unknown }
+  | { kind: "openOccurrence"; dueDate: string; scheduleId: string; scheduledDate: string }
+  | { kind: "unknownCharge"; transactionId: string };
+export type Repair =
+  | { kind: "missingCharge"; dueDate: string; estimate: number }
+  | { kind: "chargeOverlap"; dueDate: string; component: string; transactionIds: string[] }
+  | { kind: "unneededCharge"; dueDate: string; transactionId: string }
+  | { kind: "competingCoverage"; scheduleId: string; scheduledDate: string; transactionIds: string[] };
+export type Payoff = { payoffDate: string; paymentsLeft: number; regularMonthly: number; remainingInterest: number };
+export type LoanRead = {
+  loanAccountId: string;
+  asOfDate: string;
+  basis: "plan" | "terms" | "preview";
+  state: "ready" | "repair" | "unsupported";
+  balance: number;
+  owed: number;
+  estimate?: Estimate;
+  unavailable?: Unavailable;
+  firstOpen?: Installment;
+  suggestedPayment?: number;
+  /** Brief 07: what the category has set aside for the loan; null until 07 reads it. */
+  funded: number | null;
+  remaining: number | null;
+  current?: Payoff;
+  projected?: Payoff;
+  reviews: Review[];
+  repairs: Repair[];
+  ids: { loanAccountId: string; categoryId?: string; linkedScheduleId?: string; sourceAccountId?: string };
+  payment?: {
+    transactionId: string;
+    date: string;
+    amount: number;
+    applied: { installments: Record<string, [number, number]>; principal: number };
+    reviews: Review[];
+  };
+  incomplete: boolean;
+  previewKey: string;
+};
+export type ScheduleRead = { quote: LoanRead; current?: LoanProjection; projected?: LoanProjection };
+export type Member = { accountId: string; name: string };
+export type FundingChange = {
+  categoryId: string;
+  categoryName: string;
+  before: string[];
+  after: string[];
+  members: Member[];
+  replacesTarget?: number;
+  replacesGoal?: string;
+};
+export type PlanSetup = {
+  accountId: string;
+  asOfDate: string;
+  state: LoanRead["state"] | null;
+  monthlyPayment?: number;
+  monthlyFees?: number;
+  plan?: PayoffPlan;
+  suggestion?: { firstDueDate: string; dueDay: number; basis: "plan" | "schedule" | "lastPayment" | "nextMonth"; approximate: boolean };
+  category?: { id: string; name: string; target: number; goalType?: string; members: Member[] };
+  funding: FundingChange[];
+  schedules: { id: string; nextDate?: string; anchorDate: string; amount: number; accountId: string; paused: boolean; linked: boolean; linkedElsewhere: boolean }[];
+  sources: Member[];
+};
+export type Strategy = "highestRate" | "smallestBalance";
+export type Comparison = {
+  asOfDate: string;
+  start: string;
+  strategy: Strategy;
+  limit: number;
+  required: number;
+  extra: number;
+  order: string[];
+  debts: { accountId: string; name: string; owed: number; rate: number; minimum: number; rank: number; payoffDate?: string; payments: number; interest: number; fees: number }[];
+  excluded: { accountId: string; name: string; owed: number; reason: "noTerms" | "needsRepair" | "newerVersion" | "paidOff" }[];
+  total?: { payoffDate?: string; months: number; interest: number; fees: number };
+  minimumsOnly?: { payoffDate?: string; months: number; interest: number; fees: number };
+  leftover: number;
+  unavailable?: "short" | "never" | "tooLong" | "noDebts";
+};
+export type Scenario = { acceptedMonthly?: number; payoffBy?: string; lump?: number; firstDueDate?: string };
+
+/** A loan's saved terms with its plan, as the engine keeps them. */
+export const loanEntry = (b: Pick<Budget, "loans">, accountId: string) =>
+  b.loans?.find((l) => l.accountId === accountId) as (LoanTerms & { payoffPlan?: PayoffPlan }) | undefined;
+/** The saved plan, when the loan has one. */
+export const planOf = (b: Pick<Budget, "loans">, accountId: string) => loanEntry(b, accountId)?.payoffPlan;
+
+/**
+ * The loan's quote for today, from the draft: the same for every screen that shows it. `scenario`
+ * tries changes without saving them; `plan` previews a plan being set up. Kept per loan and
+ * question (ui/page.tsx), and read again whenever the budget changes.
+ */
+export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, ask: { scenario?: Scenario; plan?: PayoffPlan | null } = {}) {
+  const asOfDate = today();
+  const key = JSON.stringify(ask);
+  const page = usePageData<ScheduleRead>(
+    "loanSchedule",
+    [accountId, key],
+    on ? (signal) => api.loanRead<ScheduleRead>(budget, "loanSchedule", { accountId, asOfDate, ...ask }, signal) : null,
+    [budget, asOfDate],
+  );
+  return { read: page.current && !page.error ? page.data : undefined, error: on ? (page.error ?? "") : "", stale: page.data };
+}
+
+/** Why a loan has no estimate, as a sentence. */
+const UNAVAILABLE: Record<Unavailable, string> = {
+  noLoan: msg("Add the loan's details to see when it's paid off."),
+  noPlan: msg("This loan has no payoff plan."),
+  needsRepair: msg("This loan's details need repair before anything is worked out from them."),
+  newerVersion: msg("This loan was set up in a newer version of UrBudget. Update the app to see its plan."),
+  invalidDate: msg("Check the loan's dates: one of them isn't valid."),
+  notAmortizing: msg("This payment doesn't cover the interest, so the loan is never paid off."),
+  infeasible: msg("No payment pays it off by that date."),
+  paidOff: msg("Paid off."),
+  incomplete: msg("Some of this loan's history couldn't be read, so these figures may be off."),
+};
+export const unavailableText = (code: Unavailable) => t(UNAVAILABLE[code]);
+
+/** A charge or match that needs a look, in words. */
+export function repairText(r: Repair) {
+  switch (r.kind) {
+    case "missingCharge":
+      return t("The {date} payment came without its interest and fees: about {amount}.", { date: formatDate(r.dueDate), amount: money(r.estimate) });
+    case "chargeOverlap":
+      return t("The {date} installment has its charges recorded more than once.", { date: formatDate(r.dueDate) });
+    case "unneededCharge":
+      return t("An estimated charge for {date} isn't needed any more.", { date: formatDate(r.dueDate) });
+    case "competingCoverage":
+      return t("More than one payment covers the transfer due {date}.", { date: formatDate(r.scheduledDate) });
+  }
+}
+export function reviewText(r: Review) {
+  switch (r.kind) {
+    case "nextInstallment":
+      return t("A payment went to the next installment, due {date}. Keep it there or count it as extra principal.", { date: formatDate(r.dueDate) });
+    case "openOccurrence":
+      return t("The transfer due {date} hasn't been recorded yet.", { date: formatDate(r.scheduledDate) });
+    case "unknownCharge":
+      return t("A charge on this loan doesn't say which month it's for.");
+    default:
+      return t("A scheduled extra payment is late.");
+  }
+}
+/** The next installment's state, as a sentence: upcoming, part paid, paid, late or waived. */
+export function installmentText(i: Installment) {
+  const due = formatDate(i.dueDate);
+  const left = Math.max(0, i.required - i.waived - i.creditedRequired);
+  if (i.status === "covered") return t("The installment due {date} is paid.", { date: due });
+  if (i.status === "skipped") return t("The installment due {date} is waived.", { date: due });
+  if (i.overdue) return t("Late: {amount} was due {date}.", { amount: money(left), date: due });
+  if (i.creditedRequired > 0) return t("{amount} still to pay by {date}.", { amount: money(left), date: due });
+  return t("Next: {amount} due {date}.", { amount: money(left), date: due });
+}
+
+/** The first due date's month, as the plan's effective month. */
+export const effectiveMonth = (firstDueDate: string) => firstDueDate.slice(0, 7);
+/** The plan to save from the form's choices. */
+export function draftPlan(
+  base: PayoffPlan | undefined,
+  choice: { firstDueDate: string; dueDay?: number; mode: PlanMode; acceptedMonthly: number; payoffBy?: string; fundFromCategory: boolean; sourceAccountId?: string; linkedScheduleId?: string; firstScheduleDate?: string },
+): PayoffPlan {
+  const day = Number(choice.firstDueDate.slice(8, 10));
+  const plan: PayoffPlan = {
+    ...(base ?? {}),
+    version: 1,
+    effectiveMonth: base && base.effectiveMonth <= choice.firstDueDate.slice(0, 7) ? base.effectiveMonth : effectiveMonth(choice.firstDueDate),
+    firstDueDate: choice.firstDueDate,
+    dueDay: choice.dueDay && choice.dueDay >= day ? choice.dueDay : day,
+    mode: choice.mode,
+    acceptedMonthly: choice.acceptedMonthly,
+    fundFromCategory: choice.fundFromCategory,
+  };
+  for (const key of ["payoffBy", "sourceAccountId", "linkedScheduleId", "firstScheduleDate"] as const) {
+    const value = choice[key];
+    if (value) plan[key] = value;
+    else delete plan[key];
+  }
+  if (choice.mode !== "deadline") delete plan.payoffBy;
+  return plan;
+}
+
+/** A new waiver's ID: made before its preview and kept on retry. */
+export const adjustmentId = () => `adj-${crypto.randomUUID()}`;

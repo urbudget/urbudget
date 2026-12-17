@@ -443,6 +443,12 @@ export const api = {
     selected: string | null,
     skip: boolean,
   ) => change(budget, "preview_schedules", { through, selected, skip }),
+  /** Brief 06: a loan read (loanSummary, loanPlanPreview, loanPaymentPreview, loanSchedule,
+   * loanPlanSetup, loanCompare, loanUncharged) from the draft. */
+  loanRead: <T>(budget: Budget, method: string, params: Record<string, unknown>, signal?: AbortSignal) =>
+    read<T>(budget, "loan_read", { method, params }, signal),
+  /** Brief 06: a typed loan write (loan_writes.rs), applied to `budget`; saved with brief 01's review. */
+  loanChange: (budget: Budget, method: string, params: Record<string, unknown>) => change(budget, "loan_change", { method, params }),
   /** `lump` is a one-off paid with the first payment, after that month's interest and fees. */
   projectLoan: (
     balance: number,
