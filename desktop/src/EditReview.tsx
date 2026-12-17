@@ -11,6 +11,7 @@ import { msg, t } from "./i18n";
 import { useToast } from "./ui";
 import type { Account, Budget } from "./types";
 import type { AccountUpdateImpact } from "./accounts";
+import { RevealButton, useMasked, useReveal } from "./ui/privacy";
 
 export type Approval = { previewKey: string };
 export type Posting = { accountId: string; amount: number; date: string; status: "cleared" | "uncleared" | "reconciled" };
@@ -93,8 +94,8 @@ const STATUS: Record<Posting["status"], string> = {
   uncleared: msg("Uncleared"),
   reconciled: msg("Reconciled"),
 };
-const posting = (p: Posting | undefined) =>
-  p ? `${formatDate(p.date)} · ${money(p.amount)} · ${t(STATUS[p.status] ?? p.status)}` : t("None");
+const posting = (p: Posting | undefined, exact = false) =>
+  p ? `${formatDate(p.date)} · ${money(p.amount, { exact })} · ${t(STATUS[p.status] ?? p.status)}` : t("None");
 
 /** A short, generic line for what the review's other owners add, or an impact field this build
  * doesn't know yet: its name in words, and a count or yes. */
@@ -133,6 +134,11 @@ export function EditReviewDialog({
   const sides = new Map<string, number>();
   for (const c of reconciled?.changes ?? []) sides.set(c.transactionId, (sides.get(c.transactionId) ?? 0) + 1);
   const others = Object.entries(review.sections ?? {}).map(([k, v]) => genericLine(k, v)).filter((l): l is string => !!l);
+  // Hide amounts (F16): approving a change to reconciled entries is a review of money; its eye
+  // shows this review's figures until it closes or the window is left.
+  const masked = useMasked();
+  const reveal = useReveal();
+  const exact = !masked || reveal.revealed;
   const title = upgrade
     ? oldSync ? t("Move to the new sync first") : t("Upgrade {budget}?", { budget: budgetName })
     : t("Change reconciled entries?");
@@ -171,6 +177,11 @@ export function EditReviewDialog({
         {reconciled && (
           <section className="edit-review-reconciled">
             <p>{t("This changes reconciled entries in an account that asks before they change.")}</p>
+            {masked && (
+              <div className="masked-block-bar">
+                <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts")} />
+              </div>
+            )}
             <ul className="edit-review-changes">
               {reconciled.changes.map((c, i) => {
                 const account = names.get((c.after ?? c.before)?.accountId ?? "") ?? "";
@@ -182,8 +193,8 @@ export function EditReviewDialog({
                     <strong>{c.payee || t("No payee")}</strong>
                     <small className="muted">{[account, side].filter(Boolean).join(" · ")}</small>
                     <div className="edit-review-figures">
-                      <span>{t("Before")}: {posting(c.before)}</span>
-                      <span>{t("After")}: {c.after ? posting(c.after) : t("Deleted")}</span>
+                      <span>{t("Before")}: {posting(c.before, exact)}</span>
+                      <span>{t("After")}: {c.after ? posting(c.after, exact) : t("Deleted")}</span>
                     </div>
                   </li>
                 );
@@ -201,8 +212,8 @@ export function EditReviewDialog({
                 {reconciled.accounts.map((a) => (
                   <tr key={a.accountId}>
                     <th scope="row">{a.name}</th>
-                    <td>{t("{before} to {after}", { before: money(a.balanceBefore), after: money(a.balanceAfter) })}</td>
-                    <td>{t("{before} to {after}", { before: money(a.clearedBefore), after: money(a.clearedAfter) })}</td>
+                    <td>{t("{before} to {after}", { before: money(a.balanceBefore, { exact }), after: money(a.balanceAfter, { exact }) })}</td>
+                    <td>{t("{before} to {after}", { before: money(a.clearedBefore, { exact }), after: money(a.clearedAfter, { exact }) })}</td>
                   </tr>
                 ))}
               </tbody>
