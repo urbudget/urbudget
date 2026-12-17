@@ -138,6 +138,15 @@ fn value_text(path: &str, value: &Value, local: &Budget, remote: &Budget) -> Opt
             Some(t!("{payee}, {date}, {account}, {amount}", payee, date = value["date"].as_str().unwrap_or(""), account = account(value["accountId"].as_str().unwrap_or("")), amount))
         }
         (Some("Transaction"), Some("splits")) | (Some("Reconciled"), Some("splits")) | (Some("Schedule"), Some("transaction.splits")) => lines(value),
+        (Some("Subcategories"), None) => {
+            let names: Vec<&str> = value["subcategories"].as_array()?.iter().filter_map(Value::as_str).collect();
+            let (category, names) = (value["category"].as_str()?, names.join(", "));
+            Some(if value["keep"] == true {
+                t!("Keep {category} here, with {names}", category, names)
+            } else {
+                t!("Delete {category} and {names}", category, names)
+            })
+        }
         (Some("Schedule"), None) => {
             let t = &value["transaction"];
             let payee = t["payee"].as_str().filter(|p| !p.is_empty()).unwrap_or(tr("No payee"));
@@ -167,6 +176,8 @@ fn describe(path: &str, local: &Budget, remote: &Budget) -> (Option<String>, Opt
         return (transaction(id), Some(t!("reconciled entry, protected")));
     } else if let Some(id) = head.strip_prefix("Duplicate scheduled entry ") {
         transaction(id).map(|entry| t!("Scheduled entry: {entry}", entry))
+    } else if let Some(id) = head.strip_prefix("Subcategories of category ") {
+        return (category(id), Some(t!("subcategories, category deleted in YNAB")));
     } else if let Some(id) = head.strip_prefix("Category ") {
         category(id)
     } else if let Some(id) = head.strip_prefix("Account ") {
@@ -560,6 +571,7 @@ pub fn merge_review(
     // on its own. Accepting it is an explicit choice; keeping this budget's keeps the record.
     protect_reconciled(&local, &mut merged, &mut context)?;
     labels.reattach(&mut merged);
+    orphaned_subcategories(&base, &local, &mut merged, &mut context)?;
     // The refresh keeps this file's format floor and what the merged content needs.
     merged.schema_version = crate::format::floor(local.schema_version, merged.schema_version, crate::format::required(&merged).schema);
     if context.conflicts.is_empty() {
@@ -692,6 +704,77 @@ impl Labels {
         }
         Some(value)
     }
+}
+
+/// Subcategories whose category YNAB deleted (L09): one repair choice per category,
+/// `Subcategories of category {id}`, never definitions and labels left silently unavailable.
+/// "local" keeps the category here, as this budget had it and without assignments, so its
+/// subcategories and labels stay valid; "remote" deletes them with it, and clears their labels on
+/// lines, schedule templates, payees and payee rules. Answering YNAB's deletion of a category
+/// this budget changed (`Category {id}`, "remote") answers this too.
+fn orphaned_subcategories(base: &Budget, local: &Budget, merged: &mut Budget, context: &mut Context) -> Result<(), String> {
+    use crate::subcategories::{KEY, REFERENCE};
+    let definitions = local.extra.get(KEY).and_then(Value::as_array).cloned().unwrap_or_default();
+    let parents: BTreeSet<&str> = definitions.iter().filter_map(|d| d["categoryId"].as_str()).collect();
+    for id in parents {
+        let Some(category) = local.categories.iter().find(|c| c.id == id) else { continue };
+        if merged.categories.iter().any(|c| c.id == id) || !base.categories.iter().any(|c| c.id == id) {
+            continue;
+        }
+        let path = format!("Subcategories of category {id}");
+        let deleted = context.choices.get(&format!("Category {id}")).filter(|c| *c == "remote");
+        match context.choices.get(&path).or(deleted).map(String::as_str) {
+            Some("local") => {
+                // After the nearest category before it that's still here.
+                let mine = local.categories.iter().position(|c| c.id == id).unwrap_or(0);
+                let at = local.categories[..mine].iter().rev()
+                    .find_map(|before| merged.categories.iter().position(|c| c.id == before.id))
+                    .map_or(0, |i| i + 1);
+                merged.categories.insert(at, category.clone());
+            }
+            Some("remote") => {
+                let children: BTreeSet<String> = definitions.iter().filter(|d| d["categoryId"] == id)
+                    .filter_map(|d| d["id"].as_str().map(str::to_owned)).collect();
+                let named = |v: &Value| v.get(REFERENCE).and_then(Value::as_str).is_some_and(|c| children.contains(c));
+                if let Some(list) = merged.extra.get_mut(KEY).and_then(Value::as_array_mut) {
+                    list.retain(|d| d["categoryId"] != id);
+                }
+                for t in &mut merged.transactions {
+                    for s in &mut t.splits {
+                        if crate::subcategories::child_of(s).is_some_and(|c| children.contains(c)) {
+                            crate::subcategories::set_child(s, None);
+                        }
+                    }
+                }
+                let schedule_lines = merged.extra.get_mut("schedules").and_then(Value::as_array_mut).into_iter().flatten()
+                    .filter_map(|s| s.pointer_mut("/transaction/splits").and_then(Value::as_array_mut)).flatten();
+                for line in schedule_lines.filter(|l| named(l)).filter_map(Value::as_object_mut) {
+                    line.remove(REFERENCE);
+                }
+                for key in ["payees", "payeeRules"] {
+                    let records = merged.extra.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten();
+                    for record in records.filter(|r| named(r)).filter_map(Value::as_object_mut) {
+                        record.remove(REFERENCE);
+                    }
+                }
+            }
+            Some(_) => return Err(t!("Choose Local or YNAB for each conflict.")),
+            None => {
+                let names: Vec<&str> = definitions.iter().filter(|d| d["categoryId"] == id).filter_map(|d| d["name"].as_str()).collect();
+                let side = |keep: bool| Some(json!({"category": category.name, "subcategories": names, "keep": keep}));
+                context.conflicts.push(Conflict {
+                    path,
+                    local: side(true),
+                    remote: side(false),
+                    about: None,
+                    field: None,
+                    local_text: None,
+                    remote_text: None,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// YNAB's changes to reconciled postings in this budget's protected accounts (F05): each such
@@ -856,6 +939,69 @@ mod tests {
         // A plain budget stays at schema 2 after a refresh.
         let (plain, _) = merge_review(&base, remote, BTreeMap::new()).unwrap();
         assert_eq!(plain.schema_version, 2);
+    }
+
+    /// L09 (brief 01 wave 3): subcategories whose category YNAB deleted are one repair choice,
+    /// never left silently unavailable. "Keep" keeps the category here with its subcategories and
+    /// labels; "YNAB" deletes them with it and clears their labels. The upgraded format stays.
+    #[test]
+    fn subcategories_of_a_category_ynab_deleted_are_one_repair_choice() {
+        let base = ynab::import_unverified(&ynab_source()).unwrap();
+        let mut local = labeled(&base);
+        local.extra[crate::subcategories::KEY].as_array_mut().unwrap().extend([
+            json!({"id":"sc-games","categoryId":"fun","name":"Games"}),
+            json!({"id":"sc-old","categoryId":"fun","name":"Old","archived":true})]);
+        local.extra.insert("payees".into(), json!([{"id":"arcade","name":"Arcade","categoryId":"fun","subcategoryId":"sc-games"}]));
+        local.extra.insert("payeeRules".into(), json!([{"id":"r1","match":"ARCADE","payee":"Arcade","categoryId":"fun","subcategoryId":"sc-games"}]));
+        let mut remote = base.clone();
+        remote.categories.retain(|c| c.id != "fun");
+        let (merged, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["Subcategories of category fun"]);
+        let c = &conflicts[0];
+        assert_eq!((c.about.as_deref(), c.field.as_deref()), (Some("Fun"), Some("subcategories, category deleted in YNAB")));
+        assert_eq!((c.local_text.as_deref(), c.remote_text.as_deref()), (Some("Keep Fun here, with Games, Old"), Some("Delete Fun and Games, Old")));
+        assert!(merged.categories.iter().all(|c| c.id != "fun"), "nothing is decided before the answer");
+        let path = |answer: &str| BTreeMap::from([("Subcategories of category fun".to_string(), answer.to_string())]);
+
+        // Keep: the category stays where it was, with its subcategories and labels.
+        let (kept, conflicts) = merge_review(&local, remote.clone(), path("local")).unwrap();
+        assert!(conflicts.is_empty());
+        let ids: Vec<&str> = kept.categories.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, local.categories.iter().map(|c| c.id.as_str()).collect::<Vec<_>>());
+        assert_eq!(kept.extra[crate::subcategories::KEY], local.extra[crate::subcategories::KEY]);
+        assert_eq!(kept.extra["payees"][0]["subcategoryId"], "sc-games");
+        assert_eq!(kept.schema_version, 3);
+        crate::domain::validate(&kept).unwrap();
+
+        // YNAB: deleted with it, labels cleared, the other category's untouched; still schema 3.
+        let (gone, conflicts) = merge_review(&local, remote.clone(), path("remote")).unwrap();
+        assert!(conflicts.is_empty());
+        assert!(gone.categories.iter().all(|c| c.id != "fun"));
+        let left: Vec<&str> = gone.extra[crate::subcategories::KEY].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap()).collect();
+        assert_eq!(left, ["sc-coffee", "sc-snacks"]);
+        assert_eq!((gone.extra["payees"][0].get("subcategoryId"), gone.extra["payeeRules"][0].get("subcategoryId")), (None, None));
+        assert_eq!(child(&gone, "t", 0), Some("sc-coffee"));
+        assert_eq!(gone.schema_version, 3);
+
+        // With no subcategory left at all, a refresh still keeps the upgraded format.
+        let mut only_fun = labeled(&base);
+        only_fun.extra.insert(crate::subcategories::KEY.into(), json!([{"id":"sc-games","categoryId":"fun","name":"Games"}]));
+        for t in &mut only_fun.transactions {
+            for line in &mut t.splits {
+                crate::subcategories::set_child(line, None);
+            }
+        }
+        let (gone, _) = merge_review(&only_fun, remote.clone(), path("remote")).unwrap();
+        assert_eq!((gone.extra[crate::subcategories::KEY].as_array().map(Vec::len), gone.schema_version), (Some(0), 3));
+
+        // A category this budget changed and YNAB deleted is YNAB's ordinary question; deleting
+        // it there deletes its subcategories, with no second question.
+        local.categories.iter_mut().find(|c| c.id == "fun").unwrap().name = "Fun money".into();
+        let (_, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["Category fun"]);
+        let (gone, conflicts) = merge_review(&local, remote, BTreeMap::from([("Category fun".to_string(), "remote".to_string())])).unwrap();
+        assert!(conflicts.is_empty());
+        assert!(gone.extra[crate::subcategories::KEY].as_array().unwrap().iter().all(|d| d["categoryId"] != "fun"));
     }
 
     /// Genuine competing money edits are still reviewed, and the review shows this budget's
