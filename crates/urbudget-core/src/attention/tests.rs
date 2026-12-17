@@ -484,3 +484,18 @@ fn the_shared_fixture_is_the_engines_answer() {
     let counts: Vec<u64> = fixture["cases"].as_array().unwrap().iter().map(|c| c["read"]["count"].as_u64().unwrap()).collect();
     assert_eq!(counts[..7], [0, 0, 1, 1, 0, 1, 0], "the seven measured cases");
 }
+
+#[test]
+fn a_planned_loan_with_a_missed_minimum_shows_in_its_own_groups() {
+    // The plan's car loan (loan_records::tests): a 350.00 minimum due on the 20th from January
+    // 2027, funded from Auto, nothing paid or assigned. Seen on 5 February.
+    let b = crate::loan_records::tests::planned(crate::loan_records::tests::plan());
+    let a = attention(&b, &CalculationContext::new("2027-02", "2027-02-05").unwrap(), &Options::default(), None, None).unwrap();
+    let missed = group(&a, Kind::OverdueBills);
+    assert!(missed.members.iter().any(|m| matches!(m, Member::Arrears { loan_account_id: Some(l), earliest, .. } if l == "car" && earliest == "2027-01-20")), "{missed:#?}");
+    let underfunded = group(&a, Kind::Underfunded);
+    assert!(underfunded.members.iter().any(|m| matches!(m, Member::Category { category_id, .. } if category_id == "auto")), "{underfunded:#?}");
+    assert_eq!(group(&a, Kind::LoanRepairs).count, Some(0));
+    assert_eq!(group(&a, Kind::IncompleteForecast).count, Some(0), "{:#?}", group(&a, Kind::IncompleteForecast));
+    assert!(a.complete && !a.all_clear);
+}

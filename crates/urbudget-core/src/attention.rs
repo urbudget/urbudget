@@ -486,10 +486,17 @@ pub fn attention(
                 .map(|r| Member::Forecast { reason: *r, loan_account_id: None }).collect();
             for entry in loan_records::read_loans(b) {
                 if let (Some(loan), Some(_)) = (entry.account_id.clone(), entry.plan()) {
-                    if loan_timeline::for_loan(b, &loan, &as_of).is_err() {
+                    if loan_timeline::for_loan(b, &loan, &as_of).map_or(true, |t| t.incomplete) {
                         reasons.push(Member::Forecast { reason: Incomplete::Loan, loan_account_id: Some(loan) });
                     }
                 }
+            }
+            // The Forecast's own walk of planned loans (funding::loan_forecast): when it stops short
+            // and no loan above says why, the group still says so, never complete.
+            if funding::loan_forecast(b, &as_of, &through).incomplete
+                && !reasons.iter().any(|r| matches!(r, Member::Forecast { reason: Incomplete::Loan, .. }))
+            {
+                reasons.push(Member::Forecast { reason: Incomplete::Loan, loan_account_id: None });
             }
             groups.push(Group::of(Kind::IncompleteForecast, destination::INCOMPLETE_FORECAST, reasons, Availability::Complete));
         }
