@@ -11,7 +11,7 @@ struct SearchResultPage: View {
         case .register(let opening):
             TransactionsList(target: SearchResultPage.register(opening, args: item.args, budget: store.budget))
         case .page(let page, let anchor):
-            Self.page(page).environment(\.searchAnchor, anchor ?? item.args.anchor)
+            Self.page(page).environment(\.searchAnchor, Self.anchor(page, anchor: anchor, args: item.args))
         case .learn:
             GuideLearnView(opening: SearchResultPage.learnOpening(item.target, args: item.args))
         default:
@@ -95,6 +95,41 @@ struct GuideLearnOpening: Hashable {
 
 private struct SearchAnchorKey: EnvironmentKey {
     static let defaultValue: String? = nil
+}
+
+extension SearchResultPage {
+    /// The row a page opened from search scrolls to: a schedule's own (`schedule:<id>`) when the
+    /// destination names one, otherwise the handler's section, or the destination's `anchor`.
+    static func anchor(_ page: SearchPage, anchor: String?, args: SearchDestinationArgs) -> String? {
+        if page == .schedule || page == .schedules, let id = args.scheduleId, !id.isEmpty { return "schedule:\(id)" }
+        return anchor ?? args.anchor
+    }
+}
+
+extension View {
+    /// Scrolls to the row search opened this page on (`searchAnchor`), once, when `ready`: the
+    /// row's `.id` is what `row` makes of the anchor (the anchor itself by default; nil: stay at the top).
+    func scrollsToSearchAnchor(_ proxy: ScrollViewProxy, ready: Bool = true, row: @escaping (String) -> String? = { $0 }) -> some View {
+        modifier(SearchAnchorScroll(proxy: proxy, ready: ready, row: row))
+    }
+}
+
+private struct SearchAnchorScroll: ViewModifier {
+    let proxy: ScrollViewProxy
+    let ready: Bool
+    let row: (String) -> String?
+    @Environment(\.searchAnchor) private var anchor
+    @State private var done = false
+
+    func body(content: Content) -> some View {
+        content.task(id: ready) {
+            guard ready, !done, let anchor, let id = row(anchor) else { return }
+            // The page lays out its rows first.
+            await Task.yield()
+            proxy.scrollTo(id, anchor: .center)
+            done = true
+        }
+    }
 }
 
 extension EnvironmentValues {

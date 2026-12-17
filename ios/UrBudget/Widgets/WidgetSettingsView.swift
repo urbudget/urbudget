@@ -25,11 +25,18 @@ struct WidgetSettingsView: View {
     }
 
     var body: some View {
+        // Opened from search (Request 57) on "Due within", it scrolls there.
+        ScrollViewReader { proxy in
+            form.scrollsToSearchAnchor(proxy)
+        }
+    }
+
+    private var form: some View {
         CompactForm {
             Section {
                 row($overspent, "Overspending", "A category that went below zero, and more assigned than you have")
                 row($bills, "Bills that are short", "A scheduled bill due in the next \(WidgetPrefs.billDays(billDays)) days whose category doesn't have enough yet")
-                billWindow
+                billWindow.id("dueWithin")
                 row($needsCategory, "Needs a category", "Spending still waiting for a category")
                 row($runningOut, "A category running out early", "From how fast it's being spent this month")
                 row($newMonth, "A new month's money", "In a month's first days, what's waiting to be assigned")

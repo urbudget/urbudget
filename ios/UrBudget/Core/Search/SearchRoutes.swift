@@ -226,7 +226,9 @@ enum SearchRoutes {
             s("settings.hideAmounts", "hideAmounts", String(localized: "Hide amounts in the app")),
             f("settings.feedback", .feedback, String(localized: "Send feedback"), [more, settings]),
             SearchHandler(key: "settings.widgets", target: .page(.widgets, anchor: nil), title: String(localized: "Widgets"), breadcrumb: [more, settings]),
-            s("settings.dueWithin", "dueWithin", String(localized: "Due within")),
+            // The short-bill window is the widgets' setting on iPhone and iPad.
+            SearchHandler(key: "settings.dueWithin", target: .page(.widgets, anchor: "dueWithin"), title: String(localized: "Due within"),
+                          breadcrumb: [more, settings, String(localized: "Widgets")]),
             f("assistant.open", .assistant, String(localized: "Assistant"), []),
             SearchHandler(key: "assistant.settings", target: .page(.assistantSettings, anchor: nil), title: String(localized: "Assistant settings"), breadcrumb: [more]),
             // Learn and help

@@ -49,6 +49,13 @@ struct SettingsView: View {
     init() {}
 
     var body: some View {
+        // Opened from search (Request 57), it scrolls to the setting: each one's `.id` is its anchor.
+        ScrollViewReader { proxy in
+            settings.scrollsToSearchAnchor(proxy)
+        }
+    }
+
+    private var settings: some View {
         CompactForm {
             Section("Appearance") {
                 Picker("Theme", selection: $theme) {
@@ -57,6 +64,7 @@ struct SettingsView: View {
                     Text("Dark").tag("dark")
                 }
                 .pickerStyle(.segmented)
+                .id("theme")
                 languageRow
             }
             if let budget = store.budget {
@@ -151,6 +159,7 @@ struct SettingsView: View {
             LibraryCurrencyPicker(selection: setting("currency", budget.text("currency", "SAR")) { budget, code in
                 LibrarySettings.change(currency: code, in: &budget)
             })
+            .id("currency")
             if let nameError { FormErrorView(message: nameError) }
         } header: {
             Text("Budget")
@@ -170,6 +179,7 @@ struct SettingsView: View {
                     .monospacedDigit()
             }
             .accessibilityElement(children: .combine)
+            .id("numberFormat")
             Picker("Decimal separator", selection: formatBinding("decimal", format.decimal) { $0 = $0.with(decimal: $1) }) {
                 ForEach(LibraryNumberFormat.decimalChoices, id: \.id) { Text($0.label).tag($0.id) }
             }
@@ -182,6 +192,7 @@ struct SettingsView: View {
             Picker("Date format", selection: setting("dateFormat", dateFormat) { $0["dateFormat"] = .string($1) }) {
                 ForEach(LibrarySettings.dateFormats, id: \.self) { Text(LibrarySettings.dateExample($0, day: Dates.today)).tag($0) }
             }
+            .id("dateFormat")
         } header: {
             Text("Numbers and dates")
         } footer: {
@@ -336,6 +347,7 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(Color.secondary)
                 }
             }
+            .id("hideAmounts")
             Toggle(isOn: $usageCounts) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Count this copy as in use")

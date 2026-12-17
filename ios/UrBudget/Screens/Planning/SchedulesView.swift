@@ -79,13 +79,35 @@ struct SchedulesView: View {
     @Environment(BudgetStore.self) private var store
     @State private var editing: ScheduleEditorRequest?
     @State private var deleting: ScheduleItem?
+    /// The schedule search opened this page on (Request 57): scrolled to and marked.
+    @Environment(\.searchAnchor) private var searchAnchor
 
     init() {}
 
+    /// The row search opened Scheduled on: a schedule's own (`schedule:<id>`, when it's still
+    /// there), the first that's due for missed payments, the first coming up for bills to fund.
+    static func searchRow(_ anchor: String, due: [String], coming: [String], all: [String]) -> String? {
+        if anchor.hasPrefix("schedule:") { return all.contains(String(anchor.dropFirst("schedule:".count))) ? anchor : nil }
+        switch anchor {
+        case "missed": return due.first.map { "schedule:\($0)" }
+        case "funding": return coming.first.map { "schedule:\($0)" }
+        default: return nil
+        }
+    }
+
     var body: some View {
-        let currency = store.currency
         let model = ScheduleListModel(budget: store.budget ?? [:], today: Dates.today)
-        AppList {
+        let all = (model.due + model.coming + model.paused + model.finished).map(\.id)
+        let marked = searchAnchor.flatMap { Self.searchRow($0, due: model.due.map(\.id), coming: model.coming.map(\.id), all: all) }
+        ScrollViewReader { proxy in
+            list(model, marked: marked)
+                .scrollsToSearchAnchor(proxy, ready: store.budget != nil) { _ in marked }
+        }
+    }
+
+    private func list(_ model: ScheduleListModel, marked: String?) -> some View {
+        let currency = store.currency
+        return AppList {
             if model.isEmpty {
                 EmptyState(title: String(localized: "Nothing scheduled"),
                            detail: String(localized: "Add a transaction with a later date, or choose how often it repeats, and it waits here."),
@@ -100,7 +122,7 @@ struct SchedulesView: View {
             }
             if !model.due.isEmpty {
                 Section {
-                    ForEach(model.due) { row($0, currency) }
+                    ForEach(model.due) { row($0, currency, marked: marked) }
                     Button {
                         let due = model.due
                         store.runCommand("applySchedules", ["through": .string(Dates.today)]) {
@@ -116,14 +138,14 @@ struct SchedulesView: View {
                 }
             }
             if !model.coming.isEmpty {
-                Section("Coming up") { ForEach(model.coming) { row($0, currency) } }
+                Section("Coming up") { ForEach(model.coming) { row($0, currency, marked: marked) } }
             }
             if !model.paused.isEmpty {
-                Section("Paused") { ForEach(model.paused) { row($0, currency) } }
+                Section("Paused") { ForEach(model.paused) { row($0, currency, marked: marked) } }
             }
             if !model.finished.isEmpty {
                 Section {
-                    ForEach(model.finished) { row($0, currency) }
+                    ForEach(model.finished) { row($0, currency, marked: marked) }
                 } header: {
                     Text("Finished")
                 } footer: {
@@ -181,7 +203,7 @@ struct SchedulesView: View {
         return String(localized: "\(summary.active) · \(summary.paused) paused", locale: .app)
     }
 
-    private func row(_ item: ScheduleItem, _ currency: String) -> some View {
+    private func row(_ item: ScheduleItem, _ currency: String, marked: String?) -> some View {
         Button { editing = ScheduleEditorRequest(schedule: item.schedule) } label: {
             HStack(spacing: 12) {
                 PlanningRowIcon(symbol: item.paused ? "pause.fill" : item.once ? "calendar" : "repeat",
@@ -197,6 +219,9 @@ struct SchedulesView: View {
             .opacity(item.paused || item.next.isEmpty ? 0.6 : 1)
         }
         .accessibilityHint("Opens the schedule")
+        .id("schedule:\(item.id)")
+        // The one search opened the page on stands out until the page is left.
+        .listRowBackground(marked == "schedule:\(item.id)" ? Color.urAccent.opacity(0.12) : nil)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !item.next.isEmpty {
                 Button { enter(item) } label: { Label("Enter", systemImage: "arrow.down.to.line") }.tint(.urAccent)
