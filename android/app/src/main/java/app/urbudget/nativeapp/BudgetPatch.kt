@@ -24,7 +24,9 @@ private fun JSONArray?.strings(): List<String> =
 internal fun applyBudgetPatch(base: JSONObject, patch: JSONObject): JSONObject {
     if (patch.length() == 0) return base
     val next = base.shallowCopy()
-    for (key in listOf("schemaVersion", "name", "currency")) if (patch.has(key)) next.put(key, patch.get(key))
+    // The schema is a floor (format.rs): a patch never lowers it.
+    if (patch.has("schemaVersion") && patch.optLong("schemaVersion") > base.optLong("schemaVersion")) next.put("schemaVersion", patch.get("schemaVersion"))
+    for (key in listOf("name", "currency")) if (patch.has(key)) next.put(key, patch.get(key))
     for (key in listOf("accounts", "categories", "transactions")) {
         patch.optJSONObject(key)?.let { next.put(key, applyCollection(base.optJSONArray(key), it)) }
     }
@@ -97,7 +99,8 @@ private val TYPED = setOf("schemaVersion", "name", "currency", "accounts", "cate
  */
 internal fun budgetPatch(base: JSONObject, edited: JSONObject): JSONObject {
     val patch = JSONObject()
-    for (key in listOf("schemaVersion", "name", "currency")) {
+    if (edited.optLong("schemaVersion") > base.optLong("schemaVersion")) patch.put("schemaVersion", edited.get("schemaVersion"))
+    for (key in listOf("name", "currency")) {
         if (edited.has(key) && base.opt(key) != edited.opt(key)) patch.put(key, edited.get(key))
     }
     for (key in listOf("accounts", "categories", "transactions")) {

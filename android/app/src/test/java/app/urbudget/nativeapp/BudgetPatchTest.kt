@@ -21,6 +21,15 @@ class BudgetPatchTest {
         }
     }
 
+    @Test fun theSchemaIsAFloor() {
+        val adopted = JSONObject(base.toString()).put("schemaVersion", 3)
+        assertEquals(3, budgetPatch(base, adopted).getInt("schemaVersion"))
+        // Undoing the change that adopted it keeps the newer schema.
+        val undone = JSONObject(base.toString()).put("name", "Renamed")
+        assertFalse(budgetPatch(adopted, undone).has("schemaVersion"))
+        assertEquals(3, applyBudgetPatch(adopted, JSONObject().put("schemaVersion", 2)).getInt("schemaVersion"))
+    }
+
     @Test fun anEmptyPatchReturnsTheBudget() {
         val budget = base
         assertSame(budget, applyBudgetPatch(budget, JSONObject()))

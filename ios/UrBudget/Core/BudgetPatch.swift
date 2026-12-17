@@ -4,13 +4,17 @@ import Foundation
 /// the ones an edit made here sends. Android's is BudgetPatch.kt. `JSON` is a value, so a patched
 /// budget shares every record the patch didn't touch with the one before it.
 enum BudgetPatch {
-    private static let scalars = ["schemaVersion", "name", "currency"]
+    private static let scalars = ["name", "currency"]
     private static let collections = ["accounts", "categories", "transactions"]
     private static let typed: Set<String> = ["schemaVersion", "name", "currency", "accounts", "categories", "transactions", "assignments"]
 
     /// `base` with `patch` applied. An empty patch gives `base` back.
     static func apply(_ patch: JSON, to base: JSON) -> JSON {
         guard case .object(let change) = patch, !change.isEmpty, case .object(var next) = base else { return base }
+        // The schema is a floor (format.rs): a patch never lowers it.
+        if let schema = change["schemaVersion"], schema.int > (next["schemaVersion"]?.int ?? 0) {
+            next.updateValue(schema, forKey: "schemaVersion")
+        }
         for key in scalars {
             if let value = change[key] { next.updateValue(value, forKey: key) }
         }
@@ -72,6 +76,7 @@ enum BudgetPatch {
     static func diff(from base: JSON, to edited: JSON) -> JSON {
         let before = base.object, after = edited.object
         var patch: [String: JSON] = [:]
+        if let schema = after["schemaVersion"], schema.int > (before["schemaVersion"]?.int ?? 0) { patch["schemaVersion"] = schema }
         for key in scalars {
             if let value = after[key], before[key] != value { patch[key] = value }
         }

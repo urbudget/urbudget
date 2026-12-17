@@ -85,6 +85,13 @@ describe("budget patches", () => {
     expect(applied.transactions[1]).toBe(base.transactions[1]);
     expect(applied.accounts).toBe(base.accounts);
   });
+  it("never lower the schema", () => {
+    const adopted = { ...base, schemaVersion: 3 };
+    expect(diff(base, adopted)?.schemaVersion).toBe(3);
+    // Undoing a change that adopted it keeps the newer schema.
+    expect(diff(adopted, { ...base, name: "Renamed" })).toEqual({ name: "Renamed" });
+    expect(apply(adopted, { schemaVersion: 2, name: "Renamed" }).schemaVersion).toBe(3);
+  });
   it("match the cases every client shares", () => {
     const shared = cases as unknown as {
       name: string;

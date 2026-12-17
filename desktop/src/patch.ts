@@ -76,8 +76,8 @@ const assignmentKey = (a: { month: string; categoryId: string }) =>
 export function diff(before: Budget, after: Budget): Patch | null {
   if (before === after) return null;
   const patch: Patch = {};
-  if (before.schemaVersion !== after.schemaVersion)
-    patch.schemaVersion = after.schemaVersion;
+  // The schema is a floor: a patch only ever raises it (format.rs).
+  if (after.schemaVersion > before.schemaVersion) patch.schemaVersion = after.schemaVersion;
   if (before.name !== after.name) patch.name = after.name;
   if (before.currency !== after.currency) patch.currency = after.currency;
   for (const key of collections) {
@@ -113,7 +113,8 @@ export function diff(before: Budget, after: Budget): Patch | null {
 /** Returns a new budget with `patch` applied; records it does not mention are reused. */
 export function apply(budget: Budget, patch: Patch): Budget {
   const next = { ...budget } as Record<string, unknown> & Budget;
-  if (patch.schemaVersion !== undefined) next.schemaVersion = patch.schemaVersion;
+  if (patch.schemaVersion !== undefined)
+    next.schemaVersion = Math.max(budget.schemaVersion, patch.schemaVersion);
   if (patch.name !== undefined) next.name = patch.name;
   if (patch.currency !== undefined) next.currency = patch.currency;
   if (patch.accounts) next.accounts = applyCollection(budget.accounts, patch.accounts);
