@@ -1,0 +1,9 @@
+# Inventory · review 2 fixes (storage and sync)
+
+One new Rust engine message for A2-F1. It is an English-keyed `t!` string, so the English text is its own key. No desktop, Android or iOS text changed. Until it is translated, `i18n::tests::every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used` lists this key in every language, beside the keys it already lists.
+
+Reused with the same meaning: “Update UrBudget to open this budget.” (`cloud/v2.rs` `decrypt`, after `UPDATE_REQUIRED: `), still the sync report's message for that budget, and the library rows' existing “Needs a newer UrBudget” and “Update UrBudget on this device to open this budget. Your other budgets stay available.” on each client.
+
+| Brief and surface | Source path and key | Action and draft English | Meaning and interaction | Substitutions and variants | Constraints |
+| --- | --- | --- | --- | --- | --- |
+| 01 · any edit, every client | `crates/urbudget-core/src/format.rs` (`newer_cloud_copy`), key = English | Add “A newer UrBudget changed this budget on another device. Update UrBudget on this device to edit it.” | Returned after the `UPDATE_REQUIRED: ` code when someone tries to change a budget whose cloud copy was saved by a newer UrBudget: a save, an edit, Undo or Redo, an import, a widget's purchase, or opening the budget from the library. Nothing was saved; the copy on this device is kept as it was until UrBudget is updated. Shown where the client shows a refused edit (desktop error line, iPhone alert, Android message), and as the refusal of Open. | None | Keep the `UPDATE_REQUIRED: ` prefix untranslated; clients match it and remove it before showing the message. Don't name a platform or a version: the other device may be any of them. “Update UrBudget” matches the library row's wording. |

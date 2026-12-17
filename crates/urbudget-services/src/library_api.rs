@@ -65,34 +65,38 @@ pub fn repair_local_catalog(catalog: &mut crate::budgets::Budgets) -> Result<(),
     Ok(())
 }
 
-/// Opens a budget's store, remembering in the library whether a newer UrBudget made it. Such a
-/// file is never opened for writing: `Store::read_only` is how it's shown.
+/// Opens a budget's store, remembering in the library whether a newer UrBudget made its file.
+/// Such a file is never opened for writing: `Store::read_only` is how it's shown. A budget whose
+/// cloud copy a newer UrBudget made opens with the library's hold on it (`Budgets::update_hold`),
+/// so sync can still read it but nothing writes it; that mark stays (plan 5.4).
 pub fn open_store(library: &mut crate::budgets::Budgets, path: &std::path::Path, id: &str) -> Result<Store, String> {
     match Store::open_budget(path, id) {
         Ok(store) => {
+            // This build opens the file, so it isn't newer any more. Only the file's mark goes.
             if library.update_required(id)? {
-                library.set_update_required(id, false)?;
+                library.set_newer_file(id, false)?;
             }
-            Ok(store.with_backup_preferences(library.data_dir()))
+            Ok(store.with_backup_preferences(library.data_dir()).with_update_hold(library.update_hold(id)?))
         }
         Err(error) => {
             if crate::format::is_update_required(&error) {
-                library.set_update_required(id, true)?;
+                library.set_newer_file(id, true)?;
             }
             Err(error)
         }
     }
 }
 
-/// The store of the budget the library had open, at launch. One a newer UrBudget made is left
-/// closed and remembered as needing the update, so the app still starts.
+/// The store of the budget the library had open, at launch. One a newer UrBudget made, its file
+/// or its cloud copy, is left closed and remembered as needing the update, so the app still
+/// starts and the copy here isn't opened for writing.
 pub fn open_current(library: &mut crate::budgets::Budgets) -> Result<Option<Store>, String> {
     let id = library.current().to_owned();
     if id.is_empty() {
         return Ok(None);
     }
     let path = library.database(&id)?;
-    if !path.is_file() {
+    if !path.is_file() || library.cloud_update_required(&id)? {
         library.clear_current()?;
         return Ok(None);
     }
@@ -195,6 +199,10 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
     let path = library.database(id)?;
     if !path.exists() {
         return Err("Download this budget before opening it.".into());
+    }
+    // A newer UrBudget's cloud copy: the copy here isn't opened for editing (plan 5.4).
+    if library.cloud_update_required(id)? {
+        return Err(crate::format::newer_cloud_copy());
     }
     let mut store = open_store(&mut library, &path, id)?;
     let snapshot = store.load_light()?;
@@ -418,6 +426,62 @@ mod responsiveness_tests {
         newer.pragma_update(None, "user_version", 3).unwrap();
         crate::block_on(runtime.dispatch("library_open", json!({"id": id}))).unwrap();
         assert!(!runtime.library.lock().update_required(&id).unwrap());
+    }
+    /// Plan 5.4 (review A2-F1): a budget whose cloud copy a newer UrBudget made. Its file here
+    /// opens fine, but the library's mark outlives every open and restart: the editor never
+    /// opens it, sync can read it, nothing writes it, and its row says it needs the update. Only
+    /// sync reading the cloud's copy again (`cloud::v2::decrypt_entry`) lets it go.
+    #[test]
+    fn a_budget_whose_cloud_copy_is_newer_stays_unwritable_until_sync_reads_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        let call = |runtime: &crate::runtime::Runtime, method: &str, p: Value| crate::block_on(runtime.dispatch(method, p));
+        let id = call(&runtime, "create_budget", json!({"budget": urbudget_core::test_support::sample()})).unwrap();
+        let id = id.as_str().unwrap().to_owned();
+        call(&runtime, "library_open", json!({"id": id})).unwrap();
+        let path = runtime.library.lock().database(&id).unwrap();
+        runtime.library.lock().set_update_required(&id, true).unwrap();
+        let listed = |runtime: &crate::runtime::Runtime| runtime.library.lock().list().into_iter().find(|b| b.id == id).unwrap();
+        assert!(listed(&runtime).update_required);
+        // In this session the open budget is read, not written; upkeep posts nothing.
+        let loaded = call(&runtime, "load_budget", json!({})).unwrap();
+        let mut budget = loaded["budget"].clone();
+        budget["name"] = json!("Edited on a stale copy");
+        let refused = call(&runtime, "save_budget", json!({"budget": budget, "expectedToken": loaded["token"]})).unwrap_err();
+        assert!(crate::format::is_update_required(&refused), "{refused}");
+        let steps = json!({"expectedToken": loaded["token"], "month": "2026-10", "steps": [{"patch": {"name": "Stale"}}]});
+        assert!(crate::format::is_update_required(&call(&runtime, "edit_budget", steps).unwrap_err()));
+        let upkeep = call(&runtime, "apply_due_schedules", json!({"through": "2026-10-21", "ackOnly": true})).unwrap();
+        assert_eq!(upkeep["token"], loaded["token"]);
+        let revision = |path: &std::path::Path| Store::existing_status(path, "").unwrap().revision;
+        let saved = revision(&path);
+        drop(runtime);
+
+        // Restarted: the app starts with nothing open, and the row still says so.
+        let runtime = crate::runtime::Runtime::new(folder.path()).expect("the app starts");
+        assert!(runtime.db.store().is_err(), "the stale copy isn't open for writing");
+        assert!(runtime.library.lock().current().is_empty());
+        assert!(runtime.library.lock().cloud_update_required(&id).unwrap());
+        assert!(listed(&runtime).update_required);
+        let refused = call(&runtime, "library_open", json!({"id": id})).unwrap_err();
+        assert!(crate::format::is_update_required(&refused), "{refused}");
+        // Sync still reads the copy here, which can't be written either.
+        let held = with_store(&runtime.db, &runtime.library, &id, |s| {
+            let (budget, status) = s.saved()?;
+            Ok((s.update_held(), s.save(&budget, &status.token).unwrap_err()))
+        })
+        .unwrap();
+        assert!(held.0 && crate::format::is_update_required(&held.1), "{held:?}");
+        assert!(runtime.library.lock().cloud_update_required(&id).unwrap(), "opening it for sync kept the mark");
+        assert_eq!(revision(&path), saved, "nothing was written");
+
+        // Sync reads the cloud's copy: the budget opens and saves again.
+        runtime.library.lock().set_update_required(&id, false).unwrap();
+        assert!(!listed(&runtime).update_required);
+        let opened = call(&runtime, "library_open", json!({"id": id})).unwrap();
+        let mut budget = opened["budget"].clone();
+        budget["name"] = json!("Edited after the update");
+        call(&runtime, "save_budget", json!({"budget": budget, "expectedToken": opened["token"]})).unwrap();
     }
     fn call_create(runtime: &crate::runtime::Runtime) {
         let budget = urbudget_core::test_support::sample();
