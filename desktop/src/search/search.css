@@ -1,0 +1,309 @@
+/* Search UrBudget on the desktop (Request 57): the launchers, the dialog and its rows. Logical
+   properties throughout, so Arabic mirrors without its own rules. */
+
+/* The sidebar's field, between the top controls and the list; the top row's where there's no sidebar. */
+.search-launcher {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  margin: 8px 0 4px;
+  padding: 0 8px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  cursor: text;
+}
+.search-launcher:hover {
+  color: var(--text-2);
+}
+.search-launcher:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.search-launcher-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.search-launcher kbd {
+  flex: none;
+  padding: 0 5px;
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+/* Collapsed: a magnifier centred in the 52 px rail. */
+.search-launcher-icon {
+  flex: none;
+  align-self: center;
+  margin: 8px 0 2px;
+}
+.search-launcher-top {
+  width: min(320px, 100%);
+  margin: 0;
+}
+/* First run and the empty library: a fixed row at the top, as the app shell's title bar sits. */
+.search-top-row {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  padding: 8px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+/* macOS: inside the custom title bar, after the drag region and clear of the window buttons. */
+.titlebar-actions .search-launcher-top {
+  width: 240px;
+  height: 26px;
+}
+
+/* The dialog: centred near the top. */
+.search-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: max(48px, 12vh) 16px 24px;
+  background: var(--scrim);
+  animation: shade-in 0.12s var(--ease);
+}
+.search-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  max-height: calc(100vh - 96px);
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl, 12px);
+  box-shadow: var(--shadow-lg);
+}
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 16px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  background: none;
+  border: none;
+  outline: none;
+  box-shadow: none;
+}
+.search-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px 0;
+}
+.search-scopes [role="tab"] {
+  padding: 3px 10px;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.search-scopes [role="tab"].active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.search-scopes [role="tab"]:focus-visible,
+.search-chip-remove:focus-visible,
+.search-related:focus-visible,
+.search-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.search-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px 0;
+}
+.search-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 9px;
+  font-size: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.search-chip-remove {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.search-interpretation,
+.search-state {
+  margin: 8px 16px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.search-grid {
+  flex: 1;
+  min-height: 0;
+  margin-top: 6px;
+  padding: 0 6px 8px;
+  overflow-y: auto;
+}
+.search-section-title {
+  padding: 10px 10px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.search-row {
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--radius);
+}
+.search-row.active {
+  background: var(--accent-soft);
+}
+.search-row.inactive .search-title {
+  color: var(--muted);
+}
+.search-main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+.search-title {
+  min-width: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+.search-detail {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+}
+.search-amount {
+  margin-inline-start: auto;
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.search-answer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+.search-answer-sentence {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+.search-answer + .icon-button {
+  align-self: center;
+}
+.search-partial,
+.search-memo {
+  color: var(--muted);
+}
+.search-memo {
+  font-style: italic;
+}
+.search-more,
+.search-related-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.search-related-link {
+  padding-inline-start: 18px;
+}
+[dir="rtl"] .search-related-link .flip-rtl {
+  transform: scaleX(-1);
+}
+.search-related-cell {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding-inline-end: 8px;
+}
+.search-related {
+  font-size: 12px;
+}
+.search-prompt .search-main {
+  cursor: default;
+}
+/* While amounts are hidden and the window is in the background: nothing of search shows. */
+.search-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--surface);
+}
+
+/* A destination's control, marked a moment when search brings it into view. */
+.search-highlight {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+  transition: outline-color 0.6s var(--ease);
+}
+/* Anchors wrapped around a setting row keep the row's look. */
+.search-anchor {
+  display: contents;
+}
+.panel > .search-anchor > .setting-row {
+  border-top: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-shade {
+    animation: none;
+  }
+}
+.setting-list > .search-anchor:not(:first-child) > .setting-row {
+  border-top: 1px solid var(--border);
+}

@@ -1824,14 +1824,18 @@ fn merge_inner(
             budget = local.clone();
         }
     }
-    // Distinct feature additions on two plain copies meet at the schema both need.
-    // At the newest schema already, the content can't raise it: nothing more to read.
-    let at = crate::format::floor(
-        original_local.schema_version.max(original_remote.schema_version),
-        budget.schema_version,
-        crate::format::DEFAULT_BUDGET_SCHEMA,
-    );
-    budget.schema_version = if at >= crate::format::MAX_BUDGET_SCHEMA { at } else { at.max(crate::format::required_schema(&budget)) };
+    // Distinct feature additions on two plain copies meet at the schema both need. Whatever the
+    // result, it never says less than the newer of the two versions (plan 5.2: no downgrade
+    // through a merge). At the newest schema already, the content can't raise it.
+    let floor = |budget: &Budget| {
+        let at = crate::format::floor(
+            original_local.schema_version.max(original_remote.schema_version),
+            budget.schema_version,
+            crate::format::DEFAULT_BUDGET_SCHEMA,
+        );
+        if at >= crate::format::MAX_BUDGET_SCHEMA { at } else { at.max(crate::format::required_schema(budget)) }
+    };
+    budget.schema_version = floor(&budget);
     if cx.conflicts.is_empty() {
         // The accepted graph is checked before anything is saved or published: the budget's
         // own rules, then loan records against what either version already had.
@@ -1865,6 +1869,9 @@ fn merge_inner(
             } else {
                 local.clone()
             };
+            // The version kept whole keeps the floor too: this device's plain copy chosen over an
+            // upgraded cloud copy is saved and uploaded at the cloud's schema.
+            budget.schema_version = floor(&budget);
         }
     }
     Ok(Merged {
@@ -1961,6 +1968,39 @@ mod tests {
             assert_eq!(stale.conflicts.len(), 1);
             assert_eq!(stale.conflicts[0].key, conflict.key);
             assert_ne!(stale.conflicts[0].fingerprint, conflict.fingerprint);
+        }
+    }
+
+    /// Plan 5.2 (review A2-F2): a whole version kept over the other never goes below the newer
+    /// of the two formats, whichever side was upgraded and whichever side is kept. The content
+    /// is the kept version's, only its schema is raised.
+    #[test]
+    fn a_whole_version_kept_after_review_keeps_the_newer_schema() {
+        let mut b = base();
+        b.categories.push(Category { id: "spare".into(), name: "Spare".into(), ..b.categories[0].clone() });
+        let (mut local, mut remote) = (b.clone(), b.clone());
+        local.categories.retain(|c| c.id != "spare");
+        remote.extra.insert("payees".into(), json!([{"id":"merchant", "name":"Merchant", "categoryId":"spare"}]));
+        local.categories[1].id = "local-payment".into();
+        remote.categories[1].id = "remote-payment".into();
+        for upgraded in ["local", "cloud"] {
+            let (mut local, mut remote) = (local.clone(), remote.clone());
+            let side = if upgraded == "local" { &mut local } else { &mut remote };
+            side.extra.insert("subcategories".into(), json!([{"id":"sc-coffee","categoryId":"food","name":"Coffee"}]));
+            crate::format::raise_to_floor(side, 2);
+            assert_eq!(local.schema_version.max(remote.schema_version), 3);
+            let asked = merge_reviewed(Some(&b), &local, &remote, &ReviewedChoices::new()).unwrap();
+            let [conflict] = asked.conflicts.as_slice() else { panic!("{:?}", asked.conflicts) };
+            assert_eq!(conflict.key, "budget/validation");
+            assert_eq!(asked.budget.schema_version, 3, "{upgraded} upgraded, unanswered");
+            for (kept, expected) in [("local", &local), ("cloud", &remote)] {
+                let choice = ReviewedChoice { side: kept.into(), fingerprint: conflict.fingerprint.clone() };
+                let resolved = merge_reviewed(Some(&b), &local, &remote, &[(conflict.key.clone(), choice)].into()).unwrap();
+                assert!(resolved.conflicts.is_empty());
+                assert_eq!(resolved.budget.schema_version, 3, "{upgraded} upgraded, {kept} kept");
+                assert_eq!(Budget { schema_version: expected.schema_version, ..resolved.budget.clone() }, *expected);
+                crate::domain::validate(&resolved.budget).unwrap();
+            }
         }
     }
 

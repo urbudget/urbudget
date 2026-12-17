@@ -13,6 +13,10 @@ use serde_json::{Map, Value};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -274,6 +278,21 @@ pub struct Store {
     /// The draft `commit_history` commits is a window's Undo or Redo: its history as it was, so
     /// lines it restores are not checked as new choices.
     replaying: bool,
+    /// Set while a newer UrBudget's cloud copy holds this budget (`Budgets::update_hold`, plan
+    /// 5.4): shared with the library, so a sync pass that finds such a copy stops every write at
+    /// once, and the one that can read it again lets them through.
+    update_hold: Option<Arc<AtomicBool>>,
+}
+
+/// Refuses a write while `hold` is set: this budget's copy here is behind a cloud copy only a
+/// newer UrBudget can read, so nothing may change it. Checked before an edit and again under its
+/// write transaction.
+fn check_hold(hold: &Option<Arc<AtomicBool>>) -> Result<()> {
+    if hold.as_ref().is_some_and(|h| h.load(Ordering::SeqCst)) {
+        Err(format::newer_cloud_copy())
+    } else {
+        Ok(())
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -720,6 +739,7 @@ impl Store {
             approval: None,
             review_day: None,
             replaying: false,
+            update_hold: None,
         })
     }
 
@@ -751,6 +771,20 @@ impl Store {
     pub fn with_backup_preferences(mut self, data_dir: &Path) -> Self {
         self.backup_preferences = data_dir.join("backup-settings.json");
         self
+    }
+
+    /// The library's hold on this budget (`Budgets::update_hold`): while it is set every write is
+    /// refused with `UPDATE_REQUIRED:` and scheduled posting waits.
+    pub fn with_update_hold(mut self, hold: Arc<AtomicBool>) -> Self {
+        self.update_hold = Some(hold);
+        self
+    }
+    /// Whether a newer UrBudget's cloud copy holds this budget now: it can be read, not changed.
+    pub fn update_held(&self) -> bool {
+        check_hold(&self.update_hold).is_err()
+    }
+    pub(crate) fn check_update_hold(&self) -> Result<()> {
+        check_hold(&self.update_hold)
     }
 
     /// Migrates the old web preference once. Later launches use the native policy even when
@@ -1215,6 +1249,7 @@ impl Store {
             path,
             id,
             cache,
+            update_hold,
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
@@ -1226,6 +1261,7 @@ impl Store {
             return Err(t!("CONFLICT: The database changed. Your edits are safe in the recovery draft. Fetch the database or export your draft before continuing."));
         }
         check_versions(&tx)?;
+        check_hold(update_hold)?;
         if patch.is_empty() && !cache.heavy_dirty {
             return Ok(current);
         }
@@ -1652,6 +1688,7 @@ impl Store {
             return Err(t!("CONFLICT: The database changed. Your edits are safe in the recovery draft. Fetch the database or export your draft before continuing."));
         }
         check_versions(&tx)?;
+        check_hold(&self.update_hold)?;
         if schema > file {
             adopt(&tx, schema)?;
         }
@@ -1788,6 +1825,7 @@ impl Store {
             path,
             id,
             cache,
+            update_hold,
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
@@ -1805,6 +1843,7 @@ impl Store {
             ));
         }
         check_versions(&tx)?;
+        check_hold(update_hold)?;
         if schema > file {
             adopt(&tx, schema)?;
         }
@@ -1908,6 +1947,7 @@ impl Store {
             path,
             id,
             cache,
+            update_hold,
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
@@ -1923,6 +1963,7 @@ impl Store {
             ));
         }
         check_versions(&tx)?;
+        check_hold(update_hold)?;
         if tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared')",
@@ -2017,11 +2058,16 @@ impl Store {
                 "Save your changes before posting scheduled transactions."
             ));
         }
+        // While a newer UrBudget's cloud copy holds the budget, nothing is posted (plan 5.4): what
+        // comes due waits for the update, and the window's upkeep isn't told of a refusal.
+        let held = self.update_held();
         let cache = self.cache()?;
         let mut next = cache.persisted.clone();
         // Transactions dated ahead are scheduled ones; then whatever is due is entered.
-        crate::schedules::schedule_future(&mut next, through)?;
-        crate::schedules::apply(&mut next, through, None, None, false)?;
+        if !held {
+            crate::schedules::schedule_future(&mut next, through)?;
+            crate::schedules::apply(&mut next, through, None, None, false)?;
+        }
         if next != cache.persisted {
             let previous = std::mem::replace(&mut cache.draft, next);
             match self.commit(expected_token) {

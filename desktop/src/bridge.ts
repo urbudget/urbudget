@@ -31,6 +31,7 @@ import type { Approval, Review } from "./EditReview";
 import type { UnderfundedPreview } from "./quickAssignLimit";
 import type { ForecastTreatment } from "./forecastTreatment";
 import type { PayeeChoices } from "./payeeChoice";
+import type { RegisterMatches, RegisterPrepared, RegisterQuery } from "./registerReads";
 import type { SubcategoryRequest } from "./reports/subcategoryBreakdown";
 import type { Attention, ClientAttentionState, NeedsCategory } from "./needsCategory";
 export const desktop = isTauri();
@@ -122,6 +123,10 @@ export const read = <T>(budget: Budget, command: string, args: Record<string, un
     signal?.throwIfAborted();
     return result;
   });
+/** `read`, with the draft's patch under another argument name (search_refresh's `draftPatch`, whose
+ * own `patch` is something else). Ordered with draft writes in the same queue. Request 57. */
+export const readAs = <T>(budget: Budget, command: string, args: Record<string, unknown>, draftKey: string) =>
+  queue(async () => invoke<T>(command, { ...args, [draftKey]: await relative(budget) }));
 /** Runs a command that returns a patch, and applies it to `budget`. For feature modules. */
 export const change = (budget: Budget, command: string, args: Record<string, unknown>) =>
   queue(async () => {
@@ -388,6 +393,12 @@ export const api = {
     change(budget, "budget_action", { action }),
   /** Which category each editor fills in for a payee, for this revision (payeeChoice.ts). */
   payeeChoices: (budget: Budget, signal?: AbortSignal) => read<PayeeChoices>(budget, "payee_choices", {}, signal),
+  /** The register's matcher index for this revision of the draft (registerReads.ts): in the queue. */
+  registerPrepare: (budget: Budget, signal?: AbortSignal) => read<RegisterPrepared>(budget, "register_prepare", {}, signal),
+  /** A query on a prepared index, outside the queue: typing never waits for a save. */
+  registerQuery: (handle: string, query: RegisterQuery, account: string, today: string) =>
+    invoke<RegisterMatches>("register_query", { handle, query, account, today }),
+  registerRelease: (handle: string) => invoke<null>("register_release", { handle }),
   /** An expense's reimbursements, what's left to come back, and money in that could be it. */
   reimbursement: (budget: Budget, expenseId: string, signal?: AbortSignal) =>
     read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),

@@ -25,6 +25,8 @@ pub struct Runtime {
     /// The phones' anonymous usage counts (usage.rs); the desktop keeps its own in its window.
     pub usage: crate::usage::Usage,
     history: Mutex<HashMap<String, History>>,
+    /// The register's prepared indexes (`register_*`; search::register, Request 57).
+    pub register: urbudget_core::search::register::RegisterReads,
     commands: tokio::sync::Mutex<()>,
     bank_commands: tokio::sync::Mutex<()>,
 }
@@ -1005,6 +1007,32 @@ mod tests {
     }
 
     #[test]
+    fn register_reads_are_independent_of_the_commands_queue() {
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        crate::block_on(async {
+            let _commit_queue = runtime.commands.lock().await;
+            let wait = std::time::Duration::from_secs(1);
+            let prepared = tokio::time::timeout(wait, runtime.dispatch("register_prepare", json!({"expectedToken": token})))
+                .await.expect("register_prepare waited for the command queue").unwrap();
+            assert_eq!(prepared["revision"], json!(token));
+            let ids = prepared["ids"].as_array().unwrap().clone();
+            assert!(!ids.is_empty());
+            let params = json!({"handle": prepared["handle"], "query": {"text": ""}, "account": "", "today": "2026-12-17"});
+            let all = tokio::time::timeout(wait, runtime.dispatch("register_query", params))
+                .await.expect("register_query waited for the command queue").unwrap();
+            assert_eq!(all["count"], json!(ids.len()));
+            tokio::time::timeout(wait, runtime.dispatch("register_release", json!({"all": true})))
+                .await.expect("register_release waited for the command queue").unwrap();
+            assert_eq!(runtime.register.open_handles(), 0);
+        });
+        // A stale revision is refused, as query_budget refuses it.
+        let saved = call(&runtime, "edit_budget", memo_edit("Moved on", &token)).unwrap();
+        assert_eq!(call(&runtime, "register_prepare", json!({"expectedToken": token})).unwrap_err(), STALE);
+        call(&runtime, "register_prepare", json!({"expectedToken": saved["token"]})).unwrap();
+    }
+
+    #[test]
     fn query_refuses_a_stale_expected_token() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, token) = budget_with_a_purchase(folder.path());
@@ -1124,6 +1152,7 @@ impl Runtime {
             data_dir: data_dir.to_path_buf(),
             usage,
             history: Mutex::default(),
+            register: Default::default(),
             commands: tokio::sync::Mutex::new(()),
             bank_commands: tokio::sync::Mutex::new(()),
         })
@@ -1426,7 +1455,7 @@ impl Runtime {
         // Sync owns its own operation lock and checks Store revisions after every download.
         // Do not hold the UI command queue over that network wait: an offline sync must never
         // make local budgeting wait for the HTTP timeout.
-        let independent = method.starts_with("account_") || method.starts_with("billing_") || method.starts_with("sync_") || method.starts_with("library_") || method.starts_with("editor_") || matches!(method,
+        let independent = method.starts_with("account_") || method.starts_with("billing_") || method.starts_with("sync_") || method.starts_with("library_") || method.starts_with("editor_") || method.starts_with("register_") || matches!(method,
             "set_language" | "host_events" | "native_budget_status" | "query_budget" | "database_status" | "cloud_status" | "sync_status" | "assistant_stop" | "assistant_cancel_sign_in" | "assistant_status" | "assistant_thread" | "assistant_threads" |
             "assistant_sign_in" | "assistant_sign_out" | "assistant_foreground" | "assistant_settings" | "assistant_set_key" | "assistant_forget_key" | "assistant_models" | "assistant_report_reply" | "assistant_sms_poll" | "assistant_sms_cancel" | "assistant_sms_lanes" | "assistant_phone_reply" |
             "simplefin_status" | "simplefin_connect" | "simplefin_accounts" | "simplefin_disconnect" | "simplefin_open" | "simplefin_sync" |
@@ -1468,6 +1497,20 @@ impl Runtime {
             "edit_preview" => self.edit_preview(&p),
             "history_peek" => self.history_peek(p["redo"].as_bool().unwrap_or(false), &p),
             "query_budget" => self.query_budget(&p),
+            // The register's matcher (docs/plans/2026-12-17-search-review/register-contract.md):
+            // an index per revision, read outside the store's lock and the command queue.
+            "register_prepare" => {
+                let expected = optional::<String>(&p, "expectedToken")?;
+                // The guard ends with this statement: indexing never holds up an edit.
+                let (budget, token) = {
+                    let mut store = self.db.store()?;
+                    let budget = store.working_copy(expected.as_deref())?;
+                    (budget, store.status()?.token)
+                };
+                Ok(self.register.prepare(&budget, &token))
+            }
+            "register_query" => self.register.query(&p),
+            "register_release" => { self.register.release(&p); Ok(Value::Null) }
             // The rows as stored, heavy extras and all. `load_budget` resets the draft, which would
             // hide any drift between the two from a test looking for it.
             "saved_budget" => {

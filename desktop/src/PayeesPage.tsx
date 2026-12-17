@@ -16,6 +16,7 @@ import { Cols, tableWidth, useColumns } from "./ui/columns";
 import { id, type Budget, type Transaction } from "./types";
 import { formatCount, list as listOf, t, tn } from "./i18n";
 import "./pages.css";
+import { SearchEverywhere } from "./search/SearchHost";
 
 type Props = {
   budgetId?: string;
@@ -223,9 +224,10 @@ function PayeeManager({ budgetId = "", budget, transform, undo, payees }: Props 
       <section className="payee-list panel flush" aria-label={t("Payees")}>
         <label className="search">
           <Search size={15} />
-          <input aria-label={t("Search payees")} placeholder={t("Search payees")} value={search} onChange={(e) => setSearch(e.target.value)}
+          <input aria-label={t("Search payees")} placeholder={t("Search payees")} value={search} onChange={(e) => setSearch(e.target.value)} data-local-search
             onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); list.current?.focus(); } }} />
         </label>
+        <SearchEverywhere text={search} />
         <ul ref={list} role="listbox" aria-label={t("Payee list")} tabIndex={0}
           aria-activedescendant={activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
           onKeyDown={(e) => {

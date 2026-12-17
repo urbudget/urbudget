@@ -13,3 +13,9 @@ beforeEach(async () => {
   const [{ standInPayeeChoices }, { engineChoices }] = await Promise.all([import("./payeeChoice"), import("./payeeChoice.fixture")]);
   standInPayeeChoices(engineChoices);
 });
+// The register's matcher too (registerQuery.fixture.ts): Rust's rules over the test's budget,
+// answered at once. A test can stand in one that answers later.
+beforeEach(async () => {
+  const [{ standInRegisterReads }, { registerStandIn }] = await Promise.all([import("./registerReads"), import("./registerQuery.fixture")]);
+  standInRegisterReads(registerStandIn());
+});

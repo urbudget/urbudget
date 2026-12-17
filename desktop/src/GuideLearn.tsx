@@ -27,6 +27,7 @@ import {
 import { SlowSpinner, useToast } from "./ui";
 import { msg, t } from "./i18n";
 import { today, type Budget } from "./types";
+import { SearchEverywhere } from "./search/SearchHost";
 
 /**
  * Opens the practice budget, making it first when there's none (or it was deleted), and
@@ -82,11 +83,12 @@ function Glossary({ learn, openLesson, focus = false }: { learn: Learn; openLess
     <div className="guide-glossary">
       <label className="guide-search">
         <Search size={15} aria-hidden />
-        <input autoFocus={focus} type="search" placeholder={t("Search the glossary")} aria-label={t("Search the glossary")} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input autoFocus={focus} type="search" placeholder={t("Search the glossary")} aria-label={t("Search the glossary")} value={query} onChange={(e) => setQuery(e.target.value)} data-local-search />
       </label>
+      <SearchEverywhere text={query} />
       <dl className="guide-terms">
         {shown.map((term) => (
-          <div key={term.id}>
+          <div key={term.id} data-search-anchor={`learn.term:${term.id}`} tabIndex={-1}>
             <dt>{term.term}</dt>
             <dd>
               {term.text}{" "}

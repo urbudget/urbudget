@@ -14,7 +14,11 @@
  *   the text and chips match (See all). With no ids, text or chips it is an empty view, never the
  *   whole register.
  */
+import { READY_TO_ASSIGN } from "./ui";
+import { subcategoryIndex } from "./categories";
 import type { RegisterFilter } from "./Register";
+import type { QueryTerm } from "./registerReads";
+import type { Budget } from "./types";
 
 /** Search's filter chips (contract `FilterChip`), as the engine sends them. */
 export type HandoffChip =
@@ -70,4 +74,54 @@ export function registerHandoff(handoff: RegisterHandoff): RegisterOpen {
 export function openRegisterHandoff(handoff: RegisterHandoff, open: (accountId: string, filter: RegisterFilter) => void) {
   const { accountId, filter } = registerHandoff(handoff);
   open(accountId, filter);
+}
+
+/**
+ * Search's chips as the register's own filters: terms its search bar shows, and the days of a
+ * date chip. Names come from the budget, so the chips read as the register's do.
+ */
+export function handoffFilters(chips: HandoffChip[], b: Budget): { terms: QueryTerm[]; from?: string; to?: string } {
+  const terms: QueryTerm[] = [];
+  let from: string | undefined;
+  let to: string | undefined;
+  const children = subcategoryIndex(b);
+  for (const c of chips)
+    switch (c.kind) {
+      case "dateRange":
+        [from, to] = [c.from, c.to];
+        break;
+      case "account":
+        terms.push({ field: "account", id: c.accountId, value: b.accounts.find((a) => a.id === c.accountId)?.name ?? c.accountId });
+        break;
+      case "category": {
+        const value = c.categoryId === READY_TO_ASSIGN ? "Unassigned" : (b.categories.find((x) => x.id === c.categoryId)?.name ?? c.categoryId);
+        const child = c.subcategoryId ? children.get(c.subcategoryId) : undefined;
+        terms.push({
+          field: "category",
+          id: c.categoryId,
+          value,
+          ...(c.plain ? { subcategory: { mode: "none" as const } } : c.subcategoryId ? { subcategory: { mode: "id" as const, id: c.subcategoryId }, detail: child?.name ?? c.subcategoryId } : {}),
+        });
+        break;
+      }
+      case "payeeIs":
+        terms.push({ field: "payee", value: c.payee, exact: true });
+        break;
+      case "inflow":
+      case "outflow":
+      case "split":
+      case "transfer":
+        terms.push({ field: "kind", value: c.kind });
+        break;
+      case "needsCategory":
+        terms.push({ field: "categorization", value: "needed" });
+        break;
+      case "unapproved":
+        terms.push({ field: "approval", value: "needed" });
+        break;
+      case "flagged":
+        terms.push({ field: "flag", value: "any" });
+        break;
+    }
+  return { terms, from, to };
 }

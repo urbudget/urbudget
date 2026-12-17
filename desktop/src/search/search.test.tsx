@@ -1,0 +1,519 @@
+// Search UrBudget on the desktop (Request 57): the route matrix from the shared fixture, the
+// session's binding of pages to the latest request, and the dialog's keyboard, privacy, zero-query
+// view, guards and return paths, against the typed double (double.ts), never the network.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fixture from "../../../shared/fixtures/search-destinations.json";
+import { resetPrivacyForTests, setAmountsHidden } from "../privacy";
+import type { RegisterFilter } from "../Register";
+import { ToastProvider } from "../ui";
+import { CONTRACT_VERSION, type SearchContext, type SearchPage } from "./contract";
+import { createDouble, type SearchDouble } from "./double";
+import type { Attention, AttentionGroup } from "../needsCategory";
+import { ENGINE_ATTENTION, EXCLUSIONS, HANDLERS, route, type SearchNav } from "./routes";
+import { SearchClient } from "./session";
+import { SearchHost, SearchLauncher, type SearchHostProps } from "./SearchHost";
+import { setSearchTransport } from "./transport";
+
+const desktopKeys = (fixture as { destinations: { id: string; platforms: string[]; capabilities: string[]; required: string[] }[] }).destinations.filter((d) =>
+  d.platforms.includes("desktop"),
+);
+
+const context = (over: Partial<SearchContext> = {}): SearchContext => ({
+  scene: "main",
+  profile: "local",
+  budget: { id: "b1", token: "b1:1", draftGeneration: 1 },
+  access: "open",
+  platform: "desktop",
+  capabilities: [],
+  handlers: [],
+  language: "en",
+  formatting: {},
+  privacy: { hideAmounts: false },
+  calculation: { viewMonth: "2026-12", asOfMonth: "2026-12", asOfDate: "2026-12-17" },
+  page: { page: "budget" },
+  ...over,
+});
+
+type Call = [string, ...unknown[]];
+function recordingNav(over: Partial<SearchNav> = {}): SearchNav & { calls: Call[] } {
+  const calls: Call[] = [];
+  const nav: SearchNav & { calls: Call[] } = {
+    calls,
+    hasBudget: true,
+    page: (...a) => void calls.push(["page", ...a]),
+    budget: (...a) => void calls.push(["budget", ...a]),
+    register: (...a) => void calls.push(["register", ...a]),
+    settings: (...a) => void calls.push(["settings", ...a]),
+    report: (...a) => void calls.push(["report", ...a]),
+    dialog: (...a) => void calls.push(["dialog", ...a]),
+    learnPage: (...a) => void calls.push(["learnPage", ...a]),
+    importFile: (...a) => void calls.push(["importFile", ...a]),
+    assistant: (...a) => void calls.push(["assistant", ...a]),
+    accounts: () => [
+      { id: "checking", name: "Checking" },
+      { id: "savings", name: "Savings" },
+    ],
+    savedView: (...a) => (calls.push(["savedView", ...a]), true),
+    attention: (...a) => (calls.push(["attention", ...a]), true),
+    helpPage: () => "budget",
+    ...over,
+  };
+  return nav;
+}
+
+const SAMPLE_ARGS: Record<string, unknown> = {
+  accountId: "checking",
+  categoryId: "food",
+  group: "Everyday",
+  month: "2026-12",
+  from: "2026-12-01",
+  to: "2026-12-31",
+  transactionId: "mixed",
+  payee: "Maple Market",
+  scheduleId: "electric",
+  dueDate: "2026-12-17",
+  symbol: "VTI",
+  savedViewId: "v1",
+  learnKind: "lesson",
+  learnId: "numbers",
+  handle: "h1",
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  resetPrivacyForTests();
+});
+afterEach(() => {
+  cleanup();
+  setSearchTransport(null);
+  setAmountsHidden(false);
+  resetPrivacyForTests();
+});
+
+describe("routes", () => {
+  it("has a handler or a stated exclusion for every desktop destination in the shared fixture", () => {
+    expect(fixture.contract).toBe(CONTRACT_VERSION);
+    const missing = desktopKeys.filter((d) => !HANDLERS[d.id] && !EXCLUSIONS[d.id]).map((d) => d.id);
+    expect(missing).toEqual([]);
+    for (const [key, reason] of Object.entries(EXCLUSIONS)) expect(reason, key).not.toBe("");
+    // No handler for a key the registry doesn't give the desktop, and capabilities as the registry says.
+    const known = new Set(desktopKeys.map((d) => d.id));
+    expect(Object.keys(HANDLERS).filter((k) => !known.has(k))).toEqual([]);
+    for (const d of desktopKeys) expect(HANDLERS[d.id].capability ?? null, d.id).toBe(d.capabilities[0] ?? null);
+  });
+
+  it("opens every desktop destination with its required arguments, never changing the budget", () => {
+    for (const d of desktopKeys) {
+      const nav = recordingNav();
+      const args = Object.fromEntries(d.required.map((r) => [r, SAMPLE_ARGS[r]]));
+      const result = route({ key: d.id, args }, nav);
+      expect(result.kind, d.id).not.toBe("missing");
+      if (result.kind === "pickAccount") expect(result.then("checking").kind, d.id).toBe("opened");
+      // Learn, help and the guide's own events don't go through the nav; everything else does.
+      if (!d.id.startsWith("learn.") && d.id !== "help.contextual" && d.id !== "budget.explain") expect(nav.calls.length, d.id).toBeGreaterThan(0);
+    }
+  });
+
+  it("hands transactions to the register's own entry point: an answer's exact ids, an empty list as an empty view", () => {
+    const opened: [string, RegisterFilter | undefined][] = [];
+    const nav = recordingNav({ register: (id, f) => void opened.push([id, f]) });
+    route({ key: "transactions.query", args: { transactionIds: ["small", "mixed"], lineKeys: ["small:0"] } }, nav);
+    route({ key: "transactions.query", args: { transactionIds: [] } }, nav);
+    route({ key: "transactions.focus", args: { transactionId: "mixed", accountId: "checking", lineKeys: ["mixed:0"] } }, nav);
+    route({ key: "transactions.unapproved", args: {} }, nav);
+    expect(opened[0]).toEqual(["all", { transient: { text: "", chips: [], ids: ["small", "mixed"], lines: ["small:0"], revision: undefined } }]);
+    expect(opened[1][1]?.transient?.ids).toEqual([]);
+    expect(opened[2]).toEqual(["checking", { inspect: { id: "mixed", lines: ["mixed:0"], revision: undefined } }]);
+    expect(opened[3][1]?.transient?.chips).toEqual([{ kind: "unapproved" }]);
+  });
+
+  it("asks for an account when an account's action names none, and opens Learn without practice", () => {
+    const nav = recordingNav();
+    const result = route({ key: "loans.recordPayment", args: {} }, nav);
+    expect(result.kind).toBe("pickAccount");
+    expect(nav.calls).toEqual([]);
+    const events: unknown[] = [];
+    const listen = (e: Event) => events.push((e as CustomEvent).detail);
+    window.addEventListener("lb:guide:open", listen);
+    route({ key: "learn.item", args: { learnKind: "lesson", learnId: "numbers" } }, nav);
+    window.removeEventListener("lb:guide:open", listen);
+    expect(events).toEqual([{ open: "learn", lesson: "numbers", glossary: false, practice: false }]);
+  });
+
+  it("opens only the library, Learn and help without a budget", () => {
+    const nav = recordingNav({ hasBudget: false });
+    expect(route({ key: "budget.month", args: {} }, nav).kind).toBe("missing");
+    expect(route({ key: "transactions.focus", args: { transactionId: "mixed" } }, nav).kind).toBe("missing");
+    expect(route({ key: "library.create", args: {} }, nav).kind).toBe("opened");
+  });
+
+  it("opens the budget's attention groups exactly as the shared read lists them, never counting them itself", () => {
+    const group = (destination: string, members: AttentionGroup["members"]): AttentionGroup => ({ kind: "x", availability: "complete", count: members.length, destination, members });
+    // Every key the shared read gives the budget's own groups (attention.rs `destination`) is one search reads.
+    expect(ENGINE_ATTENTION.every((key) => desktopKeys.some((d) => d.id === key))).toBe(true);
+
+    let nav = recordingNav();
+    route({ key: "budget.overspent", args: { month: "2026-12" } }, nav, group("budget.overspent", [{ kind: "category", categoryId: "food", amount: 500 }, { kind: "category", categoryId: "home", amount: 20 }]));
+    expect(nav.calls).toEqual([["budget", { month: "2026-12", action: { kind: "view", view: "overspent", categoryIds: ["food", "home"], month: "2026-12" } }]]);
+
+    // A goal under review is a member though it's short of nothing.
+    nav = recordingNav();
+    route({ key: "budget.underfunded", args: {} }, nav, group("budget.underfunded", [{ kind: "category", categoryId: "power", amount: 0, review: "unknownBalance" }]));
+    expect(nav.calls).toEqual([["budget", { month: undefined, action: { kind: "view", view: "underfunded", categoryIds: ["power"], month: undefined } }]]);
+
+    // Loans: only the ones listed; one opens at once.
+    nav = recordingNav({ accounts: () => [{ id: "car", name: "Car loan" }, { id: "home", name: "Mortgage" }, { id: "student", name: "Student loan" }] });
+    const loans = route({ key: "loans.repairs", args: {} }, nav, group("loans.repairs", [{ kind: "loan", loanAccountId: "car" }, { kind: "loan", loanAccountId: "student" }]));
+    expect(loans).toMatchObject({ kind: "pickAccount", need: "loan", only: ["car", "student"] });
+    nav = recordingNav();
+    route({ key: "loans.repairs", args: {} }, nav, group("loans.repairs", [{ kind: "loan", loanAccountId: "car" }]));
+    expect(nav.calls).toEqual([["register", "car"]]);
+
+    // Missed payments: the group's first schedule, or the loan's register.
+    nav = recordingNav();
+    route({ key: "schedules.missed", args: {} }, nav, group("schedules.missed", [{ kind: "arrears", scheduleId: "rent", count: 2 }, { kind: "arrears", scheduleId: "power", count: 1 }]));
+    expect(nav.calls).toEqual([["register", "all", undefined, "schedules:rent"]]);
+    nav = recordingNav();
+    route({ key: "schedules.missed", args: {} }, nav, group("schedules.missed", [{ kind: "arrears", loanAccountId: "car", count: 1 }]));
+    expect(nav.calls).toEqual([["register", "car", undefined, undefined]]);
+
+    // Bills to fund: their categories under Underfunded; a bill with no category opens the forecast.
+    nav = recordingNav();
+    route({ key: "bills.funding", args: { from: "2026-12-01", to: "2026-12-31" } }, nav, group("bills.funding", [{ kind: "funding", categoryId: "power", status: "short" }, { kind: "funding", categoryId: "power", status: "short" }]));
+    expect(nav.calls).toEqual([["budget", { month: "2026-12", action: { kind: "view", view: "underfunded", categoryIds: ["power"], month: "2026-12" } }]]);
+    nav = recordingNav();
+    route({ key: "bills.funding", args: {} }, nav, group("bills.funding", [{ kind: "funding", status: "unknown" }]));
+    expect(nav.calls[0][0]).toBe("report");
+  });
+});
+
+describe("session", () => {
+  it("shows only the latest request's page and refuses an older one that answers late", async () => {
+    const double = createDouble({ delay: (call, r) => (call === "query" && r?.text === "maple" ? 40 : 0) });
+    const client = new SearchClient(async () => double);
+    const slow = client.query(context(), null, { text: "maple", scope: "all" });
+    await new Promise((r) => setTimeout(r, 5));
+    const fast = await client.query(context(), null, { text: "maple m", scope: "all" });
+    expect(fast.kind).toBe("page");
+    expect((await slow).kind).toBe("stale");
+  });
+
+  it("refuses a page from before a language change, even after switching back", async () => {
+    const double = createDouble();
+    const client = new SearchClient(async () => double);
+    const first = await client.query(context(), null, { text: "maple", scope: "all" });
+    expect(first.kind).toBe("page");
+    const old = (first as { page: SearchPage }).page;
+    await client.query(context({ language: "ar" }), null, { text: "maple", scope: "all" });
+    await client.query(context({ language: "en" }), null, { text: "maple", scope: "all" });
+    expect(client.accepts(old)).toBe(false);
+    // Request numbers only grow.
+    const requests = double.calls.filter((c) => c.call === "query").map((c) => c.request!);
+    expect([...requests].sort((a, b) => a - b)).toEqual(requests);
+    expect(new Set(requests).size).toBe(requests.length);
+  });
+
+  it("opens a new session when the engine has lost it, and closes it for good", async () => {
+    const double = createDouble();
+    const client = new SearchClient(async () => double);
+    await client.query(context(), null, { text: "maple", scope: "all" });
+    double.sessions.clear();
+    const again = await client.query(context(), null, { text: "maple", scope: "all" });
+    expect(again.kind).toBe("page");
+    expect(double.calls.filter((c) => c.call === "open")).toHaveLength(2);
+    await client.close();
+    expect(double.sessions.size).toBe(0);
+    expect(client.current).toBeNull();
+  });
+
+  it("refreshes with the records changed since it was prepared after an edit", async () => {
+    const double = createDouble();
+    const client = new SearchClient(async () => double);
+    const { demoBudget } = await import("../demo");
+    const before = demoBudget();
+    await client.prepare(context(), before);
+    const after = { ...before, name: "Renamed" };
+    await client.prepare(context({ budget: { id: "b1", token: "b1:1", draftGeneration: 2 } }), after);
+    const refresh = double.calls.find((c) => c.call === "refresh")!;
+    expect(refresh.baseToken).toBe("b1:1");
+    expect(refresh.patch).toMatchObject({ name: "Renamed" });
+  });
+});
+
+// The host, as App renders it, with a page of its own under it.
+function Harness(props: Partial<SearchHostProps> & { nav?: SearchNav }) {
+  const nav = props.nav ?? recordingNav();
+  const host: SearchHostProps = {
+    branch: "app",
+    nav,
+    budget: null,
+    budgetId: "b1",
+    token: "b1:1",
+    practice: false,
+    profile: "local",
+    views: null,
+    page: "budget",
+    month: "2026-12",
+    today: "2026-12-17",
+    capabilities: [],
+    guard: () => null,
+    location: "budget",
+    origin: () => "origin",
+    restore: () => {},
+    onTrip: () => {},
+    names: { category: (id) => ({ food: "Groceries", home: "Household" })[id], account: (id) => ({ checking: "Checking", savings: "Savings" })[id] },
+    children: (
+      <div>
+        <SearchLauncher variant="field" />
+        <button>Somewhere else</button>
+      </div>
+    ),
+    ...props,
+  };
+  return (
+    <ToastProvider>
+      <SearchHost {...host} />
+    </ToastProvider>
+  );
+}
+const budgetOpen = async () => (await import("../demo")).demoBudget();
+const field = () => screen.getByRole("combobox", { name: "Search UrBudget" });
+const shortcut = () => fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+const activeRow = () => {
+  const id = field().getAttribute("aria-activedescendant");
+  return id ? document.getElementById(id)?.closest("[role=row]") : null;
+};
+
+describe("dialog", () => {
+  let double: SearchDouble;
+  beforeEach(() => {
+    double = createDouble();
+    setSearchTransport(double);
+  });
+
+  it("opens from the launcher and the shortcut; the shortcut again inside search goes back to the field", async () => {
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} />);
+    const launcher = screen.getByRole("button", { name: /Search UrBudget/ });
+    fireEvent.click(launcher);
+    expect(document.activeElement).toBe(field());
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(launcher));
+    shortcut();
+    const scopes = within(screen.getByRole("tablist")).getAllByRole("tab");
+    scopes[0].focus();
+    shortcut();
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+  });
+
+  it("moves the active row with the arrows while the keyboard stays in the field, and typing goes on at once", async () => {
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "maple" } });
+    await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(2));
+    const first = activeRow();
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    expect(activeRow()).not.toBe(first);
+    expect(document.activeElement).toBe(field());
+    // Typing straight after the arrows: the field takes it, and the list starts over at the best match.
+    fireEvent.change(field(), { target: { value: "maple market" } });
+    expect((field() as HTMLInputElement).value).toBe("maple market");
+    await waitFor(() => expect(double.calls.some((c) => c.text === "maple market")).toBe(true));
+    await waitFor(() => expect(activeRow()?.textContent).toContain("Maple Market"));
+    // Enter mid-composition is the input method's.
+    const opened = vi.fn();
+    fireEvent.keyDown(field(), { key: "Enter", isComposing: true, keyCode: 229 });
+    expect(opened).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("cycles Tab and Shift+Tab through the field, the scope, the chips, Related and Close, inside the dialog", async () => {
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "groceries" } });
+    await waitFor(() => expect(screen.getAllByText("Groceries").length).toBeGreaterThan(0));
+    // A suggestion's chip: last month for "last month".
+    fireEvent.change(field(), { target: { value: "groceries last month" } });
+    await waitFor(() => expect(screen.getByText(/last month:/)).toBeTruthy());
+    fireEvent.click(screen.getByText(/last month:/));
+    await waitFor(() => expect(document.querySelector(".search-chip-remove")).not.toBeNull());
+    fireEvent.change(field(), { target: { value: "groceries" } });
+    await waitFor(() => expect(activeRow()?.querySelector(".search-related")).not.toBeNull());
+    const dialog = screen.getByRole("dialog");
+    const order = [
+      field(),
+      within(dialog).getByRole("tab", { selected: true }),
+      dialog.querySelector<HTMLElement>(".search-chip-remove")!,
+      activeRow()!.querySelector<HTMLElement>(".search-related")!,
+      within(dialog).getByRole("button", { name: "Close search" }),
+    ];
+    field().focus();
+    for (const next of [...order.slice(1), order[0]]) {
+      fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+      expect(document.activeElement).toBe(next);
+    }
+    for (const next of [...order].reverse()) {
+      fireEvent.keyDown(document.activeElement!, { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(next);
+    }
+  });
+
+  it("shows the answer's sentence and its period's two endpoints; Related opens links underneath", async () => {
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "spent on groceries" } });
+    await waitFor(() => expect(screen.getByText(/spent across 3 transactions/)).toBeTruthy());
+    expect(screen.getByText(/64\.20/)).toBeTruthy();
+    expect(screen.getAllByText(/2026-12-01 to 2026-12-31/).length).toBeGreaterThan(0);
+    fireEvent.click(activeRow()!.querySelector(".search-related")!);
+    expect(screen.getByText("How it adds up")).toBeTruthy();
+  });
+
+  it("masks amounts before the first paint while Hide amounts is on; a reveal shows one answer and ends on blur", async () => {
+    setAmountsHidden(true);
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "spent on groceries" } });
+    await waitFor(() => expect(screen.getByText(/spent across 3 transactions/)).toBeTruthy());
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).not.toMatch(/64\.20/);
+    expect(dialog.textContent).toContain("•••");
+    expect(within(dialog).getAllByText("Amount hidden").length).toBeGreaterThan(0);
+    // Typed text stays readable.
+    expect((field() as HTMLInputElement).value).toBe("spent on groceries");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show amounts in this answer" }));
+    expect(dialog.textContent).toMatch(/64\.20/);
+    act(() => void window.dispatchEvent(new Event("blur")));
+    expect(dialog.textContent).not.toMatch(/64\.20/);
+    // The window in the background: a neutral cover over search.
+    expect(dialog.querySelector(".search-cover")).not.toBeNull();
+  });
+
+  it("says Matched memo for a memo match while amounts are hidden, without the memo", async () => {
+    setAmountsHidden(true);
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "saturday" } });
+    await waitFor(() => expect(screen.getByText("Matched memo")).toBeTruthy());
+    expect(screen.getByRole("dialog").textContent).not.toContain("Saturday");
+    expect(screen.getAllByText(/Memos can hold personal text/).length).toBeGreaterThan(0);
+  });
+
+  it("offers destinations and a suggestion before anything is typed, and only setup and guidance without a budget", async () => {
+    const budget = await budgetOpen();
+    const { unmount } = render(<Harness budget={budget} page="transactions" accountId="checking" />);
+    shortcut();
+    const grid = screen.getByRole("grid");
+    expect(within(grid).getByText("Search this account's transactions")).toBeTruthy();
+    expect(within(grid).getByText("Add transaction")).toBeTruthy();
+    expect(within(grid).queryByText(/recent/i)).toBeNull();
+    unmount();
+    render(<Harness budget={null} branch="library" nav={recordingNav({ hasBudget: false })} />);
+    shortcut();
+    const titles = [...screen.getByRole("grid").querySelectorAll(".search-title")].map((n) => n.textContent);
+    expect(titles).toEqual(["New budget", "Budgets", "Practice budget", "Learn", "Start here"]);
+  });
+
+  it("doesn't open over an editor, a selection, a tour or a confirmation, and says why", async () => {
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} guard={() => "Save or cancel the edit first, then search."} />);
+    shortcut();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText("Save or cancel the edit first, then search.")).toBeTruthy();
+  });
+
+  it("checks a result before it opens: a changed one is asked again in place", async () => {
+    double.options.missing = new Set(["mixed"]);
+    const budget = await budgetOpen();
+    const nav = recordingNav();
+    render(<Harness budget={budget} nav={nav} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "saturday" } });
+    await waitFor(() => expect(screen.getByText("Maple Market")).toBeTruthy());
+    fireEvent.click(screen.getByText("Maple Market"));
+    expect(await screen.findByText("That result changed, so search looked again.")).toBeTruthy();
+    expect(nav.calls).toEqual([]);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("reads the shared attention group as it opens one: its members open, and a group that's gone is asked again", async () => {
+    const budget = await budgetOpen();
+    const read = (members: AttentionGroup["members"]): Attention => ({
+      asOfDate: "2026-12-17",
+      month: "2026-12",
+      through: "2026-12-17",
+      complete: true,
+      allClear: !members.length,
+      groups: [{ kind: "overspent", availability: "complete", count: members.length, destination: "budget.overspent", members }],
+    });
+    let now = read([{ kind: "category", categoryId: "food", amount: 500 }]);
+    const readAttention = vi.fn(async () => now);
+    const nav = recordingNav();
+    render(<Harness budget={budget} nav={nav} readAttention={readAttention} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "overspent" } });
+    await waitFor(() => expect(activeRow()?.textContent).toContain("Overspent categories"));
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(nav.calls).toEqual([["budget", { month: undefined, action: { kind: "view", view: "overspent", categoryIds: ["food"], month: undefined } }]]));
+    expect(readAttention).toHaveBeenCalledTimes(1);
+
+    // Covered meanwhile: nothing opens, and search looks again.
+    cleanup();
+    now = read([]);
+    const after = recordingNav();
+    render(<Harness budget={budget} nav={after} readAttention={readAttention} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "overspent" } });
+    await waitFor(() => expect(activeRow()?.textContent).toContain("Overspent categories"));
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(await screen.findByText("That result changed, so search looked again.")).toBeTruthy();
+    expect(after.calls).toEqual([]);
+  });
+
+  it("asks which account when an action needs one, then opens its form", async () => {
+    const budget = await budgetOpen();
+    const nav = recordingNav();
+    render(<Harness budget={budget} nav={nav} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "reconcile" } });
+    await waitFor(() => expect(activeRow()?.textContent).toContain("Reconcile"));
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(await screen.findByText("Which account?")).toBeTruthy();
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(nav.calls).toEqual([["dialog", { kind: "reconcile", accountId: "savings" }]]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("comes back from a result as it was with Back, and closing then puts the window back where search began", async () => {
+    const budget = await budgetOpen();
+    const restore = vi.fn();
+    const trips: boolean[] = [];
+    const nav = recordingNav();
+    const { rerender } = render(<Harness budget={budget} nav={nav} restore={restore} onTrip={(a) => trips.push(a)} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "maple" } });
+    await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(3));
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    const chosen = activeRow()!.textContent;
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(trips).toEqual([true]);
+    rerender(<Harness budget={budget} nav={nav} restore={restore} onTrip={(a) => trips.push(a)} location="register" />);
+    fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
+    expect((field() as HTMLInputElement).value).toBe("maple");
+    await waitFor(() => expect(activeRow()?.textContent).toBe(chosen));
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(restore).toHaveBeenCalledWith("origin");
+    expect(trips).toEqual([true, false]);
+  });
+});

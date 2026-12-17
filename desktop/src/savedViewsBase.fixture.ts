@@ -1,0 +1,317 @@
+/**
+ * The saved-views decoder as the release before Search UrBudget shipped it (savedViews.ts at
+ * 03a867fe, schema 1 only), copied for the downgrade round trip in savedViews.test.tsx:
+ * what an earlier UrBudget does with a list this one wrote. Test-only; never imported by the app.
+ */
+import { READY_TO_ASSIGN } from "./ui/Pickers";
+import { rangeFor, type DateRange, type RangePreset } from "./ui/DatePickers";
+import type { SubcategorySelector, Term } from "./search";
+import type { Budget } from "./types";
+
+/**
+ * Saved transaction views (F07, Request 51): a register's filters, kept on this computer by name.
+ *
+ * They are device preferences, never budget data: opening, saving or deleting one changes neither
+ * the budget nor anything queued to upload. Each budget and signed-in profile has its own list
+ * (`storageKey`), so a view never shows in another budget, a Fresh Start or copy (each has a new
+ * id), or another person's profile. Trash keeps them, as the budget keeps its id; only permanent
+ * removal forgets them (`forgetViews`, `forgetRemovedBudgets`).
+ *
+ * A view keeps the rule, never what it matched: a relative date preset is worked out again each
+ * time the view opens (and as the month turns, Register), a custom range keeps its dates, and
+ * accounts and categories are real ids, so renaming one keeps the view. A missing account,
+ * category or child, or a filter this version can't read, asks for repair before the view widens
+ * the list (`problemsOf`).
+ */
+
+/** The list's own format; a list written by a newer version is left alone. */
+export const VIEWS_VERSION = 1;
+/** One view's format; a newer one is listed but asks for repair rather than opening wider. */
+export const VIEW_SCHEMA = 1;
+
+export type { SubcategorySelector };
+/** A register's search chip, as typed data; a category chip can carry a subcategory selector. */
+export type ViewTerm = Term;
+/** A preset by its key (worked out on opening), or inclusive ISO days with either end open. */
+export type ViewDates = { preset: Exclude<RangePreset, "custom"> } | { preset: "custom"; from?: string; to?: string };
+export type ViewOrder = { key: string; desc: boolean };
+export type SavedView = {
+  id: string;
+  name: string;
+  schema: number;
+  /** The stable local budget id the view belongs to. */
+  budget: string;
+  /** The register's account, or "" for all accounts. */
+  account: string;
+  dates: ViewDates;
+  predicates: { text: string; terms: ViewTerm[] };
+  order: ViewOrder;
+};
+/** Which list: the open budget's, for the signed-in profile. */
+export type ViewScope = { profile: string; budget: string };
+/** What a view needs: the register's state, without selection, paging, editors or report scope. */
+export type ViewState = {
+  account: string;
+  text: string;
+  terms: Term[];
+  range: DateRange;
+  order: ViewOrder;
+};
+
+const PREFIX = "lb:views:";
+export const storageKey = (scope: ViewScope) => `${PREFIX}${scope.profile}:${scope.budget}`;
+
+/** FNV-1a, 64 bits, as hex: the same on every platform, and no email in a preference key. */
+export function fnv1a64(text: string) {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+/** The signed-in profile's key, or "local" signed out. */
+export const profileKey = (email: string | null | undefined) => {
+  const normalized = (email ?? "").trim().toLowerCase();
+  return normalized ? `p${fnv1a64(normalized)}` : "local";
+};
+
+const PRESETS: RangePreset[] = ["thisMonth", "lastMonth", "last3", "last6", "last12", "ytd", "lastYear", "all", "custom"];
+/** Presets that move with today's date. */
+export const relativePreset = (preset: RangePreset) => preset !== "custom" && preset !== "all";
+
+export function loadViews(scope: ViewScope): SavedView[] {
+  const stored = read(scope);
+  return stored?.version === VIEWS_VERSION ? stored.views.filter((v) => v && typeof v.id === "string" && typeof v.name === "string") : [];
+}
+/** Whether this version can write the list (one from a newer version is kept as it is). */
+export const canWriteViews = (scope: ViewScope) => {
+  const stored = read(scope);
+  return !stored || stored.version === VIEWS_VERSION;
+};
+function read(scope: ViewScope): { version: number; views: SavedView[] } | null {
+  try {
+    const raw = localStorage.getItem(storageKey(scope));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed.version === "number" && Array.isArray(parsed.views) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+export function storeViews(scope: ViewScope, views: SavedView[]) {
+  if (!canWriteViews(scope)) return;
+  if (views.length) localStorage.setItem(storageKey(scope), JSON.stringify({ version: VIEWS_VERSION, views }));
+  else localStorage.removeItem(storageKey(scope));
+}
+
+const newId = () =>
+  `v-${typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`;
+
+/** The view of a register's state. A preset is kept as its key, never as the dates it covers now. */
+export function viewOf(scope: ViewScope, name: string, state: ViewState, id = newId()): SavedView {
+  const { range } = state;
+  const dates: ViewDates =
+    range.preset === "custom"
+      ? { preset: "custom", ...(range.from ? { from: day(range.from, "from") } : {}), ...(range.to ? { to: day(range.to, "to") } : {}) }
+      : { preset: range.preset };
+  return {
+    id,
+    name: name.trim(),
+    schema: VIEW_SCHEMA,
+    budget: scope.budget,
+    account: state.account === "all" ? "" : state.account,
+    dates,
+    predicates: { text: state.text, terms: state.terms.map((t) => ({ ...t })) },
+    order: { ...state.order },
+  };
+}
+/** A month bound as an inclusive day. */
+const day = (value: string, end: "from" | "to") => {
+  if (value.length !== 7) return value;
+  if (end === "from") return `${value}-01`;
+  const [y, m] = value.split("-").map(Number);
+  return `${value}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
+};
+
+export function saveView(scope: ViewScope, name: string, state: ViewState) {
+  const view = viewOf(scope, name, state);
+  storeViews(scope, [...loadViews(scope), view]);
+  return view;
+}
+export function updateView(scope: ViewScope, id: string, state: ViewState) {
+  const views = loadViews(scope);
+  const old = views.find((v) => v.id === id);
+  if (!old) return null;
+  const view = viewOf(scope, old.name, state, id);
+  storeViews(scope, views.map((v) => (v.id === id ? view : v)));
+  return view;
+}
+export function renameView(scope: ViewScope, id: string, name: string) {
+  storeViews(scope, loadViews(scope).map((v) => (v.id === id ? { ...v, name: name.trim() } : v)));
+}
+/** Deletes one view, and returns what puts it back where it was. */
+export function deleteView(scope: ViewScope, id: string) {
+  const views = loadViews(scope);
+  storeViews(scope, views.filter((v) => v.id !== id));
+  return () => {
+    const now = loadViews(scope);
+    if (now.some((v) => v.id === id)) return;
+    const index = views.findIndex((v) => v.id === id);
+    const restored = [...now];
+    restored.splice(Math.min(index, restored.length), 0, views[index]);
+    storeViews(scope, restored);
+  };
+}
+
+const storedKeys = () => {
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key?.startsWith(PREFIX)) keys.push(key);
+  }
+  return keys;
+};
+const budgetOf = (key: string) => key.slice(PREFIX.length).split(":").slice(1).join(":");
+/** Forgets a budget's views for every profile: it was removed for good. */
+export function forgetViews(budget: string) {
+  for (const key of storedKeys()) if (budgetOf(key) === budget) localStorage.removeItem(key);
+}
+/**
+ * Forgets the views of budgets the library no longer holds, or holds only as purged. Trashed
+ * budgets keep theirs, to come back with them on Restore.
+ */
+export function forgetRemovedBudgets(library: { activeId: string | null; entries: { id: string; lifecycle?: string }[] }) {
+  const kept = new Set(library.entries.filter((e) => e.lifecycle !== "purged").map((e) => e.id));
+  if (library.activeId) kept.add(library.activeId);
+  for (const key of storedKeys()) if (!kept.has(budgetOf(key))) localStorage.removeItem(key);
+}
+
+/** Why a view can't open as saved. */
+export type ViewProblem = "account" | "category" | "subcategory" | "unreadable";
+const FIELDS = new Set(["text", "payee", "memo", "category", "account", "amount", "flag", "status", "approval", "categorization"]);
+const STATUSES = new Set(["uncleared", "cleared", "reconciled", "unreconciled"]);
+const ORDER_KEYS = new Set(["date", "payee", "account", "category", "flag", "memo", "outflow", "inflow"]);
+type Subcategory = { id: string; categoryId: string };
+const subcategoriesOf = (b: Budget) => ((b as { subcategories?: Subcategory[] }).subcategories ?? []).filter((s) => s && typeof s.id === "string");
+
+/** A selector this version reads: plain, or a child by a non-blank id; nothing else. */
+const readableSelector = (s: unknown) => {
+  if (!s || typeof s !== "object") return false;
+  const { mode, id, ...rest } = s as { mode?: unknown; id?: unknown };
+  if (Object.keys(rest).length) return false;
+  return mode === "none" ? id === undefined : mode === "id" && typeof id === "string" && !!id.trim();
+};
+/** A term this version reads, as it reads it. */
+function readable(term: ViewTerm) {
+  if (!term || typeof term !== "object" || !FIELDS.has(term.field)) return false;
+  switch (term.field) {
+    case "category":
+      return typeof term.value === "string" && (term.subcategory === undefined || (!!term.id && readableSelector(term.subcategory)));
+    case "amount":
+      return ["=", ">=", "<="].includes(term.op) && Number.isFinite(term.value);
+    case "status":
+      return STATUSES.has(term.value);
+    case "approval":
+    case "categorization":
+      return term.value === "needed";
+    default:
+      return typeof term.value === "string";
+  }
+}
+
+/**
+ * What stops a view opening as saved, in this budget. Hidden categories, archived children and
+ * closed accounts with history are all still there, so they're no problem.
+ */
+export function problemsOf(view: SavedView, b: Budget): ViewProblem[] {
+  const problems = new Set<ViewProblem>();
+  if (view.schema !== VIEW_SCHEMA || !view.predicates || !Array.isArray(view.predicates.terms) || !view.dates || !PRESETS.includes(view.dates.preset)
+    || !view.order || !ORDER_KEYS.has(view.order.key)) {
+    return ["unreadable"];
+  }
+  const accounts = new Set(b.accounts.map((a) => a.id));
+  const categories = new Set(b.categories.map((c) => c.id));
+  const children = new Map(subcategoriesOf(b).map((s) => [s.id, s.categoryId]));
+  if (view.account && !accounts.has(view.account)) problems.add("account");
+  for (const term of view.predicates.terms) {
+    if (!readable(term)) problems.add("unreadable");
+    else if (term.field === "account" && term.id && term.id !== "__no_account" && !accounts.has(term.id)) problems.add("account");
+    else if (term.field === "category" && term.id && term.id !== READY_TO_ASSIGN && !categories.has(term.id)) problems.add("category");
+    // A child of another category, or one no longer there, would list other lines: repair first.
+    else if (term.field === "category" && term.subcategory?.mode === "id" && children.get(term.subcategory.id) !== term.id) problems.add("subcategory");
+  }
+  return [...problems];
+}
+
+/** The view without what `problemsOf` found: what opening it anyway lists. */
+export function withoutProblems(view: SavedView, b: Budget): SavedView {
+  const accounts = new Set(b.accounts.map((a) => a.id));
+  const categories = new Set(b.categories.map((c) => c.id));
+  const children = new Map(subcategoriesOf(b).map((s) => [s.id, s.categoryId]));
+  const terms = (Array.isArray(view.predicates?.terms) ? view.predicates.terms : []).filter((term) => {
+    if (!readable(term)) return false;
+    if (term.field === "account" && term.id && term.id !== "__no_account") return accounts.has(term.id);
+    // A selector that no longer fits goes with its chip: on its own the category would list more.
+    if (term.field === "category" && term.subcategory?.mode === "id" && children.get(term.subcategory.id) !== term.id) return false;
+    if (term.field === "category" && term.id && term.id !== READY_TO_ASSIGN) return categories.has(term.id);
+    return true;
+  });
+  return {
+    ...view,
+    schema: VIEW_SCHEMA,
+    account: view.account && accounts.has(view.account) ? view.account : "",
+    dates: view.dates && PRESETS.includes(view.dates.preset) ? view.dates : { preset: "all" },
+    predicates: { text: typeof view.predicates?.text === "string" ? view.predicates.text : "", terms },
+    order: view.order && ORDER_KEYS.has(view.order.key) ? view.order : { key: "date", desc: true },
+  };
+}
+
+/** The dates a view covers today: a preset worked out again, a custom range as saved. */
+export function rangeOf(dates: ViewDates, today = new Date()): DateRange {
+  if (dates.preset === "custom") return { preset: "custom", from: dates.from ?? "", to: dates.to ?? "" };
+  if (dates.preset === "all") return { preset: "all", from: "", to: "" };
+  return rangeFor(dates.preset, "day", today);
+}
+
+/** The register's state a (sound) view opens on, with today's names for its accounts and categories. */
+export function stateOf(view: SavedView, b: Budget, today = new Date()): ViewState {
+  const names = new Map([...b.accounts, ...b.categories].map((x) => [x.id, x.name]));
+  const childNames = new Map(subcategoriesOf(b).map((s) => [s.id, (s as { name?: string }).name ?? s.id]));
+  const terms = view.predicates.terms.map((term): Term => {
+    if (term.field === "category" && term.subcategory) {
+      const { detail: _, ...kept } = term;
+      const named = term.id && names.has(term.id) ? { ...kept, value: names.get(term.id)! } : kept;
+      return term.subcategory.mode === "id" ? { ...named, detail: childNames.get(term.subcategory.id) ?? term.subcategory.id } : named;
+    }
+    if ((term.field === "category" || term.field === "account") && term.id && names.has(term.id)) return { ...term, value: names.get(term.id)! };
+    return term;
+  });
+  return {
+    account: view.account || "all",
+    text: view.predicates.text,
+    terms,
+    range: rangeOf(view.dates, today),
+    order: { ...view.order },
+  };
+}
+
+/** A view as compared: names of accounts and categories (which follow renames) left out. */
+const compared = (v: SavedView) =>
+  JSON.stringify({
+    ...v,
+    name: "",
+    predicates: {
+      text: v.predicates.text,
+      terms: v.predicates.terms.map((t) => {
+        if (t.field === "category" && t.id) {
+          const { detail: _, ...kept } = t;
+          return { ...kept, value: "" };
+        }
+        return t.field === "account" && t.id ? { ...t, value: "" } : t;
+      }),
+    },
+  });
+/** Whether the register shows what the view says (to offer Update when it doesn't). */
+export const showsView = (view: SavedView, state: ViewState) =>
+  compared(viewOf({ profile: "", budget: view.budget }, view.name, state, view.id)) === compared(view);

@@ -208,6 +208,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
       ["Ctrl+S", msg("Save now")],
       ["Ctrl+B", msg("Collapse or expand the sidebar")],
       ["Ctrl+J", msg("Open or close the assistant")],
+      ["Ctrl+K", msg("Open search, or go back to its field")],
     ],
   ],
   [
@@ -398,8 +399,8 @@ export function SettingsPage({
 
       {tab === "general" && (
         <>
-          <PrivacySettings />
-          <section className="panel">
+          <div className="search-anchor" data-search-anchor="settings.hideAmounts"><PrivacySettings /></div>
+          <section className="panel" data-search-anchor="settings.budgetFormat">
             <h2>{t("Budget")}</h2>
             <label className="field-wide">
               {t("Budget name")}
@@ -434,7 +435,7 @@ export function SettingsPage({
             <h2>{t("App")}</h2>
             <p className="help">{t("These apply on this computer, to every budget.")}</p>
             <div className="setting-list">
-              {desktop && <UpdateSetting updates={updates} version={version} onInstall={onInstallUpdate} />}
+              {desktop && <div className="search-anchor" data-search-anchor="settings.updates"><UpdateSetting updates={updates} version={version} onInstall={onInstallUpdate} /></div>}
               {desktop && !updates.asksPassword && (
                 <Toggle
                   pref="autoUpdate"
@@ -442,8 +443,8 @@ export function SettingsPage({
                   help={t("Once one has downloaded, UrBudget installs it when it has sat unused for a while (a Microsoft Store copy, also when you close it), saving your budget first. Off, updates wait for you to install them.")}
                 />
               )}
-              <LanguageChoice />
-              <div className="setting-row">
+              <div className="search-anchor" data-search-anchor="settings.language"><LanguageChoice /></div>
+              <div className="setting-row" data-search-anchor="settings.theme">
                 <span>
                   <strong>{t("Theme")}</strong>
                   <small>{t("Light, dark, or whatever your system uses.")}</small>
@@ -479,7 +480,7 @@ export function SettingsPage({
                   ["6", t("Saturday")],
                 ]}
               />
-              <div className="setting-row">
+              <div className="setting-row" data-search-anchor="settings.resetLayout">
                 <span>
                   <strong>{t("Layout")}</strong>
                   <small>{t("Put column widths, collapsed groups and the sidebar back to how they started.")}</small>
@@ -495,7 +496,7 @@ export function SettingsPage({
                 </button>
               </div>
               <GuideRows />
-              <SendFeedbackRow />
+              <div className="search-anchor" data-search-anchor="settings.feedback"><SendFeedbackRow /></div>
             </div>
           </section>
         </>
@@ -606,7 +607,7 @@ export function SettingsPage({
       {tab === "backup" && (
         <>
           <section className="panel">
-            <h2>{t("Back up")}</h2>
+            <h2 data-search-anchor="settings.backups">{t("Back up")}</h2>
             <p className="help">
               {/* "backups" is the folder's name on disk. */}
               {t("A backup is a copy of this budget's database file, kept in the {folder} folder next to it. Safety copies are made before replacing imported or synced data.", { folder: <em>backups</em> })}
@@ -638,7 +639,7 @@ export function SettingsPage({
                 title={t("Back up when the app closes")}
                 help={t("A copy of this budget's database, saved in its backups folder each time you close the app.")}
               />
-              <BackupRetention fail={fail} />
+              <div className="search-anchor" data-search-anchor="settings.backupRetention"><BackupRetention fail={fail} /></div>
             </div>
           </section>
           <section className="panel">
@@ -650,7 +651,7 @@ export function SettingsPage({
               </div>
             )}
             <div className="setting-list">
-              <div className="setting-row">
+              <div className="setting-row" data-search-anchor="settings.fullBackup">
                 <span>
                   <strong>{t("Full backup file")}</strong>
                   <small>{t("Everything in this budget, including unsaved changes, as one .json file.")}</small>
@@ -668,7 +669,7 @@ export function SettingsPage({
                   <ArrowDownLeft size={15} /> {t("Restore…")}
                 </button>
               </div>
-              <div className="setting-row">
+              <div className="setting-row" data-search-anchor="settings.ynab">
                 <span>
                   <strong>{t("Export for YNAB")}</strong>
                   <small>{t("Plan and register CSV files in YNAB's format.")}</small>
