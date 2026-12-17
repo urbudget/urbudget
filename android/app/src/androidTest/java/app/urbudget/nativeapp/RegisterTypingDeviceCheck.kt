@@ -50,12 +50,16 @@ class RegisterTypingDeviceCheck {
     @Test fun baseAndCandidateInterleaved() = runBlocking {
         val file = File(session.context.getExternalFilesDir(null), "workload.json")
         assumeTrue("Push the workload first: $file", file.exists())
+        // The engine gets the workload's own bytes: re-serializing 50,000 transactions in the test's
+        // heap (192 MB on this device) runs out of memory before anything is timed.
+        val id = created(file)
+        session.track(id)
+        NativeServices.call("library_open", JSONObject().put("id", id))
         val (keystrokes, budget) = JSONObject(file.readText()).let { document ->
             assertEquals("urbudget-search-workload", document.getString("format"))
             document.getJSONArray("keystrokes").let { list -> (0 until list.length()).map(list::getString) } to document.getJSONObject("budget")
         }
         val transactions = budget.getJSONArray("transactions").length()
-        session.make(JSONObject(budget.toString()).put("name", "Search workload"))
         var began = System.nanoTime()
         val index = RegisterIndex.build(budget)
         val indexMs = (System.nanoTime() - began) / 1e6
@@ -117,4 +121,22 @@ class RegisterTypingDeviceCheck {
     private fun rounded(v: Double) = String.format(Locale.ROOT, "%.1f", v).toDouble()
 
     private companion object { const val ROUNDS = 3 }
+
+    /**
+     * `create_budget` with the workload file's `budget`, local only, sent as the file's own bytes
+     * (`{"budget":…,"format":…}` with `"localOnly":true` put first; the engine reads only the fields
+     * it knows), so no copy of the budget is serialized in the Java heap.
+     */
+    private fun created(file: File): String {
+        val bytes = file.readBytes()
+        check(bytes.isNotEmpty() && bytes[0] == '{'.code.toByte()) { "The workload is a JSON object" }
+        val head = "{\"version\":1,\"method\":\"create_budget\",\"params\":{\"localOnly\":true,".toByteArray()
+        val request = ByteArray(head.size + bytes.size - 1 + 1)
+        head.copyInto(request)
+        bytes.copyInto(request, head.size, 1)
+        request[request.size - 1] = '}'.code.toByte()
+        val response = JSONObject(NativeBridge.service(String(request, Charsets.UTF_8)))
+        check(response.optBoolean("ok")) { response.optString("error") }
+        return response.getString("value")
+    }
 }
