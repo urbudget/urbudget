@@ -335,7 +335,7 @@ struct SettingsView: View {
             Toggle(isOn: Binding(get: { AmountPrivacy.shared.hidden }, set: { AmountPrivacy.shared.setHidden($0) })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Hide amounts in the app")
-                    Text("Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. Use the eye beside a hidden amount to see it for a moment. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.")
+                    Text("Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. An amount you can edit shows once you tap it, and a review before a change, such as Quick assign's, has an eye that shows its amounts until it closes. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.")
                         .font(.footnote).foregroundStyle(Color.secondary)
                 }
             }

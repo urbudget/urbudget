@@ -63,7 +63,7 @@ class PrivacySweepTest {
 
     @Test fun aScreenReaderHearsAmountHiddenNeverTheBullets() {
         AmountPrivacy.load(true)
-        val line = Words[R.string.payoff_funding, Money.format(big, "USD"), Money.format(small, "USD")]
+        val line = Words[R.string.payoff_funding_of, Money.format(small, "USD"), Money.format(big, "USD"), Money.format(big - small, "USD")]
         assertNoFigure("the line", line)
         val spoken = spokenAmounts(line)
         assertFalse("bullets are never read out: $spoken", spoken.contains(AmountPrivacy.MASK))

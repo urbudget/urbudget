@@ -347,7 +347,7 @@ internal fun RateRow(divider: Boolean = false) {
 internal fun PrivacyCard(prefs: UiPreferences, openPolicy: () -> Unit) {
     ListCard {
         // On this device alone (AmountPrivacy): never in the budget, a backup or sync.
-        SwitchRow(stringResource(R.string.settings_hide_amounts), prefs.hideAmounts, prefs::setHideAmounts, subtitle = stringResource(R.string.settings_hide_amounts_detail),
+        SwitchRow(stringResource(R.string.settings_hide_amounts), prefs.hideAmounts, prefs::setHideAmounts, subtitle = stringResource(R.string.settings_hide_amounts_help),
             divider = true, subtitleLines = Int.MAX_VALUE)
         // What it sends is read whole, not cut off after three lines.
         SwitchRow(stringResource(R.string.settings_usage_counts), prefs.usageCounts, prefs::setUsageCounts, subtitle = stringResource(R.string.settings_usage_counts_detail), divider = true,

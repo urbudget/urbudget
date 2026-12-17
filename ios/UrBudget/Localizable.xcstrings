@@ -267936,17 +267936,6 @@
     "Activity also counts %@ moved to or from investments, which Spending leaves out.": {},
     "Add a line": {},
     "Add a monthly transfer": {},
-    "Add as the scheduled %@ due %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Add as the scheduled %1$@ due %2$@"
-          }
-        }
-      }
-    },
-    "Add as the scheduled transaction due %@": {},
     "Add estimate": {},
     "Add the loan's details to see when it's paid off.": {},
     "Added %@ to %@.": {
@@ -268423,16 +268412,6 @@
       }
     },
     "The %@ payment is the scheduled transfer; the other stays a payment.": {},
-    "The %@ transfer on the %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "The %1$@ transfer on the %2$@"
-          }
-        }
-      }
-    },
     "The amounts differ a little: choose the matching transaction, or add it as new": {},
     "The category is for this payment only; the plan keeps its own.": {},
     "The category or its history changed since you checked. Check the figures again and confirm.": {},
@@ -268829,6 +268808,9 @@
     "You can undo the change.": {},
     "more needed, overdue since %@": {},
     "needed, overdue since %@": {},
+    "Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. An amount you can edit shows once you tap it, and a review before a change, such as Quick assign's, has an eye that shows its amounts until it closes. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.": {
+      "comment": "Settings › Hide amounts, under its switch: what hiding amounts does and where an amount can still show. Replaces the sentence that promised an eye beside every hidden amount (A6-F27 on the phones)."
+    },
     "%lld loans": {
       "comment": "Loans whose payment category is the category being deleted, in the list of what uses it: \"It has 5 transactions, 1 loan, its assigned money.\"",
       "localizations": {
