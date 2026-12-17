@@ -24,13 +24,13 @@ pub struct Terms {
     #[serde(default)]
     pub rate_history: Vec<Rate>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Rate {
     pub month: String,
     pub annual_rate_milli_percent: i64,
 }
-fn rate_at(t: &Terms, date: &str) -> i64 {
+pub(crate) fn rate_at(t: &Terms, date: &str) -> i64 {
     t.rate_history
         .iter()
         .filter(|r| r.month.as_str() <= &date[..7])
@@ -57,8 +57,13 @@ pub struct Projection {
     pub payoff_date: String,
     pub schedule: Vec<Payment>,
 }
-fn interest(balance: i64, rate: i64) -> i64 {
+pub(crate) fn interest(balance: i64, rate: i64) -> i64 {
     ((balance as i128 * rate as i128 + 600000) / 1200000) as i64
+}
+/// Whether terms can be used for a projection or a payment: a positive payment, a rate from 0 to
+/// 1,000% and non-negative fees.
+pub fn check_terms(t: &Terms) -> Result<(), String> {
+    valid(t)
 }
 fn valid(t: &Terms) -> Result<(), String> {
     if !(0..=100000).contains(&t.annual_rate_basis_points)
