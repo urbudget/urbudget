@@ -55,6 +55,11 @@ enum WidgetSync {
         await task.value
     }
 
+    /// What `widgetSnapshot` is asked for: today, and this phone's warning window for bills.
+    nonisolated static func ask(_ prefs: WidgetPrefs = .load()) -> JSON {
+        ["today": .string(Dates.today), "billNudgeDays": .int(Int64(prefs.billDays))]
+    }
+
     private static func write(from store: BudgetStore) async {
         guard !store.loading else { return }
         // The key the widgets' questions for the assistant carry (`WidgetLinkKey`), made the
@@ -68,12 +73,20 @@ enum WidgetSync {
         // The figures as the engine gives them now, for the shopping runs: nil when it gave none
         // and the file keeps its older ones.
         var fresh: WidgetSnapshot?
+        // The budget and window it's asked for. Either changed by the time it answers (another
+        // budget opened, a new window chosen), the answer is of neither: dropped, and asked again.
+        let window = WidgetPrefs.load()
+        let asked = (store.identity, store.generation, window.billDays)
         if let budget = store.budget {
             file.format = format(budget)
-            if let reply = try? await store.query("widgetSnapshot", ["today": .string(Dates.today)]),
+            if let reply = try? await store.query("widgetSnapshot", ask(window)),
                let snapshot = await Task.detached(priority: .utility, operation: {
                    try? JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
                }).value {
+                guard asked == (store.identity, store.generation, WidgetPrefs.load().billDays) else {
+                    again = true
+                    return
+                }
                 file.snapshot = snapshot
                 file.format = format(snapshot)
                 fresh = snapshot
@@ -138,9 +151,10 @@ enum WidgetSync {
     /// after midnight. What the app wrote last (its format, the assistant's parts) stays.
     nonisolated static func refreshInBackground() {
         guard var file = WidgetGroup.read(), file.snapshot != nil else { return }
+        let prefs = WidgetPrefs.load()
         do {
             try NativeCore.initialize(directory: BudgetRepository.directory())
-            let ask: JSON = ["method": "widgetSnapshot", "params": ["today": .string(Dates.today)]]
+            let ask: JSON = ["method": "widgetSnapshot", "params": WidgetSync.ask(prefs)]
             let reply: JSON
             do {
                 reply = try NativeCore.service("query_budget", ask)
@@ -150,6 +164,8 @@ enum WidgetSync {
                 reply = try NativeCore.service("query_budget", ask)
             }
             let snapshot = try JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
+            // Written by the app meanwhile, or asked for another window: what it has is newer.
+            guard WidgetGroup.read()?.writtenAt == file.writtenAt, WidgetPrefs.load().billDays == prefs.billDays else { return }
             file.snapshot = snapshot
             file.format = format(snapshot)
             write(file)
@@ -279,7 +295,7 @@ enum ShoppingRuns {
         // A run is about what's left to spend now. With another month on screen the store's
         // figures are that month's, so today's are asked of the engine, as the widgets' are.
         Task {
-            guard let reply = try? await store.query("widgetSnapshot", ["today": .string(Dates.today)]),
+            guard let reply = try? await store.query("widgetSnapshot", WidgetSync.ask()),
                   let snapshot = await Task.detached(priority: .userInitiated, operation: {
                       try? JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
                   }).value,

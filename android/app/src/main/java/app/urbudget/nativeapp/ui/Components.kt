@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -335,6 +336,25 @@ internal fun DatePickerSheet(value: String, onPick: (String) -> Unit, latest: St
         DatePicker(state, showModeToggle = false, colors = DatePickerDefaults.colors(containerColor = ur.surface,
             selectedDayContainerColor = ur.accent, todayDateBorderColor = ur.accent, todayContentColor = ur.accent))
     }
+}
+
+/**
+ * A time of day picked on a clock, as DatePickerSheet picks a day: in the phone's 12- or 24-hour style.
+ * No screen had a time to pick before the weekly check-in's reminder.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TimePickerSheet(hour: Int, minute: Int, onPick: (Int, Int) -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val state = rememberTimePickerState(hour, minute, is24Hour = android.text.format.DateFormat.is24HourFormat(context))
+    AlertDialog(onDismissRequest = onDismiss, containerColor = ur.surface,
+        confirmButton = { TextButton({ onPick(state.hour, state.minute) }) { Text(stringResource(R.string.common_done)) } },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+        text = {
+            TimePicker(state, colors = TimePickerDefaults.colors(clockDialColor = ur.zeroSoft, selectorColor = ur.accent,
+                timeSelectorSelectedContainerColor = ur.accentSoft, timeSelectorSelectedContentColor = ur.accent,
+                periodSelectorSelectedContainerColor = ur.accentSoft, periodSelectorSelectedContentColor = ur.accent))
+        })
 }
 
 /**

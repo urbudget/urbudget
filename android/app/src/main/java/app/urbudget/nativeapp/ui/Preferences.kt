@@ -30,6 +30,7 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private var lessonsDone by mutableStateOf(store?.guideLessons ?: emptySet())
     private var tasksDone by mutableStateOf(store?.guideTasks ?: emptySet())
     private var reminder by mutableStateOf(store?.guideReminder ?: false)
+    private var reminderAt by mutableStateOf(store?.guideReminderTime ?: app.urbudget.nativeapp.ReminderTime.STANDARD)
     private var formsToured by mutableStateOf(store?.guideForms ?: emptySet())
     private var practiceTaskPicked by mutableStateOf<String?>(null)
 
@@ -114,6 +115,9 @@ internal class UiPreferences(private val store: NativePreferences?) {
     /** The weekly check-in's reminder (WeeklyReminder.kt): off unless turned on. */
     val guideReminder get() = reminder
     fun setGuideReminder(value: Boolean) { reminder = value; store?.guideReminder = value }
+    /** When it comes, kept on this phone: Sunday at 18:00 until chosen. WeeklyReminder.choose keeps a new one. */
+    val guideReminderTime get() = reminderAt
+    fun showGuideReminderTime(value: app.urbudget.nativeapp.ReminderTime) { reminderAt = value }
 
     /** The forms whose tour has started by itself on this device (formTourStarts): it's marked as it starts, and never does again. */
     val guideForms get() = formsToured

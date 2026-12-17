@@ -9,6 +9,13 @@ struct GuideLearnView: View {
     @AppStorage(Guide.lessonsKey) private var lessonsDone = ""
     @AppStorage(Guide.tasksKey) private var tasksDone = ""
     @AppStorage(Guide.reminderKey) private var guideReminder = "off"
+    /// The reminder's day (ISO, Monday 1 to Sunday 7) and time, kept on this phone (GuideReminder.Time).
+    @AppStorage(GuideReminder.Time.weekdayKey) private var reminderWeekday = GuideReminder.Time.standard.weekday
+    @AppStorage(GuideReminder.Time.hourKey) private var reminderHour = GuideReminder.Time.standard.hour
+    @AppStorage(GuideReminder.Time.minuteKey) private var reminderMinute = GuideReminder.Time.standard.minute
+    @Environment(\.scenePhase) private var phase
+    /// Whether the phone lets UrBudget notify, read again each time the page shows or the app comes back.
+    @State private var reminderPermission: GuideReminder.Permission?
     @State private var learn: GuideLearn?
     @State private var lesson: GuideLessonRequest?
     @State private var query = ""
@@ -113,26 +120,82 @@ struct GuideLearnView: View {
         AppActions.shared.destination = AppActions.Destination(month: Dates.currentMonth)
     }
 
-    /// The weekly check-in, opened here, and its Sunday reminder.
+    /// The reminder's time as kept, with anything out of range back to Sunday at 18:00.
+    private var reminderTime: GuideReminder.Time {
+        let standard = GuideReminder.Time.standard
+        return GuideReminder.Time(weekday: (1...7).contains(reminderWeekday) ? reminderWeekday : standard.weekday,
+                                  hour: (0...23).contains(reminderHour) ? reminderHour : standard.hour,
+                                  minute: (0...59).contains(reminderMinute) ? reminderMinute : standard.minute)
+    }
+
+    /// The weekly check-in, opened here, and its reminder with the day and time it comes.
     private var checkinSection: some View {
-        Section {
+        let time = reminderTime
+        let on = guideReminder == "on"
+        let calendar = Calendar.app
+        return Section {
             Button { checkin = true } label: {
                 learnRow(String(localized: "Start the check-in"), detail: String(localized: "Five steps, about ten minutes."), symbol: "checklist")
             }
-            Toggle(isOn: Binding(get: { guideReminder == "on" }, set: { setReminder($0) })) {
+            Toggle(isOn: Binding(get: { on }, set: { setReminder($0) })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Weekly check-in reminder")
-                    Text("Sundays at 6 pm, on this phone.").font(.footnote).foregroundStyle(Color.secondary)
-                    if reminderBlocked {
+                    Text(reminderWhen(time, calendar: calendar)).font(.footnote).foregroundStyle(Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if on, reminderPermission == .allowed, let next = reminderNext(time, calendar: calendar) {
+                        Text(next).font(.footnote).foregroundStyle(Color.secondary)
+                    }
+                    if reminderBlocked || (on && reminderPermission == .denied) {
                         Text("Notifications are off for UrBudget. Allow them in the Settings app to get the reminder.")
                             .font(.footnote).foregroundStyle(Color.urWarning).fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 2)
                     }
                 }
             }
+            if on {
+                // Its words and its choice side by side, like Settings' Open on.
+                HStack(spacing: 8) {
+                    Text("Day")
+                    Spacer(minLength: 4)
+                    Picker("Day", selection: Binding(get: { time.weekday }, set: { changeReminder(GuideReminder.Time(weekday: $0, hour: time.hour, minute: time.minute)) })) {
+                        ForEach(GuideReminder.weekdays(firstWeekday: calendar.firstWeekday), id: \.self) { iso in
+                            Text(calendar.standaloneWeekdaySymbols[GuideReminder.Time.apple(iso: iso) - 1]).tag(iso)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                DatePicker("Time", selection: Binding(get: { time.date(calendar) }, set: { changeReminder(time.with(time: $0, calendar)) }),
+                           displayedComponents: .hourAndMinute)
+                    .environment(\.locale, .app)
+            }
         } header: {
             Text("Weekly check-in")
         }
+        .task(id: "\(guideReminder)|\(phase == .active)") {
+            guard phase == .active else { return }
+            reminderPermission = await GuideReminder.permission()
+        }
+    }
+
+    /// Under the reminder's switch: when it comes, the time as this phone writes it (12- or 24-hour).
+    private func reminderWhen(_ time: GuideReminder.Time, calendar: Calendar) -> String {
+        let day = calendar.standaloneWeekdaySymbols[GuideReminder.Time.apple(iso: time.weekday) - 1]
+        let clock = time.date(calendar).formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar).locale(.app))
+        return String(localized: "Weekly on \(day) at \(clock), on this phone.")
+    }
+
+    /// Once it's on and allowed, the next time it's planned for on this phone's clock.
+    private func reminderNext(_ time: GuideReminder.Time, calendar: Calendar) -> String? {
+        guard let next = GuideReminder.next(after: Date(), time, calendar: calendar) else { return nil }
+        let planned = next.formatted(Date.FormatStyle(calendar: calendar).weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(.app))
+        return String(localized: "Next reminder: \(planned)")
+    }
+
+    /// A new day or time while it's on: kept, and the one request waiting replaced with it.
+    private func changeReminder(_ time: GuideReminder.Time) {
+        time.save()
+        Task { await GuideReminder.ensure() }
     }
 
     /// One row per page's tour: each goes to its tab, which starts it.
@@ -202,8 +265,9 @@ struct GuideLearnView: View {
         .contentShape(Rectangle())
     }
 
-    /// Switched on, asks for permission to notify (the first time) and schedules the reminder; if
-    /// notifications aren't allowed it stays off and says where to allow them.
+    /// Switched on, asks for permission to notify (the first time) and schedules the reminder for
+    /// the day and time kept; if notifications aren't allowed it stays off and says where to allow
+    /// them. Switched off, nothing waits, and the day and time are kept for next time.
     private func setReminder(_ on: Bool) {
         reminderBlocked = false
         guard on else {
@@ -213,10 +277,11 @@ struct GuideLearnView: View {
         }
         guideReminder = "on"
         Task {
-            if await !GuideReminder.turnOn() {
+            if await !GuideReminder.turnOn(reminderTime) {
                 guideReminder = "off"
                 withAnimation(.snappy) { reminderBlocked = true }
             }
+            reminderPermission = await GuideReminder.permission()
         }
     }
 }

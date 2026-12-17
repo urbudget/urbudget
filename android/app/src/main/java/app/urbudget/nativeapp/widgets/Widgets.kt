@@ -423,9 +423,12 @@ internal class ComingUpWidget : UrWidget() {
         val bills = data.upcoming.take(count)
         // A large one its bills don't fill says what they come to, at the bottom, rather than end in an empty half.
         val footer = bills.isNotEmpty() && height >= 280.dp && height.value - 58f - bills.size * 40f >= 34f
+        // The bills it has no room for, and those the file counted past its eight: the heading goes to Scheduled, where they are.
+        val more = data.moreBills(bills.size)
+        val window = if (more > 0) w[R.string.widget_next_14_days] + " · " + w.count(R.plurals.widget_more_bills, more) else w[R.string.widget_next_14_days]
         Card(colors, null) {
             Column(GlanceModifier.fillMaxSize()) {
-                Header(colors, w[R.string.widget_coming_up], w[R.string.widget_next_14_days], action = open(AppLink.Scheduled))
+                Header(colors, w[R.string.widget_coming_up], window, action = open(AppLink.Scheduled))
                 Spacer(GlanceModifier.height(8.dp))
                 if (bills.isEmpty()) Box(GlanceModifier.fillMaxSize().clickable(open(AppLink.Scheduled)), contentAlignment = Alignment.Center) {
                     Words(w[R.string.widget_nothing_due], colors.muted, 13.sp, lines = 2, align = TextAlign.Center)
@@ -461,15 +464,17 @@ internal class ComingUpWidget : UrWidget() {
     private fun BillRow(s: WidgetScope, bill: WidgetBill) {
         val link = if (bill.status == "short" && bill.categoryId != null) AppLink.Assign(bill.categoryId, bill.short) else AppLink.Scheduled
         Row(GlanceModifier.fillMaxWidth().padding(bottom = 6.dp).clickable(s.open(link)), verticalAlignment = Alignment.CenterVertically) {
+            // The day it was due, which a late bill keeps.
+            val tile = bill.dueDate ?: bill.date
             Column(GlanceModifier.width(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Words(s.w.weekday(bill.date).uppercase(s.w.locale), s.colors.accent, 9.5.sp, FontWeight.Bold)
-                Words(s.w.dayOfMonth(bill.date), s.colors.text, 16.sp, FontWeight.Medium)
+                Words(s.w.weekday(tile).uppercase(s.w.locale), s.colors.accent, 9.5.sp, FontWeight.Bold)
+                Words(s.w.dayOfMonth(tile), s.colors.text, 16.sp, FontWeight.Medium)
             }
             Spacer(GlanceModifier.width(10.dp))
             Words(s.w.own(bill.payee), s.colors.text, 13.5.sp, FontWeight.Medium, modifier = GlanceModifier.defaultWeight())
             Column(horizontalAlignment = Alignment.End) {
                 Words(s.money(bill.amount) ?: "", s.colors.text, 13.5.sp, FontWeight.Medium)
-                val (status, color) = when (bill.status) {
+                val (status, color) = if (s.data.overdue(bill, s.today)) s.w.due(bill, s.data, s.today) to s.colors.warning else when (bill.status) {
                     "short" -> (if (s.hide) s.w[R.string.widget_status_needs] else s.w[R.string.widget_short, s.w.money(bill.short)]) to s.colors.warning
                     "funded" -> s.w[R.string.widget_funded] to s.colors.positive
                     "later" -> s.w[R.string.widget_next_month] to s.colors.muted
@@ -520,7 +525,7 @@ internal class MonthWidget : UrWidget() {
                 }
                 if (chart == null) Spacer(GlanceModifier.defaultWeight())
                 Spacer(GlanceModifier.height(8.dp))
-                if (nudges.isEmpty()) Words(w[R.string.widget_all_clear_detail], colors.text2, 12.5.sp, lines = 2)
+                if (nudges.isEmpty()) Words(w.count(R.plurals.widget_all_clear_window, data.settings.billDays), colors.text2, 12.5.sp, lines = 2)
                 nudges.forEach { n ->
                     val view = NudgeView.of(n, data, w)
                     Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp).then(view.fixLink?.let { GlanceModifier.clickable(open(it)) } ?: GlanceModifier),
@@ -558,7 +563,7 @@ internal class NeedsYouWidget : UrWidget() {
                     Badge(colors, R.drawable.widget_ic_check, Tone.POSITIVE, 34.dp)
                     Spacer(GlanceModifier.height(8.dp))
                     Words(w[R.string.widget_all_clear], colors.text, 15.sp, FontWeight.Bold)
-                    Words(w[R.string.widget_all_clear_detail], colors.muted, 12.sp, lines = 3)
+                    Words(w.count(R.plurals.widget_all_clear_window, data.settings.billDays), colors.muted, 12.sp, lines = 3)
                 }
             }
             return

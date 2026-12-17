@@ -316,10 +316,11 @@ internal class NextBillWidget : MoreWidget(needsMore = false) {
                 Spacer(GlanceModifier.height(7.dp))
                 // The tile says the day, so beside it go when that is and whether the money's there; the payee has a line to itself.
                 Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    DateTile(scope, bill.date)
+                    // The day it was due, which a late bill keeps, and "Overdue" with it once that's past.
+                    DateTile(scope, bill.dueDate ?: bill.date)
                     Spacer(GlanceModifier.width(9.dp))
                     Column(GlanceModifier.defaultWeight()) {
-                        Words(w.due(bill.date, today), colors.text, 13.sp, FontWeight.Bold)
+                        Words(w.due(bill, data, today), if (data.overdue(bill, today)) colors.warning else colors.text, 13.sp, FontWeight.Bold)
                         Words(status, color, 11.5.sp, FontWeight.Medium)
                     }
                 }

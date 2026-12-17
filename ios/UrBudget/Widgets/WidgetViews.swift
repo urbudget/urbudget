@@ -750,12 +750,16 @@ struct ComingUpView: View {
     }
 
     private func list(_ bills: [WidgetSnapshot.Bill], _ c: WidgetContext) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let rows = family == .systemLarge ? 7 : 3
+        let more = c.moreBills(shown: min(rows, bills.count))
+        return VStack(alignment: .leading, spacing: 0) {
+            // The heading goes to Scheduled, where the bills it has no room for are too.
             Link(destination: WidgetLink.scheduled) {
                 HStack {
                     WidgetCaption(text: c.t("Coming up"), symbol: nil)
                     Spacer()
-                    Text(c.t("Next 14 days")).font(.system(size: 12.5)).foregroundStyle(Color.wgMuted)
+                    Text(more > 0 ? c.t("Next 14 days") + " · " + c.t("\(more) more") : c.t("Next 14 days"))
+                        .font(.system(size: 12.5)).foregroundStyle(Color.wgMuted).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
             if bills.isEmpty {
@@ -764,7 +768,7 @@ struct ComingUpView: View {
                 Spacer()
             } else {
                 VStack(spacing: family == .systemLarge ? (bills.count > 6 ? 9 : 12) : 6) {
-                    ForEach(Array(bills.prefix(family == .systemLarge ? 7 : 3).enumerated()), id: \.offset) { _, bill in row(bill, c) }
+                    ForEach(Array(bills.prefix(rows).enumerated()), id: \.offset) { _, bill in row(bill, c) }
                 }
                 .padding(.top, 8)
                 Spacer(minLength: 0)
@@ -796,9 +800,10 @@ struct ComingUpView: View {
         let link = bill.status == "short" && bill.categoryId != nil ? WidgetLink.assign(bill.categoryId!, amount: bill.short) : WidgetLink.scheduled
         return Link(destination: link) {
             HStack(spacing: 10) {
+                // The day it was due, which a late bill keeps.
                 VStack(spacing: 0) {
-                    Text(WidgetDates.weekday(bill.date, c.locale)).font(.system(size: 9.5, weight: .bold)).foregroundStyle(Color.wgNegative)
-                    Text(WidgetDates.dayNumber(bill.date)).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.wgText)
+                    Text(WidgetDates.weekday(c.tileDay(bill), c.locale)).font(.system(size: 9.5, weight: .bold)).foregroundStyle(Color.wgNegative)
+                    Text(WidgetDates.dayNumber(c.tileDay(bill))).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.wgText)
                 }
                 .frame(width: 34)
                 .widgetAccentable()
@@ -814,6 +819,14 @@ struct ComingUpView: View {
     }
 
     @ViewBuilder private func status(_ bill: WidgetSnapshot.Bill, _ c: WidgetContext) -> some View {
+        if c.overdue(bill) {
+            Text(c.dueWords(bill)).foregroundStyle(Color.wgWarning)
+        } else {
+            standing(bill, c)
+        }
+    }
+
+    @ViewBuilder private func standing(_ bill: WidgetSnapshot.Bill, _ c: WidgetContext) -> some View {
         switch bill.status {
         case "short": Text(c.t("\(c.money(bill.short)) short")).foregroundStyle(Color.wgWarning).privacySensitive(c.prefs.hideWhileLocked)
         case "funded": Text(c.t("Money set aside")).foregroundStyle(Color.wgPositive)
@@ -951,7 +964,7 @@ struct NeedsYouView: View {
                         .widgetAccentable()
                         .padding(.top, 8)
                     Text(c.t("All clear")).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.wgText).padding(.top, 8)
-                    Text(c.t("Nothing overspent, and this week's bills have what they need."))
+                    Text(c.t("Nothing overspent, and bills due in the next \(c.prefs.billDays) days have what they need."))
                         .font(.system(size: 12)).foregroundStyle(Color.wgMuted).lineLimit(3).padding(.top, 2)
                     Spacer(minLength: 0)
                 }

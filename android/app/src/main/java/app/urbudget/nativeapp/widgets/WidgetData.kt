@@ -33,9 +33,16 @@ internal data class WidgetCategory(
     val hasTarget: Boolean get() = progress != null || targetRequired > 0
 }
 
+/**
+ * A bill due in the next two weeks. [date] is the day it sorts by (a late one's is the day the file was
+ * written); [dueDate] the day it was due, which only a later app's file has: one without it never says a
+ * bill is overdue. [status] and [short] are as an earlier widget reads them; [fundingStatus] (funded,
+ * short or unknown) and [shortfall] (none when unknown) are the engine's newer words for the same.
+ */
 internal data class WidgetBill(
     val scheduleId: String, val date: String, val payee: String, val amount: Long,
     val categoryId: String?, val categoryName: String?, val status: String, val short: Long,
+    val dueDate: String? = null, val fundingStatus: String? = null, val shortfall: Long? = null,
 )
 
 /** An account that isn't archived, with the balance Accounts shows; [kind] is cash, credit or tracking. */
@@ -63,6 +70,8 @@ internal data class WidgetNudge(
     val payees: List<String> = emptyList(), val pace: Long? = null, val daily: Long? = null, val coverable: Boolean = false,
     /** The phone's own kinds: bank texts in review, and the assistant's waiting cards and note. */
     val text: String? = null, val threadId: String? = null, val out: Int = 0, val inward: Int = 0,
+    /** A billShort's own due date, which [date] moves on from once it's late. */
+    val dueDate: String? = null,
 )
 
 /** The budget's way of writing amounts and dates, as Money.configure reads them from the budget. */
@@ -117,19 +126,29 @@ internal data class WidgetSettings(
     val runningOut: Boolean = true, val newMonth: Boolean = true, val bankTexts: Boolean = true,
     val askAboutNudges: Boolean = false, val weeklyNote: Boolean = false, val waiting: Boolean = false,
     val noAmounts: Boolean = false, val wallpaper: Boolean = false,
+    /** How near a short bill must be to warn: 3, 7 or 14 days ([BILL_DAYS]), a week until chosen. */
+    val billDays: Int = 7,
 ) {
     fun json(): JSONObject = JSONObject().put("overspent", overspent).put("bills", bills).put("needsCategory", needsCategory)
         .put("runningOut", runningOut).put("newMonth", newMonth).put("bankTexts", bankTexts).put("askAboutNudges", askAboutNudges)
         .put("weeklyNote", weeklyNote).put("waiting", waiting).put("noAmounts", noAmounts).put("colours", if (wallpaper) "wallpaper" else "urbudget")
+        .put("billDays", billDays)
 
     companion object {
+        /** The warning windows offered, in days; the engine takes no other. */
+        val BILL_DAYS = listOf(3, 7, 14)
+
+        /** A kept window, or a week for one that's missing or not offered. */
+        fun billDays(value: Int?): Int = value?.takeIf { it in BILL_DAYS } ?: 7
+
         fun from(json: JSONObject?): WidgetSettings {
             json ?: return WidgetSettings()
             val d = WidgetSettings()
             return WidgetSettings(json.optBoolean("overspent", d.overspent), json.optBoolean("bills", d.bills), json.optBoolean("needsCategory", d.needsCategory),
                 json.optBoolean("runningOut", d.runningOut), json.optBoolean("newMonth", d.newMonth), json.optBoolean("bankTexts", d.bankTexts),
                 json.optBoolean("askAboutNudges", d.askAboutNudges), json.optBoolean("weeklyNote", d.weeklyNote), json.optBoolean("waiting", d.waiting),
-                json.optBoolean("noAmounts", d.noAmounts), json.optString("colours") == "wallpaper")
+                json.optBoolean("noAmounts", d.noAmounts), json.optString("colours") == "wallpaper",
+                billDays(if (json.has("billDays") && !json.isNull("billDays")) json.optInt("billDays", -1) else null))
         }
     }
 }
@@ -236,7 +255,30 @@ internal class WidgetData(
     val accounts: List<WidgetAccount> = emptyList(), val cash: Long = 0, val netWorth: Long = 0, val runway: Int? = null,
     val recent: List<WidgetRecent> = emptyList(), val income: WidgetIncome? = null, val agenda: List<WidgetDue> = emptyList(),
     val usuals: List<WidgetUsual> = emptyList(), private val spendingToday: Long? = null, val spendingAverage: Long = 0,
+    /**
+     * The warning window the engine's bill nudges were worked out for (null in an earlier app's file: a
+     * week's), and what Coming up and those nudges leave out, counted before their limits (0 there).
+     */
+    val billNudgeDays: Int? = null, private val moreBillsCounted: Int = 0, private val moreBillWarningsCounted: Int = 0,
 ) {
+    /** Whether the bill nudges were worked out for the window the settings choose. */
+    val billWindowMatches: Boolean get() = (billNudgeDays ?: 7) == settings.billDays
+
+    /** Short bills inside the window past the nudges shown: none with bill nudges off, or counted for another window. */
+    val moreBillWarnings: Int get() = if (settings.bills && billWindowMatches) moreBillWarningsCounted.coerceAtLeast(0) else 0
+
+    /** Bills of the fortnight Coming up doesn't show: past the [shown] rows it has room for, and those the file counted past its eight. */
+    fun moreBills(shown: Int): Int = (upcoming.size - shown).coerceAtLeast(0) + moreBillsCounted.coerceAtLeast(0)
+
+    /**
+     * Whether [bill] is overdue on [today]: by the day it was due, which only a later app's file says. An
+     * earlier one's date may be the day it was written, which says nothing of when it was due.
+     */
+    fun overdue(bill: WidgetBill, today: LocalDate): Boolean {
+        val due = bill.dueDate ?: return false
+        return due < maxOf(day, today.toString())
+    }
+
     /** The snapshot is of another month than [today]'s: its figures would be last month's. */
     fun stale(today: LocalDate): Boolean = month != YearMonth.from(today).toString()
 
@@ -297,16 +339,21 @@ internal class WidgetData(
      * waiting cards and its note, each only when switched on.
      */
     fun nudges(): List<WidgetNudge> {
+        // A narrower window than the file's: its bills inside it, until the app writes the file for it.
+        val soon = runCatching { LocalDate.parse(day).plusDays(settings.billDays.toLong()).toString() }.getOrNull()
         val allowed = engineNudges.filter {
             when (it.kind) {
                 "overAssigned", "overspent" -> settings.overspent
-                "billShort" -> settings.bills
+                "billShort" -> settings.bills && (billWindowMatches || (soon != null && (it.date ?: "") <= soon))
                 "needsCategory" -> settings.needsCategory
                 "runningOut" -> settings.runningOut
                 "newMonth" -> settings.newMonth
                 else -> false
             }
         }.toMutableList()
+        // Short bills past the three, after the last of them: to Scheduled, where they all are.
+        val lastBill = allowed.indexOfLast { it.kind == "billShort" }
+        if (moreBillWarnings > 0 && lastBill >= 0) allowed.add(lastBill + 1, WidgetNudge("billShortMore", count = moreBillWarnings))
         if (settings.bankTexts && bankTexts.waiting > 0) {
             val after = allowed.indexOfLast { it.kind in setOf("overAssigned", "overspent", "billShort", "needsCategory") } + 1
             allowed.add(after, WidgetNudge("bankTexts", count = bankTexts.waiting, out = bankTexts.out, inward = bankTexts.inward))
@@ -405,8 +452,12 @@ internal class WidgetData(
         return targets.filter { it.needed > 0 }.maxByOrNull { goalPercent(it) } ?: targets.firstOrNull()
     }
 
-    /** Next bill's bill, the first Coming up lists: due on [today] or later, or still short of its money. */
-    fun nextBill(today: LocalDate): WidgetBill? = upcoming.firstOrNull { it.date >= today.toString() || it.status == "short" }
+    /**
+     * Next bill's bill, the first Coming up lists: due on [today] or later, or still short of its money. A
+     * later app's file keeps a late bill, with the day it was due, until it's entered; an earlier one's moved
+     * it to the day it was written, so a past one there may have been entered since.
+     */
+    fun nextBill(today: LocalDate): WidgetBill? = upcoming.firstOrNull { it.date >= today.toString() || it.status == "short" || it.dueDate != null }
 
     /** What's scheduled from [today] on, earliest first: the bill calendar's dots and the lines under it. */
     fun due(today: LocalDate): List<WidgetDue> = agenda.filter { it.date >= today.toString() }
@@ -454,7 +505,8 @@ internal class WidgetData(
                 },
                 upcoming = json.optJSONArray("upcoming").objects().map {
                     WidgetBill(it.optString("scheduleId"), it.optString("date"), it.optString("payee"), it.optLong("amount"),
-                        it.textOrNull("categoryId"), it.textOrNull("categoryName"), it.optString("status"), it.optLong("short"))
+                        it.textOrNull("categoryId"), it.textOrNull("categoryName"), it.optString("status"), it.optLong("short"),
+                        it.textOrNull("dueDate"), it.textOrNull("fundingStatus"), it.longOrNull("shortfall"))
                 },
                 payees = json.optJSONArray("payees").objects().map {
                     WidgetPayee(it.optString("payee"), it.optString("accountId"), it.textOrNull("categoryId"), it.textOrNull("categoryName"), it.optLong("amount"), it.optInt("count"))
@@ -462,7 +514,7 @@ internal class WidgetData(
                 engineNudges = json.optJSONArray("nudges").objects().map {
                     WidgetNudge(it.optString("kind"), it.textOrNull("categoryId"), it.textOrNull("name"), it.longOrNull("amount"), it.textOrNull("date"),
                         it.intOrNull("count"), it.textOrNull("payee"), it.textOrNull("scheduleId"), it.optJSONArray("payees").strings(),
-                        it.longOrNull("pace"), it.longOrNull("daily"), it.optBoolean("coverable"))
+                        it.longOrNull("pace"), it.longOrNull("daily"), it.optBoolean("coverable"), dueDate = it.textOrNull("dueDate"))
                 },
                 format = WidgetFormat.from(json.optJSONObject("format")),
                 settings = WidgetSettings.from(json.optJSONObject("prefs")),
@@ -493,6 +545,8 @@ internal class WidgetData(
                     WidgetUsual(it.optString("payee"), it.optLong("amount"), it.optString("accountId"), it.optString("categoryId"), it.optString("categoryName"), it.optInt("count"))
                 }.filter { it.payee.isNotEmpty() && it.amount > 0 && it.accountId.isNotEmpty() && it.categoryId.isNotEmpty() },
                 spendingToday = spending.longOrNull("today"), spendingAverage = spending.optLong("average"),
+                billNudgeDays = json.intOrNull("billNudgeDays"), moreBillsCounted = json.optInt("moreBills"),
+                moreBillWarningsCounted = json.optInt("moreBillWarnings"),
             )
         }
     }

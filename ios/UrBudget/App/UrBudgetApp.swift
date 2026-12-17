@@ -131,6 +131,8 @@ struct RootView: View {
                 AssistantController.shared.enterForeground()
                 WidgetSync.schedule(store, after: .seconds(2))
                 WeeklyNote.runIfDue(store)
+                // The check-in's reminder waits once, for the time chosen (after an update, a restore, or leave given in Settings).
+                Task { await GuideReminder.ensure() }
             case .background:
                 // The widgets get the budget as it's left.
                 WidgetSync.flush(store)
