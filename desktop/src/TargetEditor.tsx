@@ -82,7 +82,7 @@ export function TargetEditor({
   })();
   const draft =
     typed === null || typed <= 0 || (typed === category.target && !changed) ? null : { target: typed, goal: { ...goal, goal_target: typed * 10 } };
-  const read = useTreatmentRead(category.id, open && !!transform ? budget : undefined, draft);
+  const read = useTreatmentRead(category.id, open && !!transform ? budget : undefined, draft, amount);
   const update = (fn: (c: Category) => void) =>
     edit((d) => {
       const c = d.categories.find((x) => x.id === category.id);
@@ -249,16 +249,17 @@ type Draft = { target: number; goal: Record<string, unknown> } | null;
 
 /**
  * How the Forecast counts `categoryId`'s target (F11) as it would be saved (`draft`, null when
- * unchanged), read from the engine while `budget` is given. While a changed amount's read comes
- * in, the last one stays, so the field doesn't come and go. The target editor and the category
- * dialog both use it.
+ * unchanged), read from the engine while `budget` is given, once typing the amount (`typed`)
+ * pauses. While a changed amount's read comes in, the last one stays, so the field doesn't come
+ * and go. The target editor and the category dialog both use it.
  */
-export function useTreatmentRead(categoryId: string, budget: Budget | undefined, draft: Draft) {
+export function useTreatmentRead(categoryId: string, budget: Budget | undefined, draft: Draft, typed: string) {
   const forecast = usePageData<ForecastTreatment>(
     "forecastTreatment",
     [categoryId, draft],
     budget ? (signal) => api.forecastTreatment(budget, categoryId, today(), draft, signal) : null,
     [budget],
+    { typed },
   );
   const lastRead = useRef<ForecastTreatment | undefined>(undefined);
   if (forecast.data) lastRead.current = forecast.data;

@@ -146,9 +146,10 @@ export const planOf = (b: Pick<Budget, "loans">, accountId: string) => loanEntry
 /**
  * The loan's quote for today, from the draft: the same for every screen that shows it. `scenario`
  * tries changes without saving them; `plan` previews a plan being set up. Kept per loan and
- * question (ui/page.tsx), and read again whenever the budget changes.
+ * question (ui/page.tsx), and read again whenever the budget changes. `typed`, what's typed for
+ * the scenario or plan, makes a changed one wait for typing to pause.
  */
-export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, ask: { scenario?: Scenario; plan?: PayoffPlan | null } = {}) {
+export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, ask: { scenario?: Scenario; plan?: PayoffPlan | null } = {}, typed?: string) {
   const asOfDate = today();
   const key = JSON.stringify(ask);
   const page = usePageData<ScheduleRead>(
@@ -156,6 +157,7 @@ export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, 
     [accountId, key],
     on ? (signal) => api.loanRead<ScheduleRead>(budget, "loanSchedule", { accountId, asOfDate, ...ask }, signal) : null,
     [budget, asOfDate],
+    { typed },
   );
   return { read: page.current && !page.error ? page.data : undefined, error: on ? (page.error ?? "") : "", stale: page.data };
 }

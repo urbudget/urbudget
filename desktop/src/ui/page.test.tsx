@@ -10,6 +10,7 @@ import {
   PageProgressSlot,
   SLOW_MS,
   SlowSpinner,
+  TYPING_PAUSE_MS,
   WARM_AFTER,
   forgetPages,
   keepEra,
@@ -189,6 +190,89 @@ it("never lets an older snapshot's late read replace a newer one's", async () =>
   await settle();
   expect(secondPage.result.current).toMatchObject({ data: "two", current: true });
   expect(firstPage.result.current).toMatchObject({ data: "one", current: true });
+});
+
+// Review 7 (A7-F2): a scope typed a key at a time (an amount in a preview) is read once typing
+// pauses, as the phones read theirs, not at each key.
+type Typed = Props & { text: string };
+const useTyped = ({ scope, deps, load, text }: Typed) => usePageData("typed", scope, load, deps, { typed: text });
+
+it("reads a typed scope once typing pauses, and only the last one typed", async () => {
+  vi.useFakeTimers();
+  const budget = {};
+  const load = vi.fn(async (signal: AbortSignal) => (signal.aborted ? "stopped" : "read"));
+  const { result, rerender } = renderHook(useTyped, { initialProps: { scope: "40", text: "40.00", deps: [budget], load } });
+  // What it opens with is read at once.
+  await settle();
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(result.current).toMatchObject({ data: "read", current: true });
+  // Each key starts the pause over, a key that leaves the scope as it was too ("123" to "123.");
+  // what was typed meanwhile is never read.
+  for (const [scope, text] of [["1", "1"], ["12", "12"], ["123", "123"], ["123", "123."]]) {
+    rerender({ scope, text, deps: [budget], load });
+    act(() => vi.advanceTimersByTime(TYPING_PAUSE_MS - 1));
+    await settle();
+    expect(result.current).toMatchObject({ data: undefined, current: false });
+  }
+  expect(load).toHaveBeenCalledTimes(1);
+  act(() => vi.advanceTimersByTime(1));
+  await settle();
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(result.current).toMatchObject({ data: "read", current: true });
+  // Typed back to a scope already read: shown at once, with nothing to read.
+  rerender({ scope: "40", text: "40", deps: [budget], load });
+  expect(result.current).toMatchObject({ data: "read", current: true });
+  act(() => vi.advanceTimersByTime(TYPING_PAUSE_MS * 2));
+  await settle();
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("reads a typed scope at once for a new snapshot or a reload", async () => {
+  vi.useFakeTimers();
+  const load = vi.fn(async () => "read");
+  const { result, rerender } = renderHook(useTyped, { initialProps: { scope: "40", text: "40", deps: [{}], load } });
+  await settle();
+  // The budget changed: the scope shown is read again straight away.
+  rerender({ scope: "40", text: "40", deps: [{}], load });
+  await settle();
+  expect(load).toHaveBeenCalledTimes(2);
+  act(() => result.current.reload());
+  await settle();
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+it("never shows a typed scope's read once another has been typed", async () => {
+  vi.useFakeTimers();
+  const reads = [deferred<string>(), deferred<string>()];
+  const signals: AbortSignal[] = [];
+  const load = (signal: AbortSignal) => {
+    signals.push(signal);
+    return reads[signals.length - 1].promise;
+  };
+  const opened: Props["load"] = async () => "opened";
+  const { result, rerender } = renderHook(useTyped, { initialProps: { scope: "", text: "", deps: [] as unknown[], load: opened } });
+  await settle();
+  rerender({ scope: "5", text: "5", deps: [], load });
+  act(() => vi.advanceTimersByTime(TYPING_PAUSE_MS));
+  await settle();
+  // A key that leaves "5" as it was joins its read, on its way.
+  rerender({ scope: "5", text: "5.", deps: [], load });
+  await settle();
+  expect(signals).toHaveLength(1);
+  expect(signals[0].aborted).toBe(false);
+  // "5" is on its way when "6" is typed: it's stopped, and what it brings back is not shown.
+  rerender({ scope: "6", text: "6", deps: [], load });
+  await settle();
+  expect(signals[0].aborted).toBe(true);
+  reads[0].resolve("five");
+  await settle();
+  expect(result.current).toMatchObject({ data: undefined, current: false });
+  act(() => vi.advanceTimersByTime(TYPING_PAUSE_MS));
+  await settle();
+  expect(signals).toHaveLength(2);
+  reads[1].resolve("six");
+  await settle();
+  expect(result.current).toMatchObject({ data: "six", current: true });
 });
 
 it("reads nothing without a loader", async () => {

@@ -33,6 +33,7 @@ export {
   PageProgressSlot,
   Placeholder,
   SLOW_MS,
+  TYPING_PAUSE_MS,
   SlowSpinner,
   WARM_AFTER,
   forgetPages,

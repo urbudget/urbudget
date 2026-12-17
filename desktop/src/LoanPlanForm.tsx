@@ -13,17 +13,19 @@ import "./loans.css";
 /** What the planner's what-if starts the plan with. */
 export type PlanSeed = { mode?: PlanMode; acceptedMonthly?: number; payoffBy?: string };
 
-/** The plan setup read (loan_views.rs): the suggestion, the category, funding sets and transfers. */
-function useSetup(budget: Budget, accountId: string, plan: PayoffPlan | null, category?: string) {
+/**
+ * The plan setup read (loan_views.rs): the suggestion, the category, funding sets and transfers.
+ * A draft typed a key at a time (`typed`) is read once typing pauses; `now` reads it at once, for
+ * a save that comes first.
+ */
+function useSetup(budget: Budget, accountId: string, plan: PayoffPlan | null, category?: string, typed?: string) {
   const asOfDate = today();
   const ask = JSON.stringify([plan, category]);
-  const page = usePageData<PlanSetup>(
-    "loanPlanSetup",
-    [accountId, ask],
-    (signal) => api.loanRead<PlanSetup>(budget, "loanPlanSetup", { accountId, asOfDate, plan, ...(category ? { terms: { categoryId: category } } : {}) }, signal),
-    [budget, asOfDate],
-  );
-  return { setup: page.current && !page.error ? page.data : undefined, error: page.error ?? "" };
+  const read = (signal?: AbortSignal) =>
+    api.loanRead<PlanSetup>(budget, "loanPlanSetup", { accountId, asOfDate, plan, ...(category ? { terms: { categoryId: category } } : {}) }, signal);
+  const page = usePageData<PlanSetup>("loanPlanSetup", [accountId, ask], read, [budget, asOfDate], { typed });
+  const setup = page.current && !page.error ? page.data : undefined;
+  return { setup, error: page.error ?? "", now: async () => setup ?? (await read()) };
 }
 
 /**
@@ -97,8 +99,8 @@ export function LoanPlanForm({
           firstScheduleDate: transfer === "new" ? transferDate || undefined : linkedSchedule?.nextDate,
         })
       : null;
-  const changes = useSetup(budget, account.id, draft);
-  const preview = useLoanSchedule(budget, account.id, !!draft, { plan: draft });
+  const changes = useSetup(budget, account.id, draft, undefined, monthlyText);
+  const preview = useLoanSchedule(budget, account.id, !!draft, { plan: draft }, monthlyText);
   const estimate = preview.read?.quote.estimate;
   const unavailable = preview.read?.quote.unavailable;
   const funding = changes.setup?.funding ?? [];
@@ -112,12 +114,16 @@ export function LoanPlanForm({
       if (transfer === "new" && !transferDate) throw new Error(t("Choose the date of the first transfer."));
       setBusy(true);
       setError("");
+      // The sets this draft changes: those shown, or, when typing hasn't paused long enough for
+      // them to be read, read now. One not shown yet waits for the person to confirm it.
+      const sets = (await changes.now()).funding;
+      if (sets.some((f) => !confirmed.has(f.categoryId))) throw new Error(t("Review the categories this plan changes first."));
       await actions.change(
         "loanSavePlan",
         {
           accountId: account.id,
           plan: draft,
-          funding: funding.map((f) => ({ categoryId: f.categoryId, loanAccountIds: f.after })),
+          funding: sets.map((f) => ({ categoryId: f.categoryId, loanAccountIds: f.after })),
           ...(transfer === "new" ? { schedule: { id: scheduleId, firstDate: transferDate } } : {}),
         },
         t("Saved the payoff plan for {account}.", { account: account.name }),

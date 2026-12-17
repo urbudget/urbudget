@@ -551,7 +551,7 @@ export function CategoryForm({
   })();
   const draft = typed === null || typed <= 0 || (typed === initial?.target && !goalChanged) ? null : { target: typed, goal: { ...goal, goal_target: typed * 10 } };
   const linked = isLinked(initial ?? { goal } as Category);
-  const read = useTreatmentRead(initial?.id ?? "", initial && transform && !linked ? budget : undefined, draft);
+  const read = useTreatmentRead(initial?.id ?? "", initial && transform && !linked ? budget : undefined, draft, target);
   return (
     <Modal
       title={initial ? t("Edit category") : t("New category")}
