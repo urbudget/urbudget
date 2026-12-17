@@ -55,8 +55,9 @@ object RegisterQueries {
                 if (state.through.isNotEmpty()) put("to", state.through)
             })
         } else {
+            // All dates is no `dates` at all (contract section 4).
             val preset = if (state.preset in SavedViews.PRESETS) state.preset else "all"
-            json.put("dates", JSONObject().put("preset", preset).apply {
+            if (preset != "all") json.put("dates", JSONObject().put("preset", preset).apply {
                 if (preset == "custom") {
                     if (state.from.isNotEmpty()) put("from", state.from)
                     if (state.through.isNotEmpty()) put("to", state.through)
@@ -275,5 +276,65 @@ object CanonicalJson {
             }
         }
         out.append('"')
+    }
+}
+
+/**
+ * Where each value of a stored list sits in its text, so a view this version doesn't change is
+ * written back as it was stored (contract section 4: an earlier build's schema 1 view keeps its
+ * bytes, and so does a newer schema's).
+ */
+internal object JsonSpans {
+    /** The text of each element of the top-level object's [key] array; null when [text] isn't such an object. */
+    fun items(text: String, key: String): List<String>? = runCatching { Scan(text).items(key) }.getOrNull()
+
+    private class Scan(val text: String) {
+        var i = 0
+        fun items(key: String): List<String>? {
+            var found: List<String>? = null
+            space(); expect('{'); space()
+            if (peek() == '}') return null
+            while (true) {
+                space(); val name = string(); space(); expect(':'); space()
+                if (name == key && peek() == '[') found = array() else value()
+                space()
+                if (peek() == ',') { i++; continue }
+                expect('}'); return found
+            }
+        }
+        private fun array(): List<String> {
+            val out = mutableListOf<String>()
+            expect('['); space()
+            if (peek() == ']') { i++; return out }
+            while (true) {
+                space(); val start = i; value(); out += text.substring(start, i); space()
+                if (peek() == ',') { i++; continue }
+                expect(']'); return out
+            }
+        }
+        private fun value() {
+            when (peek()) {
+                '{' -> { i++; space(); if (peek() == '}') { i++; return }
+                    while (true) { space(); string(); space(); expect(':'); space(); value(); space(); if (peek() == ',') { i++; continue }; expect('}'); return } }
+                '[' -> array()
+                '"' -> string()
+                else -> { val start = i; while (i < text.length && text[i] !in ",]} \t\r\n") i++; require(i > start) }
+            }
+        }
+        private fun string(): String {
+            expect('"')
+            val out = StringBuilder()
+            while (true) {
+                val c = text[i++]
+                when (c) {
+                    '"' -> return out.toString()
+                    '\\' -> { val e = text[i++]; if (e == 'u') { out.append(text.substring(i, i + 4).toInt(16).toChar()); i += 4 } else out.append(e) }
+                    else -> out.append(c)
+                }
+            }
+        }
+        private fun peek() = text[i]
+        private fun space() { while (i < text.length && text[i].isWhitespace()) i++ }
+        private fun expect(c: Char) { require(text[i] == c); i++ }
     }
 }

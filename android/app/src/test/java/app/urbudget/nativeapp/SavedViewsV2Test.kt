@@ -74,9 +74,13 @@ class SavedViewsV2Test {
         val kept = SavedViews.load(store, scope).first { it.id == old.id }
         assertEquals(1, kept.json.getInt("schema"))
         assertEquals(before, CanonicalJson.write(kept.json))
-        // A rename keeps it schema 1 too; only an edit writes schema 2.
-        SavedViews.rename(store, scope, old.id, "Groceries over 72.40")
-        assertEquals(1, SavedViews.load(store, scope).first { it.id == old.id }.json.getInt("schema"))
+        // A rename writes it as schema 2 (contract section 4), its filters as they read; so does an edit.
+        SavedViews.rename(store, scope, old.id, "Groceries over 72.40", mapOf("food" to "Groceries"))
+        val renamed = SavedViews.load(store, scope).first { it.id == old.id }
+        assertEquals(2, renamed.json.getInt("schema"))
+        assertEquals("Groceries over 72.40", renamed.name)
+        assertEquals(state, SavedViews.stateOf(renamed, today))
+        assertTrue("no predicates once it's schema 2", !renamed.json.has("predicates"))
         val updated = SavedViews.update(store, scope, old.id, state.copy(minimum = 8000))!!
         assertEquals(2, updated.json.getInt("schema"))
     }

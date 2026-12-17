@@ -90,7 +90,12 @@ object SavedViews {
         fun carried(): JSONArray = if (terms.isEmpty()) JSONArray() else runCatching { JSONArray(terms) }.getOrDefault(JSONArray())
     }
 
-    data class View(val id: String, val name: String, val json: JSONObject)
+    /**
+     * A saved view. [raw] is its object's text as the list keeps it, for a view read from the store
+     * and not changed since: written back as it is, byte for byte (a schema 1 view an earlier build
+     * wrote, a newer schema's), whatever else in the list changes.
+     */
+    data class View(val id: String, val name: String, val json: JSONObject, val raw: String? = null)
 
     enum class Problem { ACCOUNT, CATEGORY, SUBCATEGORY, UNREADABLE, NEWER }
 
@@ -140,21 +145,26 @@ object SavedViews {
     }
 
     fun load(store: Store, scope: Scope): List<View> {
-        val stored = read(store, scope) ?: return emptyList()
+        val text = store.get(scope.key) ?: return emptyList()
+        val stored = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
         if (stored.optInt("version") != VERSION) return emptyList()
         val views = stored.optJSONArray("views") ?: return emptyList()
+        // Each view's text as stored, so one this version doesn't change goes back as it came.
+        val raws = JsonSpans.items(text, "views")?.takeIf { it.size == views.length() }
         return (0 until views.length()).mapNotNull { i ->
             val json = views.optJSONObject(i) ?: return@mapNotNull null
             val id = json.optString("id").takeIf { it.isNotEmpty() && !json.isNull("id") } ?: return@mapNotNull null
-            View(id, json.optString("name"), json)
+            View(id, json.optString("name"), json, raws?.get(i))
         }
     }
     /** Whether this version may write the list: one a newer version wrote is left as it is. */
     fun writable(store: Store, scope: Scope) = read(store, scope)?.let { it.optInt("version") == VERSION } ?: true
     private fun read(store: Store, scope: Scope): JSONObject? = store.get(scope.key)?.let { runCatching { JSONObject(it) }.getOrNull() }
+    /** The list as the contract's bytes: a view read and not changed as it was stored, any other sorted and compact. */
     private fun write(store: Store, scope: Scope, views: List<View>) {
         if (!writable(store, scope)) return
-        store.put(scope.key, if (views.isEmpty()) null else CanonicalJson.write(JSONObject().put("version", VERSION).put("views", JSONArray(views.map { it.json }))))
+        store.put(scope.key, if (views.isEmpty()) null else
+            views.joinToString(",", "{\"version\":$VERSION,\"views\":[", "]}") { it.raw ?: CanonicalJson.write(it.json) })
     }
 
     /**
@@ -193,8 +203,8 @@ object SavedViews {
         }
     }
 
-    fun save(store: Store, scope: Scope, name: String, state: State, names: Map<String, String> = emptyMap()): View {
-        val view = viewOf(scope, name, state, names = names)
+    fun save(store: Store, scope: Scope, name: String, state: State, names: Map<String, String> = emptyMap(), id: String = "v-${UUID.randomUUID()}"): View {
+        val view = viewOf(scope, name, state, id, names = names)
         write(store, scope, load(store, scope) + view)
         return view
     }
@@ -207,8 +217,60 @@ object SavedViews {
         write(store, scope, views.map { if (it.id == id) view else it })
         return view
     }
-    fun rename(store: Store, scope: Scope, id: String, name: String) =
-        write(store, scope, load(store, scope).map { if (it.id == id) View(id, name.trim(), JSONObject(it.json.toString()).put("name", name.trim())) else it })
+    /** Renames a view, writing it as schema 2 (contract section 4); a newer schema's is left as it is. */
+    fun rename(store: Store, scope: Scope, id: String, name: String, names: Map<String, String> = emptyMap()) =
+        write(store, scope, load(store, scope).map { if (it.id == id && !newer(it)) renamed(it, name.trim(), scope, names) else it })
+
+    private fun renamed(view: View, name: String, scope: Scope, names: Map<String, String>): View {
+        val json = view.json
+        if (json.optInt("schema") == SCHEMA) return View(view.id, name, JSONObject(json.toString()).put("name", name))
+        // Schema 1 as schema 2: its query and order as it reads, and any field this version doesn't know as found.
+        val out = JSONObject()
+        json.keys().forEach { key -> if (key !in SCHEMA1_FIELDS) out.put(key, json.get(key)) }
+        out.put("id", view.id).put("name", name).put("schema", SCHEMA).put("budget", json.optString("budget").ifEmpty { scope.budget })
+            .put("account", json.optString("account")).put("query", queryOf(view, names = names)).put("order", orderOf(view))
+        return View(view.id, name, out)
+    }
+    private val SCHEMA1_FIELDS = setOf("id", "name", "schema", "budget", "account", "dates", "predicates", "order", "category")
+
+    /**
+     * A schema 1 view the desktop wrote: its `predicates` are already the register's text and chips
+     * (`{text, terms}`), and its order is `{key, desc}`. A phone's schema 1 view keeps its filters
+     * as fields (`search`, `status`, `minimum`...) and its order as a word.
+     */
+    private fun chips1(json: JSONObject) = json.optInt("schema") == 1 && json.optJSONObject("predicates")?.opt("terms") is JSONArray
+
+    /** Whether [json] keeps its filters as the register's query (schema 2, or the desktop's schema 1). */
+    private fun asQuery(json: JSONObject) = json.optInt("schema") == SCHEMA || chips1(json)
+
+    /** A schema 1 view's dates as the query keeps them: none for all dates. */
+    private fun dates1(json: JSONObject): JSONObject? =
+        json.optJSONObject("dates")?.takeIf { it.optString("preset", "all") != "all" }?.let { JSONObject(it.toString()) }
+
+    /**
+     * The view's query as the shared matcher reads it, in memory (contract section 4): schema 2's as
+     * saved, a schema 1 view's converted with its inclusive bounds, preset, fixed dates and order
+     * kept. Null for a schema this version doesn't know.
+     */
+    fun queryOf(view: View, today: LocalDate = LocalDate.now(), names: Map<String, String> = emptyMap()): JSONObject? {
+        val json = view.json
+        return when {
+            newer(view) -> null
+            json.optInt("schema") == SCHEMA -> json.optJSONObject("query")
+            chips1(json) -> {
+                val predicates = json.getJSONObject("predicates")
+                JSONObject().put("text", predicates.opt("text") as? String ?: "")
+                    .put("terms", JSONArray(predicates.getJSONArray("terms").toString()))
+                    .apply { dates1(json)?.let { put("dates", it) } }
+            }
+            else -> RegisterQueries.saved(stateOf(view, today), names, named = names.isNotEmpty())
+        }
+    }
+
+    /** The view's order as `{key, desc}`: schema 2's and the desktop's as saved, a phone's schema 1 word as the contract writes it. */
+    fun orderOf(view: View): JSONObject =
+        if (asQuery(view.json)) view.json.optJSONObject("order")?.let { JSONObject(it.toString()) } ?: orderOf(State())
+        else orderOf(State(order = view.json.optString("order").takeIf { it in ORDERS } ?: "newest"))
     /** Deletes one view; what it returns puts it back where it was. */
     fun delete(store: Store, scope: Scope, id: String): () -> Unit {
         val views = load(store, scope)
@@ -243,6 +305,13 @@ object SavedViews {
         val json = view.json
         if (newer(view)) return listOf(Problem.NEWER)
         if (json.optInt("schema") == 2) return problems2(json, budget)
+        if (chips1(json)) {
+            val dates = json.optJSONObject("dates")
+            val text = json.getJSONObject("predicates").opt("text")
+            if (dates == null || dates.optString("preset") !in PRESETS || text != null && text !is String) return listOf(Problem.UNREADABLE)
+            return problems2(JSONObject().put("account", json.opt("account") ?: "").put("order", json.optJSONObject("order") ?: JSONObject())
+                .put("query", queryOf(view)), budget)
+        }
         val dates = json.optJSONObject("dates")
         val predicates = json.optJSONObject("predicates")
         if (json.optInt("schema") != 1 || dates == null || dates.optString("preset") !in PRESETS || predicates == null || json.optString("order") !in ORDERS) return listOf(Problem.UNREADABLE)
@@ -318,7 +387,7 @@ object SavedViews {
         val categories = ids(budget, "categories")
         // A category whose child doesn't fit goes with it, rather than list all of that category.
         val problems = problems(view, budget)
-        val category = if (view.json.optInt("schema") == 2) {
+        val category = if (asQuery(view.json)) {
             state.category.takeIf { it == NEEDS_CATEGORY || it == UNASSIGNED || it in categories && Problem.SUBCATEGORY !in problems }.orEmpty()
         } else {
             val fits = problems.none { it == Problem.SUBCATEGORY } && (view.json.optJSONObject("category")?.let { !it.has("subcategory") || choiceOf(it) != null } ?: true)
@@ -346,8 +415,8 @@ object SavedViews {
     /** The register's filters a view opens on, on [today]: a preset worked out again, a custom range as saved. */
     fun stateOf(view: View, today: LocalDate = LocalDate.now(), lenient: Boolean = false): State {
         val json = view.json
-        if (json.optInt("schema") == 2) {
-            val state = RegisterQueries.stateOf(json.optJSONObject("query") ?: JSONObject(), json.optString("account"), today)
+        if (asQuery(json)) {
+            val state = RegisterQueries.stateOf(queryOf(view) ?: JSONObject(), json.optString("account"), today)
             val (order, orderAs) = orderFrom(json.optJSONObject("order"))
             return state.copy(order = order, orderAs = orderAs)
         }
