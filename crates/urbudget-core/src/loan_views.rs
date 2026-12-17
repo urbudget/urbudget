@@ -1,0 +1,718 @@
+//! Brief 06 (Request 36; Request 41 for which accounts are loans): the reads the payoff screens
+//! need beside brief 05's quotes (`loan_reads`), so every client shows the same figures and
+//! makes the same decisions. Nothing here changes the budget: saving goes through
+//! `loan_writes` and brief 01's review.
+//!
+//! - `loanSchedule`: a quote (`loan_reads::summary`, or `plan_preview` for a draft plan) with
+//!   its payment rows, for the planner's chart and schedule: `current` is the saved plan's (or a
+//!   planless loan's terms'), `projected` the scenario's or the draft's. The rows come from the
+//!   same timeline and solver as the quote, so the chart can't disagree with the figures.
+//! - `loanPlanSetup`: what setting up or changing a plan decides: a suggested first due date and
+//!   why, the payment category with the loans it already funds (by name) and the target a link
+//!   would replace, the monthly transfers into the loan that could be linked, the accounts a
+//!   payment can come from, and for a draft plan the exact funding sets `loanSavePlan` needs.
+//! - `loanCompare`: several debts paid from one fixed monthly amount: every minimum first, then
+//!   what's left to one debt at a time, highest rate or smallest balance first, with the order
+//!   fixed at the start and stable tie breaks (`web/public/assets/debts.js`). Read-only: choosing
+//!   a strategy changes nothing.
+//! - `loanUncharged`: this month's payments into a loan without a plan whose month has no
+//!   interest charge yet, by the core classifier (`loan_charges`), never by a flag alone.
+use crate::calendar::{self, CalculationContext};
+use crate::domain::{Budget, Category};
+use crate::loan_charges::{self, ChargeIndex};
+use crate::loan_reads::{self, Basis, LoanRead, Scenario};
+use crate::loan_records::{self, keys, LoanState, PayoffPlan, PlanMode};
+use crate::loan_timeline;
+use crate::loans::{self, Projection, Terms};
+use crate::t;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The reads this module answers, through `commands::read`.
+pub const METHODS: &[&str] = &["loanSchedule", "loanPlanSetup", "loanCompare", "loanUncharged"];
+
+pub fn read(b: &Budget, method: &str, p: &Value) -> Result<Value, String> {
+    let encode = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
+    match method {
+        "loanSchedule" => encode(serde_json::to_value(schedule(b, p)?)),
+        "loanPlanSetup" => encode(serde_json::to_value(setup(b, p)?)),
+        "loanCompare" => encode(serde_json::to_value(compare(b, p)?)),
+        "loanUncharged" => Ok(json!({"transactionIds": uncharged(b, p)?})),
+        _ => Err(format!("Unknown engine method: {method}")),
+    }
+}
+
+fn invalid() -> String {
+    t!("Invalid loan payoff details.")
+}
+
+fn text<'a>(p: &'a Value, key: &str) -> Result<&'a str, String> {
+    p.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or_else(invalid)
+}
+
+fn context(p: &Value) -> Result<CalculationContext, String> {
+    let context = CalculationContext::from_params(p, None)?;
+    if !context.has_day() {
+        return Err(t!("Choose valid dates."));
+    }
+    Ok(context)
+}
+
+fn name_of(b: &Budget, account: &str) -> String {
+    b.accounts.iter().find(|a| a.id == account).map_or_else(|| account.to_owned(), |a| a.name.clone())
+}
+
+// ---------- loanSchedule ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRead {
+    pub quote: LoanRead,
+    /// The saved plan's payments, or a planless loan's at its terms.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<Projection>,
+    /// The payments with the read's scenario or draft plan; absent when there is neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projected: Option<Projection>,
+}
+
+/// The payment rows behind a quote: the timeline of `plan` (the saved one when `None`) projected
+/// at the quote's regular amount, or for a planless loan its terms from the quote's first date.
+fn rows(b: &Budget, quote: &LoanRead, plan: Option<&PayoffPlan>, lump: i64) -> Option<Projection> {
+    let estimate = quote.estimate.as_ref()?;
+    let entry = loan_records::loan_for(b, &quote.loan_account_id)?;
+    let record = entry.record.as_ref().filter(|_| entry.state == LoanState::Ready)?;
+    match quote.basis {
+        Basis::Terms => {
+            let terms = record.terms();
+            let extra = estimate.regular_monthly.saturating_sub(terms.monthly_payment).max(0);
+            loans::project_with(quote.owed, &terms, &estimate.first_due_date, extra, lump).ok()
+        }
+        Basis::Plan | Basis::Preview => {
+            let plan = plan.or(record.payoff_plan.as_ref())?;
+            let timeline = loan_timeline::build(b, record, plan, &quote.as_of_date).ok()?;
+            timeline.project(estimate.regular_monthly, lump).ok().map(|(_, rows)| rows)
+        }
+    }
+}
+
+/// `loanSchedule`: `loanSummary`'s parameters (with `plan`, `loanPlanPreview`'s) and the rows.
+pub fn schedule(b: &Budget, p: &Value) -> Result<ScheduleRead, String> {
+    let draft: Option<PayoffPlan> = match p.get("plan").filter(|v| !v.is_null()) {
+        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| invalid())?),
+        None => None,
+    };
+    let scenario: Scenario = match p.get("scenario").filter(|v| !v.is_null()) {
+        Some(v) => serde_json::from_value(v.clone()).map_err(|_| invalid())?,
+        None => Scenario::default(),
+    };
+    let quote = if draft.is_some() { loan_reads::plan_preview(b, p)? } else { loan_reads::summary(b, p)? };
+    let changed = draft.is_some() || scenario.accepted_monthly.is_some() || scenario.payoff_by.is_some() || scenario.lump > 0;
+    // The saved arrangement, read the way the header reads it (no scenario).
+    let base = json!({"accountId": quote.loan_account_id, "asOfDate": quote.as_of_date});
+    let saved = loan_reads::summary(b, &base)?;
+    let current = rows(b, &saved, None, 0);
+    let projected = if !changed {
+        None
+    } else if let Some(plan) = &draft {
+        rows(b, &quote, Some(plan), scenario.lump)
+    } else if quote.basis == Basis::Plan {
+        // The saved plan with the scenario's changes, as `loan_reads::summary` lays them over it.
+        let mut plan = loan_records::loan_for(b, &quote.loan_account_id).and_then(|e| e.plan().cloned());
+        if let Some(plan) = plan.as_mut() {
+            if let Some(monthly) = scenario.accepted_monthly {
+                plan.accepted_monthly = monthly;
+            }
+            if let Some(by) = &scenario.payoff_by {
+                plan.payoff_by = Some(by.clone());
+                plan.mode = PlanMode::Deadline;
+            }
+        }
+        plan.and_then(|plan| rows(b, &quote, Some(&plan), scenario.lump))
+    } else {
+        rows(b, &quote, None, scenario.lump)
+    };
+    Ok(ScheduleRead { quote, current, projected })
+}
+
+// ---------- loanPlanSetup ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SuggestBasis {
+    /// The saved plan's first open installment.
+    Plan,
+    /// The one active monthly transfer into the loan.
+    Schedule,
+    /// The day of the month of the last payment into the loan.
+    LastPayment,
+    /// Nothing to go by: the first of next month. Check it against a statement.
+    NextMonth,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suggestion {
+    pub first_due_date: String,
+    pub due_day: u32,
+    pub basis: SuggestBasis,
+    /// Only a guess: the person confirms the date (plan 9.1).
+    pub approximate: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    pub account_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryView {
+    pub id: String,
+    pub name: String,
+    /// Its stored monthly target (zero for a loan goal).
+    pub target: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal_type: Option<String>,
+    /// The loans its `LOAN` goal funds now, by name.
+    pub members: Vec<Member>,
+}
+
+/// A category whose funded loans the draft changes: `loanSavePlan` needs `after` in `funding`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FundingChange {
+    pub category_id: String,
+    pub category_name: String,
+    pub before: Vec<String>,
+    pub after: Vec<String>,
+    /// `after` by name, in the same order.
+    pub members: Vec<Member>,
+    /// The ordinary target the loan goal replaces: its monthly amount and goal kind, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_target: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces_goal: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleView {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_date: Option<String>,
+    pub anchor_date: String,
+    /// What leaves the paying account each time (positive).
+    pub amount: i64,
+    pub account_id: String,
+    pub paused: bool,
+    /// Already linked to this loan's saved plan.
+    pub linked: bool,
+    /// Linked to another loan's plan: it can't serve this one.
+    pub linked_elsewhere: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setup {
+    pub account_id: String,
+    pub as_of_date: String,
+    pub state: Option<LoanState>,
+    /// The saved terms' required payment, fees and payment category; absent without terms.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monthly_payment: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monthly_fees: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<PayoffPlan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<Suggestion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<CategoryView>,
+    pub funding: Vec<FundingChange>,
+    pub schedules: Vec<ScheduleView>,
+    pub sources: Vec<Member>,
+}
+
+/// Which loans each category funds: every readable plan with `fundFromCategory`, from the raw
+/// entries (as `loan_writes` reads them). With a draft, `loan`'s own plan and payment category
+/// are the draft's, as saving them would leave them.
+fn funded(b: &Budget, loan: &str, draft: Option<(&PayoffPlan, &str)>) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut add = |category: &str, account: &str| {
+        if !category.is_empty() {
+            out.entry(category.to_owned()).or_default().insert(account.to_owned());
+        }
+    };
+    for raw in b.extra.get(keys::LOANS).and_then(Value::as_array).into_iter().flatten() {
+        let (Some(account), Some(category)) = (raw["accountId"].as_str(), raw["categoryId"].as_str()) else { continue };
+        if account == loan && draft.is_some() {
+            continue;
+        }
+        let plan = raw.get(keys::PAYOFF_PLAN).and_then(|p| loan_records::parse_versioned::<PayoffPlan>(p).valid());
+        if plan.is_some_and(|p| p.fund_from_category) {
+            add(category, account);
+        }
+    }
+    if let Some((_, category)) = draft.filter(|(plan, _)| plan.fund_from_category) {
+        add(category, loan);
+    }
+    out
+}
+
+fn goal_members(c: &Category) -> Option<BTreeSet<String>> {
+    let goal = c.extra.get("goal").filter(|g| g["goal_type"] == keys::GOAL_TYPE_LOAN)?;
+    Some(goal.get(keys::LOAN_ACCOUNT_IDS).and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default())
+}
+
+fn members(b: &Budget, ids: impl IntoIterator<Item = String>) -> Vec<Member> {
+    ids.into_iter().map(|id| Member { name: name_of(b, &id), account_id: id }).collect()
+}
+
+/// Whether `t` moves money into `loan` (a transfer to it, either side).
+fn pays_into(t: &crate::domain::Transaction, loan: &str) -> bool {
+    (t.transfer_account_id.as_deref() == Some(loan) && t.amount < 0) || (t.account_id == loan && t.amount > 0 && t.transfer_account_id.is_some())
+}
+
+fn suggestion(b: &Budget, loan: &str, as_of: &str, schedules: &[ScheduleView]) -> Option<Suggestion> {
+    let today = calendar::parse_date(as_of).ok()?;
+    let at = |date: &str, basis: SuggestBasis, approximate: bool| {
+        let day = date.get(8..10)?.parse::<u32>().ok()?;
+        Some(Suggestion { first_due_date: date.to_owned(), due_day: day, basis, approximate })
+    };
+    // A saved plan: its first open installment, or the next one when everything is paid so far.
+    if let Some(due) = loan_reads::summary(b, &json!({"accountId": loan, "asOfDate": as_of})).ok()
+        .filter(|r| r.basis == Basis::Plan)
+        .and_then(|r| r.first_open.map(|i| i.due_date).or(r.estimate.map(|e| e.first_due_date)))
+    {
+        return at(&due, SuggestBasis::Plan, false);
+    }
+    let active: Vec<&ScheduleView> = schedules.iter().filter(|s| !s.paused && !s.linked_elsewhere && s.next_date.is_some()).collect();
+    if let [only] = active.as_slice() {
+        return at(only.next_date.as_deref()?, SuggestBasis::Schedule, true);
+    }
+    // The day of the last payment, in the month after this one.
+    let last = crate::ledger::transactions(b).iter().filter(|t| t.date.as_str() <= as_of && pays_into(t, loan))
+        .map(|t| t.date.clone()).max();
+    let next_month = calendar::next_day(calendar::month_end(today)).ok()?;
+    if let Some(day) = last.as_deref().and_then(|d| d.get(8..10)).and_then(|d| d.parse::<u32>().ok()) {
+        let date = calendar::clamp_day(next_month, day);
+        return Some(Suggestion { first_due_date: date.to_string(), due_day: day, basis: SuggestBasis::LastPayment, approximate: true });
+    }
+    at(&next_month.to_string(), SuggestBasis::NextMonth, true)
+}
+
+/// `loanPlanSetup {accountId, asOfDate, plan?, terms?}`: `plan` and `terms` (only its
+/// `categoryId` is read) are the draft `loanSavePlan` would save.
+pub fn setup(b: &Budget, p: &Value) -> Result<Setup, String> {
+    let loan = text(p, "accountId")?;
+    let context = context(p)?;
+    let as_of = context.as_of_date.as_str();
+    let draft: Option<PayoffPlan> = match p.get("plan").filter(|v| !v.is_null()) {
+        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| invalid())?),
+        None => None,
+    };
+    let entry = loan_records::loan_for(b, loan);
+    let record = entry.as_ref().and_then(|e| e.record.clone());
+    let saved = entry.as_ref().and_then(|e| e.plan().cloned());
+    // The payment category: a terms edit's in the same save, else the saved terms'.
+    let category_id = match p.get("terms").filter(|v| !v.is_null()) {
+        Some(terms) => terms.get("categoryId").and_then(Value::as_str).map(str::to_owned).ok_or_else(invalid)?,
+        None => record.as_ref().map(|r| r.category_id.clone()).unwrap_or_default(),
+    };
+    let linked_here = saved.as_ref().and_then(|p| p.linked_schedule_id.clone());
+    let linked_other: BTreeSet<String> = loan_records::read_loans(b).into_iter()
+        .filter(|e| e.account_id.as_deref() != Some(loan))
+        .filter_map(|e| e.plan().and_then(|p| p.linked_schedule_id.clone()))
+        .collect();
+    // Monthly whole transfers into the loan: the ones a plan can link.
+    let schedules: Vec<ScheduleView> = crate::schedules::read(b)?.into_iter()
+        .filter(|s| s.frequency == "monthly" && s.transaction.transfer_account_id.as_deref() == Some(loan) && s.transaction.amount < 0)
+        .map(|s| ScheduleView {
+            linked: linked_here.as_deref() == Some(s.id.as_str()),
+            linked_elsewhere: linked_other.contains(&s.id),
+            amount: s.transaction.amount.saturating_abs(),
+            account_id: s.transaction.account_id.clone(),
+            next_date: s.next_date.clone(),
+            anchor_date: s.anchor_date.clone(),
+            paused: s.paused,
+            id: s.id,
+        })
+        .collect();
+    let category = b.categories.iter().find(|c| !category_id.is_empty() && c.id == category_id)
+        .map(|c| CategoryView {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            target: c.target,
+            goal_type: c.extra.get("goal").and_then(|g| g["goal_type"].as_str()).map(str::to_owned),
+            members: members(b, goal_members(c).unwrap_or_default()),
+        });
+    // What a draft changes: every category whose confirmed set would differ from what it funds.
+    let mut funding = vec![];
+    if let Some(draft) = &draft {
+        let was = funded(b, loan, None);
+        let now = funded(b, loan, Some((draft, category_id.as_str())));
+        let ids: BTreeSet<&String> = was.keys().chain(now.keys()).collect();
+        for id in ids {
+            let Some(c) = b.categories.iter().find(|c| &c.id == id) else { continue };
+            let want = now.get(id).cloned().unwrap_or_default();
+            let have = goal_members(c).unwrap_or_default();
+            if have == want {
+                continue;
+            }
+            let ordinary = goal_members(c).is_none() && (c.target > 0 || c.extra.contains_key("goal"));
+            funding.push(FundingChange {
+                category_id: c.id.clone(),
+                category_name: c.name.clone(),
+                before: have.into_iter().collect(),
+                members: members(b, want.iter().cloned()),
+                after: want.into_iter().collect(),
+                replaces_target: ordinary.then_some(c.target),
+                replaces_goal: if ordinary { c.extra.get("goal").and_then(|g| g["goal_type"].as_str()).map(str::to_owned) } else { None },
+            });
+        }
+    }
+    let sources = b.accounts.iter().filter(|a| crate::accounts::payment_source(a))
+        .map(|a| Member { account_id: a.id.clone(), name: a.name.clone() }).collect();
+    Ok(Setup {
+        account_id: loan.to_owned(),
+        as_of_date: as_of.to_owned(),
+        state: entry.as_ref().map(|e| e.state),
+        monthly_payment: record.as_ref().map(|r| r.monthly_payment),
+        monthly_fees: record.as_ref().map(|r| r.monthly_fees),
+        plan: saved,
+        suggestion: record.as_ref().and_then(|_| suggestion(b, loan, as_of, &schedules)),
+        category,
+        funding,
+        schedules,
+        sources,
+    })
+}
+
+// ---------- loanCompare ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Strategy {
+    /// Avalanche: highest rate first; equal rates, smaller balance first.
+    HighestRate,
+    /// Snowball: smallest balance first; equal balances, higher rate first.
+    SmallestBalance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Excluded {
+    /// A tracked balance with no loan details: it shows, but nothing can be worked out.
+    NoTerms,
+    NeedsRepair,
+    NewerVersion,
+    PaidOff,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompareUnavailable {
+    /// The monthly amount doesn't cover every minimum.
+    Short,
+    /// A debt never goes down at this amount.
+    Never,
+    /// More than 100 years.
+    TooLong,
+    /// No debt to compare.
+    NoDebts,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareDebt {
+    pub account_id: String,
+    pub name: String,
+    pub owed: i64,
+    /// The annual rate at the start, in thousandths of a percent.
+    pub rate: i64,
+    pub minimum: i64,
+    /// Its place in the strategy's order, from 0; the order is fixed at the start.
+    pub rank: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payoff_date: Option<String>,
+    pub payments: usize,
+    pub interest: i64,
+    pub fees: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payoff_date: Option<String>,
+    pub months: usize,
+    pub interest: i64,
+    pub fees: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludedDebt {
+    pub account_id: String,
+    pub name: String,
+    pub owed: i64,
+    pub reason: Excluded,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    pub as_of_date: String,
+    /// The first month's payment date; one step a month from it.
+    pub start: String,
+    pub strategy: Strategy,
+    pub limit: i64,
+    /// Every minimum together.
+    pub required: i64,
+    /// What the limit leaves after the minimums in the first month, for the first debt in order.
+    pub extra: i64,
+    /// Account IDs in the strategy's order.
+    pub order: Vec<String>,
+    /// In the order they were given (entry order), each with its `rank`.
+    pub debts: Vec<CompareDebt>,
+    pub excluded: Vec<ExcludedDebt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<Outcome>,
+    /// Paying only the minimums, for comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimums_only: Option<Outcome>,
+    /// What the limit leaves over in the month the last debt is paid off.
+    pub leftover: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<CompareUnavailable>,
+}
+
+struct Debt {
+    id: String,
+    owed: i64,
+    terms: Terms,
+}
+
+struct Run {
+    paid_off: Vec<Option<usize>>,
+    payments: Vec<usize>,
+    interest: Vec<i64>,
+    fees: Vec<i64>,
+    months: usize,
+    leftover: i64,
+}
+
+/// The months: interest and fees, then every minimum (or what's owed, if less), then with
+/// `order` whatever is left of `monthly` down the order. Without `order`, the minimums alone.
+fn run(debts: &[Debt], start: chrono::NaiveDate, monthly: i64, order: Option<&[usize]>) -> Result<Run, CompareUnavailable> {
+    let n = debts.len();
+    let mut owed: Vec<i64> = debts.iter().map(|d| d.owed).collect();
+    let mut out = Run { paid_off: vec![None; n], payments: vec![0; n], interest: vec![0; n], fees: vec![0; n], months: 0, leftover: 0 };
+    while owed.iter().any(|&o| o > 0) {
+        if out.months >= 1200 {
+            return Err(CompareUnavailable::TooLong);
+        }
+        let date = start.checked_add_months(chrono::Months::new(out.months as u32)).ok_or(CompareUnavailable::TooLong)?.to_string();
+        let interest: Vec<i64> = (0..n).map(|i| if owed[i] > 0 { loans::interest(owed[i], loans::rate_at(&debts[i].terms, &date)) } else { 0 }).collect();
+        let fees: Vec<i64> = (0..n).map(|i| if owed[i] > 0 { debts[i].terms.monthly_fees } else { 0 }).collect();
+        let due: Vec<i64> = (0..n).map(|i| owed[i] + interest[i] + fees[i]).collect();
+        let mut pay: Vec<i64> = (0..n).map(|i| if owed[i] > 0 { debts[i].terms.monthly_payment.min(due[i]) } else { 0 }).collect();
+        let mut left = monthly - pay.iter().sum::<i64>();
+        if let Some(order) = order {
+            for &i in order {
+                if left <= 0 {
+                    break;
+                }
+                let more = left.min(due[i] - pay[i]);
+                pay[i] += more;
+                left -= more;
+            }
+        }
+        // A debt that still owes and didn't go down. With the rollover, a month in which every
+        // owing debt is stuck repeats forever; otherwise only one charged at least the whole amount.
+        let owing = (0..n).filter(|&i| owed[i] > 0).count();
+        let stuck: Vec<usize> = (0..n).filter(|&i| owed[i] > 0 && pay[i] < due[i] && pay[i] <= interest[i] + fees[i]).collect();
+        let never = if order.is_none() || stuck.len() == owing { !stuck.is_empty() } else { stuck.iter().any(|&i| interest[i] + fees[i] >= monthly) };
+        if never {
+            return Err(CompareUnavailable::Never);
+        }
+        for i in 0..n {
+            if owed[i] <= 0 {
+                continue;
+            }
+            owed[i] = due[i] - pay[i];
+            out.interest[i] += interest[i];
+            out.fees[i] += fees[i];
+            out.payments[i] += 1;
+            if owed[i] <= 0 {
+                out.paid_off[i] = Some(out.months);
+            }
+        }
+        out.months += 1;
+        out.leftover = left.max(0);
+    }
+    Ok(out)
+}
+
+fn outcome(run: &Run, start: chrono::NaiveDate) -> Outcome {
+    let date = |m: usize| start.checked_add_months(chrono::Months::new(m as u32)).map(|d| d.to_string());
+    Outcome {
+        payoff_date: run.months.checked_sub(1).and_then(date),
+        months: run.months,
+        interest: run.interest.iter().sum(),
+        fees: run.fees.iter().sum(),
+    }
+}
+
+/// The strategy's order over `debts`, fixed from their starting balances and rates; exact ties
+/// keep the order they were given in.
+pub fn priority(owed: &[i64], rates: &[i64], strategy: Strategy) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..owed.len()).filter(|&i| owed[i] > 0).collect();
+    order.sort_by(|&a, &b| match strategy {
+        Strategy::HighestRate => rates[b].cmp(&rates[a]).then(owed[a].cmp(&owed[b])).then(a.cmp(&b)),
+        Strategy::SmallestBalance => owed[a].cmp(&owed[b]).then(rates[b].cmp(&rates[a])).then(a.cmp(&b)),
+    });
+    order
+}
+
+/// `loanCompare {asOfDate, limit, strategy, accountIds?}`. Without `accountIds`, every open
+/// account that is a loan (`accounts::loan_capable`), in the budget's account order.
+pub fn compare(b: &Budget, p: &Value) -> Result<Comparison, String> {
+    let context = context(p)?;
+    let as_of = context.as_of_date.clone();
+    let limit = p.get("limit").and_then(Value::as_i64).filter(|l| (0..=loan_records::MAX_MONEY).contains(l)).ok_or_else(invalid)?;
+    let strategy: Strategy = serde_json::from_value(p.get("strategy").cloned().unwrap_or(json!("highestRate"))).map_err(|_| invalid())?;
+    let balances = crate::accounts::balances(b)?;
+    let ids: Vec<String> = match p.get("accountIds").filter(|v| !v.is_null()) {
+        Some(v) => {
+            let ids: Vec<String> = serde_json::from_value(v.clone()).map_err(|_| invalid())?;
+            let unique: BTreeSet<&String> = ids.iter().collect();
+            if unique.len() != ids.len() || ids.iter().any(|id| !b.accounts.iter().any(|a| &a.id == id)) {
+                return Err(invalid());
+            }
+            ids
+        }
+        None => b.accounts.iter()
+            .filter(|a| !a.archived && crate::accounts::loan_capable(b, a, balances.get(&a.id).copied().unwrap_or(a.opening_balance)))
+            .map(|a| a.id.clone()).collect(),
+    };
+    let today = context.today()?;
+    let start = calendar::next_day(calendar::month_end(today))?;
+    let mut debts = vec![];
+    let mut excluded = vec![];
+    for id in &ids {
+        let read = loan_reads::summary(b, &json!({"accountId": id, "asOfDate": as_of}))?;
+        let entry = loan_records::loan_for(b, id);
+        // What the quote says is owed (with estimates not yet saved); the balance for the rest.
+        let readable = entry.as_ref().is_some_and(|e| e.automatic());
+        let owed = if readable { read.owed } else { -(balances.get(id).copied().unwrap_or(0)) };
+        let reason = match (&entry, read.state) {
+            (None, _) => Some(Excluded::NoTerms),
+            (_, LoanState::Unsupported) => Some(Excluded::NewerVersion),
+            (_, LoanState::Repair) => Some(Excluded::NeedsRepair),
+            (Some(e), _) if e.record.is_none() => Some(Excluded::NeedsRepair),
+            _ if owed <= 0 => Some(Excluded::PaidOff),
+            _ => None,
+        };
+        match (reason, entry.and_then(|e| e.record)) {
+            (None, Some(record)) => debts.push(Debt { id: id.clone(), owed, terms: record.terms() }),
+            (reason, _) => excluded.push(ExcludedDebt { account_id: id.clone(), name: name_of(b, id), owed, reason: reason.unwrap_or(Excluded::NoTerms) }),
+        }
+    }
+    let start_day = start.to_string();
+    let rates: Vec<i64> = debts.iter().map(|d| loans::rate_at(&d.terms, &start_day)).collect();
+    let owed: Vec<i64> = debts.iter().map(|d| d.owed).collect();
+    let order = priority(&owed, &rates, strategy);
+    let required: i64 = debts.iter().map(|d| d.terms.monthly_payment).sum();
+    let mut comparison = Comparison {
+        as_of_date: as_of,
+        start: start_day,
+        strategy,
+        limit,
+        required,
+        extra: (limit - required).max(0),
+        order: order.iter().map(|&i| debts[i].id.clone()).collect(),
+        debts: vec![],
+        excluded,
+        total: None,
+        minimums_only: None,
+        leftover: 0,
+        unavailable: None,
+    };
+    let rank: BTreeMap<usize, usize> = order.iter().enumerate().map(|(at, &i)| (i, at)).collect();
+    let listed = |run: Option<&Run>| -> Vec<CompareDebt> {
+        debts.iter().enumerate().map(|(i, d)| CompareDebt {
+            account_id: d.id.clone(),
+            name: name_of(b, &d.id),
+            owed: d.owed,
+            rate: rates[i],
+            minimum: d.terms.monthly_payment,
+            rank: rank.get(&i).copied().unwrap_or(i),
+            payoff_date: run.and_then(|r| r.paid_off[i]).and_then(|m| start.checked_add_months(chrono::Months::new(m as u32))).map(|d| d.to_string()),
+            payments: run.map_or(0, |r| r.payments[i]),
+            interest: run.map_or(0, |r| r.interest[i]),
+            fees: run.map_or(0, |r| r.fees[i]),
+        }).collect()
+    };
+    if debts.is_empty() {
+        comparison.unavailable = Some(CompareUnavailable::NoDebts);
+        return Ok(comparison);
+    }
+    if limit < required {
+        comparison.debts = listed(None);
+        comparison.unavailable = Some(CompareUnavailable::Short);
+        return Ok(comparison);
+    }
+    comparison.minimums_only = run(&debts, start, required, None).ok().map(|r| outcome(&r, start));
+    match run(&debts, start, limit, Some(&order)) {
+        Ok(r) => {
+            comparison.debts = listed(Some(&r));
+            comparison.total = Some(outcome(&r, start));
+            comparison.leftover = r.leftover;
+        }
+        Err(why) => {
+            comparison.debts = listed(None);
+            comparison.unavailable = Some(why);
+        }
+    }
+    Ok(comparison)
+}
+
+// ---------- loanUncharged ----------
+
+/// `loanUncharged {accountId, asOfDate}`: this month's payments into a loan whose month the
+/// legacy rule still charges and no charge covers yet, for **Add** (`applyLoanPayments`).
+/// Empty for a planned month (its repairs say what is missing), for a loan whose rate and fees
+/// are both zero, and once any charge covers the month.
+pub fn uncharged(b: &Budget, p: &Value) -> Result<Vec<String>, String> {
+    let loan = text(p, "accountId")?;
+    let context = context(p)?;
+    let as_of = context.as_of_date.as_str();
+    let month = &as_of[..7];
+    let entry = loan_records::loan_for(b, loan);
+    let Some(record) = entry.as_ref().filter(|e| e.automatic()).and_then(|e| e.record.as_ref()) else { return Ok(vec![]) };
+    if !loans::posts_legacy_interest(entry.as_ref(), month) {
+        return Ok(vec![]);
+    }
+    let terms = record.terms();
+    if loans::rate_at(&terms, as_of) == 0 && terms.monthly_fees == 0 {
+        return Ok(vec![]);
+    }
+    if ChargeIndex::new(b).month_covered(loan, month) || b.transactions.iter().any(|t| t.id == loan_charges::legacy_id(loan, month)) {
+        return Ok(vec![]);
+    }
+    let mut ids: Vec<String> = crate::ledger::transactions(b).iter()
+        .filter(|t| t.date.starts_with(month) && t.date.as_str() <= as_of && pays_into(t, loan))
+        .map(|t| crate::ledger::saved_id(t).to_owned())
+        .collect();
+    ids.dedup();
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod tests;
