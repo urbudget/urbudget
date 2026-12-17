@@ -26,11 +26,13 @@
 //! - A transaction's money (and a schedule's template) is compared without its lines' labels,
 //!   so a relabel never conflicts with a status or amount change; labels are reattached by line
 //!   identity, never by position alone.
-//! - A payee's or rule's category and subcategory are one pair: different parents are one
-//!   reviewed choice between complete pairs.
+//! - A payee's or rule's category and subcategory are one pair (03b's `merge_pair`, `take_pair`):
+//!   different parents are one reviewed choice between complete pairs, and a pair is always one
+//!   side's whole. Two payees with one name are one, the one `surviving` picks.
 //! - A record with loan evidence merges its money, date and loan metadata as one unit, a planned
 //!   loan its whole agreement, and a category's funding membership is one local-or-cloud choice
-//!   before any record merges (`funding`). Two claims on one scheduled occurrence are reviewed.
+//!   before any record merges (`funding`). Two claims on one scheduled occurrence are reviewed,
+//!   and so are a waiver against a payment, or two schedules, for one due period (`periods`).
 use crate::domain::{Account, AccountKind, Assignment, Budget, Category, Transaction};
 use crate::patch::Keyed;
 use crate::t;
@@ -43,6 +45,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod feature_tests;
 mod funding;
 mod labels;
+mod periods;
 
 /// The person's answers to conflicts: a conflict's key → "local" or "cloud". The key "*"
 /// answers every conflict that has no answer of its own.
@@ -640,6 +643,9 @@ fn fields<T: Record>(
                     _ => lv,
                 }
             }
+            // A period's generated charge both devices made when they credited it: the same
+            // charge (one ID per loan, due date and component), dated by the earlier payment.
+            None if bv.is_none() && funding::same_generated_charge(id, &unit, &lv, &rv) => funding::earlier(&unit, lv, rv),
             // Labels and names settle without a question; money and parents still ask.
             None if labels::settles(kind.name, &unit) => match labels::settle(cx, kind.name, id, &unit, bv.as_deref(), &lv, &rv) {
                 Some(v) => v,
@@ -1114,7 +1120,11 @@ fn keep_owners(cx: &mut Cx, list: &mut Value, b: Option<&Value>) {
     }
 }
 
-/// Payees both sides added under the same name are one payee: this side's.
+/// Payees that become two under one name in this merge (the other side added one with a name a
+/// payee here has) are one payee: the one whose whole default survives, by 03b's
+/// [`surviving`](crate::payee_rules::surviving) over this side's first. It keeps its own ID, its
+/// category and subcategory pair and its unknown fields; the others go. Names compare trimmed and
+/// without case.
 fn dedupe_payees(list: &mut Value, b: Option<&Value>, l: Option<&Value>) {
     let entries = |v: Option<&Value>| v.and_then(Value::as_array).cloned().unwrap_or_default();
     let id = |v: &Value| {
@@ -1130,12 +1140,39 @@ fn dedupe_payees(list: &mut Value, b: Option<&Value>, l: Option<&Value>) {
             .trim()
             .to_lowercase()
     };
-    let local = entries(l);
-    let names: HashSet<String> = local.iter().map(name).collect();
-    let known: HashSet<String> = local.iter().chain(entries(b).iter()).map(id).collect();
-    if let Some(list) = list.as_array_mut() {
-        list.retain(|p| known.contains(&id(p)) || !names.contains(&name(p)));
+    let here: HashSet<String> = entries(l).iter().map(id).collect();
+    let known: HashSet<String> = here.iter().cloned().chain(entries(b).iter().map(id)).collect();
+    let Some(list) = list.as_array_mut() else { return };
+    // Same-name groups: this side's payees first, then the other side's new ones.
+    let mut groups: BTreeMap<String, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for (i, p) in list.iter().enumerate() {
+        let group = groups.entry(name(p)).or_default();
+        if here.contains(&id(p)) {
+            group.0.push(i);
+        } else if !known.contains(&id(p)) {
+            group.1.push(i);
+        }
     }
+    let mut drop: HashSet<usize> = HashSet::new();
+    for (key, (mine, theirs)) in groups {
+        if mine.is_empty() || theirs.is_empty() {
+            continue;
+        }
+        let order: Vec<usize> = mine.into_iter().chain(theirs).collect();
+        let candidates: Vec<Value> = order.iter().map(|&i| {
+            let mut c = list[i].clone();
+            c["name"] = json!(key);
+            c
+        }).collect();
+        let keep = crate::payee_rules::surviving(&candidates, &key).map_or(order[0], |k| order[k]);
+        drop.extend(order.into_iter().filter(|&i| i != keep));
+    }
+    let mut index = 0;
+    list.retain(|_| {
+        let keep = !drop.contains(&index);
+        index += 1;
+        keep
+    });
 }
 
 /// What brokers report each account holds (`investments`), one entry per account. Nobody edits
@@ -1747,6 +1784,7 @@ fn merge_inner(
     };
     restore(&mut cx, &mut budget, local, remote);
     funding::coverage(&mut cx, base, local, remote, &mut budget);
+    periods::coverage(&mut cx, base, local, remote, &mut budget);
     crate::forecast_treatment::after_merge(&mut budget.categories, &local.categories, &remote.categories, &mut cx.notes);
     // A broker account's balance follows the holdings that won and the deposits both sides
     // entered, whichever side wrote its market changes last.
