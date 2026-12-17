@@ -241,7 +241,7 @@ internal fun ChartLegend(items: List<LegendItem>, modifier: Modifier = Modifier,
                 if (off) Box(Modifier.size(10.dp).border(1.dp, ur.borderStrong, RoundedCornerShape(2.dp)))
                 else LegendKey(palette.color(item.color).let { if (tiles) palette.tile(it) else it }, item.line, item.dashed)
                 Spacer(Modifier.width(6.dp))
-                Text(Money.own(item.label), color = if (off) ur.muted else ur.text2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Text(Money.own(item.label), Modifier.spokenAmounts(item.label), color = if (off) ur.muted else ur.text2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     textDecoration = if (off) TextDecoration.LineThrough else null)
             }
         }
@@ -263,7 +263,7 @@ internal fun ChartReadout(title: String, rows: List<Readout>, modifier: Modifier
             rows.forEach { row ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (row.color != null) { LegendKey(palette.color(row.color), row.line, row.dashed); Spacer(Modifier.width(6.dp)) }
-                    Text(row.value, color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(row.value, Modifier.spokenAmounts(row.value), color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(" ${row.label}", color = ur.text2, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -302,7 +302,7 @@ private fun BoxScope.ChartBubble(title: String, rows: List<Readout>, x: () -> Fl
                 if (r.color != null) { LegendKey(palette.color(r.color), r.line, r.dashed); Spacer(Modifier.width(5.dp)) }
                 // A comparison says what each figure is: what changed is more than one line's value.
                 if (labelled) Text(r.label + " ", color = ur.surface.copy(alpha = .72f), fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1)
-                Text(r.value, color = ur.surface, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
+                Text(r.value, Modifier.spokenAmounts(r.value), color = ur.surface, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
             }
         }
     }
@@ -592,7 +592,7 @@ private fun ColumnChartView(model: ColumnModel, legend: List<LegendItem>, modifi
         if (readout && shown >= 0) ChartReadout(m.titles[shown], m.readouts[shown], unit = m.unit)
         // Months run left to right in either language, as the chart is drawn.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Box(Modifier.fillMaxWidth().height(height).onSizeChanged { width = it.width }.semantics { contentDescription = m.label }
+        Box(Modifier.fillMaxWidth().height(height).onSizeChanged { width = it.width }.semantics { contentDescription = spokenAmounts(m.label) }
             .pointerInput(m.keys, axis.width, pin) {
                 fun at(x: Float): Int {
                     val left = plotLeft(axis)
@@ -765,7 +765,7 @@ private fun LinesChartView(model: LinesModel, legend: List<LegendItem>, modifier
     Column(modifier.fillMaxWidth()) {
         if (readout && shown >= 0) ChartReadout(m.titles[shown], m.readouts[shown], unit = m.unit)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Box(Modifier.fillMaxWidth().height(height).onSizeChanged { width = it.width }.semantics { contentDescription = m.label }
+        Box(Modifier.fillMaxWidth().height(height).onSizeChanged { width = it.width }.semantics { contentDescription = spokenAmounts(m.label) }
             // Outermost, so two fingers take the chart from the one-finger pick under them, and from the page's scrolling.
             .then(if (!spans) Modifier else Modifier.pointerInput(m.keys, axis.width) {
                 awaitPointerEventScope {
@@ -1185,11 +1185,11 @@ private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: St
         }
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        BasicText(figure, Modifier.widthIn(max = widths[0]), style = Tabular.merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)),
+        BasicText(figure, Modifier.widthIn(max = widths[0]).spokenAmounts(figure), style = Tabular.merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)),
             maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 17.sp, stepSize = 0.5.sp))
         Row(Modifier.widthIn(max = widths[1]), verticalAlignment = Alignment.CenterVertically) {
             // A long name gets smaller to fit the hole before it's cut short.
-            BasicText(slice?.let { Money.own(it.label) } ?: centerLabel, Modifier.weight(1f, fill = false),
+            BasicText(slice?.let { Money.own(it.label) } ?: centerLabel, Modifier.weight(1f, fill = false).then(if (slice == null) Modifier.spokenAmounts(centerLabel) else Modifier),
                 style = TextStyle(color = if (slice != null) ur.text2 else ur.muted, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp))
             if (share.isNotEmpty()) Text(" · $share", color = ur.muted, fontSize = 12.sp, maxLines = 1, style = Tabular)
@@ -1218,11 +1218,11 @@ internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Uni
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (row.color != null) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(palette.color(row.color).tinted(tint).copy(alpha = fade))); Spacer(Modifier.width(8.dp)) }
             Text(Money.own(row.label), Modifier.weight(1f), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.valueText, Modifier.padding(start = 8.dp), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
-            row.detail?.let { Text(it, Modifier.widthIn(min = 52.dp), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), textAlign = TextAlign.End, maxLines = 1) }
+            Text(row.valueText, Modifier.padding(start = 8.dp).spokenAmounts(row.valueText), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            row.detail?.let { Text(it, Modifier.widthIn(min = 52.dp).spokenAmounts(it), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), textAlign = TextAlign.End, maxLines = 1) }
             if (picked == true && onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.chart_see_transactions), Modifier.padding(start = 2.dp).size(18.dp), tint = ur.accent)
         }
-        row.note?.let { Text(it, Modifier.padding(start = if (row.color != null) 18.dp else 0.dp), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1) }
+        row.note?.let { Text(it, Modifier.padding(start = if (row.color != null) 18.dp else 0.dp).spokenAmounts(it), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1) }
         Box(Modifier.fillMaxWidth().height(10.dp)) {
             if (fraction > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fraction)
                 .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(palette.color(row.color ?: defaultColor).tinted(tint).copy(alpha = fade)))
@@ -1250,7 +1250,7 @@ internal fun MonthStrip(model: StripModel, modifier: Modifier = Modifier, onPick
                     val fill by animateColorAsState(if (on) palette.series[0] else palette.other.copy(alpha = .5f), tween(220), label = "column colour")
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
                         .then(if (onPick != null) Modifier.clickable(onClickLabel = hint, role = Role.Button) { onPick(month) } else Modifier)
-                        .semantics { contentDescription = spoken; selected = on }
+                        .semantics { contentDescription = spokenAmounts(spoken); selected = on }
                         .padding(top = 4.dp, bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.height(44.dp).padding(horizontal = 5.dp).widthIn(max = 22.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                             Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(fill))
@@ -1264,7 +1264,7 @@ internal fun MonthStrip(model: StripModel, modifier: Modifier = Modifier, onPick
         // The comparison under it fades from one month's to the next. Over a single month the line keeps
         // its height when there's none (the first month of the strip), so stepping doesn't move the page.
         if (model.note != null || model.selected?.let { it.first == it.last } == true) Crossfade(model.note, animationSpec = tween(220), label = "strip note") { note ->
-            Text(note ?: " ", Modifier.padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular))
+            Text(note ?: " ", Modifier.padding(horizontal = 4.dp).spokenAmounts(note), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular))
         }
     }
 }
@@ -1277,8 +1277,8 @@ internal fun DivergingRowView(row: DivRowModel) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(Money.own(row.label), Modifier.weight(1f), color = ur.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.valueText, Modifier.padding(start = 8.dp), color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(row.detail, Modifier.padding(start = 8.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
+            Text(row.valueText, Modifier.padding(start = 8.dp).spokenAmounts(row.valueText), color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(row.detail, Modifier.padding(start = 8.dp).spokenAmounts(row.detail), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
         }
         // A number line: less to the left and more to the right in either language, as the charts draw.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { Row(Modifier.fillMaxWidth().height(14.dp)) {
@@ -1396,7 +1396,7 @@ internal fun Treemap(items: List<TreemapItem>, picked: String?, onPick: (Treemap
     val labelStyle = remember(palette) { TextStyle(color = palette.colors.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold) }
     val valueStyle = remember(palette) { TextStyle(color = palette.colors.text, fontSize = 12.5.sp, fontFeatureSettings = "tnum") }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-    Box(modifier.fillMaxWidth().height(height).onSizeChanged { box = it }.semantics { contentDescription = label }
+    Box(modifier.fillMaxWidth().height(height).onSizeChanged { box = it }.semantics { contentDescription = spokenAmounts(label) }
         .pointerInput(tiles, picked) {
             detectTapGestures { o ->
                 val hit = tiles.firstOrNull { o.x >= it.x && o.x < it.x + it.w && o.y >= it.y && o.y < it.y + it.h }?.item
@@ -1463,7 +1463,7 @@ private fun MiniBarsView(model: MiniBarsModel, modifier: Modifier, selected: Int
     // Months run left to right in either language, so each label stays under its columns.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     Column(Modifier.fillMaxWidth().height(if (labelled) 104.dp else 90.dp).padding(top = 6.dp)) {
-        Box(Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = description }
+        Box(Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = spokenAmounts(description) }
             .then(if (onSelect == null) Modifier else Modifier
                 .pointerInput(n) {
                     fun at(x: Float) = floor(x / (size.width / max(1, n).toFloat())).toInt().coerceIn(0, max(0, n - 1))
@@ -1575,11 +1575,11 @@ internal fun TileCard(tile: Tile, modifier: Modifier = Modifier, lead: Boolean =
         // A new figure fades in over the last one.
         Crossfade(tile.value to tile.tone, animationSpec = tween(220), label = "tile") { (value, tone) ->
             val size = if (lead) 26.sp else 18.sp
-            BasicText(value, style = TextStyle(color = when (tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> ur.text },
+            BasicText(value, Modifier.spokenAmounts(value), style = TextStyle(color = when (tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> ur.text },
                 fontSize = size, fontWeight = if (lead) FontWeight.ExtraBold else FontWeight.SemiBold, fontFeatureSettings = "tnum"), maxLines = 1,
                 autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = size, stepSize = 1.sp))
         }
-        tile.note?.let { note -> Crossfade(note, animationSpec = tween(220), label = "note") { Text(it, color = ur.muted, fontSize = if (lead) 13.sp else 12.sp, lineHeight = 16.sp) } }
+        tile.note?.let { note -> Crossfade(note, animationSpec = tween(220), label = "note") { Text(it, Modifier.spokenAmounts(it), color = ur.muted, fontSize = if (lead) 13.sp else 12.sp, lineHeight = 16.sp) } }
     }
 }
 

@@ -323,11 +323,11 @@ internal fun Modifier.disclosure(open: Boolean, toggle: () -> Unit, words: FoldW
 @Composable
 private fun Disclosure(title: String, fold: Fold, content: @Composable ColumnScope.() -> Unit) {
     Column {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).disclosure(fold.open, fold.toggle, foldWords(title))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).disclosure(fold.open, fold.toggle, foldWords(spokenAmounts(title)))
             .heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Chevron(fold.open, Modifier.size(20.dp), tint = ur.accent)
             Spacer(Modifier.width(6.dp))
-            Text(title, color = ur.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(title, Modifier.spokenAmounts(title), color = ur.accent, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
         AnimatedVisibility(fold.open, enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
             exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(160))) {
@@ -419,13 +419,13 @@ internal fun CardPart(top: Boolean, bottom: Boolean, modifier: Modifier = Modifi
 internal fun PanelTitle(title: String, aside: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(title, color = ur.text, style = MaterialTheme.typography.titleMedium)
-        aside?.let { Text(it, color = ur.muted, style = MaterialTheme.typography.bodySmall) }
+        aside?.let { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
 @Composable
 internal fun HelpText(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, color = ur.muted, style = MaterialTheme.typography.bodySmall)
+    Text(text, modifier.spokenAmounts(text), color = ur.muted, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -588,9 +588,9 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
                 Text(Money.own(row.title), color = if (row.style == RowStyle.Muted) ur.muted else if (child) ur.text2 else ur.text,
                     style = if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                     fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Normal else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                row.subtitle?.let { Text(it, color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                row.subtitle?.let { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
-            if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp),
+            if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp).spokenAmounts(row.value),
                 color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> if (child) ur.text2 else ur.text },
                 style = (if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).merge(Tabular),
                 fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1)
@@ -759,9 +759,9 @@ private fun LazyListScope.payeeBody(v: PayeeView, a: ReportActions, query: Strin
                 .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(p.label, color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(p.detail, color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(p.detail, Modifier.spokenAmounts(p.detail), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(p.amountText, Modifier.padding(start = 10.dp), color = ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(p.amountText, Modifier.padding(start = 10.dp).spokenAmounts(p.amountText), color = ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             if (divider) Hairline(start = 16.dp)
         }
@@ -794,9 +794,9 @@ private fun PickedPayee(item: app.urbudget.nativeapp.TreemapItem, open: (() -> U
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(Money.own(item.label), Modifier.weight(1f), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.valueText, Modifier.padding(start = 8.dp), color = ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(item.valueText, Modifier.padding(start = 8.dp).spokenAmounts(item.valueText), color = ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
-            Text("${item.detail} · ${item.more}", color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${item.detail} · ${item.more}", Modifier.spokenAmounts("${item.detail} · ${item.more}"), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (open != null) Text(stringResource(R.string.chart_see_transactions), color = ur.accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
         }
         if (open != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.accent)
@@ -812,8 +812,9 @@ private fun HeatPanel(heat: HeatModel, drill: (DrillTarget) -> Unit) {
     val open = { i: Int -> if (!stale && heat.spent[i]) drill(DrillTarget(heat.titles[i], "day", heat.days[i], heat.days[i], heat.days[i])) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (day in heat.days.indices) stringResource(if (heat.spent[day]) R.string.reports_heat_spent else R.string.reports_heat_nothing, heat.titles[day], heat.amounts[day])
-                else stringResource(R.string.reports_heat_help), Modifier.weight(1f), color = if (day >= 0) ur.text else ur.muted, style = MaterialTheme.typography.bodySmall)
+            val said = if (day in heat.days.indices) stringResource(if (heat.spent[day]) R.string.reports_heat_spent else R.string.reports_heat_nothing, heat.titles[day], heat.amounts[day])
+                else stringResource(R.string.reports_heat_help)
+            Text(said, Modifier.weight(1f).spokenAmounts(said), color = if (day >= 0) ur.text else ur.muted, style = MaterialTheme.typography.bodySmall)
             if (day in heat.days.indices && heat.spent[day] && !stale) Text(stringResource(R.string.chart_see_transactions),
                 Modifier.padding(start = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { open(day) }.padding(4.dp),
                 color = ur.accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
@@ -1005,7 +1006,7 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
 internal fun FigureTitle(title: String, figure: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), color = ur.text, style = MaterialTheme.typography.titleMedium)
-        Text(figure, Modifier.padding(start = 12.dp), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(figure, Modifier.padding(start = 12.dp).spokenAmounts(figure), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -1069,7 +1070,7 @@ private fun LazyListScope.reportNotes(key: String, notes: List<ReportNote>, a: R
                 Icon(Icons.Outlined.Info, null, Modifier.padding(top = 2.dp).size(18.dp), tint = ur.accent)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(note.text, style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                    Text(note.text, Modifier.spokenAmounts(note.text), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
                     if (setUp != null) TextButton(live(setUp) ?: {}, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp), enabled = !LocalStale.current) {
                         Text(stringResource(R.string.holdings_set_up), color = ur.accent, fontWeight = FontWeight.Bold)
                     }
@@ -1188,13 +1189,13 @@ private fun ForecastRowView(row: ForecastRow, divider: Boolean) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(row.detail, color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(row.detail, Modifier.spokenAmounts(row.detail), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // Money already due keeps its original date; the row is dated the day it's counted on.
                 row.due?.let { Text(it, color = ur.warning, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
             }
             Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End) {
-                Text(row.amount, color = if (row.amountPositive) ur.positive else ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(row.balance, color = if (row.balanceNegative) ur.negative else ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
+                Text(row.amount, Modifier.spokenAmounts(row.amount), color = if (row.amountPositive) ur.positive else ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(row.balance, Modifier.spokenAmounts(row.balance), color = if (row.balanceNegative) ur.negative else ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
             }
         }
         if (divider) Hairline(start = 16.dp)
@@ -1209,9 +1210,9 @@ private fun DueNowRowView(row: ForecastDueRow, divider: Boolean) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(row.due, color = ur.warning, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                Text(row.counted, color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(row.counted, Modifier.spokenAmounts(row.counted), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Text(row.amount, Modifier.padding(start = 10.dp), color = if (row.amountPositive) ur.positive else ur.text,
+            Text(row.amount, Modifier.padding(start = 10.dp).spokenAmounts(row.amount), color = if (row.amountPositive) ur.positive else ur.text,
                 style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         if (divider) Hairline(start = 16.dp)
@@ -1232,7 +1233,7 @@ internal fun LazyListScope.forecastBody(
                 LinesChart(v.chart, v.legend, height = 260.dp, pin = pick)
                 PointStepper(v.chart.keys, v.chart.titles, pick)
                 AssumedAmount(stringResource(R.string.reports_everyday_a_month), v.everydayText, stringResource(R.string.reports_change_everyday), editEveryday.takeIf { v.wholeBudget }, "forecast-everyday")
-                v.suggestion?.let { TextButton(useSuggested) { Text(it, color = ur.accent, fontWeight = FontWeight.SemiBold) } }
+                v.suggestion?.let { TextButton(useSuggested) { Text(it, Modifier.spokenAmounts(it), color = ur.accent, fontWeight = FontWeight.SemiBold) } }
                 if (v.help.isNotEmpty()) HelpText(v.help)
                 AssumedAmount(stringResource(R.string.reports_income_a_month), v.incomeText, stringResource(R.string.reports_change_income), editIncome.takeIf { v.wholeBudget }, "forecast-income")
                 if (v.incomeHelp.isNotEmpty()) HelpText(v.incomeHelp)
@@ -1284,7 +1285,7 @@ private fun AssumedAmount(label: String, amount: String, changeLabel: String, ed
         .testTag(tag).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, color = ur.muted, style = MaterialTheme.typography.bodySmall)
-            Text(amount, color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular))
+            Text(amount, Modifier.spokenAmounts(amount), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular))
         }
         if (edit != null) Text(stringResource(R.string.common_change), color = ur.accent, fontWeight = FontWeight.SemiBold)
     }
@@ -1386,7 +1387,7 @@ internal fun DrillLineRow(line: DrillLine, onClick: () -> Unit) {
                 Text(Money.own(line.payee), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(line.detail, color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Text(line.amount, Modifier.padding(start = 10.dp), color = if (line.positive) ur.positive else ur.text,
+            Text(line.amount, Modifier.padding(start = 10.dp).spokenAmounts(line.amount), color = if (line.positive) ur.positive else ur.text,
                 style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         Hairline()
