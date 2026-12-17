@@ -48,7 +48,7 @@ struct SearchSheet: View {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Color.secondary).accessibilityHidden(true)
-                    TextField(String(localized: "Search UrBudget"), text: Bindable(session).text)
+                    TextField(session.scope == .learn ? String(localized: "Search Learn") : String(localized: "Search UrBudget"), text: Bindable(session).text)
                         .focused($fieldFocused)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -149,6 +149,23 @@ struct SearchSheet: View {
     /// No history of what was searched before.
     @ViewBuilder private var zeroQuery: some View {
         let origin = session.origin
+        if session.scope == .learn {
+            // Learn on its own (Help's "Search Learn"): lessons, words and tours as they're typed.
+            Section {
+                shortcut("learn.startHere", String(localized: "Start here"), "graduationcap")
+                shortcut("learn.home", String(localized: "Learn"), "book")
+                if store.budget != nil { shortcut("learn.checkin", String(localized: "Weekly check-in"), "checklist") }
+            } header: {
+                Text("Go to")
+            } footer: {
+                Text("Type a word to find lessons, words from the glossary and tours.")
+            }
+        } else {
+            zeroQueryAll(origin)
+        }
+    }
+
+    @ViewBuilder private func zeroQueryAll(_ origin: SearchOrigin?) -> some View {
         Section {
             if store.budget != nil {
                 if let category = origin?.categoryId, !category.isEmpty {

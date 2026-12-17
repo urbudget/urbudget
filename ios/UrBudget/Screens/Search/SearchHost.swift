@@ -59,20 +59,34 @@ final class SearchHost {
     // MARK: Opening
 
     /// The magnifier, or ⌘K: one action, and the field is ready to type in.
-    func open(page: String, accountId: String? = nil, categoryId: String? = nil, text: String = "") {
-        guard !presented, var environment = environment() else { return }
+    func open(page: String, accountId: String? = nil, categoryId: String? = nil, text: String = "", scope: SearchScope = .all) {
+        guard begin(page: page, accountId: accountId, categoryId: categoryId, text: text, scope: scope) else { return }
+        present()
+    }
+
+    /// Starts the window's search, or brings back the one a result was opened from, without
+    /// showing it yet: its origin, and the words and scope it opens with. Whether it started.
+    @discardableResult
+    func begin(page: String, accountId: String? = nil, categoryId: String? = nil, text: String = "", scope: SearchScope = .all) -> Bool {
+        guard !presented, var environment = environment() else { return false }
         // Nothing opens over a tour or the setup walkthrough: they own the screen until done.
-        guard GuideTour.shared.request == nil else { return }
+        guard GuideTour.shared.request == nil else { return false }
         environment.page = SearchPageContext(page: page, accountId: accountId, categoryId: categoryId)
         let origin = SearchOrigin(tab: currentTab, page: page, accountId: accountId, categoryId: categoryId)
         session.start(origin: session.phase == .showingResult ? (session.origin ?? origin) : origin, environment: environment)
-        // A local field's "Search all of UrBudget" copies its words, and only them.
-        if !text.isEmpty { session.restore(text: text, scope: .all) }
-        present()
+        // A local field's "Search all of UrBudget" copies its words, and only them; Help's
+        // "Search Learn" opens on Learn.
+        if !text.isEmpty || scope != .all { session.restore(text: text, scope: scope) }
+        return true
     }
 
     private func present() {
         guard let top = Self.topmost() else { return }
+        // A sheet on its way out (Help, closed to search Learn): search comes up once it's gone.
+        if let leaving = top.presentedViewController, leaving.isBeingDismissed, let coordinator = leaving.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.present() }
+            return
+        }
         let sheet = UIHostingController(rootView: wrap(AnyView(SearchSheet(host: self))))
         let wide = top.traitCollection.horizontalSizeClass == .regular && top.view.window.map { $0.bounds.width >= 700 } == true
         if wide, let window = top.view.window {

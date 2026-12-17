@@ -377,6 +377,9 @@ struct GuidePageHelp: View {
     @State private var lesson: GuideLessonRequest?
     /// Whether the tour has a stop to show, read as the help opens, over the page as it is.
     @State private var tours = false
+    @Environment(\.searchHost) private var searchHost
+    /// "Search Learn" was chosen: search opens on Learn once this sheet has gone (Request 57).
+    @State private var searchingLearn = false
 
     var body: some View {
         let done = Guide.seen(lessonsDone)
@@ -385,6 +388,17 @@ struct GuidePageHelp: View {
         let currency = store.currency
         NavigationStack {
             AppList {
+                if searchHost != nil {
+                    Section {
+                        Button {
+                            searchingLearn = true
+                            dismiss()
+                        } label: {
+                            Label { Text("Search Learn").foregroundStyle(Color.primary) } icon: { Image(systemName: "magnifyingglass") }
+                        }
+                        .accessibilityHint("Closes help and searches lessons, words and tours")
+                    }
+                }
                 if tours {
                     Section {
                         Button {
@@ -420,6 +434,7 @@ struct GuidePageHelp: View {
             tours = GuideTour.shared.canTour(learn?.stops(page).map(\.stop) ?? [])
         }
         .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, currency) }) }
+        .onDisappear { if searchingLearn { searchHost?.open(page: page, scope: .learn) } }
         // A lesson's Show me around, or Try it: the page takes over.
         .onChange(of: GuideTour.shared.request) { _, request in if request != nil { dismiss() } }
     }
