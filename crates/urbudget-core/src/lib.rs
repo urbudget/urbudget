@@ -30,6 +30,7 @@ pub mod loan_charges;
 pub mod loan_reads;
 pub mod loan_records;
 pub mod loan_timeline;
+pub mod loan_writes;
 pub mod loans;
 pub mod occurrences;
 pub mod patch;

@@ -2522,8 +2522,18 @@ async fn process_budget(
         } else if changed && (!local.accounts.is_empty() || !local.transactions.is_empty()) {
             store.backup()?;
         }
+        // Labels or names settled for this device: the cloud's version is kept, verified, as the
+        // newest backup before anything is saved or uploaded. A failure leaves both as they were.
+        // A review answered for this device (X19: one loan link over another) keeps the cloud's
+        // coherent version the same way.
+        let recovery = merged.needs_recovery_copy().then(|| merged.recovery_note()).flatten();
+        let kept_local = resolution.is_some_and(|(_, choices)| choices.values().any(|c| c.side == "local"));
+        if recovery.is_some() || kept_local {
+            store.sync_recovery_copy(&remote)?;
+        }
         store.save_sync_v2(&merged.budget, &status.token, &new_binding, intent.as_ref())?;
         outcome.notes = merged.notes;
+        outcome.notes.extend(recovery);
         outcome.state = if upload { "merged" } else { "downloaded" };
         Ok(())
     })?;

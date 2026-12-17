@@ -886,19 +886,61 @@ private struct SyncConflictSheet: View {
                     }
                     .pickerStyle(.segmented)
                 } header: {
-                    Text(ImportsText.line([difference.text("label"), difference.text("field") == "budgetVersion" ? String(localized: "Whole budget version") : difference.text("field") == "forecastTreatment" ? String(localized: "Forecast treatment") : difference.text("field")].filter { !$0.isEmpty }))
+                    Text(ImportsText.line([difference.text("label"), fieldName(difference.text("field"))].filter { !$0.isEmpty }))
                 }
             }
         }
     }
 
+    /// The field both devices changed, as the person reads it; any other key as it is.
+    private func fieldName(_ field: String) -> String {
+        switch field {
+        case "budgetVersion": return String(localized: "Whole budget version")
+        case "forecastTreatment": return String(localized: "Forecast treatment")
+        case "subcategoryId": return String(localized: "Subcategory")
+        case "funding": return String(localized: "Loans paid from this category")
+        case "coverage": return String(localized: "Scheduled loan payment")
+        case "payoffPlan": return String(localized: "Payoff plan")
+        case "confirmReconciledChanges": return String(localized: "Ask before reconciled entries change")
+        default: return field
+        }
+    }
+
+    /// A loan's decision as one side has it (sync_merge.rs): which loans a category pays, the
+    /// entries paying one scheduled payment, or a payoff plan's agreement.
+    private func describeLoan(_ value: JSON) -> String? {
+        switch value.text("type") {
+        case "loanFunding":
+            return value.rows("categories").map { row in
+                let category = row.text("name")
+                let loans = row["loans"].array.map(\.string)
+                return loans.isEmpty ? String(localized: "\(category): no loans") : category + ": " + loans.joined(separator: ", ")
+            }.joined(separator: "\n")
+        case "loanCoverage":
+            return value.rows("entries").map { entry in
+                [entry.text("payee"), Dates.shortDay(entry.text("date")), entry.text("account"), Money.exact(entry.long("amount"), currency: currency)]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+            }.joined(separator: "\n")
+        case "loanPlan":
+            guard value.flag("hasPlan") else { return String(localized: "No payoff plan") }
+            var parts: [String] = []
+            let monthly = value["acceptedMonthly"].isNull ? value.long("monthlyPayment") : value.long("acceptedMonthly")
+            if monthly != 0 { let amount = Money.exact(monthly, currency: currency); parts.append(String(localized: "\(amount) a month")) }
+            if value.flag("fundFromCategory") && !value.text("category").isEmpty { let category = value.text("category"); parts.append(String(localized: "Paid from \(category)")) }
+            return parts.isEmpty ? String(localized: "Payoff plan") : parts.joined(separator: " · ")
+        default:
+            return nil
+        }
+    }
+
     /// A version's value in words, figures exact: shown only while amounts show or this review's eye holds.
     private func describe(_ value: JSON) -> String {
+        if let loan = describeLoan(value) { return loan }
         if value.has("amount") && (value.has("lines") || value.has("transfer")) {
             func state(_ value: String) -> String {
                 switch value { case "cleared": return String(localized: "Cleared"); case "reconciled": return String(localized: "Reconciled"); case "uncleared": return String(localized: "Uncleared"); default: return value }
             }
-            var parts = [value.text("account"), Money.exact(value.long("amount"), currency: currency)]
+            var parts = [value.text("date").isEmpty ? "" : Dates.shortDay(value.text("date")), value.text("account"), Money.exact(value.long("amount"), currency: currency)]
             if !value.text("transfer").isEmpty { let account = value.text("transfer"); parts.append(String(localized: "Transfer: \(account)")) }
             for line in value.rows("lines") {
                 let destination: String
@@ -908,6 +950,12 @@ private struct SyncConflictSheet: View {
             }
             if !value.text("status").isEmpty { parts.append(state(value.text("status"))) }
             if !value.text("transferStatus").isEmpty { let status = state(value.text("transferStatus")); parts.append(String(localized: "Transfer status: \(status)")) }
+            // What a loan payment pays goes with its money.
+            for loan in value.rows("loans") {
+                let due = loan.text("dueDate").isEmpty ? "" : String(localized: "Due date") + ": " + Dates.shortDay(loan.text("dueDate"))
+                let amount = loan["amount"].isNull ? "" : Money.exact(loan.long("amount"), currency: currency)
+                parts.append([loan.text("loan"), due, amount].filter { !$0.isEmpty }.joined(separator: " · "))
+            }
             return parts.filter { !$0.isEmpty }.joined(separator: "\n")
         }
         if value.has("reason") && value.has("transactions") {

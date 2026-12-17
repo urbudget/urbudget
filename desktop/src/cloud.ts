@@ -9,7 +9,7 @@ import type { SyncState } from "./useBudget";
 export type SyncConflict = {
   /** What the answer is given under; the same from one sync to the next. */
   key: string;
-  kind: "account" | "category" | "transaction" | "assignment" | "schedule" | "payee" | "payeeRule" | "monthNote" | "loan" | "budget" | "setting";
+  kind: "account" | "category" | "transaction" | "assignment" | "schedule" | "payee" | "payeeRule" | "monthNote" | "loan" | "budget" | "setting" | "subcategory";
   /** The record's name: a category's, an account's, a transaction's payee. */
   label: string;
   /** What else tells the record apart: a transaction's date, account and amount; an assignment's month. */
