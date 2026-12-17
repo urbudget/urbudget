@@ -59,7 +59,6 @@ pub enum Arg {
     LearnKind,
     LearnId,
     Anchor,
-    AttentionKind,
     Handle,
     Filters,
     Text,
@@ -274,7 +273,19 @@ pub static SPECS: &[Spec] = &[
     spec("help.contextual", GLearn, "learn", Page, ALL, NO_CAPS, NONE, &[A::Anchor], "Help"),
     // What needs attention.
     spec("attention.overview", GAttention, "attention", Page, ALL, NO_CAPS, NONE, NONE, "What needs attention"),
-    spec("attention.group", GAttention, "attention", Record, ALL, NO_CAPS, &[A::AttentionKind], &[A::Handle, A::Month], "Needs attention"),
+    // Each attention group opens exactly its members (`attention::destination`): the budget's
+    // own groups by these keys and the needsCategory, unapproved and flagged filters above; a
+    // client's groups by its opaque handle, which that client revalidates on opening.
+    spec("budget.overspent", GAttention, "attention", Filter, ALL, NO_CAPS, NONE, &[A::Month], "Overspent categories"),
+    spec("budget.underfunded", GAttention, "attention", Filter, ALL, NO_CAPS, NONE, &[A::Month], "Underfunded categories"),
+    spec("schedules.missed", GAttention, "attention", Filter, ALL, NO_CAPS, NONE, &[A::ScheduleId, A::AccountId], "Missed payments"),
+    spec("loans.repairs", GAttention, "attention", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Loans to review"),
+    spec("bills.funding", GAttention, "attention", Filter, ALL, NO_CAPS, NONE, &[A::From, A::To], "Bills to fund"),
+    spec("reports.forecast", GAttention, "attention", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Forecast gaps"),
+    spec("sync.review", GAttention, "attention", Record, ALL, NO_CAPS, &[A::Handle], NONE, "Sync to review"),
+    spec("imports.review", GAttention, "attention", Record, ALL, NO_CAPS, &[A::Handle], NONE, "Imports to review"),
+    spec("savedViews.repair", GAttention, "attention", Record, ALL, NO_CAPS, &[A::Handle], &[A::SavedViewId], "Saved views to repair"),
+    spec("bankMessages.pending", GAttention, "attention", Record, ANDROID, &["bankMessages"], &[A::Handle], NONE, "Bank messages to review"),
 ];
 
 /// The registry, by id.
@@ -313,7 +324,7 @@ fn present(args: &DestinationArgs) -> Vec<Arg> {
     put(args.to.is_some(), A::To);
     put(args.transaction_id.is_some(), A::TransactionId);
     put(!args.line_keys.is_empty(), A::LineKeys);
-    put(!args.transaction_ids.is_empty(), A::TransactionIds);
+    put(args.transaction_ids.is_some(), A::TransactionIds);
     put(args.payee.is_some(), A::Payee);
     put(args.schedule_id.is_some(), A::ScheduleId);
     put(args.due_date.is_some(), A::DueDate);
@@ -322,7 +333,6 @@ fn present(args: &DestinationArgs) -> Vec<Arg> {
     put(args.learn_kind.is_some(), A::LearnKind);
     put(args.learn_id.is_some(), A::LearnId);
     put(args.anchor.is_some(), A::Anchor);
-    put(args.attention_kind.is_some(), A::AttentionKind);
     put(args.handle.is_some(), A::Handle);
     put(!args.filters.is_empty(), A::Filters);
     put(args.text.is_some(), A::Text);
@@ -349,6 +359,13 @@ pub fn to(key: &str, args: DestinationArgs) -> SearchDestination {
     let d = SearchDestination { key: DestinationKey::new(key), args };
     debug_assert!(check(&d).is_ok(), "{:?}", check(&d).err());
     d
+}
+
+/// An answer's "see these transactions": a temporary register view of exactly `ids` (the
+/// answer's contributions, `[]` when there are none) and their contributing lines, read at
+/// `revision`. No filters: the ids are the whole membership.
+pub fn contributions(ids: Vec<String>, line_keys: Vec<String>, revision: &str) -> SearchDestination {
+    to("transactions.query", DestinationArgs { transaction_ids: Some(ids), line_keys, revision: Some(revision.to_owned()), ..Default::default() })
 }
 
 /// The registry as clients read it: every spec with its English aliases from the phrase catalog.
@@ -424,6 +441,21 @@ mod tests {
         for id in ["settings.widgets", "settings.dueWithin", "learn.checkinReminder"] {
             assert_eq!(get(id).unwrap().platforms, &[Platform::Ios, Platform::Android], "{id}");
         }
+    }
+
+    #[test]
+    fn an_answer_with_no_contributions_opens_an_empty_view() {
+        let d = contributions(vec![], vec![], "token-1");
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["key"], "transactions.query");
+        assert_eq!(json["args"]["transactionIds"], serde_json::json!([]));
+        assert!(json["args"].get("filters").is_none(), "{json}");
+        assert!(check(&d).is_ok());
+        // Absent ids stay absent: no id restriction.
+        let open = serde_json::to_value(to("transactions.query", DestinationArgs { text: Some("maple".into()), ..Default::default() })).unwrap();
+        assert!(open["args"].get("transactionIds").is_none());
+        let back: SearchDestination = serde_json::from_value(json).unwrap();
+        assert_eq!(back.args.transaction_ids, Some(vec![]));
     }
 
     #[test]

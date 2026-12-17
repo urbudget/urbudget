@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The version of this contract. Clients send it in `search_open`; a mismatch is refused.
-pub const CONTRACT_VERSION: u32 = 1;
+pub const CONTRACT_VERSION: u32 = 2;
 /// The most rows one group returns in a page, whatever `pageSize` asks.
 pub const MAX_PAGE_SIZE: u32 = 200;
 /// Rows per group in All before the group is expanded (plan section 3, "Type").
@@ -217,33 +217,60 @@ pub enum Availability {
     Unsupported,
 }
 
-/// One attention group, as the client knows it (plan section 5 table, `ClientAttentionState`).
-/// Adapter: the shared-reads agent publishes the canonical type; this mirrors its fields until
-/// that branch merges, then becomes a re-export.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What an attention group is about (the shared-reads agent's `attention::Kind`; the JSON is
+/// the same). The first nine come from the budget; the last four only from a client.
+/// Adapter: becomes a re-export of `crate::attention::Kind` when that branch merges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClientAttentionGroup {
-    /// "overspent", "underfunded", "overdueBills", "needsCategory", "unapproved", "loanRepairs",
-    /// "fundingReviews", "incompleteForecasts", "syncNotice", "importNotice", "savedViewRepair",
-    /// "bankMessages" or a newer kind.
-    pub kind: String,
-    pub availability: Availability,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub count: Option<u32>,
-    pub destination: DestinationKey,
-    /// An opaque handle to the exact members, revalidated by the client before opening.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub handle: Option<String>,
+pub enum AttentionKind {
+    Overspent,
+    Underfunded,
+    OverdueBills,
+    NeedsCategory,
+    Unapproved,
+    Flagged,
+    LoanRepairs,
+    FundingReview,
+    IncompleteForecast,
+    SyncReview,
+    ImportReview,
+    SavedViewRepair,
+    BankMessages,
+}
+impl AttentionKind {
+    /// Whether a client may report this group (the budget's own are computed in Rust).
+    pub fn from_client(self) -> bool {
+        matches!(self, Self::SyncReview | Self::ImportReview | Self::SavedViewRepair | Self::BankMessages)
+    }
 }
 
-/// What needs attention, as the client assembled it (plan section 5 table). No raw messages or
-/// conflict contents.
+/// One of a client's own attention groups (`attention::ClientGroup`): a typed summary with an
+/// opaque local handle. No message text, payee, amount, conflict content or saved predicate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientAttentionGroup {
+    pub kind: AttentionKind,
+    pub availability: Availability,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// A registered destination key; empty for the kind's default.
+    #[serde(default)]
+    pub destination: String,
+    /// The client's opaque, local handle to exactly these members (at most 128 characters).
+    pub handle: String,
+}
+
+/// A client's attention summary (`attention::ClientAttentionState`, the same JSON): services'
+/// sync and import summaries, saved-view problems and Android's pending Bank messages. The
+/// budget's own groups (overspent, bills, loans...) are computed in Rust, never sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientAttentionState {
-    pub profile: String,
+    pub profile_id: String,
     pub budget_id: String,
+    /// The client's revision of what it summarized, echoed back to tell a stale reply.
     pub source_revision: String,
+    /// When it was taken (RFC 3339 instant).
     pub as_of: String,
     pub groups: Vec<ClientAttentionGroup>,
 }
@@ -678,9 +705,11 @@ pub struct DestinationArgs {
     /// register view shows. Keys hold only within `revision`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub line_keys: Vec<String>,
-    /// The saved transaction ids of a temporary view (an answer's contributions).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub transaction_ids: Vec<String>,
+    /// The saved transaction ids of a temporary view (an answer's contributions). Authoritative
+    /// when present: `[]` is an empty view, never the whole register, and `filters` only narrow
+    /// within the ids. Absent means no id restriction (a See all of a search's own scope).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction_ids: Option<Vec<String>>,
     /// The exact stored payee spelling (Payee is).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payee: Option<String>,
@@ -701,9 +730,7 @@ pub struct DestinationArgs {
     /// A setting's or field's scroll anchor within the destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
-    /// An attention group's kind and the client's opaque member handle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attention_kind: Option<String>,
+    /// A client attention group's opaque member handle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
     /// Filter chips for a temporary register query (See all).
