@@ -4021,6 +4021,8 @@
     <string name="payoff_installment_next">Next: %1$s due %2$s.</string>
     <!-- What the payment category has set aside for the plan (%1$s) and what it still needs (%2$s). -->
     <string name="payoff_funding">%1$s set aside · %2$s still needed</string>
+    <!-- What the payment category has set aside (%1$s) of the month's whole payment to the loan (%2$s, the installment with any extra), and what it still needs (%3$s). -->
+    <string name="payoff_funding_of">%1$s of %2$s set aside · %3$s still needed</string>
     <!-- One of the next payments and what is set aside for it. %1$s is the due date, %2$s the amount due; in the short one, %2$s is how much is missing and %3$s the amount due. -->
     <string name="payoff_reservation_funded">%1$s: %2$s set aside</string>
     <string name="payoff_reservation_short">%1$s: %2$s short of %3$s</string>
@@ -4045,6 +4047,9 @@
     <string name="payoff_set_up_plan">Set up payoff plan</string>
     <string name="payoff_save_plan">Save plan</string>
     <string name="payoff_remove_plan">Remove plan</string>
+    <!-- Asked before a loan's payoff plan is removed. -->
+    <string name="payoff_remove_plan_title">Remove the payoff plan?</string>
+    <string name="payoff_remove_plan_message">Its loan details stay. You can undo this.</string>
     <string name="payoff_first_due_date">First due date</string>
     <string name="payoff_suggested_schedule">Suggested from the monthly transfer into this loan. Check it against your statement.</string>
     <string name="payoff_suggested_last_payment">Suggested from the day of your last payment. Check it against your statement.</string>
@@ -4093,7 +4098,7 @@
     <string name="payoff_resumed_transfers">Resumed the transfers to %1$s.</string>
     <!-- Comparing debts paid from one monthly amount. -->
     <string name="payoff_compare_debts">Compare debts</string>
-    <string name="payoff_compare_limit">Monthly amount for debts (%1$s)</string>
+    <string name="payoff_compare_limit">Each month for all of them (%1$s)</string>
     <string name="payoff_pay_extra_to">Pay extra to</string>
     <string name="payoff_highest_rate">Highest rate first</string>
     <string name="payoff_smallest_balance">Smallest balance first</string>
@@ -4102,8 +4107,10 @@
     <string name="payoff_compare_too_long">Paying these off takes more than 100 years at this amount.</string>
     <string name="payoff_compare_no_debts">No debts with loan details to compare.</string>
     <string name="payoff_compare_extra">%1$s a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.</string>
+    <!-- With no amount entered, the debts are compared at their minimums together, %1$s a month. -->
+    <string name="payoff_compare_minimums">Compared at the minimums together, %1$s a month. Enter more to see what paying extra does.</string>
     <!-- A debt in the comparison: %1$s owed, %2$s its rate, %3$s its minimum payment. -->
-    <string name="payoff_compare_debt">%1$s owed · %2$s · minimum %3$s</string>
+    <string name="payoff_compare_debt">Owed %1$s · %2$s · minimum %3$s</string>
     <string name="payoff_compare_interest">%1$s interest</string>
     <string name="payoff_all_paid_off">All paid off</string>
     <string name="payoff_time">Time</string>

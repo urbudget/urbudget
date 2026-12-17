@@ -129,6 +129,15 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     // it stays open, and a tap on its row's Assigned, or a tip's button, asks for the one already there.
     var page by remember(ask) { mutableStateOf(startPage) }
     var editingAssigned by remember(ask) { mutableStateOf(startAssigning) }
+    // A linked loan target is its loan's plan: with one loan, Edit plan opens that plan, as the loan's own
+    // Edit plan row does; with several, the target page lists them.
+    val loanActions = LocalLoanActions.current
+    val editPlan: () -> Unit = run {
+        val loans = EffectiveTargets.loanIds(category).mapNotNull { budget.row("accounts", it) }
+        val open = loanActions?.let { it.setup ?: it.plan }
+        val single = loans.singleOrNull()
+        if (open != null && single != null && EffectiveTargets.linked(category, total)) ({ close(); open(single) }) else ({ page = "target" })
+    }
     var noting by remember { mutableStateOf(false) }
     // Move to group: the groups to pick from, then a new group's name when that's the pick.
     var regrouping by remember { mutableStateOf(false) }
@@ -250,7 +259,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     divider = (total?.optLong("upcoming") ?: 0) > 0 || EffectiveTargets.has(category, total))
                 if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = EffectiveTargets.has(category, total))
                 val linked = EffectiveTargets.of(total)
-                if (linked != null) LinkedTargetRows(linked, currency) { page = "target" }
+                if (linked != null) LinkedTargetRows(linked, currency, editPlan)
                 else if (category.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = listOfNotNull(targetLabel(category), cadenceLabel(category.optJSONObject("goal"))).joinToString(" "),
                     value = money(category.optLong("target"), currency), onClick = { page = "target" })
             }
@@ -277,7 +286,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                         EffectiveTargets.linked(category, total) -> stringResource(R.string.target_edit_plan)
                         category.optLong("target") > 0 || category.optJSONObject("goal") != null -> stringResource(R.string.target_edit)
                         else -> stringResource(R.string.target_create)
-                    }, { page = "target" },
+                    }, editPlan,
                         Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }
                 ListCard(Modifier.padding(horizontal = Gutter)) {
@@ -1278,9 +1287,12 @@ private fun LinkedTargetPage(category: JSONObject, budget: JSONObject, back: () 
         SheetHeader(stringResource(R.string.target_edit_plan), close, null, null, onBack = back)
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.target_loan_plan_detail), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-            if (actions != null) loans.forEach { account ->
-                PrimaryButton(if (loans.size > 1) stringResource(R.string.target_open_planner_for, account.text("name")) else stringResource(R.string.loan_open_planner),
-                    { close(); actions.plan(account) }, Modifier.fillMaxWidth())
+            // Each loan's plan, as its Edit plan row opens it.
+            val edit = actions?.let { it.setup ?: it.plan }
+            if (edit != null && loans.isNotEmpty()) ListCard {
+                loans.forEachIndexed { i, account ->
+                    ListRow(account.text("name"), icon = Icons.Outlined.EventRepeat, onClick = { close(); edit(account) }, divider = i < loans.lastIndex)
+                }
             }
         }
     }

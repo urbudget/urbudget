@@ -140,10 +140,12 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
     val now = basePage.value?.optJSONObject("current")
     val then = tried?.optJSONObject("projected")
     val solved = if (by.isNotBlank()) triedQuote?.optJSONObject("estimate")?.takeIf { it.has("solvedMonthly") }?.optLong("solvedMonthly") else null
-    val reservations = rememberPage(vm, "loanReservations", accountId to today, budget) {
+    val funding = rememberPage(vm, "loanReservations", accountId to today, budget) {
         val reply = vm.await("fundingReservations", JSONObject().put("asOfDate", today).put("through", LoanQuote.reservationsThrough(today))).getOrThrow()
-        LoanQuote.reservations(reply, accountId, saved)
-    }.value.orEmpty()
+        LoanQuote.arrears(reply, accountId, saved) to LoanQuote.reservations(reply, accountId, saved)
+    }.value
+    val late = funding?.first.orEmpty()
+    val reservations = funding?.second.orEmpty()
     val mortgage = AccountTypes.infer(account, balance) == "mortgage"
     val feeLabel = stringResource(if (mortgage) R.string.loan_fee_escrow else R.string.loan_fee_fees)
     val fees = terms.optLong("monthlyFees")
@@ -182,10 +184,16 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
                 val yours = if (saved != null) stringResource(R.string.payoff_your_plan, money(saved.optLong("acceptedMonthly"), currency), Money.count(saved.optLong("dueDay")),
                     Money.date(saved.text("firstDueDate"))) else stringResource(R.string.payoff_no_plan_yet)
                 Text(yours, Modifier.spokenAmounts(yours), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                // A late installment first, in the warning colour as the header says it; then the next ones,
+                // orange only when they're short, the one thing the words say.
+                late.forEach { a ->
+                    val line = LoanQuote.late(a, currency)
+                    Text(line, Modifier.spokenAmounts(line), style = MaterialTheme.typography.bodySmall, color = ur.warning)
+                }
                 reservations.forEach { r ->
                     val line = LoanQuote.reservation(r, currency)
                     Text(line, Modifier.spokenAmounts(line), style = MaterialTheme.typography.bodySmall,
-                        color = if (r.text("status") == "short" || r.optBoolean("overdue")) ur.warning else ur.text2)
+                        color = if (r.text("status") == "short") ur.warning else ur.text2)
                 }
                 if (setup != null) TextButton({ setup(LoanPlanSeed()) }, contentPadding = PaddingValues(0.dp)) {
                     Text(stringResource(if (saved != null) R.string.target_edit_plan else R.string.payoff_set_up_plan), color = ur.accent, fontWeight = FontWeight.SemiBold)
