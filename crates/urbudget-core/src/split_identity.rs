@@ -32,6 +32,26 @@ pub const LINE_LINKS: &[&str] = &[
 /// every line a reimbursement allocates names the same expense.
 const UNIQUE_PER_TRANSACTION: &[&str] = &["id", LEG, "bankImportIds", "loanAllocations", "loanCharge"];
 
+/// A transaction's own match and occurrence metadata: the installments it pays, the charge it
+/// is and the schedule occurrence it entered. A copy has none of them (plan 9.6, "Strip match
+/// and occurrence metadata from duplicates"): it pays nothing until someone matches it, and a
+/// copied charge row is a charge whose period nobody has said.
+pub const MATCH_LINKS: &[&str] = &[
+    "scheduleId",
+    "scheduledDate",
+    crate::loan_records::keys::LOAN_ALLOCATIONS,
+    crate::loan_records::keys::LOAN_CHARGE,
+    "loanInterest",
+];
+
+/// Takes a transaction's match and occurrence metadata off it ([`MATCH_LINKS`]), for a copy.
+/// Its lines keep theirs until [`forget`] takes them.
+pub fn forget_match(t: &mut Transaction) {
+    for key in MATCH_LINKS {
+        t.extra.remove(*key);
+    }
+}
+
 /// Takes a line's identity and links off it, leaving what it says.
 pub fn forget(s: &mut Split) {
     for key in LINE_LINKS {

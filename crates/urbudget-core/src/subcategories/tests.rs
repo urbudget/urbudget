@@ -813,6 +813,9 @@ fn a20_a_label_only_schedule_edit_persists_after_restart_and_posts_once() {
 fn an_editor_cant_reshape_a_loan_payments_lines_and_other_edits_still_save() {
     let mut b = case("A2");
     b.accounts.push(serde_json::from_value(json!({"id": "loan", "name": "Car loan", "kind": "tracking", "openingBalance": -900000, "archived": false})).unwrap());
+    // Its loan terms, so the payment's match is valid evidence: every write checks it (A3-3).
+    b.extra.insert("loans".into(), json!([{"accountId": "loan", "categoryId": "food", "annualRateBasisPoints": 600,
+        "monthlyPayment": 45000, "monthlyFees": 0, "rateHistory": []}]));
     let mut payment = entry("payment", "cash", vec![line("food", None, -45000)]);
     payment["transferAccountId"] = json!("loan");
     payment["transferStatus"] = json!("uncleared");

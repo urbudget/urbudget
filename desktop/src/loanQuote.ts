@@ -82,7 +82,8 @@ export type LoanRead = {
   current?: Payoff;
   projected?: Payoff;
   reviews: Review[];
-  repairs: Repair[];
+  /** Left out when there's nothing to repair (`loan_reads.rs` skips an empty list). */
+  repairs?: Repair[];
   ids: { loanAccountId: string; categoryId?: string; linkedScheduleId?: string; sourceAccountId?: string };
   payment?: {
     transactionId: string;
