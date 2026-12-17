@@ -478,6 +478,8 @@ export type BudgetListing = {
   lastOpened: string | null;
   path: string;
   missing: boolean;
+  /** A newer UrBudget saved it: it opens only to read (format.rs). */
+  updateRequired?: boolean;
 };
 
 export type ReportFilter = {

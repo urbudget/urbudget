@@ -394,6 +394,7 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
         }
         // How the Forecast counts a category's target (forecast_treatment.rs).
         "setForecastTreatment" => crate::forecast_treatment::set(&mut b, action)?,
+        "setReconciledProtection" => crate::reconciled::apply_action(&mut b, action)?,
         "organizeCategory" => {
             let id = strarg(action, "id")?;
             let group = strarg(action, "group")?.trim();

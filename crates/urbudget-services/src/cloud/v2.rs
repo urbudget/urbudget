@@ -581,7 +581,7 @@ fn decrypt(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Resul
         serde_json::from_slice(&crypto::decompress(&plain)?).map_err(|e| e.to_string())?;
     if envelope["format"].as_u64().unwrap_or(u64::MAX) > 2
         || envelope["budget"]["schemaVersion"].as_u64().unwrap_or(0)
-            > crate::domain::SCHEMA_VERSION as u64
+            > crate::format::MAX_BUDGET_SCHEMA as u64
     {
         return Err("UPDATE_REQUIRED: Update UrBudget to open this budget.".into());
     }
@@ -2156,6 +2156,9 @@ async fn send_saved(
         for field in crate::store::HEAVY_EXTRAS {
             budget.extra.remove(*field);
         }
+        // What goes up says the budget's format floor, as `prepare_upload` compares it.
+        let file = budget.schema_version;
+        crate::format::raise_to_floor(&mut budget, file);
         let binding = store.sync_binding()?;
         let remote = entry
             .remote_id
@@ -2485,6 +2488,10 @@ async fn process_budget(
         } else {
             crate::sync_merge::merge(Some(&binding.base), &local, &remote, &Default::default())?
         };
+        let mut merged = merged;
+        // The merged budget keeps this file's floor and what its content needs: the same budget
+        // is sealed, frozen in the upload intent, saved and compared with its base.
+        crate::format::raise_to_floor(&mut merged.budget, local.schema_version);
         if !merged.conflicts.is_empty() {
             outcome.state = "conflict";
             outcome.conflicts = merged.conflicts;
@@ -3024,6 +3031,12 @@ async fn run_inner(
             {
                 Ok(outcome) => outcome,
                 Err(error) if installation_replaced(&error) => return Err(error),
+                // A newer UrBudget made the cloud copy or the file: remembered, never written.
+                Err(error) if crate::format::is_update_required(&error) => {
+                    library.lock().set_update_required(&entry.id, true)?;
+                    report.state = "attention";
+                    report_entry(&entry, "update_app", Some(error))
+                }
                 Err(error) => {
                     report.state = "attention";
                     report_entry(

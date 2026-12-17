@@ -766,7 +766,7 @@ pub fn import_files(files: &[ExportFile], order: Option<&str>, fallback_currency
         .or_else(|| plan_name(&register.name))
         .unwrap_or_else(|| t!("Imported from YNAB"));
     let mut b = Budget {
-        schema_version: SCHEMA_VERSION,
+        schema_version: crate::format::DEFAULT_BUDGET_SCHEMA,
         name,
         currency,
         accounts,

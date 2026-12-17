@@ -1,5 +1,5 @@
 // Desktop commands use the same accounting implementation as the native phone apps.
-pub use urbudget_core::{domain, engine, ledger, targets, schedules, workflows, reports, loans, patch, store, sync_merge, bank_csv, bank_import, bank_statement, ynab, ynab_files, fresh_start, import_sync, budgets};
+pub use urbudget_core::{domain, edit_review, engine, ledger, targets, schedules, workflows, reports, loans, patch, store, sync_merge, bank_csv, bank_import, bank_statement, ynab, ynab_files, fresh_start, import_sync, budgets};
 pub mod assistant;
 mod cloud;
 mod library;
@@ -119,9 +119,16 @@ fn apply_patch(db: State<'_, Database>, patch: Patch) -> Result<Applied, String>
 fn replace_draft(db: State<'_, Database>, budget: Budget) -> Result<Applied, String> {
     db.store()?.replace_draft(budget)
 }
+/// Commits the window's draft. `approval` is the key of the review the person saw, for an edit
+/// that needs one (`edit_review`); without it such an edit is refused and nothing changes.
 #[tauri::command(async)]
-fn commit_budget(db: State<'_, Database>, expected_token: String) -> Result<Status, String> {
-    db.store()?.commit(&expected_token)
+fn commit_budget(db: State<'_, Database>, expected_token: String, approval: Option<edit_review::Approval>) -> Result<Status, String> {
+    db.store()?.approved(approval, |s| s.commit(&expected_token))
+}
+/// The review of committing the window's draft with `patch` applied to it, without committing.
+#[tauri::command(async)]
+fn edit_preview(db: State<'_, Database>, expected_token: String, patch: Option<Patch>) -> Result<edit_review::Review, String> {
+    db.store()?.preview_patch(&expected_token, patch.unwrap_or_default(), true)
 }
 #[tauri::command(async)]
 fn database_status(db: State<'_, Database>) -> Result<Status, String> {
@@ -684,12 +691,7 @@ pub fn run() {
             vault::init(&directory);
             let mut library = budgets::Budgets::load(&directory).map_err(std::io::Error::other)?;
             urbudget_services::library_api::repair_local_catalog(&mut library).map_err(std::io::Error::other)?;
-            let id = library.current().to_owned();
-            let store = if id.is_empty() { None } else {
-                let path = library.database(&id).map_err(std::io::Error::other)?;
-                if path.is_file() { Some(Store::open_budget(&path, &id).map_err(std::io::Error::other)?.with_backup_preferences(&directory)) }
-                else { library.clear_current().map_err(std::io::Error::other)?; None }
-            };
+            let store = urbudget_services::library_api::open_current(&mut library).map_err(std::io::Error::other)?;
             app.manage(Database::new(store));
             app.manage(Library(Mutex::new(library)));
             app.manage(ynab_capture::PendingImport::default());
@@ -759,6 +761,7 @@ pub fn run() {
             apply_patch,
             replace_draft,
             commit_budget,
+            edit_preview,
             database_status,
             calculate_budget,
             validate_budget,

@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 type Result<T> = std::result::Result<T, String>;
-pub const STORAGE_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -596,6 +595,8 @@ pub fn valid_identity(identity: &RemoteIdentity) -> Result<()> {
     Ok(())
 }
 
+/// The storage protocol this connection writes as: the newest this build knows (see `format`).
+/// An older app registers its own constant, which the storage triggers compare.
 pub(crate) fn register_writer(connection: &Connection) -> Result<()> {
     use rusqlite::functions::FunctionFlags;
     connection
@@ -603,7 +604,7 @@ pub(crate) fn register_writer(connection: &Connection) -> Result<()> {
             "urbudget_storage_protocol",
             0,
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-            |_| Ok(STORAGE_SCHEMA_VERSION as i64),
+            |_| Ok(crate::format::MAX_STORAGE_PROTOCOL as i64),
         )
         .map_err(|e| e.to_string())
 }
@@ -690,6 +691,35 @@ pub(crate) fn install_schema(connection: &Connection) -> Result<()> {
     }
     connection.execute_batch("CREATE TRIGGER IF NOT EXISTS sync_dirty_metadata AFTER UPDATE OF revision,name,currency ON metadata BEGIN UPDATE sync_local_state SET dirty=1 WHERE id=1; END;")
         .map_err(|e| e.to_string())
+}
+
+/// The tables storage-protocol triggers guard, beside the `storage_v3_*` ones above.
+const GUARDED: [&str; 12] = [
+    "metadata",
+    "accounts",
+    "categories",
+    "transactions",
+    "assignments",
+    "assignment_extras",
+    "budget_extras",
+    "sync_base",
+    "sync_binding_v2",
+    "sync_upload_v2",
+    "sync_local_state",
+    "editor_checkpoints",
+];
+
+/// Fences writers older than storage protocol 4. Called only inside the transaction that adopts
+/// a budget's schema 3: a schema change reprepares every statement, so even a connection an older
+/// app already holds open is refused at its next write. Never on an ordinary open.
+pub(crate) fn install_v4(connection: &Connection) -> Result<()> {
+    for table in GUARDED {
+        for action in ["INSERT", "UPDATE", "DELETE"] {
+            connection.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS storage_v4_{table}_{action} BEFORE {action} ON {table} BEGIN SELECT CASE WHEN urbudget_storage_protocol() < 4 THEN RAISE(ABORT, 'This budget requires a newer UrBudget storage writer.') END; END;"))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn read_binding(connection: &Connection) -> Result<Option<Binding>> {
@@ -877,6 +907,9 @@ impl Store {
         for key in crate::store::HEAVY_EXTRAS {
             saved.extra.remove(*key);
         }
+        // An upload says the budget's floor (`format::raise_to_floor`), whatever the file says.
+        let file = saved.schema_version;
+        crate::format::raise_to_floor(&mut saved, file);
         if status.token != expected_token
             || status.revision != intent.local_revision
             || saved != intent.candidate

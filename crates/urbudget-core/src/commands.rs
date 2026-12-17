@@ -233,6 +233,7 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             }
         }
         "ledger" => encode(ledger::transactions(budget)),
+        "editPreview" => encode(crate::edit_review::preview(budget, p)?),
         "reportDetails" => encode(reports::details(
             budget,
             &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,

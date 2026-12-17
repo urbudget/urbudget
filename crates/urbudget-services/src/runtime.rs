@@ -381,6 +381,93 @@ mod tests {
         assert_eq!(undo(&later["token"]), refused);
     }
 
+    /// F05's guarded history (Request 50): an Undo or Redo that changes a protected reconciled
+    /// entry is peeked at and approved first. Refused or stale, both stacks, the revision and the
+    /// budget stay as they were; other entries undo at once.
+    #[test]
+    fn undo_and_redo_of_a_protected_reconciled_change_are_reviewed_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let mut budget = urbudget_core::test_support::sample();
+        let mut groceries = urbudget_core::test_support::purchase();
+        groceries.account_id = "cash".into();
+        groceries.status = urbudget_core::domain::Cleared::Reconciled;
+        budget.transactions.push(groceries.clone());
+        call(&runtime, "save_budget", json!({"budget":budget,"expectedToken":""})).unwrap();
+        let token = runtime.load().unwrap()["token"].clone();
+        let edit = |steps: &Value, token: &Value, key: Option<&Value>| {
+            let mut p = json!({"steps":steps,"expectedToken":token,"month":"2026-10","asOfMonth":"2026-10"});
+            if let Some(key) = key { p["approval"] = json!({"previewKey":key}); }
+            call(&runtime, "edit_budget", p)
+        };
+        let preview = |steps: &Value, token: &Value| call(&runtime, "edit_preview", json!({"steps":steps,"expectedToken":token,"asOfMonth":"2026-10"})).unwrap();
+        let history = |method: &str, token: &Value, key: Option<&Value>, patch_only: bool| {
+            let mut p = if patch_only { json!({"patchOnly":true,"expectedToken":token,"month":"2026-10","asOfMonth":"2026-10"}) } else { json!({"expectedToken":token}) };
+            if let Some(key) = key { p["approval"] = json!({"previewKey":key}); }
+            call(&runtime, method, p)
+        };
+        let peek = |redo: bool, token: &Value| call(&runtime, "history_peek", json!({"redo":redo,"expectedToken":token}));
+        let stacks = || {
+            let id = runtime.db.store().unwrap().id().to_owned();
+            let histories = runtime.history.lock().unwrap();
+            let h = &histories[&id];
+            (h.undo.len(), h.redo.len())
+        };
+        let amount = || saved_budget(&runtime)["transactions"].as_array().unwrap().iter().find(|t| t["id"] == "tx").unwrap()["amount"].clone();
+        let refused = |result: Result<Value, String>, code: &str| { let e = result.unwrap_err(); assert!(e.starts_with(code), "{e}"); };
+
+        // Protection adopts the newer format: reviewed like any edit.
+        let protect = json!([{"method":"workflow","params":{"action":{"type":"setReconciledProtection","accountId":"cash","enabled":true}}}]);
+        refused(edit(&protect, &token, None), "CONFIRM_UPGRADE:");
+        let review = preview(&protect, &token);
+        assert_eq!(review["approvals"], json!(["upgrade"]));
+        let protected = edit(&protect, &token, Some(&review["previewKey"])).unwrap();
+        // 50 becomes 62.
+        groceries.amount = -6_200;
+        groceries.splits[0].amount = -6_200;
+        let change = json!([{"method":"saveTransaction","params":{"transaction":groceries}}]);
+        refused(edit(&change, &protected["token"], None), "CONFIRM_RECONCILED:");
+        let review = preview(&change, &protected["token"]);
+        assert_eq!(review["approvals"], json!(["reconciled"]));
+        let changed = edit(&change, &protected["token"], Some(&review["previewKey"])).unwrap();
+        let token = changed["token"].clone();
+        assert_eq!((stacks(), amount()), ((2, 0), json!(-6_200)));
+
+        // Undo without its review: refused, nothing moves.
+        refused(history("undo_budget", &token, None, false), "CONFIRM_RECONCILED:");
+        refused(history("undo_budget", &token, None, true), "CONFIRM_RECONCILED:");
+        assert_eq!((stacks(), amount(), runtime.load().unwrap()["token"].clone()), ((2, 0), json!(-6_200), token.clone()));
+        // The peek: read-only, at the latest token only.
+        refused(peek(false, &protected["token"]), "CONFLICT:");
+        assert_eq!(peek(true, &token).unwrap(), Value::Null, "nothing to redo");
+        let undo = peek(false, &token).unwrap();
+        assert_eq!(undo["approvals"], json!(["reconciled"]));
+        assert_eq!(undo["reconciled"]["changes"][0]["after"]["amount"], -5_000);
+        assert_eq!(peek(false, &token).unwrap()["previewKey"], undo["previewKey"]);
+        assert_eq!(stacks(), (2, 0));
+        // Another review's key is stale.
+        refused(history("undo_budget", &token, Some(&review["previewKey"]), false), "STALE_PREVIEW:");
+        assert_eq!((stacks(), amount()), ((2, 0), json!(-6_200)));
+        let undone = history("undo_budget", &token, Some(&undo["previewKey"]), false).unwrap();
+        assert_eq!((stacks(), amount()), ((1, 1), json!(-5_000)));
+
+        // Redo the way Android asks, patch only.
+        refused(history("redo_budget", &undone["token"], None, true), "CONFIRM_RECONCILED:");
+        assert_eq!(stacks(), (1, 1));
+        let redo = peek(true, &undone["token"]).unwrap();
+        let redone = history("redo_budget", &undone["token"], Some(&redo["previewKey"]), true).unwrap();
+        assert_eq!((stacks(), amount()), ((2, 0), json!(-6_200)));
+        let undo = peek(false, &redone["token"]).unwrap();
+        let undone = history("undo_budget", &redone["token"], Some(&undo["previewKey"]), true).unwrap();
+        assert_eq!((stacks(), amount()), ((1, 1), json!(-5_000)));
+
+        // A memo alone never asks, and its undo is immediate.
+        let memo = edit(&memo_edit("Weekly shop", &undone["token"])["steps"], &undone["token"], None).unwrap();
+        assert_eq!(peek(false, &memo["token"]).unwrap()["approvals"], json!([]));
+        history("undo_budget", &memo["token"], None, false).unwrap();
+        assert_eq!(stacks(), (1, 1));
+    }
+
     /// `undo_budget` or `redo_budget` the way Android asks.
     fn patch_step(runtime: &Runtime, method: &str, token: &Value) -> Result<Value, String> {
         call(runtime, method, json!({"patchOnly":true,"expectedToken":token,"month":"2026-10","asOfMonth":"2026-10"}))
@@ -906,6 +993,8 @@ fn usage_site() -> Option<String> {
     if cfg!(debug_assertions) && std::env::var_os("URBUDGET_API").is_none() { return None; }
     Some(cloud::site())
 }
+/// An apply path's optional `approval`: the key of the review the person saw (`edit_review`).
+fn approval(p: &Value) -> Result<Option<crate::edit_review::Approval>, String> { optional(p, "approval") }
 fn totals(b: &domain::Budget, month: &str, as_of: Option<&str>) -> Result<domain::Summary, String> {
     match as_of { Some(a) => engine::calculate_at(b, month, a), None => engine::calculate(b, month) }
 }
@@ -918,12 +1007,7 @@ impl Runtime {
         vault::init(data_dir);
         let mut library = budgets::Budgets::load(data_dir)?;
         crate::library_api::repair_local_catalog(&mut library)?;
-        let id = library.current().to_owned();
-        let store = if id.is_empty() { None } else {
-            let path = library.database(&id)?;
-            if path.is_file() { Some(Store::open_budget(&path, &id)?.with_backup_preferences(data_dir)) }
-            else { library.clear_current()?; None }
-        };
+        let store = crate::library_api::open_current(&mut library)?;
         Ok(Self {
             db: Database::new(store), library: Library(Mutex::new(library)),
             cloud: cloud::Cloud::new(data_dir), assistant: assistant::Assistant::new(data_dir.to_path_buf()),
@@ -976,6 +1060,11 @@ impl Runtime {
     }
 
     fn save(&self, budget: &domain::Budget, expected: &str) -> Result<Value, String> {
+        self.save_approved(budget, expected, None)
+    }
+
+    /// `save` of an edit the person approved after its review, when it needs approval.
+    fn save_approved(&self, budget: &domain::Budget, expected: &str, approval: Option<crate::edit_review::Approval>) -> Result<Value, String> {
         if !self.db.is_open() {
             if !expected.is_empty(){return Err(t!("CONFLICT: The budget changed. Reload it before saving your edit."));}
             domain::validate(budget)?;
@@ -992,15 +1081,15 @@ impl Runtime {
         // Native editors send a complete snapshot, but ordinary edits still use the desktop
         // delta commit path. Large imported source payloads and untouched ledger rows stay in
         // SQLite instead of being deleted and inserted again for every small mobile edit.
-        let (saved, inverse) = if store.heavy_unchanged(expected, budget)? {
+        let (saved, inverse) = store.approved(approval, |store| Ok(if store.heavy_unchanged(expected, budget)? {
             let edit = store.edit_whole(expected, budget.clone())?;
             let changed = !edit.patch.is_empty();
             (edit.status, changed.then_some(edit.inverse))
         } else {
             let (before, _) = store.saved()?;
-            let saved = store.save(budget, expected)?;
+            let saved = store.save_reviewed(budget, expected)?;
             (saved, (&before != budget).then(|| crate::patch::Patch::diff(budget, &before)))
-        };
+        }))?;
         // Return the revision acknowledged by this transaction, while its Store/history locks
         // are still held. A later sync must not pair its newer token with the caller's old JSON.
         let (undo, redo) = self.record(&store, expected, inverse, &saved);
@@ -1046,7 +1135,7 @@ impl Runtime {
         // One guard from the token check to the reply. Sync can close the budget at any moment.
         let mut store = self.db.store()
             .map_err(|_| t!("CONFLICT: The budget changed. Reload it before saving your edit."))?;
-        let (edit, summary) = store.edit_steps(&expected, steps, &month, as_of.as_deref())?;
+        let (edit, summary) = store.approved(approval(p)?, |s| s.edit_steps(&expected, steps, &month, as_of.as_deref()))?;
         let changed = !edit.patch.is_empty();
         let (undo, redo) = self.record(&store, &expected, changed.then_some(edit.inverse), &edit.status);
         let mut reply = Self::ack(&edit.status, undo, redo);
@@ -1055,7 +1144,7 @@ impl Runtime {
         Ok(reply)
     }
 
-    fn undo_redo(&self, redo: bool, expected: Option<String>) -> Result<Value, String> {
+    fn undo_redo(&self, redo: bool, expected: Option<String>, approval: Option<crate::edit_review::Approval>) -> Result<Value, String> {
         let mut store = self.db.store()?;
         let (before, status) = store.saved()?;
         if expected.as_ref().is_some_and(|token| token != &status.token) { return Err(t!("CONFLICT: The budget changed after that edit. Review the current budget before undoing.")); }
@@ -1067,7 +1156,9 @@ impl Runtime {
         if let Some(patch) = next {
             let mut next = before.clone();
             patch.apply(&mut next);
-            let saved = store.save(&next, &status.token)?;
+            // A history entry that touches protected reconciled entries needs its own approval
+            // (`history_peek`). Refused, both stacks stay as they are.
+            let saved = store.approved(approval, |s| s.save_reviewed(&next, &status.token))?;
             let inverse = crate::patch::Patch::diff(&next, &before);
             if redo { history.redo.pop(); history.undo.push(inverse); }
             else { history.undo.pop(); history.redo.push(inverse); }
@@ -1118,7 +1209,7 @@ impl Runtime {
         let mut moved = None;
         let (patch, saved) = match next {
             Some(next) => {
-                let edit = store.edit_patch(&status.token, next)?;
+                let edit = store.approved(approval(p)?, |s| s.edit_patch(&status.token, next))?;
                 // Popped only after success, as `undo_redo` does.
                 if redo { history.redo.pop(); history.undo.push(edit.inverse); }
                 else { history.undo.pop(); history.redo.push(edit.inverse); }
@@ -1137,6 +1228,43 @@ impl Runtime {
         reply["patch"] = Self::patch_reply(patch, p)?;
         reply["summary"] = value(summary)?;
         Ok(reply)
+    }
+
+    /// The review of the next Undo (or Redo) without doing it: a read-only peek at the head of that
+    /// history at the latest token. `null` when there is nothing to undo or redo there. Nothing
+    /// moves: the Undo itself, with this review's key as its approval, does that.
+    fn history_peek(&self, redo: bool, p: &Value) -> Result<Value, String> {
+        let expected = field::<String>(p, "expectedToken")?;
+        let mut store = self.db.store()?;
+        let status = store.status()?;
+        if status.token != expected { return Err(t!("CONFLICT: The budget changed after that edit. Review the current budget before undoing.")); }
+        let head = {
+            let histories = self.history.lock().unwrap_or_else(|e| e.into_inner());
+            histories.get(store.id()).filter(|h| h.token == status.token)
+                .and_then(|h| if redo { h.redo.last() } else { h.undo.last() }).cloned()
+        };
+        match head {
+            Some(patch) => value(store.preview_patch(&status.token, patch, false)?),
+            None => Ok(Value::Null),
+        }
+    }
+
+    /// The review of a proposed edit (`edit_review`): `steps` as `edit_budget` with the same
+    /// `asOfMonth` would commit them, a `patch` (over the window's draft with `draft`, else over
+    /// the saved budget) or a whole `budget` as `save_budget` would. Nothing commits.
+    fn edit_preview(&self, p: &Value) -> Result<Value, String> {
+        let expected = field::<String>(p, "expectedToken")?;
+        let mut store = self.db.store()?;
+        let review = if let Some(steps) = optional::<Vec<commands::Step>>(p, "steps")? {
+            store.preview_steps(&expected, steps, optional::<String>(p, "asOfMonth")?.as_deref())?
+        } else if let Some(patch) = optional(p, "patch")? {
+            store.preview_patch(&expected, patch, p["draft"].as_bool().unwrap_or(false))?
+        } else if let Some(budget) = optional(p, "budget")? {
+            store.preview_budget(&expected, budget)?
+        } else {
+            return Err("Missing steps, patch or budget.".into());
+        };
+        value(review)
     }
 
     /// A read, or a dry run of a changing method, on a copy of the store's budget. Nothing commits,
@@ -1201,10 +1329,12 @@ impl Runtime {
             "save_budget" => {
                 let budget = field(&p, "budget")?;
                 let expected = text("expectedToken")?;
-                let acknowledged = self.save(&budget, &expected)?;
+                let acknowledged = self.save_approved(&budget, &expected, approval(&p)?)?;
                 if p["ackOnly"].as_bool().unwrap_or(false) { Ok(acknowledged) } else { self.load() }
             }
             "edit_budget" => self.edit_budget(&p),
+            "edit_preview" => self.edit_preview(&p),
+            "history_peek" => self.history_peek(p["redo"].as_bool().unwrap_or(false), &p),
             "query_budget" => self.query_budget(&p),
             // The rows as stored, heavy extras and all. `load_budget` resets the draft, which would
             // hide any drift between the two from a test looking for it.
@@ -1215,15 +1345,15 @@ impl Runtime {
                 Ok(json!({"budget":budget,"token":status.token,"unsavedDraft":unsaved}))
             }
             "undo_budget" | "redo_budget" if p["patchOnly"].as_bool().unwrap_or(false) => self.undo_redo_patch(method == "redo_budget", &p),
-            "undo_budget" => self.undo_redo(false, optional(&p, "expectedToken")?),
-            "redo_budget" => self.undo_redo(true, optional(&p, "expectedToken")?),
+            "undo_budget" => self.undo_redo(false, optional(&p, "expectedToken")?, approval(&p)?),
+            "redo_budget" => self.undo_redo(true, optional(&p, "expectedToken")?, approval(&p)?),
             "native_apply_patch" => {
                 let mut store = self.db.store()?;
                 let patch = field(&p, "patch")?;
                 let budget = store.full_draft(Some(patch))?;
                 let token = optional::<String>(&p, "expectedToken")?.unwrap_or(store.status()?.token);
                 drop(store);
-                self.save(&budget, &token)?;
+                self.save_approved(&budget, &token, approval(&p)?)?;
                 self.load()
             }
             "assistant_notes_commit" => {
@@ -1284,11 +1414,11 @@ impl Runtime {
                 });
                 if !permitted { return Err(t!("The budget changed after this proposal. Use the budget's undo history to review later changes.")); }
                 assistant::verify_undo_proposal(&self.db, &self.assistant, &thread, &proposal)?;
-                let snapshot = self.undo_redo(false, Some(expected))?;
+                let snapshot = self.undo_redo(false, Some(expected), approval(&p)?)?;
                 let marked = assistant::dispatch("assistant_mark", json!({"threadId":thread,"proposalId":proposal,"status":"undone"}), &self.db, &self.assistant, &self.simplefin, &self.cloud).await?;
                 Ok(json!({"snapshot":snapshot,"proposal":marked}))
             }
-            "commit_budget" => value(self.db.store()?.commit(&text("expectedToken")?)?),
+            "commit_budget" => value(self.db.store()?.approved(approval(&p)?, |s| s.commit(&text("expectedToken")?))?),
             "list_budgets" => value(self.library.lock().list()),
             "library_snapshot" => crate::library_api::snapshot(&self.db,&self.library),
             "library_open" => cloud::v2::open(&self.cloud,&self.db,&self.library,&text("id")?).await,

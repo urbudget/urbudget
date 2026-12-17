@@ -18,7 +18,7 @@
 use crate::t;
 use super::{crypto, device_name, service, vault, Cloud, Failure, Session};
 use crate::budgets::Listing;
-use crate::domain::{Budget, SCHEMA_VERSION};
+use crate::domain::Budget;
 use crate::store::{Store, HEAVY_EXTRAS};
 use crate::sync_merge::{self, Choices, Conflict};
 use crate::{Database, Library};
@@ -461,7 +461,12 @@ impl Engine {
         let plain = crypto::open(key, &meta_aad(id), &sealed).ok()?;
         serde_json::from_slice::<Value>(&plain).ok()?["name"].as_str().map(str::to_owned)
     }
+    /// What every upload of this protocol sends. Every app on it reads what is published, and
+    /// older ones can't keep schema-3 content (see `format`): such a budget never goes up this way.
     fn seal_budget(key: &crypto::Key, id: &str, budget: Budget) -> Result<(Vec<u8>, String), String> {
+        if crate::format::needs_newer_schema(&budget) {
+            return Err(t!("This budget uses features older UrBudget apps can't sync. Move to the new sync in Sync settings to keep syncing it. It's saved on this device."));
+        }
         let meta = json!({ "name": budget.name, "currency": budget.currency });
         let envelope = Envelope { format: FORMAT, app: env!("CARGO_PKG_VERSION").into(), budget };
         let plain = crypto::compress(&serde_json::to_vec(&envelope).map_err(|e| e.to_string())?)?;
@@ -480,7 +485,7 @@ impl Engine {
         })?;
         let raw: Value = serde_json::from_slice(&crypto::decompress(&plain)?).map_err(|e| e.to_string())?;
         let newer = raw["format"].as_u64().unwrap_or(0) > FORMAT as u64
-            || raw["budget"]["schemaVersion"].as_u64().unwrap_or(0) > SCHEMA_VERSION as u64;
+            || raw["budget"]["schemaVersion"].as_u64().unwrap_or(0) > crate::format::MAX_BUDGET_SCHEMA as u64;
         if newer {
             return Ok(None);
         }
@@ -1409,6 +1414,48 @@ mod tests {
             }
         }
     }
+    /// Protocol 1 never publishes schema-3 content (Requests 35 and 36): older apps share it.
+    /// An ordinary budget still seals, opens and syncs as before.
+    #[test]
+    fn protocol_1_refuses_to_publish_schema_3_but_syncs_the_rest() {
+        let key = [9; 32];
+        let plain = urbudget_core::test_support::sample();
+        let (sealed, _) = Engine::seal_budget(&key, "b", plain.clone()).unwrap();
+        assert_eq!(Engine::open_budget(&key, "b", &sealed).unwrap().unwrap(), plain);
+
+        let mut protected = plain.clone();
+        protected.accounts[0].extra.insert("confirmReconciledChanges".into(), true.into());
+        let mut adopted = plain.clone();
+        adopted.schema_version = 3;
+        for budget in [protected, adopted] {
+            let refused = Engine::seal_budget(&key, "b", budget).unwrap_err();
+            assert!(refused.contains("Move to the new sync"), "{refused}");
+        }
+        // A file adopted on this device can't go up either, however it is read.
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open_budget(&dir.path().join("budget.db"), "b").unwrap();
+        let token = store.status().unwrap().token;
+        let mut content = plain.clone();
+        content.accounts[1].extra.insert("confirmReconciledChanges".into(), true.into());
+        store.save(&content, &token).unwrap();
+        let token = store.status().unwrap().token;
+        content.accounts[1].extra.remove("confirmReconciledChanges");
+        store.save(&content, &token).unwrap();
+        let saved = without_heavy(store.saved().unwrap().0);
+        assert_eq!(saved.schema_version, 3, "removing the last feature keeps the floor");
+        assert!(Engine::seal_budget(&key, "b", saved).is_err());
+
+        // Two devices on protocol 1 keep syncing ordinary edits.
+        let mut server = Server::default();
+        server.put(0, &plain).unwrap();
+        let mut one = Device::download(&server);
+        let mut two = Device::download(&server);
+        two.edit(|b| b.name = "Renamed on two".into());
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
+        assert_eq!(one.sync(&mut server, &Choices::default()).0, "downloaded");
+        assert_eq!(one.budget().name, "Renamed on two");
+    }
+
     // The pre-merge desktop protocol: no stored merge base, whole-budget uploads/downloads,
     // and a choice when both versions changed. Keep this independent of need()/absorb().
     fn sync_like_desktop_1_0_4(device: &mut Device, server: &mut Server) -> &'static str {
@@ -1497,7 +1544,7 @@ mod tests {
         assert!(desktop.store.sync_base().unwrap().is_none());
         assert!(phone.store.sync_base().unwrap().is_some());
         let db = rusqlite::Connection::open(phone._dir.path().join("budget.db")).unwrap();
-        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), urbudget_core::sync_storage::STORAGE_SCHEMA_VERSION);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), urbudget_core::format::DEFAULT_STORAGE_PROTOCOL, "a legacy file stays at protocol 3");
     }
 
     #[test]
