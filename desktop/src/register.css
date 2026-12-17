@@ -101,7 +101,7 @@
   }
 }
 @container register-toolbar (max-width: 779px) {
-  :is(.schedules-button, .filters-button) .toolbar-label {
+  :is(.schedules-button, .filters-button, .views-button) .toolbar-label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1329,6 +1329,13 @@ body:has(.bulk-dock) .toasts {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+/* A saved view's name, kept to one short line in the toolbar. */
+.views-button .toolbar-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .value-popover {
   width: 280px;

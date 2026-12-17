@@ -13,7 +13,8 @@ import {
   Undo2,
 } from "lucide-react";
 import { AppliedChangeError, useBudget, type SyncState } from "./useBudget";
-import { api } from "./bridge";
+import { api, desktop } from "./bridge";
+import { forgetRemovedBudgets, profileKey } from "./savedViews";
 import { apply as applyPatch, type Patch } from "./patch";
 import { AssistantBoundary, AssistantPanel, useAssistantWidth, type Request as AssistantRequest } from "./assistant/Assistant";
 import { assistant, type Card, type Proposal } from "./assistant/api";
@@ -260,6 +261,9 @@ export default function App() {
     canAdoptIncoming: model.canAdoptIncoming,
     budgetId,
   });
+  // Saved views are the open budget's for the signed-in profile; a budget removed for good takes its own along.
+  const viewsProfile = desktop ? (cloud.status ? profileKey(cloud.status.email) : null) : "local";
+  useEffect(() => { if (cloud.status?.library) forgetRemovedBudgets(cloud.status.library); }, [cloud.status?.library]);
   const flushEditor = useEditorCheckpoint(budgetId,
     dialog && ["account", "category", "transaction", "reconcile", "payment", "loanPayment", "planner"].includes(dialog.type) ? dialog.type : planningEditor ? "inline" : null,
     {revision: metadata?.token, record: dialog, month, assignments: budget?.assignments}, error => toast({ message: errorText(error), tone: "error" }), undefined,
@@ -1140,6 +1144,11 @@ export default function App() {
               onOpenTransfer={(account, id) => {
                 setAccountId(account);
                 setRegisterFilter({ focus: id });
+              }}
+              views={budgetId && viewsProfile ? { profile: viewsProfile, budget: budgetId } : null}
+              onOpenView={(account, filter) => {
+                setAccountId(account);
+                setRegisterFilter(filter);
               }}
               onImport={(account) => openImport({ account: account.id })}
               onSync={(account) => setDialog({ type: "bankSync", account })}
