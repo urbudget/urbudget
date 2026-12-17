@@ -403,9 +403,10 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
             ProposalAction.AskAgain -> ask(ProposalCards.askAgain(proposal))
             ProposalAction.Show -> ProposalCards.show(proposal)?.let(show)
             ProposalAction.Preview -> controller.report(id) { report = it }
-            ProposalAction.Print -> controller.report(id) { printAssistantReport(context, it) }
+            // Printing or opening the file elsewhere takes real figures out of the app: while amounts are hidden, it asks first.
+            ProposalAction.Print -> realValues.ask(RealValues.Export) { controller.report(id) { printAssistantReport(context, it) } }
             ProposalAction.Excel, ProposalAction.Save -> controller.spreadsheet(id, false, ::savePath)
-            ProposalAction.Open -> controller.spreadsheet(id, true)
+            ProposalAction.Open -> realValues.ask(RealValues.Export) { controller.spreadsheet(id, true) }
             ProposalAction.ReviewImport -> { val thread = state.threadId; controller.importFile(id) { importFile = it.put("assistantThreadId", thread).put("assistantProposalId", id) } }
             ProposalAction.SaveCsv -> controller.saveImport(id, ::savePath)
             // A question's answers are its rows.
@@ -1464,11 +1465,14 @@ internal fun ProposalRowEditor(row: JSONObject, budget: JSONObject, vm: BudgetVi
             .onSuccess { change -> if (change == null) close() else save(change) }
             .onFailure { problem = it.message ?: amountRequired }
     }) {
-        if (row.text("detail").isNotEmpty()) Text(row.text("detail"), style = MaterialTheme.typography.bodyMedium, color = ur.muted)
+        // The row's words come from the engine with their figures: while amounts are hidden they keep their own eye, and the amount is masked until shown.
+        if (row.text("detail").isNotEmpty()) MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_amount_hidden), stringResource(R.string.privacy_show_amounts)) {
+            Text(row.text("detail"), style = MaterialTheme.typography.bodyMedium, color = ur.muted)
+        }
         if (edit.optBoolean("category")) PickerField(stringResource(R.string.category_label),
             if (category == Unassigned) stringResource(R.string.category_unassigned) else names[category] ?: stringResource(R.string.category_deleted),
             stringResource(R.string.category_choose_a), { picking = true })
-        if (edit.optBoolean("amount")) Field(amount, { amount = it; problem = null }, stringResource(R.string.amount_label), numeric = true)
+        if (edit.optBoolean("amount")) PrivateAmountField(amount, { amount = it; problem = null }, stringResource(R.string.amount_label), ltr = false)
         problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.negative) }
     }
     if (picking) CategoryPickerSheet(budget, summary, month, category, stringResource(R.string.assistant_category_for, label), includeUnassigned = true, includePayment = false,

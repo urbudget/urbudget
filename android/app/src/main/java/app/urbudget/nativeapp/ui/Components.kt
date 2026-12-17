@@ -244,13 +244,13 @@ internal fun Choice(label: String, selected: String, choices: List<Pair<String, 
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.bodySmall, color = ur.muted)
-                Text(Money.own(chosen), style = MaterialTheme.typography.bodyLarge, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Money.own(chosen), Modifier.spokenAmounts(chosen), style = MaterialTheme.typography.bodyLarge, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Icon(Icons.Outlined.UnfoldMore, null, tint = ur.muted)
         }
         UrMenu(expanded && choices.size <= 20, { expanded = false }, modifier = Modifier.heightIn(max = 360.dp)) {
             choices.forEach { (id, name) ->
-                UrMenuItem(text = { Text(Money.own(name), fontWeight = if (id == selected) FontWeight.SemiBold else FontWeight.Normal) },
+                UrMenuItem(text = { Text(Money.own(name), Modifier.spokenAmounts(name), fontWeight = if (id == selected) FontWeight.SemiBold else FontWeight.Normal) },
                     trailingIcon = if (id == selected) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null,
                     onClick = { onChange(id); expanded = false })
             }
@@ -274,7 +274,7 @@ internal fun Choice(label: String, selected: String, choices: List<Pair<String, 
                 itemsIndexed(visible.orEmpty()) { _, option ->
                     Row(Modifier.fillMaxWidth().clickable { onChange(option.first); expanded = false }.padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(Money.own(option.second), Modifier.weight(1f), color = ur.text, fontWeight = if (option.first == selected) FontWeight.SemiBold else FontWeight.Normal)
+                        Text(Money.own(option.second), Modifier.weight(1f).spokenAmounts(option.second), color = ur.text, fontWeight = if (option.first == selected) FontWeight.SemiBold else FontWeight.Normal)
                         if (option.first == selected) Icon(Icons.Outlined.Check, null, tint = ur.accent)
                     }
                 }
@@ -372,7 +372,7 @@ internal fun FormError(error: String?) {
     AnimatedVisibility(said != null, enter = expandVertically(tween(220)) + fadeIn(tween(180, delayMillis = 40)), exit = shrinkVertically(tween(200)) + fadeOut(tween(120))) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ur.negativeSoft).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = ur.negative)
-            Text(said ?: last.text, color = ur.negative, style = MaterialTheme.typography.bodySmall)
+            (said ?: last.text).let { Text(it, Modifier.spokenAmounts(it), color = ur.negative, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
@@ -387,7 +387,7 @@ internal fun EmptyState(title: String, detail: String, action: String? = null, o
             Icon(Icons.Outlined.Savings, null, Modifier.size(28.dp), tint = ur.accent)
         }
         Text(title, style = MaterialTheme.typography.titleMedium, color = ur.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Text(detail, style = MaterialTheme.typography.bodyMedium, color = ur.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(detail, Modifier.spokenAmounts(detail), style = MaterialTheme.typography.bodyMedium, color = ur.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         if (action != null && onAction != null) PrimaryButton(action, onAction, Modifier.padding(top = 6.dp))
     }
 }
@@ -397,7 +397,7 @@ internal fun EmptyState(title: String, detail: String, action: String? = null, o
 internal fun QuietPrompt(title: String, detail: String, action: String, onAction: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = ur.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Text(detail, style = MaterialTheme.typography.bodyMedium, color = ur.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(detail, Modifier.spokenAmounts(detail), style = MaterialTheme.typography.bodyMedium, color = ur.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         SecondaryButton(action, onAction, Modifier.padding(top = 6.dp))
     }
 }

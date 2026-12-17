@@ -97,14 +97,14 @@ internal fun BankReviewItem(row: BankReviewRow, decision: String, enabled: Boole
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(row.payee, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                     color = if (row.locked) ur.muted else ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(row.amountText, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
+                Text(row.amountText, Modifier.padding(start = 10.dp).spokenAmounts(row.amountText), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
                     color = if (row.locked) ur.muted else if (row.amount > 0) ur.positive else ur.text, maxLines = 1)
             }
             row.bankText?.let { Text(stringResource(R.string.bank_row_bank, it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             // Imported, a refund takes its purchase's category when it has none.
-            row.refund?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            row.refund?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             // Imported, a lender's charge is its installment's statement, in the estimate's place.
-            row.statement?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            row.statement?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.accent, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (row.locked) Text(stringResource(R.string.bank_already_imported_skipped), style = MaterialTheme.typography.bodySmall, color = ur.muted, fontWeight = FontWeight.SemiBold)
             else {

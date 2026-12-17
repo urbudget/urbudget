@@ -31,9 +31,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.material3.TextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -43,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.Words
 
 /*
  * Hide amounts in the app (F16, Request 54): the composables that go with AmountPrivacy.
@@ -57,6 +66,14 @@ import app.urbudget.nativeapp.R
  *     MaskedBlock(reveal, stringResource(R.string.privacy_card_hidden), stringResource(R.string.privacy_show_card)) {
  *         CardBody()   // inside, LocalAmountsRevealed.current is true: write amounts with revealedMoney()
  *     }
+ *
+ *     // Text with amounts in its words, written with Money.format (masked): TalkBack reads each mask as
+ *     // "Amount hidden", never bullets. Last in the Text's modifiers, after any clickable.
+ *     Text(line, Modifier.padding(4.dp).spokenAmounts(line))
+ *     Modifier.semantics { contentDescription = spokenAmounts(label) }
+ *
+ *     // An amount field that opens with a figure of the budget's: masked until it's deliberately shown.
+ *     PrivateAmountField(monthlyText, { monthlyText = it }, stringResource(R.string.payoff_each_month, currency))
  *
  *     // A chart of amounts: nothing of its shape while they're hidden.
  *     if (concealChart(model.tickLabels)) ConcealedChart(height) else ColumnChart(model)
@@ -99,6 +116,55 @@ internal fun MaskedAmount(cents: Long, currency: String, modifier: Modifier = Mo
     val hidden = stringResource(R.string.privacy_amount_hidden)
     Text(if (masked) AmountPrivacy.MASK else Money.exact(cents, currency),
         if (masked) modifier.clearAndSetSemantics { contentDescription = hidden } else modifier)
+}
+
+/**
+ * [text] as a screen reader says it: each mask in it is "Amount hidden" ("Paid ••• of •••" is read
+ * "Paid Amount hidden of Amount hidden"), never bullets. Only the app's own mask is replaced: nothing
+ * is taken out of the words, and figures are never looked for in them.
+ */
+internal fun spokenAmounts(text: String): String =
+    if (AmountPrivacy.MASK in text) text.replace(AmountPrivacy.MASK, Words[R.string.privacy_amount_hidden]) else text
+
+/**
+ * Text with amounts in it, written with [Money.format] or a sentence built with it: while it holds a
+ * mask, TalkBack reads it with "Amount hidden" in each mask's place ([spokenAmounts]). Text without a
+ * mask keeps its own semantics. It replaces the Text's own, so it goes last in the Text's modifiers,
+ * after any clickable whose action must stay.
+ */
+internal fun Modifier.spokenAmounts(text: CharSequence?): Modifier =
+    if (text != null && AmountPrivacy.hidden && text.contains(AmountPrivacy.MASK)) clearAndSetSemantics { contentDescription = app.urbudget.nativeapp.ui.spokenAmounts(text.toString()) }
+    else this
+
+/** Whether an amount field's text is a figure other than nothing or zero. */
+internal fun hasFigure(text: String): Boolean = text.isNotBlank() && runCatching { Money.parse(text) != 0L }.getOrDefault(true)
+
+/**
+ * An amount field that opens with a figure of the budget's (a saved plan's monthly payment, an
+ * account's balance, a split's line): while amounts are hidden it shows the mask, read as "[label],
+ * Amount hidden", until it's deliberately shown, by a tap on it or its eye, as the keypad's figure is
+ * (PadAmount; the desktop's PrivateAmountInput). What the person types always shows; a figure they
+ * haven't changed is masked again when every reveal ends ([AmountPrivacy.remask]).
+ */
+@Composable
+internal fun PrivateAmountField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, ltr: Boolean = true) {
+    val reveal = rememberAmountReveal()
+    var typed by remember { mutableStateOf(false) }
+    var focusNext by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val masked = AmountPrivacy.hidden && !typed && !reveal.revealed && hasFigure(value)
+    if (masked) {
+        val spoken = label + ", " + stringResource(R.string.privacy_amount_hidden)
+        val show = stringResource(R.string.privacy_show_amounts)
+        Box(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken; role = Role.Button; onClick(show) { focusNext = true; reveal.reveal(); true } }
+            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false); focusNext = true; reveal.reveal() } }) {
+            TextField(AmountPrivacy.MASK, {}, Modifier.fillMaxWidth(), readOnly = true, singleLine = true, label = { Text(label) },
+                trailingIcon = { AmountRevealButton(reveal) }, shape = RoundedCornerShape(12.dp), colors = fieldColors())
+        }
+    } else {
+        Field(value, { typed = true; onChange(it) }, label, numeric = true, ltr = ltr, modifier = modifier.focusRequester(focus))
+        LaunchedEffect(Unit) { if (focusNext) { focusNext = false; runCatching { focus.requestFocus() } } }
+    }
 }
 
 /** The eye beside hidden amounts, the inline icon button the assistant's notices use: only while they're hidden. */

@@ -538,7 +538,7 @@ private fun OverviewCardView(card: OverviewCard, modifier: Modifier, onOpen: (St
                 }
             } else {
                 BigFigure(card.figure, toneColor(card.tone))
-                Text(card.note, color = ur.text2, fontSize = 15.sp, lineHeight = 20.sp)
+                Text(card.note, Modifier.spokenAmounts(card.note), color = ur.text2, fontSize = 15.sp, lineHeight = 20.sp)
             }
             if (bars != null) MiniBars(bars, selected = picked, onSelect = { picked = it })
             if (card.split.isNotEmpty()) {
@@ -560,7 +560,8 @@ private fun PickedMonth(bars: MiniBarsModel, i: Int) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LegendKey(palette.color(s.color))
                     Spacer(Modifier.width(6.dp))
-                    Text(bars.texts.getOrNull(k)?.getOrNull(i).orEmpty(), color = ur.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
+                    val said = bars.texts.getOrNull(k)?.getOrNull(i).orEmpty()
+                    Text(said, Modifier.spokenAmounts(said), color = ur.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
                 }
             }
         }
@@ -569,7 +570,7 @@ private fun PickedMonth(bars: MiniBarsModel, i: Int) {
 
 @Composable
 private fun BigFigure(text: String, color: Color) {
-    Text(text, color = color, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(text, Modifier.spokenAmounts(text), color = color, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 // ---------- A report ----------
@@ -758,7 +759,8 @@ private fun ReportPage(
     val scope = ReportScope(key.from, key.to, accounts, info.categories && categories.isNotEmpty(), today, weekStart)
     val prefs = LocalPreferences.current
     val options = ReportOptions(group, byGroup, chartAccounts, allocationBy, flat = prefs.reportsByCategory)
-    val language = languageKey()
+    // With the amounts setting (AmountPrivacy): a report's words built while figures showed are never kept once they're hidden, or the other way round.
+    val language = AmountPrivacy.scope(languageKey())
     val viewKey = ViewKey(key, info.id, options, scope, language)
     var view by remember { mutableStateOf<ScopedResult<ReportView?>?>(null) }
     // Another view of the report, chosen on its switch, with its figures in hand: built here, as the page is composed, so
@@ -788,7 +790,8 @@ private fun ReportPage(
     // The report asked for where it's in hand (the page's own, or the one just built for a switch); else what the page last showed.
     val latest = view?.takeIf { it.scope == viewKey } ?: switched ?: view
     // The last report of this kind stays on screen, dimmed, while the next range or snapshot loads.
-    val shown = latest?.takeIf { it.value?.id == info.id }
+    // While amounts are hidden, a report built while they showed is never on screen, even for the frame its next one takes.
+    val shown = latest?.takeIf { it.value?.id == info.id && (!AmountPrivacy.hidden || (it.scope as? ViewKey)?.language == language) }
     val shownKey = shown?.scope as? ViewKey
     val stale = shownKey != null && shownKey.data != key
     val failed = error?.forScope(key)
@@ -815,13 +818,15 @@ private fun ReportPage(
     }
     val forecastCurrent = forecastData?.takeIf { it.scope == forecastKey }
     val forecastViewKey = ForecastViewKey(forecastKey, language)
-    var forecastShown by remember { mutableStateOf<ScopedResult<ForecastView>?>(null) }
+    var forecastBuilt by remember { mutableStateOf<ScopedResult<ForecastView>?>(null) }
     LaunchedEffect(forecastViewKey, forecastCurrent != null) {
         val figures = forecastCurrent ?: return@LaunchedEffect
-        forecastShown = ScopedResult(forecastViewKey, withContext(Dispatchers.Default) {
+        forecastBuilt = ScopedResult(forecastViewKey, withContext(Dispatchers.Default) {
             forecastView(figures.value, cache.get(forecastKey.budget, today), forecastKey.accounts.toSet(), forecastKey.months, today)
         })
     }
+    // While amounts are hidden, a forecast built while they showed is never on screen, even for the frame its next one takes.
+    val forecastShown = forecastBuilt?.takeIf { !AmountPrivacy.hidden || (it.scope as? ForecastViewKey)?.language == language }
     val forecastShownKey = forecastShown?.scope as? ForecastViewKey
     val forecastStale = forecastShownKey != null && forecastShownKey.data != forecastKey
     val forecastFailed = forecastError?.forScope(forecastKey)
@@ -909,7 +914,7 @@ private fun ReportPage(
     // While a group is open on the Category view, the strip is of that group's spending.
     val stripGroup = group.takeIf { info.id == "categories" }
     val stripDim = animateFloatAsState(if (heldFor(stripCurrent == null)) .55f else 1f, tween(200), label = "strip dim")
-    val stripShown = remember(stripMonths, context, key.from, key.to, language, stripGroup) {
+    val stripShown = remember(stripMonths, context, key.from, key.to, language, stripGroup, AmountPrivacy.hidden) {
         if (stripMonths != null && context != null) stripModel(stripMonths, context, key.from, key.to, thisMonth, stripGroup) else null
     }
 
@@ -993,11 +998,13 @@ private fun ReportPage(
             // Kept by the month and accounts, not the snapshot: new figures for the same month keep what's open in it.
             val statementOf = Triple(pinned, key.accounts, info.id)
             val child = rememberSaveable(statementOf, saver = ChartPick.Saver) { ChartPick() }
-            var sheet by remember(statementOf) { mutableStateOf<BalanceSheetView?>(null) }
+            // Its words are built with the amounts setting (AmountPrivacy): read again when it changes.
+            val statementHidden = AmountPrivacy.hidden
+            var sheet by remember(statementOf, statementHidden) { mutableStateOf<BalanceSheetView?>(null) }
             var sheetOf by remember(statementOf) { mutableStateOf(one) }
             var message by remember(one) { mutableStateOf<String?>(null) }
             var retry by remember(one) { mutableIntStateOf(0) }
-            LaunchedEffect(one, retry) {
+            LaunchedEffect(one, retry, statementHidden) {
                 message = null
                 val raw = vm.await("reports", one.filter())
                 val figures = raw.getOrNull()
@@ -1144,7 +1151,7 @@ private fun EverydaySheet(current: Long, currency: String, onSave: (Long?) -> Un
         else runCatching { amountValue(text) }.onSuccess { if (abs(it) != current) onSave(abs(it)); onDismiss() }.onFailure { error = it.message }
     }) {
         HelpText(stringResource(R.string.reports_everyday_help))
-        Field(text, { text = it }, stringResource(R.string.reports_everyday_field, currency), numeric = true)
+        PrivateAmountField(text, { text = it }, stringResource(R.string.reports_everyday_field, currency))
         FormError(error)
     }
 }
@@ -1170,7 +1177,7 @@ private fun IncomeSheet(expected: Long?, payday: Int, currency: String, onSave: 
         }.onFailure { error = it.message }
     }) {
         HelpText(stringResource(R.string.reports_income_help))
-        Field(text, { text = it }, stringResource(R.string.reports_income_field, currency), numeric = true)
+        PrivateAmountField(text, { text = it }, stringResource(R.string.reports_income_field, currency))
         Choice(stringResource(R.string.reports_payday), day, days, { day = it })
         FormError(error)
     }
@@ -1208,9 +1215,11 @@ private fun DrillSheet(request: DrillRequest, choice: String, choose: (String) -
     val detail = parent != null && SubcategoryChoice.has(key.budget, parent)
     // The lines last worked out stay while a new snapshot's are (after an edit): no spinner where they were.
     var items by remember { mutableStateOf<Pair<DrillRequest, List<JSONObject>>?>(null) }
-    var incomeModel by remember(request) { mutableStateOf<DrillModel?>(null) }
+    // Its lines' words follow the amounts setting (AmountPrivacy), as the report's do.
+    val hidden = AmountPrivacy.hidden
+    var incomeModel by remember(request, hidden) { mutableStateOf<DrillModel?>(null) }
     var error by remember(request) { mutableStateOf<String?>(null) }
-    LaunchedEffect(request) {
+    LaunchedEffect(request, hidden) {
         val accounts = key.accounts.toSet()
         if (target.dimension == "income") {
             // The engine's details cover spending; income lines come from the same snapshot here.
@@ -1220,7 +1229,7 @@ private fun DrillSheet(request: DrillRequest, choice: String, choose: (String) -
             { error = it.message ?: Words[R.string.reports_drill_failed] })
     }
     // The lines the choice takes (all of them, plain or one child's), with figures of their own.
-    val narrowed = rememberPrepared(items, choice) {
+    val narrowed = rememberPrepared(items, choice, hidden) {
         items?.let { (from, lines) ->
             val chosen = if (choice == SubcategoryChoice.ALL) lines
                 else lines.filter { SubcategoryChoice.takes(choice, it.optString("subcategoryId").takeIf { id -> id.isNotEmpty() && !it.isNull("subcategoryId") }) }
@@ -1327,7 +1336,7 @@ private fun SubcategoryLine(name: String, amount: String?, count: String?, selec
             Text(name, color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
             listOfNotNull(count, note).takeIf { it.isNotEmpty() }?.let { Text(Money.joined(it), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
         }
-        if (amount != null) Text(amount, Modifier.padding(start = 10.dp), color = if (negative) ur.positive else ur.text,
+        if (amount != null) Text(amount, Modifier.padding(start = 10.dp).spokenAmounts(amount), color = if (negative) ur.positive else ur.text,
             style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

@@ -72,6 +72,6 @@ internal fun FoldingHeader(title: String, open: Boolean, onToggle: () -> Unit, t
         .padding(top = 10.dp, bottom = 2.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(22.dp), tint = ur.muted)
         Text(title, Modifier.weight(1f).padding(start = 4.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ur.text)
-        if (trailing != null) Text(trailing, fontSize = 17.sp, fontWeight = FontWeight.Bold, style = Tabular, color = trailingColor, maxLines = 1)
+        if (trailing != null) Text(trailing, Modifier.spokenAmounts(trailing), fontSize = 17.sp, fontWeight = FontWeight.Bold, style = Tabular, color = trailingColor, maxLines = 1)
     }
 }

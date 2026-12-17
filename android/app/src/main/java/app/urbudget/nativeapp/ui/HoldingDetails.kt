@@ -113,9 +113,10 @@ private fun HoldingSummary(detail: SecurityInfo, part: FigureRow?) {
                 Text(part?.title?.let(Money::own) ?: stringResource(R.string.ibkr_value), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
                 val style = MaterialTheme.typography.headlineMedium
-                BasicText(part?.value ?: detail.value, style = style.merge(Tabular).merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold)), maxLines = 1,
+                val figure = part?.value ?: detail.value
+                BasicText(figure, Modifier.spokenAmounts(figure), style = style.merge(Tabular).merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold)), maxLines = 1,
                     autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = style.fontSize.takeIf { it.isSp } ?: 28.sp, stepSize = 1.sp))
-                (part?.subtitle ?: detail.note)?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                (part?.subtitle ?: detail.note)?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
             HoldingTile(detail.mark, tint, Modifier.padding(start = 12.dp), size = 52.dp)
         }

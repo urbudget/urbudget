@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.EngineCodes
 import app.urbudget.nativeapp.Money
@@ -188,7 +189,7 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
     var picking by remember { mutableStateOf(false) }
     // The categories' available amounts as the picker opens.
     var pickerSummary by remember { mutableStateOf<JSONObject?>(null) }
-    val sheet = rememberPrepared(openedBudget, originalName, languageKey()) { payeeSheet(openedBudget, originalName) }
+    val sheet = rememberPrepared(openedBudget, originalName, languageKey(), AmountPrivacy.hidden) { payeeSheet(openedBudget, originalName) }
     val categories = remember(budget) { budget.rows("categories").associate { it.text("id") to it.text("name") } }
     val unassignedName = stringResource(R.string.category_unassigned)
     val deletedName = stringResource(R.string.category_deleted)
@@ -208,8 +209,8 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
     }, enabled = name.isNotBlank()) {
         if (originalName != null) Column {
             Text(originalName, style = MaterialTheme.typography.titleLarge, color = ur.text)
-            Text(if (sheet == null) "…" else if (sheet.count == 0) stringResource(R.string.payee_no_transactions) else counted(R.plurals.payee_count_total, sheet.count, sheet.totalText),
-                style = MaterialTheme.typography.bodyMedium, color = ur.muted)
+            val total = if (sheet == null) "…" else if (sheet.count == 0) stringResource(R.string.payee_no_transactions) else counted(R.plurals.payee_count_total, sheet.count, sheet.totalText)
+            Text(total, Modifier.spokenAmounts(total), style = MaterialTheme.typography.bodyMedium, color = ur.muted)
         }
         PickerField(stringResource(R.string.payee_default_category), categoryName(category), placeholder, { pickerSummary = vm.state.value.summary; picking = true }, onClear = { category = ""; child = "" })
         ChildChoice(budget, category, child, stringResource(R.string.payee_default_subcategory)) { child = it }

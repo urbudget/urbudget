@@ -138,8 +138,10 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
                     OutlinedCard { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(conflict.text("about").ifBlank { conflict.text("path") }); Text(conflict.text("field"), style = MaterialTheme.typography.labelMedium)
                         val masked = AmountPrivacy.hidden && !reveal.revealed
-                        Text(stringResource(R.string.ynab_local_value, if (masked) AmountPrivacy.MASK else conflict.text("localText").ifBlank { conflict.opt("local")?.toString() ?: deleted }))
-                        Text(stringResource(R.string.ynab_remote_value, if (masked) AmountPrivacy.MASK else conflict.text("remoteText").ifBlank { conflict.opt("remote")?.toString() ?: deleted }))
+                        val local = stringResource(R.string.ynab_local_value, if (masked) AmountPrivacy.MASK else conflict.text("localText").ifBlank { conflict.opt("local")?.toString() ?: deleted })
+                        val remote = stringResource(R.string.ynab_remote_value, if (masked) AmountPrivacy.MASK else conflict.text("remoteText").ifBlank { conflict.opt("remote")?.toString() ?: deleted })
+                        Text(local, Modifier.spokenAmounts(local))
+                        Text(remote, Modifier.spokenAmounts(remote))
                         Choice(stringResource(R.string.conflict_keep), choices[conflict.text("path")] ?: "", listOf("" to stringResource(R.string.ynab_choose_version), "local" to stringResource(R.string.ynab_local), "remote" to "YNAB"), { choices[conflict.text("path")] = it })
                     } }
                 }
@@ -183,7 +185,12 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
 private fun DifferenceRow(difference: JSONObject, currency: String) {
     OutlinedCard { Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(listOf(difference.text("month"), difference.text("category"), difference.text("account"), difference.text("field")).filter { it.isNotBlank() }.joinToString(" · ") { Money.own(it) })
-        if (difference.has("expected") && difference.has("actual")) Text(stringResource(R.string.ynab_difference_values, money(difference.optLong("expected"), currency), money(difference.optLong("actual"), currency)))
-        else Text(remember(difference) { difference.toString(2) })
+        // Any other difference as the engine wrote it, figures and all: kept off the screen whole while amounts are hidden.
+        if (difference.has("expected") && difference.has("actual")) {
+            val values = stringResource(R.string.ynab_difference_values, money(difference.optLong("expected"), currency), money(difference.optLong("actual"), currency))
+            Text(values, Modifier.spokenAmounts(values))
+        } else MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_amount_hidden), stringResource(R.string.privacy_show_amounts)) {
+            Text(remember(difference) { difference.toString(2) })
+        }
     } }
 }

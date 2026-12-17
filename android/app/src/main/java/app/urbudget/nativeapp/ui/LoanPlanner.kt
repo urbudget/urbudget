@@ -12,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.AccountTypes
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.LegendItem
 import app.urbudget.nativeapp.LineSeries
@@ -147,9 +148,11 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
     val feeLabel = stringResource(if (mortgage) R.string.loan_fee_escrow else R.string.loan_fee_fees)
     val fees = terms.optLong("monthlyFees")
     val language = languageKey()
-    val view = rememberPrepared(now, then, changed, owed, language) {
-        now?.let { buildView(it, then, changed, false, owed, owed, fees, feeLabel, currency) }
-    }
+    // Its figures follow Hide amounts: a view worked out under the other setting is never shown.
+    val hidden = AmountPrivacy.hidden
+    val view = rememberPrepared(now, then, changed, owed, language, hidden) {
+        now?.let { hidden to buildView(it, then, changed, false, owed, owed, fees, feeLabel, currency) }
+    }?.takeIf { it.first == hidden }?.second
     val waiting = basePage.loading || scenario != null && triedPage.loading
     // What the what-if becomes as a plan: more each month, or paid off by a date.
     val seed = when {
@@ -176,10 +179,12 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
         if (owed == 0L) item(key = "plan:paid") { Notice(stringResource(R.string.loan_nothing_owed), tone = "positive", icon = Icons.Outlined.CheckCircle) }
         item(key = "plan:yours") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(if (saved != null) stringResource(R.string.payoff_your_plan, money(saved.optLong("acceptedMonthly"), currency), Money.count(saved.optLong("dueDay")),
-                    Money.date(saved.text("firstDueDate"))) else stringResource(R.string.payoff_no_plan_yet), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                val yours = if (saved != null) stringResource(R.string.payoff_your_plan, money(saved.optLong("acceptedMonthly"), currency), Money.count(saved.optLong("dueDay")),
+                    Money.date(saved.text("firstDueDate"))) else stringResource(R.string.payoff_no_plan_yet)
+                Text(yours, Modifier.spokenAmounts(yours), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 reservations.forEach { r ->
-                    Text(LoanQuote.reservation(r, currency), style = MaterialTheme.typography.bodySmall,
+                    val line = LoanQuote.reservation(r, currency)
+                    Text(line, Modifier.spokenAmounts(line), style = MaterialTheme.typography.bodySmall,
                         color = if (r.text("status") == "short" || r.optBoolean("overdue")) ur.warning else ur.text2)
                 }
                 if (setup != null) TextButton({ setup(LoanPlanSeed()) }, contentPadding = PaddingValues(0.dp)) {
@@ -233,8 +238,8 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
                     plan.rows.forEachIndexed { index, row ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(row.label, Modifier.weight(1.1f), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
-                            Text(row.current, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold)
-                            if (row.changed != null) Text(row.changed, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.accent, fontWeight = FontWeight.SemiBold)
+                            Text(row.current, Modifier.weight(1f).spokenAmounts(row.current), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold)
+                            if (row.changed != null) Text(row.changed, Modifier.weight(1f).spokenAmounts(row.changed), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.accent, fontWeight = FontWeight.SemiBold)
                         }
                         if (index < plan.rows.lastIndex) Hairline(start = 16.dp)
                     }
@@ -262,9 +267,9 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
                                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                                     Row {
                                         Text(line.date, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = ur.text, fontWeight = FontWeight.SemiBold)
-                                        Text(line.payment, style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold)
+                                        Text(line.payment, Modifier.spokenAmounts(line.payment), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold)
                                     }
-                                    Text(line.detail, style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                                    Text(line.detail, Modifier.spokenAmounts(line.detail), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                                 }
                                 if (index < year.lines.lastIndex) Hairline(start = 16.dp)
                             }

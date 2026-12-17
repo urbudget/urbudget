@@ -519,7 +519,7 @@ private fun LazyListScope.notices(view: PageView, choices: PageChoices) {
                 view.estimatedDays.forEachIndexed { i, (day, amount) ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
                         Text(day, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = ur.text)
-                        Text(amount, style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold)
+                        Text(amount, Modifier.spokenAmounts(amount), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text, fontWeight = FontWeight.SemiBold)
                     }
                     if (i < view.estimatedDays.lastIndex) Hairline(start = 16.dp)
                 }
@@ -571,9 +571,9 @@ private fun LazyListScope.income(view: PageView) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(line.label, style = MaterialTheme.typography.bodyMedium, color = ur.text)
-                        line.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted) }
+                        line.note?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted) }
                     }
-                    Text(line.amount, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = toneColor(line.tone), fontWeight = FontWeight.SemiBold)
+                    Text(line.amount, Modifier.padding(start = 10.dp).spokenAmounts(line.amount), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = toneColor(line.tone), fontWeight = FontWeight.SemiBold)
                 }
             }
             Hairline(start = 16.dp)
@@ -653,10 +653,10 @@ private fun Metric(label: String, value: String, tone: Tone, chosen: Boolean, on
             maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Rolling(value to tone) { (figure, ink) ->
             val style = MaterialTheme.typography.titleLarge
-            BasicText(figure, style = style.merge(Tabular).merge(TextStyle(color = toneColor(ink), fontWeight = FontWeight.Bold)), maxLines = 1,
+            BasicText(figure, Modifier.spokenAmounts(figure), style = style.merge(Tabular).merge(TextStyle(color = toneColor(ink), fontWeight = FontWeight.Bold)), maxLines = 1,
                 autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = style.fontSize.takeIf { it.isSp } ?: 22.sp, stepSize = 1.sp))
         }
-        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = noteColor, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        note?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = noteColor, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         pill?.let { Rolling(it to tone) { (rate, ink) -> RatePill(rate, ink) } }
     }
 }
@@ -688,9 +688,9 @@ internal fun StatGrid(stats: List<Stat>, modifier: Modifier = Modifier) {
                 pair.forEach { stat ->
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(stat.label, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(stat.value, style = MaterialTheme.typography.titleMedium.merge(Tabular), color = toneColor(stat.tone), fontWeight = FontWeight.SemiBold,
+                        Text(stat.value, Modifier.spokenAmounts(stat.value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = toneColor(stat.tone), fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        stat.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        stat.note?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -736,7 +736,7 @@ private fun MadeOf(view: PageView, choices: PageChoices, modifier: Modifier = Mo
                                         Box(Modifier.size(10.dp).clip(CircleShape).background(palette.color(part.color)))
                                         Column(Modifier.padding(start = 8.dp).weight(1f)) {
                                             Text(part.label, style = MaterialTheme.typography.bodyMedium, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(part.valueText, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 1)
+                                            Text(part.valueText, Modifier.spokenAmounts(part.valueText), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 1)
                                         }
                                         Text(part.share, style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2, fontWeight = FontWeight.SemiBold)
                                     }
@@ -848,13 +848,13 @@ internal fun HoldingRow(row: app.urbudget.nativeapp.HoldingRowModel, divider: Bo
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(Money.own(row.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     // Up to four lines, for an account's row in the reports: how it's kept up to date, two figures and how old its prices are.
-                    row.line?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+                    row.line?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted, maxLines = 4, overflow = TextOverflow.Ellipsis) }
                 }
                 Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(row.value, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)
+                    Text(row.value, Modifier.spokenAmounts(row.value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)
                     if (row.gain != null || row.rate != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val tone = toned(row.sign)
-                        row.gain?.let { Text(it, style = MaterialTheme.typography.bodySmall.merge(Tabular), color = if (tone == Tone.None) ur.muted else toneColor(tone), maxLines = 1) }
+                        row.gain?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall.merge(Tabular), color = if (tone == Tone.None) ur.muted else toneColor(tone), maxLines = 1) }
                         row.rate?.let { RatePill(it, tone) }
                     }
                 }

@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
@@ -718,12 +719,14 @@ private fun UnassignedBanner(amount: Long, month: String, currency: String, modi
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.unassigned_assign), onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            key(month) { AnimatedContent(amount, transitionSpec = {
-                val up = targetState > initialState
+            // While amounts are hidden the figure stays put: which way it rolls would say what changed.
+            key(month) { AnimatedContent(amount.takeUnless { AmountPrivacy.hidden }, transitionSpec = {
+                val up = (targetState ?: 0L) > (initialState ?: 0L)
                 (slideInVertically(tween(260)) { if (up) it / 3 else -it / 3 } + fadeIn(tween(200, delayMillis = 40))) togetherWith
                     (slideOutVertically(tween(200)) { if (up) -it / 3 else it / 3 } + fadeOut(tween(120))) using SizeTransform(clip = false)
             }, contentAlignment = Alignment.CenterStart, label = "unassigned amount") { shown ->
-                Text(money(shown, currency), color = ink, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
+                val figure = money(shown ?: amount, currency)
+                Text(figure, Modifier.spokenAmounts(figure), color = ink, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
             } }
             Text(when { amount > 0 -> stringResource(R.string.unassigned_tap_to_assign); amount < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) },
                 color = ink.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
@@ -916,11 +919,13 @@ private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>,
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(stringResource(R.string.budget_assigned), fontSize = 12.sp, color = ur.muted, fontWeight = FontWeight.Medium)
-                Text(money(totals.first, currency), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ur.text, style = Tabular, maxLines = 1)
+                val assigned = money(totals.first, currency)
+                Text(assigned, Modifier.spokenAmounts(assigned), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = ur.text, style = Tabular, maxLines = 1)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(stringResource(R.string.budget_available), fontSize = 12.sp, color = ur.muted, fontWeight = FontWeight.Medium)
-                Text(money(totals.second, currency), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (totals.second < 0) ur.negative else ur.text, style = Tabular, maxLines = 1)
+                val available = money(totals.second, currency)
+                Text(available, Modifier.spokenAmounts(available), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (totals.second < 0) ur.negative else ur.text, style = Tabular, maxLines = 1)
             }
         }
         Hairline()
@@ -941,7 +946,7 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
             Column(Modifier.padding(end = 8.dp).animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(Money.own(row.name), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (detail != null) {
-                    Text(detail, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
+                    Text(detail, Modifier.spokenAmounts(detail), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
                         color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted })
                 }
                 if (row.progress != null && LocalPreferences.current.showTargetBars) {
@@ -951,7 +956,7 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
             Row(Modifier.tourTarget(TourStops.assigned(row.id)).clip(RoundedCornerShape(8.dp)).testTag("assign:${row.id}").clickable(role = Role.Button, onClickLabel = stringResource(R.string.category_assign_to, row.name), onClick = assign).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 if (row.moved) Box(Modifier.padding(end = 4.dp).size(6.dp).clip(CircleShape).background(ur.accent))
-                Text(row.assignedText, fontSize = 15.sp, color = if (row.assigned == 0L) ur.muted else ur.text2, style = Tabular, maxLines = 1)
+                Text(row.assignedText, Modifier.spokenAmounts(row.assignedText), fontSize = 15.sp, color = if (row.assigned == 0L) ur.muted else ur.text2, style = Tabular, maxLines = 1)
             }
             Box(contentAlignment = Alignment.CenterEnd) {
                 PillText(row, move, Modifier.tourTarget(TourStops.available(row.id)))
@@ -973,7 +978,7 @@ private fun PillText(row: CategoryRowModel, onClick: () -> Unit, modifier: Modif
         else -> null
     }
     val percent = if (row.progress != null) stringResource(R.string.target_progress_percent, row.progress.toString()) else null
-    val description = listOfNotNull(reason, row.detail, percent).joinToString(", ")
+    val description = spokenAmounts(listOfNotNull(reason, row.detail, percent).joinToString(", "))
     // A pill that turns red or green with the month fades to its colour.
     val fill by animateColorAsState(colors.fill, tween(220), label = "pill")
     val content by animateColorAsState(colors.content, tween(220), label = "pill text")
@@ -987,7 +992,7 @@ private fun PillText(row: CategoryRowModel, onClick: () -> Unit, modifier: Modif
                 Spacer(Modifier.width(4.dp))
             }
         }
-        Text(row.availableText, color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
+        Text(row.availableText, Modifier.spokenAmounts(row.availableText), color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, style = Tabular, maxLines = 1)
     }
 }
 
@@ -1034,7 +1039,8 @@ private fun UncategorizedLine(activity: Long, credit: Boolean, currency: String,
                 Text(stringResource(R.string.category_uncategorized), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
                 Text(stringResource(R.string.category_needed), style = MaterialTheme.typography.bodySmall, color = ur.negative, fontWeight = FontWeight.SemiBold)
             }
-            Text(money(0, currency), textAlign = TextAlign.End, color = ur.muted, fontSize = 15.sp, style = Tabular)
+            val zero = money(0, currency)
+            Text(zero, Modifier.spokenAmounts(zero), textAlign = TextAlign.End, color = ur.muted, fontSize = 15.sp, style = Tabular)
             Box(contentAlignment = Alignment.CenterEnd) {
                 AvailablePill(activity, currency, status, onClick = review, label = stringResource(R.string.uncategorized_show))
             }

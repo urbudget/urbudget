@@ -112,10 +112,13 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
     LoanFacts(money(maxOf(0L, owed), currency), Money.ltr("${rateText(rateIn(terms, today.take(7)))}%"), money(LoanQuote.payment(quote, terms, plan), currency),
         LoanQuote.payoff(quote), if (quote == null) "" else LoanQuote.interest(quote, currency), modifier) {
         val open = quote?.optJSONObject("firstOpen")
-        if (quote != null && quote.text("basis") == "plan" && open != null)
-            Text(LoanQuote.installment(open, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: ""),
-                style = MaterialTheme.typography.bodySmall, color = if (open.optBoolean("overdue")) ur.warning else ur.text2)
-        if (paidOff && owed < 0) Text(stringResource(R.string.payoff_credit, money(-owed, currency)), style = MaterialTheme.typography.bodySmall, color = ur.text2)
+        if (quote != null && quote.text("basis") == "plan" && open != null) {
+            val standing = LoanQuote.installment(open, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: "")
+            Text(standing, Modifier.spokenAmounts(standing), style = MaterialTheme.typography.bodySmall, color = if (open.optBoolean("overdue")) ur.warning else ur.text2)
+        }
+        if (paidOff && owed < 0) stringResource(R.string.payoff_credit, money(-owed, currency)).let {
+            Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text2)
+        }
         if (quote != null) LoanIssues(quote, budget, vm)
         if (owed > 0 && !archived) PrimaryButton(stringResource(R.string.loan_record_payment), { actions.record(account) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Payments)
         if (paidOff && linked != null && !linked.optBoolean("paused"))
@@ -124,7 +127,7 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
             if (owed > 0) SecondaryButton(stringResource(R.string.loan_planner), { actions.plan(account) }, Modifier.weight(1f), icon = RisingChart)
             SecondaryButton(stringResource(R.string.loan_details), { actions.details(account) }, Modifier.weight(1f), icon = Icons.Outlined.Edit)
         }
-        Text(problem ?: stringResource(charges), style = MaterialTheme.typography.bodySmall, color = if (problem != null) ur.warning else ur.muted)
+        (problem ?: stringResource(charges)).let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = if (problem != null) ur.warning else ur.muted) }
         if (!loanType) Text(stringResource(R.string.loan_not_loan_type, accountTypes().firstOrNull { it.first == type }?.second?.lowercase() ?: type),
             style = MaterialTheme.typography.bodySmall, color = ur.muted)
     }
@@ -199,9 +202,11 @@ private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONO
         val planRow = open != null && owed > 0
         ListRow(stringResource(R.string.loan_monthly_payment), value = money(LoanQuote.payment(quote, terms, plan), currency), divider = planRow || (!linked && !targeted))
         val due = quote?.optJSONObject("firstOpen")
-        if (quote != null && quote.text("basis") == "plan" && due != null)
-            Text(LoanQuote.installment(due, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: ""),
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = if (due.optBoolean("overdue")) ur.warning else ur.muted)
+        if (quote != null && quote.text("basis") == "plan" && due != null) {
+            val standing = LoanQuote.installment(due, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: "")
+            Text(standing, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).spokenAmounts(standing), style = MaterialTheme.typography.bodySmall,
+                color = if (due.optBoolean("overdue")) ur.warning else ur.muted)
+        }
         if (planRow) ListRow(stringResource(if (linked) R.string.target_edit_plan else R.string.payoff_set_up_plan), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges,
             onClick = { close(); open!!(account) }, chevron = false, divider = !linked && !targeted)
         if (!linked && !targeted) ListRow(stringResource(R.string.loan_use_as_target), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges, onClick = ::useAsTarget, chevron = false)
@@ -338,7 +343,7 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
             DateField(date, { date = it })
             PickerField(stringResource(R.string.category_label), categoryNames[category], stringResource(R.string.loan_payment_category_hint), { keypad = false; picking = true })
             if (planned) {
-                quote?.optJSONObject("firstOpen")?.let { Text(LoanQuote.installment(it, currency), style = MaterialTheme.typography.bodySmall, color = ur.text2) }
+                quote?.optJSONObject("firstOpen")?.let { LoanQuote.installment(it, currency).let { standing -> Text(standing, Modifier.spokenAmounts(standing), style = MaterialTheme.typography.bodySmall, color = ur.text2) } }
                 if (ahead) Text(stringResource(R.string.payoff_dated_ahead), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 else {
                     val first = if (nextDue != null && LoanQuote.early(nextDue, date)) nextDue to stringResource(R.string.payoff_next_installment_on, Money.date(nextDue))
@@ -356,16 +361,22 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
                             val pair = due.optJSONArray(day)
                             val required = pair?.optLong(0) ?: 0L
                             val extra = pair?.optLong(1) ?: 0L
-                            Text(if (extra > 0) stringResource(R.string.payoff_applied_extra, money(required, currency), Money.date(day), money(extra, currency))
-                                else stringResource(R.string.payoff_applied, money(required, currency), Money.date(day)), style = MaterialTheme.typography.bodySmall, color = ur.text)
+                            val line = if (extra > 0) stringResource(R.string.payoff_applied_extra, money(required, currency), Money.date(day), money(extra, currency))
+                                else stringResource(R.string.payoff_applied, money(required, currency), Money.date(day))
+                            Text(line, Modifier.spokenAmounts(line), style = MaterialTheme.typography.bodySmall, color = ur.text)
                         } }
-                        if ((lines?.optLong("principal") ?: 0L) > 0) Text(stringResource(R.string.payoff_applied_principal, money(lines!!.optLong("principal"), currency)),
-                            style = MaterialTheme.typography.bodySmall, color = ur.text)
-                        Text(stringResource(R.string.payoff_owed_after, money(maxOf(0L, applied.optLong("owed")), currency)), style = MaterialTheme.typography.bodySmall, color = ur.text)
+                        if ((lines?.optLong("principal") ?: 0L) > 0) stringResource(R.string.payoff_applied_principal, money(lines!!.optLong("principal"), currency)).let {
+                            Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text)
+                        }
+                        stringResource(R.string.payoff_owed_after, money(maxOf(0L, applied.optLong("owed")), currency)).let {
+                            Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text)
+                        }
                         payment.rows("reviews").forEach { Text(LoanQuote.review(it), style = MaterialTheme.typography.bodySmall, color = ur.warning) }
                     }
                 }
-                if (!ahead && (cost ?: 0L) > 0) Text(stringResource(R.string.payoff_costs_line, money(cost!!, currency)), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                if (!ahead && (cost ?: 0L) > 0) stringResource(R.string.payoff_costs_line, money(cost!!, currency)).let {
+                    Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                }
             }
             Text(if (planned) stringResource(R.string.payoff_category_this_payment)
                 else stringResource(note, sources.firstOrNull { it.text("id") == from }?.text("name") ?: stringResource(R.string.loan_account_you_choose), loan.text("name")),
