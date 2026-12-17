@@ -13,11 +13,19 @@
 //! The matcher agent owns `query`, `normalize` and `matcher` (transaction membership, amounts,
 //! saved views); the shared-reads agent owns the Needs-a-category and attention reads. This
 //! module calls them through the thin adapters named in each file.
+pub mod adapter;
+pub mod answers;
 pub mod contract;
+pub mod index;
 pub mod intents;
+pub mod learn;
 pub mod matcher;
+pub mod moves;
 pub mod normalize;
 pub mod query;
 pub mod register;
 pub mod registry;
+pub mod run;
 pub mod text;
+#[cfg(test)]
+pub(crate) mod tests;

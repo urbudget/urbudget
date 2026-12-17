@@ -1059,6 +1059,22 @@ fn bill_warnings(bills: &[Bill], day: NaiveDate, days: u32) -> Vec<&Bill> {
     bills.iter().filter(|b| b.funding_status == "short" && b.date <= soon && b.short > b.optional).collect()
 }
 
+/// Every bill a short-bill nudge would warn about on `today` within `days` (3, 7 or 14), before
+/// the nudges' display limit: Search's "Which bills are short?" reads this same list (Request
+/// 57). With it, whether the read was complete (no bill's funding unknown).
+pub fn short_bills(b: &Budget, today: &str, days: u32) -> Result<(Vec<Bill>, bool), String> {
+    let day = parse(today)?;
+    let month = today[..7].to_owned();
+    let context = CalculationContext::new(&month, today)?;
+    let scheduled = schedules::read(b)?;
+    let names: HashMap<&str, &str> = b.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+    let owed = owed(b, &scheduled, &context, &(day + Duration::days(AGENDA_DAYS - 1)).to_string())?;
+    let due = bills(&owed, day, &month, &names);
+    let soon = (day + Duration::days(i64::from(days))).to_string();
+    let complete = !due.iter().any(|b| b.date <= soon && b.funding_status == "unknown");
+    Ok((bill_warnings(&due, day, days).into_iter().cloned().collect(), complete))
+}
+
 /// `widgetUsualChild`: whether The usual's subcategory, as the widget showed it, still holds when
 /// it's tapped (plan 3.6, A22). Params `{payee, categoryId, accountId, subcategoryId?}`; the answer
 /// is `{"subcategoryId": id}` when the payee's explicit rule or saved default still gives exactly
