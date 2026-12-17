@@ -13,6 +13,7 @@ mod vault;
 mod ynab_capture;
 use domain::{Budget, Summary};
 use patch::Patch;
+use urbudget_core::search::register::RegisterReads;
 use std::sync::Mutex;
 use store::{Applied, Snapshot, Status, Store};
 use tauri::{Manager, State, WebviewWindow};
@@ -399,6 +400,28 @@ fn reimbursement_details(db: State<'_, Database>, patch: Option<Patch>, expense_
 #[tauri::command(async)]
 fn payee_choices(db: State<'_, Database>, patch: Option<Patch>) -> Result<urbudget_core::payee_choice::Projection, String> {
     db.read(patch, |b| Ok(urbudget_core::payee_choice::projection(b)))
+}
+/// The register's matcher index for the window's draft (search::register, Request 57). The window
+/// sends it through its bridge queue, so it reads the draft the register shows; the store's lock
+/// is released before indexing.
+#[tauri::command(async)]
+fn register_prepare(db: State<'_, Database>, reads: State<'_, RegisterReads>, patch: Option<Patch>) -> Result<serde_json::Value, String> {
+    let (budget, token) = {
+        let mut store = db.store()?;
+        let budget = store.snapshot_draft(patch)?;
+        (budget, store.status()?.token)
+    };
+    Ok(reads.prepare(&budget, &token))
+}
+/// A query on a prepared index: its own invocation, outside the bridge queue and the store, so
+/// typing never waits for a save.
+#[tauri::command(async)]
+fn register_query(reads: State<'_, RegisterReads>, handle: String, query: serde_json::Value, account: Option<String>, today: String) -> Result<serde_json::Value, String> {
+    reads.query(&serde_json::json!({"handle": handle, "query": query, "account": account.unwrap_or_default(), "today": today}))
+}
+#[tauri::command(async)]
+fn register_release(reads: State<'_, RegisterReads>, handle: Option<String>, all: Option<bool>) {
+    reads.release(&serde_json::json!({"handle": handle, "all": all.unwrap_or(false)}));
 }
 /// Brief 03b: what `reimburse_transaction` would write for the same request, with the key a
 /// confirmation of reduced detail sends back (`reimburse::preview`).
@@ -793,6 +816,7 @@ pub fn run() {
             urbudget_services::library_api::repair_local_catalog(&mut library).map_err(std::io::Error::other)?;
             let store = urbudget_services::library_api::open_current(&mut library).map_err(std::io::Error::other)?;
             app.manage(Database::new(store));
+            app.manage(RegisterReads::default());
             app.manage(Library(Mutex::new(library)));
             app.manage(ynab_capture::PendingImport::default());
             app.manage(save::Saved::default());
@@ -842,6 +866,9 @@ pub fn run() {
             budget_action,
             reimbursement_details,
             payee_choices,
+            register_prepare,
+            register_query,
+            register_release,
             reimburse_transaction,
             reimbursement_preview,
             payee_rule_preview,

@@ -17,12 +17,19 @@ import type { Budget } from "./types";
  * accounts and categories are real ids, so renaming one keeps the view. A missing account,
  * category or child, or a filter this version can't read, asks for repair before the view widens
  * the list (`problemsOf`).
+ *
+ * Schema 2 (Search UrBudget, Request 57; register-contract.md section 4) keeps the shared query
+ * the matcher reads, `{text, terms, dates?}`, in place of schema 1's `predicates` and `dates`. A
+ * schema 1 view is read as a query in memory, its bounds still inclusive, and written back byte
+ * for byte until it's changed; a changed or new view is written as schema 2, with its keys sorted
+ * and every field this version doesn't know kept. A schema from a newer UrBudget is listed and
+ * kept, and never opened or repaired here.
  */
 
 /** The list's own format; a list written by a newer version is left alone. */
 export const VIEWS_VERSION = 1;
-/** One view's format; a newer one is listed but asks for repair rather than opening wider. */
-export const VIEW_SCHEMA = 1;
+/** The view format this version writes. It reads schema 1 too; a newer one is listed, not opened. */
+export const VIEW_SCHEMA = 2;
 
 export type { SubcategorySelector };
 /** A register's search chip, as typed data; a category chip can carry a subcategory selector. */
@@ -30,17 +37,30 @@ export type ViewTerm = Term;
 /** A preset by its key (worked out on opening), or inclusive ISO days with either end open. */
 export type ViewDates = { preset: Exclude<RangePreset, "custom"> } | { preset: "custom"; from?: string; to?: string };
 export type ViewOrder = { key: string; desc: boolean };
+/** The shared query (search::query::Query): no `dates` is every date. */
+export type ViewQuery = { text: string; terms: ViewTerm[]; dates?: ViewDates };
+/**
+ * What a view was read from, written back as it was until the view changes. Not enumerable, so a
+ * view compares and spreads as its fields; `keeping` carries it to an edited copy.
+ */
+const STORED = Symbol("stored");
+const keeping = (from: SavedView, to: SavedView): SavedView => {
+  const stored = from[STORED];
+  if (stored && !to[STORED]) Object.defineProperty(to, STORED, { value: stored, enumerable: false });
+  return to;
+};
 export type SavedView = {
   id: string;
   name: string;
+  /** As stored: 1 (read as a query here), 2, or a newer one this version only lists. */
   schema: number;
   /** The stable local budget id the view belongs to. */
   budget: string;
   /** The register's account, or "" for all accounts. */
   account: string;
-  dates: ViewDates;
-  predicates: { text: string; terms: ViewTerm[] };
+  query: ViewQuery;
   order: ViewOrder;
+  [STORED]?: Record<string, unknown>;
 };
 /** Which list: the open budget's, for the signed-in profile. */
 export type ViewScope = { profile: string; budget: string };
@@ -77,14 +97,71 @@ export const relativePreset = (preset: RangePreset) => preset !== "custom" && pr
 
 export function loadViews(scope: ViewScope): SavedView[] {
   const stored = read(scope);
-  return stored?.version === VIEWS_VERSION ? stored.views.filter((v) => v && typeof v.id === "string" && typeof v.name === "string") : [];
+  return stored?.version === VIEWS_VERSION ? stored.views.flatMap((v) => decode(v) ?? []) : [];
 }
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const without = (o: Record<string, unknown>, keys: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+/** A stored view as this version holds it: schema 1's predicates and dates as a query. */
+export function decode(stored: unknown): SavedView | null {
+  if (!isObject(stored) || typeof stored.id !== "string" || typeof stored.name !== "string") return null;
+  const found = { [STORED]: stored } as unknown as SavedView;
+  if (stored.schema !== 1) return keeping(found, { ...(stored as unknown as SavedView) });
+  const predicates = isObject(stored.predicates) ? stored.predicates : {};
+  const dates = isObject(stored.dates) ? (stored.dates as ViewDates) : undefined;
+  const query = {
+    text: predicates.text,
+    terms: predicates.terms,
+    // "All dates" is no dates; anything else is kept for problemsOf to judge.
+    ...(dates?.preset === "all" ? {} : { dates }),
+  } as ViewQuery;
+  return keeping(found, { ...(without(stored, ["predicates", "dates"]) as unknown as SavedView), query });
+}
+/** Keys sorted by code point at every level (register-contract.md section 4). */
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(Object.keys(value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((k) => [k, sorted(value[k])]));
+}
+/** The fields a view means, for telling whether it changed since it was read. */
+const meaning = (v: SavedView) =>
+  JSON.stringify(sorted({ id: v.id, name: v.name, budget: v.budget, account: v.account, query: v.query, order: v.order }));
+/**
+ * A view as stored: as it was read while it means the same (a schema 1 view keeps its bytes, and
+ * a newer schema is never rewritten here), else schema 2 (`written`).
+ */
+export function encode(view: SavedView): unknown {
+  const stored = view[STORED];
+  if (stored) {
+    if (typeof stored.schema !== "number" || stored.schema > VIEW_SCHEMA) return stored;
+    const read = decode(stored);
+    if (read && meaning(read) === meaning(view)) return stored;
+  }
+  return written(view);
+}
+/** A view as schema 2 writes it: keys sorted, and what this version doesn't know kept from what it was read from. */
+function written(view: SavedView): Record<string, unknown> {
+  const stored = view[STORED];
+  const base = stored ? without(stored, stored.schema === 1 ? ["predicates", "dates"] : []) : {};
+  const known = { ...view };
+  const query: Record<string, unknown> = { ...(isObject(base.query) ? base.query : {}), text: view.query.text, terms: view.query.terms };
+  if (view.query.dates && view.query.dates.preset !== "all") query.dates = view.query.dates;
+  else delete query.dates;
+  return sorted({
+    ...base,
+    ...known,
+    schema: VIEW_SCHEMA,
+    query,
+    order: { ...(isObject(base.order) ? base.order : {}), ...view.order },
+  }) as Record<string, unknown>;
+}
+/** A view's schema 2 bytes (register-contract.md section 4; shared/fixtures/saved-views-v2.json). */
+export const viewBytes = (view: SavedView) => JSON.stringify(written(view));
 /** Whether this version can write the list (one from a newer version is kept as it is). */
 export const canWriteViews = (scope: ViewScope) => {
   const stored = read(scope);
   return !stored || stored.version === VIEWS_VERSION;
 };
-function read(scope: ViewScope): { version: number; views: SavedView[] } | null {
+function read(scope: ViewScope): { version: number; views: unknown[] } | null {
   try {
     const raw = localStorage.getItem(storageKey(scope));
     if (!raw) return null;
@@ -96,7 +173,7 @@ function read(scope: ViewScope): { version: number; views: SavedView[] } | null 
 }
 export function storeViews(scope: ViewScope, views: SavedView[]) {
   if (!canWriteViews(scope)) return;
-  if (views.length) localStorage.setItem(storageKey(scope), JSON.stringify({ version: VIEWS_VERSION, views }));
+  if (views.length) localStorage.setItem(storageKey(scope), JSON.stringify({ version: VIEWS_VERSION, views: views.map(encode) }));
   else localStorage.removeItem(storageKey(scope));
 }
 
@@ -116,8 +193,7 @@ export function viewOf(scope: ViewScope, name: string, state: ViewState, id = ne
     schema: VIEW_SCHEMA,
     budget: scope.budget,
     account: state.account === "all" ? "" : state.account,
-    dates,
-    predicates: { text: state.text, terms: state.terms.map((t) => ({ ...t })) },
+    query: { text: state.text, terms: state.terms.map((t) => ({ ...t })), ...(dates.preset === "all" ? {} : { dates }) },
     order: { ...state.order },
   };
 }
@@ -138,12 +214,13 @@ export function updateView(scope: ViewScope, id: string, state: ViewState) {
   const views = loadViews(scope);
   const old = views.find((v) => v.id === id);
   if (!old) return null;
-  const view = viewOf(scope, old.name, state, id);
+  // What this version doesn't know of the view is kept (encode).
+  const view = keeping(old, { ...old, ...viewOf(scope, old.name, state, id) });
   storeViews(scope, views.map((v) => (v.id === id ? view : v)));
   return view;
 }
 export function renameView(scope: ViewScope, id: string, name: string) {
-  storeViews(scope, loadViews(scope).map((v) => (v.id === id ? { ...v, name: name.trim() } : v)));
+  storeViews(scope, loadViews(scope).map((v) => (v.id === id ? keeping(v, { ...v, name: name.trim() }) : v)));
 }
 /** Deletes one view, and returns what puts it back where it was. */
 export function deleteView(scope: ViewScope, id: string) {
@@ -183,8 +260,10 @@ export function forgetRemovedBudgets(library: { activeId: string | null; entries
 }
 
 /** Why a view can't open as saved. */
-export type ViewProblem = "account" | "category" | "subcategory" | "unreadable";
-const FIELDS = new Set(["text", "payee", "memo", "category", "account", "amount", "flag", "status", "approval", "categorization"]);
+export type ViewProblem = "account" | "category" | "subcategory" | "unreadable" | "newer";
+const FIELDS = new Set(["text", "payee", "memo", "category", "account", "amount", "flag", "status", "approval", "categorization", "kind"]);
+const KINDS = new Set(["split", "transfer", "inflow", "outflow"]);
+const scoped = (scope: unknown) => scope === undefined || scope === "receipt" || scope === "split";
 const STATUSES = new Set(["uncleared", "cleared", "reconciled", "unreconciled"]);
 const ORDER_KEYS = new Set(["date", "payee", "account", "category", "flag", "memo", "outflow", "inflow"]);
 type Subcategory = { id: string; categoryId: string };
@@ -204,7 +283,12 @@ function readable(term: ViewTerm) {
     case "category":
       return typeof term.value === "string" && (term.subcategory === undefined || (!!term.id && readableSelector(term.subcategory)));
     case "amount":
-      return ["=", ">=", "<="].includes(term.op) && Number.isFinite(term.value);
+      // Schema 1 wrote only =, >= and <=: inclusive, read as they were saved.
+      return ["=", ">", "<", ">=", "<="].includes(term.op) && Number.isInteger(term.value) && scoped(term.scope);
+    case "payee":
+      return typeof term.value === "string" && (term.exact === undefined || typeof term.exact === "boolean");
+    case "kind":
+      return KINDS.has(term.value) && scoped(term.scope);
     case "status":
       return STATUSES.has(term.value);
     case "approval":
@@ -221,15 +305,18 @@ function readable(term: ViewTerm) {
  */
 export function problemsOf(view: SavedView, b: Budget): ViewProblem[] {
   const problems = new Set<ViewProblem>();
-  if (view.schema !== VIEW_SCHEMA || !view.predicates || !Array.isArray(view.predicates.terms) || !view.dates || !PRESETS.includes(view.dates.preset)
-    || !view.order || !ORDER_KEYS.has(view.order.key)) {
+  if (view.schema !== 1 && view.schema !== VIEW_SCHEMA) return ["newer"];
+  const { query } = view;
+  if (!isObject(query) || typeof query.text !== "string" || !Array.isArray(query.terms) || (query.dates !== undefined && !readableDates(query.dates))
+    // An order this version doesn't sort by opens newest first; one that isn't an order at all can't be read.
+    || !isObject(view.order) || typeof view.order.key !== "string" || typeof view.order.desc !== "boolean") {
     return ["unreadable"];
   }
   const accounts = new Set(b.accounts.map((a) => a.id));
   const categories = new Set(b.categories.map((c) => c.id));
   const children = new Map(subcategoriesOf(b).map((s) => [s.id, s.categoryId]));
   if (view.account && !accounts.has(view.account)) problems.add("account");
-  for (const term of view.predicates.terms) {
+  for (const term of query.terms) {
     if (!readable(term)) problems.add("unreadable");
     else if (term.field === "account" && term.id && term.id !== "__no_account" && !accounts.has(term.id)) problems.add("account");
     else if (term.field === "category" && term.id && term.id !== READY_TO_ASSIGN && !categories.has(term.id)) problems.add("category");
@@ -239,12 +326,16 @@ export function problemsOf(view: SavedView, b: Budget): ViewProblem[] {
   return [...problems];
 }
 
+const readableDates = (d: unknown) =>
+  isObject(d) && PRESETS.includes(d.preset as RangePreset) && (d.preset !== "custom" || [d.from, d.to].every((x) => x === undefined || typeof x === "string"));
+
 /** The view without what `problemsOf` found: what opening it anyway lists. */
 export function withoutProblems(view: SavedView, b: Budget): SavedView {
   const accounts = new Set(b.accounts.map((a) => a.id));
   const categories = new Set(b.categories.map((c) => c.id));
   const children = new Map(subcategoriesOf(b).map((s) => [s.id, s.categoryId]));
-  const terms = (Array.isArray(view.predicates?.terms) ? view.predicates.terms : []).filter((term) => {
+  const query = isObject(view.query) ? view.query : ({} as Partial<ViewQuery>);
+  const terms = (Array.isArray(query.terms) ? query.terms : []).filter((term) => {
     if (!readable(term)) return false;
     if (term.field === "account" && term.id && term.id !== "__no_account") return accounts.has(term.id);
     // A selector that no longer fits goes with its chip: on its own the category would list more.
@@ -252,14 +343,13 @@ export function withoutProblems(view: SavedView, b: Budget): SavedView {
     if (term.field === "category" && term.id && term.id !== READY_TO_ASSIGN) return categories.has(term.id);
     return true;
   });
-  return {
+  const dates = query.dates !== undefined && readableDates(query.dates) && query.dates.preset !== "all" ? query.dates : undefined;
+  return keeping(view, {
     ...view,
-    schema: VIEW_SCHEMA,
     account: view.account && accounts.has(view.account) ? view.account : "",
-    dates: view.dates && PRESETS.includes(view.dates.preset) ? view.dates : { preset: "all" },
-    predicates: { text: typeof view.predicates?.text === "string" ? view.predicates.text : "", terms },
-    order: view.order && ORDER_KEYS.has(view.order.key) ? view.order : { key: "date", desc: true },
-  };
+    query: { text: typeof query.text === "string" ? query.text : "", terms, ...(dates ? { dates } : {}) },
+    order: isObject(view.order) && typeof view.order.key === "string" && typeof view.order.desc === "boolean" ? view.order : { key: "date", desc: true },
+  });
 }
 
 /** The dates a view covers today: a preset worked out again, a custom range as saved. */
@@ -273,7 +363,7 @@ export function rangeOf(dates: ViewDates, today = new Date()): DateRange {
 export function stateOf(view: SavedView, b: Budget, today = new Date()): ViewState {
   const names = new Map([...b.accounts, ...b.categories].map((x) => [x.id, x.name]));
   const childNames = new Map(subcategoriesOf(b).map((s) => [s.id, (s as { name?: string }).name ?? s.id]));
-  const terms = view.predicates.terms.map((term): Term => {
+  const terms = view.query.terms.map((term): Term => {
     if (term.field === "category" && term.subcategory) {
       const { detail: _, ...kept } = term;
       const named = term.id && names.has(term.id) ? { ...kept, value: names.get(term.id)! } : kept;
@@ -284,21 +374,23 @@ export function stateOf(view: SavedView, b: Budget, today = new Date()): ViewSta
   });
   return {
     account: view.account || "all",
-    text: view.predicates.text,
+    text: view.query.text,
     terms,
-    range: rangeOf(view.dates, today),
-    order: { ...view.order },
+    range: rangeOf(view.query.dates ?? { preset: "all" }, today),
+    // A column this version doesn't sort by (a phone's amount order): newest first here.
+    order: ORDER_KEYS.has(view.order.key) ? { ...view.order } : { key: "date", desc: true },
   };
 }
 
 /** A view as compared: names of accounts and categories (which follow renames) left out. */
 const compared = (v: SavedView) =>
   JSON.stringify({
-    ...v,
-    name: "",
-    predicates: {
-      text: v.predicates.text,
-      terms: v.predicates.terms.map((t) => {
+    account: v.account,
+    order: v.order,
+    dates: v.query.dates && v.query.dates.preset !== "all" ? v.query.dates : null,
+    query: {
+      text: v.query.text,
+      terms: v.query.terms.map((t) => {
         if (t.field === "category" && t.id) {
           const { detail: _, ...kept } = t;
           return { ...kept, value: "" };
