@@ -350,6 +350,23 @@ fn reimbursement_details(db: State<'_, Database>, patch: Option<Patch>, expense_
 fn payee_choices(db: State<'_, Database>, patch: Option<Patch>) -> Result<urbudget_core::payee_choice::Projection, String> {
     db.read(patch, |b| Ok(urbudget_core::payee_choice::projection(b)))
 }
+/// Brief 03b: what `reimburse_transaction` would write for the same request, with the key a
+/// confirmation of reduced detail sends back (`reimburse::preview`).
+#[tauri::command(async)]
+fn reimbursement_preview(db: State<'_, Database>, patch: Option<Patch>, request: urbudget_core::reimburse::Request) -> Result<urbudget_core::reimburse::Preview, String> {
+    db.read(patch, |b| urbudget_core::reimburse::preview(b, &request))
+}
+/// Brief 03b: what a payee rule edit and running the rules again would change
+/// (`payee_rules::preview`), and what deleting a category into a replacement would do
+/// (`category_replace::preview`).
+#[tauri::command(async)]
+fn payee_rule_preview(db: State<'_, Database>, patch: Option<Patch>, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    db.read(patch, |b| urbudget_core::payee_rules::preview(b, &request))
+}
+#[tauri::command(async)]
+fn category_replacement_preview(db: State<'_, Database>, patch: Option<Patch>, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    db.read(patch, |b| urbudget_core::category_replace::preview(b, &request))
+}
 /// Money back for an expense, as a new deposit or out of one recorded already.
 #[tauri::command(async)]
 fn reimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, request: urbudget_core::reimburse::Request) -> Result<Patch, String> {
@@ -746,6 +763,9 @@ pub fn run() {
             reimbursement_details,
             payee_choices,
             reimburse_transaction,
+            reimbursement_preview,
+            payee_rule_preview,
+            category_replacement_preview,
             unreimburse_transaction,
             card_payment,
             account_create,

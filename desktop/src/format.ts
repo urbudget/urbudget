@@ -243,11 +243,12 @@ export const percent = (share: number, signed = false) => {
 };
 /** CSS class for a signed amount. */
 export const tone = (value: number) => (value < 0 ? "negative" : value > 0 ? "positive" : "zero");
-/** A thrown value as a sentence for people: no "Error:" or internal "CONFLICT:" prefixes. */
+/** A thrown value as a sentence for people: no "Error:" or internal "CONFLICT:" prefixes (nor
+ * the coded refusals of engineCodes.ts). */
 export const errorText = (e: unknown) =>
   String(e instanceof Error ? e.message : e)
     .replace(/^(Error: )+/, "")
-    .replace(/^CONFLICT: /, "");
+    .replace(/^(CONFLICT|STALE_PREVIEW|CONFIRM_REDUCED_DETAIL): /, "");
 
 /**
  * Minor units as someone would type them into a field being edited: "-1234.50", or "-1234,50"

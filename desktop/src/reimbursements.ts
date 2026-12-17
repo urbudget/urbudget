@@ -89,9 +89,23 @@ export type ReimbursementDetails = {
   accountId: string | null;
 };
 /** Money back for an expense: a new deposit, or out of one recorded already (reimburse::Request). */
-export type ReimburseRequest = { expenseId: string; amount: number } & (
+export type ReimburseRequest = {
+  expenseId: string;
+  amount: number;
+  /** The reimbursementPreview key the person confirmed (reduced detail, brief 03b). */
+  confirmedPreviewKey?: string;
+} & (
   | {
       deposit: { id: string; accountId: string; date: string; payee: string; memo: string; status: "cleared" | "uncleared" };
     }
   | { existingId: string }
 );
+/** What a reimbursement would write (reimburse::Preview): its shares by category and
+ * subcategory, the lines the deposit ends with and whether the detail had to be reduced. */
+export type ReimbursementPreview = {
+  allocations: { categoryId: string | null; subcategoryId?: string; amount: number }[];
+  lineCount: number;
+  fullLineCount: number;
+  reducedDetail: boolean;
+  previewKey: string;
+};

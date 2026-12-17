@@ -4,7 +4,13 @@ import type { Budget, Transaction } from "./types";
 
 vi.mock("./bridge", () => ({
   api: {
-    action: vi.fn(async (b: Budget, a: { type: string; ruleIds?: string[] }) => {
+    // The engine's rule logic (payee_rules.rs), mirrored by bankNames.ts for these tests.
+    payeeRulePreview: vi.fn(async (b: Budget, request: { ruleIds?: string[] }) => {
+      const { ruleChanges } = await import("./bankNames");
+      return { count: ruleChanges(b, request.ruleIds && new Set(request.ruleIds)), previewKey: "preview-key" };
+    }),
+    action: vi.fn(async (b: Budget, a: { type: string; ruleIds?: string[]; rule?: NonNullable<Budget["payeeRules"]>[number] }) => {
+      if (a.type === "savePayeeRule") return { ...b, payeeRules: [...(b.payeeRules ?? []), a.rule!] };
       const { reapplied } = await import("./bankNames");
       const only = a.ruleIds && new Set(a.ruleIds);
       return {
@@ -61,6 +67,7 @@ it("offers to remember a bank name after a rename, then to rename the others", a
   expect(api.action).toHaveBeenCalledWith(expect.anything(), {
     type: "reapplyPayeeRules",
     ruleIds: [budget().payeeRules![0].id],
+    confirmedPreviewKey: "preview-key",
   });
   expect(budget().transactions.filter((t) => t.payee === "Little café").map((t) => t.id)).toContain("i2");
 });

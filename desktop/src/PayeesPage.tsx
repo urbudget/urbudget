@@ -2,7 +2,9 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEditorCheckpoint } from "./editorCheckpoint";
 import { api } from "./bridge";
-import { normalizePayee, ruleChanges, ruleFor } from "./bankNames";
+import { normalizePayee, ruleFor } from "./bankNames";
+import { ChildSelect, pairLabel } from "./ChildSelect";
+import type { PayeeRulePreview } from "./engineReads";
 import { payeeIndex } from "./payees";
 import { unassignedLine } from "./accounting";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
@@ -43,12 +45,36 @@ export function payeeUsage(b: Budget, from: string) {
 const num = formatCount;
 const transactions = (n: number) => tn(n, "{count} transaction", "{count} transactions", { count: num(n) });
 
-/** Runs the payee rules again over earlier transactions (only `ruleIds`, if given), saying how many changed. */
+/**
+ * What running the rules again (only `ruleIds`, if given) would change, from the engine's one
+ * logic (payee_rules.rs), read again as the budget changes. Null until read, and for no rules.
+ */
+function useRulePreview(budget: Budget, ruleIds?: string[]) {
+  const [shown, setShown] = useState<PayeeRulePreview | null>(null);
+  const ids = ruleIds?.join("\n");
+  useEffect(() => {
+    if (ruleIds && !ruleIds.length) return setShown(null);
+    const controller = new AbortController();
+    api.payeeRulePreview(budget, ruleIds ? { ruleIds } : {}, controller.signal).then(
+      (p) => !controller.signal.aborted && setShown(p),
+      () => !controller.signal.aborted && setShown(null),
+    );
+    return () => controller.abort();
+  }, [budget.transactions, budget.payeeRules, budget.payees, budget.subcategories, budget.categories, ids]);
+  return shown;
+}
+
+/** Runs the payee rules again over earlier transactions (only `ruleIds`, if given), as the
+ * preview the person saw said: a preview the budget has moved past is refused, and the new
+ * count shows for them to try again. */
 function useReapply({ transform, undo }: Pick<Props, "transform" | "undo">) {
   const toast = useToast();
-  return async (count: number, ruleIds?: string[]) => {
+  return async (shown: PayeeRulePreview, ruleIds?: string[]) => {
+    const count = shown.count;
     try {
-      await transform((b) => api.action(b, { type: "reapplyPayeeRules", ...(ruleIds && { ruleIds }) }));
+      await transform((b) =>
+        api.action(b, { type: "reapplyPayeeRules", ...(ruleIds && { ruleIds }), confirmedPreviewKey: shown.previewKey }),
+      );
       toast({
         message: tn(count, "Updated {count} transaction.", "Updated {count} transactions.", { count: num(count) }),
         action: undo ? { label: t("Undo"), onClick: undo } : undefined,
@@ -90,7 +116,7 @@ export function Payees(props: Props) {
   );
 }
 
-function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: Props & { payees: ReturnType<typeof payeeIndex> }) {
+function PayeeManager({ budgetId = "", budget, transform, undo, payees }: Props & { payees: ReturnType<typeof payeeIndex> }) {
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -164,22 +190,28 @@ function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: 
       setBusy(false);
     }
   };
-  const setDefault = (name: string, categoryId: string | null) => {
-    edit((d) => {
-      const list = (d.payees ??= []);
-      const entry = list.find((p) => p.name === name);
-      if (entry) entry.categoryId = categoryId;
-      else if (categoryId) list.push({ id: id(), name, categoryId });
-    });
-    undoable(
-      categoryId
-        ? t("{name} now defaults to {category}.", {
-            name,
-            category: categoryId === READY_TO_ASSIGN ? t("Unassigned") : String(categoryName.get(categoryId)),
-          })
-        : t("{name} no longer has a default category.", { name }),
-    );
+  // A default is a pair: a new category drops the old subcategory, and the engine keeps the two
+  // together (payee_rules::save_payee).
+  const saveDefault = async (name: string, change: { categoryId?: string | null; subcategoryId?: string | null }) => {
+    const saved = budget.payees?.find((p) => p.name === name);
+    if (!saved && !change.categoryId) return;
+    try {
+      await transform((b) => api.action(b, { type: "savePayee", record: { id: saved?.id ?? id(), name, ...change } }));
+      const categoryId = "categoryId" in change ? change.categoryId : saved?.categoryId;
+      const child = "subcategoryId" in change ? change.subcategoryId : null;
+      undoable(
+        categoryId
+          ? t("{name} now defaults to {category}.", {
+              name,
+              category: categoryId === READY_TO_ASSIGN ? t("Unassigned") : String(pairLabel(budget, categoryId, child)),
+            })
+          : t("{name} no longer has a default category.", { name }),
+      );
+    } catch (e) {
+      toast({ message: errorText(e), tone: "error" });
+    }
   };
+  const setDefault = (name: string, categoryId: string | null) => void saveDefault(name, { categoryId });
   const exists = (name: string) => payees.some((p) => p.name === name.trim());
   const usage = current ? payeeUsage(budget, current.name) : null;
   return (
@@ -271,9 +303,19 @@ function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: 
               {t("Filled in when you enter a transaction for this payee. Without one, the category you used last time is suggested.")}
             </small>
           </div>
+          {stored?.categoryId && stored.categoryId !== READY_TO_ASSIGN && (
+            <ChildSelect
+              key={`${current.name}:${stored.categoryId}`}
+              budget={budget}
+              parent={stored.categoryId}
+              value={stored.subcategoryId ?? null}
+              label={t("Default subcategory")}
+              onChange={(child) => void saveDefault(current.name, { subcategoryId: child })}
+            />
+          )}
 
           {/* Another payee is another set of names: what opens and folds in it starts afresh. */}
-          <BankNames key={current.name} budgetId={budgetId} budget={budget} edit={edit} transform={transform} undo={undo} payee={current.name} />
+          <BankNames key={current.name} budgetId={budgetId} budget={budget} transform={transform} undo={undo} payee={current.name} />
 
           <form
             className="field"
@@ -366,7 +408,7 @@ function PayeeManager({ budgetId = "", budget, edit, transform, undo, payees }: 
  * The names a payee goes by in bank files: the rules that give it this name, the bank text on
  * its transactions that no rule covers yet, and a way to apply them to earlier transactions.
  */
-function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Props & { payee: string }) {
+function BankNames({ budgetId = "", budget, transform, undo, payee }: Omit<Props, "edit"> & { payee: string }) {
   const toast = useToast();
   const reapply = useReapply({ transform, undo });
   const [text, setText] = useState("");
@@ -385,11 +427,10 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
     }
     return [...found.values()].slice(0, 5);
   }, [budget.transactions, budget.payeeRules, payee]);
-  const pending = useMemo(
-    () => (rules.length ? ruleChanges(budget, new Set(rules.map((r) => r.id))) : 0),
-    [budget.transactions, budget.payeeRules, budget.payees, rules],
-  );
-  const add = (match: string) => {
+  const ruleIds = useMemo(() => rules.map((r) => r.id), [rules]);
+  const shown = useRulePreview(budget, ruleIds);
+  const pending = shown?.count ?? 0;
+  const add = async (match: string) => {
     const taken = (budget.payeeRules ?? []).find((r) => normalizePayee(r.match) === normalizePayee(match));
     if (taken)
       return setError(
@@ -399,8 +440,11 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
             ? t("“{match}” is already a rule for {payee}. Change it on the Import rules tab.", { match, payee: taken.payee })
             : t("“{match}” is already a rule. Change it on the Import rules tab.", { match }),
       );
-    const rule = { id: id(), match, payee, categoryId: null };
-    edit((d) => void (d.payeeRules ??= []).push(rule));
+    try {
+      await transform((b) => api.action(b, { type: "savePayeeRule", rule: { id: id(), match, payee, categoryId: null } }));
+    } catch (e) {
+      return setError(errorText(e));
+    }
     setText("");
     setError("");
     toast({
@@ -408,10 +452,12 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
       action: undo ? { label: t("Undo"), onClick: undo } : undefined,
     });
   };
-  const remove = (ruleId: string, match: string) => {
-    edit((d) => {
-      d.payeeRules = (d.payeeRules ?? []).filter((r) => r.id !== ruleId);
-    });
+  const remove = async (ruleId: string, match: string) => {
+    try {
+      await transform((b) => api.action(b, { type: "deletePayeeRule", id: ruleId }));
+    } catch (e) {
+      return toast({ message: errorText(e), tone: "error" });
+    }
     toast({ message: t("Removed “{match}” from {payee}.", { match, payee }), action: undo ? { label: t("Undo"), onClick: undo } : undefined });
   };
   return (
@@ -425,8 +471,8 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
             {rules.map((r) => (
               <li key={r.id}>
                 <span>{t("“{match}”", { match: r.match })}</span>
-                {r.categoryId && <small className="muted">{categoryName(r.categoryId)}</small>}
-                <button className="icon-button" aria-label={t("Remove bank name {match}", { match: r.match })} onClick={() => remove(r.id, r.match)}>
+                {r.categoryId && <small className="muted">{pairLabel(budget, r.categoryId, r.subcategoryId) ?? categoryName(r.categoryId)}</small>}
+                <button className="icon-button" aria-label={t("Remove bank name {match}", { match: r.match })} onClick={() => void remove(r.id, r.match)}>
                   <X size={12} />
                 </button>
               </li>
@@ -439,7 +485,7 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
         aria-label={t("Add a bank name")}
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
-          if (text.trim()) add(text.trim());
+          if (text.trim()) void add(text.trim());
         }}
       >
         <input
@@ -465,7 +511,7 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
               <span className="muted" title={t("As the bank file wrote it")}>
                 {s.raw}
               </span>
-              <button className="link-button" onClick={() => add(s.match)}>
+              <button className="link-button" onClick={() => void add(s.match)}>
                 {t("Add “{match}”", { match: s.match })}
               </button>
             </li>
@@ -473,16 +519,8 @@ function BankNames({ budgetId = "", budget, edit, transform, undo, payee }: Prop
         </ul>
       )}
       <Reveal open={pending > 0}>
-        {pending > 0 && (
-          <button
-            className="secondary bank-apply"
-            onClick={() =>
-              void reapply(
-                pending,
-                rules.map((r) => r.id),
-              )
-            }
-          >
+        {pending > 0 && shown && (
+          <button className="secondary bank-apply" onClick={() => void reapply(shown, ruleIds)}>
             {tn(pending, "Apply to {count} earlier transaction", "Apply to {count} earlier transactions", { count: num(pending) })}
           </button>
         )}
@@ -504,30 +542,43 @@ function RuleEditor({
   budgetId?: string;
   budget: Budget;
   initial?: Rule;
-  onSave: (rule: Rule) => void;
+  onSave: (rule: Rule) => Promise<void>;
   onCancel?: () => void;
 }) {
   const toast = useToast();
   const [match, setMatch] = useState(initial?.match ?? "");
   const [payee, setPayee] = useState(initial?.payee ?? "");
   const [category, setCategory] = useState<string | null>(initial?.categoryId ?? null);
+  // The rule's subcategory goes with its category: a new category starts with none.
+  const [child, setChild] = useState<string | null>(initial?.subcategoryId ?? null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const draft = useEditorCheckpoint(budgetId, match !== (initial?.match ?? "") || payee !== (initial?.payee ?? "") || category !== (initial?.categoryId ?? null) ? "payeeRule" : null, initial, e => toast({message:errorText(e),tone:"error"}), {match,payee,category}, ".rule-editor input, .rule-editor select");
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (!match.trim()) return setError(t("Enter the text to look for in the bank's payee."));
     if (!payee.trim() && !category) return setError(t("Choose a new name, a category, or both."));
+    setBusy(true);
+    try {
+      // Both halves of the pair, so "no subcategory" is a choice, not something left out.
+      await onSave({ id: initial?.id ?? id(), match: match.trim(), payee: payee.trim(), categoryId: category, subcategoryId: category ? child : null });
+    } catch (err) {
+      setBusy(false);
+      return setError(errorText(err));
+    }
+    setBusy(false);
     draft.discard();
-    onSave({ id: initial?.id ?? id(), match: match.trim(), payee: payee.trim(), categoryId: category });
     if (!initial) {
       setMatch("");
       setPayee("");
       setCategory(null);
+      setChild(null);
     }
     setError("");
   };
   return (
-    <form className="rule-editor" onSubmit={submit} aria-label={initial ? t("Edit rule") : t("New rule")}>
+    <form className="rule-editor" onSubmit={(e) => void submit(e)} aria-label={initial ? t("Edit rule") : t("New rule")}>
       <label>
         {t("When the bank payee contains")}
         <input value={match} onChange={(e) => setMatch(e.target.value)} placeholder={t("e.g. CARREFOUR")} autoFocus={!!initial} />
@@ -539,21 +590,31 @@ function RuleEditor({
       <div className="field">
         <span>{t("Category")}</span>
         <div className="with-clear">
-          <CategoryPicker budget={budget} value={category} onChange={setCategory} label={t("Rule category")} placeholder={t("Leave uncategorized")} />
+          <CategoryPicker
+            budget={budget}
+            value={category}
+            onChange={(c) => {
+              if (c !== category) setChild(null);
+              setCategory(c);
+            }}
+            label={t("Rule category")}
+            placeholder={t("Leave uncategorized")}
+          />
           {category && (
-            <button type="button" className="icon-button" aria-label={t("No category")} onClick={() => setCategory(null)}>
+            <button type="button" className="icon-button" aria-label={t("No category")} onClick={() => { setCategory(null); setChild(null); }}>
               <X size={14} />
             </button>
           )}
         </div>
       </div>
+      <ChildSelect budget={budget} parent={category} value={child} onChange={setChild} label={t("Rule subcategory")} />
       <div className="rule-editor-actions">
         {onCancel && (
           <button type="button" className="secondary" onClick={() => { draft.discard(); onCancel?.(); }}>
             {t("Cancel")}
           </button>
         )}
-        <button className="primary">
+        <button className="primary" disabled={busy}>
           {initial ? t("Save rule") : (
             <>
               <Plus size={14} /> {t("Add rule")}
@@ -570,15 +631,17 @@ function RuleEditor({
   );
 }
 
-function RuleList({ budgetId = "", budget, edit, transform, undo }: Props) {
+function RuleList({ budgetId = "", budget, transform, undo }: Props) {
   const toast = useToast();
   const reapply = useReapply({ transform, undo });
   const [editing, setEditing] = useState<string | null>(null);
   const rules = budget.payeeRules ?? [];
-  const pending = useMemo(() => ruleChanges(budget), [budget.transactions, budget.payeeRules, budget.payees]);
+  const shown = useRulePreview(budget);
+  const pending = shown?.count ?? 0;
+  const save = (rule: Rule) => transform((b) => api.action(b, { type: "savePayeeRule", rule }));
   const columns = useColumns("rules", { match: 240, payee: 240, category: 220 });
   const colWidths = [48, columns.widths.match, columns.widths.payee, columns.widths.category, null, 96];
-  const categoryName = (id: string | null) => (id ? (budget.categories.find((c) => c.id === id)?.name ?? t("Deleted category")) : "—");
+  const categoryName = (rule: Rule) => pairLabel(budget, rule.categoryId, rule.subcategoryId) ?? "—";
   return (
     <div className="rule-list">
       <section className="panel">
@@ -586,7 +649,7 @@ function RuleList({ budgetId = "", budget, edit, transform, undo }: Props) {
         <p className="help">
           {t("Rules apply to new transactions, whether imported from a bank file or entered by hand. A rule matches when the bank's payee contains its text, ignoring case and punctuation; when several match, the longest wins. It renames the payee and fills in the category if there's none: the rule's, or else the payee's default.")}
         </p>
-        <RuleEditor budgetId={budgetId} budget={budget} onSave={(rule) => edit((d) => void (d.payeeRules ??= []).push(rule))} />
+        <RuleEditor budgetId={budgetId} budget={budget} onSave={save} />
       </section>
       {pending > 0 && (
         <div className="rule-apply">
@@ -598,7 +661,7 @@ function RuleList({ budgetId = "", budget, edit, transform, undo }: Props) {
               { count: num(pending) },
             )}
           </span>
-          <button className="secondary" onClick={() => void reapply(pending)}>
+          <button className="secondary" onClick={() => shown && void reapply(shown)}>
             {tn(pending, "Apply to {count} transaction", "Apply to {count} transactions", { count: num(pending) })}
           </button>
         </div>
@@ -627,11 +690,8 @@ function RuleList({ budgetId = "", budget, edit, transform, undo }: Props) {
                         budget={budget}
                         initial={r}
                         onCancel={() => setEditing(null)}
-                        onSave={(rule) => {
-                          edit((d) => {
-                            const list = d.payeeRules ?? [];
-                            list[list.findIndex((x) => x.id === rule.id)] = rule;
-                          });
+                        onSave={async (rule) => {
+                          await save(rule);
                           setEditing(null);
                         }}
                       />
@@ -642,7 +702,7 @@ function RuleList({ budgetId = "", budget, edit, transform, undo }: Props) {
                     <td className="muted">{i + 1}</td>
                     <td>{t("“{match}”", { match: r.match })}</td>
                     <td>{r.payee || <span className="muted">{t("Keep the bank's name")}</span>}</td>
-                    <td>{categoryName(r.categoryId)}</td>
+                    <td>{categoryName(r)}</td>
                     <td aria-hidden />
                     <td className="row-actions">
                       <button className="icon-button" aria-label={t("Edit rule {number}", { number: i + 1 })} onClick={() => setEditing(r.id)}>
@@ -651,15 +711,16 @@ function RuleList({ budgetId = "", budget, edit, transform, undo }: Props) {
                       <button
                         className="icon-button"
                         aria-label={t("Delete rule {number}", { number: i + 1 })}
-                        onClick={() => {
-                          edit((d) => {
-                            d.payeeRules = (d.payeeRules ?? []).filter((x) => x.id !== r.id);
-                          });
-                          toast({
-                            message: t("Deleted the rule for “{match}”.", { match: r.match }),
-                            action: undo ? { label: t("Undo"), onClick: undo } : undefined,
-                          });
-                        }}
+                        onClick={() =>
+                          void transform((b) => api.action(b, { type: "deletePayeeRule", id: r.id })).then(
+                            () =>
+                              toast({
+                                message: t("Deleted the rule for “{match}”.", { match: r.match }),
+                                action: undo ? { label: t("Undo"), onClick: undo } : undefined,
+                              }),
+                            (e) => toast({ message: errorText(e), tone: "error" }),
+                          )
+                        }
                       >
                         <Trash2 size={14} />
                       </button>
