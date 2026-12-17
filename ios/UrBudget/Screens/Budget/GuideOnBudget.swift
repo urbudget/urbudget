@@ -23,7 +23,7 @@ struct GuideTipCard: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Hide tip")
             }
-            Text(text).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(amounts: text).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 16) {
                 Button(tip.action.label) { act(tip.action) }
                     .buttonStyle(.borderedProminent).controlSize(.small)

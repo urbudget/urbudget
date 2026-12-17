@@ -106,7 +106,7 @@ struct GuideJourneySummary: View {
                 .accessibilityLabel("Hide")
             }
             if let summary {
-                Text(summary).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(amounts: summary).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(16)
@@ -219,7 +219,7 @@ struct GuideCheckinSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(step.title).font(.body.weight(.semibold)).foregroundStyle(step.done ? Color.secondary : Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(detail).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(amounts: detail).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
                 if !step.done, step.action != nil || step.other != nil {
                     HStack(spacing: 16) {
                         if let action = step.action {

@@ -433,8 +433,8 @@ struct GuideExplainSection: View {
             .padding(.vertical, 2)
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(explanation.says.enumerated()), id: \.offset) { _, said in
-                    Text(Guide.phrase(said.text, amounts: said.amounts, months: said.months, shown: store.month,
-                                      money: { money($0, currency) }, monthName: Dates.monthName))
+                    Text(amounts: Guide.phrase(said.text, amounts: said.amounts, months: said.months, shown: store.month,
+                                               money: { money($0, currency) }, monthName: Dates.monthName))
                         .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 16) {
@@ -456,7 +456,7 @@ struct GuideExplainSection: View {
             Text(label).font(bold ? .body.weight(.semibold) : .subheadline).foregroundStyle(bold ? Color.primary : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Text(money(amount, currency)).font(bold ? .body.weight(.bold) : .subheadline).monospacedDigit()
+            Text(amounts: money(amount, currency)).font(bold ? .body.weight(.bold) : .subheadline).monospacedDigit()
                 .foregroundStyle(amount < 0 && bold ? Color.urNegative : Color.primary)
                 .lineLimit(1).layoutPriority(1)
         }

@@ -44,8 +44,11 @@ private struct AssignedBeingTyped: View {
     var currency: String
 
     var body: some View {
-        Text(pad.isSum ? AppLanguage.leftToRight(pad.display) : money(pad.cents ?? 0, currency))
+        // Hidden amounts (AmountPrivacy): the figure it opened with is masked; what's typed shows.
+        let masked = AmountPrivacy.shared.hidden && pad.fresh && (pad.cents ?? 0) != 0
+        Text(pad.isSum ? AppLanguage.leftToRight(pad.display) : masked ? AmountPrivacy.mask : Money.exact(pad.cents ?? 0, currency: currency))
             .font(.title3.weight(.heavy)).monospacedDigit().foregroundStyle(Color.urAccent)
+            .accessibilityLabel(masked ? Text("Amount hidden") : Text(verbatim: pad.isSum ? pad.display : Money.exact(pad.cents ?? 0, currency: currency)))
     }
 }
 
@@ -286,7 +289,7 @@ struct CategorySheet: View {
                         Text(category.text("name")).font(.title3.weight(.semibold)).multilineTextAlignment(.center).padding(.bottom, 4)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    Text(money(available, currency))
+                    Text(amounts: money(available, currency))
                         .font(.system(size: 32, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         .foregroundStyle(state.status == "zero" ? .primary : colors.ink)
                         .lineLimit(1).minimumScaleFactor(0.5)
@@ -298,7 +301,7 @@ struct CategorySheet: View {
                     Text(state.status == "negative" ? "Overspent" : state.status == "credit" ? "Overspent on a card" : payment ? "Set aside for the card" : "Available")
                         .foregroundStyle(Color.secondary)
                     if let words {
-                        Text(words.amount.map { "\(money($0, currency)) \(words.words)" } ?? words.words)
+                        Text(amounts: words.amount.map { "\(money($0, currency)) \(words.words)" } ?? words.words)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(state.status == "underfunded" ? Color.urWarning : state.eventually > 0 ? .secondary : Color.urPositive)
                             .padding(.top, 4)
@@ -308,7 +311,7 @@ struct CategorySheet: View {
                         if progress < 100, let period = total?["targetPeriod"], period.isObject {
                             let funded = money(period.long("funded"), currency)
                             let amount = money(period.long("total"), currency)
-                            Text("\(funded) of \(amount)").font(.subheadline).monospacedDigit().multilineTextAlignment(.center)
+                            Text(amounts: String(localized: "\(funded) of \(amount)")).font(.subheadline).monospacedDigit().multilineTextAlignment(.center)
                         }
                         TargetBar(progress: progress, status: state.status, optionalBalance: state.eventually > 0)
                             .frame(maxWidth: 220).accessibilityHidden(true)
@@ -330,7 +333,7 @@ struct CategorySheet: View {
                         if editingAssigned {
                             AssignedBeingTyped(pad: pad, currency: currency)
                         } else {
-                            Text(money(assigned, currency)).monospacedDigit().foregroundStyle(Color.urAccent)
+                            Text(amounts: money(assigned, currency)).monospacedDigit().foregroundStyle(Color.urAccent)
                                 .contentTransition(.numericText(value: Double(assigned)))
                                 .id(categoryId)
                             Image(systemName: "pencil").foregroundStyle(Color.urAccent)
@@ -473,9 +476,9 @@ struct CategorySheet: View {
         .animation(.snappy(duration: 0.25), value: editingAssigned)
     }
 
-    /// "+45.00", kept whole in right-to-left text.
+    /// "+45.00", kept whole in right-to-left text; the mask alone while amounts are hidden.
     private func plus(_ cents: Int64, _ currency: String) -> String {
-        AppLanguage.leftToRight("+" + money(cents, currency))
+        AmountPrivacy.shared.hidden ? AmountPrivacy.mask : AppLanguage.leftToRight("+" + money(cents, currency))
     }
 
     /// A keypad shortcut's label: what a Quick assign option would set Assigned to.
@@ -489,7 +492,7 @@ struct CategorySheet: View {
     }
 
     private func chip(_ text: String, _ action: @escaping () -> Void) -> some View {
-        Button(text, action: action)
+        Button(amounts: text, action: action)
             .font(.subheadline.weight(.semibold))
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
@@ -534,7 +537,7 @@ struct CategorySheet: View {
 }
 
 func moveRow(_ line: MoveLine, _ currency: String) -> some View {
-    ValueRow(title: line.what, value: AppLanguage.leftToRight((line.amount > 0 ? "+" : "") + money(line.amount, currency)),
+    ValueRow(title: line.what, value: Money.plus(line.amount, currency: currency),
              subtitle: line.detail ?? Dates.dayAndMonth(line.at), color: line.amount < 0 ? .urNegative : .primary)
 }
 
@@ -874,7 +877,7 @@ private struct TargetEditor: View {
                     Text("Money set aside").tag("setAside")
                 }
             } footer: {
-                Text(forecastTreatmentHelp(read, choice: treatment, currency: currency))
+                Text(amounts: forecastTreatmentHelp(read, choice: treatment, currency: currency))
             }
         } else if let read, !read.text("saved").isEmpty, read.flag("stale") || !read.text("suppressed").isEmpty {
             let stale = read.flag("stale")
@@ -885,7 +888,7 @@ private struct TargetEditor: View {
                     Button("Reset to Automatic") { treatment = "automatic" }
                 }
             } footer: {
-                Text(stale ? String(localized: "Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.")
+                Text(amounts: stale ? String(localized: "Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.")
                      : treatment == "automatic" ? String(localized: "Saving resets it to Automatic.")
                      : forecastTreatmentHelp(read, choice: treatment, currency: currency))
             }
@@ -1143,6 +1146,8 @@ private struct DeleteCategoryView: View {
     @State private var preview: (request: JSON, value: JSON)?
     /// The delete was refused as stale: the figures shown are a fresh reading to confirm again.
     @State private var changed = false
+    /// Hidden amounts (AmountPrivacy): the before-and-after figures show with this review's eye.
+    @State private var reveal = AmountReveal()
 
     var body: some View {
         let budget = store.budget ?? [:]
@@ -1296,9 +1301,14 @@ private struct DeleteCategoryView: View {
             figureRow(String(localized: "Overspending"), before.long("overspending"), after.long("overspending"), currency)
             figureRow(String(localized: "Set aside for card payments"), before.long("reserved"), after.long("reserved"), currency)
         } header: {
-            // Month and year, as Android's: a month in another year says which.
-            Text("Before and after, \(Dates.monthLabel(month.text("month")))")
+            HStack {
+                // Month and year, as Android's: a month in another year says which.
+                Text("Before and after, \(Dates.monthLabel(month.text("month")))")
+                Spacer()
+                AmountRevealButton(reveal: reveal).textCase(nil)
+            }
         }
+        .amountsRevealed(reveal.revealed)
     }
 
     private func figureRow(_ label: String, _ before: Int64, _ after: Int64, _ currency: String) -> some View {
@@ -1472,7 +1482,7 @@ private struct ActivitySpendingSection: View {
             Text("Spending by subcategory")
         } footer: {
             if let shown = spending.value, spending.current, shown.excluded != 0 {
-                Text("Activity also counts \(money(shown.excluded, currency)) moved to or from investments, which Spending leaves out.")
+                Text(amounts: String(localized: "Activity also counts \(money(shown.excluded, currency)) moved to or from investments, which Spending leaves out."))
             }
         }
         .heldStill(spending.held)
@@ -1490,7 +1500,7 @@ private struct ActivitySpendingSection: View {
                     if let about { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
                 }
                 Spacer(minLength: 10)
-                Text(money(amount, currency)).fontWeight(bold ? .semibold : .regular).monospacedDigit().lineLimit(1)
+                Text(amounts: money(amount, currency)).fontWeight(bold ? .semibold : .regular).monospacedDigit().lineLimit(1)
                 Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
             }
             .foregroundStyle(Color.primary)
