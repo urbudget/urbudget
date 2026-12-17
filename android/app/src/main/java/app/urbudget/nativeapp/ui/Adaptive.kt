@@ -285,14 +285,15 @@ internal val LocalSplitList = staticCompositionLocalOf<Split?> { null }
  * own cards mark where each ends, so there's no line between them.
  */
 @Composable
-internal fun ListDetail(list: @Composable () -> Unit, detail: @Composable () -> Unit, single: @Composable () -> Unit = list) {
+internal fun ListDetail(list: @Composable () -> Unit, detail: @Composable () -> Unit, single: @Composable () -> Unit = list, searchInList: Boolean = false) {
     val split = LocalSplitList.current
     if (split == null) single()
     else Row(Modifier.fillMaxSize()) {
-        // Search UrBudget is on the active browsing pane's bar: the detail's, not the list's beside it.
-        Box(Modifier.width(split.list).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(LocalSearchHere provides false) { list() } }
+        // Search UrBudget is on the browsing pane's bar only (Request 57): the detail's (a report beside
+        // its index), or the list's when the detail is a form or a hint ([searchInList], the register).
+        Box(Modifier.width(split.list).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(LocalSearchHere provides searchInList) { list() } }
         Spacer(Modifier.width(split.gap))
-        Box(Modifier.weight(1f).fillMaxHeight()) { detail() }
+        Box(Modifier.weight(1f).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(LocalSearchHere provides !searchInList) { detail() } }
     }
 }
 

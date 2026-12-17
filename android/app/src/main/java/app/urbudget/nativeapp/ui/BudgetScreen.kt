@@ -407,8 +407,10 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // to its side all along. The budget stays at one place in the layout, so it keeps its scroll.
     val split = LocalSplitList.current
     val docked = split != null && (openCategory != null || split.hinge)
-    // Four round buttons and the month with its arrows need a phone 400dp wide (the pane, beside a rail or hinge).
-    val helpInBar = (if (docked) split!!.list else windowWidth()) >= 400.dp
+    // One bar however narrow (Request 57): under 480dp (the pane, beside a rail or hinge) it's Views, the
+    // month and its arrows, ⋯ and Search UrBudget; the assistant goes into ⋯ and Help into Views.
+    val compactBar = (if (docked) split!!.list else windowWidth()) < 480.dp
+    val helpInBar = !compactBar
     @Composable
     fun categorySheet(id: String) = key(id) {
         val category = remember(budget, id) { budget.row("categories", id) }
@@ -423,9 +425,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     Box(if (docked) Modifier.width(split!!.list).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
     // The bar floats over the list, glass once categories have scrolled under it.
     GlassTop(Modifier.widthIn(max = if (docked) Dp.Infinity else ReadableWidth).fillMaxSize(), top = {
-        // One bar however narrow (Request 57): Views, the month and its arrows, ⋯ and Search UrBudget. A
-        // phone's width moves the assistant into ⋯ and Help into Views, so Search is never the one to go.
-        val compactBar = (if (docked) split!!.list else windowWidth()) < 480.dp
+        // A phone's width moves the assistant into ⋯ and Help into Views, so Search is never the one to go.
         CompositionLocalProvider(LocalCompactBar provides compactBar) {
         PhoneTopBar(leading = {
             Box {
@@ -440,8 +440,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                     addCategory = { adding = "" }, addGroup = { addingGroup = true }, arrange = { arranging = ArrangeStart() }, planMonth = { planning = true },
                     checkin = guide?.let { { it.checkin = true } }, help = if (helpInBar) null else guide?.let { { it.help = PageHelp.BUDGET } })
             }
-            // Its help, balancing the two buttons at the bar's other end, either side of the month. A narrow
-            // phone hasn't the room for it beside the month's arrows: it's in the Views menu there.
+            // Its help, balancing the buttons at the bar's other end, either side of the month. A compact
+            // bar hasn't the room for it beside the month's arrows and Search: it's in the Views menu there.
             if (helpInBar) PageHelpButton(PageHelp.BUDGET)
         }, center = { MonthSwitcher(shownMonth, month, onMonth) }, actions = bar)
         }

@@ -628,7 +628,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     }
     val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }
     // On a large screen the register is the list, and a transaction opens beside it (the app puts the form there).
-    ListDetail(detail = { RegisterPaneHint() }, list = { Box(Modifier.fillMaxSize()) {
+    ListDetail(searchInList = true, detail = { RegisterPaneHint() }, list = { Box(Modifier.fillMaxSize()) {
         // The bar, and the search under it while it's open, float over the register, glass once transactions have scrolled under them.
         GlassTop(Modifier.fillMaxSize(), top = {
             // A selection's bar takes the title bar's place with a fade, keeping the count it last had as it goes.
