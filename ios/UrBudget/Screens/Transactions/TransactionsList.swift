@@ -507,7 +507,9 @@ struct TransactionsList: View {
     /// The title, or how many are selected while selecting.
     /// On a phone an account's or a category's register keeps its bar's room for its name: its
     /// search is in the filter menu.
-    private var searchInMenu: Bool { widthClass == .compact && !tabRoot }
+    /// Searching these transactions is in the sliders menu ("Search and filter transactions"), so the
+    /// bar's one magnifier is Search UrBudget's (Request 57).
+    private var searchInMenu: Bool { true }
 
     private var screenTitle: String {
         selecting ? String(localized: "\(selected.count) selected", locale: .app) : title

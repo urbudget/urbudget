@@ -10,6 +10,8 @@ struct SearchSheet: View {
     @Environment(BudgetStore.self) private var store
     @FocusState private var fieldFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Waiting for a first page, or a group still loading, has lasted a moment: only then a spinner.
+    @State private var slow = false
 
     private var session: SearchSession { host.session }
 
@@ -29,6 +31,7 @@ struct SearchSheet: View {
         .background(Color.groupedBackground)
         // Covered while the app isn't in front (the app switcher's picture), whatever the masking.
         .overlay { if session.covered { SearchCover() } }
+        .whenSlow(waiting, $slow)
         .onAppear { fieldFocused = true }
         // ⌘K again focuses the field; Escape closes.
         .background {
@@ -129,9 +132,17 @@ struct SearchSheet: View {
             } else if let page = session.page {
                 results(page)
             } else {
-                Section { ProgressView().frame(maxWidth: .infinity, minHeight: 60).accessibilityLabel(Text("Searching")) }
+                // Says nothing for a quick reply, then the shared row once it's slow.
+                Section { if slow { ProgressRow("Searching…") } }
             }
         }
+    }
+
+    /// Something asked for hasn't come: the first page, or a group the page says is loading.
+    private var waiting: Bool {
+        let asked = !(session.text.isEmpty && session.link == nil && session.chips.isEmpty)
+        guard let page = session.page else { return asked }
+        return page.groups.contains { $0.state == .loading }
     }
 
     /// Before typing: where to go from here, and the contextual explanation where there's one.
@@ -257,7 +268,7 @@ struct SearchSheet: View {
                     .id(hit.key)
             }
             if group.state == .loading {
-                HStack { ProgressView(); Text("Searching…").foregroundStyle(Color.secondary) }.accessibilityElement(children: .combine)
+                if slow { ProgressRow("Searching…") }
             } else if group.state == .unavailable {
                 Text("Can't be searched right now").foregroundStyle(Color.secondary)
             }
@@ -470,8 +481,16 @@ struct SearchBarButton: ToolbarContent {
     var categoryId: String? = nil
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .trailingBar) {
-            SearchLauncher(page: page, accountId: accountId, categoryId: categoryId)
+        if #available(iOS 27.0, *) {
+            // Pinned: when the bar runs out of room (an iPad's bar beside its tabs) the page's other
+            // items overflow first and the magnifier stays the outermost trailing item.
+            ToolbarItem(placement: .topBarPinnedTrailing) {
+                SearchLauncher(page: page, accountId: accountId, categoryId: categoryId)
+            }
+        } else {
+            ToolbarItem(placement: .trailingBar) {
+                SearchLauncher(page: page, accountId: accountId, categoryId: categoryId)
+            }
         }
     }
 }

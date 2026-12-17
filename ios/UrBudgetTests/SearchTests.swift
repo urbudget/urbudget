@@ -81,6 +81,22 @@ final class SearchRoutesTests: XCTestCase {
         gone.accountId = "closed-elsewhere"
         XCTAssertEqual(SearchResultPage.register(.account, args: gone, budget: budget).account, "")
     }
+
+    /// A Needs-a-category count opens exactly what was counted: its ids, or the chip with a
+    /// range ending on its day (the matcher's `categorization` term covers every date, ad962d95).
+    func testNeedsCategoryCountOpensWhatWasCounted() {
+        var ids = SearchDestinationArgs()
+        ids.transactionIds = ["a", "b"]
+        let counted = SearchResultPage.register(.needsCategory, args: ids, budget: nil)
+        XCTAssertEqual(counted.category, NeedsCategory)
+        XCTAssertEqual(counted.scope, ["a", "b"])
+        var day = SearchDestinationArgs()
+        day.to = "2026-12-17"
+        let through = SearchResultPage.register(.needsCategory, args: day, budget: nil)
+        XCTAssertEqual(through.through, "2026-12-17")
+        XCTAssertEqual(through.from, "")
+        XCTAssertNil(through.scope)
+    }
 }
 
 @MainActor

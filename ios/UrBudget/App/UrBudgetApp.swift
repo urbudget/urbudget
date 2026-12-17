@@ -173,13 +173,24 @@ struct RootView: View {
         // row's Related links. Debug builds only; nothing is kept.
         .task(id: store.budget != nil) {
             let defaults = UserDefaults.standard
-            guard store.budget != nil, let text = defaults.string(forKey: "searchOpen") else { return }
+            guard store.budget != nil else { return }
+            // `-searchGo <key>` follows a destination as a result row would (Close then returns).
+            if let key = defaults.string(forKey: "searchGo") {
+                try? await Task.sleep(for: .seconds(3))
+                search.open(page: "budget")
+                try? await Task.sleep(for: .seconds(2))
+                search.open(SearchDestinationWire(key: key))
+                return
+            }
+            guard let text = defaults.string(forKey: "searchOpen") else { return }
             try? await Task.sleep(for: .seconds(3))
             search.open(page: "budget", text: text == "-" ? "" : text)
             if let scope = defaults.string(forKey: "searchScope").flatMap(SearchScope.init(rawValue:)) { search.session.scope = scope }
-            guard defaults.bool(forKey: "searchRelated") else { return }
             try? await Task.sleep(for: .seconds(2))
-            let rows = (search.session.page?.groups.flatMap(\.hits) ?? [])
+            // The keyboard goes, so a capture shows the results.
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            guard defaults.bool(forKey: "searchRelated") else { return }
+            let rows = [search.session.page?.best].compactMap { $0 } + (search.session.page?.groups.flatMap(\.hits) ?? [])
             if let row = rows.first(where: { !$0.related.isEmpty }) { search.session.toggleRelated(row.key) }
         }
         #endif
