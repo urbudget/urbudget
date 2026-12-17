@@ -1144,6 +1144,20 @@ tr.muted td {
 .reimburse-money > .form-grid {
   margin: 0;
 }
+/* A new debt's balance: owed or a positive balance, and the balance it starts at (AccountForm). */
+.balance-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+}
+.balance-mode > .segmented {
+  margin-bottom: 0;
+}
+.balance-mode > .num {
+  font-size: 12.5px;
+}
 .reimburse-hint {
   margin: 0;
   color: var(--text-2);

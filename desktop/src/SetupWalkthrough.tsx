@@ -209,7 +209,7 @@ const typedCash = (rows: AccountRow[], decimal: NumberFormat["decimal"]) =>
 /** The typed cards that owe something. */
 const typedCards = (rows: AccountRow[], decimal: NumberFormat["decimal"]): Card[] =>
   rows
-    .filter((row) => isCard(row.type) && row.name.trim())
+    .filter((row) => isCard(row.type) && row.name.trim() && row.mode !== "positive")
     .map((row) => ({ name: row.name.trim(), owed: sizeCents(row.balance, decimal) }))
     .filter((card) => card.owed > 0);
 const fixedCash = (fixed: FixedAccount[]) => fixed.filter((a) => !isCard(a.type)).reduce((sum, a) => sum + a.balance, 0);
@@ -271,8 +271,23 @@ function AccountRows({
               ))}
             </select>
             <span className="setup-cell">
-              <MoneyInput label={isCard(row.type) ? t("What you owe") : t("Today's balance")} value={row.balance} onChange={(balance) => change(i, { balance })} format={format} />
-              {isCard(row.type) && <small>{t("What you owe")}</small>}
+              <MoneyInput
+                label={isCard(row.type) ? (row.mode === "positive" ? t("Positive balance") : t("What you owe")) : t("Today's balance")}
+                value={row.balance}
+                // A card's is typed as its size: a pasted minus means owed (accounts.ts signedOpening).
+                onChange={(balance) => change(i, isCard(row.type) && /^\s*[-−]/.test(balance) ? { balance: balance.replace(/^\s*[-−]\s*/, ""), mode: "owed" } : { balance })}
+                format={format}
+              />
+              {isCard(row.type) && (
+                <span className="segmented small" role="radiogroup" aria-label={t("Today's balance")}>
+                  <button type="button" role="radio" aria-checked={row.mode !== "positive"} className={row.mode !== "positive" ? "selected" : ""} onClick={() => change(i, { mode: "owed" })}>
+                    {t("Money owed")}
+                  </button>
+                  <button type="button" role="radio" aria-checked={row.mode === "positive"} className={row.mode === "positive" ? "selected" : ""} onClick={() => change(i, { mode: "positive" })}>
+                    {t("Positive balance")}
+                  </button>
+                </span>
+              )}
             </span>
             <button
               type="button"

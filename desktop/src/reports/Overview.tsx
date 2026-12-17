@@ -11,6 +11,7 @@ import { forecastLine, projection, useForecast, warmForecast } from "./Forecast"
 import { holdingAccounts, usePortfolio, warmPortfolio } from "./portfolio";
 import { SERIES, fmt, signed, sum, type ReportData } from "./shared";
 import { openingNetWorth } from "./Wealth";
+import { purchaseEligible } from "../accounts";
 
 /** A report as its card names it. */
 export type Card<K extends string> = { id: K; label: string; question: string; icon: LucideIcon };
@@ -22,7 +23,7 @@ const AHEAD = 6;
 /** The accounts the overview's own cards are of: investments' with holdings, the forecast's budget accounts. */
 const cardAccounts = (budget: Budget, hidden: Set<string>) => ({
   invested: holdingAccounts(budget).map((a) => a.id),
-  spendable: chosen(hidden, budget.accounts.filter((a) => !a.archived && a.kind !== "tracking").map((a) => a.id)),
+  spendable: chosen(hidden, budget.accounts.filter(purchaseEligible).map((a) => a.id)),
 });
 
 /** Works out ahead what the overview's investments and forecast cards read (Reports' warmReports). */

@@ -60,9 +60,9 @@ it("reads the answers in the draft's own number format, and only as far as the s
     dateFormat: "dmy",
     // The row without a name isn't an account; a balance that doesn't read counts as none.
     accounts: [
-      { name: "Giro", type: "checking", balance: 123450 },
-      { name: "Karte", type: "creditCard", balance: 9990 },
-      { name: "Bar", type: "cash", balance: 0 },
+      { name: "Giro", type: "checking", balance: 123450, balanceMode: "signed" },
+      { name: "Karte", type: "creditCard", balance: 9990, balanceMode: "owed" },
+      { name: "Bar", type: "cash", balance: 0, balanceMode: "signed" },
     ],
   });
   expect(answersOf(typed, 2)).toEqual(early);
@@ -206,8 +206,8 @@ it("reads what's owed on a card, a month's cost and income by their size, typed 
   const answers = answersOf(typed, 3);
   // A checking account can be overdrawn: its sign stays.
   expect(answers.accounts).toEqual([
-    { name: "Giro", type: "checking", balance: -5000 },
-    { name: "Karte", type: "creditCard", balance: 30000 },
+    { name: "Giro", type: "checking", balance: -5000, balanceMode: "signed" },
+    { name: "Karte", type: "creditCard", balance: 30000, balanceMode: "owed" },
   ]);
   expect(answers.amounts).toEqual([{ category: "0.0", amount: 80000, period: "month" }]);
   expect(answers.expectedIncome).toBe(250000);

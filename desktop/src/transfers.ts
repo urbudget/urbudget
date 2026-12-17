@@ -1,4 +1,5 @@
 import type { Account } from "./types";
+import { onBudget } from "./accounts";
 import { t } from "./i18n";
 
 /** How a transfer reads from one of its two accounts. */
@@ -18,7 +19,7 @@ export type TransferView = {
  * account sees it: negative when money leaves it. Null when it isn't a transfer.
  */
 export function transferView(
-  accounts: Map<string, Pick<Account, "name" | "kind">>,
+  accounts: Map<string, Pick<Account, "name" | "kind" | "onBudget">>,
   self: string | null | undefined,
   peer: string | null | undefined,
   amount: number,
@@ -27,8 +28,11 @@ export function transferView(
   const other = accounts.get(peer);
   const mine = self ? accounts.get(self) : undefined;
   const direction = amount < 0 ? "to" : "from";
+  // Both in the budget (accounts.ts), as a card payment is.
+  const budgeted = (a?: Pick<Account, "kind" | "onBudget">) => !!a && onBudget(a as Account);
   const card =
-    direction === "to" ? other?.kind === "credit" && mine?.kind === "cash" : mine?.kind === "credit" && other?.kind === "cash";
+    budgeted(mine) && budgeted(other) &&
+    (direction === "to" ? other?.kind === "credit" && mine?.kind === "cash" : mine?.kind === "credit" && other?.kind === "cash");
   const name = other?.name ?? t("another account");
   const label = direction === "to" ? t("To: {account}", { account: name }) : t("From: {account}", { account: name });
   return { account: peer, peer: name, direction, card, label };

@@ -21,6 +21,7 @@ import { NEEDS_CATEGORY } from "./uncategorized";
 import { groupNames } from "./categories";
 import { HeaderSlot, PageHidden, Placeholder, PageProgress, Popover, Tabs, useBack, useKeptRoom, usePageData, useToast, warmPage, type WarmOptions } from "./ui";
 import { today, type Budget } from "./types";
+import { reportGroupOf } from "./accounts";
 import type { RegisterFilter } from "./Register";
 import { OTHER, SERIES, firstDay, fmt, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
 import { TransactionsDialog, type LineQuery } from "./reports/TransactionsDialog";
@@ -245,14 +246,17 @@ const readFigures = (budget: Budget, key: string) => (signal: AbortSignal) =>
 
 /** The accounts reports can cover, in their groups, before the groups' names are put in the language in use. */
 function accountGroupsOf(budget: Budget, investing: boolean, forecasting: boolean, held: Set<string>) {
-  return [
-    { name: msg("Budget"), items: budget.accounts.filter((a) => !a.archived && a.kind !== "tracking") },
-    { name: msg("Tracking"), items: budget.accounts.filter((a) => !a.archived && a.kind === "tracking") },
-    { name: msg("Closed"), items: budget.accounts.filter((a) => a.archived) },
-  ]
+  // By budget membership (accounts.ts), not the sidebar's sections: an account set outside the
+  // budget is with Tracking, and the forecast keeps the Budget group by its id.
+  return ([
+    { id: "budget", name: msg("Budget") },
+    { id: "tracking", name: msg("Tracking") },
+    { id: "closed", name: msg("Closed") },
+  ] as const)
+    .map((g) => ({ ...g, items: budget.accounts.filter((a) => reportGroupOf(a) === g.id) }))
     // The forecast is of budget accounts, and the investment views of accounts with holdings.
     .map((g) => ({ ...g, items: g.items.filter((a) => !investing || held.has(a.id)) }))
-    .filter((g) => g.items.length && (!forecasting || g.name === "Budget"));
+    .filter((g) => g.items.length && (!forecasting || g.id === "budget"));
 }
 
 /** Groups that can hold spending, in budget order, with spending that has no category as its own group. */

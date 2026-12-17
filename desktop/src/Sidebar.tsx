@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Archive, ArchiveRestore, ArrowDown, ArrowLeftRight, ArrowUp, ChartColumn, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsUpDown, Download, FileUp, FolderOpen, GraduationCap, Info, Landmark, LayoutGrid, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Tags } from "lucide-react";
 import { Menu, Reveal, startEdge, useChanged, useContextMenu, usePageData, useToast, type MenuItem } from "./ui";
-import { accountType, inNetWorth, typeName } from "./accounts";
+import { accountType, inNetWorth, inOrder, moveWithinSection, NAV_SECTIONS, navSection, typeName, type NavSection } from "./accounts";
 import { uncategorizedCounts } from "./uncategorized";
 import { api, type BudgetListing } from "./bridge";
 import { formatDate, money, tone } from "./format";
@@ -207,7 +207,21 @@ function NavItem({
   );
 }
 
-type Section = { key: "budget" | "tracking" | "closed"; name: string; accounts: Account[] };
+type Section = { key: NavSection; name: string; accounts: Account[] };
+
+/**
+ * The sections folded away, by budget. The first read of a budget folded under the old single
+ * Budget section folds both Cash and Credit, once; from then on only the new key is read.
+ */
+export function foldedSections(budgetId: string): Set<string> {
+  const key = `lb:sidebar:sections:v2:${budgetId}`;
+  const saved = store.get(key);
+  if (saved) return new Set(JSON.parse(saved) as string[]);
+  const old = JSON.parse(store.get(`lb:sidebar:sections:${budgetId}`) ?? '["closed"]') as string[];
+  const folded = old.flatMap((k) => (k === "budget" ? ["cash", "credit"] : [k]));
+  store.set(key, JSON.stringify(folded));
+  return new Set(folded);
+}
 
 export function Sidebar({
   budget,
@@ -226,6 +240,7 @@ export function Sidebar({
   onSync,
   onSyncDetails,
   onLoan,
+  onSetArchived,
   onSwitchBudget,
   onNewBudget,
   onManageBudgets,
@@ -251,6 +266,8 @@ export function Sidebar({
   onSyncDetails?: (a: Account) => void;
   /** A debt's loan details and payoff planner (LoanHeader.tsx). */
   onLoan?: (a: Account) => void;
+  /** Closes or reopens an account as one change (accounts.rs `update`); left out, a plain edit. */
+  onSetArchived?: (a: Account, archived: boolean) => Promise<void>;
   onSwitchBudget: (id: string) => void;
   onNewBudget: () => void;
   /** An import in progress, by the account it's into: a way back to it. */
@@ -259,13 +276,11 @@ export function Sidebar({
 }) {
   const toast = useToast();
   const { collapsed } = layout;
-  const sectionKey = `lb:sidebar:sections:${budgetId}`;
-  const [closedSections, setClosedSections] = useState<Set<string>>(
-    () => new Set(JSON.parse(store.get(sectionKey) ?? '["closed"]') as string[]),
-  );
+  const sectionKey = `lb:sidebar:sections:v2:${budgetId}`;
+  const [closedSections, setClosedSections] = useState<Set<string>>(() => foldedSections(budgetId));
   useEffect(() => {
-    setClosedSections(new Set(JSON.parse(store.get(sectionKey) ?? '["closed"]') as string[]));
-  }, [sectionKey]);
+    setClosedSections(foldedSections(budgetId));
+  }, [budgetId]);
   const toggleSection = (key: string) =>
     setClosedSections((s) => {
       const next = new Set(s);
@@ -284,32 +299,35 @@ export function Sidebar({
     () => uncategorizedCounts(budget).byAccount,
     [budget.transactions, budget.accounts, budget.categories],
   );
-  const sections: Section[] = [
-    { key: "budget", name: t("Budget"), accounts: budget.accounts.filter((a) => !a.archived && a.kind !== "tracking") },
-    { key: "tracking", name: t("Tracking"), accounts: budget.accounts.filter((a) => !a.archived && a.kind === "tracking") },
-    { key: "closed", name: t("Closed"), accounts: budget.accounts.filter((a) => a.archived) },
-  ];
+  // Cash, Credit, Tracking, then Closed, each in the one saved order (accounts.ts).
+  const sections: Section[] = NAV_SECTIONS.map((s) => ({
+    key: s.key,
+    name: t(s.name),
+    accounts: budget.accounts.filter((a) => navSection(a) === s.key),
+  }));
 
-  const [drag, setDrag] = useState<{ id: string; section: string } | null>(null);
+  // A drag remembers its section's order as it began, so a drop onto an order changed since
+  // (by sync, or another window) is refused rather than applied to the wrong places.
+  const [drag, setDrag] = useState<{ id: string; section: string; shown: string[] } | null>(null);
   const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
-  const move = (id: string, target: string, after: boolean) => {
-    if (id === target) return;
+  const move = (id: string, target: string, after: boolean, shown?: string[]) => {
+    if (!moveWithinSection(budget.accounts, id, target, after, shown)) return;
     edit((d) => {
-      const moving = d.accounts.find((a) => a.id === id)!;
-      const rest = d.accounts.filter((a) => a.id !== id);
-      const index = rest.findIndex((a) => a.id === target) + (after ? 1 : 0);
-      rest.splice(index, 0, moving);
-      d.accounts = rest;
+      // Only the section's own places change; an account in another section never moves.
+      const ids = moveWithinSection(d.accounts, id, target, after, shown);
+      if (ids) d.accounts = inOrder(d.accounts, ids);
     });
   };
   const step = (a: Account, list: Account[], delta: number) => {
     const neighbour = list[list.indexOf(a) + delta];
-    if (neighbour) move(a.id, neighbour.id, delta > 0);
+    if (neighbour) move(a.id, neighbour.id, delta > 0, list.map((x) => x.id));
   };
   const setClosed = (a: Account, archived: boolean) => {
-    edit((d) => {
-      d.accounts.find((x) => x.id === a.id)!.archived = archived;
-    });
+    if (onSetArchived) void onSetArchived(a, archived);
+    else
+      edit((d) => {
+        d.accounts.find((x) => x.id === a.id)!.archived = archived;
+      });
     const balance = balances.get(a.id)?.balance ?? 0;
     toast({
       message: archived
@@ -320,9 +338,11 @@ export function Sidebar({
       action: {
         label: t("Undo"),
         onClick: () =>
-          edit((d) => {
-            d.accounts.find((x) => x.id === a.id)!.archived = !archived;
-          }),
+          onSetArchived
+            ? void onSetArchived(a, !archived)
+            : edit((d) => {
+                d.accounts.find((x) => x.id === a.id)!.archived = !archived;
+              }),
       },
     });
   };
@@ -357,7 +377,7 @@ export function Sidebar({
     onDragStart: (e: DragEvent) => {
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", a.id);
-      setDrag({ id: a.id, section: section.key });
+      setDrag({ id: a.id, section: section.key, shown: section.accounts.map((x) => x.id) });
     },
     onDragOver: (e: DragEvent) => {
       if (!drag || drag.section !== section.key || drag.id === a.id) return;
@@ -367,7 +387,7 @@ export function Sidebar({
     },
     onDrop: (e: DragEvent) => {
       e.preventDefault();
-      if (drag && drop) move(drag.id, drop.id, drop.after);
+      if (drag && drop) move(drag.id, drop.id, drop.after, drag.shown);
       setDrag(null);
       setDrop(null);
     },

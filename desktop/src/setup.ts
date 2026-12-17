@@ -3,7 +3,7 @@
 // budget, whether it shows the setup card and what was chosen on the last step. The engine
 // builds the budget from the answers (setup.rs); nothing here decides what a budget holds.
 import type { FormatValue } from "./BudgetFormatFields";
-import { cardPaymentCategory } from "./accounts";
+import { cardPaymentCategory, signedOpening, type BalanceMode } from "./accounts";
 import { groupNames } from "./categories";
 import { evaluateAmount, numberFormatFor, type DateFormat, type NumberFormat } from "./format";
 import { msg } from "./i18n";
@@ -15,7 +15,13 @@ import { id, type Account, type Budget, type BudgetTemplate, type Category } fro
 export const SETUP_ACCOUNT_TYPES = ["checking", "savings", "cash", "creditCard"] as const;
 export type SetupAccountType = (typeof SETUP_ACCOUNT_TYPES)[number];
 /** An account as typed: the balance is text until the budget is made. */
-export type AccountRow = { name: string; type: SetupAccountType; balance: string };
+export type AccountRow = {
+  name: string;
+  type: SetupAccountType;
+  balance: string;
+  /** A card's balance is owed (the default) or a positive balance: either way typed as its size. */
+  mode?: "owed" | "positive";
+};
 /** What a category costs, as typed, for a month or for a year. */
 export type AmountEntry = { amount: string; yearly?: boolean };
 /** How spending will keep arriving: typed in, from the bank's file, or from a bank connection. */
@@ -42,7 +48,8 @@ export type SetupAnswers = {
   currency: string;
   numberFormat?: NumberFormat;
   dateFormat?: DateFormat;
-  accounts: { name: string; type: SetupAccountType; balance: number }[];
+  /** `balanceMode` says what `balance` means (accounts.rs signed_opening): sent with every row. */
+  accounts: { name: string; type: SetupAccountType; balance: number; balanceMode?: BalanceMode }[];
   template?: string | null;
   leftOut?: string[];
   added?: string[];
@@ -137,9 +144,11 @@ export function looseCents(text: string, decimal: NumberFormat["decimal"]): numb
 export function sizeCents(text: string, decimal: NumberFormat["decimal"]): number {
   return Math.abs(looseCents(text, decimal));
 }
-/** A typed account's balance: a card's is what's owed, whatever its sign; others as typed. */
+/** A typed account's balance: a card's is its size, whatever its sign; others as typed. */
 const rowBalance = (row: AccountRow, decimal: NumberFormat["decimal"]) =>
   row.type === "creditCard" ? sizeCents(row.balance, decimal) : looseCents(row.balance, decimal);
+/** What a typed balance means: a card's is owed unless said to be a positive balance; others are signed. */
+export const rowMode = (row: AccountRow): BalanceMode => (row.type === "creditCard" ? (row.mode ?? "owed") : "signed");
 
 /** A year's amount as its monthly target, rounded up so twelve months cover it (setup.rs). */
 export const monthly = (cents: number, yearly?: boolean) => (yearly ? Math.ceil(cents / 12) : cents);
@@ -158,7 +167,7 @@ export function answersOf(draft: SetupDraft, step: number = draft.step): SetupAn
     dateFormat: draft.format.dateFormat,
     accounts: draft.accounts
       .filter((row) => row.name.trim())
-      .map((row) => ({ name: row.name.trim(), type: row.type, balance: rowBalance(row, decimal) })),
+      .map((row) => ({ name: row.name.trim(), type: row.type, balance: rowBalance(row, decimal), balanceMode: rowMode(row) })),
   };
   if (step < 3) return answers;
   const income = sizeCents(draft.income, decimal);
@@ -276,15 +285,14 @@ export function addAccounts(draft: Budget, rows: AccountRow[], decimal: NumberFo
     if (!row.name.trim()) continue;
     const card = row.type === "creditCard";
     const typed = typedCents(row.balance, decimal) ?? 0;
-    // A card's is what's owed, whatever its sign.
-    const balance = card ? Math.abs(typed) : typed;
     const account: Account = {
       id: id(),
       name: row.name.trim(),
       kind: card ? "credit" : "cash",
       accountType: row.type,
       onBudget: true,
-      openingBalance: card ? -balance : balance,
+      // A card's is owed or a positive balance, whatever its typed sign (accounts.ts).
+      openingBalance: signedOpening(typed, rowMode(row)),
       archived: false,
     };
     draft.accounts.push(account);

@@ -10,6 +10,7 @@ import { frequencies } from "./Planning";
 import { payeeHabits } from "./payees";
 import { keyLabel, os } from "./platform";
 import { msg, t, tn } from "./i18n";
+import { purchaseAccount } from "./accounts";
 
 /** The flags and their colors' names (translate a name with t() when showing it). */
 export const FLAGS: [string, string][] = [
@@ -186,7 +187,8 @@ export function TransactionEditor({
   const startAmount = initial ? (reverse ? -initial.amount : initial.amount) : 0;
   const [draftId, setDraftId] = useState(() => initial?.id ?? id());
   const [account, setAccount] = useState(
-    reverse ? accountId : (initial?.accountId ?? (all ? (accounts[0]?.id ?? "") : accountId)),
+    // In All transactions, a new one starts in the first budget account, Cash then Credit (accounts.ts).
+    reverse ? accountId : (initial?.accountId ?? (all ? (purchaseAccount(budget.accounts) ?? "") : accountId)),
   );
   const [date, setDate] = useState(initial?.date ?? today());
   const [transfer, setTransfer] = useState<string | null>(startTransfer);
@@ -670,6 +672,7 @@ export function TransactionEditor({
       {all && (
         <span role="cell" data-field="Account">
           <select aria-label={t("Account")} value={account} onChange={(e) => setAccount(e.target.value)} disabled={reverse}>
+            {!account && <option value="">{t("Choose an account.")}</option>}
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}

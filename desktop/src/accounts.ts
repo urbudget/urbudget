@@ -1,10 +1,11 @@
-import { id, type Account, type Category } from "./types";
+import { id, type Account, type Budget, type Category } from "./types";
 import { msg, t } from "./i18n";
 
-/** Account types: budget accounts, then tracking assets and liabilities. The type sets the kind. */
+/** Account types: cash and credit accounts, then tracking assets and liabilities. The type sets the
+ * kind; the first two groups are named as the sidebar's sections are. */
 export const ACCOUNT_TYPES: { group: string; kind: Account["kind"]; types: [string, string][] }[] = [
   {
-    group: msg("Budget accounts"),
+    group: msg("Cash"),
     kind: "cash",
     types: [
       ["checking", msg("Checking")],
@@ -13,7 +14,7 @@ export const ACCOUNT_TYPES: { group: string; kind: Account["kind"]; types: [stri
     ],
   },
   {
-    group: msg("Budget accounts"),
+    group: msg("Credit"),
     kind: "credit",
     types: [
       ["creditCard", msg("Credit card")],
@@ -109,4 +110,162 @@ export const creditLimitOf = (a: Account) =>
 export function creditLeft(a: Account, balance: number): number | undefined {
   const limit = creditLimitOf(a);
   return limit === undefined ? undefined : limit + balance;
+}
+
+// ---------- What an account is for (brief 02; accounts.rs is the reference) ----------
+
+/** Whether the account's money is in the budget: cash or credit, unless set outside it. */
+export const onBudget = (a: Account) => a.kind !== "tracking" && a.onBudget !== false;
+/** Where the sidebar lists an account: Closed when archived, else by its stored kind. */
+export type NavSection = "cash" | "credit" | "tracking" | "closed";
+export const NAV_SECTIONS: { key: NavSection; name: string }[] = [
+  { key: "cash", name: msg("Cash") },
+  { key: "credit", name: msg("Credit") },
+  { key: "tracking", name: msg("Tracking") },
+  { key: "closed", name: msg("Closed") },
+];
+export const navSection = (a: Account): NavSection => (a.archived ? "closed" : a.kind);
+/** An open account whose money is in the budget: where an ordinary purchase can start. */
+export const purchaseEligible = (a: Account) => !a.archived && onBudget(a);
+/** An account a card can be paid from: open, cash and in the budget. */
+export const paymentSource = (a: Account) => purchaseEligible(a) && a.kind === "cash";
+/** A card the payment shortcut can pay: open, credit, in the budget and with its payment category. */
+export const cardDestination = (b: Pick<Budget, "categories">, a: Account) =>
+  purchaseEligible(a) && a.kind === "credit" && b.categories.some((c) => c.paymentAccountId === a.id);
+/** Whether the account has saved loan details. */
+export const hasTerms = (b: Pick<Budget, "loans">, accountId: string) => (b.loans ?? []).some((l) => l.accountId === accountId);
+/**
+ * Whether the account offers loan details: a tracked debt of a loan type, or any account with
+ * details saved already. An imported tracking card or line of credit has none, and a negative
+ * balance alone never makes a loan.
+ */
+export const loanCapable = (b: Pick<Budget, "loans">, a: Account, balance?: number) =>
+  hasTerms(b, a.id) || (a.kind === "tracking" && isLoanType(accountType(a, balance)));
+
+/**
+ * The saved account order with `id` moved next to `neighbour` (after it when `after`), changing
+ * only the places its own section's accounts hold. Null when it isn't a move: another section, an
+ * unknown account, itself, no change, or (with `shown`) a section whose order has changed since the
+ * move began.
+ */
+export function moveWithinSection(accounts: Account[], id: string, neighbour: string, after: boolean, shown?: string[]): string[] | null {
+  if (id === neighbour) return null;
+  const moving = accounts.find((a) => a.id === id);
+  const next = accounts.find((a) => a.id === neighbour);
+  if (!moving || !next || navSection(moving) !== navSection(next)) return null;
+  const home = navSection(moving);
+  const slots = accounts.flatMap((a, i) => (navSection(a) === home ? [i] : []));
+  const current = slots.map((i) => accounts[i].id);
+  if (shown && (shown.length !== current.length || shown.some((x, i) => x !== current[i]))) return null;
+  const order = current.filter((x) => x !== id);
+  order.splice(order.indexOf(neighbour) + (after ? 1 : 0), 0, id);
+  if (order.every((x, i) => x === current[i])) return null;
+  const ids = accounts.map((a) => a.id);
+  slots.forEach((slot, i) => (ids[slot] = order[i]));
+  return ids;
+}
+/** `accounts` in the order `ids` gives (from moveWithinSection). */
+export const inOrder = (accounts: Account[], ids: string[]) => ids.map((x) => accounts.find((a) => a.id === x)!);
+
+/** What a new transaction already says about its account, strongest first. */
+export type PurchaseContext = {
+  /** The transaction being edited: it keeps its account, whatever it is. */
+  existing?: string;
+  /** A restored draft's account. */
+  draft?: string;
+  /** An explicit register, widget, import or payment the form was opened for. */
+  scope?: string;
+  /** The account the last transaction of a Save & add another run used. */
+  previous?: string;
+};
+/**
+ * The account an ordinary purchase starts in: the record's own, a valid draft's, an explicit
+ * scope's, then the one Save & add another just used; with none of those, the first open budget
+ * account as the sections show them, Cash then Credit. Undefined when none qualifies: the person
+ * chooses or adds one. Tracking, closed and off-budget accounts are never chosen silently.
+ */
+export function purchaseAccount(accounts: Account[], context: PurchaseContext = {}): string | undefined {
+  if (context.existing && accounts.some((a) => a.id === context.existing)) return context.existing;
+  const open = (x?: string) => (x && accounts.some((a) => a.id === x && !a.archived) ? x : undefined);
+  return (
+    open(context.draft) ??
+    open(context.scope) ??
+    open(context.previous) ??
+    (accounts.find((a) => a.kind === "cash" && purchaseEligible(a)) ?? accounts.find((a) => a.kind === "credit" && purchaseEligible(a)))?.id
+  );
+}
+
+/** What a new account's typed balance means: owed or a positive balance (its size), or signed as typed. */
+export type BalanceMode = "owed" | "positive" | "signed";
+/** A new account's opening balance in signed cents: owed is below zero and a positive balance above, whatever the typed sign. */
+export function signedOpening(entered: number, mode: BalanceMode): number {
+  if (mode === "owed") return -Math.abs(entered) || 0;
+  if (mode === "positive") return Math.abs(entered);
+  return entered;
+}
+
+/**
+ * Report filters' account groups, apart from the sidebar's sections: Budget (open accounts whose
+ * money is in the budget), Tracking (open ones outside it) and Closed. Chosen by `id`, never by
+ * the name shown.
+ */
+export type ReportGroupId = "budget" | "tracking" | "closed";
+export const reportGroupOf = (a: Account): ReportGroupId => (a.archived ? "closed" : onBudget(a) ? "budget" : "tracking");
+
+/** A card payment as the engine takes it (accounts.rs `CardPayment`). */
+export type CardPaymentRequest = {
+  id: string;
+  cardId: string;
+  fromId: string;
+  /** Above zero. */
+  amount: number;
+  date: string;
+  memo?: string;
+  status?: "cleared" | "uncleared" | "reconciled";
+  /** A payment dated after this waits as a scheduled one. */
+  through?: string;
+  revision?: string;
+};
+/** A new account as the engine takes it (accounts.rs `NewAccount`). */
+export type NewAccountRequest = {
+  id: string;
+  name: string;
+  accountType: string;
+  balance: number;
+  balanceMode: BalanceMode;
+  note?: string | null;
+  netWorth?: boolean;
+  creditLimit?: number | null;
+  paymentCategoryId?: string;
+};
+/** An account edit (accounts.rs `AccountUpdate`): fields left out stay; `creditLimit: null` takes it away. */
+export type AccountUpdateRequest = {
+  id: string;
+  name?: string;
+  accountType?: string;
+  note?: string;
+  netWorth?: boolean;
+  archived?: boolean;
+  openingBalance?: number;
+  creditLimit?: number | null;
+};
+export type AccountUpdateImpact = {
+  paymentCategory?: [string, string];
+  paymentCategoryAdded: boolean;
+  loanCapableBefore: boolean;
+  loanCapableAfter: boolean;
+  loanTerms: boolean;
+  schedules: string[];
+};
+/** What the account form changed, as an edit for the engine: only what differs from `before`. */
+export function accountChange(before: Account, after: Account): AccountUpdateRequest {
+  const change: AccountUpdateRequest = { id: before.id };
+  if (after.name !== before.name) change.name = after.name;
+  if (after.accountType && after.accountType !== before.accountType) change.accountType = after.accountType;
+  if ((after.note ?? "") !== (before.note ?? "")) change.note = after.note ?? "";
+  if ((after.netWorth !== false) !== (before.netWorth !== false)) change.netWorth = after.netWorth !== false;
+  if (after.archived !== before.archived) change.archived = after.archived;
+  if (after.openingBalance !== before.openingBalance) change.openingBalance = after.openingBalance;
+  if (after.kind === "credit" && (after.creditLimit ?? null) !== (before.creditLimit ?? null)) change.creditLimit = after.creditLimit ?? null;
+  return change;
 }
