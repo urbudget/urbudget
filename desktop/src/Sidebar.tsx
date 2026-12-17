@@ -10,6 +10,7 @@ import { hasLoan } from "./Planning";
 import { keyLabel } from "./platform";
 import { getDirection, t, tn } from "./i18n";
 import type { Account, Budget, Summary } from "./types";
+import { SearchLauncher } from "./search/SearchHost";
 
 export type Page =
   | "budget"
@@ -425,6 +426,8 @@ export function Sidebar({
       </div>
       {/* Collapsed, the band has room for the budget mark only. */}
       {collapsed && collapseButton}
+      {/* Search UrBudget (Request 57): a field with its shortcut, or the magnifier in the rail. */}
+      <SearchLauncher variant={collapsed ? "icon" : "field"} />
       <div className="sidebar-scroll">
         <nav aria-label={t("Main navigation")}>
           <NavItem collapsed={collapsed} active={page === "budget"} icon={<LayoutGrid size={16} strokeWidth={1.75} />} onClick={() => onNavigate("budget")}>

@@ -7,13 +7,7 @@ import type { Schedule } from "./types";
 import type { Upcoming } from "./Register";
 import { t, tn } from "./i18n";
 import { useFlip } from "./ui";
-
-/** A schedule (and its date) search asked to bring into view the next time the list opens (Request 57). */
-let focusRequest: { scheduleId: string; dueDate?: string } | null = null;
-/** Search's way to a schedule: the list opens at it, highlighted a moment, nothing selected or entered. */
-export function requestScheduleFocus(request: { scheduleId: string; dueDate?: string } | null) {
-  focusRequest = request;
-}
+import { takeScheduleFocus } from "./search/requests";
 
 /**
  * A register's scheduled transactions in one list (its Scheduled button): what's due in the next
@@ -62,8 +56,8 @@ export function SchedulesModal({
     shown.current = items;
   });
   useLayoutEffect(() => {
-    const request = focusRequest;
-    focusRequest = null;
+    // Search's way to a schedule (Request 57): at it, highlighted a moment, nothing selected.
+    const request = takeScheduleFocus();
     if (!request) return;
     const row = listRef.current?.querySelector<HTMLElement>(`[data-schedule="${CSS.escape(request.scheduleId)}"]`);
     row?.scrollIntoView?.({ block: "center" });

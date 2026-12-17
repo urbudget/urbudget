@@ -13,6 +13,8 @@ import type { Answer, AttentionKind, Figure, GroupKind, Period, Related, Scope, 
 export type Names = {
   category(id: string): string | undefined;
   account(id: string): string | undefined;
+  /** A destination's breadcrumb, in the language shown (routes.ts). */
+  crumb?(key: string): string | undefined;
 };
 
 export const SCOPE_LABELS: Record<Scope, string> = {
