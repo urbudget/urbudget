@@ -58,3 +58,9 @@ jobs:
         run: |
           xcodebuild -project ios/UrBudget.xcodeproj -scheme UrBudget -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      # Every catalog entry in all 13 languages, with matching placeholders and plural forms, as
+      # the desktop, Android and engine test suites require of theirs. Last, and run even when a
+      # step above failed, so neither result hides the other.
+      - name: Every string is translated
+        if: ${{ !cancelled() }}
+        run: node ios/scripts/check-translations.mjs
