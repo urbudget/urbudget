@@ -93,8 +93,8 @@ export type RegisterFilter = {
    */
   inspect?: { id: string; lines: string[]; revision?: string };
   /**
-   * Search's temporary view (registerHandoff.ts), never restored or saved: exactly `ids` when
-   * given (none: an empty view), else what `text` and `chips` match.
+   * Search's temporary view (registerHandoff.ts), never restored or saved. With `ids` (`[]`: an
+   * empty view), those of them `text` and `chips` match; without, what `text` and `chips` match.
    */
   transient?: { text: string; chips: HandoffChip[]; ids?: string[]; lines: string[]; revision?: string };
 };

@@ -8,9 +8,11 @@
  * - **focus** (`transactions.focus`): inspection only. The register scrolls to the receipt,
  *   highlights it for a moment and expands its lines (`lineKeys`), on the account's side when
  *   `accountId` is given. It never selects the row, starts bulk selection or opens an editor.
- * - **query** (`transactions.query`): a temporary register view, never restored or saved. Its
- *   members are the ids given (an answer's contributions), or else what the text and chips match.
- *   With no ids, text or chips, it is an empty view, never the whole register.
+ * - **query** (`transactions.query`): a temporary register view, never restored or saved. When
+ *   ids are given (an answer's contributions, `[]` for none) they win: text and chips only narrow
+ *   within them, so an answer never widens into a filter query. Without ids, its members are what
+ *   the text and chips match (See all). With no ids, text or chips it is an empty view, never the
+ *   whole register.
  */
 import type { RegisterFilter } from "./Register";
 
@@ -53,8 +55,8 @@ export function registerHandoff(handoff: RegisterHandoff): RegisterOpen {
     };
   const text = args.text ?? "";
   const chips = args.filters ?? [];
-  // The engine leaves an empty list out: without text or chips, no ids means none, never "all".
-  const ids = args.transactionIds?.length ? args.transactionIds : !text.trim() && !chips.length ? [] : undefined;
+  // Ids win, an explicit [] included. Without ids, text or chips: none, never the whole register.
+  const ids = args.transactionIds ?? (!text.trim() && !chips.length ? [] : undefined);
   return {
     accountId,
     filter: { transient: { text, chips, ids, lines: args.lineKeys ?? [], revision: args.revision } },

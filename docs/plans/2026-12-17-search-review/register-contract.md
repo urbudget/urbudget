@@ -24,7 +24,11 @@ registerHandoff(handoff: RegisterHandoff): { accountId: string; filter: Register
 
 **`focus`**: inspection only. The register opens on `accountId` (all accounts when absent), scrolls the receipt into view, highlights it for a moment and expands `lineKeys`. It never selects the row, starts bulk selection, moves keyboard focus into an editor or opens one. A receipt that is no longer there (or not on that account's side) shows the **missing** state, never a different row.
 
-**`query`**: a temporary register view. Its members are `transactionIds` when given (an answer's contributions, `lineKeys` its contributing lines); otherwise what `text` and `filters` match through the shared matcher (See all). With no ids, text or chips it is an **empty** view, never the whole register: the engine leaves an empty `transactionIds` out of its JSON, so the entry point reads a destination with none of the three as zero ids. *Engine note:* an answer with zero contributions that also carries `filters` would be read as a filter query; send answers without `filters`, or ids, so this can't happen.
+**`query`**: a temporary register view. The rule for its members:
+
+1. **Ids win.** When `transactionIds` is present (an answer's contributions, `lineKeys` its contributing lines), the members are those ids; `text` and `filters` only narrow within them. An answer can never widen into a filter query. An explicit `transactionIds: []` is an empty view, whatever else the destination carries.
+2. Without ids, the members are what `text` and `filters` match through the shared matcher (See all).
+3. With no ids, no text and no filters, it is an **empty** view, never the whole register. (Rust leaves an empty list out of the JSON, so this is how a destination with no contributions reads; the engine sends `transactionIds: []` explicitly for zero contributions and no filters with an answer's ids.)
 
 The temporary view is never restored (leaving the page, changing account or reopening the app drops it) and never saved: **Save view** refuses a list of ids and says why. A view built from text and chips only can be saved as an ordinary query.
 
