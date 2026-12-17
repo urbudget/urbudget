@@ -331,6 +331,9 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "widgetSnapshot" => encode(crate::widgets::snapshot_request(budget, p)?),
         // Whether The usual's subcategory still holds when its widget button is tapped (widgets.rs).
         "widgetUsualChild" => crate::widgets::usual_child_request(budget, p),
+        // What needs a category through the local day, and what needs attention (attention.rs).
+        "needsCategory" => encode(crate::attention::needs_category_request(budget, p)?),
+        "attention" => encode(crate::attention::attention_request(budget, p)?),
         // The tip a new budget is at today, for the card on Budget (guide.rs).
         "guideTip" => encode(crate::guide::tip(
             budget,
