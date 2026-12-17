@@ -457,6 +457,21 @@ class BudgetViewModel internal constructor(application: Application, private val
         }
     }
 
+    /**
+     * Engine commands each on the last one's result, saved as one change with one Undo: a loan
+     * repair's answer that takes several typed writes (brief 06's loanRepairChoices).
+     */
+    fun runCommands(commands: List<Pair<String, JSONObject>>, onFailure: (() -> Unit)? = null, onSuccess: () -> Unit = {}) {
+        if (commands.isEmpty()) return
+        if (commands.size == 1) return runCommand(commands[0].first, commands[0].second, onFailure, onSuccess)
+        val shown = state.value
+        val frozen = commands.map { it.first to it.second.toString() }
+        change(onSuccess, onFailure) {
+            val guard = BudgetEditGuard.whole(shown.budget, shown.budgetIdentity)
+            publish(repository.editThenCommands(guard, {}, frozen.map { it.first to JSONObject(it.second) }))
+        }
+    }
+
     /** `anyRevision`: the reply still counts after an edit to the same budget (it doesn't depend on its transactions). */
     fun query(method: String, params: JSONObject = JSONObject(), onError: (String) -> Unit = { notifyError(it) }, anyRevision: Boolean = false,
               background: Boolean = false, callback: (JSONObject) -> Unit): Job {
