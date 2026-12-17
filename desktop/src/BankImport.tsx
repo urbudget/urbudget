@@ -387,6 +387,10 @@ export function ImportReview({
               const transferLabel = destination && (r.amount < 0
                 ? t("Transfer to {account}", { account: destination })
                 : t("Transfer from {account}", { account: destination }));
+              // What a row may be (a refund, a lender's charge): a line of its own under the payee,
+              // and in the cell's tooltip, so a long note is cut at its end and can still be read.
+              const refund = r.refundOf && !r.duplicate ? refundText(r.refundOf, budget) : undefined;
+              const statement = r.statementCharge && !r.duplicate ? statementChargeText(r.statementCharge) : undefined;
               return (
                 <tr key={`${r.id}:${index}`} className={r.duplicate ? "muted" : ""}>
                   <td>{formatDate(r.date)}</td>
@@ -394,18 +398,22 @@ export function ImportReview({
                     r.rename ? t("{name}, from the bank's “{payee}”", { name: r.rename, payee: r.payee }) : transferLabel || r.payee,
                     transferLabel && r.payee,
                     r.memo,
+                    refund,
+                    statement,
                   ].filter(Boolean).join(" · ")}>
-                    {transferLabel || r.rename || r.payee}
-                    {(r.rename || transferLabel) && r.payee && <small className="bank-text">{r.payee}</small>}
-                    {r.memo && <small className="bank-text" title={r.memo}>{r.memo}</small>}
-                    {r.refundOf && !r.duplicate && (
-                      <small className="refund-note">
-                        <Undo2 size={11} aria-hidden /> {refundText(r.refundOf, budget)}
+                    <span className="import-payee">
+                      {transferLabel || r.rename || r.payee}
+                      {(r.rename || transferLabel) && r.payee && <small className="bank-text">{r.payee}</small>}
+                      {r.memo && <small className="bank-text" title={r.memo}>{r.memo}</small>}
+                    </span>
+                    {refund && (
+                      <small className="import-row-note refund-note">
+                        <Undo2 size={11} aria-hidden /> {refund}
                       </small>
                     )}
-                    {r.statementCharge && !r.duplicate && (
-                      <small className="refund-note">
-                        <Landmark size={11} aria-hidden /> {statementChargeText(r.statementCharge)}
+                    {statement && (
+                      <small className="import-row-note">
+                        <Landmark size={11} aria-hidden /> {statement}
                       </small>
                     )}
                   </td>

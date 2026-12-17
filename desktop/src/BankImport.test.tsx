@@ -446,8 +446,14 @@ it("says which installment a lender's charge is the statement for, and the estim
   const row = { id: "a", date: "2027-01-21", memo: "", duplicate: false, candidates: [], payee: "INTEREST", amount: -6000, statementCharge: charge };
   const before = { ...row, id: "b", date: "2027-02-19", statementCharge: { ...charge, dueDate: "2027-02-20", replaces: [], estimated: 0 } };
   render(<ImportReview budget={demoBudget()} rows={[row, before]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={() => {}} />);
-  expect(screen.getByText(/^The lender's charge for the installment due .+ · replaces the estimate of .*60[.,]00/)).toBeTruthy();
+  const note = screen.getByText(/^The lender's charge for the installment due .+ · replaces the estimate of .*60[.,]00/);
   expect(statementChargeText(before.statementCharge)).toMatch(/^The lender's charge for the installment due [^·]+$/);
+  // A line of its own under the payee, in neutral text (a charge isn't money in), and in the
+  // cell's tooltip, so it can be read whole when the column cuts it (A6-F3).
+  const line = note.closest("small")!;
+  expect(line.className).toContain("import-row-note");
+  expect(line.className).not.toContain("refund-note");
+  expect(line.closest("td")!.getAttribute("title")).toBe(`INTEREST · ${statementChargeText(charge)}`);
 });
 
 // Brief 04 wave 3 (Requests 36, 44): a schedule's occurrence not entered yet is offered for the
