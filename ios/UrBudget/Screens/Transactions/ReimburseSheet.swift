@@ -261,7 +261,7 @@ struct ReimburseSheet: View {
                             .font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    Text(AppLanguage.leftToRight("+" + Money.plain(back.long("amount"), currency: currency)))
+                    Text(Money.plus(back.long("amount"), currency: currency))
                         .monospacedDigit().fontWeight(.semibold).foregroundStyle(Color.urPositive).lineLimit(1).layoutPriority(1)
                 }
                 .accessibilityElement(children: .combine)
@@ -322,7 +322,7 @@ struct ReimburseSheet: View {
                 }
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
             } else {
-                Text(AppLanguage.leftToRight("+" + Money.plain(remaining, currency: currency)))
+                Text(Money.plus(remaining, currency: currency))
                     .font(.system(size: 42, weight: .heavy)).monospacedDigit()
                     .foregroundStyle(Color.urPositive)
                     .lineLimit(1).minimumScaleFactor(0.5)
@@ -448,7 +448,7 @@ struct ReimburseSheet: View {
                     Text(detail.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(AppLanguage.leftToRight("+" + Money.plain(deposit.long("amount"), currency: currency)))
+                Text(Money.plus(deposit.long("amount"), currency: currency))
                     .monospacedDigit().fontWeight(.semibold).foregroundStyle(Color.urPositive).lineLimit(1).layoutPriority(1)
             }
         }

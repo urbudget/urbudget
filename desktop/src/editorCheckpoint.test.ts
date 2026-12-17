@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("./bridge", () => ({ desktop: true }));
-import { EditorCheckpoint, flushAllEditorDrafts, useEditorCheckpoint } from "./editorCheckpoint";
+import { EditorCheckpoint, flushAllEditorDrafts, publishEditorChoice, useEditorCheckpoint } from "./editorCheckpoint";
 describe("editor checkpoint ordering", () => {
   it("the exit drain awaits independent leaf editor writes", async () => {
     let release!: () => void;
@@ -83,4 +83,16 @@ it("does not discard a live StrictMode editor or lose a failed checkpoint on tea
   await act(async () => { await Promise.resolve(); await flushAllEditorDrafts(); });
   expect(failed).toHaveBeenCalled();
   expect(invoke.mock.calls.filter(c => c[0] === "editor_discard")).toHaveLength(0);
+});
+it("keeps where an open editor's category came from beside its fields, and drops it once the editor closes", async () => {
+  invoke.mockReset().mockResolvedValue(undefined);
+  const {unmount} = renderHook(() => useEditorCheckpoint("a","inline",{},vi.fn()));
+  await act(async () => { await flushAllEditorDrafts(); });
+  const choice = {categoryId:"bills",provenance:"suggested",key:"budget|outflow|electricity",payee:"Electricity"};
+  await act(async () => { publishEditorChoice("inline", choice); await flushAllEditorDrafts(); });
+  const saved = invoke.mock.calls.filter(c => c[0] === "editor_checkpoint").at(-1)![1];
+  expect(saved.values.categoryChoices).toEqual({inline: choice});
+  await act(async () => { publishEditorChoice("inline", null); await flushAllEditorDrafts(); });
+  expect(invoke.mock.calls.filter(c => c[0] === "editor_checkpoint").at(-1)![1].values).not.toHaveProperty("categoryChoices");
+  unmount();
 });

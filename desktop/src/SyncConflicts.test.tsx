@@ -127,3 +127,38 @@ it("reads amounts in the conflicted budget's currency, which may not be the open
   render(<SyncConflicts budget={{ ...budget, currency: "JPY" }} close={() => {}} resolve={async () => {}} />);
   expect(screen.getAllByText(new RegExp(money(-1200, { currency: "JPY" }).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).length).toBeGreaterThan(0);
 });
+
+it("reads subcategory paths, payee pairs and loan decisions (Requests 35 and 36)", () => {
+  // Lines and payee pairs come as paths: "Food › Coffee".
+  const line = { ...conflicts[2], local: { amount: -1200, lines: [{ category: "Food › Coffee", transfer: null, amount: -1200 }], transfer: null } };
+  expect(shownValue(line, line.local)).toBe(`${money(-1200)} · Food › Coffee`);
+  const pair: SyncConflict = { key: "payee/p1/categoryId", kind: "payee", label: "Corner Café", about: {}, field: "categoryId", local: "Dining", remote: "Food › Bakery" };
+  expect(shownValue(pair, pair.remote)).toBe("Food › Bakery");
+  // A loan payment's money, date and what it pays are one choice.
+  const payment = { ...conflicts[2], local: { amount: -35000, date: "2027-01-16", account: "Checking", lines: [], transfer: "Car loan", loans: [{ loan: "Car loan", dueDate: "2027-01-20", amount: 35000, charge: null }] } };
+  const paid = shownValue(payment, payment.local);
+  expect(paid).toContain(formatDate("2027-01-16"));
+  expect(paid).toContain(`Car loan · Due date: ${formatDate("2027-01-20")} · ${money(35000)}`);
+  // Which loans a category pays: each side's exact set.
+  const funding: SyncConflict = { key: "funding/auto", kind: "loan", label: "Auto", about: { categories: ["Auto"] }, field: "funding",
+    local: { type: "loanFunding", categories: [{ name: "Auto", loans: ["Car loan", "Zed loan"] }] },
+    remote: { type: "loanFunding", categories: [{ name: "Auto", loans: [] }] } };
+  expect(shownValue(funding, funding.local)).toBe("Auto: Car loan, Zed loan");
+  expect(shownValue(funding, funding.remote)).toBe("Auto: no loans");
+  // Two entries for one scheduled payment.
+  const coverage: SyncConflict = { key: "coverage/car/2027-01-18", kind: "loan", label: "Car loan", about: { date: "2027-01-18" }, field: "coverage",
+    local: { type: "loanCoverage", date: "2027-01-18", entries: [{ payee: "Bank", date: "2027-01-17", account: "Checking", amount: -20000 }] }, remote: null };
+  expect(shownValue(coverage, coverage.local)).toBe(`Bank · ${formatDate("2027-01-17")} · Checking · ${money(-20000)}`);
+  // A payoff plan's agreement.
+  const plan: SyncConflict = { key: "loan/car/payoffPlan", kind: "loan", label: "Car loan", about: {}, field: "payoffPlan",
+    local: { type: "loanPlan", hasPlan: true, category: "Auto", monthlyPayment: 35000, acceptedMonthly: 50000, mode: "monthly", fundFromCategory: true },
+    remote: { type: "loanPlan", hasPlan: false } };
+  expect(shownValue(plan, plan.local)).toBe(`${money(50000)} a month · Paid from Auto`);
+  expect(shownValue(plan, plan.remote)).toBe("No payoff plan");
+  // Each is named on the screen.
+  const sync = { ...budget, conflicts: [funding, plan, { ...conflicts[0], key: "subcategory/sc-coffee", kind: "subcategory" as const, label: "Coffee", field: null, local: null, remote: { changed: ["archived"] } }] };
+  render(<SyncConflicts budget={sync} close={() => {}} resolve={async () => {}} />);
+  expect(screen.getByText("Loans paid from this category")).toBeTruthy();
+  expect(screen.getByText("Payoff plan")).toBeTruthy();
+  expect(screen.getByText("Subcategory: Coffee")).toBeTruthy();
+});

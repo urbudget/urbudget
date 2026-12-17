@@ -193,6 +193,9 @@ targets:
         buildPhase: resources
       - path: ../shared/fixtures/subcategories-expected.json
         buildPhase: resources
+      # The payee suggestions and editor steps the desktop and Android run too (PayeeChoicesTests).
+      - path: ../shared/fixtures/payee-choices.json
+        buildPhase: resources
     dependencies:
       - target: UrBudget
     settings:

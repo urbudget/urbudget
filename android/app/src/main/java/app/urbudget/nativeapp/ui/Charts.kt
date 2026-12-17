@@ -558,6 +558,13 @@ private fun toggled(hidden: Set<String>, label: String, legend: List<LegendItem>
  */
 @Composable
 internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true, pin: ChartPick? = null) {
+    // Hidden amounts (AmountPrivacy): a chart of amounts, its axis written in masks, is concealed whole;
+    // its shape would still give the figures away.
+    if (concealChart(model.tickLabels)) ConcealedChart(height, modifier) else ColumnChartView(model, legend, modifier, height, readout, pin)
+}
+
+@Composable
+private fun ColumnChartView(model: ColumnModel, legend: List<LegendItem>, modifier: Modifier, height: Dp, readout: Boolean, pin: ChartPick?) {
     val palette = reportPalette()
     val measurer = rememberTextMeasurer()
     var hidden by remember(model.label) { mutableStateOf(emptySet<String>()) }
@@ -717,6 +724,12 @@ internal fun ColumnChart(model: ColumnModel, legend: List<LegendItem> = emptyLis
  */
 @Composable
 internal fun LinesChart(model: LinesModel, legend: List<LegendItem> = emptyList(), modifier: Modifier = Modifier, height: Dp = 220.dp, readout: Boolean = true, pin: ChartPick? = null) {
+    // As ColumnChart's: a chart of amounts is concealed while they're hidden; one of rates or days stays.
+    if (concealChart(model.tickLabels)) ConcealedChart(height, modifier) else LinesChartView(model, legend, modifier, height, readout, pin)
+}
+
+@Composable
+private fun LinesChartView(model: LinesModel, legend: List<LegendItem>, modifier: Modifier, height: Dp, readout: Boolean, pin: ChartPick?) {
     val palette = reportPalette()
     // Room for every label a chart by the day can draw, so a moving pin or line measures none of them again.
     val measurer = rememberTextMeasurer(cacheSize = 64)
@@ -1431,6 +1444,12 @@ internal fun Treemap(items: List<TreemapItem>, picked: String?, onPick: (Treemap
  */
 @Composable
 internal fun MiniBars(model: MiniBarsModel, modifier: Modifier = Modifier, selected: Int = -1, onSelect: ((Int) -> Unit)? = null) {
+    // As ColumnChart's: a card's columns of amounts are concealed while they're hidden.
+    if (concealChart(model.short.flatten())) ConcealedChart(60.dp, modifier) else MiniBarsView(model, modifier, selected, onSelect)
+}
+
+@Composable
+private fun MiniBarsView(model: MiniBarsModel, modifier: Modifier, selected: Int, onSelect: ((Int) -> Unit)?) {
     val palette = reportPalette()
     val measurer = rememberTextMeasurer()
     val haptics = LocalHapticFeedback.current

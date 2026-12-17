@@ -189,6 +189,8 @@ enum HoldingsPage {
         let symbol = row.text("symbol")
         // A bond's name is its symbol, and an option's code only spells its name out again at length.
         let shown = row.text("name") != symbol && symbol.count <= 12 && !symbol.isEmpty ? "\(symbol) · " : ""
+        // Quantity times price is the holding's value: hidden with the other amounts.
+        if AmountPrivacy.shared.hidden { return "\(shown)\(AmountPrivacy.mask)" }
         return "\(shown)\(Investments.plain(row.text("quantity"))) × \(Investments.plain(row.text("price"))) \(row.text("currency"))"
     }
 
@@ -245,6 +247,7 @@ enum HoldingsPage {
     /// An amount in its own currency, "61,476.00 USD": the decimal as the engine writes it, grouped
     /// and with the decimal mark of the budget's number format, and kept whole left to right in Arabic.
     static func ownText(_ amount: String, code: String) -> String {
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
         var number = amount
         if amount.range(of: #"^-?[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil {
             let negative = amount.hasPrefix("-")
@@ -397,7 +400,7 @@ extension HoldingsPage {
 
     /// The currency named beside the axis, when amounts are written with a sign or code of their own.
     private static func axisUnit(_ currency: String) -> String? {
-        let zero = Money.format(0, currency: currency)
+        let zero = Money.exact(0, currency: currency)
         return zero.contains { !("0"..."9").contains($0) && !".,' -".contains($0) } ? currency : nil
     }
 

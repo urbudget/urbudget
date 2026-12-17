@@ -8,6 +8,7 @@ import { AppliedChangeError } from "./useBudget";
 import { id, today, type Account, type Budget, type Transaction } from "./types";
 import { t } from "./i18n";
 import { cardDestination, paymentSource } from "./accounts";
+import { PrivateAmountInput } from "./ui/privacy";
 
 type Choice = "aside" | "balance" | "other";
 
@@ -141,7 +142,7 @@ export function CardPaymentForm({
             <span>
               <strong>{t("Another amount")}</strong>
             </span>
-            <input
+            <PrivateAmountInput
               aria-label={t("Payment amount")}
               className="num-input"
               inputMode="decimal"

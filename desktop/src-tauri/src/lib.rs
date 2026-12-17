@@ -356,6 +356,11 @@ fn record_loan_payment(
 fn reimbursement_details(db: State<'_, Database>, patch: Option<Patch>, expense_id: String) -> Result<urbudget_core::reimburse::Details, String> {
     db.read(patch, |b| urbudget_core::reimburse::details(b, &expense_id))
 }
+/// Which category each editor fills in for a payee (`payee_choice::projection`; B01, B04).
+#[tauri::command(async)]
+fn payee_choices(db: State<'_, Database>, patch: Option<Patch>) -> Result<urbudget_core::payee_choice::Projection, String> {
+    db.read(patch, |b| Ok(urbudget_core::payee_choice::projection(b)))
+}
 /// Money back for an expense, as a new deposit or out of one recorded already.
 #[tauri::command(async)]
 fn reimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, request: urbudget_core::reimburse::Request) -> Result<Patch, String> {
@@ -750,6 +755,7 @@ pub fn run() {
             import_bank_file,
             budget_action,
             reimbursement_details,
+            payee_choices,
             reimburse_transaction,
             unreimburse_transaction,
             card_payment,

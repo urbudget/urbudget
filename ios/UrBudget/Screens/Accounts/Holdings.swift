@@ -155,12 +155,13 @@ enum Investments {
 
     /// "820 USD": cash in its own currency.
     static func cashLine(_ cash: JSON) -> String {
-        AppLanguage.leftToRight("\(plain(cash.text("amount"), places: 2)) \(cash.text("currency"))")
+        if AmountPrivacy.shared.hidden { return AmountPrivacy.mask }
+        return AppLanguage.leftToRight("\(plain(cash.text("amount"), places: 2)) \(cash.text("currency"))")
     }
 
     /// A gain or loss with its sign: "+1,300.00 SAR", "-320.00 SAR".
     static func signed(_ amount: Int64, _ currency: String) -> String {
-        AppLanguage.leftToRight((amount > 0 ? "+" : "") + Money.plain(amount, currency: currency))
+        Money.plus(amount, currency: currency)
     }
 
     // MARK: The connection

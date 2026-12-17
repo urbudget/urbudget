@@ -2076,6 +2076,25 @@ impl Store {
         Err(t!("Could not reserve a unique backup filename. Try again."))
     }
 
+    /// The recovery copy of a cloud version whose competing labels or names a merge settled for
+    /// this device (brief 01, plan 5.1): an identical copy already in Backups is reused, so a
+    /// retried merge of the same version writes none; otherwise one is written and verified by
+    /// [`Store::backup_sync_version`]. Returns the copy's path.
+    pub fn sync_recovery_copy(&self, budget: &Budget) -> Result<String> {
+        let bytes = serde_json::to_vec_pretty(budget).map_err(error)?;
+        let directory = self.folder().join("backups");
+        let existing = std::fs::read_dir(&directory).into_iter().flatten().flatten().map(|e| e.path()).find(|path| {
+            path.extension().is_some_and(|e| e == "json")
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("budget-"))
+                && std::fs::metadata(path).is_ok_and(|m| m.len() == bytes.len() as u64)
+                && std::fs::read(path).is_ok_and(|b| b == bytes)
+        });
+        match existing {
+            Some(path) => Ok(path.to_string_lossy().into_owned()),
+            None => self.backup_sync_version(budget),
+        }
+    }
+
     /// Restoring is a complete replacement, not an edit patch: omitted optional/hidden
     /// fields must not survive from the previous budget. Keep a readable pre-restore copy.
     pub fn restore_backup(&mut self, budget: &Budget, expected_token: &str) -> Result<Snapshot> {

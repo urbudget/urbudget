@@ -26,6 +26,8 @@ struct LibraryView: View {
     @State private var discarding = false
     @State private var export: LibraryExport?
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     /// The library is busy and has been for a moment: only then does it say so, so a quick action doesn't flash it.
     @State private var slowBusy = false
 
@@ -122,6 +124,7 @@ struct LibraryView: View {
         } message: {
             Text("The changes that weren't saved are deleted. Export them first if you want to keep a copy.")
         }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: export?.file, contentType: export?.type ?? .json, defaultFilename: export?.name) { result in
             switch result {
             case .success: store.showToast(export?.done ?? String(localized: "Exported"))
@@ -355,7 +358,14 @@ struct LibraryView: View {
             Button { confirmRestore(backup) } label: { Label("Restore", systemImage: "arrow.counterclockwise") }
                 .disabled(busy || store.revision.isEmpty)
             if backup.portable {
-                ShareLink(item: URL(fileURLWithPath: backup.path)) { Label("Share", systemImage: "square.and.arrow.up") }
+                // While amounts are hidden it asks first (AmountPrivacy): the backup has the real figures.
+                if AmountPrivacy.shared.hidden {
+                    Button {
+                        RealValuesRequest.ask(.share, into: $realValues) { WebPresenter.share(URL(fileURLWithPath: backup.path)) }
+                    } label: { Label("Share", systemImage: "square.and.arrow.up") }
+                } else {
+                    ShareLink(item: URL(fileURLWithPath: backup.path)) { Label("Share", systemImage: "square.and.arrow.up") }
+                }
             }
         }
     }
@@ -524,7 +534,7 @@ struct LibraryView: View {
         let data = (try? JSONSerialization.data(withJSONObject: budget.foundation, options: [.prettyPrinted, .sortedKeys])) ?? budget.data()
         export = LibraryExport(file: TextFile(data: data), type: .json, name: "UrBudget-unsaved-changes-\(Dates.today).json",
                                done: String(localized: "Unsaved changes exported"))
-        exporting = true
+        RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
     }
 
     private func present<Value>(_ value: Binding<Value?>) -> Binding<Bool> {

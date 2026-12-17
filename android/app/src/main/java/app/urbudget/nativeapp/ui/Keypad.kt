@@ -17,9 +17,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.AmountPad
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
@@ -93,11 +100,22 @@ internal fun AmountKeypad(pad: PadState, onDone: () -> Unit, modifier: Modifier 
 /** The amount, large, as the keypad has it: the sum while it's being typed, else the money. */
 @Composable
 internal fun PadAmount(pad: PadState, currency: String, modifier: Modifier = Modifier, color: Color = ur.text, sign: String = "") {
+    // Hidden amounts (AmountPrivacy): the figure it opened with shows once it's tapped (to change it)
+    // or typed over. What's typed always shows.
+    val reveal = rememberAmountReveal()
+    val masked = AmountPrivacy.hidden && pad.fresh && !reveal.revealed && (pad.cents ?: 0) != 0L
     val text = when {
-        pad.text.isBlank() -> money(0, currency)
+        masked -> AmountPrivacy.MASK
+        pad.text.isBlank() -> Money.exact(0, currency)
         pad.isSum -> pad.display()
-        else -> money(pad.cents ?: 0, currency)
+        else -> Money.exact(pad.cents ?: 0, currency)
     }
-    Text(Money.ltr(if (sign.isNotEmpty() && !pad.isSum && (pad.cents ?: 0) != 0L) "$sign$text" else text), modifier, color = color,
+    val hiddenLabel = stringResource(R.string.privacy_amount_hidden)
+    val show = stringResource(R.string.privacy_show_amounts)
+    // Read as "Amount hidden", with showing it as its action for TalkBack; a touch shows it too.
+    Text(Money.ltr(if (!masked && sign.isNotEmpty() && !pad.isSum && (pad.cents ?: 0) != 0L) "$sign$text" else text),
+        modifier.then(if (masked) Modifier.clearAndSetSemantics { contentDescription = hiddenLabel; onClick(show) { reveal.reveal(); true } }.pointerInput(Unit) {
+            awaitEachGesture { awaitFirstDown(requireUnconsumed = false); reveal.reveal() }
+        } else Modifier), color = color,
         fontSize = if (pad.isSum) 30.sp else 40.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
 }

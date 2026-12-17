@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.AssistantController
 import app.urbudget.nativeapp.AssistantPlace
@@ -291,6 +292,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             }.onFailure { fileError = it.message ?: context.getString(R.string.backup_open_failed) }
         }
     }
+    // Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         // Written after this screen may have gone, so it holds nothing of the screen's.
         val resolver = context.applicationContext.contentResolver
@@ -567,7 +571,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         if (loan != null) openRegister(RegisterTarget(account = loan.text("id")), 0) else tab = 0
     }
     val importFile = { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
-    val exportFile = { saveFile.launch("UrBudget-${LocalDate.now()}.json") }
+    val exportFile = { realValues.ask(RealValues.Export) { saveFile.launch("UrBudget-${LocalDate.now()}.json") } }
     // Back closes what's open, newest first; pages register their own handlers (search, selection)
     // after this one, so theirs come first. Then an account goes back to Accounts, a page to the first tab.
     // Beside the app the assistant closes once the app has nowhere left to go back to.
@@ -1126,6 +1130,13 @@ private fun OverflowMenu(vm: BudgetViewModel, sync: Int?, openSync: () -> Unit, 
                 onClick = { vm.undo(); open = false })
             UrMenuItem(text = { Text(stringResource(R.string.common_redo)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) }, enabled = redoAvailable && !busy,
                 onClick = { vm.redo(); open = false })
+            MenuDivider()
+            // Hide amounts in the app (AmountPrivacy), from every page with this menu.
+            val prefs = LocalPreferences.current
+            val hidden = AmountPrivacy.hidden
+            UrMenuItem(text = { Text(stringResource(if (hidden) R.string.privacy_show_amounts else R.string.privacy_hide_amounts)) },
+                leadingIcon = { Icon(if (hidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, null) },
+                onClick = { prefs.setHideAmounts(!hidden); open = false })
             MenuDivider()
             UrMenuItem(text = { Text(stringResource(R.string.library_budgets)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, onClick = { library(); open = false })
             UrMenuItem(text = { Text(stringResource(R.string.page_settings)) }, leadingIcon = { Icon(Icons.Outlined.Settings, null) }, onClick = { settings(); open = false })

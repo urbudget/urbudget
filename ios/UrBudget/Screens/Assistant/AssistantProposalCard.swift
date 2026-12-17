@@ -60,8 +60,17 @@ struct AssistantProposalCard: View {
     /// end, so the card is read where it stands.
     var onOpen: ((Bool) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Hidden amounts (AmountPrivacy): the card, title and all, is kept off the screen until its
+    /// eye shows it to review; under that reveal its figures are written exactly.
+    @State private var amounts = AmountReveal()
+    @Environment(\.amountsRevealed) private var revealedAbove
 
     private static let pageSize = 20
+
+    /// `money()`, following this card's reveal.
+    private func money(_ cents: Int64, _ currency: String) -> String {
+        amounts.revealed || revealedAbove ? Money.exact(cents, currency: currency) : Money.format(cents, currency: currency)
+    }
 
     private var id: String { proposal.text("id") }
     /// A finished card's rows are open to read.
@@ -87,6 +96,10 @@ struct AssistantProposalCard: View {
     }
 
     var body: some View {
+        MaskedBlock(reveal: amounts, label: "Card hidden while amounts are hidden", show: "Show card") { card }
+    }
+
+    @ViewBuilder private var card: some View {
         let done = AssistantCard.finished(proposal)
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         // A card that's done with turns into its folded line where it is: the card eases to its

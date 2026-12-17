@@ -4,6 +4,7 @@ import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import type { Budget } from "./types";
 import { AppliedChangeError } from "./useBudget";
 import { t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /**
  * What covering an overspending of `overspent` takes from a source that has `has` (both in cents):
@@ -120,7 +121,7 @@ export function MoveMoneyPopover({
         <label>
           {t("Amount")}
           {/* The popover focuses its first field, which would be Move to… above. */}
-          <input
+          <PrivateAmountInput
             autoFocus
             data-autofocus
             inputMode="decimal"

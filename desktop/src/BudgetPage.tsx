@@ -66,6 +66,7 @@ import {
 import type { Budget, Category, Summary } from "./types";
 import { hasTarget, isLinked, overfunded } from "./effectiveTarget";
 import { textWidth } from "./ui/columns";
+import { useAmountsHidden } from "./ui/privacy";
 import { t, tn } from "./i18n";
 import "./budget.css";
 
@@ -279,6 +280,8 @@ export function BudgetPage({
   const monthUncategorized = summary.uncategorized ?? 0;
   const monthActivity = summary.activity + monthUncategorized;
   const monthAvailable = summary.available + monthUncategorized;
+  // Hide amounts: the columns fit the mask while it shows (no width that gives a figure's size away).
+  const hidden = useAmountsHidden();
   const amountColumns = useMemo(() => {
     const keys = ["assigned", "activity", "available"] as const;
     const low = { assigned: 0, activity: 0, available: 0 };
@@ -309,7 +312,7 @@ export function BudgetPage({
       `--${key}-width`,
       `${Math.max(textWidth(money(low[key]), 13, 650, true), textWidth(money(high[key]), 13, 650, true)) + padding[key]}px`,
     ])) as CSSProperties;
-  }, [groups, summaries, summary.assigned, monthActivity, monthAvailable, monthUncategorized, budget.currency, budget.numberFormat]);
+  }, [groups, summaries, summary.assigned, monthActivity, monthAvailable, monthUncategorized, budget.currency, budget.numberFormat, hidden]);
   // The month's figures share the widest one's width, so a figure gaining a digit doesn't push
   // the others along.
   const statWidth = {

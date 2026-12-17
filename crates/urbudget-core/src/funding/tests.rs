@@ -332,3 +332,59 @@ fn quick_assign_applied_directly_checks_the_preview_day_and_keeps_no_day() {
     let preview = crate::quick_assign::underfunded_preview(&b, &month, &["auto".into()], false, Some(&month)).unwrap();
     assert_eq!(preview.as_of_date.as_deref(), Some(today.as_str()));
 }
+
+/// X14 on the shared fixture `shared/fixtures/loan-funding-x14.json`: January's 450 missed (a
+/// 350 minimum), 200 carried, seen on February 5. Without a schedule and with a 350 schedule,
+/// February needs 600; with January's 450 occurrence still open, 700. The lender's arrears stay
+/// 350, and the open 450 is counted once in cash (Forecast) as in funding. Skipping January's
+/// 450 occurrence (or scheduling only 350) gives 600 again. UPDATE_FIXTURES=1 writes the budgets and the engine's rows.
+#[test]
+fn x14_a_missed_january_needs_600_600_and_700_in_february_on_the_shared_fixture() {
+    const FIXTURE: &str = include_str!("../../../../shared/fixtures/loan-funding-x14.json");
+    let with_schedule = |amount: i64, next: &str| {
+        let mut b = budget("2027-02");
+        assign(&mut b, "2027-01", "auto", 20000);
+        scheduled(&mut b, next);
+        b.extra.get_mut("schedules").unwrap()[0]["transaction"] = json!(transfer("template", "2027-01-20", amount));
+        b
+    };
+    let mut unscheduled = budget("2027-02");
+    assign(&mut unscheduled, "2027-01", "auto", 20000);
+    let variants = [
+        ("unscheduled", unscheduled),
+        ("schedule350", with_schedule(35000, "2027-01-20")),
+        ("openSchedule450", with_schedule(45000, "2027-01-20")),
+        ("skipped450", with_schedule(45000, "2027-02-20")),
+    ];
+    // (needed, arrears, loan cash in the Forecast through February 28)
+    let expected = [(60000, 35000, 80000), (60000, 35000, 80000), (70000, 35000, 90000), (60000, 35000, 80000)];
+    let (today, through) = ("2027-02-05", "2027-02-28");
+    let mut out = vec![];
+    for ((name, b), (needed, arrears, cash)) in variants.iter().zip(expected) {
+        let r = row(b, "2027-02", "2027-02", Some(today));
+        let e = effective(&r);
+        assert_eq!((r.needed, e.arrears, r.available), (needed, arrears, 20000), "{name}");
+        // The engine's due through February (05's 800/800/900) less the 200 carried.
+        assert_eq!(e.arrears + e.scheduled_extra + e.required + e.unscheduled_extra - r.available, needed, "{name}");
+        let mut b = b.clone();
+        b.extra.remove("calculationAsOfMonth");
+        let f = crate::reports::forecast(&b, today, through).unwrap();
+        let scheduled: i64 = f.events.iter().filter(|e| e.schedule_id.as_deref() == Some("car-transfer") && e.account_id == "cash")
+            .map(|e| -e.amount).sum();
+        let planned: i64 = f.ahead.planned.iter().filter(|p| p.kind == crate::ahead::PlannedKind::Loan).map(|p| -p.amount).sum();
+        assert_eq!(scheduled + planned, cash, "{name}: each installment's cash once");
+        let open = f.due_now.iter().filter(|d| d.schedule_id.as_deref() == Some("car-transfer")).map(|d| d.count).sum::<usize>();
+        assert!(open <= 1, "{name}: January's occurrence is due once");
+        out.push(json!({"name": name, "budget": b, "asOfDate": today, "through": through,
+            "expected": {"needed": needed, "arrears": arrears, "available": 20000, "loanCash": cash},
+            "row": r, "dueNow": f.due_now, "plannedLoan": f.ahead.planned.iter().filter(|p| p.kind == crate::ahead::PlannedKind::Loan).collect::<Vec<_>>()}));
+    }
+    let generated = json!({"check": "X14", "variants": out});
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../shared/fixtures/loan-funding-x14.json");
+        std::fs::write(path, serde_json::to_string_pretty(&generated).unwrap() + "\n").unwrap();
+        return;
+    }
+    let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+    assert_eq!(fixture, serde_json::from_str::<serde_json::Value>(&generated.to_string()).unwrap(), "UPDATE_FIXTURES=1 after a deliberate change");
+}

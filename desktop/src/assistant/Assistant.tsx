@@ -68,6 +68,8 @@ import { ProposalCard, type CardHandlers } from "./ProposalCard";
 import { printReport, ReportPreview } from "./Report";
 import { ReplyReport, reportDetails } from "./ReplyReport";
 import { formatCount, getDirection, getLanguage, msg, msgc, t, tn, useLanguage } from "../i18n";
+import { amountsHidden, confirmRealValues } from "../privacy";
+import { Masked, RevealButton, useMasked, useReveal as useAmountReveal } from "../ui/privacy";
 import "./assistant.css";
 
 export { Markdown } from "./Markdown";
@@ -386,6 +388,11 @@ const Reply = memo(function Reply({
   const [reporting, setReporting] = useState(false);
   const [shown, behind] = useReveal(whole);
   const typing = live || behind > 0;
+  // Hide amounts (F16): the whole reply, as it streams and once it's in, is kept off the page
+  // (and from screen readers) until its eye shows this reply alone. Its text is kept as it is.
+  const masked = useMasked();
+  const showing = useAmountReveal();
+  const withheld = masked && !showing.revealed;
   /** Copied a moment ago: Copy's icon is a check for as long, and it is read aloud once. */
   const [copied, setCopied] = useState(0);
   useEffect(() => {
@@ -397,10 +404,10 @@ const Reply = memo(function Reply({
   const [pressed, setPressed] = useState(false);
   // Where there's no clipboard to write to, that is said too, not thrown.
   const copy = () =>
-    void Promise.resolve()
-      .then(() => navigator.clipboard.writeText(whole))
+    void confirmRealValues("copy")
+      .then((go) => (go ? navigator.clipboard.writeText(whole).then(() => true) : false))
       .then(
-        () => setCopied(Date.now()),
+        (done) => done && setCopied(Date.now()),
         (e) => toast({ message: errorText(e), tone: "error" }),
       );
   const thumb = (up: boolean) => () => {
@@ -410,10 +417,24 @@ const Reply = memo(function Reply({
   };
   return (
     <>
-      {/* Its newest characters fade in under a veil that thins as the reveal catches up (assistant.css). */}
-      <div className={`assistant-reply${typing ? " typing" : ""}`} style={typing ? veil(behind) : undefined}>
-        <Markdown text={shown} streaming={typing} />
-      </div>
+      {withheld ? (
+        <div className="assistant-reply masked-block">
+          <span className="masked-block-text">{t("Reply hidden while amounts are hidden")}</span>
+          <RevealButton revealed={false} onToggle={showing.reveal} label={t("Show reply")} />
+        </div>
+      ) : (
+        <>
+          {masked && (
+            <div className="masked-block-bar">
+              <RevealButton revealed onToggle={showing.hide} label={t("Show reply")} />
+            </div>
+          )}
+          {/* Its newest characters fade in under a veil that thins as the reveal catches up (assistant.css). */}
+          <div className={`assistant-reply${typing ? " typing" : ""}`} style={typing ? veil(behind) : undefined}>
+            <Markdown text={shown} streaming={typing} />
+          </div>
+        </>
+      )}
       <div className={`assistant-reply-actions${typing ? " waiting" : ""}`} data-pressed={pressed || undefined}>
         <button className="assistant-flag" tabIndex={typing ? -1 : 0} disabled={typing} onClick={copy}>
           <span className={`assistant-swap${copied ? " on" : ""}`} aria-hidden>
@@ -472,7 +493,7 @@ function StepLine({ step }: { step: Step }) {
   return (
     <div className={`assistant-step${step.failed ? " failed" : ""}`}>
       {step.failed ? <TriangleAlert size={12} aria-hidden /> : <Check size={12} aria-hidden />}
-      <span dir="auto">{step.text}</span>
+      <span dir="auto"><Masked label={t("Step hidden while amounts are hidden")}>{step.text}</Masked></span>
     </div>
   );
 }
@@ -1064,7 +1085,8 @@ export function AssistantPanel({
             // conversation, and its card stays to go back with.
             if (e.proposal.kind === "show") {
               shows.current?.(e.proposal.card.highlight);
-              setSaid(t("Showing: {title}", { title: e.proposal.title }));
+              // The assistant's title can name amounts: not read out while they're hidden.
+              setSaid(amountsHidden() ? t("A card is ready to review.") : t("Showing: {title}", { title: e.proposal.title }));
             } else setSaid(t("A proposal is ready to review."));
             break;
           case "replaced":
@@ -1493,6 +1515,7 @@ export function AssistantPanel({
       }
     },
     sheet: async (id: string, p: Proposal, open: boolean) => {
+      if (!(await confirmRealValues("export"))) return;
       try {
         const path = await assistant.spreadsheet(budget, id, p.id, open);
         if (open || !path) return;
@@ -1509,6 +1532,7 @@ export function AssistantPanel({
       }
     },
     save: async (id: string, p: Proposal) => {
+      if (!(await confirmRealValues("export"))) return;
       try {
         const path = await assistant.saveImport(id, p.id);
         if (!path) return;
@@ -1674,7 +1698,7 @@ export function AssistantPanel({
             <i />
             <i />
           </span>
-          <span className="assistant-activity-text">{activity ? `${activity}…` : thinking || t("Thinking")}</span>
+          <span className="assistant-activity-text">{activity ? `${activity}…` : (!amountsHidden() && thinking) || t("Thinking")}</span>
           <Elapsed since={runningSince.current || Date.now()} />
         </div>,
       );

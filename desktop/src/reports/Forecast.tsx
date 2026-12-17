@@ -4,6 +4,7 @@ import { read } from "../bridge";
 import { Legend, LinesChart } from "../charts/Charts";
 import { editableAmount, evaluateAmount, formatDate, money, ordinal, shiftDate } from "../format";
 import { Held, PageProgress, Placeholder, Tabs, useKeptRoom, usePageData, useVirtualRows, warmPage, type WarmOptions } from "../ui";
+import { PrivateAmountInput } from "../ui/privacy";
 import { today, type Budget } from "../types";
 import type { RegisterFilter } from "../Register";
 import { Panel, SERIES, Tiles, fmt, signed, sum, useReportColumns } from "./shared";
@@ -175,7 +176,8 @@ function AssumedAmount({ label, amount, disabled, onSave }: { label: string; amo
   return (
     <label className="field inline">
       <span>{label}</span>
-      <input
+      <PrivateAmountInput
+        remaskOnBlur
         inputMode="decimal"
         disabled={disabled}
         value={draft ?? (focused ? editableAmount(amount) : money(amount))}

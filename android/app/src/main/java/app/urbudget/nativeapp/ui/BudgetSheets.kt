@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AccountTypes
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.Money
@@ -1017,7 +1018,9 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
                 ListCard {
                     val shownChanges = if (allChanges) changes else changes.take(4)
                     shownChanges.forEachIndexed { index, m ->
-                        ListRow(m.text("description").ifBlank { stringResource(R.string.unassigned_change) }, subtitle = shortDay(m.text("at")), divider = index < shownChanges.lastIndex || changes.size > 4 && !allChanges)
+                        // The description has the change's figures in its words: while amounts are hidden, it's named alone.
+                        ListRow(m.text("description").ifBlank { stringResource(R.string.unassigned_change) }
+                            .let { if (AmountPrivacy.hidden && m.text("description").isNotBlank()) stringResource(R.string.privacy_change_hidden) else it }, subtitle = shortDay(m.text("at")), divider = index < shownChanges.lastIndex || changes.size > 4 && !allChanges)
                     }
                     if (changes.size > 4 && !allChanges) ListRow(stringResource(R.string.show_all_count, "${changes.size}"), titleColor = ur.accent, onClick = { allChanges = true })
                 }

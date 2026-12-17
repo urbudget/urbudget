@@ -455,11 +455,15 @@ private struct ReportsOverview: View {
 
     private func workAhead() async {
         let owner = store.pageOwner, version = DayVersion(store.version), month = store.month
+        let hidden = AmountPrivacy.shared.hidden
         for next in [Dates.addMonths(month, -1), Dates.addMonths(month, 1)] {
-            let kept: PageKeep.Kept<ReportOverviewModel?>? = PageKeep.shared.kept(Self.page, scope: next, owner: owner)
+            // Under the scope the page asks for, hidden amounts and all (AmountPrivacy.scope).
+            let scope = AmountPrivacy.scope(next, hidden: hidden)
+            let kept: PageKeep.Kept<ReportOverviewModel?>? = PageKeep.shared.kept(Self.page, scope: scope, owner: owner)
             guard kept?.version != AnyHashable(version) else { continue }
-            guard let model = try? await Self.compute(store: store, month: next, cache: cache), !Task.isCancelled else { return }
-            PageKeep.shared.keep(Self.page, scope: next, version: version, owner: owner, model)
+            guard let model = try? await Self.compute(store: store, month: next, cache: cache), !Task.isCancelled,
+                  hidden == AmountPrivacy.shared.hidden else { return }
+            PageKeep.shared.keep(Self.page, scope: scope, version: version, owner: owner, model)
         }
     }
 
@@ -714,11 +718,13 @@ private struct ReportViewKey: Hashable {
     var id: String
     var options: ReportOptions
     var scope: ReportScope
+    /// Amounts hidden (AmountPrivacy): a view worked out with the other setting never shows.
+    var hidden = AmountPrivacy.shared.hidden
 
     /// What the view is of, whatever the snapshot: a view held from an earlier snapshot of this
     /// stands in while the new one is worked out; one of another period, filter or view never does.
     var shows: Shows {
-        Shows(id: id, options: options, scope: scope, from: data.from, to: data.to, accounts: data.accounts, categories: data.categories)
+        Shows(id: id, options: options, scope: scope, from: data.from, to: data.to, accounts: data.accounts, categories: data.categories, hidden: hidden)
     }
 
     struct Shows: Hashable {
@@ -729,6 +735,7 @@ private struct ReportViewKey: Hashable {
         var to: String
         var accounts: [String]
         var categories: [String]
+        var hidden: Bool
     }
 }
 
@@ -753,6 +760,8 @@ private struct ReportForecastAsked: Hashable {
 
 private struct ReportForecastViewKey: Hashable {
     var data: ReportForecastKey
+    /// As ReportViewKey's.
+    var hidden = AmountPrivacy.shared.hidden
 }
 
 private struct ReportTaskKey<Key: Hashable>: Hashable {
@@ -870,6 +879,8 @@ private struct ReportPage: View {
     @State private var exportFile: TextFile?
     @State private var exportName = "urbudget-report.csv"
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     @State private var exportError: String?
 
     init(id: String, group: String?, filters: ReportFilters, cache: ReportBudgetCache, switchTo: ((String) -> Void)? = nil,
@@ -1120,6 +1131,7 @@ private struct ReportPage: View {
         .sheet(isPresented: $editingIncome) {
             ReportIncomeSheet(expected: forecastShown?.value.expected, payday: forecastShown?.value.payday ?? 0) { try await setForecast($0) }
         }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: exportFile, contentType: .commaSeparatedText, defaultFilename: exportName) { result in
             if case .failure(let error) = result { exportError = error.localizedDescription }
         }
@@ -1305,7 +1317,9 @@ private struct ReportPage: View {
         let failed = forecastFailure?.forScope(key)
         // A forecast of these accounts from today stands in while this one is worked out again,
         // whatever its length: the page keeps its tiles, chart and rows, and doesn't empty.
-        let held = forecastShown.flatMap { held in held.scope.data.today == key.today && held.scope.data.accounts == key.accounts ? held : nil }
+        let held = forecastShown.flatMap { held in
+            held.scope.data.today == key.today && held.scope.data.accounts == key.accounts && held.scope.hidden == AmountPrivacy.shared.hidden ? held : nil
+        }
         let stale = held != nil && held?.scope.data != key
         return ReportForecastBody(model: held?.value, stale: stale, slow: slow, error: failed,
                                   ahead: Binding(get: { ahead }, set: { showForecast(months: $0) }),
@@ -1357,7 +1371,7 @@ private struct ReportPage: View {
                 guard key == currentKey() else { return }
                 exportFile = TextFile(data: Data(csv.string.utf8))
                 exportName = investments ? "urbudget-investments-\(key.from)-\(key.to).csv" : "urbudget-report-\(key.from)-\(key.to).csv"
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
                 if key == currentKey() { exportError = BudgetStore.readable(error) }
             }

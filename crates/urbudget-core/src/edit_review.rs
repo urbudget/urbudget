@@ -169,15 +169,31 @@ pub fn review(basis: &Basis, patch: &Patch, incoming: u32, as_of: Option<&str>) 
     Ok(envelope(basis, patch, checked, as_of))
 }
 
+/// What other owners add about an edit, by name: brief 05's `loans` (`loan_writes::section`).
+pub fn sections(before: &Budget, patch: &Patch) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
+    if before.extra.contains_key(crate::loan_records::keys::LOANS)
+        || patch.extras.as_ref().is_some_and(|e| e.set.contains_key(crate::loan_records::keys::LOANS))
+    {
+        let mut after = before.clone();
+        patch.clone().apply(&mut after);
+        if let Some(loans) = crate::loan_writes::section(before, &after) {
+            out.insert("loans".to_owned(), loans);
+        }
+    }
+    out
+}
+
 fn envelope(basis: &Basis, patch: &Patch, checked: Checked, as_of: Option<&str>) -> Review {
     let approvals = checked.approvals();
-    let preview_key = key(basis.revision, patch, checked.upgrade.as_ref(), checked.reconciled.as_ref(), &BTreeMap::new(), as_of);
+    let sections = sections(basis.before, patch);
+    let preview_key = key(basis.revision, patch, checked.upgrade.as_ref(), checked.reconciled.as_ref(), &sections, as_of);
     Review {
         revision: basis.revision,
         summary: summarize(basis.before, patch),
         upgrade: checked.upgrade,
         reconciled: checked.reconciled,
-        sections: BTreeMap::new(),
+        sections,
         approvals,
         as_of: as_of.map(str::to_owned),
         preview_key,
@@ -194,7 +210,7 @@ pub fn enforce(basis: &Basis, patch: &Patch, incoming: u32, as_of: Option<&str>,
     let Some(approval) = approval else {
         return Err(if checked.upgrade.is_some() { confirm_upgrade() } else { confirm_reconciled() });
     };
-    let expected = key(basis.revision, patch, checked.upgrade.as_ref(), checked.reconciled.as_ref(), &BTreeMap::new(), as_of);
+    let expected = key(basis.revision, patch, checked.upgrade.as_ref(), checked.reconciled.as_ref(), &sections(basis.before, patch), as_of);
     if approval.preview_key != expected {
         return Err(stale_preview());
     }

@@ -5,6 +5,8 @@ import type { BudgetSync, SyncConflict } from "./cloud";
 import { errorText, formatDate, money, monthName } from "./format";
 import { Modal } from "./forms";
 import { BusySpinner, useToast } from "./ui";
+import { amountsHidden, MASK } from "./privacy";
+import { RevealButton, useMasked, useReveal } from "./ui/privacy";
 import { list, msg, msgc, t, tn } from "./i18n";
 
 export type Side = "local" | "cloud";
@@ -21,6 +23,7 @@ const KINDS: Record<SyncConflict["kind"], string> = {
   loan: msg("Loan"),
   budget: msg("Budget"),
   setting: msg("Setting"),
+  subcategory: msg("Subcategory"),
 };
 const FIELDS: Record<string, string> = {
   budgetVersion: msg("Whole budget version"),
@@ -64,6 +67,11 @@ const FIELDS: Record<string, string> = {
   dateFormat: msg("Date format"),
   categoryOrder: msg("Category order"),
   groupOrder: msg("Group order"),
+  subcategoryId: msg("Subcategory"),
+  funding: msg("Loans paid from this category"),
+  coverage: msg("Scheduled loan payment"),
+  payoffPlan: msg("Payoff plan"),
+  confirmReconciledChanges: msg("Ask before reconciled entries change"),
 };
 const MONEY = new Set(["target", "openingBalance", "creditLimit", "monthlyPayment", "monthlyFees"]);
 const DATES = new Set(["date", "nextDate", "anchorDate"]);
@@ -91,6 +99,9 @@ const fieldLabel = (field: string) =>
 
 type Money = {
   amount?: number | null;
+  /** A loan payment's date and what it pays, which go with its money (sync_merge.rs). */
+  date?: string;
+  loans?: { loan: string; dueDate: string | null; amount: number | null; charge: unknown }[];
   lines?: { category: string | null; transfer: string | null; amount: number }[];
   transfer?: string | null;
   payee?: string;
@@ -100,31 +111,65 @@ type Money = {
 };
 /** An amount of the budget the conflict is in, which may not be the one open: `currency` is
  *  that budget's, and the open budget's stands in when the report doesn't say. */
-const amountIn = (value: number, currency?: string) => money(value, currency ? { currency } : undefined);
+const amountIn = (value: number, currency?: string, exact = false) => money(value, currency ? { currency, exact } : { exact });
+/** A number the conflict doesn't name as money (it may be): the mask while amounts are hidden here. */
+const rawNumber = (value: unknown, exact: boolean) => (exact || !amountsHidden() ? String(value) : MASK);
 
 /** A transaction's money: the amount, then where it went. */
-function moneyLine(m: Money, currency?: string) {
+function moneyLine(m: Money, currency?: string, exact = false) {
   const where = (l: { category: string | null; transfer: string | null }) =>
     l.transfer ? t("Transfer: {account}", { account: l.transfer }) : (l.category ?? t("Ready to Assign"));
   const lines = m.lines ?? [];
   const to = m.transfer
     ? t("Transfer: {account}", { account: m.transfer })
     : lines.length > 1
-      ? list(lines.map((l) => `${where(l)} ${amountIn(l.amount, currency)}`))
+      ? list(lines.map((l) => `${where(l)} ${amountIn(l.amount, currency, exact)}`))
       : lines[0]
         ? where(lines[0])
         : "";
-  return [m.account, typeof m.amount === "number" ? amountIn(m.amount, currency) : "", to,
+  const loans = (m.loans ?? []).map((l) =>
+    [l.loan, l.dueDate ? `${t("Due date")}: ${formatDate(l.dueDate)}` : "", typeof l.amount === "number" ? amountIn(l.amount, currency, exact) : ""]
+      .filter(Boolean)
+      .join(" · "),
+  );
+  return [m.date ? formatDate(m.date) : "", m.account, typeof m.amount === "number" ? amountIn(m.amount, currency, exact) : "", to,
     m.status ? t(WORDS[m.status] ?? m.status) : "",
     m.transferStatus ? t("Transfer status: {status}", {status:t(WORDS[m.transferStatus] ?? m.transferStatus)}) : "",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(" · ") + loans.map((l) => "\n" + l).join("");
 }
 
-/** One side's version, as the person reads it. `currency` is the conflicted budget's. */
-export function shownValue(c: SyncConflict, v: unknown, currency?: string): string {
+/** A loan's decision as one side has it: which loans a category pays, which entries pay one
+ *  scheduled payment, or a payoff plan's agreement. Null for any other value. */
+function loanValue(v: unknown, currency?: string, exact = false): string | null {
+  const typed = v as { type?: string } | null;
+  if (typed?.type === "loanFunding") {
+    const f = v as { categories: { name: string; loans: string[] }[] };
+    return f.categories
+      .map((c) => (c.loans.length ? `${c.name}: ${list(c.loans)}` : t("{category}: no loans", { category: c.name })))
+      .join("\n");
+  }
+  if (typed?.type === "loanCoverage") {
+    const c = v as { entries: { payee: string; date: string; account: string; amount: number }[] };
+    return c.entries.map((e) => [e.payee, formatDate(e.date), e.account, amountIn(e.amount, currency, exact)].filter(Boolean).join(" · ")).join("\n");
+  }
+  if (typed?.type === "loanPlan") {
+    const p = v as { hasPlan: boolean; category?: string | null; monthlyPayment?: number | null; acceptedMonthly?: number | null; fundFromCategory?: boolean };
+    if (!p.hasPlan) return t("No payoff plan");
+    const monthly = p.acceptedMonthly ?? p.monthlyPayment;
+    return [typeof monthly === "number" ? t("{amount} a month", { amount: amountIn(monthly, currency, exact) }) : "",
+      p.fundFromCategory && p.category ? t("Paid from {category}", { category: p.category }) : ""].filter(Boolean).join(" · ") || t("Payoff plan");
+  }
+  return null;
+}
+
+/**
+ * One side's version, as the person reads it. `currency` is the conflicted budget's. While
+ * amounts are hidden its figures are the mask, unless `exact` (the review's eye was chosen).
+ */
+export function shownValue(c: SyncConflict, v: unknown, currency?: string, exact = false): string {
   if (v && typeof v === "object" && (v as {type?: string}).type === "monthPlan") {
     const plan = v as {currency?: string; total: number; baseTotal: number; readyToAssignChange: number; moveCount: number; categories: {name: string; base: number; amount: number; delta: number}[]};
-    const amount = (value: number) => amountIn(value, plan.currency ?? currency);
+    const amount = (value: number) => amountIn(value, plan.currency ?? currency, exact);
     return [
       t("Month total: {before} → {after}", {before: amount(plan.baseTotal), after: amount(plan.total)}),
       t("Ready to Assign change: {amount}", {amount: amount(plan.readyToAssignChange)}),
@@ -137,12 +182,14 @@ export function shownValue(c: SyncConflict, v: unknown, currency?: string): stri
     return v == null ? t("Deleted") : changed.length ? t("Edited: {fields}", { fields: list(changed.map(fieldLabel)) }) : t("Edited");
   }
   if (v == null) return c.field === "flag" ? t("No flag") : t("None");
-  if (c.kind === "transaction" && c.field === "amount") return moneyLine(v as Money, currency);
+  const loan = loanValue(v, currency, exact);
+  if (loan != null) return loan;
+  if (c.kind === "transaction" && c.field === "amount") return moneyLine(v as Money, currency, exact);
   if (c.kind === "schedule" && c.field === "transaction") {
     const m = v as Money;
-    return [m.payee, moneyLine(m, currency)].filter(Boolean).join(" · ");
+    return [m.payee, moneyLine(m, currency, exact)].filter(Boolean).join(" · ");
   }
-  if (typeof v === "number") return MONEY.has(c.field) || c.kind === "assignment" ? amountIn(v, currency) : String(v);
+  if (typeof v === "number") return MONEY.has(c.field) || c.kind === "assignment" ? amountIn(v, currency, exact) : rawNumber(v, exact);
   if (typeof v === "boolean") {
     const named = BOOLEANS[c.field]?.[v ? 0 : 1];
     return named ? t(named) : v ? t("Yes") : t("No");
@@ -156,7 +203,7 @@ export function shownValue(c: SyncConflict, v: unknown, currency?: string): stri
   if (Array.isArray(v))
     return v.every((x) => typeof x === "string") ? list(v as string[]) : tn(v.length, "{count} items", "{count} items");
   const flat = Object.entries(v as Record<string, unknown>).filter(([, x]) => x === null || typeof x !== "object");
-  return flat.length ? flat.map(([k, x]) => `${fieldLabel(k)}: ${MONEY.has(k) || k === "amount" ? amountIn(Number(x), currency) : String(x)}`).join(" · ") : t("Edited");
+  return flat.length ? flat.map(([k, x]) => `${fieldLabel(k)}: ${MONEY.has(k) || k === "amount" ? amountIn(Number(x), currency, exact) : typeof x === "number" ? rawNumber(x, exact) : String(x)}`).join(" · ") : t("Edited");
 }
 
 /** The record's name; a setting by what it's called, a month note by its month. */
@@ -167,13 +214,13 @@ function recordName(c: SyncConflict) {
 }
 
 /** What else tells the record apart. */
-export function aboutText(c: SyncConflict, currency?: string): string {
+export function aboutText(c: SyncConflict, currency?: string, exact = false): string {
   if (c.about.wholeBudget === true) return t("This choice replaces all budget changes with the selected version.");
   const a = c.about as { date?: string | null; account?: string; amount?: number | null; month?: string; group?: string; match?: string };
   switch (c.kind) {
     case "transaction":
     case "schedule":
-      return [a.date ? (c.kind === "schedule" ? t("Next {date}", { date: formatDate(a.date) }) : formatDate(a.date)) : "", a.account, typeof a.amount === "number" ? amountIn(a.amount, currency) : ""]
+      return [a.date ? (c.kind === "schedule" ? t("Next {date}", { date: formatDate(a.date) }) : formatDate(a.date)) : "", a.account, typeof a.amount === "number" ? amountIn(a.amount, currency, exact) : ""]
         .filter(Boolean)
         .join(" · ");
     case "assignment":
@@ -206,6 +253,11 @@ export function SyncConflicts({
   const shown = conflicts.slice(0, 100);
   const all = (side: Side) => setChoices(Object.fromEntries(conflicts.map((c) => [c.key, side])));
   const answered = conflicts.every((c) => choices[c.key]);
+  // Hide amounts (F16): choosing between versions is a review of money; its eye shows this
+  // dialog's figures until it closes or the window is left.
+  const masked = useMasked();
+  const review = useReveal();
+  const exact = !masked || review.revealed;
   return (
     <Modal title={t("Changed in two places: {budget}", { budget: budget.name })} close={close} wide>
       <p className="sync-conflicts-lead">
@@ -218,6 +270,12 @@ export function SyncConflicts({
           "These {count} were changed differently on both: choose which to keep.",
         )}
       </p>
+      {masked && (
+        <div className="masked-block">
+          <span className="masked-block-text">{t("Amounts are hidden. Show them to compare the versions.")}</span>
+          <RevealButton revealed={review.revealed} onToggle={review.toggle} label={t("Show amounts")} />
+        </div>
+      )}
       {conflicts.length > 1 && (
         <div className="sync-conflicts-all">
           <span className="muted">{t("Keep all:")}</span>
@@ -231,7 +289,7 @@ export function SyncConflicts({
       )}
       <ul className="sync-conflicts">
         {shown.map((c) => {
-          const about = aboutText(c, budget.currency);
+          const about = aboutText(c, budget.currency, exact);
           return (
             <li key={c.key} className="sync-conflict">
               <div className="sync-conflict-record">
@@ -246,7 +304,7 @@ export function SyncConflicts({
                   <label key={side} className={`sync-conflict-option${choices[c.key] === side ? " chosen" : ""}`}>
                     <input type="radio" name={c.key} checked={choices[c.key] === side} onChange={() => setChoices({ ...choices, [c.key]: side })} />
                     <span className="sync-conflict-side">{side === "local" ? here : there}</span>
-                    <span className="sync-conflict-value">{shownValue(c, side === "local" ? c.local : c.remote, budget.currency)}</span>
+                    <span className="sync-conflict-value">{shownValue(c, side === "local" ? c.local : c.remote, budget.currency, exact)}</span>
                   </label>
                 ))}
               </div>

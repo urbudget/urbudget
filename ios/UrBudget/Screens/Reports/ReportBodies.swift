@@ -859,6 +859,8 @@ struct LinkedPerformance: View {
     @State private var slow = false
     @State private var file: TextFile?
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     /// An export asked for and not yet back: another tap waits for it.
     @State private var exportRunning = false
     @State private var failure: String?
@@ -897,6 +899,7 @@ struct LinkedPerformance: View {
         .inlineTitle()
         .whenSlow(waiting, $slow)
         .task(id: ReportPageLoad(version: store.version, attempt: attempt)) { await load() }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: file, contentType: .commaSeparatedText, defaultFilename: "urbudget-investments.csv") {
             if case .failure(let error) = $0 { failure = error.localizedDescription }
         }
@@ -935,7 +938,7 @@ struct LinkedPerformance: View {
                 // Another budget opened meanwhile: this one's file isn't offered.
                 guard store.pageOwner == owner else { return }
                 file = TextFile(data: Data(csv.string.utf8))
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch { failure = BudgetStore.readable(error) }
         }
     }

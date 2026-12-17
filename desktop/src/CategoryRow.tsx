@@ -8,6 +8,7 @@ import { getLanguage, msg, t, tn, useLanguage } from "./i18n";
 import { startEdge } from "./ui/Popover";
 import { useChanged } from "./ui/page";
 import { hasTarget, snoozedIn, targetAmount } from "./effectiveTarget";
+import { PrivateAmountInput, useAmountsHidden } from "./ui/privacy";
 
 export type CategorySummary = Summary["categories"][number];
 export type Drop = "before" | "after" | "into" | null;
@@ -190,7 +191,9 @@ export function AmountInput({
     }
   };
   return (
-    <input
+    // Hide amounts (F16): masked until chosen, and hidden again once left.
+    <PrivateAmountInput
+      remaskOnBlur
       ref={field}
       className={`amount-input${invalid ? " invalid" : ""}`}
       aria-label={label}
@@ -333,8 +336,9 @@ export const CategoryRow = memo(function CategoryRow({
   onMoves: (c: Category, anchor: HTMLElement) => void;
   onStep: (id: string, delta: -1 | 1) => void;
 }) {
-  // Memoized: follow a change of language too.
+  // Memoized: follow a change of language too, and of Hide amounts.
   useLanguage();
+  useAmountsHidden();
   const state = categoryState(category, s, month);
   const target = targetText(category, s, state);
   const progressText = state.progress === null ? "" : [

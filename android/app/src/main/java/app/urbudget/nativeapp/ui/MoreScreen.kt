@@ -345,6 +345,9 @@ internal fun RateRow(divider: Boolean = false) {
 @Composable
 internal fun PrivacyCard(prefs: UiPreferences, openPolicy: () -> Unit) {
     ListCard {
+        // On this device alone (AmountPrivacy): never in the budget, a backup or sync.
+        SwitchRow(stringResource(R.string.settings_hide_amounts), prefs.hideAmounts, prefs::setHideAmounts, subtitle = stringResource(R.string.settings_hide_amounts_detail),
+            divider = true, subtitleLines = Int.MAX_VALUE)
         // What it sends is read whole, not cut off after three lines.
         SwitchRow(stringResource(R.string.settings_usage_counts), prefs.usageCounts, prefs::setUsageCounts, subtitle = stringResource(R.string.settings_usage_counts_detail), divider = true,
             subtitleLines = Int.MAX_VALUE)
@@ -388,7 +391,7 @@ internal fun ScheduleDialog(original: JSONObject?, budget: JSONObject, vm: Budge
         vm.upsert("schedules", (original?.copyJson() ?: JSONObject()).put("id", id).put("transaction", record).put("nextDate", date)
             .put("anchorDate", if (date == original?.text("nextDate")) original.text("anchorDate") else date).put("frequency", frequency).put("paused", paused))
         if (!paused && date <= LocalDate.now().toString()) { entering = date; vm.afterPending { saved = true } }
-    }, dialogTitle = if (original == null) stringResource(R.string.schedule_new) else stringResource(R.string.schedule_edit), extraFields = { dropDraft ->
+    }, dialogTitle = if (original == null) stringResource(R.string.schedule_new) else stringResource(R.string.schedule_edit), fresh = original == null, extraFields = { dropDraft ->
         Choice(stringResource(R.string.schedule_repeat), frequency, remember(languageKey()) { frequencies() }, { frequency = it })
         ListCard { SwitchRow(stringResource(R.string.schedule_paused), paused, { paused = it }) }
         if (!paused) Text(stringResource(R.string.schedule_due_entered_on_save), style = MaterialTheme.typography.bodySmall, color = ur.muted)

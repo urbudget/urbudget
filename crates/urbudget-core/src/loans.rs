@@ -7,7 +7,7 @@ use serde_json::json;
 /// When a loan's interest counts as added: a millisecond before the payment that brings it, so a
 /// payment lists above its month's interest however it was entered (Record payment, or a
 /// transfer typed in a register).
-fn just_before(at: &str) -> String {
+pub(crate) fn just_before(at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(at)
         .map(|t| stamp(t.with_timezone(&chrono::Utc) - chrono::Duration::milliseconds(1)))
         .unwrap_or_else(|_| at.to_owned())
@@ -349,6 +349,9 @@ pub fn record_through(
     b.transactions.push(payment);
     if future {
         crate::schedules::schedule_future_one(b, through, id)?;
+    } else {
+        // A planned period's charges come from its plan (`loan_writes::generate_for_new`).
+        crate::loan_writes::generate_for_new(b, &std::collections::HashSet::from([id.to_owned()]))?;
     }
     validate(b)
 }
@@ -392,6 +395,13 @@ pub fn apply_new_payments_through(
         .filter(|t| ids.contains(&t.id) && crate::schedules::becomes_schedule(b, t, through))
         .map(|t| t.id.clone())
         .collect();
+    // A planned installment's missing components, for the payments entered now: before the
+    // legacy months below, whose balances then include them. Only one of the two rules applies
+    // to any month (`posts_legacy_interest`).
+    let entered: std::collections::HashSet<String> = ids.iter()
+        .filter(|id| !scheduled.contains(*id) && b.transactions.iter().any(|t| &t.id == *id))
+        .cloned().collect();
+    crate::loan_writes::generate_for_new(b, &entered)?;
     // Only generated split legs inherit an accounting parent. A saved transaction
     // can retain unrelated imported metadata named parentId without changing its ID.
     let new = |p: &std::borrow::Cow<'_, Transaction>| ids.contains(crate::ledger::saved_id(p));

@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.BankReviewRow
 import app.urbudget.nativeapp.BankReviewSummary
@@ -108,6 +109,7 @@ private fun bringStatement(vm: BudgetViewModel, jobs: PreviewJobs, fetch: Boolea
 /** What a statement's account is worth, in its own currency; without one, the bare figure. */
 private fun brokerValue(account: JSONObject): String = account.text("currency").let { currency ->
     if (currency.isNotBlank()) money(account.optLong("value"), currency)
+    else if (AmountPrivacy.hidden) AmountPrivacy.MASK
     else Money.ltr(Investments.plain(java.math.BigDecimal.valueOf(account.optLong("value"), 2).toPlainString(), 2))
 }
 

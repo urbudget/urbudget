@@ -24,14 +24,14 @@ import {
   TriangleAlert,
   Undo2,
 } from "lucide-react";
-import { editableAmount, errorText, evaluateAmount, money } from "../format";
+import { editableAmount, errorText, evaluateAmount } from "../format";
 import type { Budget } from "../types";
 import { BusySpinner, CategoryPicker, Menu, READY_TO_ASSIGN, Reveal, growFrom, moving } from "../ui";
 import type { CardMessage, CardRow, Proposal, Revision } from "./api";
 import { localDateTime, ltr, t, tc, tn } from "../i18n";
+import { MASK } from "../privacy";
+import { RevealButton, RevealScope, useMasked, useMoney, useReveal as useAmountReveal } from "../ui/privacy";
 
-// The sign stays with the amount in Arabic too.
-const signed = (n: number) => (n > 0 ? ltr(`+${money(n)}`) : money(n));
 /** Rows a card lists before "Show all". */
 const SHOWN = 8;
 /** A card with more rows to choose among than this offers to select them all, or none. */
@@ -193,6 +193,13 @@ const Row = memo(function Row({
   onToggle?: (row: CardRow) => void;
   onEdit?: (row: CardRow) => void;
 }) {
+  // Amounts follow the card's reveal (ProposalCard); the sign stays with the amount in Arabic
+  // too, and hidden with it.
+  const money = useMoney();
+  const signed = (n: number) => {
+    const text = money(n);
+    return n > 0 && text !== MASK ? ltr(`+${text}`) : text;
+  };
   const editable = choosing && !row.skipped && (row.edit?.category || row.edit?.amount);
   return (
     <>
@@ -441,7 +448,34 @@ function fromNextFrame(animations: Animation[]) {
  * Drawn again only when what it's given changes: the panel hands it the same functions for as
  * long as the proposal is the same, so typing a message or a reply streaming in leaves it alone.
  */
-export const ProposalCard = memo(function ProposalCard({
+/**
+ * An assistant's card. While amounts are hidden it's kept off the page, its title and figures
+ * included (the assistant writes them), until its eye shows this card alone: a review revealed
+ * on purpose before it's applied, hidden again once the window is left or the setting changes.
+ */
+export const ProposalCard = memo(function ProposalCard(props: Parameters<typeof ProposalCardBody>[0]) {
+  const masked = useMasked();
+  const review = useAmountReveal();
+  if (masked && !review.revealed)
+    return (
+      <div className="proposal masked-block">
+        <span className="masked-block-text">{t("Card hidden while amounts are hidden")}</span>
+        <RevealButton revealed={false} onToggle={review.reveal} label={t("Show card")} />
+      </div>
+    );
+  return (
+    <RevealScope revealed={review.revealed}>
+      {masked && (
+        <div className="masked-block-bar">
+          <RevealButton revealed onToggle={review.hide} label={t("Show card")} />
+        </div>
+      )}
+      <ProposalCardBody {...props} />
+    </RevealScope>
+  );
+});
+
+function ProposalCardBody({
   budgetId,
   proposal: p,
   budget: book,
@@ -462,6 +496,7 @@ export const ProposalCard = memo(function ProposalCard({
   answerable?: boolean;
   on: CardHandlers;
 }) {
+  const money = useMoney();
   // Counted, so the first of two to finish doesn't offer Apply while the other is on its way.
   const [pending, setPending] = useState(0);
   const busy = pending > 0;
@@ -1031,4 +1066,4 @@ export const ProposalCard = memo(function ProposalCard({
       )}
     </div>
   );
-});
+}

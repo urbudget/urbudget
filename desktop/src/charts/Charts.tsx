@@ -4,6 +4,7 @@ import { activeFormat, monthName } from "../format";
 import { list, ltr, monthNames, rtlRun, t, weekdayNames } from "../i18n";
 import { textWidth } from "../ui/columns";
 import { useChanged } from "../ui/page";
+import { ConcealedChart, useMasked } from "../ui/privacy";
 
 // Hand-written SVG charts. Marks follow the data-viz method: bars at most 24px wide
 // with a 4px rounded data end, 2px surface gaps between stacked segments and slices, 2px lines,
@@ -188,7 +189,15 @@ function Axes({
  * down) or `grouped` series side by side, with an optional overlay line (same units, same axis)
  * and an optional average rule.
  */
-export function ColumnChart({
+/**
+ * While amounts are hidden (privacy.ts) a chart of them is kept off the page whole, its room kept:
+ * columns and lines against an axis would still give the figures away, labels masked or not.
+ */
+export function ColumnChart(props: Parameters<typeof ColumnChartView>[0]) {
+  return useMasked() ? <ConcealedChart height={props.height ?? 240} /> : <ColumnChartView {...props} />;
+}
+
+function ColumnChartView({
   months,
   series,
   line,
@@ -435,7 +444,14 @@ export type LineSeries = {
  * listing every series, and end labels when there are few enough lines to label directly.
  * Focus the chart and use ←/→ to step through the points.
  */
-export function LinesChart({
+/** As ColumnChart: concealed while amounts are hidden, unless `amounts` is false (a rate, days). */
+export function LinesChart(props: Parameters<typeof LinesChartView>[0] & { amounts?: boolean }) {
+  const { amounts = !props.axisFormat || props.axisFormat === compactMoney, ...rest } = props;
+  const masked = useMasked();
+  return masked && amounts ? <ConcealedChart height={props.height ?? 240} /> : <LinesChartView {...rest} />;
+}
+
+function LinesChartView({
   keys,
   series,
   label,
@@ -1083,6 +1099,8 @@ export function DivergingList({
   colors: { more: string; less: string };
 }) {
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.value)));
+  // Hidden, a figure's sign goes with it.
+  const masked = useMasked();
   return (
     <ul className="diverging-list" aria-label={label}>
       {rows.map((r) => (
@@ -1098,7 +1116,7 @@ export function DivergingList({
               {r.value > 0 && <i style={{ width: `${(r.value / max) * 100}%`, background: colors.more }} />}
             </span>
           </span>
-          <strong className="num">{ltr(`${r.value > 0 ? "+" : ""}${format(r.value)}`)}</strong>
+          <strong className="num">{masked ? format(r.value) : ltr(`${r.value > 0 ? "+" : ""}${format(r.value)}`)}</strong>
           <span className="num muted">{r.detail}</span>
         </li>
       ))}

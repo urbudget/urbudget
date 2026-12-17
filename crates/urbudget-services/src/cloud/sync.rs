@@ -319,13 +319,23 @@ fn absorb(
     if local_changed && (!local.accounts.is_empty() || !local.transactions.is_empty()) {
         store.backup()?;
     }
+    // Labels or names settled for this device: the cloud's version is kept, verified, as the
+    // newest backup before the merge is saved. A failure leaves both as they were for a retry.
+    // A review answered for this device (X19: one loan link over another) keeps the cloud's
+    // coherent version the same way.
+    let recovery = merged.needs_recovery_copy().then(|| merged.recovery_note()).flatten();
+    if recovery.is_some() || choices.values().any(|side| side == "local") {
+        store.sync_recovery_copy(remote)?;
+    }
     let acknowledged = store.save_synced(&merged.budget, &status.token, revision, remote)?;
+    let mut notes = merged.notes;
+    notes.extend(recovery);
     Ok(Absorbed::Saved {
         upload: merged.budget != *remote,
         local_revision: acknowledged.revision,
         local_changed,
         merged: merged.budget,
-        notes: merged.notes,
+        notes,
     })
 }
 
@@ -949,7 +959,14 @@ pub async fn sync_upgrade(cloud: &Cloud, library: &Library, passphrase: Option<S
         }
         None => super::v2::try_saved_key(cloud, library).await?,
     };
-    moved.ok_or_else(|| t!("The new sync isn't available for this account yet. Try again later."))
+    let moved = moved.ok_or_else(|| t!("The new sync isn't available for this account yet. Try again later."))?;
+    // Recheck once it completes (Requests 35, 36 and 50): budgets needing the new format are
+    // published only on protocol 2, so the account this device syncs with must be on it now.
+    // Their bindings are made by the next sync pass (`v2::adopt_legacy_bindings`).
+    if !super::v2::is_active(cloud, library) {
+        return Err(t!("The move to the new sync didn't finish on this device. Sync again to finish it."));
+    }
+    Ok(moved)
 }
 
 /// Returns the new key's check value, as the server now holds it.
@@ -1454,6 +1471,183 @@ mod tests {
         assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
         assert_eq!(one.sync(&mut server, &Choices::default()).0, "downloaded");
         assert_eq!(one.budget().name, "Renamed on two");
+    }
+
+    /// A label the merge settled for this device keeps the cloud's version as a verified copy
+    /// in Backups before anything is saved; a failed copy changes nothing, a retry reuses the
+    /// copy, and the next syncs write no copy and upload nothing (Request 36, plan 5.1, A35).
+    #[cfg(unix)]
+    #[test]
+    fn a_settled_label_keeps_the_cloud_version_in_backups_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut base = sample();
+        base.transactions = vec![purchase()];
+        base.extra.insert("subcategories".into(), json!([
+            {"id":"sc-tea","categoryId":"food","name":"Tea"},
+            {"id":"sc-coffee","categoryId":"food","name":"Coffee"}
+        ]));
+        base.schema_version = 3;
+        let mut server = Server::default();
+        server.put(0, &base).unwrap();
+        let mut one = Device::download(&server);
+        let mut two = Device::download(&server);
+        let relabel = |device: &mut Device, to: &str| {
+            let mut b = device.budget();
+            b.transactions[0].splits[0].extra.insert("subcategoryId".into(), json!(to));
+            let token = device.store.status().unwrap().token;
+            device.store.save(&b, &token).unwrap();
+        };
+        relabel(&mut two, "sc-tea");
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
+        relabel(&mut one, "sc-coffee");
+        let folder = one.store.folder().join("backups");
+        let copies = |folder: &std::path::Path| std::fs::read_dir(folder).map(|d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).count()).unwrap_or(0);
+
+        // The copy can't be written: nothing is saved, the cloud version stays pending.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let before = one.store.revision().unwrap();
+        let (remote, revision) = (server.budget.clone().unwrap(), server.revision);
+        let unchanged = None;
+        let failed = absorb(&mut one.store, false, one.tracked, unchanged, &remote, revision, &Choices::default());
+        assert!(failed.is_err(), "{failed:?}");
+        assert_eq!(one.store.revision().unwrap(), before);
+        assert_eq!(one.store.sync_base_revision().unwrap(), Some(1));
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Retried: one copy of the cloud's version, this device's label saved, a note.
+        let Absorbed::Saved { merged, notes, upload, local_changed, .. } =
+            absorb(&mut one.store, false, one.tracked, unchanged, &remote, revision, &Choices::default()).unwrap()
+        else { panic!() };
+        assert!(upload && !local_changed);
+        assert_eq!(merged.transactions[0].splits[0].extra["subcategoryId"], "sc-coffee");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(copies(&folder), 1);
+        let copy = std::fs::read_dir(&folder).unwrap().flatten().find(|e| e.path().extension().is_some_and(|x| x == "json")).unwrap().path();
+        let kept: Budget = serde_json::from_slice(&std::fs::read(&copy).unwrap()).unwrap();
+        assert_eq!(kept, remote);
+        assert_eq!(kept.transactions[0].splits[0].extra["subcategoryId"], "sc-tea", "the other choice is in the copy");
+        // Another retry of the same version reuses the copy.
+        assert_eq!(one.store.sync_recovery_copy(&remote).unwrap(), copy.to_string_lossy());
+        assert_eq!(copies(&folder), 1);
+
+        // Upload, then each device's next syncs: no copy, no upload.
+        let local_revision = one.store.revision().unwrap();
+        assert!(one.upload(&mut server, revision, &merged, local_revision));
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "downloaded");
+        assert_eq!(two.budget().transactions[0].splits[0].extra["subcategoryId"], "sc-coffee");
+        let uploaded = server.revision;
+        for device in [&mut one, &mut two] {
+            assert_eq!(device.sync(&mut server, &Choices::default()).0, "synced");
+        }
+        assert_eq!(server.revision, uploaded);
+        assert_eq!(copies(&folder), 1);
+        assert_eq!(copies(&two.store.folder().join("backups")), 0);
+    }
+
+    /// X19 through the sync engine: the conflict stops the save; answered `local`, the result
+    /// has the exact chosen membership and the cloud's version is kept once in Backups; the
+    /// next syncs are clean.
+    #[test]
+    fn two_offline_loan_links_are_one_choice_and_keep_the_other_version() {
+        // As loan_records' car_budget, with a second loan: synthetic.
+        let mut base = sample();
+        base.accounts[0].opening_balance = 5_000_000;
+        for (id, name) in [("car", "Car loan"), ("boat", "Boat loan")] {
+            base.accounts.push(crate::domain::Account { extra: Default::default(), id: id.into(), name: name.into(), kind: crate::domain::AccountKind::Tracking, opening_balance: -500_000, archived: false });
+        }
+        for (id, name) in [("auto", "Auto"), ("boatpay", "Boat")] {
+            base.categories.push(crate::domain::Category { extra: Default::default(), id: id.into(), name: name.into(), group: "Bills".into(), target: 0 });
+        }
+        let loan = |id: &str| {
+            let plan = json!({"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-20", "dueDay": 20,
+                "mode": "monthly", "acceptedMonthly": 45000, "fundFromCategory": false, "sourceAccountId": "cash"});
+            json!({"accountId": id, "categoryId": "boatpay", "annualRateBasisPoints": 600, "monthlyPayment": 35000, "monthlyFees": 0, "rateHistory": [], "payoffPlan": plan})
+        };
+        base.extra.insert("loans".into(), json!([loan("car"), loan("boat")]));
+        base.schema_version = 3;
+        let link = |b: &mut Budget, id: &str| {
+            let entry = b.extra["loans"].as_array_mut().unwrap().iter_mut().find(|l| l["accountId"] == id).unwrap();
+            entry["categoryId"] = json!("auto");
+            entry["payoffPlan"]["fundFromCategory"] = json!(true);
+            let auto = b.categories.iter_mut().find(|c| c.id == "auto").unwrap();
+            auto.extra.insert("goal".into(), json!({"goal_type":"LOAN","loanAccountIds":[id]}));
+            auto.target = 0;
+        };
+        let mut server = Server::default();
+        server.put(0, &base).unwrap();
+        let mut one = Device::download(&server);
+        let mut two = Device::download(&server);
+        let save = |device: &mut Device, b: &Budget| { let token = device.store.status().unwrap().token; device.store.save(b, &token).unwrap(); };
+        let mut there = two.budget();
+        link(&mut there, "boat");
+        save(&mut two, &there);
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
+        let mut here = one.budget();
+        link(&mut here, "car");
+        save(&mut one, &here);
+        let revision = one.store.revision().unwrap();
+        let (state, conflicts) = one.sync(&mut server, &Choices::default());
+        assert_eq!((state, conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>()), ("conflict", vec!["funding/auto"]));
+        assert_eq!(one.store.revision().unwrap(), revision, "nothing saved before an answer");
+        let folder = one.store.folder().join("backups");
+        let copies = || std::fs::read_dir(&folder).map(|d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).count()).unwrap_or(0);
+        assert_eq!(copies(), 0);
+        let answer: Choices = [("funding/auto".to_string(), "local".to_string())].into();
+        assert_eq!(one.sync(&mut server, &answer).0, "merged");
+        let merged = one.budget();
+        let funded = |b: &Budget, id: &str| { let l = b.extra["loans"].as_array().unwrap().iter().find(|l| l["accountId"] == id).unwrap().clone(); (l["categoryId"].clone(), l["payoffPlan"]["fundFromCategory"].clone()) };
+        assert_eq!(funded(&merged, "car"), (json!("auto"), json!(true)));
+        assert_eq!(funded(&merged, "boat"), (json!("boatpay"), json!(false)));
+        assert_eq!(merged.categories.iter().find(|c| c.id == "auto").unwrap().extra["goal"]["loanAccountIds"], json!(["car"]));
+        assert_eq!(urbudget_core::loan_records::inspect(&merged), vec![]);
+        assert_eq!(copies(), 1, "the cloud's version is kept");
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "downloaded");
+        let head = server.revision;
+        for device in [&mut one, &mut two] {
+            assert_eq!(device.sync(&mut server, &Choices::default()).0, "synced");
+        }
+        assert_eq!((server.revision, copies()), (head, 1));
+    }
+
+    /// Brief 01 wave 2a's case table (protocol 1): file versions on the device
+    /// (`user_version` / `budget_schema`) and the cloud head for an ordinary sync, an unchanged
+    /// sync and the new-format refusal.
+    #[test]
+    fn protocol_1_case_table_file_versions_and_cloud_head() {
+        fn file(device: &Device) -> (u32, Option<u32>) {
+            let path = device.store.status().unwrap().database_path;
+            let c = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            (c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap(),
+             c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0)).ok())
+        }
+        let mut plain = sample();
+        plain.transactions = vec![purchase()];
+        let mut server = Server::default();
+        server.put(0, &plain).unwrap();
+        let mut one = Device::download(&server);
+        let mut two = Device::download(&server);
+        // Ordinary: an edit there comes here; the files stay at the old format.
+        assert_eq!((file(&one), server.revision), (((3, None)), 1));
+        two.edit(|b| b.name = "Renamed".into());
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
+        assert_eq!(one.sync(&mut server, &Choices::default()).0, "downloaded");
+        assert_eq!((file(&one), file(&two), server.revision), ((3, None), (3, None), 2));
+        // Unchanged: nothing is written or sent.
+        let revision = one.store.revision().unwrap();
+        for device in [&mut one, &mut two] {
+            assert_eq!(device.sync(&mut server, &Choices::default()).0, "synced");
+        }
+        assert_eq!((one.store.revision().unwrap(), server.revision, file(&one)), (revision, 2, (3, None)));
+        // New format here: protocol 1 refuses to publish it; the cloud head and the file stay.
+        let mut adopted = one.budget();
+        adopted.accounts[0].extra.insert("confirmReconciledChanges".into(), true.into());
+        let token = one.store.status().unwrap().token;
+        one.store.save(&adopted, &token).unwrap();
+        assert_eq!(file(&one), (4, Some(3)));
+        let refused = Engine::seal_budget(&[9; 32], "b", one.budget()).unwrap_err();
+        assert!(refused.contains("Move to the new sync"), "{refused}");
+        assert_eq!((server.revision, file(&one)), (2, (4, Some(3))));
     }
 
     // The pre-merge desktop protocol: no stored merge base, whole-budget uploads/downloads,

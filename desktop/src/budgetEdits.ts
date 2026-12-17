@@ -2,7 +2,7 @@
 // Groups are the `group` string on categories, plus their place in `groupOrder`
 // (which also keeps groups that have no categories yet).
 import { groupNames, orderedCategories } from "./categories";
-import { money } from "./format";
+import { exactMoney } from "./format";
 import { id, type Budget, type Split } from "./types";
 
 const fullCategoryOrder = (d: Budget) => (d.categoryOrder = orderedCategories(d).map((c) => c.id));
@@ -32,14 +32,15 @@ export function assignAmount(d: Budget, month: string, categoryId: string, amoun
       return;
     }
     last.at = now.toISOString();
-    last.description = `Assigned ${money(amount - change)} → ${money(amount)} to ${name}`;
+    // Stored in the budget: the real figures, whatever this computer hides (privacy.ts).
+    last.description = `Assigned ${exactMoney(amount - change)} → ${exactMoney(amount)} to ${name}`;
     last.changes![0].amount = change;
     return;
   }
   moves.push({
     at: now.toISOString(),
     month,
-    description: `Assigned ${money(previous)} → ${money(amount)} to ${name}`,
+    description: `Assigned ${exactMoney(previous)} → ${exactMoney(amount)} to ${name}`,
     kind: "assign",
     changes: [{ categoryId, amount: amount - previous }],
   });

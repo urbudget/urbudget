@@ -6,6 +6,7 @@ import { parseRate, parseRateChange, rateText } from "./Planning";
 import { today, type Budget, type LoanTerms } from "./types";
 import { t } from "./i18n";
 import "./loans.css";
+import { PrivateAmountInput } from "./ui/privacy";
 
 type Rates = NonNullable<LoanTerms["rateHistory"]>;
 /** The loan fields as typed. */
@@ -186,7 +187,7 @@ export function LoanDetailsFields({
         </label>
         <label>
           {t("Monthly payment")}
-          <input
+          <PrivateAmountInput
             aria-label={t("Monthly payment")}
             inputMode="decimal"
             placeholder={editableAmount(0)}
@@ -196,7 +197,7 @@ export function LoanDetailsFields({
         </label>
         <label>
           {monthlyFees}
-          <input
+          <PrivateAmountInput
             aria-label={monthlyFees}
             inputMode="decimal"
             placeholder={editableAmount(0)}

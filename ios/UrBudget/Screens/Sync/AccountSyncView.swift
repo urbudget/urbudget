@@ -843,9 +843,12 @@ private struct SyncConflictSheet: View {
     var resolve: (String, JSON) async throws -> Void
     @State private var choices: [String: String] = [:]
     @State private var whole = ""
+    /// Hidden amounts (AmountPrivacy): the versions' values, figures and all, show with this review's eye.
+    @State private var reveal = AmountReveal()
 
     var body: some View {
         let conflicts = entry.rows("conflicts")
+        let masked = AmountPrivacy.shared.hidden && !reveal.revealed
         let ready = conflicts.isEmpty ? !whole.isEmpty : conflicts.allSatisfy { choices[$0.text("key")] != nil }
         FormSheet(title: String(localized: "Resolve \(entry.text("name"))"), confirm: String(localized: "Apply"), enabled: ready) {
             var picked: JSON = [:]
@@ -854,6 +857,13 @@ private struct SyncConflictSheet: View {
         } content: {
             Section {
                 Text("Review both versions. Nothing changes until you apply your choices.").foregroundStyle(Color.secondary)
+                if AmountPrivacy.shared.hidden {
+                    HStack {
+                        Text("Amounts are hidden. Show them to compare the versions.").font(.footnote).foregroundStyle(Color.secondary)
+                        Spacer()
+                        AmountRevealButton(reveal: reveal)
+                    }
+                }
             }
             if conflicts.isEmpty {
                 Picker("Keep", selection: $whole) {
@@ -867,8 +877,8 @@ private struct SyncConflictSheet: View {
                     if difference["about"].flag("wholeBudget") {
                         Text("This choice replaces all budget changes with the selected version.").foregroundStyle(.secondary)
                     }
-                    LabeledContent("This device", value: describe(difference["local"]))
-                    LabeledContent("Cloud", value: describe(difference["remote"]))
+                    LabeledContent("This device", value: masked ? AmountPrivacy.mask : describe(difference["local"]))
+                    LabeledContent("Cloud", value: masked ? AmountPrivacy.mask : describe(difference["remote"]))
                     Picker("Keep", selection: Binding(get: { choices[difference.text("key")] ?? "" },
                                                       set: { choices[difference.text("key")] = $0 })) {
                         Text("This device").tag("local")
@@ -876,27 +886,76 @@ private struct SyncConflictSheet: View {
                     }
                     .pickerStyle(.segmented)
                 } header: {
-                    Text(ImportsText.line([difference.text("label"), difference.text("field") == "budgetVersion" ? String(localized: "Whole budget version") : difference.text("field") == "forecastTreatment" ? String(localized: "Forecast treatment") : difference.text("field")].filter { !$0.isEmpty }))
+                    Text(ImportsText.line([difference.text("label"), fieldName(difference.text("field"))].filter { !$0.isEmpty }))
                 }
             }
         }
     }
 
+    /// The field both devices changed, as the person reads it; any other key as it is.
+    private func fieldName(_ field: String) -> String {
+        switch field {
+        case "budgetVersion": return String(localized: "Whole budget version")
+        case "forecastTreatment": return String(localized: "Forecast treatment")
+        case "subcategoryId": return String(localized: "Subcategory")
+        case "funding": return String(localized: "Loans paid from this category")
+        case "coverage": return String(localized: "Scheduled loan payment")
+        case "payoffPlan": return String(localized: "Payoff plan")
+        case "confirmReconciledChanges": return String(localized: "Ask before reconciled entries change")
+        default: return field
+        }
+    }
+
+    /// A loan's decision as one side has it (sync_merge.rs): which loans a category pays, the
+    /// entries paying one scheduled payment, or a payoff plan's agreement.
+    private func describeLoan(_ value: JSON) -> String? {
+        switch value.text("type") {
+        case "loanFunding":
+            return value.rows("categories").map { row in
+                let category = row.text("name")
+                let loans = row["loans"].array.map(\.string)
+                return loans.isEmpty ? String(localized: "\(category): no loans") : category + ": " + loans.joined(separator: ", ")
+            }.joined(separator: "\n")
+        case "loanCoverage":
+            return value.rows("entries").map { entry in
+                [entry.text("payee"), Dates.shortDay(entry.text("date")), entry.text("account"), Money.exact(entry.long("amount"), currency: currency)]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+            }.joined(separator: "\n")
+        case "loanPlan":
+            guard value.flag("hasPlan") else { return String(localized: "No payoff plan") }
+            var parts: [String] = []
+            let monthly = value["acceptedMonthly"].isNull ? value.long("monthlyPayment") : value.long("acceptedMonthly")
+            if monthly != 0 { let amount = Money.exact(monthly, currency: currency); parts.append(String(localized: "\(amount) a month")) }
+            if value.flag("fundFromCategory") && !value.text("category").isEmpty { let category = value.text("category"); parts.append(String(localized: "Paid from \(category)")) }
+            return parts.isEmpty ? String(localized: "Payoff plan") : parts.joined(separator: " · ")
+        default:
+            return nil
+        }
+    }
+
+    /// A version's value in words, figures exact: shown only while amounts show or this review's eye holds.
     private func describe(_ value: JSON) -> String {
+        if let loan = describeLoan(value) { return loan }
         if value.has("amount") && (value.has("lines") || value.has("transfer")) {
             func state(_ value: String) -> String {
                 switch value { case "cleared": return String(localized: "Cleared"); case "reconciled": return String(localized: "Reconciled"); case "uncleared": return String(localized: "Uncleared"); default: return value }
             }
-            var parts = [value.text("account"), Money.format(value.long("amount"), currency: currency)]
+            var parts = [value.text("date").isEmpty ? "" : Dates.shortDay(value.text("date")), value.text("account"), Money.exact(value.long("amount"), currency: currency)]
             if !value.text("transfer").isEmpty { let account = value.text("transfer"); parts.append(String(localized: "Transfer: \(account)")) }
             for line in value.rows("lines") {
                 let destination: String
                 if !line.text("transfer").isEmpty { let account = line.text("transfer"); destination = String(localized: "Transfer: \(account)") }
                 else { destination = line.text("category", String(localized: "Ready to Assign")) }
-                parts.append(destination + ": " + Money.format(line.long("amount"), currency: currency))
+                parts.append(destination + ": " + Money.exact(line.long("amount"), currency: currency))
             }
             if !value.text("status").isEmpty { parts.append(state(value.text("status"))) }
             if !value.text("transferStatus").isEmpty { let status = state(value.text("transferStatus")); parts.append(String(localized: "Transfer status: \(status)")) }
+            // What a loan payment pays goes with its money.
+            for loan in value.rows("loans") {
+                let due = loan.text("dueDate").isEmpty ? "" : String(localized: "Due date") + ": " + Dates.shortDay(loan.text("dueDate"))
+                let amount = loan["amount"].isNull ? "" : Money.exact(loan.long("amount"), currency: currency)
+                parts.append([loan.text("loan"), due, amount].filter { !$0.isEmpty }.joined(separator: " · "))
+            }
             return parts.filter { !$0.isEmpty }.joined(separator: "\n")
         }
         if value.has("reason") && value.has("transactions") {
@@ -905,16 +964,16 @@ private struct SyncConflictSheet: View {
         }
         if value.text("type") == "monthPlan" {
             let currency = value.text("currency", "SAR")
-            let before = Money.format(value.long("baseTotal"), currency: currency)
-            let after = Money.format(value.long("total"), currency: currency)
-            let change = Money.format(value.long("readyToAssignChange"), currency: currency)
+            let before = Money.exact(value.long("baseTotal"), currency: currency)
+            let after = Money.exact(value.long("total"), currency: currency)
+            let change = Money.exact(value.long("readyToAssignChange"), currency: currency)
             let moves = String(value.long("moveCount"))
             let summary = [String(localized: "Month total: \(before) → \(after)"),
                            String(localized: "Ready to Assign change: \(change)"), String(localized: "Moves: \(moves)")]
             let rows = value.rows("categories").map { row in
-                let delta = Money.format(row.long("delta"), currency: currency)
+                let delta = Money.exact(row.long("delta"), currency: currency)
                 let detail = String(localized: "Change: \(delta)")
-                return "\(row.text("name")): \(Money.format(row.long("base"), currency: currency)) → \(Money.format(row.long("amount"), currency: currency)) (\(detail))"
+                return "\(row.text("name")): \(Money.exact(row.long("base"), currency: currency)) → \(Money.exact(row.long("amount"), currency: currency)) (\(detail))"
             }
             return (summary + rows).joined(separator: "\n")
         }

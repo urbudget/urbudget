@@ -18,6 +18,8 @@ import type { BankColumns, Budget } from "../types";
 import { DateInput, PayeeInput, transferPayee, useVirtualRows } from "../ui";
 import { textWidth, useColumns } from "../ui/columns";
 import { FIELDS, INCLUDABLE, ROLES, leftOutText } from "./model";
+import { MASK } from "../privacy";
+import { Masked, useMasked } from "../ui/privacy";
 import { formatCount, getDirection, t, tc, tn, tnc } from "../i18n";
 
 /** A line is this tall, so a long file only renders the lines in view (as the register's rows). */
@@ -590,6 +592,9 @@ const LineRow = memo(function LineRow({
 }) {
   const s = line.status;
   const changed = !!(line.fixed || line.included);
+  // Hide amounts (F16): the file's amount columns and the engine's reasons (which can quote a
+  // sum) show the mask; the line's other columns are the file's words, as they are.
+  const masked = useMasked();
   return (
     <div
       role="row"
@@ -616,9 +621,9 @@ const LineRow = memo(function LineRow({
         {s.kind === "ready" ? (
           <ReadsAs line={line} assisted={assisted} />
         ) : s.kind === "attention" ? (
-          <span className="line-attention" title={s.reason}>
+          <span className="line-attention" title={masked ? undefined : s.reason}>
             <AlertTriangle size={14} aria-hidden />
-            <span>{s.reason}</span>
+            <span><Masked label={t("Reason hidden while amounts are hidden")}>{s.reason}</Masked></span>
           </span>
         ) : (
           <span className="line-left-out" title={leftOutText(line)}>
@@ -636,16 +641,17 @@ const LineRow = memo(function LineRow({
             : waiting ?? line.cells[column] ?? "";
         const bad = waiting === null && s.kind === "attention" && (table ? s.column === column : FIELDS[s.field] === headers[column]);
         const edited = waiting !== null || (!!line.original?.length && (line.original[column] ?? "") !== value);
+        const hide = masked && (role[column] === "amount" || role[column] === "outflow" || role[column] === "inflow") && !!value;
         return (
           <span
             role="cell"
             key={column}
             data-column={column}
             className={`line-cell${bad ? " bad" : ""}${edited ? " edited" : ""}${waiting !== null ? " waiting" : ""}`}
-            aria-label={t("{column} of line {line}: {value}", { column: headers[column] || columnLabel(column), line: line.id, value: value || t("empty") })}
-            title={edited && line.original?.length ? t("In the file: {value}", { value: line.original[column] ?? "" }) : undefined}
+            aria-label={t("{column} of line {line}: {value}", { column: headers[column] || columnLabel(column), line: line.id, value: hide ? t("Amount hidden") : value || t("empty") })}
+            title={edited && line.original?.length && !hide ? t("In the file: {value}", { value: line.original[column] ?? "" }) : undefined}
           >
-            {value}
+            {hide ? MASK : value}
           </span>
         );
       })}
@@ -760,7 +766,8 @@ function ReadsAs({ line, assisted }: { line: StatementLine; assisted: boolean })
   const cents = Math.round(Number(line.fields.amount) * 100);
   const changed = line.fixed || line.included;
   const why = changed ? (assisted ? t("Fixed by the assistant") : line.included ? t("Included") : t("Changed")) : "";
-  const amount = Number.isFinite(cents) ? money(cents, { symbol: false }) : line.fields.amount;
+  const masked = useMasked();
+  const amount = masked ? MASK : Number.isFinite(cents) ? money(cents, { symbol: false }) : line.fields.amount;
   // A new reading of the same line (the signs turned, another date order) lights up as it changes,
   // counted as it renders rather than with a render of its own for every line.
   const reading = `${line.fields.date}|${line.fields.amount}`;

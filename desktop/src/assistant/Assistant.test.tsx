@@ -1967,3 +1967,38 @@ it("says how long a reply has been coming only once the wait is long enough to w
     vi.useRealTimers();
   }
 });
+
+it("keeps every reply off the page while amounts are hidden, streaming or saved, until its eye shows it", async () => {
+  const { setAmountsHidden } = await import("../privacy");
+  vi.mocked(assistant.status).mockResolvedValue(ready);
+  localStorage.setItem("lb:assistant:thread:b1", "t_h");
+  vi.mocked(assistant.thread).mockResolvedValue({
+    id: "t_h",
+    title: "Groceries",
+    running: true,
+    entries: [
+      { kind: "user", text: "Groceries since June?", attachments: [] },
+      { kind: "assistant", text: "You spent **4,070.00** on groceries." },
+    ],
+  });
+  act(() => setAmountsHidden(true));
+  try {
+    panel();
+    expect(await screen.findByText("Reply hidden while amounts are hidden")).toBeTruthy();
+    act(() => {
+      emit({ threadId: "t_h", type: "started" });
+      emit({ threadId: "t_h", type: "delta", text: "Dining out is **240.00** over." });
+    });
+    await waitFor(() => expect(screen.getAllByText("Reply hidden while amounts are hidden")).toHaveLength(2));
+    // Neither on screen nor in what a screen reader reads.
+    expect(document.body.textContent).not.toMatch(/4,070|240\.00/);
+    // The person's own words stay theirs to see.
+    expect(screen.getByText("Groceries since June?")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Show reply" })[0]);
+    expect((await screen.findByText("4,070.00")).tagName).toBe("STRONG");
+    // That reply alone.
+    expect(document.body.textContent).not.toMatch(/240\.00/);
+  } finally {
+    act(() => setAmountsHidden(false));
+  }
+});

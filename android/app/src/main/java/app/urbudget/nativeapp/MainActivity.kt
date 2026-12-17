@@ -25,6 +25,8 @@ import app.urbudget.nativeapp.ui.ProvideLanguage
 import app.urbudget.nativeapp.ui.TapAwayHost
 import app.urbudget.nativeapp.ui.UrBudgetApp
 import app.urbudget.nativeapp.ui.UrBudgetTheme
+import app.urbudget.nativeapp.ui.AmountPrivacyCover
+import androidx.compose.runtime.snapshotFlow
 
 /**
  * AppCompat's activity, so the app's own language (AppLanguage) applies on every Android version.
@@ -38,12 +40,16 @@ class MainActivity : AppCompatActivity() {
     private var interfaceConfiguration by mutableStateOf<Configuration?>(null)
     /** Whether the activity is started: on screen, or about to be. */
     @Volatile private var inFront = false
+    /** Hidden amounts (AmountPrivacy): the plain cover is drawn over the app while it isn't in front. */
+    private var covered by mutableStateOf(false)
     /** Pages and files the core asked to open while the app was behind another, for when it's in front again. */
     private val toOpen = ArrayDeque<JSONObject>()
 
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Hidden amounts (AmountPrivacy) are read before the first frame, so it's drawn with masks.
+        AmountPrivacy.load(NativePreferences(this).hideAmounts)
         applyLanguage()
         enableEdgeToEdge()
         // Made here, before the workers below can ask for it: `by viewModels()` takes no lock. A worker and
@@ -52,7 +58,22 @@ class MainActivity : AppCompatActivity() {
         val model = model
         val assistant = assistant
         setContent {
-            ProvideLanguage(interfaceConfiguration ?: resources.configuration) { UrBudgetTheme { TapAwayHost { UrBudgetApp(model) } } }
+            ProvideLanguage(interfaceConfiguration ?: resources.configuration) {
+                UrBudgetTheme {
+                    androidx.compose.foundation.layout.Box {
+                        TapAwayHost { UrBudgetApp(model) }
+                        if (covered && AmountPrivacy.hidden) AmountPrivacyCover()
+                    }
+                }
+            }
+        }
+        // While amounts are hidden, the recents screen keeps no picture of the app (Android 13 on);
+        // before that, the cover drawn as it pauses is what it keeps. No FLAG_SECURE: screenshots stay the person's.
+        lifecycleScope.launch {
+            snapshotFlow { AmountPrivacy.hidden }.collect { hidden ->
+                if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!hidden)
+                if (!hidden) covered = false
+            }
         }
         if (savedInstanceState == null) intent?.getStringExtra(SmsWorker.PAGE)?.let { PageRequests.page.value = it }
         if (savedInstanceState == null) takeSyncLink(intent)
@@ -127,7 +148,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        // Hidden amounts: the cover goes over the app as it leaves the front (AmountPrivacy).
+        if (AmountPrivacy.hidden) covered = true
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        covered = false
+    }
+
     override fun onStop() {
+        // Every reveal ends as the app goes behind another.
+        AmountPrivacy.remask()
         inFront = false
         NativeServices.setForeground(false)
         SyncWorker.enqueue(applicationContext)

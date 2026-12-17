@@ -94,7 +94,7 @@ fn todays_calendar_month_rule_still_applies_without_a_plan() {
     assert_eq!((charges[0].id.as_str(), charges[0].amount), ("loan-interest:car:2027-02", -6000));
     assert_eq!(charges[0].extra.get("loanInterest"), Some(&json!(true)));
     assert!(charges[0].extra.get("loanCharge").is_none());
-    assert!(!loan_records::uses_new_records(&b));
+    assert!(crate::format::required(&b).reasons.is_empty(), "a planless loan stays at the old schema");
     assert_eq!(for_loan(&b, "car", "2027-02-28").unwrap_err(), Unavailable::NoPlan);
     let owed = -crate::engine::calculate(&b, "2027-02").unwrap().accounts.iter().find(|a| a.id == "car").unwrap().balance;
     assert_eq!(owed, 1_116_000);

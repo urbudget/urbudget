@@ -3,6 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { FileDown, X } from "lucide-react";
 import { formatDate } from "../format";
+import { amountsHidden, confirmRealValues } from "../privacy";
 import { SlowSpinner, usePageData } from "../ui";
 import { assistant, type ReportView } from "./api";
 import { Markdown } from "./Markdown";
@@ -107,6 +108,9 @@ const framePrinting = () => typeof navigator !== "undefined" && /Chrome\//.test(
  * printers, and the report's title becomes the file's suggested name.
  */
 export async function printReport(report: ReportView, mode: "frame" | "page" = framePrinting() ? "frame" : "page") {
+  // Printed or saved as a PDF, it has the real figures: while amounts are hidden, asked first.
+  // (Without hidden amounts nothing is asked, and printing starts in this same turn.)
+  if (amountsHidden() && !(await confirmRealValues("export"))) return;
   endPrint();
   if (mode === "frame") return printInFrame(report);
   // WebKit (macOS, Linux) prints the window natively: show only the report on the page.

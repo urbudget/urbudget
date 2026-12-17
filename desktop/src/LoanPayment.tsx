@@ -8,6 +8,7 @@ import { accountType } from "./accounts";
 import { AppliedChangeError } from "./useBudget";
 import { id, today, type Account, type Budget, type LoanTerms, type Transaction } from "./types";
 import { t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /**
  * Recording a loan payment: a transfer from a budget account to the loan, spending its payment
@@ -107,7 +108,7 @@ export function LoanPaymentForm({
         <div className="form-grid">
           <label>
             {t("Amount")}
-            <input
+            <PrivateAmountInput
               aria-label={t("Payment amount")}
               inputMode="decimal"
               value={amount}

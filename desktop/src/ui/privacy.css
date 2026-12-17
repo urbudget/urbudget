@@ -1,0 +1,36 @@
+/* Hidden amounts (ui/privacy.tsx): the mask, a block or chart kept off the page, a masked field.
+   Built from the page's own tokens so nothing here looks new: muted text like an empty state,
+   icon buttons as everywhere else. */
+.masked-text {
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.masked-block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--muted);
+}
+.masked-block-text {
+  flex: 1;
+  min-width: 0;
+}
+.masked-block-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+.concealed-chart {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 6px;
+  min-height: 120px;
+  padding: 20px;
+  color: var(--muted);
+  text-align: center;
+}
+/* A field holding a hidden amount: the same field, read only, chosen to show and edit. */
+input.amount-masked {
+  cursor: pointer;
+}

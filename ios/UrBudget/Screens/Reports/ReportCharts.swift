@@ -361,6 +361,16 @@ struct ReportColumnChart: View {
     private var model: ReportColumnModel { full.without(hidden) }
 
     var body: some View {
+        // Hidden amounts (AmountPrivacy): a chart of amounts, its axis written in masks, is
+        // concealed whole; its shape would still give the figures away.
+        if full.tickLabels.contains(AmountPrivacy.mask) && AmountPrivacy.shared.hidden {
+            ConcealedChart(height: height)
+        } else {
+            chart
+        }
+    }
+
+    @ViewBuilder private var chart: some View {
         let model = model
         let count = model.keys.count
         let shown = selected.flatMap { $0 < count ? $0 : nil } ?? model.opening
@@ -599,6 +609,16 @@ struct ReportLinesChart: View {
     private var model: ReportLinesModel { full.without(hidden) }
 
     var body: some View {
+        // Hidden amounts (AmountPrivacy): a chart of amounts, its axis written in masks, is
+        // concealed whole; its shape would still give the figures away.
+        if full.tickLabels.contains(AmountPrivacy.mask) && AmountPrivacy.shared.hidden {
+            ConcealedChart(height: height)
+        } else {
+            chart
+        }
+    }
+
+    @ViewBuilder private var chart: some View {
         let model = model
         let count = model.keys.count
         let shown = selected.flatMap { $0 < count ? $0 : nil } ?? model.opening
@@ -1261,6 +1281,16 @@ struct ReportMiniBars: View {
     var onSelect: ((Int) -> Void)? = nil
 
     var body: some View {
+        // Hidden amounts (AmountPrivacy): a chart of amounts, its axis written in masks, is
+        // concealed whole; its shape would still give the figures away.
+        if model.short.joined().contains(AmountPrivacy.mask) && AmountPrivacy.shared.hidden {
+            ConcealedChart(height: 60)
+        } else {
+            chart
+        }
+    }
+
+    @ViewBuilder private var chart: some View {
         let ids = model.labels.indices.map(String.init)
         let labelled = ReportMiniBars.labelled(model)
         Chart {
