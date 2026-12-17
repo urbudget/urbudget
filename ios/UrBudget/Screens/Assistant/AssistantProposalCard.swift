@@ -496,7 +496,7 @@ struct AssistantProposalCard: View {
                             .font(.footnote)
                             .monospacedDigit()
                             .foregroundStyle(Color.secondary)
-                            .accessibilityLabel("From \(money(row.long("before"), currency)) to \(money(after, currency))")
+                            .accessibilityLabel("From \(spokenMoney(row.long("before"), currency)) to \(spokenMoney(after, currency))")
                     }
                     if !row.text("badge").isEmpty {
                         let tone: Color = row.text("tone") == "warn" ? .urWarning : .urAccent
@@ -510,7 +510,7 @@ struct AssistantProposalCard: View {
                 }
                 Spacer(minLength: 8)
                 if row.has("amount") {
-                    Text(money(row.long("amount"), currency))
+                    Text(amounts: money(row.long("amount"), currency))
                         .font(total ? .subheadline.weight(.bold) : .subheadline.weight(.semibold))
                         .monospacedDigit()
                         .lineLimit(1)
@@ -546,7 +546,7 @@ struct AssistantProposalCard: View {
         let open = AppLanguage.isRightToLeft ? "\u{2066}" : ""
         let close = AppLanguage.isRightToLeft ? "\u{2069}" : ""
         let ink: Color = after < 0 ? .urNegative : .primary
-        let amounts: Text = Text(money(before, currency)) + Text(" → ") + Text(money(after, currency)).foregroundStyle(ink)
+        let amounts: Text = Text(amounts: money(before, currency)) + Text(" → ") + Text(amounts: money(after, currency)).foregroundStyle(ink)
         return Text(verbatim: open) + amounts + Text(verbatim: close)
     }
 

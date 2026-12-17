@@ -118,7 +118,7 @@ private struct CardPaymentForm: View {
                 }
                 .accessibilityElement(children: .combine)
                 if category != nil && owed > aside {
-                    Text("\(money(owed - aside, currency)) of the balance isn't set aside yet.").font(.footnote).foregroundStyle(Color.urWarning)
+                    Text(amounts: String(localized: "\(money(owed - aside, currency)) of the balance isn't set aside yet.")).font(.footnote).foregroundStyle(Color.urWarning)
                 }
             }
             Section("Amount") {
@@ -136,7 +136,7 @@ private struct CardPaymentForm: View {
                         mark(choice == "other")
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Another amount").foregroundStyle(Color.primary)
-                            Text(otherAmount(currency))
+                            Text(amounts: otherAmount(currency))
                                 .font(.footnote).monospacedDigit().foregroundStyle(choice == "other" ? Color.urAccent : .secondary)
                         }
                         Spacer()
@@ -184,6 +184,7 @@ private struct CardPaymentForm: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }
+                .accessibilityLabel(Text("Pay \(spokenMoney(amount, currency))"))
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
                 .padding(.horizontal)
@@ -199,7 +200,9 @@ private struct CardPaymentForm: View {
     /// Another amount's line: the sum or amount on the keypad once chosen, else how to enter one.
     private func otherAmount(_ currency: String) -> String {
         guard choice == "other" else { return String(localized: "Type it on the keypad") }
-        return pad.isSum ? AppLanguage.leftToRight(pad.display) : money(pad.cents ?? 0, currency)
+        // Hidden amounts (AmountPrivacy): a figure it opened with is masked; what's typed shows.
+        if pad.isSum { return AppLanguage.leftToRight(pad.display) }
+        return AmountPrivacy.shared.hidden && pad.fresh && (pad.cents ?? 0) != 0 ? AmountPrivacy.mask : Money.exact(pad.cents ?? 0, currency: currency)
     }
 
     /// What the payment is recorded as, and when it waits for its date.
@@ -224,7 +227,7 @@ private struct CardPaymentForm: View {
                     Text(detail).font(.footnote).foregroundStyle(Color.secondary)
                 }
                 Spacer()
-                Text(money(figure, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold).foregroundStyle(Color.primary)
+                Text(amounts: money(figure, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold).foregroundStyle(Color.primary)
             }
         }
         .accessibilityAddTraits(choice == id ? .isSelected : [])
@@ -250,7 +253,7 @@ private struct CardPaymentForm: View {
                     AccountIcon(account: account, balance: balances[id] ?? 0)
                     Text(account.text("name")).foregroundStyle(Color.primary)
                     Spacer()
-                    Text(money(balances[id] ?? 0, currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                    Text(amounts: money(balances[id] ?? 0, currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                         .foregroundStyle((balances[id] ?? 0) < 0 ? Color.urNegative : .primary)
                     if id == from { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
                 }

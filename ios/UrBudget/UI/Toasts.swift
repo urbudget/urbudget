@@ -185,7 +185,9 @@ struct ToastStack: View {
         said.insert(toast.id)
         arrivals += 1
         let offer = toast.action?.label ?? (toast.undo ? String(localized: "Undo") : toast.offer?.label)
-        AccessibilityNotification.Announcement(offer.map { String(localized: "\(toast.message) \($0) available.") } ?? toast.message).post()
+        // A figure in it is read as "Amount hidden" while amounts are hidden (AmountPrivacy).
+        let message = AmountPrivacy.spoken(toast.message)
+        AccessibilityNotification.Announcement(offer.map { String(localized: "\(message) \($0) available.") } ?? message).post()
     }
 }
 
@@ -326,7 +328,7 @@ private struct ToastCard: View {
     }
 
     private var message: some View {
-        Text(toast.message)
+        Text(amounts: toast.message)
             .font(.subheadline.weight(.medium))
             .foregroundStyle(Color.primary)
             .lineLimit(5)

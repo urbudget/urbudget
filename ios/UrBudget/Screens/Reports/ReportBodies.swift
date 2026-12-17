@@ -354,10 +354,10 @@ private struct ReportPayeeBody: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(payee.label).lineLimit(1)
-                            Text(payee.detail).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(2)
+                            Text(amounts: payee.detail).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(2)
                         }
                         Spacer(minLength: 8)
-                        Text(payee.amountText).fontWeight(.medium).monospacedDigit().lineLimit(1)
+                        Text(amounts: payee.amountText).fontWeight(.medium).monospacedDigit().lineLimit(1)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -392,7 +392,7 @@ private struct PickedPayee: View {
                     HStack {
                         Text(item.label).fontWeight(.semibold).lineLimit(1)
                         Spacer(minLength: 8)
-                        Text(item.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1)
+                        Text(amounts: item.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1)
                     }
                     Text("\(item.detail) · \(item.more)").font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(2)
                     Text("See transactions").font(.footnote.weight(.semibold)).foregroundStyle(Color.urAccent)
@@ -1187,7 +1187,7 @@ private struct ReportFigureCardSection<Link: View>: View {
         } header: {
             ReportSectionHeader(title: card.title, figure: card.figure, tone: card.tone)
         } footer: {
-            if let footnote = card.footnote { Text(footnote).hiddenWhileUnseen() }
+            if let footnote = card.footnote { Text(amounts: footnote).hiddenWhileUnseen() }
         }
     }
 }
@@ -1416,7 +1416,7 @@ private struct ReportAllocationBody: View {
             }
             if picked != nil {
                 let subtotal = chosen.compactMap { ring.amounts[$0] }.reportSum
-                LabeledContent("Value", value: Money.format(subtotal, currency: model.currency))
+                LabeledContent { Text(amounts: Money.format(subtotal, currency: model.currency)) } label: { Text("Value") }
                 Button { choose(nil) } label: { LabeledContent("All holdings", value: String(matches.count)) }
             }
         } header: {
@@ -1599,14 +1599,14 @@ struct ReportForecastBody: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Everyday spending a month").font(.footnote).foregroundStyle(Color.secondary)
-                                Text(model.everydayText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
+                                Text(amounts: model.everydayText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
                             }
                             Spacer()
                             if model.wholeBudget { Text("Change").fontWeight(.semibold) }
                         }
                     }
                     .disabled(!model.wholeBudget)
-                    .accessibilityLabel("Everyday spending a month, \(model.everydayText)")
+                    .accessibilityLabel("Everyday spending a month, \(AmountPrivacy.spoken(model.everydayText))")
                     .accessibilityHint("Changes the spending the forecast assumes")
                     if let suggestion = model.suggestion { Button(suggestion, action: useSuggested) }
                     if !model.help.isEmpty { Text(model.help).font(.footnote).foregroundStyle(Color.secondary) }
@@ -1614,14 +1614,14 @@ struct ReportForecastBody: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Income a month").font(.footnote).foregroundStyle(Color.secondary)
-                                Text(model.incomeText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
+                                Text(amounts: model.incomeText).font(.headline).monospacedDigit().foregroundStyle(Color.primary)
                             }
                             Spacer()
                             if model.wholeBudget { Text("Change").fontWeight(.semibold) }
                         }
                     }
                     .disabled(!model.wholeBudget)
-                    .accessibilityLabel("Income a month, \(model.incomeText)")
+                    .accessibilityLabel("Income a month, \(AmountPrivacy.spoken(model.incomeText))")
                     .accessibilityHint("Changes the income the forecast assumes, and when it comes")
                 }
                 .heldStill(stale && error == nil)
@@ -1659,7 +1659,7 @@ struct ReportForecastBody: View {
                             Text(row.counted).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
                         }
                         Spacer(minLength: 8)
-                        Text(row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary).lineLimit(1)
+                        Text(amounts: row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary).lineLimit(1)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -1695,7 +1695,7 @@ struct ReportForecastBody: View {
             } header: {
                 ReportSectionHeader(title: String(localized: "Coming up"), aside: pinTitle(pinned, keys: model.chart.keys, titles: model.chart.titles) ?? model.count)
             } footer: {
-                Text(model.footnote).hiddenWhileUnseen()
+                Text(amounts: model.footnote).hiddenWhileUnseen()
             }
             .disabled(stale)
             // Dimmed only once the new forecast takes a while, as the other reports' figures are:
@@ -1712,13 +1712,13 @@ struct ReportForecastBody: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title).lineLimit(1)
-                Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
+                Text(amounts: row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
                 // Money already due keeps its original date; the row is dated the day it's counted on.
                 if let due = row.due { Text(due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1) }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary)
+                Text(amounts: row.amount).fontWeight(.medium).monospacedDigit().foregroundStyle(row.amountPositive ? Color.urPositive : Color.primary)
                 Text(row.balance).font(.footnote).monospacedDigit().foregroundStyle(row.balanceNegative ? Color.urNegative : Color.secondary)
             }
             .lineLimit(1)

@@ -144,6 +144,8 @@ struct EditReviewSheet: View {
     var monthFirst: Bool
     var oldSync: Bool
     var answer: (EditReviewAnswer) -> Void
+    /// Hidden amounts (AmountPrivacy): the entries' and balances' figures show with this review's eye.
+    @State private var reveal = AmountReveal()
 
     private var upgrade: Bool { review["approvals"].array.contains(.string("upgrade")) }
     private var reconciled: Bool { review["approvals"].array.contains(.string("reconciled")) }
@@ -205,7 +207,15 @@ struct EditReviewSheet: View {
         let names = Dictionary(impact.rows("accounts").map { ($0.text("accountId"), $0.text("name")) }, uniquingKeysWith: { a, _ in a })
         let counts = Dictionary(impact.rows("changes").map { ($0.text("transactionId"), 1) }, uniquingKeysWith: +)
         Section {
-            Text("This changes reconciled entries in an account that asks before they change.")
+            if AmountPrivacy.shared.hidden {
+                HStack {
+                    Text("This changes reconciled entries in an account that asks before they change.")
+                    Spacer()
+                    AmountRevealButton(reveal: reveal)
+                }
+            } else {
+                Text("This changes reconciled entries in an account that asks before they change.")
+            }
         }
         Section {
             ForEach(Array(impact.rows("changes").enumerated()), id: \.offset) { _, change in
@@ -216,8 +226,8 @@ struct EditReviewSheet: View {
                     Text(change.text("payee").isEmpty ? String(localized: "No payee") : change.text("payee")).font(.body.weight(.semibold))
                     let place = [names[posting.text("accountId")] ?? "", side].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !place.isEmpty { Text(place).font(.footnote).foregroundStyle(.secondary) }
-                    LabeledContent(String(localized: "Before"), value: describe(change["before"]))
-                    LabeledContent(String(localized: "After"), value: change["after"].isObject ? describe(change["after"]) : String(localized: "Deleted"))
+                    reviewRow(String(localized: "Before"), describe(change["before"]))
+                    reviewRow(String(localized: "After"), change["after"].isObject ? describe(change["after"]) : String(localized: "Deleted"))
                 }
             }
         }
@@ -225,15 +235,25 @@ struct EditReviewSheet: View {
             ForEach(impact.rows("accounts"), id: \.reviewAccount) { account in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(account.text("name")).font(.body.weight(.semibold))
-                    LabeledContent(String(localized: "Balance"), value: change(account.long("balanceBefore"), account.long("balanceAfter")))
-                    LabeledContent(String(localized: "Cleared balance"), value: change(account.long("clearedBefore"), account.long("clearedAfter")))
+                    reviewRow(String(localized: "Balance"), change(account.long("balanceBefore"), account.long("balanceAfter")))
+                    reviewRow(String(localized: "Cleared balance"), change(account.long("clearedBefore"), account.long("clearedAfter")))
                 }
             }
         }
     }
 
+    /// A row of the review: its figures read "Amount hidden" while they're hidden.
+    private func reviewRow(_ title: String, _ value: String) -> some View {
+        LabeledContent { Text(amounts: value) } label: { Text(title) }
+    }
+
+    /// A figure as the review shows it: exact while its eye holds, else as the app writes it.
+    private func figure(_ cents: Int64) -> String {
+        reveal.revealed ? Money.exact(cents, currency: currency) : Money.format(cents, currency: currency)
+    }
+
     private func change(_ before: Int64, _ after: Int64) -> String {
-        let from = Money.format(before, currency: currency), to = Money.format(after, currency: currency)
+        let from = figure(before), to = figure(after)
         return String(localized: "\(from) to \(to)")
     }
 
@@ -245,7 +265,7 @@ struct EditReviewSheet: View {
         case "cleared": status = String(localized: "Cleared")
         default: status = String(localized: "Uncleared")
         }
-        return [Dates.dayLabel(posting.text("date"), monthFirst: monthFirst), Money.format(posting.long("amount"), currency: currency), status]
+        return [Dates.dayLabel(posting.text("date"), monthFirst: monthFirst), figure(posting.long("amount")), status]
             .joined(separator: " · ")
     }
 }

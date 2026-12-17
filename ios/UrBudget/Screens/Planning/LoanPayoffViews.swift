@@ -260,7 +260,7 @@ struct LoanIssuesSection: View {
                 ForEach(waivers.map { ($0.text("id"), $0) }, id: \.0) { _, w in
                     let part = LoanQuote.part(w.text("component")), date = Money.date(w.text("dueDate"))
                     HStack {
-                        Text("Waived: \(money(w.long("amount"), currency)) of \(part) for the installment due \(date).").font(.subheadline)
+                        Text(amounts: String(localized: "Waived: \(money(w.long("amount"), currency)) of \(part) for the installment due \(date).")).font(.subheadline)
                         Spacer(minLength: 8)
                         Button("Restore") { answer([w["restore"]], String(localized: "Restored the \(part) for \(date).")) }
                     }
@@ -275,7 +275,7 @@ struct LoanIssuesSection: View {
             Section {
                 ForEach(Array(repairs.enumerated()), id: \.offset) { _, r in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(LoanQuote.repair(r, currency)).font(.subheadline)
+                        Text(amounts: LoanQuote.repair(r, currency)).font(.subheadline)
                         repairAnswers(r, loan: loan, currency: currency)
                     }
                     .buttonStyle(.borderless)
@@ -311,7 +311,7 @@ struct LoanIssuesSection: View {
                 let date = Money.date(due)
                 ForEach(m.rows("components").map { ($0.text("component"), $0) }, id: \.0) { component, c in
                     let part = LoanQuote.part(component)
-                    Button("Waive the \(part) (\(money(c.long("amount"), currency)))") {
+                    Button(amounts: String(localized: "Waive the \(part) (\(money(c.long("amount"), currency)))")) {
                         answer(c.rows("waive"), String(localized: "Waived the \(part) for \(date)."))
                     }
                 }
@@ -330,7 +330,7 @@ struct LoanIssuesSection: View {
                 ForEach(o.rows("charges").map { ($0.text("transactionId"), $0) }, id: \.0) { id, c in
                     let amount = money(c.long("amount"), currency), date = Money.date(c.text("date"))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(c.text("source") == "generated" ? String(localized: "Estimated \(part) of \(amount) on \(date)")
+                        Text(amounts: c.text("source") == "generated" ? String(localized: "Estimated \(part) of \(amount) on \(date)")
                              : String(localized: "Lender's \(part) of \(amount) on \(date)")).font(.footnote).foregroundStyle(Color.secondary)
                         if c["remove"].isObject {
                             Button("Remove estimate") { answer([c["remove"]], String(localized: "Removed the estimate.")) }
@@ -343,12 +343,12 @@ struct LoanIssuesSection: View {
             }
         case "competingCoverage":
             if let c = choices?.rows("coverage").first(where: { $0.text("scheduleId") == r.text("scheduleId") && $0.text("scheduledDate") == r.text("scheduledDate") }) {
-                Text("Which payment is the \(money(c.long("amount"), currency)) transfer due \(Money.date(c.text("scheduledDate")))?")
+                Text(amounts: String(localized: "Which payment is the \(money(c.long("amount"), currency)) transfer due \(Money.date(c.text("scheduledDate")))?"))
                     .font(.footnote).foregroundStyle(Color.secondary)
                 ForEach(c.rows("payments").map { ($0.text("transactionId"), $0) }, id: \.0) { _, p in
                     let date = Money.date(p.text("date"))
                     HStack {
-                        Text("\(money(p.long("amount"), currency)) on \(date)").font(.footnote)
+                        Text(amounts: String(localized: "\(money(p.long("amount"), currency)) on \(date)")).font(.footnote)
                         Spacer(minLength: 8)
                         Button("This is the transfer") {
                             answer([p["keep"]], String(localized: "The \(date) payment is the scheduled transfer; the other stays a payment."))
@@ -377,7 +377,7 @@ struct LoanIssuesSection: View {
         case "lateScheduledExtra":
             if let l = choices?.rows("lateExtras").first(where: { $0.text("transactionId") == r.text("transactionId") && $0.text("dueDate") == r.text("dueDate") }) {
                 let amount = money(l.long("extra"), currency)
-                Button("Keep \(amount) as extra principal") { answer([l["principal"]], String(localized: "Kept the \(amount) as extra principal.")) }
+                Button(amounts: String(localized: "Keep \(amount) as extra principal")) { answer([l["principal"]], String(localized: "Kept the \(amount) as extra principal.")) }
                 if l["next"].isObject {
                     let date = Money.date(l.text("nextDueDate"))
                     Button("Count it toward the installment due \(date)") {
@@ -461,7 +461,7 @@ struct LoanEstimateSheet: View {
                 if let e = estimate {
                     let part = LoanQuote.part(e.text("component"))
                     Section {
-                        Text("The estimated \(part) of \(money(e.long("amount"), currency)) for the installment due \(Money.date(e.text("dueDate"))).")
+                        Text(amounts: String(localized: "The estimated \(part) of \(money(e.long("amount"), currency)) for the installment due \(Money.date(e.text("dueDate")))."))
                         Text(e.flag("required")
                              ? String(localized: "That installment is paid, so removing its estimate waives the \(part): the loan won't count it. Undo brings it back.")
                              : String(localized: "Another charge or a waiver already covers it, so it can go as it is."))
@@ -585,13 +585,14 @@ struct LoanPlanForm: View {
                     Text(suggestionNote(suggestion.text("basis"))).font(.footnote).foregroundStyle(Color.secondary)
                 }
                 Picker("Pay", selection: $mode) {
-                    Text("The required payment (\(money(required, currency)))").tag("required")
+                    Text(amounts: String(localized: "The required payment (\(money(required, currency)))")).tag("required")
                     Text("More each month").tag("monthly")
                     Text("Enough to pay it off by a date").tag("deadline")
                 }
                 if mode == "monthly" {
                     LabeledContent("Each month") {
-                        TextField(Money.editable(required), text: $monthlyText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                        TextField(PrivateAmount.prompt(required), text: $monthlyText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                            .privateAmount(monthlyText, title: String(localized: "Each month"))
                     }
                     if monthly == nil { FormErrorView(message: String(localized: "Enter amounts like 50 or 25.50.")) }
                 }
@@ -608,7 +609,7 @@ struct LoanPlanForm: View {
                 }
                 ForEach(funding.map { ($0.text("categoryId"), $0) }, id: \.0) { _, change in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(fundingText(change, currency)).font(.subheadline)
+                        Text(amounts: fundingText(change, currency)).font(.subheadline)
                         Toggle(isOn: Binding(get: { confirmed.contains(change.text("categoryId")) }, set: { on in
                             if on { confirmed.insert(change.text("categoryId")) } else { confirmed.remove(change.text("categoryId")) }
                         })) {
@@ -631,7 +632,7 @@ struct LoanPlanForm: View {
                     if !source.isEmpty { Text("Add a monthly transfer").tag("new") }
                     ForEach((setup?.rows("schedules") ?? []).filter { !$0.flag("linkedElsewhere") }, id: \.idText) { s in
                         let date = Money.date(s.text("nextDate").isEmpty ? s.text("anchorDate") : s.text("nextDate"))
-                        Text("The \(money(s.long("amount"), currency)) transfer on the \(date)").tag(s.text("id"))
+                        Text(amounts: String(localized: "The \(money(s.long("amount"), currency)) transfer on the \(date)")).tag(s.text("id"))
                     }
                 }
                 if transfer == "new" {
@@ -653,7 +654,7 @@ struct LoanPlanForm: View {
             }
             if draft != nil {
                 Section {
-                    if let preview { Text(previewText(preview, currency)).font(.subheadline) }
+                    if let preview { Text(amounts: previewText(preview, currency)).font(.subheadline) }
                     else if let previewError { FormErrorView(message: previewError) }
                     else { ProgressRow() }
                 }
@@ -845,7 +846,7 @@ struct LoanCompareView: View {
         CompactForm {
             Section {
                 LabeledContent("Each month for all of them") {
-                    TextField(c.map { Money.editable($0.long("required")) } ?? "", text: $limitText)
+                    TextField(c.map { PrivateAmount.prompt($0.long("required")) } ?? "", text: $limitText)
                         .decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
                 }
                 if limit == nil { FormErrorView(message: String(localized: "Enter amounts like 50 or 25.50.")) }
@@ -855,7 +856,7 @@ struct LoanCompareView: View {
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                if let c { Text(summary(c, currency)) }
+                if let c { Text(amounts: summary(c, currency)) }
             }
             if let c, !ordered.isEmpty {
                 Section {
@@ -869,9 +870,9 @@ struct LoanCompareView: View {
                             }
                             let owed = money(d.long("owed"), currency), minimum = money(d.long("minimum"), currency)
                             let rate = LoanMath.rateText(d.long("rate"), decimal: Money.decimalMark()) + "%"
-                            Text("Owed \(owed) · \(rate) · minimum \(minimum)").font(.footnote).foregroundStyle(Color.secondary)
+                            Text(amounts: String(localized: "Owed \(owed) · \(rate) · minimum \(minimum)")).font(.footnote).foregroundStyle(Color.secondary)
                             if c["total"].isObject {
-                                Text("Interest \(money(d.long("interest"), currency))").font(.footnote).foregroundStyle(Color.secondary)
+                                Text(amounts: String(localized: "Interest \(money(d.long("interest"), currency))")).font(.footnote).foregroundStyle(Color.secondary)
                             }
                             if let open {
                                 Button("Open its plan") { open(d.text("accountId")) }.buttonStyle(.borderless).font(.footnote)
@@ -1016,7 +1017,7 @@ struct LoanReshapeSheet: View {
             CompactForm {
                 if let setup {
                     Section {
-                        Text("A \(money(setup.long("gross"), currency)) payment for the installment due \(Money.date(setup.text("dueDate"))). It stays that amount and counts for that installment.")
+                        Text(amounts: String(localized: "A \(money(setup.long("gross"), currency)) payment for the installment due \(Money.date(setup.text("dueDate"))). It stays that amount and counts for that installment."))
                             .font(.subheadline)
                     }
                     if setup.text("shape") == "split" {
@@ -1059,7 +1060,7 @@ struct LoanReshapeSheet: View {
                                         if on { next.insert(id) } else { next.remove(id) }
                                         replaces = next
                                     })) {
-                                        Text("\(amount) estimated on \(Money.date(e.text("date")))")
+                                        Text(amounts: String(localized: "\(amount) estimated on \(Money.date(e.text("date")))"))
                                     }
                                 }
                             } header: {
@@ -1070,14 +1071,14 @@ struct LoanReshapeSheet: View {
                         let lines = setup.rows("costLines")
                         let amount = money(lines.reduce(0) { $0 + $1.long("amount") }, currency)
                         Section {
-                            Text("Its \(lines.count) cost lines (\(amount)) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.")
+                            Text(amounts: String(localized: "Its \(lines.count) cost lines (\(amount)) become one charge on the loan, kept as the statement's record; the payment becomes one transfer."))
                                 .font(.subheadline)
                         }
                     }
                     if let p = preview?["preview"], p.isObject {
                         let removed = p["section"]["transactions"].array.filter { $0["after"].isNull }.count
                         Section {
-                            Text("Owed now: \(money(max(0, p.long("owedBefore")), currency)); after this change: \(money(max(0, p.long("owedAfter")), currency))")
+                            Text(amounts: String(localized: "Owed now: \(money(max(0, p.long("owedBefore")), currency)); after this change: \(money(max(0, p.long("owedAfter")), currency))"))
                             if removed > 0 { Text("\(removed) estimated charges are removed.") }
                         } header: {
                             Text("What changes")
@@ -1205,7 +1206,7 @@ struct LoanStatementSheet: View {
             CompactForm {
                 if let setup {
                     Section {
-                        Text("A \(money(setup.long("amount"), currency)) charge on \(Money.date(setup.text("date"))). Choose the installment it's the statement of and what it's made of.")
+                        Text(amounts: String(localized: "A \(money(setup.long("amount"), currency)) charge on \(Money.date(setup.text("date"))). Choose the installment it's the statement of and what it's made of."))
                             .font(.subheadline)
                         Picker("Installment", selection: Binding(get: { setup.text("dueDate") }, set: { due = $0; replaces = nil })) {
                             ForEach(setup["dueDates"].array.map(\.string), id: \.self) { Text("Due \(Money.date($0))").tag($0) }
@@ -1221,7 +1222,7 @@ struct LoanStatementSheet: View {
                         if let values {
                             let total = values.values.reduce(0, +)
                             if total != setup.long("amount") {
-                                Text("The parts add up to \(money(total, currency)) of the \(money(setup.long("amount"), currency)) charge.").font(.footnote)
+                                Text(amounts: String(localized: "The parts add up to \(money(total, currency)) of the \(money(setup.long("amount"), currency)) charge.")).font(.footnote)
                             }
                         } else {
                             FormErrorView(message: String(localized: "Enter amounts like 50 or 25.50."))
@@ -1235,7 +1236,7 @@ struct LoanStatementSheet: View {
                                     var next = chosen
                                     if on { next.insert(id) } else { next.remove(id) }
                                     replaces = next
-                                })) { Text("\(amount) estimated on \(Money.date(e.text("date")))") }
+                                })) { Text(amounts: String(localized: "\(amount) estimated on \(Money.date(e.text("date")))")) }
                             }
                         } header: {
                             Text("Estimated charges these lines replace")
@@ -1243,7 +1244,7 @@ struct LoanStatementSheet: View {
                     }
                     if let p = preview?["preview"], p.isObject {
                         Section {
-                            Text("Owed now: \(money(max(0, p.long("owedBefore")), currency)); after this change: \(money(max(0, p.long("owedAfter")), currency))")
+                            Text(amounts: String(localized: "Owed now: \(money(max(0, p.long("owedBefore")), currency)); after this change: \(money(max(0, p.long("owedAfter")), currency))"))
                         } header: {
                             Text("What changes")
                         }

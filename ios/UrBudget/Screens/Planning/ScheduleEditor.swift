@@ -215,7 +215,7 @@ private struct ScheduleForm: View {
                         .padding(.vertical, 8)
                     }
                     .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
-                    .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
+                    .accessibilityLabel(Text("Amount, \(pad.spoken(currency)). Edit amount"))
                 }
                 if accounts.isEmpty {
                     Notice(text: String(localized: "Create an account in Accounts before scheduling a transaction."), tone: "info")
@@ -436,7 +436,7 @@ private struct ScheduleForm: View {
                     }
                     .textFieldStyle(.roundedBorder)
                     if left != 0 && ((try? Money.parse(part.amount)) ?? 0) == 0 {
-                        Button("Use the \(money(Int64(left.magnitude), currency)) left") { part.amount = Money.editable(left) }
+                        Button(amounts: String(localized: "Use the \(money(Int64(left.magnitude), currency)) left")) { part.amount = Money.editable(left) }
                             .font(.subheadline).buttonStyle(.borderless)
                     }
                 }
@@ -474,7 +474,7 @@ private struct ScheduleForm: View {
     private func splitStatus(left: Int64, total: Int64, currency: String) -> Text {
         let amount = money(Int64(left.magnitude), currency)
         if left == 0 { return Text("Fully split") }
-        return (total < 0) == (left < 0) ? Text("\(amount) left to split") : Text("\(amount) over the total")
+        return (total < 0) == (left < 0) ? Text(amounts: String(localized: "\(amount) left to split")) : Text(amounts: String(localized: "\(amount) over the total"))
     }
 
     /// The schedule as edited, keeping every field of the original this editor doesn't show.

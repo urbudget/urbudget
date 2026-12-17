@@ -274,7 +274,7 @@ struct InvestmentsHomeView: View {
                     Text(about).font(.footnote).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 8)
-                if let held { Text(money(held.long("total"), store.currency)).monospacedDigit().lineLimit(1).layoutPriority(1).foregroundStyle(Color.primary) }
+                if let held { Text(amounts: money(held.long("total"), store.currency)).monospacedDigit().lineLimit(1).layoutPriority(1).foregroundStyle(Color.primary) }
                 Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary).accessibilityHidden(true)
             }
             .contentShape(Rectangle())
@@ -521,7 +521,7 @@ struct TypedValueSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let known, !known["values"].array.isEmpty {
-                            Text("Last value: \(money(known.long("total"), store.currency)) on \(Money.date(known.text("asOf"))). An earlier day adds to its history.")
+                            Text(amounts: String(localized: "Last value: \(money(known.long("total"), store.currency)) on \(Money.date(known.text("asOf"))). An earlier day adds to its history."))
                         }
                         Text("The account's balance becomes this value. From here on, what it changes by beyond the money you put in or take out is recorded as Market change.")
                     }

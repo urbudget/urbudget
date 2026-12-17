@@ -207,7 +207,7 @@ struct ReportReadoutView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(spacing: 5) {
                         if let color = row.color { ReportLegendKey(color: ReportPalette.color(color), line: row.line, dashed: row.dashed) }
-                        Text(row.value).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        Text(amounts: row.value).font(.subheadline.weight(.semibold)).monospacedDigit()
                         Text(row.label).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                 }
@@ -216,7 +216,7 @@ struct ReportReadoutView: View {
         .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(rows.isEmpty ? String(localized: "Nothing") : rows.map { "\($0.label) \($0.value)" }.joined(separator: ", "))
+        .accessibilityValue(rows.isEmpty ? String(localized: "Nothing") : AmountPrivacy.spoken(rows.map { "\($0.label) \($0.value)" }.joined(separator: ", ")))
     }
 }
 
@@ -232,7 +232,7 @@ struct ReportBubble: View {
             ForEach(Array(rows.prefix(2).enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 5) {
                     if let color = row.color { ReportLegendKey(color: ReportPalette.color(color), line: row.line, dashed: row.dashed) }
-                    Text(row.value).font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
+                    Text(amounts: row.value).font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
                 }
             }
         }
@@ -517,7 +517,7 @@ struct ReportColumnChart: View {
                     .foregroundStyle(Color.secondary)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     .annotation(position: .top, alignment: .trailing, spacing: 2) {
-                        Text(model.averageText ?? "").font(.caption2).monospacedDigit().foregroundStyle(Color.secondary)
+                        Text(amounts: model.averageText ?? "").font(.caption2).monospacedDigit().foregroundStyle(Color.secondary)
                             .padding(.horizontal, 3)
                             .background(Color.cardBackground.opacity(0.85), in: RoundedRectangle(cornerRadius: 3))
                             .environment(\.layoutDirection, direction)
@@ -845,7 +845,7 @@ struct ReportDonut: View {
                             .opacity(chosen == nil || slice.key == picked ? 1 : 0.35))
                         .cornerRadius(2)
                         .accessibilityLabel(slice.label)
-                        .accessibilityValue("\(slice.valueText), \(ReportMath.share(slice.value, total))")
+                        .accessibilityValue("\(AmountPrivacy.spoken(slice.valueText)), \(ReportMath.share(slice.value, total))")
                 }
                 .chartLegend(.hidden)
                 .chartOverlay { _ in
@@ -866,7 +866,7 @@ struct ReportDonut: View {
             }
             VStack(spacing: 1) {
                 if let chosen, !fixedCenter {
-                    Text(chosen.valueText).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                    Text(amounts: chosen.valueText).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                     Text("\(chosen.label) · \(ReportMath.share(chosen.value, total))").font(.caption).foregroundStyle(Color.secondary)
                         .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
                     if opens { Text(openLabel).font(.caption.weight(.semibold)).foregroundStyle(Color.urAccent).padding(.top, 2) }
@@ -944,7 +944,7 @@ struct ReportBarRowView: View {
                 // The name has what the figures leave, on two lines if it must: they're never cut.
                 Text(row.label).lineLimit(2).layoutPriority(1)
                 Spacer(minLength: 4)
-                Text(row.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1).fixedSize().layoutPriority(2)
+                Text(amounts: row.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1).fixedSize().layoutPriority(2)
                 if let detail = row.detail {
                     Text(detail).font(.footnote).foregroundStyle(Color.secondary).monospacedDigit().lineLimit(1).fixedSize()
                         .frame(minWidth: 40, alignment: .trailing).layoutPriority(2)
@@ -981,8 +981,8 @@ struct ReportDivergingRowView: View {
             HStack(spacing: 8) {
                 Text(row.label).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(row.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1)
-                Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).monospacedDigit().lineLimit(1)
+                Text(amounts: row.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1)
+                Text(amounts: row.detail).font(.footnote).foregroundStyle(Color.secondary).monospacedDigit().lineLimit(1)
             }
             .font(.subheadline)
             bar(color)
@@ -990,7 +990,7 @@ struct ReportDivergingRowView: View {
         .padding(.vertical, 3)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.label)
-        .accessibilityValue("\(row.valueText), \(row.detail)")
+        .accessibilityValue("\(AmountPrivacy.spoken(row.valueText)), \(AmountPrivacy.spoken(row.detail))")
     }
 
     /// Placed by offsets from the left edge, so it's laid out left to right and mirrored by hand in Arabic.
@@ -1109,7 +1109,7 @@ struct ReportMonthCalendar: View {
             Button { onDay(index) } label: { face }
                 .buttonStyle(.plain)
                 .accessibilityLabel(model.titles[index])
-                .accessibilityValue(model.spent[index] ? String(localized: "\(model.amounts[index]) spent") : String(localized: "Nothing spent"))
+                .accessibilityValue(model.spent[index] ? String(localized: "\(AmountPrivacy.spoken(model.amounts[index])) spent") : String(localized: "Nothing spent"))
                 .accessibilityAddTraits(picked ? .isSelected : [])
         } else {
             face.accessibilityHidden(true)
@@ -1251,7 +1251,7 @@ struct ReportTreemap: View {
         return Button { if chosen { onOpen(item) } else { onPick(item) } } label: {
             VStack(alignment: .leading, spacing: 2) {
                 if w > 44 && h > 22 { Text(item.label).font(.caption.weight(.semibold)).lineLimit(1) }
-                if w > 76 && h > 40 { Text(item.valueText).font(.caption).monospacedDigit().lineLimit(1) }
+                if w > 76 && h > 40 { Text(amounts: item.valueText).font(.caption).monospacedDigit().lineLimit(1) }
             }
             .opacity(faded ? 0.5 : 1)
             .padding(.horizontal, 7)
@@ -1266,7 +1266,7 @@ struct ReportTreemap: View {
         .buttonStyle(.plain)
         .offset(x: x + 1, y: box.y + 1)
         .accessibilityLabel(item.label)
-        .accessibilityValue("\(item.valueText), \(item.detail), \(item.more)")
+        .accessibilityValue("\(AmountPrivacy.spoken(item.valueText)), \(AmountPrivacy.spoken(item.detail)), \(AmountPrivacy.spoken(item.more))")
         .accessibilityHint(chosen ? Text("Shows this payee's transactions") : Text("Picks this payee"))
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
@@ -1409,7 +1409,7 @@ struct ReportMonthStrip: View {
             // Over a single month the comparison's line keeps its height when there's none (the strip's
             // first month), so stepping doesn't move the rows under it.
             if model.note != nil || model.selected.map({ $0.lowerBound == $0.upperBound }) == true {
-                Text(model.note ?? " ").font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(amounts: model.note ?? " ").font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
             }
         }
@@ -1447,7 +1447,7 @@ struct ReportTileCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(tile.label).font(.caption).foregroundStyle(Color.secondary).lineLimit(2)
-            Text(tile.value).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(amounts: tile.value).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 .fixedSize(horizontal: false, vertical: true)
                 // A new period's figure rolls in over the last one's.
                 .contentTransition(.numericText())
@@ -1528,7 +1528,7 @@ struct ReportFigureRowView: View {
                 }
                 Spacer(minLength: 8)
                 if !row.value.isEmpty {
-                    Text(row.value).font(child ? .subheadline : .body).fontWeight(strong ? .bold : child ? .regular : .medium).monospacedDigit().lineLimit(1)
+                    Text(amounts: row.value).font(child ? .subheadline : .body).fontWeight(strong ? .bold : child ? .regular : .medium).monospacedDigit().lineLimit(1)
                         .foregroundStyle(row.tone == .negative ? Color.urNegative : row.tone == .positive ? Color.urPositive : ink)
                 }
             }

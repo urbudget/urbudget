@@ -361,7 +361,7 @@ struct InvestmentsView: View {
                                 .font(.footnote).foregroundStyle(Color.secondary)
                         }
                         Spacer(minLength: 8)
-                        Text(money(held.long("total"), store.currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                        Text(amounts: money(held.long("total"), store.currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                         unlinkMenu(id)
                     }
                 }
@@ -399,7 +399,7 @@ struct InvestmentsView: View {
                     Text(about).font(.footnote).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 8)
-                Text(money(account.long("value"), currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                Text(amounts: money(account.long("value"), currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
             }
             if linked.isEmpty {
                 Picker("Goes into", selection: Binding(get: { chosen }, set: { into[id] = $0 })) {

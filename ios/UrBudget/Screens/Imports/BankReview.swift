@@ -355,7 +355,7 @@ struct BankReviewItem: View {
                 Text(row.payee).font(.body.weight(.semibold)).lineLimit(2)
                     .foregroundStyle(row.locked ? .secondary : .primary)
                 Spacer(minLength: 0)
-                Text(row.amountText).font(.body.weight(.semibold)).monospacedDigit().lineLimit(1)
+                Text(amounts: row.amountText).font(.body.weight(.semibold)).monospacedDigit().lineLimit(1)
                     .foregroundStyle(row.locked ? .secondary : row.amount > 0 ? Color.urPositive : .primary)
             }
             if let bank = row.bankText {
@@ -363,11 +363,11 @@ struct BankReviewItem: View {
             }
             // Imported, a refund takes its purchase's category when it has none.
             if let refund = row.refund {
-                Label(refund, systemImage: "arrow.uturn.backward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urAccent).lineLimit(2)
+                Label { Text(amounts: refund) } icon: { Image(systemName: "arrow.uturn.backward") }.font(.footnote.weight(.semibold)).foregroundStyle(Color.urAccent).lineLimit(2)
             }
             // Imported, a lender's charge is its installment's statement, in the estimate's place.
             if let statement = row.statement {
-                Label(statement, systemImage: "building.columns").font(.footnote.weight(.semibold)).foregroundStyle(Color.urAccent).lineLimit(3)
+                Label { Text(amounts: statement) } icon: { Image(systemName: "building.columns") }.font(.footnote.weight(.semibold)).foregroundStyle(Color.urAccent).lineLimit(3)
             }
             if !row.detail.isEmpty {
                 Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)

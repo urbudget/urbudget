@@ -26,6 +26,12 @@ final class PadState {
     /// The amount in cents, or nil while it's a sum that doesn't work out (ends on an operator).
     var cents: Int64? { text.isEmpty ? 0 : AmountPad.value(text) }
     var isSum: Bool { AmountPad.isSum(text) }
+    /// The amount as VoiceOver reads it in an amount button's label: "Amount hidden" for the figure
+    /// it opened with while amounts are hidden (`PadAmount` shows the mask), what's typed as it is.
+    func spoken(_ currency: String) -> String {
+        AmountPrivacy.shared.hidden && fresh && (cents ?? 0) != 0 ? String(localized: "Amount hidden") : Money.exact(cents ?? 0, currency: currency)
+    }
+
     /// Only the visible expression changes. The keypad still edits canonical hundredths.
     var display: String {
         let style = Money.format

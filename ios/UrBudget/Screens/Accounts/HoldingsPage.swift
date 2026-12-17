@@ -894,7 +894,7 @@ struct HoldingsPageView: View {
                         HStack {
                             Text(row.day)
                             Spacer(minLength: 8)
-                            Text(row.amount).monospacedDigit().fontWeight(.semibold)
+                            Text(amounts: row.amount).monospacedDigit().fontWeight(.semibold)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 9)
                         .accessibilityElement(children: .combine)
@@ -920,7 +920,7 @@ struct HoldingsPageView: View {
                 if !view.types.isEmpty { Text("Type").tag("type") }
                 Text("By currency").tag("currency")
             }.pickerStyle(.segmented).onChange(of: grouping) { kind = nil }
-            if let only = groups.first, groups.count == 1 { LabeledContent(only.label, value: only.valueText) }
+            if let only = groups.first, groups.count == 1 { LabeledContent { Text(amounts: only.valueText) } label: { Text(only.label) } }
             if kind != nil { Button("All holdings") { pick(nil) } }
             if groups.count > 1 {
                 HStack(alignment: .center, spacing: 16) {
@@ -933,7 +933,7 @@ struct HoldingsPageView: View {
                                 Circle().fill(ReportPalette.color(part.color)).frame(width: 10, height: 10)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(part.label).font(.subheadline).lineLimit(1)
-                                    Text(part.valueText).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                                    Text(amounts: part.valueText).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
                                 }
                                 Spacer(minLength: 4)
                                 Text(weight(part)).font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -1063,7 +1063,7 @@ struct HoldingsPageView: View {
                             if let note = line.note { Text(note).font(.footnote).foregroundStyle(Color.secondary) }
                         }
                         Spacer(minLength: 8)
-                        Text(line.amount).monospacedDigit().fontWeight(.semibold).foregroundStyle(HoldingsPage.color(line.tone))
+                        Text(amounts: line.amount).monospacedDigit().fontWeight(.semibold).foregroundStyle(HoldingsPage.color(line.tone))
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
@@ -1106,7 +1106,7 @@ private struct HoldingsMetric: View {
             Text(label).font(.footnote.weight(chosen ? .semibold : .regular)).foregroundStyle(chosen ? Color.urAccent : Color.secondary)
                 .lineLimit(1).minimumScaleFactor(0.8)
                 .contentTransition(.opacity)
-            Text(value).figure(22, weight: .bold).foregroundStyle(HoldingsPage.color(tone)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(amounts: value).figure(22, weight: .bold).foregroundStyle(HoldingsPage.color(tone)).lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
             if let note { Text(note).font(.footnote).foregroundStyle(noteColor).lineLimit(1).minimumScaleFactor(0.8) }
             if let pill { HoldingsRatePill(rate: pill, tone: tone).contentTransition(.numericText()) }
@@ -1156,7 +1156,7 @@ private struct HoldingsStatGrid: View {
             ForEach(stats) { stat in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stat.label).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
-                    Text(stat.value).figure(17, weight: .semibold).foregroundStyle(HoldingsPage.color(stat.tone)).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(amounts: stat.value).figure(17, weight: .semibold).foregroundStyle(HoldingsPage.color(stat.tone)).lineLimit(1).minimumScaleFactor(0.7)
                         .contentTransition(.numericText())
                     if let note = stat.note { Text(note).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2) }
                 }
@@ -1204,7 +1204,7 @@ private struct HoldingsLineRow: View {
                         }
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 4) {
-                            Text(row.value).monospacedDigit().fontWeight(.semibold).lineLimit(1)
+                            Text(amounts: row.value).monospacedDigit().fontWeight(.semibold).lineLimit(1)
                             if row.gain != nil || row.rate != nil {
                                 HStack(spacing: 6) {
                                     if let gain = row.gain {

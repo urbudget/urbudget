@@ -333,6 +333,9 @@ struct AssistantView: View {
     @State private var importReview: AssistantSheetItem<AssistantImportRequest>?
     @State private var replyReport: AssistantSheetItem<AssistantReplyReport>?
     @State private var share: AssistantSheetItem<URL>?
+    /// Hidden amounts (AmountPrivacy): a file shared from here (a conversation, a card's spreadsheet
+    /// or converted CSV) has the real figures, so it's asked about first.
+    @State private var realValues: RealValuesRequest?
     @State private var changing: AssistantSheetItem<AssistantRowChange>?
     @State private var preview: URL?
     @State private var localError: String?
@@ -524,6 +527,7 @@ struct AssistantView: View {
             }
         }
         .sheet(item: $share) { AssistantShareSheet(items: [$0.value]) { share = nil }.sheetDetents([.medium, .large]) }
+        .realValuesConfirmation($realValues)
         .quickLookPreview($preview)
         .alert("Couldn’t complete that", isPresented: Binding(get: {
             (controller.error != nil || localError != nil) && !settingsShown && !sheetShown
@@ -1016,7 +1020,12 @@ struct AssistantView: View {
     }
 
     private func shareFile(_ path: String) {
-        do { share = AssistantSheetItem(value: try AssistantExport.savedFile(path)) } catch { localError = BudgetStore.readable(error) }
+        do {
+            let item = AssistantSheetItem(value: try AssistantExport.savedFile(path))
+            RealValuesRequest.ask(.share, into: $realValues) { share = item }
+        } catch {
+            localError = BudgetStore.readable(error)
+        }
     }
 
     private func exportConversation() {
@@ -1028,7 +1037,7 @@ struct AssistantView: View {
                     let text = AssistantExport.conversationMarkdown(thread, currency: currency)
                     return try AssistantExport.temporaryFile(named: AssistantExport.fileName(thread.text("title"), extension: "md"), data: Data(text.utf8))
                 }.value
-                share = AssistantSheetItem(value: url)
+                RealValuesRequest.ask(.share, into: $realValues) { share = AssistantSheetItem(value: url) }
             } catch {
                 localError = BudgetStore.readable(error)
             }
