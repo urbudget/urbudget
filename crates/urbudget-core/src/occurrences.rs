@@ -16,7 +16,7 @@ use crate::calendar::{self, CalculationContext};
 use crate::domain::Budget;
 use crate::loan_timeline::{self, Status, Timeline};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const MAX_PER_SCHEDULE: usize = 10_000;
 pub const MAX_OCCURRENCES: usize = 1_000_000;
@@ -99,6 +99,10 @@ pub struct Arrears {
 pub struct Missed {
     pub due_date: String,
     pub remaining: i64,
+    /// The loan installment a linked schedule's occurrence pays, keyed by its original due date
+    /// (plan 4.8): a schedule and its loan count once. None for an ordinary occurrence, or a
+    /// linked schedule's date with no installment.
+    pub installment: Option<Key>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -166,6 +170,9 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
             vec![]
         }
     };
+    // The entries a schedule posted, looked up once per read rather than per occurrence: a long
+    // gap of missed dates in a large budget made this read take seconds.
+    let posted_ids: HashSet<&str> = b.transactions.iter().map(|t| t.id.as_str()).filter(|id| id.starts_with("scheduled:")).collect();
     let mut total = 0usize;
     let mut arrears: BTreeMap<(String, bool), Arrears> = BTreeMap::new();
     for s in schedules.iter().filter(|s| !s.paused) {
@@ -204,7 +211,7 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                         Some(Key::Loan { loan_account_id: l.clone(), due_date: inst.due_date.clone() }), inst.overdue)
                 }
                 None => {
-                    let posted = b.transactions.iter().any(|t| t.id == format!("scheduled:{}:{date}", s.id));
+                    let posted = posted_ids.contains(format!("scheduled:{}:{date}", s.id).as_str());
                     (if posted { magnitude } else { 0 }, 0, if posted { Status::Covered } else { Status::Open }, None, false)
                 }
             };
@@ -224,10 +231,15 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                         projection_date: tomorrow.clone(),
                         missed: vec![],
                     });
+                    // A group with any date that pays an installment is the loan's too.
+                    if let Some((l, _)) = pairing {
+                        entry.source = Source::LoanSchedule;
+                        entry.loan_account_id = Some(l.clone());
+                    }
                     entry.count += 1;
                     entry.latest = date.clone();
                     entry.total = entry.total.saturating_add(remaining);
-                    entry.missed.push(Missed { due_date: date.clone(), remaining });
+                    entry.missed.push(Missed { due_date: date.clone(), remaining, installment: linked_key.clone() });
                 }
             } else {
                 let projection = calendar::parse_date(&date)
@@ -295,7 +307,7 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                     entry.count += 1;
                     entry.latest = inst.due_date.clone();
                     entry.total = entry.total.saturating_add(required);
-                    entry.missed.push(Missed { due_date: inst.due_date.clone(), remaining: required });
+                    entry.missed.push(Missed { due_date: inst.due_date.clone(), remaining: required, installment: Some(Key::Loan { loan_account_id: loan.clone(), due_date: inst.due_date.clone() }) });
                 }
                 // The current month's extra stays an item until its month ends.
                 if !(extra_live && planned > required) {
@@ -368,7 +380,7 @@ mod tests {
             source: Source::Schedule, schedule_id: Some("rent".into()), loan_account_id: None, category_id: Some("food".into()),
             count: 2, earliest: "2026-11-01".into(), latest: "2026-12-01".into(), total: 200000, inflow: false,
             projection_date: "2027-01-02".into(),
-            missed: vec![Missed { due_date: "2026-11-01".into(), remaining: 100000 }, Missed { due_date: "2026-12-01".into(), remaining: 100000 }],
+            missed: vec![Missed { due_date: "2026-11-01".into(), remaining: 100000, installment: None }, Missed { due_date: "2026-12-01".into(), remaining: 100000, installment: None }],
         }]);
         let dates: Vec<_> = o.items.iter().map(|i| (i.due_date.as_str(), i.projection_date.as_str(), i.status)).collect();
         assert_eq!(dates, [("2027-01-01", "2027-01-02", Status::Open), ("2027-02-01", "2027-02-01", Status::Open), ("2027-03-01", "2027-03-01", Status::Open)]);
@@ -426,5 +438,27 @@ mod tests {
         assert_eq!(o.arrears.len(), 1);
         assert_eq!((o.arrears[0].schedule_id.as_deref(), o.arrears[0].total, o.arrears[0].projection_date.as_str()), (Some("car-transfer"), 30000, "2027-02-02"));
         assert!(o.items.iter().all(|i| i.source != Source::LoanPlan || i.due_date != "2027-01-20"));
+    }
+
+    /// Plan 4.8: a linked schedule's arrears name their loan, and each missed date keeps the
+    /// installment it pays, so the schedule and the loan count it once. A date from before the
+    /// plan's first installment pays none.
+    #[test]
+    fn a_linked_schedules_arrears_carry_the_loan_and_each_dates_installment() {
+        let mut b = fixture(45000);
+        b.extra.get_mut("schedules").unwrap()[0]["nextDate"] = json!("2026-12-18");
+        b.extra.get_mut("schedules").unwrap()[0]["anchorDate"] = json!("2026-12-18");
+        let o = read(&b, &ctx("2027-02-01"), "2027-02-28").unwrap();
+        let group = o.arrears.iter().find(|a| a.schedule_id.as_deref() == Some("car-transfer")).unwrap();
+        assert_eq!((group.source, group.loan_account_id.as_deref(), group.count), (Source::LoanSchedule, Some("car"), 2));
+        let missed: Vec<(&str, Option<&Key>)> = group.missed.iter().map(|m| (m.due_date.as_str(), m.installment.as_ref())).collect();
+        let january = Key::Loan { loan_account_id: "car".into(), due_date: "2027-01-20".into() };
+        assert_eq!(missed, vec![("2026-12-18", None), ("2027-01-18", Some(&january))]);
+        // Counted once: the loan's own arrears hold no claim on the January installment.
+        let loan_dates: Vec<&str> = o.arrears.iter().filter(|a| a.schedule_id.is_none()).flat_map(|a| a.missed.iter().map(|m| m.due_date.as_str())).collect();
+        assert!(!loan_dates.contains(&"2027-01-20"), "{loan_dates:?}");
+        // An ordinary schedule's arrears name no loan.
+        let plain = read(&bills("2026-11-01"), &ctx("2027-01-01"), "2027-01-31").unwrap();
+        assert!(plain.arrears.iter().all(|a| a.loan_account_id.is_none() && a.missed.iter().all(|m| m.installment.is_none())));
     }
 }

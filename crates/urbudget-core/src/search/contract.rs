@@ -206,74 +206,12 @@ pub struct SavedViewRef {
     pub broken: bool,
 }
 
-/// How completely a source or group could answer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Availability {
-    #[default]
-    Complete,
-    Partial,
-    Unavailable,
-    Unsupported,
-}
-
-/// What an attention group is about (the shared-reads agent's `attention::Kind`; the JSON is
-/// the same). The first nine come from the budget; the last four only from a client.
-/// Adapter: becomes a re-export of `crate::attention::Kind` when that branch merges.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AttentionKind {
-    Overspent,
-    Underfunded,
-    OverdueBills,
-    NeedsCategory,
-    Unapproved,
-    Flagged,
-    LoanRepairs,
-    FundingReview,
-    IncompleteForecast,
-    SyncReview,
-    ImportReview,
-    SavedViewRepair,
-    BankMessages,
-}
-impl AttentionKind {
-    /// Whether a client may report this group (the budget's own are computed in Rust).
-    pub fn from_client(self) -> bool {
-        matches!(self, Self::SyncReview | Self::ImportReview | Self::SavedViewRepair | Self::BankMessages)
-    }
-}
-
-/// One of a client's own attention groups (`attention::ClientGroup`): a typed summary with an
-/// opaque local handle. No message text, payee, amount, conflict content or saved predicate.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ClientAttentionGroup {
-    pub kind: AttentionKind,
-    pub availability: Availability,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub count: Option<usize>,
-    /// A registered destination key; empty for the kind's default.
-    #[serde(default)]
-    pub destination: String,
-    /// The client's opaque, local handle to exactly these members (at most 128 characters).
-    pub handle: String,
-}
-
-/// A client's attention summary (`attention::ClientAttentionState`, the same JSON): services'
-/// sync and import summaries, saved-view problems and Android's pending Bank messages. The
-/// budget's own groups (overspent, bills, loans...) are computed in Rust, never sent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ClientAttentionState {
-    pub profile_id: String,
-    pub budget_id: String,
-    /// The client's revision of what it summarized, echoed back to tell a stale reply.
-    pub source_revision: String,
-    /// When it was taken (RFC 3339 instant).
-    pub as_of: String,
-    pub groups: Vec<ClientAttentionGroup>,
-}
+/// A client's attention summary and its groups are the attention read's own types (search
+/// tracker, "One attention state"): services' sync and import summaries, saved-view problems and
+/// Android's pending Bank messages, typed, with an opaque local handle. The budget's own groups
+/// (overspent, bills, loans...) are computed in Rust, never sent. Services refuse a summary that
+/// fails `ClientAttentionState::validate`.
+pub use crate::attention::{Availability, ClientAttentionState, ClientGroup as ClientAttentionGroup, Kind as AttentionKind};
 
 /// The sources a client supplies beside the budget.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

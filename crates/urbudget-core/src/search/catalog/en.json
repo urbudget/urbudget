@@ -132,8 +132,8 @@
       "examples": {"positive": ["How much did I spend on groceries last month?", "How much did I spend on Groceries in December 2026?"], "ambiguous": ["How much did I spend on fuel last month?"]}
     },
     "available": {
-      "patterns": ["how much is left in {subject}", "how much is left for {subject}", "how much do i have left in {subject}", "how much do i have left for {subject}", "whats left in {subject}", "whats left for {subject}", "how much can i spend on {subject}", "{subject} available", "available in {subject}"],
-      "examples": {"positive": ["How much is left in groceries?"], "ambiguous": ["How much is left in fuel?"]}
+      "patterns": ["how much is left in {subject}", "how much is left for {subject}", "how much do i have left in {subject}", "how much do i have left for {subject}", "whats left in {subject}", "whats left for {subject}", "how much can i spend on {subject}", "{subject} available", "available in {subject}", "how much is available in {subject}", "how much is available for {subject}", "whats available in {subject}", "what is available in {subject}", "how much do i have in {subject}"],
+      "examples": {"positive": ["How much is left in groceries?", "How much is available in groceries?"], "ambiguous": ["How much is left in fuel?"]}
     },
     "explain": {
       "patterns": ["how does {subject} add up", "explain {subject}", "why is {subject} overspent", "why is {subject} negative", "how did {subject} get to {any}"],

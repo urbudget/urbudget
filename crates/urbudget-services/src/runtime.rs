@@ -24,6 +24,8 @@ pub struct Runtime {
     pub data_dir: PathBuf,
     /// The phones' anonymous usage counts (usage.rs); the desktop keeps its own in its window.
     pub usage: crate::usage::Usage,
+    /// Search sessions (search.rs): read independently of the command queue.
+    pub search: crate::search::Sessions,
     history: Mutex<HashMap<String, History>>,
     /// The register's prepared indexes (`register_*`; search::register, Request 57).
     pub register: urbudget_core::search::register::RegisterReads,
@@ -1006,6 +1008,69 @@ mod tests {
         });
     }
 
+    fn search_context(id: &str, token: &Value, access: &str) -> Value {
+        json!({"scene":"main","budget":{"id":id,"token":token},"access":access,"platform":"ios","language":"en",
+            "calculation":{"viewMonth":"2026-10","asOfMonth":"2026-10","asOfDate":"2026-10-20"}})
+    }
+
+    /// Request 57: search reads its own index, never behind the command queue, never a budget
+    /// the context doesn't name, and nothing private from one that needs a newer UrBudget.
+    #[test]
+    fn search_is_independent_and_withholds_what_it_may_not_show() {
+        use urbudget_core::search::contract::{errors, CONTRACT_VERSION};
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        let id = runtime.db.store().unwrap().id().to_owned();
+        let ctx = search_context(&id, &token, "open");
+        assert!(call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION + 1,"context":ctx})).unwrap_err().starts_with(errors::VERSION));
+        let registry = call(&runtime, "search_registry", json!({})).unwrap();
+        assert_eq!(registry["contract"], CONTRACT_VERSION);
+        crate::block_on(async {
+            let _commit_queue = runtime.commands.lock().await;
+            let short = std::time::Duration::from_secs(5);
+            let opened = tokio::time::timeout(short, runtime.dispatch("search_open", json!({"contract":CONTRACT_VERSION,"context":ctx,"expectedToken":token})))
+                .await.expect("search_open waited for the command queue").unwrap();
+            let session = opened["session"].as_str().unwrap().to_owned();
+            assert_eq!(runtime.search.wait(&session, short).unwrap(), urbudget_core::search::contract::SourceState::Complete);
+            let page = tokio::time::timeout(short, runtime.dispatch("search_query", json!({"context":ctx,"request":{"session":session,"request":1,"text":"shop"}})))
+                .await.expect("search_query waited for the command queue").unwrap();
+            let mut keys = vec![page["best"]["key"].clone()];
+            keys.extend(page["groups"].as_array().unwrap().iter().flat_map(|g| g["hits"].as_array().unwrap()).map(|h| h["key"].clone()));
+            assert!(keys.contains(&json!("transaction:tx")), "{page}");
+            tokio::time::timeout(short, runtime.dispatch("search_close", json!({"session":session}))).await.unwrap().unwrap();
+        });
+        // Searching wrote nothing: the same saved revision and rows, no draft, nothing to undo.
+        assert_eq!(runtime.native_status().unwrap()["token"], token);
+        assert_eq!(runtime.native_status().unwrap()["undoAvailable"], false);
+        assert!(!runtime.db.store().unwrap().has_unsaved_draft());
+        // Another budget's identity: nothing read.
+        let other = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":search_context("someone-else", &token, "open")})).unwrap();
+        assert_eq!(other["budget"], "unavailable");
+        // A budget a newer UrBudget made: no private rows even when the client says Open.
+        runtime.library.lock().set_update_required(&id, true).unwrap();
+        let opened = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":ctx})).unwrap();
+        assert_eq!(opened["budget"], "unavailable");
+        let page = call(&runtime, "search_query", json!({"context":ctx,"request":{"session":opened["session"],"request":1,"text":"shop"}})).unwrap();
+        assert!(!page.to_string().contains("transaction:tx"), "{page}");
+        runtime.library.lock().set_update_required(&id, false).unwrap();
+        // A practice budget kept in the library (the desktop's) is the open budget: read as for Open.
+        let kept = search_context(&id, &token, "practice");
+        let opened = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":kept,"expectedToken":token})).unwrap();
+        let session = opened["session"].as_str().unwrap().to_owned();
+        assert_eq!(runtime.search.wait(&session, std::time::Duration::from_secs(5)).unwrap(), urbudget_core::search::contract::SourceState::Complete);
+        let page = call(&runtime, "search_query", json!({"context":kept,"request":{"session":session,"request":1,"text":"shop"}})).unwrap();
+        assert!(page.to_string().contains("transaction:tx"), "{page}");
+        // New sources answer with the session's context key (contract section 1).
+        let set = call(&runtime, "search_sources", json!({"session":session,"sources":{"savedViews":[]}})).unwrap();
+        assert_eq!(set, json!({"contextKey": opened["contextKey"]}));
+        // A practice budget that lives in the client comes with the request; nothing is read from the store.
+        let practice = urbudget_core::guide::practice::practice_budget("2026-10", "2026-10-20", None).unwrap();
+        let ctx = search_context("practice", &json!("practice"), "practice");
+        let opened = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":ctx,"budget":practice})).unwrap();
+        assert_ne!(opened["budget"], "unavailable");
+        assert_eq!(call(&runtime, "search_registry", json!({"platform":"android"})).unwrap()["contract"], CONTRACT_VERSION);
+    }
+
     #[test]
     fn register_reads_are_independent_of_the_commands_queue() {
         let folder = tempfile::tempdir().unwrap();
@@ -1151,6 +1216,7 @@ impl Runtime {
             simplefin: simplefin::SimpleFin::new(data_dir), ibkr: ibkr::Ibkr::new(), pending_import: ynab_capture::PendingImport::default(),
             data_dir: data_dir.to_path_buf(),
             usage,
+            search: crate::search::Sessions::default(),
             history: Mutex::default(),
             register: Default::default(),
             commands: tokio::sync::Mutex::new(()),
@@ -1449,6 +1515,19 @@ impl Runtime {
         Ok(json!({"summary":summary,"transactions":upsert}))
     }
 
+    fn search_open(&self, p: &Value) -> Result<Value, String> {
+        use urbudget_core::search::contract::{errors, ClientSources, SearchContext, CONTRACT_VERSION};
+        if field::<u32>(p, "contract")? != CONTRACT_VERSION {
+            return Err(format!("{} This version of search expects contract {CONTRACT_VERSION}.", errors::VERSION));
+        }
+        let context: SearchContext = field(p, "context")?;
+        let sources: ClientSources = optional(p, "sources")?.unwrap_or_default();
+        let expected = optional::<String>(p, "expectedToken")?;
+        // Read on this private path; the store lock ends before indexing starts.
+        let copy = crate::search::copy_for(&self.db, &self.library, &context, optional(p, "budget")?, |s| s.working_copy(expected.as_deref()))?;
+        value(self.search.open(&context, sources, copy)?)
+    }
+
     pub async fn dispatch(&self, method: &str, p: Value) -> Result<Value, String> {
         // Preserve command order across JNI worker threads. Polling and stop remain responsive
         // during network work; assistant background jobs only create proposals, never edits.
@@ -1460,7 +1539,9 @@ impl Runtime {
             "assistant_sign_in" | "assistant_sign_out" | "assistant_foreground" | "assistant_settings" | "assistant_set_key" | "assistant_forget_key" | "assistant_models" | "assistant_report_reply" | "assistant_sms_poll" | "assistant_sms_cancel" | "assistant_sms_lanes" | "assistant_phone_reply" |
             "simplefin_status" | "simplefin_connect" | "simplefin_accounts" | "simplefin_disconnect" | "simplefin_open" | "simplefin_sync" |
             "ibkr_status" | "ibkr_connect" | "ibkr_fetch" | "ibkr_file" | "ibkr_disconnect" | "ibkr_open" |
-            "ynab_tokens" | "ynab_plans" | "forget_ynab_token" | "list_budgets" | "list_backups" | "backup_retention" | "usage_report");
+            "ynab_tokens" | "ynab_plans" | "forget_ynab_token" | "list_budgets" | "list_backups" | "backup_retention" | "usage_report" |
+            // Search reads its own prepared index (search.rs): never behind an edit.
+            "search_open" | "search_query" | "search_refresh" | "search_sources" | "search_resolve" | "search_close" | "search_registry");
         let _command = if independent {
             None
         } else { Some(self.commands.lock().await) };
@@ -1511,6 +1592,21 @@ impl Runtime {
             }
             "register_query" => self.register.query(&p),
             "register_release" => { self.register.release(&p); Ok(Value::Null) }
+            "search_open" => self.search_open(&p),
+            "search_query" => value(self.search.query(&field(&p, "context")?, &field(&p, "request")?)?),
+            "search_refresh" => {
+                let context: urbudget_core::search::contract::SearchContext = field(&p, "context")?;
+                let expected = optional::<String>(&p, "expectedToken")?;
+                let practice = optional(&p, "budget")?;
+                let opened = self.search.refresh(&text("session")?, &context, optional(&p, "patch")?, optional::<String>(&p, "baseToken")?.as_deref(),
+                    || crate::search::copy_for(&self.db, &self.library, &context, practice, |s| s.working_copy(expected.as_deref())))?;
+                value(opened)
+            }
+            "search_sources" => value(self.search.set_sources(&text("session")?, field(&p, "sources")?)?),
+            "search_resolve" => value(self.search.resolve(&text("session")?, &field(&p, "context")?, field(&p, "destination")?)?),
+            "search_close" => { self.search.close(&text("session")?); Ok(Value::Null) }
+            // `platform` is accepted; the whole registry comes back and each entry names its platforms.
+            "search_registry" => value(crate::search::registry_export()),
             // The rows as stored, heavy extras and all. `load_budget` resets the draft, which would
             // hide any drift between the two from a test looking for it.
             "saved_budget" => {

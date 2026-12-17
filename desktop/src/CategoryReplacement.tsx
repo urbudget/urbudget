@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
 import { CategoryPicker, Placeholder, READY_TO_ASSIGN } from "./ui";
-import { errorText, money } from "./format";
+import { errorText, money, monthName } from "./format";
 import { STALE_PREVIEW, engineCode } from "./engineCodes";
 import type { CategoryReplacementPreview, ReplacementFigures } from "./engineReads";
 import { formatCount, list, t, tn } from "./i18n";
@@ -93,7 +93,9 @@ export function DeleteCategory({
         ].filter(Boolean),
       )
     : "";
-  const month = shown?.months?.at(-1);
+  // The engine's summary month (this month, or a later one the delete moves); the last of `months`
+  // is the rollover after it, January on 17 December.
+  const month = shown?.summaryMonth ? shown.months?.find((m) => m.month === shown.summaryMonth) : undefined;
 
   const submit = async () => {
     if (!ready || busy) return;
@@ -211,7 +213,7 @@ export function DeleteCategory({
           </fieldset>
         )}
         {month && ready && used && (
-          <table className="data-table replace-figures" aria-label={t("Before and after, {month}", { month: month.month })}>
+          <table className="data-table replace-figures" aria-label={t("Before and after, {month}", { month: monthName(month.month) })}>
             <thead>
               <tr>
                 <th />

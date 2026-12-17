@@ -44,6 +44,8 @@ export type CategoryReplacementPreview = {
   error?: string;
   counts?: ReplacementUsage;
   months?: { month: string; before: ReplacementFigures; after: ReplacementFigures }[];
+  /** The month of `months` a summary shows: this month, or a later one the delete moves. The last of `months` is the rollover after it. */
+  summaryMonth?: string | null;
   sameAsPlain?: boolean;
   previewKey?: string;
 };

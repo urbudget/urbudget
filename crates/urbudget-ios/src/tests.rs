@@ -86,7 +86,29 @@ fn services_store_budgets_with_revision_checks_and_undo() {
     assert_eq!(second["value"]["undoAvailable"], true, "{second}");
     let undone = service("undo_budget", json!({"expectedToken":second["value"]["token"]}));
     assert_eq!(undone["value"]["budget"]["name"], "Sample budget", "{undone}");
-    assert_eq!(service("list_budgets", json!({}))["value"].as_array().unwrap().len(), 1);
+    let budgets = service("list_budgets", json!({}))["value"].clone();
+    assert_eq!(budgets.as_array().unwrap().len(), 1);
+
+    // Search (Request 57) crosses the same boundary: a session on the open budget, a query bound
+    // to it, and the registry the Swift route tests read.
+    let id = budgets[0]["id"].clone();
+    let token = service("load_budget", json!({}))["value"]["token"].clone();
+    let context = json!({"scene":"scene-1","budget":{"id":id,"token":token},"access":"open","platform":"ios","language":"en",
+        "calculation":{"viewMonth":"2026-10","asOfMonth":"2026-10","asOfDate":"2026-10-20"}});
+    let contract = urbudget_services::search::contract::CONTRACT_VERSION;
+    let opened = service("search_open", json!({"contract":contract,"context":context,"expectedToken":token}));
+    assert_eq!(opened["ok"], true, "{opened}");
+    let session = opened["value"]["session"].as_str().unwrap().to_owned();
+    let ready = SERVICES.get().unwrap().search.wait(&session, std::time::Duration::from_secs(10)).unwrap();
+    assert_eq!(ready, urbudget_services::search::contract::SourceState::Complete);
+    let page = service("search_query", json!({"context":context,"request":{"session":session,"request":1,"text":"groceries"}}));
+    assert_eq!(page["ok"], true, "{page}");
+    assert_eq!((page["value"]["session"].as_str(), page["value"]["request"].as_u64()), (Some(session.as_str()), Some(1)));
+    assert!(page["value"]["best"]["key"].as_str().is_some(), "{page}");
+    let again = service("search_query", json!({"context":context,"request":{"session":session,"request":1,"text":"groceries"}}));
+    assert!(again["error"].as_str().unwrap().starts_with("SEARCH_STALE_REQUEST:"), "{again}");
+    assert_eq!(service("search_registry", json!({}))["value"]["contract"], contract);
+    assert_eq!(service("search_close", json!({"session":session}))["ok"], true);
 }
 
 #[test]
