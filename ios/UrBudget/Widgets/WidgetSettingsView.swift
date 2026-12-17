@@ -17,6 +17,8 @@ struct WidgetSettingsView: View {
     @AppStorage(WidgetPrefs.Key.waiting, store: WidgetGroup.defaults) private var waiting = false
     @AppStorage(WidgetPrefs.Key.hideWhileLocked, store: WidgetGroup.defaults) private var hideWhileLocked = true
     @AppStorage(WidgetPrefs.Key.noAmounts, store: WidgetGroup.defaults) private var noAmounts = false
+    /// How near a short bill must be to warn: 3, 7 or 14 days.
+    @AppStorage(WidgetPrefs.Key.billDays, store: WidgetGroup.defaults) private var billDays = 7
 
     private var snapshot: [Bool] {
         [overspent, bills, needsCategory, runningOut, newMonth, askAboutNudge, weeklyNote, waiting, hideWhileLocked, noAmounts]
@@ -26,7 +28,8 @@ struct WidgetSettingsView: View {
         CompactForm {
             Section {
                 row($overspent, "Overspending", "A category that went below zero, and more assigned than you have")
-                row($bills, "Bills that are short", "A scheduled bill due this week whose category doesn't have enough yet")
+                row($bills, "Bills that are short", "A scheduled bill due in the next \(WidgetPrefs.billDays(billDays)) days whose category doesn't have enough yet")
+                billWindow
                 row($needsCategory, "Needs a category", "Spending still waiting for a category")
                 row($runningOut, "A category running out early", "From how fast it's being spent this month")
                 row($newMonth, "A new month's money", "In a month's first days, what's waiting to be assigned")
@@ -71,6 +74,31 @@ struct WidgetSettingsView: View {
             WidgetSync.schedule(store, after: .milliseconds(300))
             if weeklyNote { WeeklyNote.runIfDue(store) }
         }
+        .onChange(of: billDays) { _, _ in
+            // The file's bill nudges are worked out for one window: it's written for the new one
+            // first, then the widgets draw it, never the old window's nudges under the new setting.
+            Task {
+                await WidgetSync.refresh(store)
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+    }
+
+    /// How far ahead a short bill warns, beside the switch it belongs to; its words and its choice
+    /// side by side, like Settings' Open on.
+    private var billWindow: some View {
+        HStack(spacing: 8) {
+            Text("Due within")
+            Spacer(minLength: 4)
+            Picker("Due within", selection: Binding(get: { WidgetPrefs.billDays(billDays) }, set: { billDays = $0 })) {
+                ForEach(WidgetPrefs.billDayChoices, id: \.self) { days in
+                    Text("\(days) days").tag(days)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        .disabled(!bills)
     }
 
     private func row(_ value: Binding<Bool>, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {

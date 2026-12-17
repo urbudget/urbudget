@@ -205,6 +205,140 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertNil(context.nudges.first?.ask)
     }
 
+    /// The engine takes this phone's warning window, and what it adds reads back; a file an earlier
+    /// app wrote has none of it and reads as a week's, with no counts.
+    func testTheBillWindowAndItsCountsRoundTrip() throws {
+        let budget = try NativeCore.engine("sampleBudget", params: ["month": "2026-12", "today": "2026-12-17", "currency": "USD"])
+        for days in WidgetPrefs.billDayChoices {
+            let params = WidgetSync.ask(WidgetPrefs(billDays: days))
+            XCTAssertEqual(params["billNudgeDays"], .int(Int64(days)))
+            let reply = try NativeCore.engine("widgetSnapshot", budget: budget, params: ["today": "2026-12-17", "billNudgeDays": .int(Int64(days))])
+            let snapshot = try JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
+            XCTAssertEqual(snapshot.billNudgeDays, days)
+            XCTAssertNotNil(snapshot.moreBills)
+            XCTAssertNotNil(snapshot.moreBillWarnings)
+            XCTAssertTrue(snapshot.upcoming.allSatisfy { $0.dueDate != nil && $0.fundingStatus != nil })
+            let file = WidgetFile(language: "en", snapshot: snapshot)
+            XCTAssertEqual(try JSONDecoder().decode(WidgetFile.self, from: JSONEncoder().encode(file)), file)
+        }
+        // Any other window is refused, and none at all is a week's.
+        XCTAssertThrowsError(try NativeCore.engine("widgetSnapshot", budget: budget, params: ["today": "2026-12-17", "billNudgeDays": 5]))
+        let week = try NativeCore.engine("widgetSnapshot", budget: budget, params: ["today": "2026-12-17"])
+        XCTAssertEqual(try JSONDecoder().decode(WidgetSnapshot.self, from: week.data()).billNudgeDays, 7)
+        // An earlier app's file: no window, no counts, no due dates.
+        var earlier = try XCTUnwrap(JSONSerialization.jsonObject(with: week.data()) as? [String: Any])
+        for key in ["billNudgeDays", "moreBills", "moreBillWarnings"] { earlier[key] = nil }
+        earlier["upcoming"] = (earlier["upcoming"] as? [[String: Any]])?.map { bill in
+            bill.filter { !["dueDate", "fundingStatus", "shortfall"].contains($0.key) }
+        }
+        let old = try JSONDecoder().decode(WidgetSnapshot.self, from: JSONSerialization.data(withJSONObject: earlier))
+        XCTAssertNil(old.billNudgeDays)
+        XCTAssertTrue(old.upcoming.allSatisfy { $0.dueDate == nil && $0.fundingStatus == nil && $0.shortfall == nil })
+        // A bill with no schedule reads too.
+        let loose = try JSONDecoder().decode(WidgetSnapshot.Bill.self, from: Data(#"{"date":"2026-12-20","payee":"Loan","amount":100,"status":"none","short":0}"#.utf8))
+        XCTAssertNil(loose.scheduleId)
+    }
+
+    /// The window is kept per phone: 3, 7 or 14, and a week for anything else.
+    func testTheBillWindowSettingRoundTrips() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "widget-window-\(UUID().uuidString)"))
+        XCTAssertEqual(WidgetPrefs.load(defaults).billDays, 7)
+        for days in [3, 14, 7] {
+            defaults.set(days, forKey: WidgetPrefs.Key.billDays)
+            XCTAssertEqual(WidgetPrefs.load(defaults).billDays, days)
+        }
+        for wrong: Any in [5, 0, "14", -7] {
+            defaults.set(wrong, forKey: WidgetPrefs.Key.billDays)
+            XCTAssertEqual(WidgetPrefs.load(defaults).billDays, 7)
+        }
+    }
+
+    /// B08: a late bill shows the day it was due, from a later app's file only. An earlier app's
+    /// moved it to the day it was written, and never says it's overdue.
+    func testALateBillShowsTheDayItWasDue() {
+        func bill(_ date: String, due: String?, status: String = "funded", short: Int64 = 0) -> WidgetSnapshot.Bill {
+            .init(scheduleId: "s90", date: date, payee: "Internet", amount: 9000, categoryId: "phone", categoryName: "Mobile plan",
+                  status: status, short: short, dueDate: due, fundingStatus: due == nil ? nil : status, shortfall: due == nil ? nil : short)
+        }
+        // On the 17th, the 18th, then the 19th, when it's a day late.
+        let before = sample("2026-12-17") { $0.today = "2026-12-17"; $0.upcoming = [bill("2026-12-18", due: "2026-12-18")] }
+        XCTAssertFalse(before.overdue(before.upcomingBills[0]))
+        XCTAssertEqual(before.dueWords(before.upcomingBills[0]), "Tomorrow")
+        let onTheDay = sample("2026-12-18") { $0.today = "2026-12-18"; $0.upcoming = [bill("2026-12-18", due: "2026-12-18")] }
+        XCTAssertEqual(onTheDay.dueWords(onTheDay.upcomingBills[0]), "Today")
+        let late = sample("2026-12-19") { $0.today = "2026-12-19"; $0.upcoming = [bill("2026-12-19", due: "2026-12-18")] }
+        XCTAssertTrue(late.overdue(late.upcomingBills[0]))
+        XCTAssertEqual(late.dueWords(late.upcomingBills[0]), "Overdue · " + WidgetDates.shortDay("2026-12-18", late.locale))
+        XCTAssertEqual(late.tileDay(late.upcomingBills[0]), "2026-12-18")
+        // The 18th's file drawn on the 19th: still listed, and late by the day it was due.
+        let drawnLater = sample("2026-12-19") { $0.today = "2026-12-18"; $0.upcoming = [bill("2026-12-18", due: "2026-12-18")] }
+        XCTAssertEqual(drawnLater.upcomingBills.count, 1)
+        XCTAssertTrue(drawnLater.overdue(drawnLater.upcomingBills[0]))
+        // An earlier app's file: the date it has, its status, and no overdue day.
+        let earlier = sample("2026-12-19") { $0.today = "2026-12-19"; $0.upcoming = [bill("2026-12-19", due: nil, status: "short", short: 9000)] }
+        XCTAssertFalse(earlier.overdue(earlier.upcomingBills[0]))
+        XCTAssertEqual(earlier.tileDay(earlier.upcomingBills[0]), "2026-12-19")
+        XCTAssertEqual(earlier.dueWords(earlier.upcomingBills[0]), "Today")
+        XCTAssertEqual(earlier.billStatus(earlier.upcomingBills[0]).0, "$90.00 short")
+        // A late bill's nudge says when it was due.
+        let nudge = WidgetSnapshot.Nudge(kind: "billShort", categoryId: "phone", name: "Mobile plan", amount: 9000, date: "2026-12-19", count: nil,
+                                         payee: "Internet", scheduleId: "s90", payees: nil, pace: nil, daily: nil, coverable: nil, dueDate: "2026-12-18")
+        let shown = WidgetNudge(nudge, late)
+        XCTAssertEqual(shown.title, "Internet was due " + WidgetDates.dayMonth("2026-12-18", late.locale))
+        XCTAssertTrue(shown.detail.hasPrefix("Overdue · "))
+        var old = nudge
+        old.dueDate = nil
+        XCTAssertEqual(WidgetNudge(old, late).title, "Internet is due " + WidgetDates.dayMonth("2026-12-19", late.locale))
+    }
+
+    /// What Coming up and the nudges leave out is a link away, and the warnings' count follows the
+    /// switch and the window it was worked out for.
+    func testMoreBillsAndWarningsAreCounted() {
+        let file = WidgetSample.file()
+        var counted = file
+        counted.snapshot?.billNudgeDays = 7
+        counted.snapshot?.moreBills = 2
+        counted.snapshot?.moreBillWarnings = 6
+        var prefs = WidgetPrefs()
+        var context = WidgetContext(file: counted, prefs: prefs, date: WidgetSample.date)
+        XCTAssertEqual(context.nudges.map(\.id), ["overspent:coffee", "billShort:phone", "billShortMore", "needsCategory:", "runningOut:groceries"])
+        let more = context.nudges[2]
+        XCTAssertEqual(more.title, "6 more bills short")
+        XCTAssertEqual(more.link, WidgetLink.scheduled)
+        let listed = context.upcomingBills.count
+        XCTAssertEqual(context.moreBills(shown: 3), max(0, listed - 3) + 2)
+        // Switched off: no bill nudges and no count of them; Coming up's count stays.
+        prefs.bills = false
+        context = WidgetContext(file: counted, prefs: prefs, date: WidgetSample.date)
+        XCTAssertFalse(context.nudges.contains { $0.id.hasPrefix("billShort") })
+        XCTAssertEqual(context.moreBillWarnings, 0)
+        XCTAssertEqual(context.moreBills(shown: 3), max(0, listed - 3) + 2)
+        // A window chosen since the file was written: its count is withheld until the app writes it
+        // again, and a narrower one keeps only the bills inside it (the sample's is due the 20th).
+        prefs.bills = true
+        prefs.billDays = 14
+        context = WidgetContext(file: counted, prefs: prefs, date: WidgetSample.date)
+        XCTAssertFalse(context.billWindowMatches)
+        XCTAssertEqual(context.moreBillWarnings, 0)
+        XCTAssertEqual(context.nudges.map(\.id), ["overspent:coffee", "billShort:phone", "needsCategory:", "runningOut:groceries"])
+        prefs.billDays = 3
+        context = WidgetContext(file: counted, prefs: prefs, date: WidgetSample.date)
+        XCTAssertEqual(context.nudges.filter { $0.id.hasPrefix("billShort") }.map(\.id), ["billShort:phone"])
+        var later = counted
+        let moved = counted.snapshot!.nudges.map { nudge -> WidgetSnapshot.Nudge in
+            var n = nudge
+            if n.kind == "billShort" { n.date = "2026-12-21" }
+            return n
+        }
+        later.snapshot?.nudges = moved
+        context = WidgetContext(file: later, prefs: prefs, date: WidgetSample.date)
+        XCTAssertFalse(context.nudges.contains { $0.id.hasPrefix("billShort") })
+        // An earlier app's file is a week's.
+        prefs.billDays = 7
+        XCTAssertTrue(WidgetContext(file: file, prefs: prefs, date: WidgetSample.date).billWindowMatches)
+        XCTAssertEqual(WidgetContext(file: file, prefs: prefs, date: WidgetSample.date).moreBillWarnings, 0)
+    }
+
     func testDayShareMovesOnAndMonthsGoStale() {
         let file = WidgetSample.file()
         let dining = file.snapshot!.category("dining")!
