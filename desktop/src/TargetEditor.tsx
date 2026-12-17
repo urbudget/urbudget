@@ -57,6 +57,7 @@ export function TargetEditor({
   const [error, setError] = useState("");
   const [treatment, setTreatment] = useState<TreatmentChoice>("automatic");
   const [saving, setSaving] = useState(false);
+  const loanActions = useLoanActions();
   const has = category.target > 0;
   // Filled in as it opens, in the same render, so its first frame isn't an empty form.
   const [openedFor, setOpenedFor] = useState<string | null>(null);
@@ -118,14 +119,19 @@ export function TargetEditor({
     }
   };
   // A linked loan goal's target is its plan: edited in the planner, never as an amount here.
-  if (isLinked(category))
-    return open ? (
-      <LinkedTarget category={category} budget={budget} onClose={() => onOpenChange(false)} />
-    ) : (
+  if (isLinked(category)) {
+    if (open) return <LinkedTarget category={category} budget={budget} onClose={() => onOpenChange(false)} />;
+    // Each loan it's linked to has its card above, with that loan's Edit plan: one control for
+    // the plan, not a second "Edit plan" that goes somewhere else (A6-F39).
+    const linked: unknown[] = Array.isArray(category.goal?.loanAccountIds) ? category.goal!.loanAccountIds as unknown[] : [];
+    const carded = !!loanActions && linked.length > 0 &&
+      linked.every((id) => budget?.loans?.some((l) => l.accountId === id && l.categoryId === category.id));
+    return carded ? null : (
       <button className="secondary" onClick={() => onOpenChange(true)}>
         <Pencil size={14} /> {t("Edit plan")}
       </button>
     );
+  }
   if (!open)
     return (
       <button className="secondary" onClick={() => onOpenChange(true)}>

@@ -109,6 +109,32 @@ it("compares debts from one amount, and opens a debt's plan only when asked", as
   expect(a.setup).toHaveBeenCalledWith(expect.objectContaining({ id: "loan" }));
 });
 
+it("compares debts at the minimums until an amount is typed, never saying to enter one (A6-F36, A6-F37)", async () => {
+  const debts = [
+    { accountId: "loan", name: "Car loan", owed: 1200000, rate: 6000, minimum: 35000, rank: 0, payoffDate: "2029-06-01", payments: 30, interest: 99000, fees: 0 },
+    { accountId: "bike", name: "Bike loan", owed: 300000, rate: 5000, minimum: 15000, rank: 1, payoffDate: "2028-11-01", payments: 23, interest: 15000, fees: 0 },
+  ];
+  api.loanRead.mockImplementation(async (_b: Budget, _m: string, params: Record<string, unknown>) => {
+    const limit = params.limit as number;
+    const base = { asOfDate: today(), start: "2027-01-01", strategy: "highestRate", limit, required: 50000, extra: Math.max(0, limit - 50000), order: ["loan", "bike"], excluded: [], leftover: 0 };
+    return limit < 50000
+      ? { ...base, debts: debts.map((d) => ({ ...d, payoffDate: undefined, interest: 0 })), unavailable: "short" }
+      : { ...base, debts, total: { payoffDate: "2029-06-01", months: 30, interest: 114000, fees: 0 }, minimumsOnly: { payoffDate: "2030-02-01", months: 38, interest: 133570, fees: 0 } };
+  });
+  provide(actions(), <LoanCompare budget={budget} close={vi.fn()} />);
+  await waitFor(() => expect(api.loanRead).toHaveBeenCalledWith(budget, "loanCompare", { asOfDate: today(), limit: 50000, strategy: "highestRate" }, expect.anything()));
+  const car = await screen.findByRole("row", { name: /Car loan/ });
+  expect(car.textContent).toContain("Jun 2029");
+  expect(screen.queryByText(/Enter at least that/)).toBeNull();
+  expect(screen.getByRole("status").textContent).toMatch(/^The minimums together, .*500\.00.* a month\./);
+  expect(screen.getByLabelText("Monthly amount for debts").getAttribute("placeholder")).toBe("500.00");
+  // The debts' names are the table's first column, styled as the planner's.
+  expect(car.closest("table")!.classList.contains("loan-compare")).toBe(true);
+  // A typed amount below the minimums still says what they come to.
+  fireEvent.change(screen.getByLabelText("Monthly amount for debts"), { target: { value: "100" } });
+  expect(await screen.findByText(/Enter at least that/)).toBeTruthy();
+});
+
 it("splits a planned payment's interest out after previewing it with the review's loan section", async () => {
   const setup = { transactionId: "pay", loanAccountId: "loan", shape: "split", dueDate: "2027-01-20", gross: 45000,
     estimates: [{ transactionId: "est", date: "2027-01-20", interest: 6000, fees: 0, escrow: 0, unclassified: 0 }], costLines: [] };
@@ -143,4 +169,37 @@ it("shows what the category holds for the next installments, from brief 07's res
   expect(list.children).toHaveLength(2);
   expect(list.textContent).toContain("250.00 SAR short of 350.00 SAR");
   expect(screen.getByText("Set aside").nextElementSibling?.textContent).toBe("350.00 SAR of 350.00 SAR");
+  // The plan's day as a day of the month (A6-F42).
+  expect(screen.getByText(/^Your plan:/).textContent).toContain("due on the 20th from");
+});
+
+it("lists the late installments first, and colours a later line only when it's short (A6-F44)", async () => {
+  const plan = { version: 1, effectiveMonth: "2026-11", firstDueDate: "2026-11-05", dueDay: 5, mode: "required", acceptedMonthly: 32000,
+    fundFromCategory: true, linkedScheduleId: "car-transfer" };
+  const b = { ...budget, loans: [{ ...terms, payoffPlan: plan } as LoanTerms] };
+  api.loanRead.mockImplementation(async (_b: Budget, method: string) => {
+    if (method === "fundingReservations")
+      return {
+        items: [
+          { key: { kind: "schedule", scheduleId: "car-transfer", dueDate: "2027-01-05" }, source: "loanSchedule", dueDate: "2027-01-05", remaining: 32000, reserved: 0, status: "unknown", overdue: false },
+          // An occurrence the engine pairs with a late installment: nothing about it is short.
+          { key: { kind: "schedule", scheduleId: "car-transfer", dueDate: "2027-02-05" }, source: "loanSchedule", dueDate: "2027-02-05", remaining: 32000, reserved: 0, status: "unknown", overdue: true },
+        ],
+        arrears: [
+          { source: "loanSchedule", scheduleId: "car-transfer", count: 1, earliest: "2026-12-05", latest: "2026-12-05", total: 20000, inflow: false, projectionDate: "2026-12-18", reserved: 20000, status: "funded" },
+          { source: "loanPlan", loanAccountId: "loan", count: 1, earliest: "2026-12-05", latest: "2026-12-05", total: 12000, inflow: false, projectionDate: "2026-12-18", reserved: 12000, status: "funded" },
+          { source: "loanPlan", loanAccountId: "other", count: 1, earliest: "2026-11-05", latest: "2026-11-05", total: 9000, inflow: false, projectionDate: "2026-12-18", reserved: 0, status: "short", shortfall: 9000 },
+        ],
+      };
+    return { quote: { ...quote, basis: "plan", funded: 32000, remaining: 0 }, current: undefined };
+  });
+  provide(actions(), <LoanPlanner budget={b} account={b.accounts[1]} terms={terms} balance={-1200000} close={vi.fn()} />);
+  const list = await screen.findByRole("list", { name: "Set aside for the next payments" });
+  const lines = [...list.children];
+  expect(lines.map((l) => l.textContent)).toEqual([
+    expect.stringMatching(/^Late since .*: 320\.00 SAR set aside$/),
+    expect.stringMatching(/320\.00 SAR, not known yet$/),
+    expect.stringMatching(/320\.00 SAR, not known yet$/),
+  ]);
+  expect(lines.map((l) => l.classList.contains("warning-text"))).toEqual([true, false, false]);
 });

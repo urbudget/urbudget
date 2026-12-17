@@ -92,4 +92,24 @@ describe("a linked loan goal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit plan" }));
     expect(open).toHaveBeenCalledWith(true);
   });
+
+  it("leaves Edit plan to the loan's card when the card is shown above it (A6-F39)", () => {
+    const actions = { record: noop, plan: vi.fn(), details: noop };
+    const budget = { ...demoBudget(), categories: [auto], accounts: [...demoBudget().accounts, car],
+      loans: [{ accountId: "car", categoryId: "auto" }] } as unknown as ReturnType<typeof demoBudget>;
+    const { rerender } = render(
+      <LoanActionsContext.Provider value={actions}>
+        <TargetEditor category={auto} budget={budget} edit={noop} open={false} onOpenChange={noop} onSaved={noop} />
+      </LoanActionsContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: "Edit plan" })).toBeNull();
+    // A loan without its card here (paid from another category): the target's own way in stays.
+    const elsewhere = { ...budget, loans: [{ accountId: "car", categoryId: "other" }] } as unknown as typeof budget;
+    rerender(
+      <LoanActionsContext.Provider value={actions}>
+        <TargetEditor category={auto} budget={elsewhere} edit={noop} open={false} onOpenChange={noop} onSaved={noop} />
+      </LoanActionsContext.Provider>,
+    );
+    expect(screen.getByRole("button", { name: "Edit plan" })).toBeTruthy();
+  });
 });
