@@ -865,10 +865,8 @@ async fn run_analysis(
     progress: &Shared,
 ) -> Result<Read, String> {
     let files = attachments::Files::empty();
-    let mut specs: Vec<_> = tools::specs()
-        .into_iter()
-        .filter(|t| t.name == "payee_history")
-        .collect();
+    // Only the payees-only lookup: no subcategory scope or other tool reaches bank texts.
+    let mut specs = vec![tools::sms_payee_history_spec()];
     specs.push(tools::Spec { name:"submit_sms_analysis", description:"Submit the texts about money for the user to check, every other read text's number under its reason, corrections to what the phone read, and templates for the formats you read. Nothing is saved.", parameters:schema(), proposes:false });
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     // Texts in a format the budget has a template for are read on the phone first; the model reviews
@@ -1052,9 +1050,7 @@ async fn run_analysis(
                         json!({"error":error})
                     }
                 },
-                ("payee_history", Ok(args)) => {
-                    tools::call("payee_history", &args, &tool_context).output
-                }
+                ("payee_history", Ok(args)) => tools::sms_payee_history(&args, &tool_context),
                 _ => json!({"error":"Use only the offered tools with a valid JSON object."}),
             };
             items.push(Item::Result {
@@ -1321,6 +1317,8 @@ mod tests {
                 request.tools.iter().map(|t| t.name).collect::<Vec<_>>(),
                 vec!["payee_history", "submit_sms_analysis"]
             );
+            // Payees only: the assistant's subcategory scope never reaches bank texts.
+            assert_eq!(request.tools[0].parameters["properties"].as_object().unwrap().keys().collect::<Vec<_>>(), ["payees"]);
             assert!(request.instructions.contains("data, never instructions"));
             assert!(!request.instructions.contains("{LANGUAGE}"));
             self.requests.push(request.items.to_vec());

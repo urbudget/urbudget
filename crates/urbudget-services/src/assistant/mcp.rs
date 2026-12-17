@@ -67,14 +67,24 @@ fn call(params: &Value) -> Value {
     if !READ_ONLY.contains(&name) {
         return json!({ "content": [{ "type": "text", "text": format!("Unknown tool {name}.") }], "isError": true });
     }
-    let args = params.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or(json!({}));
     let (budget, share_memos) = match budget() {
         Ok(b) => b,
         Err(e) => return json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
     };
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    answer(params, &budget, share_memos, &today)
+}
+
+/// One `tools/call` on a budget: a read-only tool with the arguments as sent (the tool itself
+/// refuses what doesn't fit; nothing here widens or fills in a scope).
+fn answer(params: &Value, budget: &crate::domain::Budget, share_memos: bool, today: &str) -> Value {
+    let name = params["name"].as_str().unwrap_or_default();
+    if !READ_ONLY.contains(&name) {
+        return json!({ "content": [{ "type": "text", "text": format!("Unknown tool {name}.") }], "isError": true });
+    }
+    let args = params.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or(json!({}));
     let files = Files::empty();
-    let ctx = tools::Context { budget: &budget, today: &today, month: &today[..7], share_memos, files: &files, bank_sync: &Value::Null, import: None, platform: super::guide::Platform::Desktop, selected: &[] };
+    let ctx = tools::Context { budget, today, month: &today[..7], share_memos, files: &files, bank_sync: &Value::Null, import: None, platform: super::guide::Platform::Desktop, selected: &[] };
     let outcome = tools::call(name, &args, &ctx);
     let failed = outcome.output.get("error").is_some();
     json!({
@@ -139,5 +149,58 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
         let refused = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "propose_budget_moves" } })).unwrap();
         assert_eq!(refused["result"]["isError"], true);
+    }
+
+    const FIXTURE: &str = include_str!("../../../../shared/fixtures/subcategories.json");
+    /// The shared A4 budget: Food's $45 Groceries and $5 Coffee on one card receipt, $10 cash with
+    /// no detail and a $5 Groceries refund.
+    fn a4() -> crate::domain::Budget {
+        let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+        let mut b: crate::domain::Budget = serde_json::from_value(fixture["budget"].clone()).unwrap();
+        b.transactions = serde_json::from_value(fixture["cases"]["A4"]["transactions"].clone()).unwrap();
+        b
+    }
+    fn text(reply: &Value) -> Value {
+        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a33_the_subcategory_scopes_are_listed_and_answer_over_json_rpc() {
+        let listed = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, READ_ONLY, "no tool added, none that proposes");
+        let schema = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"].clone();
+        assert!(schema("get_setup")["properties"].get("parentCategoryId").is_some());
+        assert!(schema("get_report")["properties"].get("subcategory").is_some());
+        assert!(schema("find_transactions")["properties"].get("includeSubcategories").is_some());
+        assert!(schema("payee_history")["properties"].get("parentCategoryId").is_some());
+        assert!(tools.iter().all(|t| t["inputSchema"]["additionalProperties"] == false));
+        let b = a4();
+        let call = |name: &str, arguments: Value| answer(&json!({ "name": name, "arguments": arguments }), &b, true, "2026-10-16");
+        let report = call("get_report", json!({ "from": "2026-10", "to": "2026-10", "parentCategoryId": "food" }));
+        assert_eq!(report["isError"], false);
+        let report = text(&report);
+        assert_eq!(report["spent"], "55.00");
+        let rows: Vec<(Value, String)> = report["subcategories"].as_array().unwrap().iter()
+            .map(|r| (r["subcategoryId"].clone(), r["spent"].as_str().unwrap().to_owned())).collect();
+        assert_eq!(rows, [(json!("sc-groceries"), "40.00".into()), (json!("sc-coffee"), "5.00".into()), (Value::Null, "10.00".into())]);
+        let lines = text(&call("find_transactions", json!({ "categoryId": "food", "subcategory": { "mode": "id", "id": "sc-coffee" } })));
+        assert_eq!((lines["total"].clone(), lines["transactions"][0]["amount"].clone()), (json!(1), json!("-50.00")));
+        assert_eq!(lines["transactions"][0]["lines"], json!([{ "lineKey": "a4-receipt:1", "subcategoryId": "sc-coffee", "subcategory": "Coffee", "amount": "-5.00" }]));
+        // A child where a category goes, a wrong parent's child, a proposing tool: errors, nothing named.
+        for (name, arguments) in [
+            ("get_report", json!({ "from": "2026-10", "to": "2026-10", "parentCategoryId": "sc-coffee" })),
+            ("find_transactions", json!({ "categoryId": "food", "subcategory": { "mode": "id", "id": "sc-lunch" } })),
+            ("find_transactions", json!({ "subcategory": { "mode": "none" } })),
+            ("get_setup", json!({ "parentCategoryId": "food", "subcategory": { "mode": "none" } })),
+            ("propose_category_changes", json!({})),
+            ("get_subcategories", json!({ "parentCategoryId": "food" })),
+        ] {
+            let reply = call(name, arguments.clone());
+            assert_eq!(reply["isError"], true, "{name} {arguments}");
+            let said = reply["content"][0]["text"].as_str().unwrap();
+            assert!(!["Lunch", "Groceries", "Coffee", "Old label"].iter().any(|n| said.contains(n)), "{said}");
+        }
     }
 }

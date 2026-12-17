@@ -365,9 +365,14 @@ pub fn fill(sheet: &Sheet, b: &Budget) -> Result<Grid, String> {
 type Rows = (Vec<Column>, Vec<Vec<Cell>>, bool);
 
 /// One row per split, plus the other side of each transfer, oldest first: what the account
-/// registers show.
+/// registers show. A budget with subcategories (defined, or named on a line) gets a Subcategory
+/// column after Cleared: the child a line counts under, empty for plain lines and the other side
+/// of a transfer. Amount stays at G.
 fn transactions(f: &Filter, b: &Budget) -> Rows {
     let names = Names::new(b);
+    let index = urbudget_core::subcategories::Index::new(b);
+    let resolving = urbudget_core::subcategories::Lines::new(b);
+    let labelled = !index.is_empty() || b.transactions.iter().any(|t| t.splits.iter().any(|s| urbudget_core::subcategories::child_of(s).is_some()));
     let accounts: HashSet<&str> = f.account_ids.iter().map(String::as_str).collect();
     let categories: HashSet<&str> = f.category_ids.iter().map(String::as_str).collect();
     let payee = f.payee.as_ref().map(|p| p.to_lowercase());
@@ -382,6 +387,7 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
         amount: i64,
         cleared: Cleared,
         uncategorized: bool,
+        subcategory: String,
     }
     let legs = ledger::transactions(b);
     let mut found: Vec<(&str, Line)> = vec![];
@@ -420,6 +426,7 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
                 Some(p) => format!("Transfer: {}", p.name),
                 None => s.extra.get("payee").and_then(Value::as_str).filter(|p| !p.is_empty()).unwrap_or(&t.payee).to_owned(),
             };
+            let subcategory = if labelled { index.line_child(&resolving, t, s).map(|d| d.name.clone()).unwrap_or_default() } else { String::new() };
             lines.push(Line {
                 account,
                 payee,
@@ -430,6 +437,7 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
                 amount: s.amount,
                 cleared: t.status,
                 uncategorized,
+                subcategory,
             });
         }
         if let Some(p) = peer {
@@ -444,6 +452,7 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
                 amount: -t.amount,
                 cleared: t.transfer_status.unwrap_or(t.status),
                 uncategorized: false,
+                subcategory: String::new(),
             });
         }
         for line in lines {
@@ -455,6 +464,7 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
                     line.payee.to_lowercase().contains(q)
                         || line.memo.to_lowercase().contains(q)
                         || line.category.to_lowercase().contains(q)
+                        || line.subcategory.to_lowercase().contains(q)
                 });
             if keep {
                 found.push((t.date.as_str(), line));
@@ -462,7 +472,7 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
         }
     }
     found.sort_by(|a, b| a.0.cmp(b.0));
-    let columns = vec![
+    let mut columns = vec![
         col("Date", Kind::Date, false),
         col("Account", Kind::Text, false),
         col("Payee", Kind::Text, false),
@@ -472,10 +482,13 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
         col("Amount", Kind::Money, true),
         col("Cleared", Kind::Text, false),
     ];
+    if labelled {
+        columns.push(col("Subcategory", Kind::Text, false));
+    }
     let rows = found
         .into_iter()
         .map(|(date, l)| {
-            vec![
+            let mut row = vec![
                 Cell::Date(date.to_owned()),
                 Cell::Text(l.account.name.clone()),
                 Cell::Text(l.payee),
@@ -484,7 +497,11 @@ fn transactions(f: &Filter, b: &Budget) -> Rows {
                 text_cell(l.memo),
                 Cell::Money(l.amount),
                 Cell::Text(format!("{:?}", l.cleared)),
-            ]
+            ];
+            if labelled {
+                row.push(text_cell(l.subcategory));
+            }
+            row
         })
         .collect();
     (columns, rows, true)
@@ -1112,6 +1129,39 @@ mod tests {
     }
     fn read_back(bytes: Vec<u8>) -> Xlsx<std::io::Cursor<Vec<u8>>> {
         Xlsx::new(std::io::Cursor::new(bytes)).expect("a valid xlsx file")
+    }
+
+    #[test]
+    fn a_budget_with_subcategories_gets_them_after_cleared_and_amount_stays_at_g() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../../shared/fixtures/subcategories.json")).unwrap();
+        let mut b: Budget = serde_json::from_value(fixture["budget"].clone()).unwrap();
+        b.transactions = serde_json::from_value(fixture["cases"]["A4"]["transactions"].clone()).unwrap();
+        // A card payment: its other side is a reverse leg with no subcategory.
+        b.transactions.push(serde_json::from_value(json!({ "id": "pay", "date": "2026-10-20", "accountId": "cash", "payee": "", "memo": "", "amount": -2000,
+            "status": "cleared", "splits": [{ "categoryId": null, "amount": -2000 }], "transferAccountId": "card", "transferStatus": "cleared" })).unwrap());
+        let s = sheets_from(&json!({ "sheets": [{ "name": "Food", "type": "transactions" }] }), &b, "2026-10").unwrap();
+        let g = fill(&s[0], &b).unwrap();
+        let headers: Vec<&str> = g.columns.iter().map(|c| c.header.as_str()).collect();
+        assert_eq!(headers, ["Date", "Account", "Payee", "Category group", "Category", "Memo", "Amount", "Cleared", "Subcategory"]);
+        let cells: Vec<(Cell, Cell)> = g.rows.iter().map(|r| (r[6].clone(), r[8].clone())).collect();
+        assert_eq!(cells, [
+            (Cell::Money(-4500), Cell::Text("Groceries".into())),
+            (Cell::Money(-500), Cell::Text("Coffee".into())),
+            (Cell::Money(-1000), Cell::Empty),
+            (Cell::Money(500), Cell::Text("Groceries".into())),
+            (Cell::Money(-2000), Cell::Empty),
+            (Cell::Money(2000), Cell::Empty),
+        ]);
+        assert!(g.rows.iter().all(|r| r[4] != Cell::Text("Coffee".into())), "the category stays the parent's name");
+        // The text filter finds a line by its subcategory, and only that line.
+        let coffee = sheets_from(&json!({ "sheets": [{ "name": "C", "type": "transactions", "text": "coffee" }] }), &b, "2026-10").unwrap();
+        let g = fill(&coffee[0], &b).unwrap();
+        assert_eq!(g.rows.iter().map(|r| r[6].clone()).collect::<Vec<_>>(), [Cell::Money(-500)]);
+        // A child's ID is no category filter.
+        assert!(sheets_from(&json!({ "sheets": [{ "name": "X", "type": "transactions", "categoryIds": ["sc-coffee"] }] }), &b, "2026-10").is_err());
+        // A budget without any keeps its eight columns.
+        let plain = fill(&sheets(json!({ "sheets": [{ "name": "All", "type": "transactions" }] }))[0], &sample()).unwrap();
+        assert_eq!(plain.columns.len(), 8);
     }
 
     #[test]
