@@ -284,6 +284,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "payeeChoices" => encode(crate::payee_choice::projection(budget)),
         // What a payee rule edit and running the rules again would change (payee_rules.rs).
         "payeeRulePreview" => crate::payee_rules::preview(budget, p),
+        // What deleting a category into a replacement would do (category_replace.rs).
+        "categoryReplacementPreview" => crate::category_replace::preview(budget, p),
         // What the phones' home-screen widgets show on `today` (widgets.rs).
         "widgetSnapshot" => encode(crate::widgets::snapshot_request(budget, p)?),
         // The tip a new budget is at today, for the card on Budget (guide.rs).

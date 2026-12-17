@@ -12,6 +12,7 @@ pub mod bank_statements;
 pub mod budget_templates;
 pub mod budgets;
 pub mod calendar;
+pub mod category_replace;
 pub mod commands;
 pub mod domain;
 pub mod edit_review;

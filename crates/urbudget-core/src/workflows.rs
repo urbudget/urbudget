@@ -62,6 +62,21 @@ fn movement(
         rows.push(row);
     }
 }
+/// Moves a deleted category's assignments to its replacement (or drops them for Unassigned),
+/// logging each month's change (`category_replace`).
+pub(crate) fn merge_assignments(b: &mut Budget, id: &str, replacement: Option<&str>, source_name: &str) -> Result<(), String> {
+    let removed: Vec<_> = b.assignments.iter().filter(|a| a.category_id == id).cloned().collect();
+    let before: Vec<_> = removed.iter().map(|a| (a.month.clone(), assigned_in(b, &a.month))).collect();
+    b.assignments.retain(|a| a.category_id != id);
+    if let Some(replacement) = replacement {
+        for mut assignment in removed {
+            if let Some(existing) = b.assignments.iter_mut().find(|a| a.category_id == replacement && a.month == assignment.month) { existing.amount = existing.amount.checked_add(assignment.amount).ok_or_else(|| t!("Merged assignments exceed the supported range."))?; for (key,value) in assignment.extra { existing.extra.entry(key).or_insert(value); } }
+            else { assignment.category_id = replacement.into(); b.assignments.push(assignment); }
+        }
+    }
+    for (month, before) in before { movement(b, &month, format!("Moved history from {source_name}"), "merge", Some(source_name), &before); }
+    Ok(())
+}
 fn strarg<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
     v[k].as_str().ok_or(format!("Missing {k}"))
 }
@@ -476,35 +491,7 @@ fn run(mut b: Budget, action: &Value) -> Result<Budget, String> {
             let mut seen = HashSet::new(); groups.retain(|g| seen.insert(g.clone()));
             b.extra.insert("groupOrder".into(), json!(groups));
         }
-        "deleteCategory" => {
-            let id = strarg(action, "id")?;
-            let replacement = action["replacement"].as_str().filter(|id| *id != "__rta");
-            let category = b.categories.iter().find(|c| c.id == id).ok_or_else(|| t!("Category not found."))?;
-            if category.payment_account().is_some() { return Err(t!("Credit payment categories belong to their accounts and cannot be deleted.")); }
-            if replacement == Some(id) || replacement.is_some_and(|r| !b.categories.iter().any(|c| c.id == r && c.payment_account().is_none())) { return Err(t!("Choose another ordinary category or Ready to assign.")); }
-            for transaction in &mut b.transactions {
-                for split in &mut transaction.splits { if split.category_id.as_deref() == Some(id) { split.category_id = replacement.map(str::to_owned); split.extra.insert("unassigned".into(), json!(replacement.is_none())); } }
-            }
-            for schedule in b.extra.get_mut("schedules").and_then(Value::as_array_mut).into_iter().flatten() {
-                for split in schedule["transaction"]["splits"].as_array_mut().into_iter().flatten() { if split["categoryId"] == id { split["categoryId"] = json!(replacement); split["unassigned"] = json!(replacement.is_none()); } }
-            }
-            for collection in ["payees", "payeeRules", "loans"] {
-                for record in b.extra.get_mut(collection).and_then(Value::as_array_mut).into_iter().flatten() { if record["categoryId"] == id { record["categoryId"] = if collection == "loans" { json!(replacement.unwrap_or("")) } else { json!(replacement) }; } }
-            }
-            let source_name = category.name.clone();
-            let removed: Vec<_> = b.assignments.iter().filter(|a| a.category_id == id).cloned().collect();
-            let before: Vec<_> = removed.iter().map(|a| (a.month.clone(), assigned_in(&b, &a.month))).collect();
-            b.assignments.retain(|a| a.category_id != id);
-            if let Some(replacement) = replacement {
-                for mut assignment in removed {
-                    if let Some(existing) = b.assignments.iter_mut().find(|a| a.category_id == replacement && a.month == assignment.month) { existing.amount = existing.amount.checked_add(assignment.amount).ok_or_else(|| t!("Merged assignments exceed the supported range."))?; for (key,value) in assignment.extra { existing.extra.entry(key).or_insert(value); } }
-                    else { assignment.category_id = replacement.into(); b.assignments.push(assignment); }
-                }
-            }
-            b.categories.retain(|c| c.id != id);
-            if let Some(order) = b.extra.get_mut("categoryOrder").and_then(Value::as_array_mut) { order.retain(|v| v != id); }
-            for (month, before) in before { movement(&mut b, &month, format!("Moved history from {source_name}"), "merge", Some(&source_name), &before); }
-        }
+        "deleteCategory" => crate::category_replace::delete(&mut b, action)?,
         "autoAssign" => {
             let month = strarg(action, "month")?;
             let mode = strarg(action, "mode")?;

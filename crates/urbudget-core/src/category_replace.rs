@@ -1,0 +1,554 @@
+//! Deleting a category into a replacement, and keeping it as a subcategory of that replacement
+//! (Request 35, brief 03b; plan 3.5).
+//!
+//! One action does both, `deleteCategory`, so desktop, the phones and setup go through the same
+//! checks and the same single undo step:
+//!
+//! - `id`: the category to delete. `replacement`: the category its history moves to, or
+//!   `"__rta"`/null for Unassigned (its money goes back to Ready to Assign). Without
+//!   `replacement`, it deletes only a category nothing uses: not a transaction, schedule,
+//!   assignment, payee default, rule, loan or subcategory (check A14).
+//! - `keepAsSubcategory` (`{mode: "create", id, name?}`, `{mode: "reuse", id}` or
+//!   `{mode: "restore", id}`): the moved spending, refunds, money back, schedules, payee
+//!   defaults and rules get that child of the replacement where a line can carry one; the rest
+//!   stay the replacement's own. Lines and rules the replacement had already are never
+//!   relabelled. Offered only between two distinct ordinary spending categories when the one
+//!   deleted has no subcategories of its own, archived or not. It needs `confirmedPreviewKey`,
+//!   the key of `categoryReplacementPreview` for the same request: a key the budget has moved
+//!   past is `STALE_PREVIEW:`.
+//! - Loans funded from the category by a payoff plan (05) need `loans`: `"move"` to fund them
+//!   from the replacement, or `"unlink"`. Moving onto a replacement with a target of its own
+//!   needs `relinkTarget: true`, and onto one funding other loans `confirmSharedLoans: true`
+//!   (the separate consent for an added shared funding member). Unassigned unlinks them.
+//!
+//! A deleted category's own subcategories go with it, and the moved lines, schedules and
+//! records drop them. Relabelling never changes money: availability, Ready to Assign,
+//! overspending and card payment reserves are the same as the plain replacement's, which the
+//! preview shows month by month.
+use crate::domain::{Budget, Category, Split, Summary};
+use crate::subcategories::{child_of, name_key, set_child, Index, Lines, KEY, REFERENCE};
+use crate::{engine, t};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashSet};
+
+pub const UNASSIGNED: &str = "__rta";
+
+/// The request, as `deleteCategory` and `categoryReplacementPreview` take it.
+#[derive(Clone, Debug)]
+struct Request {
+    id: String,
+    /// `None`: Unassigned. Absent from the action: only if unused.
+    replacement: Option<String>,
+    explicit: bool,
+    keep: Option<Keep>,
+    loans: Option<String>,
+    relink_target: bool,
+    confirm_shared: bool,
+}
+#[derive(Clone, Debug)]
+struct Keep {
+    mode: String,
+    id: String,
+    name: Option<String>,
+}
+
+fn read(action: &Value) -> Result<Request, String> {
+    let id = action["id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| t!("Category not found."))?.to_owned();
+    let explicit = action.get("replacement").is_some();
+    let replacement = action.get("replacement").and_then(Value::as_str).filter(|r| !r.is_empty() && *r != UNASSIGNED).map(str::to_owned);
+    let keep = match action.get("keepAsSubcategory").filter(|k| !k.is_null()) {
+        None => None,
+        Some(k) => {
+            let mode = k["mode"].as_str().filter(|m| matches!(*m, "create" | "reuse" | "restore")).ok_or_else(|| t!("Invalid subcategory data."))?;
+            let id = k["id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| t!("Invalid subcategory data."))?;
+            Some(Keep { mode: mode.into(), id: id.into(), name: k["name"].as_str().map(str::to_owned) })
+        }
+    };
+    Ok(Request {
+        id,
+        replacement,
+        explicit,
+        keep,
+        loans: action["loans"].as_str().map(str::to_owned),
+        relink_target: action["relinkTarget"] == json!(true),
+        confirm_shared: action["confirmSharedLoans"] == json!(true),
+    })
+}
+
+/// What a replacement moves or relabels.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    /// Transactions with a line in the category.
+    pub transactions: usize,
+    /// Their lines.
+    pub lines: usize,
+    /// Moved lines that get the kept subcategory.
+    pub labeled: usize,
+    /// Moved lines that stay the replacement's own although a subcategory is kept: they can't
+    /// carry one (a tracking account's, or a transfer's).
+    pub kept_plain: usize,
+    pub schedules: usize,
+    pub payees: usize,
+    pub rules: usize,
+    /// Months with money assigned to the category.
+    pub assignments: usize,
+    pub loans: usize,
+    /// The category's own subcategories, which go with it.
+    pub subcategories: usize,
+}
+impl Counts {
+    fn used(&self) -> bool {
+        self.lines + self.schedules + self.payees + self.rules + self.assignments + self.loans + self.subcategories > 0
+    }
+}
+
+/// What the category is used by, without changing anything.
+fn usage(b: &Budget, id: &str) -> Counts {
+    let mut c = Counts::default();
+    for t in &b.transactions {
+        let n = t.splits.iter().filter(|s| s.category_id.as_deref() == Some(id)).count();
+        c.lines += n;
+        c.transactions += usize::from(n > 0);
+    }
+    c.schedules = list(b, "schedules").filter(|s| splits_json(s).any(|p| p["categoryId"] == id)).count();
+    c.payees = list(b, "payees").filter(|p| p["categoryId"] == id).count();
+    c.rules = list(b, "payeeRules").filter(|r| r["categoryId"] == id).count();
+    c.loans = list(b, "loans").filter(|l| l["categoryId"] == id).count();
+    c.assignments = b.assignments.iter().filter(|a| a.category_id == id).count();
+    c.subcategories = Index::new(b).children(id).count();
+    c
+}
+fn list<'a>(b: &'a Budget, key: &str) -> impl Iterator<Item = &'a Value> {
+    b.extra.get(key).and_then(Value::as_array).into_iter().flatten()
+}
+fn splits_json(schedule: &Value) -> impl Iterator<Item = &Value> {
+    schedule["transaction"]["splits"].as_array().into_iter().flatten()
+}
+
+/// Why keeping the category as a subcategory isn't offered, if it isn't.
+fn keep_refusal(b: &Budget, source: &str, replacement: Option<&str>) -> Option<String> {
+    let lines = Lines::new(b);
+    let Some(replacement) = replacement else { return Some(t!("Only another spending category can keep it as a subcategory.")) };
+    if replacement == source || !lines.ordinary(replacement) || !lines.ordinary(source) {
+        return Some(t!("Only another spending category can keep it as a subcategory."));
+    }
+    if Index::new(b).children(source).next().is_some() {
+        return Some(t!("A category with subcategories of its own can't become one."));
+    }
+    None
+}
+
+/// The loans funded from a category by a payoff plan.
+fn planned(b: &Budget, id: &str) -> Vec<String> {
+    let mut out: Vec<String> = list(b, "loans")
+        .filter(|l| l["categoryId"] == id && l["payoffPlan"]["fundFromCategory"] == json!(true))
+        .filter_map(|l| l["accountId"].as_str().map(str::to_owned))
+        .collect();
+    out.sort();
+    out
+}
+
+/// A replacement category's target, as moving funded loans onto it meets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Target {
+    None,
+    /// It funds loans already: moving more onto it shares that target.
+    Loan,
+    /// A target of its own, which the loans' would replace.
+    Other,
+}
+fn target_of(c: &Category) -> Target {
+    match c.extra.get("goal").filter(|g| !g.is_null()) {
+        Some(goal) if goal["goal_type"] == "LOAN" => Target::Loan,
+        Some(_) => Target::Other,
+        None if c.target != 0 => Target::Other,
+        None => Target::None,
+    }
+}
+
+fn child_ids(b: &Budget, category: &str) -> HashSet<String> {
+    Index::new(b).children(category).map(|d| d.id.clone()).collect()
+}
+
+/// Makes the kept subcategory: a new one under the replacement, an active one of it reused, or
+/// an archived one of it restored. Returns its ID.
+fn make_child(b: &mut Budget, source_name: &str, replacement: &str, keep: &Keep) -> Result<String, String> {
+    let index = Index::new(b);
+    match keep.mode.as_str() {
+        "create" => {
+            let name = keep.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(source_name);
+            crate::subcategories::create(b, &json!({"id": keep.id, "categoryId": replacement, "name": name}))?;
+        }
+        mode => {
+            let d = index.get(&keep.id).filter(|d| d.category_id == replacement).ok_or_else(|| t!("Subcategory not found."))?;
+            match (mode, d.archived) {
+                ("reuse", false) => {}
+                ("restore", true) => crate::subcategories::set_archived(b, &json!({"id": keep.id, "archived": false}))?,
+                ("reuse", true) => return Err(t!("This subcategory is archived. Restore it or choose another.")),
+                _ => return Err(t!("This subcategory isn't archived. Use it as it is.")),
+            }
+        }
+    }
+    Ok(keep.id.clone())
+}
+
+/// Whether a line may take the kept child: one that can carry detail, and not a payment to a
+/// loan, whose evidence stays as it was paid.
+fn carries(lines: &Lines, loans: &HashSet<String>, t: &crate::domain::Transaction, s: &Split) -> bool {
+    let peer = crate::ledger::transfer(s).or(t.transfer_account_id.as_deref());
+    lines.eligible(t, s) && !peer.is_some_and(|p| loans.contains(p))
+}
+
+/// The replacement itself: the same for the preview and the action. Leaves the result to
+/// `workflows::apply`'s settle and validation (and the preview's own).
+fn perform(b: &mut Budget, r: &Request) -> Result<Counts, String> {
+    let id = r.id.as_str();
+    let category = b.categories.iter().find(|c| c.id == id).ok_or_else(|| t!("Category not found."))?.clone();
+    if category.payment_account().is_some() {
+        return Err(t!("Credit payment categories belong to their accounts and cannot be deleted."));
+    }
+    let replacement = r.replacement.as_deref();
+    if replacement == Some(id) || replacement.is_some_and(|r| !b.categories.iter().any(|c| c.id == r && c.payment_account().is_none())) {
+        return Err(t!("Choose another ordinary category or Ready to assign."));
+    }
+    let mut counts = usage(b, id);
+    if !r.explicit && counts.used() {
+        return Err(t!("{name} is still used. Choose where its history goes before deleting it.", name = category.name));
+    }
+    if r.keep.is_some() {
+        if let Some(reason) = keep_refusal(b, id, replacement) {
+            return Err(reason);
+        }
+    }
+    // Loans funded from it.
+    let funded = planned(b, id);
+    let destination = replacement.and_then(|r| b.categories.iter().find(|c| c.id == r)).cloned();
+    let unlink = match (&destination, funded.is_empty()) {
+        (_, true) => false,
+        (None, false) => true,
+        (Some(d), false) => match r.loans.as_deref() {
+            Some("unlink") => true,
+            Some("move") => {
+                match target_of(d) {
+                    Target::Other if !r.relink_target => {
+                        return Err(t!("{name} has a target of its own. Confirm replacing it with the loan's payoff plan, or unlink the loan.", name = d.name))
+                    }
+                    Target::Loan if !r.confirm_shared => {
+                        return Err(t!("{name} already funds another loan. Confirm sharing its payoff target, or unlink the loan.", name = d.name))
+                    }
+                    _ => {}
+                }
+                false
+            }
+            _ => return Err(t!("Choose whether the loan's payoff plan moves to {name} or is unlinked.", name = d.name)),
+        },
+    };
+    let removed = child_ids(b, id);
+    let child = match (&r.keep, replacement) {
+        (Some(keep), Some(dest)) => Some(make_child(b, &category.name, dest, keep)?),
+        _ => None,
+    };
+    let index = Index::new(b);
+    let loan_accounts: HashSet<String> = list(b, "loans").filter_map(|l| l["accountId"].as_str().map(str::to_owned)).collect();
+    let lines = Lines::new(b);
+    // Which moved lines take the child, decided on the lines as they will be.
+    let mut label: Vec<(usize, usize, bool)> = vec![];
+    for (ti, t) in b.transactions.iter().enumerate() {
+        for (si, s) in t.splits.iter().enumerate() {
+            if s.category_id.as_deref() == Some(id) {
+                let mut moved = s.clone();
+                moved.category_id = replacement.map(str::to_owned);
+                label.push((ti, si, child.is_some() && carries(&lines, &loan_accounts, t, &moved)));
+            }
+        }
+    }
+    let template_carries: Vec<Vec<bool>> = list(b, "schedules")
+        .map(|s| {
+            splits_json(s)
+                .map(|p| {
+                    let peer = p["transferAccountId"].as_str().or(s["transaction"]["transferAccountId"].as_str());
+                    let account = s["transaction"]["accountId"].as_str().unwrap_or_default();
+                    child.is_some() && lines.eligible_at(account, peer, replacement) && !peer.is_some_and(|p| loan_accounts.contains(p))
+                })
+                .collect()
+        })
+        .collect();
+    drop(lines);
+    drop(index);
+    for (ti, si, carry) in label {
+        let s = &mut b.transactions[ti].splits[si];
+        s.category_id = replacement.map(str::to_owned);
+        s.extra.insert("unassigned".into(), json!(replacement.is_none()));
+        set_child(s, if carry { child.clone() } else { None });
+        if carry {
+            counts.labeled += 1;
+        } else if child.is_some() {
+            counts.kept_plain += 1;
+        }
+    }
+    // The deleted category's own subcategories go with it, wherever a stale copy was left.
+    let clear = |s: &mut Split| {
+        if child_of(s).is_some_and(|c| removed.contains(c)) {
+            set_child(s, None);
+        }
+    };
+    for t in &mut b.transactions {
+        t.splits.iter_mut().for_each(clear);
+    }
+    for (schedule, carries) in b.extra.get_mut("schedules").and_then(Value::as_array_mut).into_iter().flatten().zip(template_carries) {
+        for (split, carry) in schedule["transaction"]["splits"].as_array_mut().into_iter().flatten().zip(carries) {
+            if split["categoryId"] == id {
+                split["categoryId"] = json!(replacement);
+                split["unassigned"] = json!(replacement.is_none());
+                set_reference(split, if carry { child.as_deref() } else { None });
+            } else if split[REFERENCE].as_str().is_some_and(|c| removed.contains(c)) {
+                set_reference(split, None);
+            }
+        }
+    }
+    for key in ["payees", "payeeRules"] {
+        for record in b.extra.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten() {
+            if record["categoryId"] == id {
+                record["categoryId"] = json!(replacement);
+                set_reference(record, child.as_deref());
+            } else if record[REFERENCE].as_str().is_some_and(|c| removed.contains(c)) {
+                set_reference(record, None);
+            }
+        }
+    }
+    let members: BTreeSet<String> = funded.iter().cloned().collect();
+    for loan in b.extra.get_mut("loans").and_then(Value::as_array_mut).into_iter().flatten() {
+        if loan["categoryId"] != id {
+            continue;
+        }
+        let funding = loan["accountId"].as_str().is_some_and(|a| members.contains(a));
+        if funding && unlink {
+            loan["categoryId"] = json!("");
+            loan["payoffPlan"]["fundFromCategory"] = json!(false);
+        } else {
+            loan["categoryId"] = json!(replacement.unwrap_or(""));
+        }
+    }
+    if !members.is_empty() && !unlink {
+        if let Some(dest) = b.categories.iter_mut().find(|c| Some(c.id.as_str()) == replacement) {
+            let mut all: BTreeSet<String> = match target_of(dest) {
+                Target::Loan => dest.extra["goal"]["loanAccountIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+                _ => BTreeSet::new(),
+            };
+            all.extend(members.iter().cloned());
+            if target_of(dest) == Target::Loan {
+                dest.extra["goal"]["loanAccountIds"] = json!(all);
+            } else {
+                dest.extra.insert("goal".into(), json!({"goal_type": "LOAN", "loanAccountIds": all}));
+                dest.target = 0;
+            }
+        }
+    }
+    if let Some(definitions) = b.extra.get_mut(KEY).and_then(Value::as_array_mut) {
+        definitions.retain(|d| d["categoryId"] != id);
+    }
+    crate::workflows::merge_assignments(b, id, replacement, &category.name)?;
+    b.categories.retain(|c| c.id != id);
+    if let Some(order) = b.extra.get_mut("categoryOrder").and_then(Value::as_array_mut) {
+        order.retain(|v| v != id);
+    }
+    Ok(counts)
+}
+
+fn set_reference(record: &mut Value, child: Option<&str>) {
+    let Some(map) = record.as_object_mut() else { return };
+    match child {
+        Some(child) => map.insert(REFERENCE.into(), json!(child)),
+        None => map.remove(REFERENCE),
+    };
+}
+
+/// One month's figures before and after.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Figures {
+    /// The deleted category's Available (before only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<i64>,
+    /// The replacement's Available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<i64>,
+    pub ready_to_assign: i64,
+    /// Every category's overspending (negative or zero).
+    pub overspending: i64,
+    /// What card payment categories hold.
+    pub reserved: i64,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Month {
+    pub month: String,
+    pub before: Figures,
+    pub after: Figures,
+}
+
+fn figures(b: &Budget, s: &Summary, source: &str, replacement: Option<&str>) -> Figures {
+    let available = |id: &str| s.categories.iter().find(|c| c.id == id).map(|c| c.available);
+    let payment: HashSet<&str> = b.categories.iter().filter(|c| c.payment_account().is_some()).map(|c| c.id.as_str()).collect();
+    Figures {
+        source: available(source),
+        replacement: replacement.and_then(available),
+        ready_to_assign: s.ready_to_assign,
+        overspending: s.categories.iter().filter(|c| !payment.contains(c.id.as_str())).map(|c| c.available.min(0)).sum(),
+        reserved: s.categories.iter().filter(|c| payment.contains(c.id.as_str())).map(|c| c.available).sum(),
+    }
+}
+
+fn next_month(month: &str) -> String {
+    let (y, m) = (month[..4].parse::<i32>().unwrap_or(2000), month[5..7].parse::<u32>().unwrap_or(1));
+    if m == 12 { format!("{:04}-01", y + 1) } else { format!("{y:04}-{:02}", m + 1) }
+}
+
+/// The affected months, before and after: from the earliest assignment or posting the change
+/// moves through the later of the calculation month and the last one it moves, and the month
+/// after (where a rollover lands).
+fn months(before: &Budget, after: &Budget, source: &str, replacement: Option<&str>) -> Result<Vec<Month>, String> {
+    let mut touched: BTreeSet<String> = before.assignments.iter().filter(|a| a.category_id == source).map(|a| a.month.clone()).collect();
+    touched.extend(before.transactions.iter().filter(|t| t.splits.iter().any(|s| s.category_id.as_deref() == Some(source))).filter_map(|t| t.date.get(..7)).map(str::to_owned));
+    let (Some(first), Some(last)) = (touched.first().cloned(), touched.last().cloned()) else { return Ok(vec![]) };
+    let now = engine::calculation_month(before);
+    let end = next_month(if last > now { &last } else { &now });
+    let old = engine::calculate_history(before, &end)?;
+    let new = engine::calculate_history(after, &end)?;
+    Ok(old
+        .iter()
+        .filter(|(m, _)| **m >= first)
+        .filter_map(|(m, s)| {
+            let n = new.get(m)?;
+            Some(Month { month: m.clone(), before: figures(before, s, source, replacement), after: figures(after, n, source, replacement) })
+        })
+        .collect())
+}
+
+/// The budget after the request, as `deleteCategory` leaves it.
+fn result(b: &Budget, r: &Request) -> Result<(Budget, Counts), String> {
+    let touched = crate::subcategories::Touched::all();
+    let before = crate::subcategories::Before::capture(b, &touched);
+    let mut after = b.clone();
+    let counts = perform(&mut after, r)?;
+    crate::subcategories::settle(&before, &mut after, &touched)?;
+    crate::loan_records::validate_write(Some(b), &after)?;
+    crate::domain::validate(&after)?;
+    Ok((after, counts))
+}
+
+/// `categoryReplacementPreview`: what `deleteCategory` with the same request would do.
+pub fn preview(b: &Budget, p: &Value) -> Result<Value, String> {
+    let r = read(p)?;
+    let category = b.categories.iter().find(|c| c.id == r.id).ok_or_else(|| t!("Category not found."))?;
+    let replacement = r.replacement.as_deref();
+    let refusal = keep_refusal(b, &r.id, replacement);
+    let index = Index::new(b);
+    // The replacement's children a kept subcategory could be: one with the same name, active
+    // (reuse) or archived (restore).
+    let same_name: Vec<Value> = replacement
+        .map(|dest| {
+            index
+                .children(dest)
+                .filter(|d| name_key(&d.name) == name_key(&category.name))
+                .map(|d| json!({"id": d.id, "name": d.name, "archived": d.archived}))
+                .collect()
+        })
+        .unwrap_or_default();
+    let usage = usage(b, &r.id);
+    let funded = planned(b, &r.id);
+    let destination = replacement.and_then(|id| b.categories.iter().find(|c| c.id == id));
+    let mut out = json!({
+        "id": r.id,
+        "name": category.name,
+        "replacement": replacement,
+        "usage": usage,
+        "used": usage.used(),
+        "keepOffered": refusal.is_none(),
+        "keepRefusal": refusal,
+        "sameName": same_name,
+        "fundedLoans": funded,
+        "replacementTarget": destination.map(target_of),
+    });
+    match result(b, &r) {
+        Ok((after, counts)) => {
+            let months = months(b, &after, &r.id, replacement)?;
+            // Keeping a subcategory never changes money: the same replacement without it gives
+            // the same figures.
+            let same_as_plain = match r.keep {
+                Some(_) => {
+                    let plain = Request { keep: None, ..r.clone() };
+                    let (other, _) = result(b, &plain)?;
+                    months == self::months(b, &other, &r.id, replacement)?
+                }
+                None => true,
+            };
+            let mut patch = serde_json::to_value(crate::patch::Patch::diff(b, &after)).unwrap_or(Value::Null);
+            strip_times(&mut patch);
+            let body = json!({"request": normalized(p), "patch": patch, "months": months});
+            let key = {
+                use sha2::{Digest, Sha256};
+                format!("{:x}", Sha256::digest(crate::edit_review::canonical(&body).as_bytes()))
+            };
+            out["counts"] = json!(counts);
+            out["months"] = json!(months);
+            out["sameAsPlain"] = json!(same_as_plain);
+            out["previewKey"] = json!(key);
+        }
+        Err(e) => out["error"] = json!(e),
+    }
+    Ok(out)
+}
+
+fn normalized(p: &Value) -> Value {
+    let mut p = p.clone();
+    if let Some(map) = p.as_object_mut() {
+        map.remove("confirmedPreviewKey");
+        map.remove("type");
+        map.retain(|_, v| !v.is_null());
+    }
+    p
+}
+fn strip_times(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("createdAt");
+            map.remove("at");
+            map.values_mut().for_each(strip_times);
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_times),
+        _ => {}
+    }
+}
+
+/// `deleteCategory` (see the module's notes).
+pub fn delete(b: &mut Budget, action: &Value) -> Result<(), String> {
+    let r = read(action)?;
+    let confirmed = action["confirmedPreviewKey"].as_str();
+    if r.keep.is_some() || confirmed.is_some() {
+        let shown = preview(b, action)?;
+        if let Some(error) = shown["error"].as_str() {
+            return Err(error.to_owned());
+        }
+        if confirmed != shown["previewKey"].as_str() {
+            return Err(format!(
+                "{} {}",
+                crate::edit_review::STALE_PREVIEW,
+                t!("The category or its history has changed since you checked. Check the new figures and confirm again.")
+            ));
+        }
+    }
+    let funded = !planned(b, &r.id).is_empty();
+    let before = funded.then(|| b.clone());
+    perform(b, &r)?;
+    if let Some(before) = before {
+        crate::loan_records::validate_write(Some(&before), b)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
