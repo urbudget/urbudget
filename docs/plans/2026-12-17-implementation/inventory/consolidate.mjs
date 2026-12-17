@@ -54,7 +54,7 @@ const PLATFORM_NAMES = { rust: "Rust engine (crates, desktop/src-tauri)", help: 
 const BRIEFS = {
   "01": "Storage, sync and protection", "02": "Accounts", "03": "Transaction entry and subcategories", "03a": "Subcategories (03a)", "03b": "Rules and reimbursements (03b)",
   "04": "Imports", "05": "Occurrences and posting", "06": "Payoff experience", "07": "Funding and Forecast", "08": "Reports and views", "09": "Widgets and reminders",
-  "10": "Amount privacy", help: "Help", lead: "Lead integration", visual: "Visual-observation fixes", review: "Review fixes",
+  "10": "Amount privacy", help: "Help", lead: "Lead integration", visual: "Visual fixes (capture observations and review 6)", review: "Review fixes",
   l10n: "Localization fixes",
 };
 
@@ -1263,12 +1263,14 @@ function briefOf(row) {
   if (m) return m[1].replace(/^(03)a2$/, "03a");
   if (/^help\b/i.test(s)) return "help";
   if (/^visual/i.test(s)) return "visual";
+  // Review 6 is the visual review: its fixers' rows (visual-fixes-*.md) are visual fixes.
+  if (/^review 6\b/i.test(s)) return "visual";
   if (/^review/i.test(s)) return "review";
   const f = basename(row.file, ".md");
+  if (f.startsWith("visual-fixes")) return "visual";
   if (/^\d{2}/.test(f)) return f.slice(0, /^\d{2}[ab]/.test(f) ? 3 : 2);
   if (f === "help") return "help";
   if (f === "lead") return "lead";
-  if (f === "visual-fixes") return "visual";
   if (f === "l10n-fixes") return "l10n";
   if (f === "review2-fixes") return "01";
   if (f.startsWith("privacy")) return "10";
@@ -1930,12 +1932,12 @@ push(`| iOS ${code(tests.ios.name)} | ${tests.ios.keys.length} keys with problem
     const all = liveOf(p);
     const missing = all.filter((e) => e.missing?.length).length;
     const complete = all.filter((e) => !e.missing?.length);
-    const stale = complete.filter((e) => e.platform === "ios" && e.action === "change" && !e.updated?.length).length;
-    return { all: all.length, missing, translated: complete.length - stale, stale };
+    const staleRows = complete.filter((e) => e.platform === "ios" && e.action === "change" && !e.updated?.length);
+    return { all: all.length, missing, translated: complete.length - staleRows.length, stale: staleRows.length, staleRows };
   };
   const r = parts("rust"), h = parts("help"), d = parts("desktop"), a = parts("android"), i = parts("ios");
   const before = (t) => (t.notCovered.length ? ` + ${t.notCovered.length} missing before this range (not rows here)` : "");
-  push(`How the counts meet the rows: Rust ${tests.rust.keys.length} = ${r.missing} engine rows + ${h.missing} Help rows${before(tests.rust)}. Desktop ${tests.desktop.keys.length} = ${d.all} added or reworded rows − ${d.translated} that came with all 13 translations${before(tests.desktop)}. Android ${tests.android.keys.length} = ${a.all} added or changed rows − ${a.translated} that came with their translations${before(tests.android)}. iOS ${tests.ios.keys.length} keys = ${i.all} added, reworded or changed rows − ${i.translated} that came with translations − ${i.stale} whose English gained plural forms while each translation kept one${before(tests.ios)}.${i.stale ? ` \`check-translations.mjs\` accepts a translation without plural forms when the English has them, so these ${i.stale} (bucket (c)) pass the check with stale text and must be given their forms by hand.` : ""}`, "");
+  push(`How the counts meet the rows: Rust ${tests.rust.keys.length} = ${r.missing} engine rows + ${h.missing} Help rows${before(tests.rust)}. Desktop ${tests.desktop.keys.length} = ${d.all} added or reworded rows − ${d.translated} that came with all 13 translations${before(tests.desktop)}. Android ${tests.android.keys.length} = ${a.all} added or changed rows − ${a.translated} that came with their translations${before(tests.android)}. iOS ${tests.ios.keys.length} keys = ${i.all} added, reworded or changed rows − ${i.translated} that came with translations − ${i.stale} whose English changed while the translations didn't, and which the check passes${before(tests.ios)}.${i.stale ? ` \`check-translations.mjs\` reports a translation that lacks plural forms the English has gained, so the ${i.stale} it passes (bucket (c): ${i.staleRows.map((e) => q(e.key)).join(", ")}) already have their forms; confirm their words by hand.` : ""}`, "");
 }
 if (tests.rust.unusedKeys.length || tests.desktop.unusedKeys.length || tests.android.extraNames.length) push(`Unused or extra catalog entries the suites also report: Rust ${tests.rust.unusedKeys.map(q).join(", ") || "none"}; desktop ${tests.desktop.unusedKeys.map(q).join(", ") || "none"}; Android ${tests.android.extraNames.map(code).join(", ") || "none"}.`, "");
 if (tests.desktop.kindKeys.length) push(`Desktop keys whose catalogs hold the wrong kind (the code now counts, or no longer does): ${tests.desktop.kindKeys.map(q).join(", ")}.`, "");

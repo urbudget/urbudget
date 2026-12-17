@@ -519,7 +519,7 @@
     "e:android:No subcategory": "Same meaning; sms_label_none is a chip that files a bank text under its category alone.",
     "e:android:Archived": "Same status of a subcategory.",
     "r:desktop:Set aside": "Doesn't fit: translated as the target kind, a verb (de \"Zurücklegen\"); LoanPlanner.tsx:204 now labels money already set aside (\"Set aside: $300 of $1,200\"). Fixed in 3d7d92af: its own key, \"Set aside (amount)\".",
-    "r:ios:Pay": "Doesn't fit, and the old uses don't either: 12 of 13 translations mean salary (de \"Gehalt\", es \"Sueldo\", ja \"給料\"); every use is the verb (CardPaymentSheet.swift:174, LoanPlannerView.swift:1179, LoanPayoffViews.swift:587).",
+    "r:ios:Pay": "Doesn't fit, and the old uses don't either: 12 of 13 translations mean salary (de \"Gehalt\", es \"Sueldo\", ja \"給料\"); every use is the verb (CardPaymentSheet.swift:174, LoanPlannerView.swift:1217, LoanPayoffViews.swift:683).",
     "r:ios:From %@": "Needs a look: comment and translations are for a date filter (\"from a day\"); ReportBodies.swift:756 names the report a page was opened from (\"From Net worth\"). Fixed in 3d7d92af: its own key, \"From Net worth\".",
     "r:ios:Day": "Check: was a chart's day; GuideLearn.swift:158 picks a day of the week for the reminder. Fixed in 3d7d92af: the reminder's day is its own key, reminder.day; \"Day\" stays a chart's day.",
     "r:desktop:Restore": "Fits (restore a subcategory, a waived charge). WindowControls already used it for a window's size before this range.",
@@ -592,7 +592,30 @@
     "name:payoff_part_fees": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
     "name:payoff_part_escrow": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
     "name:payoff_part_other": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
-    "name:payoff_part_installment": "Expected: removed in 3d7d92af (l10n-fixes.md §1)."
+    "name:payoff_part_installment": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "b:06.md:69": "Expected: replaced in the visual fixes by \"The {amount} transfer on {date}\" (A6-F43, visual-fixes-desktop.md), which is in the desktop table. The old key was new in this range and never translated, so no catalog entry is left behind.",
+    "b:10.md:12": "Expected: reworded in the visual fixes (A6-F27, visual-fixes-desktop.md): the desktop help no longer promises an eye beside every hidden amount. The old sentence was new in this range and never translated; the new one is in the desktop table.",
+    "b:visual-fixes-desktop.md:19": "Expected: the desktop no longer shows \"A minimum payment is past due.\" (A6-F38). It was new in this range and never translated on the desktop, so no catalog entry is left. The iPhone (CategorySheet.swift) and Android (target_loan_past_due) still show it.",
+    "e:desktop:Subcategory unavailable": "Same meaning: the line's saved subcategory can't be used here any more. Since A6-F24 it is also the text of the select's chosen, disabled option, so it must work as a short label as well as the note under the field. One translation.",
+    "e:desktop:{funded} set aside · {remaining} still needed": "Same meaning: what the payment category has set aside and what it still needs for the installment named just before it. When the two make up the month's larger planned transfer, \"{amount} planned this month: {funded} set aside · {remaining} still needed\" is shown instead (A6-F41). One translation; keep its two halves worded as in the new key.",
+    "e:desktop:Your plan: {amount} a month, due on the {day} from {date}.": "Same meaning. Since A6-F42 {day} is an English ordinal (\"5th\") only when the app is in English; in every other language it is the bare day number (\"5\"), so the translation writes a day of the month around a plain number the way the language does.",
+    "e:desktop:Subcategory": "Same meaning: the noun as a label, for a record's kind and a field in the sync conflict view (01) and, since A6-F23, the rule editor's visible field label. One translation.",
+    "e:desktop:Rule subcategory": "Same meaning: the subcategory select of an import rule. Since A6-F23 it is only that select's accessible name, read by screen readers beside \"Rule category\"; the visible label is \"Subcategory\". One translation.",
+    "e:ios:Localizable:The %@ transfer on the %@": "No longer used: the plan form says \"The %@ transfer on %@\" since A6-F43 (visual-fixes-ios.md). English only and never translated: remove it with the other unused keys in (d). Nothing to translate.",
+    "d:android:target_open_planner_for": "New in this range, never translated, unused since A6-F39 (the linked target page lists each loan by name). visual-fixes-android.md says leave it untranslated, but StringResourcesTest counts it as missing while it stays in values/strings.xml: remove it after a consumer check (R-unused-keys).",
+    "d:android:category_delete_ready_to_assign": "New in this range, never translated, unused since A6-F11 (the row uses category_unassigned). StringResourcesTest counts it as missing while it stays: remove it after a consumer check (R-unused-keys).",
+    "d:android:payoff_loan_details_payoff": "New in this range, never translated, unused since A6-F72 (the balance sheet's loan item uses loan_planner). StringResourcesTest counts it as missing while it stays: remove it after a consumer check (R-unused-keys).",
+    "d:ios:Localizable:Add as the scheduled %@ due %@": "English only and unused since A6-F26 (\"Add as the scheduled transaction\" with the payee and due date as a subtitle). check-translations.mjs reports it missing in all 13: remove it (R-unused-keys).",
+    "d:ios:Localizable:Add as the scheduled transaction due %@": "English only (an empty entry) and unused since A6-F26. check-translations.mjs reports it missing in all 13: remove it (R-unused-keys).",
+    "d:ios:Localizable:The %@ transfer on the %@": "English only and unused since A6-F43 (\"The %@ transfer on %@\"). check-translations.mjs reports it missing in all 13: remove it (R-unused-keys).",
+    "f:more needed past due since": "Fine, as the phones' other target lines: Android (target_more_needed_past_due) and the iPhone (\"more needed, overdue since %@\") put the amount before the phrase in code, as their \"more needed by …\" lines always have; the desktop's whole line carries {amount}. On the phones the phrase must read after an amount, in lower case. The words differ: desktop and Android say \"past due since\", the iPhone \"overdue since\" (see the English decisions).",
+    "f:needed past due since": "Fine, as \"more needed past due since\": the phones put the amount before the phrase; the desktop's line carries it. Desktop and Android say \"past due since\", the iPhone \"overdue since\".",
+    "f:each month for all of them": "Fine: Android adds the budget's currency code in brackets (\"(USD)\"); desktop and iPhone show it elsewhere. A6-F99 changed Android's English from \"Monthly amount for debts (%1$s)\" to match the others.",
+    "r:desktop:Unassigned": "Fits: the first row of Delete category's before-and-after table is the money not given a job, as the sheet's sentence and the rest of the app call it (A6-F11; it was \"Ready to Assign\").",
+    "r:desktop:To: {account}": "Fits: a scheduled transfer with no payee is named in the Forecast as the register names it (A6-F51).",
+    "r:desktop:From: {account}": "Fits: a scheduled transfer with no payee is named in the Forecast as the register names it (A6-F51).",
+    "r:android:loan_planner": "Fits: the balance sheet's loan item opens the payoff planner (A6-F72; it was \"Loan details & payoff\").",
+    "e:ios:Localizable:Time": "Settled in 3d7d92af: \"Time\" is now only the weekly check-in reminder's time of day (09.md:12 and l10n-fixes.md:84 agree, with a catalog comment). l10n-fixes.md:83 describes the new key payoff.time (English \"Time\"), the debt comparison's duration, which has its own entry. One translation each."
   },
   "extraE": [
     {
@@ -680,6 +703,41 @@
     {
       "text": "Thirteen existing iPhone entries were given English plural forms in this range while their 13 translations kept one form; each needs its plural forms written. See (c). The translations are still Gemini's to write. Since 3d7d92af, ios/scripts/check-translations.mjs reports each of them (and any other translation without plural forms where its English has them).",
       "site": "ios/UrBudget/Localizable.xcstrings"
+    },
+    {
+      "source": "visual-fixes-desktop.md, visual-fixes-ios.md, visual-fixes-android.md",
+      "site": "desktop/src/CategoryRow.tsx:126",
+      "text": "An installment whose due date has passed is worded four ways: the budget row's \"{amount} more needed, past due since {date}\" (desktop) and target_more_needed_past_due (Android), the iPhone's \"more needed, overdue since %@\" (A6-F12), the planner's \"Late since {date}: …\" (A6-F44), the next installment's \"Late: {amount} was due {date}.\" (desktop, Android payoff_installment_late, iPhone), and the widgets' \"Overdue · %@\". Choose one word for the state, or confirm that each fits its place; any English change is a new key with its mapping."
+    },
+    {
+      "source": "visual-fixes-desktop.md, visual-fixes-ios.md, visual-fixes-android.md",
+      "site": "desktop/src/LoanCompare.tsx",
+      "text": "Compare debts' opening line (A6-F36) has two wordings: desktop \"The minimums together, {amount} a month. When a debt is paid off, its payment moves to the next; enter more to pay them off sooner.\", iPhone and Android \"Compared at the minimums together, %@ a month. Enter more to see what paying extra does.\". Pick one."
+    },
+    {
+      "source": "visual-fixes-desktop.md, visual-fixes-ios.md, visual-fixes-android.md",
+      "site": "android/app/src/main/res/values/strings.xml review_impact_loans",
+      "text": "The account-change question's new line (A6-F13) says \"{count} loan payoff plans use this account.\" on desktop and iPhone and \"%1$s payoff plans use this account.\" on Android. Pick one."
+    },
+    {
+      "source": "visual-fixes-desktop.md, visual-fixes-android.md",
+      "site": "desktop/src/LoanHeader.tsx",
+      "text": "The loan header's \"Next:\" line when set aside and still needed make up the month's planned transfer (A6-F41): desktop \"{amount} planned this month: {funded} set aside · {remaining} still needed\", Android payoff_funding_of \"%1$s of %2$s set aside · %3$s still needed\". The iPhone keeps \"%@ set aside · %@ still needed\". Pick one wording."
+    },
+    {
+      "source": "reviews/area6-visual.md A6-F27",
+      "site": "ios/UrBudget/Screens/Library/SettingsView.swift",
+      "text": "Hide amounts' help: the desktop's now says an editable amount shows once clicked and that a review before a change has an eye (A6-F27); the iPhone's and Android's (settings_hide_amounts_detail) still say \"Use the eye beside a hidden amount to see it for a moment.\". Review 6 didn't check that sentence on the phones. Confirm it against each phone's behaviour with the owner before freezing the English."
+    },
+    {
+      "source": "visual-fixes-ios.md (A6-F56)",
+      "site": "android/app/src/main/res/values/strings.xml guide_reminder_when",
+      "text": "\"This device\" on iPad, \"this phone\" on iPhone (A6-F56: two new iPad keys, \"Weekly on %@ at %@, on this device.\" and \"What stays on this device and what sync, bank links and the assistant share\"). Android has one string for phones, tablets and folds, and December's guide_reminder_when (\"…, on this phone.\") and the older settings_privacy_detail say \"this phone\" there too. Decide with the owner whether Android says \"this device\"; the desktop says \"this computer\"."
+    },
+    {
+      "source": "visual-fixes-desktop.md, area6-visual.md A6-F11",
+      "site": "desktop/src/SyncConflicts.tsx:130",
+      "text": "\"Unassigned\" is the app's word for money not yet given a job (A6-F11 changed Delete category's table to it). \"Ready to Assign\" remains, from before this range, in the sync conflict views (desktop SyncConflicts.tsx:130 and :184; Android conflict_ready_to_assign and conflict_ready_change; iPhone AccountSyncView.swift:950 and :974; the engine's sync_merge.rs and import_sync.rs labels) and in the YNAB import's comparison with YNAB's own screens (YnabScreenAudit.tsx, YnabImportView.swift:28), where it names YNAB's figure. Decide whether the conflict views follow A6-F11."
     }
   ]
 }
