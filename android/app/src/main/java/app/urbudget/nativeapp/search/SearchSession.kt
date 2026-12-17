@@ -24,6 +24,8 @@ class NativeSearchService(private val call: (String, JSONObject) -> Any?) : Sear
  */
 object SearchBackends {
     @Volatile var override: SearchService? = null
+    /** The open budget, for the debug build's stand-in only: set while [override] is, never read otherwise. */
+    @Volatile var debugBudget: JSONObject? = null
 }
 
 /**
@@ -139,10 +141,10 @@ class SearchSession(private val service: SearchService) {
  * Android that's the bank messages waiting for review, opened by `bankMessages.pending` with the
  * [handle] given here and revalidated on opening.
  */
-data class ClientAttention(val profileId: String, val budgetId: String, val sourceRevision: String, val asOf: String, val groups: List<Group>) {
-    data class Group(val kind: String, val availability: String, val count: Int?, val handle: String) {
-        fun json(): JSONObject = JSONObject().put("kind", kind).put("availability", availability).put("handle", handle)
-            .put("destination", JSONObject().put("key", "bankMessages.pending").put("args", JSONObject().put("handle", handle)))
+data class ClientAttention(val profileId: String, val budgetId: String, val sourceRevision: String, /** RFC 3339 instant. */ val asOf: String, val groups: List<Group>) {
+    /** [availability]: complete, partial, unavailable or unsupported; [destination] a registered key (Rust's `ClientAttentionGroup`, which takes no other field). */
+    data class Group(val kind: String, val availability: String, val count: Int?, val destination: String, val handle: String) {
+        fun json(): JSONObject = JSONObject().put("kind", kind).put("availability", availability).put("destination", destination).put("handle", handle)
             .also { json -> count?.let { json.put("count", it) } }
     }
     fun json(): JSONObject = JSONObject().put("profileId", profileId).put("budgetId", budgetId).put("sourceRevision", sourceRevision).put("asOf", asOf)

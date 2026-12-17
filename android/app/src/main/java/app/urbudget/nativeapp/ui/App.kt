@@ -63,6 +63,7 @@ import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.SavedViews
 import app.urbudget.nativeapp.search.RegisterHandoff
 import app.urbudget.nativeapp.search.RegisterReadsHolder
+import app.urbudget.nativeapp.search.SearchBackends
 import app.urbudget.nativeapp.search.SearchRoute
 import app.urbudget.nativeapp.search.SearchRoutes
 import app.urbudget.nativeapp.search.SearchScope
@@ -100,6 +101,8 @@ fun UrBudgetApp(vm: BudgetViewModel = viewModel()) {
     val search = remember { SearchController(searchScope) }
     val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
     val profile = SavedViews.profileOf(syncStatus) ?: "local"
+    // The register reads its matches from the engine's prepared index (register_prepare/query/release).
+    remember { if (RegisterReadsHolder.native == null) RegisterReadsHolder.native = NativeSearch; Unit }
     // The register's prepared indexes go with the budget, and after a minute behind another app.
     LaunchedEffect(state.budgetIdentity) { if (state.budgetIdentity == null) RegisterReadsHolder.close() }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -650,6 +653,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 // A preview: it never saves progress or starts practice.
                 is SearchRoute.Learn -> when {
                     route.kind == "lesson" && route.id != null -> guide.openLearn(route.id, tryIt = false, preview = true)
+                    // A term opens the lesson it belongs to, or Learn with its glossary.
+                    route.kind == "term" && route.id != null -> learnNow?.glossary?.firstOrNull { it.id == route.id }?.lesson
+                        ?.let { guide.openLearn(it, tryIt = false, preview = true) } ?: openPage(LEARN_PAGE)
                     route.kind == "tour" && route.id != null -> showAround(route.id)
                     route.part == "checkin" -> guide.checkin = true
                     else -> openPage(LEARN_PAGE)
@@ -693,7 +699,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         dateFormat = state.budget?.text("dateFormat")?.ifEmpty { null },
         access = when { state.budget == null -> "noBudget"; isPracticeBudget(state.budget) -> "practice"; else -> "open" }, names = searchNames,
     )
-    SideEffect { search?.titles = searchTitles; search?.language = searchLanguage }
+    SideEffect {
+        search?.titles = searchTitles; search?.language = searchLanguage
+        if (SearchBackends.override != null) SearchBackends.debugBudget = state.budget
+    }
     // Search's own sources for this window: the budget's saved views by name, and bank messages
     // waiting, by the inbox's own count (the budget's attention groups are the engine's).
     val appContext = context.applicationContext
@@ -715,8 +724,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             if (identityNow == null) null else {
                 val waiting = runCatching { app.urbudget.nativeapp.SmsInbox.get(appContext).pendingCount(identityNow) }.getOrNull()
                 if (waiting == null || waiting == 0) null
-                else app.urbudget.nativeapp.search.ClientAttention(searchProfile, identityNow, revisionNow.orEmpty(), java.time.LocalDate.now().toString(),
-                    listOf(app.urbudget.nativeapp.search.ClientAttention.Group("bankMessages", "available", waiting, "bankMessages")))
+                else app.urbudget.nativeapp.search.ClientAttention(searchProfile, identityNow, revisionNow.orEmpty(), java.time.Instant.now().toString(),
+                    listOf(app.urbudget.nativeapp.search.ClientAttention.Group("bankMessages", "complete", waiting, "bankMessages.pending", "bankMessages")))
             }
         }
     }

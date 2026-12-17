@@ -1,0 +1,108 @@
+package app.urbudget.nativeapp.search
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Search UrBudget's routes on Android (Request 57, contract section 4): every destination of the
+ * registry whose platforms include Android has a handler and opens somewhere; the handlers are
+ * exactly those keys; record routes take ids, never labels. Reads shared/fixtures/search-destinations.json.
+ */
+class SearchRoutesTest {
+    private val registry: JSONObject = JSONObject(checkNotNull(javaClass.classLoader!!.getResource("search-destinations.json")) { "search-destinations.json is not on the test classpath" }.readText())
+    private val destinations = registry.getJSONArray("destinations").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    private val android = destinations.filter { d -> d.getJSONArray("platforms").let { p -> (0 until p.length()).any { p.getString(it) == "android" } } }
+
+    /** Synthetic values for a spec's arguments: ids, days, a payee, a Learn item. */
+    private fun sample(name: String): Any = when (name) {
+        "accountId" -> "checking"; "categoryId" -> "food"; "subcategoryId" -> "sc-1"; "group" -> "Everyday"; "month" -> "2026-12"
+        "from" -> "2026-12-01"; "to" -> "2026-12-31"; "transactionId" -> "mixed"; "lineKeys" -> JSONArray(listOf("mixed:0"))
+        "transactionIds" -> JSONArray(listOf("small", "mixed")); "payee" -> "Maple Market"; "scheduleId" -> "power"; "dueDate" -> "2026-12-17"
+        "symbol" -> "VTI"; "savedViewId" -> "v1"; "learnKind" -> "lesson"; "learnId" -> "unassigned"; "anchor" -> "privacy"; "handle" -> "bankMessages"
+        "filters" -> JSONArray(); "text" -> "apples"; "revision" -> "r1"
+        else -> "x"
+    }
+
+    private fun args(spec: JSONObject, optional: Boolean): JSONObject {
+        val json = JSONObject()
+        val required = spec.getJSONArray("required")
+        for (i in 0 until required.length()) json.put(required.getString(i), sample(required.getString(i)))
+        if (optional) spec.getJSONArray("optional").let { o -> for (i in 0 until o.length()) json.put(o.getString(i), sample(o.getString(i))) }
+        return json
+    }
+
+    @Test fun everyAndroidDestinationHasAHandlerAndARoute() {
+        assertTrue("the fixture lists Android destinations", android.size > 100)
+        val missing = android.map { it.getString("id") }.filter { it !in SearchRoutes.HANDLERS }
+        assertEquals("destinations without a handler", emptyList<String>(), missing)
+        android.forEach { spec ->
+            val key = spec.getString("id")
+            assertNotNull("$key opens with its required arguments", SearchRoutes.route(SearchDestination(key, args(spec, optional = false))))
+            assertNotNull("$key opens with every argument", SearchRoutes.route(SearchDestination(key, args(spec, optional = true))))
+        }
+    }
+
+    @Test fun handlersAreExactlyTheAndroidKeys() {
+        val keys = android.map { it.getString("id") }.toSet()
+        assertEquals("handlers for keys the registry doesn't give Android", emptySet<String>(), SearchRoutes.HANDLERS.toSet() - keys)
+        assertEquals(SearchRoutes.HANDLERS.size, SearchRoutes.HANDLERS.toSet().size)
+        // The platform differences the contract names.
+        listOf("payees.bankNames", "export.ynabPlan", "export.ynab", "settings.shortcuts", "settings.updates").forEach { assertTrue(it !in SearchRoutes.HANDLERS) }
+        assertTrue("imports.bankMessages" in SearchRoutes.HANDLERS)
+    }
+
+    @Test fun anUnknownKeyOpensNothing() {
+        assertNull(SearchRoutes.route(SearchDestination("budget.nowhere", JSONObject())))
+    }
+
+    @Test fun focusIsInspectionOnlyWithItsLines() {
+        val route = SearchRoutes.route(SearchDestination("transactions.focus", JSONObject().put("transactionId", "mixed").put("accountId", "checking").put("lineKeys", JSONArray(listOf("mixed:0")))))
+        val handoff = (route as SearchRoute.Register).handoff
+        assertEquals("mixed", handoff.focus)
+        assertEquals(listOf("mixed:0"), handoff.lineKeys)
+        assertEquals("checking", handoff.account)
+        assertTrue("a focus is not a temporary query view", !handoff.temporary)
+    }
+
+    @Test fun idsAreTheWholeMembershipAndAnEmptyListIsAnEmptyView() {
+        val some = (SearchRoutes.route(SearchDestination("transactions.query", JSONObject().put("transactionIds", JSONArray(listOf("small", "mixed"))))) as SearchRoute.Register).handoff
+        assertEquals(listOf("small", "mixed"), some.ids)
+        assertTrue(some.temporary && !some.empty)
+        val none = (SearchRoutes.route(SearchDestination("transactions.query", JSONObject().put("transactionIds", JSONArray()))) as SearchRoute.Register).handoff
+        assertEquals(emptyList<String>(), none.ids)
+        assertTrue("[] is an empty view, never the whole register", none.empty)
+        val absent = (SearchRoutes.route(SearchDestination("transactions.query", JSONObject().put("text", "apples"))) as SearchRoute.Register).handoff
+        assertNull("absent ids: no id restriction", absent.ids)
+        assertTrue(!absent.empty)
+    }
+
+    @Test fun actionsOpenAFormAndNeverRun() {
+        assertTrue(SearchRoutes.route(SearchDestination("transactions.add", JSONObject())) is SearchRoute.Editor)
+        assertTrue(SearchRoutes.route(SearchDestination("budget.moveMoney", JSONObject())) is SearchRoute.Budget)
+        // Undo and Redo only ask first.
+        assertEquals(SearchRoute.Confirm("undo"), SearchRoutes.route(SearchDestination("budget.undo", JSONObject())))
+    }
+
+    @Test fun reportsKeepTheirPeriod() {
+        val route = SearchRoutes.route(SearchDestination("report.spending.categories", JSONObject().put("from", "2026-11-01").put("to", "2026-11-30"))) as SearchRoute.Report
+        assertEquals("categories", route.view)
+        assertEquals("2026-11-01" to "2026-11-30", route.from to route.to)
+    }
+
+    @Test fun attentionGroupsOpenByTheirKeys() {
+        assertEquals(SearchRoute.Page(SearchRoutes.MESSAGES), SearchRoutes.route(SearchDestination("bankMessages.pending", JSONObject().put("handle", "bankMessages"))))
+        val needs = (SearchRoutes.route(SearchDestination("transactions.needsCategory", JSONObject())) as SearchRoute.Register).handoff
+        assertTrue(needs.chips.toString().contains("needsCategory"))
+        assertTrue(SearchRoutes.route(SearchDestination("budget.overspent", JSONObject().put("month", "2026-12"))) is SearchRoute.Budget)
+    }
+
+    @Test fun learnItemsArePreviewsByKind() {
+        val route = SearchRoutes.route(SearchDestination("learn.item", JSONObject().put("learnKind", "term").put("learnId", "unassigned"))) as SearchRoute.Learn
+        assertEquals("term" to "unassigned", route.kind to route.id)
+    }
+}

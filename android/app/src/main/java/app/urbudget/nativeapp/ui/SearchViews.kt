@@ -195,7 +195,7 @@ internal class SearchListPlace(var index: Int = 0, var offset: Int = 0)
 /** The engine's search calls, or a test's or debug build's stand-in. */
 internal fun searchService(): SearchService? = SearchBackends.override ?: NativeSearch
 
-private val NativeSearch = NativeSearchService { method, params -> NativeServices.call(method, params) }
+internal val NativeSearch = NativeSearchService { method, params -> NativeServices.call(method, params) }
 
 /**
  * One window's search: the field, the scope, the latest page bound to the latest request, and what
@@ -788,7 +788,8 @@ private fun HitCard(search: SearchController, hit: SearchHit, currency: String, 
             }
             if (expanded) Column(Modifier.padding(start = 60.dp, end = 14.dp, bottom = 8.dp)) {
                 hit.related.forEach { r ->
-                    val title = r.title ?: RelatedTitles[r.role]?.let { stringResource(it) } ?: r.role
+                    val title = r.title ?: RelatedTitles[r.role]?.let { stringResource(it) }
+                        ?: attentionText(r.role, hit.answer?.figure(r.role)?.count) ?: r.role
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { search.follow(r) }, verticalAlignment = Alignment.CenterVertically) {
                         Text(Money.own(title), Modifier.weight(1f), color = ur.text, style = MaterialTheme.typography.bodyMedium)
                         Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp), tint = ur.muted)
@@ -797,6 +798,24 @@ private fun HitCard(search: SearchController, hit: SearchHit, currency: String, 
             }
         }
     }
+}
+
+/** The plural for each attention group (the engine's `AttentionKind`). */
+private val AttentionPlurals = mapOf(
+    "overspent" to R.plurals.search_attention_overspent, "underfunded" to R.plurals.search_attention_underfunded,
+    "overdueBills" to R.plurals.search_attention_overdue_bills, "needsCategory" to R.plurals.search_attention_needs_category,
+    "unapproved" to R.plurals.search_attention_unapproved, "flagged" to R.plurals.search_attention_flagged,
+    "loanRepairs" to R.plurals.search_attention_loan_repairs, "fundingReview" to R.plurals.search_attention_funding_review,
+    "incompleteForecast" to R.plurals.search_attention_incomplete_forecast, "syncReview" to R.plurals.search_attention_sync_review,
+    "importReview" to R.plurals.search_attention_import_review, "savedViewRepair" to R.plurals.search_attention_saved_view_repair,
+    "bankMessages" to R.plurals.search_attention_bank_messages,
+)
+
+/** An attention group as words: its count from the figure, or "—" when the source couldn't tell. */
+@Composable
+private fun attentionText(kind: String, count: Int?): String? {
+    val plural = AttentionPlurals[kind] ?: return null
+    return if (count != null) countText(plural, count) else androidx.compose.ui.res.pluralStringResource(plural, 2, "—")
 }
 
 /** A row's second line: where it is (path, date, account), what matched, and whether it's hidden or closed. */
@@ -849,7 +868,8 @@ private fun answerText(search: SearchController, answer: Answer, hit: SearchHit,
         "planlessLoan" -> stringResource(R.string.search_answer_planless_loan)
         "loanOwed" -> stringResource(R.string.search_answer_loan_owed, money(answer.figure("required")?.amount ?: 0), money(answer.figure("arrears")?.amount ?: 0), money(answer.figure("extra")?.amount ?: 0))
         "holdingValue" -> stringResource(R.string.search_answer_holding_value, subject, money(answer.figure("value")?.amount), answer.figures.firstNotNullOfOrNull { it.date }?.let(Money::date).orEmpty())
-        "attention" -> countText(R.plurals.search_answer_attention, answer.figures.sumOf { it.count ?: 0 })
+        // One part per group, in the engine's order and with its counts: none is counted here.
+        "attention" -> answer.figures.mapNotNull { attentionText(it.role, it.count) }.joinToString(" · ").ifEmpty { hit.title }
         else -> hit.title
     }
 }

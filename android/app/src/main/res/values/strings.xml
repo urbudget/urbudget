@@ -4305,9 +4305,58 @@
     <string name="search_answer_planless_loan">No payoff plan: monthly requirement unavailable</string>
     <string name="search_answer_loan_owed">%1$s due this month, %2$s overdue, %3$s optional extra</string>
     <string name="search_answer_holding_value">%1$s: %2$s on %3$s</string>
-    <plurals name="search_answer_attention">
-        <item quantity="one">%1$s thing needs attention</item>
-        <item quantity="other">%1$s things need attention</item>
+    <!-- One attention group in an answer, with the count the budget's own read (or the client's source) gives; "—" stands for a count not known. -->
+    <plurals name="search_attention_overspent">
+        <item quantity="one">%1$s overspent category</item>
+        <item quantity="other">%1$s overspent categories</item>
+    </plurals>
+    <plurals name="search_attention_underfunded">
+        <item quantity="one">%1$s underfunded category</item>
+        <item quantity="other">%1$s underfunded categories</item>
+    </plurals>
+    <plurals name="search_attention_overdue_bills">
+        <item quantity="one">%1$s overdue bill</item>
+        <item quantity="other">%1$s overdue bills</item>
+    </plurals>
+    <plurals name="search_attention_needs_category">
+        <item quantity="one">%1$s transaction needs a category</item>
+        <item quantity="other">%1$s transactions need a category</item>
+    </plurals>
+    <plurals name="search_attention_unapproved">
+        <item quantity="one">%1$s transaction to approve</item>
+        <item quantity="other">%1$s transactions to approve</item>
+    </plurals>
+    <plurals name="search_attention_flagged">
+        <item quantity="one">%1$s flagged transaction</item>
+        <item quantity="other">%1$s flagged transactions</item>
+    </plurals>
+    <plurals name="search_attention_loan_repairs">
+        <item quantity="one">%1$s loan to repair</item>
+        <item quantity="other">%1$s loans to repair</item>
+    </plurals>
+    <plurals name="search_attention_funding_review">
+        <item quantity="one">%1$s bill to fund</item>
+        <item quantity="other">%1$s bills to fund</item>
+    </plurals>
+    <plurals name="search_attention_incomplete_forecast">
+        <item quantity="one">%1$s forecast gap</item>
+        <item quantity="other">%1$s forecast gaps</item>
+    </plurals>
+    <plurals name="search_attention_sync_review">
+        <item quantity="one">%1$s sync change to review</item>
+        <item quantity="other">%1$s sync changes to review</item>
+    </plurals>
+    <plurals name="search_attention_import_review">
+        <item quantity="one">%1$s import to review</item>
+        <item quantity="other">%1$s imports to review</item>
+    </plurals>
+    <plurals name="search_attention_saved_view_repair">
+        <item quantity="one">%1$s saved view to repair</item>
+        <item quantity="other">%1$s saved views to repair</item>
+    </plurals>
+    <plurals name="search_attention_bank_messages">
+        <item quantity="one">%1$s bank message waiting</item>
+        <item quantity="other">%1$s bank messages waiting</item>
     </plurals>
     <string name="search_answer_partial">Some of this couldn\'t be read, so it may be incomplete.</string>
     <!-- Undo or Redo found by search: asked first, never done from the result. -->
