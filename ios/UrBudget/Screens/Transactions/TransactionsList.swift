@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// One transaction as the register draws it: everything formatted once, off the main thread.
-private struct TransactionLine: Identifiable, Equatable, Sendable {
+struct TransactionLine: Identifiable, Equatable, Sendable {
     struct Chip: Sendable, Hashable { var text: String; var attention: Bool; var positive = false }
     var id: String
     var date: String
@@ -24,16 +24,55 @@ private struct TransactionLine: Identifiable, Equatable, Sendable {
     /// One ordinary line, which a category can be given from the list. A transfer or a split is
     /// categorized in its form: the engine gives a category in bulk only to ordinary, unsplit lines.
     var categorizable = true
+    /// A split's lines as this register shows each, for a match on some of them (Request 57).
+    /// Empty for a single line.
+    var parts: [Part] = []
+
+    struct Part: Sendable, Equatable {
+        var chip: Chip
+        /// A leg reaching this account from a split elsewhere: its own amount on this side, memo,
+        /// flag and clearing.
+        var leg: Leg?
+    }
+    struct Leg: Sendable, Equatable { var amount: Int64; var memo: String; var flag: String; var cleared: String }
+
+    /// The row as a match on `ordinals` of its lines shows it (register-contract.md section 2): a
+    /// movement's matched legs alone, as "Reserve" in Savings shows the 30 leg of a movement of
+    /// 50, or a receipt's matched lines in its chips. All of them matched, or none known: as it is.
+    func narrowed(to ordinals: [Int], currency: String) -> TransactionLine {
+        let legs = parts.indices.filter { parts[$0].leg != nil }
+        let side = legs.isEmpty ? Array(parts.indices) : legs
+        let picked = side.filter(ordinals.contains)
+        guard !picked.isEmpty, picked.count < side.count else { return self }
+        var line = self
+        let back = chips.filter(\.positive)
+        if !legs.isEmpty {
+            let matched = picked.compactMap { parts[$0].leg }
+            line.amount = matched.reduce(0) { $0 + $1.amount }
+            line.amountText = AppLanguage.leftToRight((line.amount > 0 ? "+" : "") + money(line.amount, currency))
+            line.memo = matched.first { !$0.memo.isEmpty }?.memo ?? memo
+            line.flag = matched[0].flag
+            line.cleared = matched[0].cleared
+            line.chips = picked.prefix(2).map { parts[$0].chip }
+        } else {
+            // The lines that matched, then how many others the receipt has.
+            line.chips = picked.prefix(2).map { parts[$0].chip }
+            let rest = side.count - min(2, picked.count)
+            if rest > 0 { line.chips.append(.init(text: AppLanguage.leftToRight("+\(rest)"), attention: false)) }
+        }
+        line.chips += back
+        return line
+    }
 }
 
-private struct DaySection: Identifiable, Equatable, Sendable {
+struct DaySection: Identifiable, Equatable, Sendable {
     var id: String
     var label: String
     var lines: [TransactionLine]
 }
 
 /// Formats the entries as the register draws them, as one account's register sees them.
-private func registerLines(_ entries: [RegisterIndex.Entry], account: String, budget: JSON, today: String) -> [TransactionLine] {
+func registerLines(_ entries: [RegisterIndex.Entry], account: String, budget: JSON, today: String) -> [TransactionLine] {
     let currency = budget.text("currency")
     var accounts: [String: JSON] = [:]
     for a in budget.rows("accounts") { accounts[a.text("id")] = a }
@@ -56,11 +95,18 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
         let otherAccount = accounts[other]
         let splits = t.rows("splits")
         var chips: [TransactionLine.Chip] = []
+        // Each line as this side shows it, for a match on some of them (Request 57).
+        let receiving = !account.isEmpty && account != t.text("accountId")
+        let parts: [TransactionLine.Part] = splits.count < 2 ? [] : splits.enumerated().map { i, part in
+            let needs = entry.needsCategory.contains(i)
+            let chip = TransactionLine.Chip(text: "\(needs ? String(localized: "Needs a category") : splitName(t, part)) \(money(part.long("amount"), currency))", attention: needs)
+            guard receiving, part.text("transferAccountId") == account else { return .init(chip: chip) }
+            let source = part["transferSource"]
+            return .init(chip: chip, leg: .init(amount: -part.long("amount"), memo: source.text("memo"), flag: source.text("flag_color"),
+                                                cleared: part.text("transferStatus", "uncleared")))
+        }
         if splits.count > 1 {
-            for (i, part) in splits.prefix(2).enumerated() {
-                let needs = entry.needsCategory.contains(i)
-                chips.append(.init(text: "\(needs ? String(localized: "Needs a category") : splitName(t, part)) \(money(part.long("amount"), currency))", attention: needs))
-            }
+            chips = parts.prefix(2).map(\.chip)
             if splits.count > 2 { chips.append(.init(text: AppLanguage.leftToRight("+\(splits.count - 2)"), attention: false)) }
         } else if entry.needsCategory.contains(0) {
             chips = [.init(text: String(localized: "Needs a category"), attention: true)]
@@ -84,7 +130,7 @@ private func registerLines(_ entries: [RegisterIndex.Entry], account: String, bu
             memo: registerMemo(t, account: account),
             cleared: statuses.first ?? entry.status, future: entry.date > today,
             flag: entry.flag(for: account), approved: entry.approved, reimbursable: entry.reimbursed != nil,
-            categorizable: transferId.isEmpty && splits.count == 1 && splits[0].text("transferAccountId").isEmpty)
+            categorizable: transferId.isEmpty && splits.count == 1 && splits[0].text("transferAccountId").isEmpty, parts: parts)
     }
 }
 
@@ -102,32 +148,47 @@ private func registerSections(_ lines: [TransactionLine], order: String, monthFi
 /// One register's lines (an account's, or all of them), formatted once per snapshot: each filter
 /// then only picks and orders them, quickly enough to do as the filter changes, so its rows arrive
 /// with it rather than a moment after (or, worse, another filter's rows staying meanwhile).
-private struct RegisterBase: Sendable {
+struct RegisterBase: Sendable {
     var index: RegisterIndex
     var lines: [String: TransactionLine]
     var monthFirst: Bool
+    var currency: String
 
     init(index: RegisterIndex, account: String, budget: JSON, today: String) {
         self.index = index
+        currency = budget.text("currency")
         let mine = account.isEmpty ? index.entries : index.entries.filter { $0.accountAmounts[account] != nil }
         lines = Dictionary(registerLines(mine, account: account, budget: budget, today: today).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         monthFirst = budget.text("dateFormat") == "mdy"
     }
 
     func shown(_ filter: RegisterIndex.Filter, schedules: [JSON]) -> RegisterShown {
-        let picked = index.matching(filter).compactMap { lines[$0.id] }
+        let matched = filter.matched
+        let picked = index.matching(filter).compactMap { entry -> TransactionLine? in
+            guard let line = lines[entry.id] else { return nil }
+            // Matched on some of its lines: the row shows those (Request 57).
+            guard let ordinals = matched?.lines[entry.id] else { return line }
+            return line.narrowed(to: ordinals, currency: currency)
+        }
+        // The schedules the matcher found (their next payment), or all of them with no filter.
+        let listed = matched.map { matched in schedules.filter { matched.schedules.contains($0.text("id")) } }
+            ?? (filter.search.isEmpty ? schedules : [])
+        // Search's ids that the budget no longer has.
+        let missing = filter.scope.map { scope in scope.count - index.entries.lazy.filter { scope.contains($0.id) }.count } ?? 0
         return RegisterShown(sections: registerSections(picked, order: filter.order, monthFirst: monthFirst),
-                             awaiting: index.awaitingApproval(filter.account), schedules: filter.search.isEmpty ? schedules : [])
+                             awaiting: index.awaitingApproval(filter.account), schedules: listed, missing: missing)
     }
 }
 
 /// What the register shows for a filter: its rows, how many of the account's wait for approval,
 /// and the schedules above them, all from one snapshot, so a schedule entered leaves as its
 /// transaction arrives and the notice changes with the rows.
-private struct RegisterShown {
+struct RegisterShown {
     var sections: [DaySection]
     var awaiting: Int
     var schedules: [JSON]
+    /// How many of search's ids the budget no longer has (Request 57).
+    var missing = 0
 }
 
 /// What a register last showed, kept beside the page and not observed (nothing is drawn again as
@@ -322,6 +383,10 @@ struct TransactionsList: View {
     @State private var shown = Loaded<RegisterShown>()
     /// The rows it showed last, which stay while another filter's are on their way (`RegisterStandIn`).
     @State private var standIn = RegisterStandIn()
+    /// The shared matcher's answer for the filters in force (Request 57, RegisterMatching.swift).
+    @State private var match = RegisterMatch()
+    /// The matches are taking a moment: loading's and stale's words show.
+    @State private var matchSlow = false
     /// For a moment once the last transaction waiting is approved, the notice says so before it goes.
     @State private var allApproved = false
     /// How many of the rows the list holds: the first screenfuls as the register first shows, then
@@ -459,10 +524,31 @@ struct TransactionsList: View {
     private var filter: RegisterIndex.Filter {
         let low = minimum.isEmpty ? nil : try? Money.parse(minimum)
         let high = maximum.isEmpty ? nil : try? Money.parse(maximum)
-        return RegisterIndex.Filter(account: target.account, status: status, category: category, flag: flag, from: from, through: through,
-                                    minimum: low, maximum: high,
-                                    invalidAmount: !minimum.isEmpty && low == nil || !maximum.isEmpty && high == nil,
-                                    search: query, order: order, only: only, scope: target.scope.map(Set.init), subcategory: subcategory)
+        var filter = RegisterIndex.Filter(account: target.account, status: status, category: category, flag: flag, from: from, through: through,
+                                          minimum: low, maximum: high,
+                                          invalidAmount: !minimum.isEmpty && low == nil || !maximum.isEmpty && high == nil,
+                                          search: query, order: order, only: only, scope: target.scope.map(Set.init), subcategory: subcategory)
+        filter.matched = match.matched(RegisterMatchQuery.make(filter))
+        return filter
+    }
+
+    /// The filters as the shared matcher reads them (Request 57); nil: every row, nothing to ask.
+    private var matchQuery: RegisterQuery? { RegisterMatchQuery.make(filter) }
+    private var matchState: RegisterMatchState { match.state(matchQuery, revision: store.revision) }
+    /// What the matcher is asked about: the query, this register's side, the day and the budget's revision.
+    private var matchAsk: String {
+        (store.pageOwner ?? "") + "|" + (matchQuery.map { RegisterMatched.key($0, account: target.account, today: Dates.today, revision: store.revision) } ?? "")
+    }
+
+    /// What search opened this register on that it no longer has (Request 57): its receipt, or
+    /// some of its list's ids.
+    private var missingLine: String? {
+        guard let drawn = shown.value, shown.current, matchState != .loading else { return nil }
+        if !target.focus.isEmpty, !drawn.sections.contains(where: { $0.lines.contains { $0.id == target.focus } }) {
+            return String(localized: "This transaction is no longer in this register.")
+        }
+        guard drawn.missing > 0 else { return nil }
+        return String(localized: "\(drawn.missing) of these transactions are no longer in the budget.", locale: .app)
     }
 
     private var account: JSON? { target.account.isEmpty ? nil : store.budget?.row("accounts", id: target.account) }
@@ -513,6 +599,8 @@ struct TransactionsList: View {
     /// are, so the count stays where it is rather than moving as the line under it comes and goes.
     private var selectionTotal: String {
         guard selecting else { return "" }
+        // An edit changed the budget since the matches were read: the total waits for them.
+        if matchState == .stale { return matchSlow ? String(localized: "Counting matches…") : "" }
         let total = sections?.flatMap(\.lines).filter { selected.contains($0.id) }.reduce(Int64(0)) { $0 + $1.amount } ?? 0
         return AppLanguage.leftToRight(money(total, store.currency))
     }
@@ -547,6 +635,8 @@ struct TransactionsList: View {
                     SelectionDock(caption: widthClass == .compact ? nil
                                   : [screenTitle, selectionTotal].filter { !$0.isEmpty }.joined(separator: " · ")) {
                         selectionActions
+                            // Not until the refreshed matches are in (Request 57).
+                            .disabled(matchState == .stale)
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -578,6 +668,11 @@ struct TransactionsList: View {
             }
             // Another filter's rows start from the top of theirs.
             .onChange(of: filter) { _, _ in window.startOver() }
+            // The shared matcher, asked again as the filters, the day or the budget change (Request 57).
+            .onChange(of: matchAsk, initial: true) { _, _ in
+                match.ask(matchQuery, account: target.account, today: Dates.today, owner: store.pageOwner, revision: store.revision)
+            }
+            .whenSlow(matchState == .loading || matchState == .stale, $matchSlow)
             .onChange(of: viewScope, initial: true) { _, scope in savedViews.use(scope) }
             // Coming back to the app, and as the day turns while it's open, a preset moves on.
             .onChange(of: scenePhase) { _, phase in if phase == .active { rollDates() } }
@@ -817,6 +912,14 @@ struct TransactionsList: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.groupedBackground)
             }
+            if let missingLine, !selecting {
+                Section {
+                    Label(missingLine, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(Color.secondary)
+                }
+                .plainRow()
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.groupedBackground)
+            }
             if (toApprove > 0 || allApproved && status != "approval") && !selecting {
                 Section {
                     if toApprove > 0 {
@@ -858,7 +961,10 @@ struct TransactionsList: View {
             if let sections = drawn?.sections {
                 if sections.isEmpty || sections.allSatisfy(\.lines.isEmpty) {
                     Section {
-                        if status == "approval" && query.isEmpty && toApprove == 0 {
+                        if matchState == .loading {
+                            // The matcher's first answer is on its way (Request 57).
+                            if matchSlow { ProgressRow("Finding matching transactions…") }
+                        } else if status == "approval" && query.isEmpty && toApprove == 0 {
                             // Reviewing what waits for approval, once the last of it is approved.
                             EmptyState(title: String(localized: "All transactions approved"), detail: String(localized: "Nothing is waiting for approval."),
                                        symbol: "checkmark.seal", action: String(localized: "Show all transactions")) { status = "" }
@@ -1240,7 +1346,7 @@ struct TransactionsList: View {
                 Label(filtered ? "Export these transactions" : "Export all transactions", systemImage: "square.and.arrow.up")
             }
             // A stale view's figures aren't for leaving the app (Request 57).
-            .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true || shown.waiting)
+            .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true || shown.waiting || matchState == .stale)
             if !search.isEmpty {
                 Divider()
                 // The words go to Search UrBudget, and nothing else of this register (Request 57).

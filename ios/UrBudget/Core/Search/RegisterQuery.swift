@@ -297,6 +297,8 @@ protocol RegisterMatcherService: Sendable {
     func prepare(expectedToken: String) throws -> RegisterPrepared
     func query(handle: String, query: RegisterQuery, account: String, today: String) throws -> RegisterMatches
     func release(handle: String) throws
+    /// Every index goes: the budget closed or changed hands.
+    func releaseAll() throws
 }
 
 /// The engine's matcher. Its errors: `REGISTER_NO_INDEX:` (prepare again), `REGISTER_BAD_QUERY:`.
@@ -315,6 +317,10 @@ struct EngineRegisterMatcher: RegisterMatcherService {
     func release(handle: String) throws {
         _ = try NativeCore.service("register_release", ["handle": .string(handle)])
     }
+
+    func releaseAll() throws {
+        _ = try NativeCore.service("register_release", ["all": true])
+    }
 }
 
 /// How the register's reads failed.
@@ -323,6 +329,8 @@ enum RegisterMatcherFailure: Equatable {
     case noIndex
     /// `REGISTER_BAD_QUERY:` the query doesn't parse.
     case badQuery
+    /// `CONFLICT:` the budget's revision moved on since the token the prepare named.
+    case stale
     /// The engine this build links has no register reads yet.
     case unsupported
     case other
@@ -331,6 +339,7 @@ enum RegisterMatcherFailure: Equatable {
         let text = error.localizedDescription
         if text.hasPrefix("REGISTER_NO_INDEX:") { self = .noIndex }
         else if text.hasPrefix("REGISTER_BAD_QUERY:") { self = .badQuery }
+        else if text.hasPrefix("CONFLICT:") { self = .stale }
         else if text.hasPrefix("Unknown native service command") { self = .unsupported }
         else { self = .other }
     }
