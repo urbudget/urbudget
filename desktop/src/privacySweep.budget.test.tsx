@@ -4,7 +4,6 @@
 // show the mask, with no figure in a name, a title or a placeholder. The reviews of money have an
 // eye that shows their own figures; the setting brings everything back.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { produce } from "immer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BIG, SMALL, Window, expectFigure, expectNoFigures, freshPrivacy, hideAmounts, resetPrivacy } from "./privacySweep.fixture";
 

@@ -10,6 +10,7 @@ import { keyLabel } from "./platform";
 import type { Budget } from "./types";
 import type { LineQuery } from "./reports/TransactionsDialog";
 import { formatCount, msg, t, tc, tn } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 export type Filters = {
   /** What's being typed in the search bar; it filters as you type. */
@@ -61,8 +62,11 @@ function AmountBound({
     setInvalid(!parsed);
     if (parsed && parsed.field === "amount") onTerms([...others, { ...parsed, op }]);
   };
+  // Hide amounts (F16): a bound kept in a filter or a saved view is an amount, masked until chosen
+  // as its chip is; what's typed here stays visible.
   return (
-    <input
+    <PrivateAmountInput
+      remaskOnBlur
       aria-label={label}
       aria-invalid={invalid || undefined}
       inputMode="decimal"
