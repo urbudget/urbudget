@@ -281,7 +281,7 @@ actor BudgetRepository {
             } else {
                 reply = try run(edit.plan, asOf: edit.asOf, approval: key)
             }
-        } catch where EditReview.needsReview(error) {
+        } catch where EditReview.needsReview(error, keySent: true) {
             throw try hold(edit)
         } catch where Self.isConflict(error) {
             held = nil
