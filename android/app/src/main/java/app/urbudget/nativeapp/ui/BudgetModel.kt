@@ -1,6 +1,7 @@
 package app.urbudget.nativeapp.ui
 
 import androidx.compose.runtime.Immutable
+import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.EffectiveTargets
 import app.urbudget.nativeapp.R
@@ -44,7 +45,8 @@ internal data class BudgetModel(
     val groups: List<GroupModel>,
     val uncategorized: Long,
     val uncategorizedCredit: Long,
-    val needsCategory: Uncategorized.Counts,
+    /** The engine's Needs-a-category set through today, or null when it couldn't be read. */
+    val needsCategory: Uncategorized.Counts?,
     val shortfalls: List<Pair<String, Long>>,
     val futureAssigned: Long,
     val futureReadyToAssign: Long,
@@ -78,8 +80,18 @@ internal fun spendingGroupNames(budget: JSONObject, keeping: String? = null): Li
     return groupNames(budget).filter { it in ordinary || it !in payment || it == keeping }
 }
 
-/** Builds the list's model off the main thread, once per budget snapshot and month. */
-internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: String): BudgetModel {
+/**
+ * The engine's one Needs-a-category set through [today] (`needsCategory`, attention.rs), or null when
+ * it couldn't be read: what needs a category is never counted any other way.
+ */
+internal suspend fun BudgetViewModel.needsCategory(today: String = java.time.LocalDate.now().toString()): Uncategorized.Counts? =
+    await("needsCategory", JSONObject().put("asOfDate", today)).getOrNull()?.let(Uncategorized.Counts::of)
+
+/**
+ * Builds the list's model off the main thread, once per budget snapshot and month. [needsCategory] is
+ * the engine's set read for the snapshot (`BudgetViewModel.needsCategory`); the list never counts it.
+ */
+internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: String, needsCategory: Uncategorized.Counts? = null): BudgetModel {
     val currency = budget.text("currency")
     val monthFirst = budget.text("dateFormat") == "mdy"
     val totals = HashMap<String, JSONObject>()
@@ -135,7 +147,7 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
     return BudgetModel(
         rta = summary.optLong("readyToAssign"), groups = groups,
         uncategorized = summary.optLong("uncategorized"), uncategorizedCredit = summary.optLong("uncategorizedCredit"),
-        needsCategory = Uncategorized(budget).counts(budget),
+        needsCategory = needsCategory,
         shortfalls = summary.rows("futureShortfalls").map { it.text("month") to it.optLong("amount") },
         futureAssigned = summary.optLong("futureAssigned"), futureReadyToAssign = summary.optLong("futureReadyToAssign"),
         monthNote = note,

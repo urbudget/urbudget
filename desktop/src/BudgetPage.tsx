@@ -20,7 +20,7 @@ import { api } from "./bridge";
 import { CommitInput, Modal } from "./forms";
 import { HIDDEN_GROUP, groupNames, orderedGroups, type SubcategorySelector } from "./categories";
 import { errorText, money, monthName, shiftMonth, tone } from "./format";
-import { uncategorizedCounts } from "./uncategorized";
+import { useNeedsCategory } from "./needsCategory";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
 import { SetupCard, setupCardKind, useSetupMark } from "./SetupWalkthrough";
@@ -170,7 +170,7 @@ export function BudgetPage({
   onPayCard?: (accountId: string) => void;
   /** Opens a register (an account, or "all") filtered to a category and dates, or to spending
    * that needs a category. */
-  onOpenRegister?: (target: { accountId: string; category?: string; subcategory?: SubcategorySelector; from?: string; to?: string; uncategorized?: boolean }) => void;
+  onOpenRegister?: (target: { accountId: string; category?: string; subcategory?: SubcategorySelector; from?: string; to?: string; uncategorized?: boolean; needsCategoryOn?: string }) => void;
   budget: Budget;
   budgetId?: string;
   summary: Summary;
@@ -590,11 +590,10 @@ export function BudgetPage({
   // The month's figures fade in when they change; the first ones the page opens on simply show.
   const figuresChanged = useChanged(`${month}|${rta}|${summary.assigned}|${monthActivity}|${monthAvailable}`);
   const fresh = figuresChanged ? "fresh" : undefined;
-  // Spending with no category yet: overspending until it has one, as in YNAB (uncategorized.ts).
-  const uncategorized = useMemo(
-    () => uncategorizedCounts(budget),
-    [budget.transactions, budget.accounts, budget.categories],
-  );
+  // Spending with no category yet: overspending until it has one, as in YNAB.
+  // How many, and how much: the one Needs-a-category set through today (needsCategory.ts).
+  const needs = useNeedsCategory(budget);
+  const uncategorized = { total: needs?.count ?? 0, amount: needs?.amount ?? 0 };
   // This month's share, as YNAB's Uncategorized row, in the views overspending shows in.
   const showUncategorized = monthUncategorized < 0 && (view === "all" || view === "overspent");
   const reviewUncategorized = onOpenRegister
@@ -792,7 +791,7 @@ export function BudgetPage({
                 </span>
               </p>
               {onOpenRegister && (
-                <button className="needs-banner-review" onClick={() => onOpenRegister({ accountId: "all", uncategorized: true })}>
+                <button className="needs-banner-review" onClick={() => onOpenRegister({ accountId: "all", needsCategoryOn: needs?.asOfDate })}>
                   {t("Review")}
                   <ChevronRight size={15} aria-hidden />
                 </button>

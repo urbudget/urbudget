@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } 
 import { Archive, ArchiveRestore, ArrowDown, ArrowLeftRight, ArrowUp, ChartColumn, Check, CheckCheck, ChevronDown, ChevronRight, ChevronsUpDown, Download, FileUp, FolderOpen, GraduationCap, Info, Landmark, LayoutGrid, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Settings2, Tags } from "lucide-react";
 import { Menu, Reveal, startEdge, useChanged, useContextMenu, usePageData, useToast, type MenuItem } from "./ui";
 import { accountType, inNetWorth, inOrder, moveWithinSection, NAV_SECTIONS, navSection, typeName, type NavSection } from "./accounts";
-import { uncategorizedCounts } from "./uncategorized";
+import { useNeedsCategory } from "./needsCategory";
 import { api, type BudgetListing } from "./bridge";
 import { formatDate, money, tone } from "./format";
 import { staleSync } from "./BankSync";
@@ -296,11 +296,9 @@ export function Sidebar({
       if (t.approved === false) counts.set(t.accountId, (counts.get(t.accountId) ?? 0) + 1);
     return counts;
   }, [budget.transactions]);
-  // Spending that needs a category, by the account it spends (uncategorized.ts).
-  const uncategorized = useMemo(
-    () => uncategorizedCounts(budget).byAccount,
-    [budget.transactions, budget.accounts, budget.categories],
-  );
+  // Spending that needs a category, by the account it spends: the one set (needsCategory.ts).
+  const byAccount = useNeedsCategory(budget)?.byAccount;
+  const uncategorized = useMemo(() => new Map(Object.entries(byAccount ?? {})), [byAccount]);
   // Cash, Credit, Tracking, then Closed, each in the one saved order (accounts.ts).
   const sections: Section[] = NAV_SECTIONS.map((s) => ({
     key: s.key,
