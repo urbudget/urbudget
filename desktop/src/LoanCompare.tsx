@@ -38,7 +38,7 @@ export function LoanCompare({ budget, close }: { budget: Budget; close: () => vo
   const asOfDate = today();
   // Without an amount, the minimums together: the comparison starts from what's needed.
   const ask = { asOfDate, limit: limit ?? 0, strategy };
-  const page = usePageData<Comparison>("loanCompare", JSON.stringify(ask), (signal) => api.loanRead<Comparison>(budget, "loanCompare", ask, signal), [budget]);
+  const page = usePageData<Comparison>("loanCompare", JSON.stringify(ask), (signal) => api.loanRead<Comparison>(budget, "loanCompare", ask, signal), [budget], { typed: limitText });
   const c = page.current && !page.error ? page.data : undefined;
   const byId = new Map(c?.debts.map((d) => [d.accountId, d]) ?? []);
   const ordered = c?.order.map((id) => byId.get(id)!).filter(Boolean) ?? [];

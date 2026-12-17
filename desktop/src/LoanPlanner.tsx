@@ -157,7 +157,7 @@ export function LoanPlanner({
   const changed = !!extra || !!oneOff || !!by;
   // A date asks the engine for the payment that clears it by then; otherwise more each month.
   const scenario: Scenario = by ? { payoffBy: by, lump: oneOff ?? 0 } : { acceptedMonthly: regular + (extra ?? 0), lump: oneOff ?? 0 };
-  const tried = useLoanSchedule(budget, account.id, changed && extra !== null && oneOff !== null, { scenario });
+  const tried = useLoanSchedule(budget, account.id, changed && extra !== null && oneOff !== null, { scenario }, `${extraText}\n${oneOffText}`);
   const then = changed ? (tried.read?.projected ?? null) : null;
   const triedQuote = changed ? tried.read?.quote : undefined;
   const owed = quote ? Math.max(0, quote.owed) : owedOn(balance);

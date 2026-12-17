@@ -744,10 +744,61 @@ pub fn reservations(b: &Budget, context: &CalculationContext, through: &str) -> 
 /// [`reservations`] for a reader that has already read the occurrences with the same context
 /// (the widgets, which also need what `Reservation` leaves out): one walk serves both.
 pub fn reserve(b: &Budget, context: &CalculationContext, occ: &occurrences::Occurrences) -> Result<Reservations, String> {
-    let through = occ.through.as_str();
+    reserve_with(b, context, occ, &History::read(b, context, &occ.through)?)
+}
+
+/// Every month's summary that reservations through a day read: from the budget's first month
+/// through that day's month (the as-of month when that is later), as seen on the context's day.
+/// A reader that also needs the as-of month's figures (the widgets) takes them from here and hands
+/// it to [`reserve_with`]: one walk of the budget's history serves both.
+pub struct History {
+    context: CalculationContext,
+    last: String,
+    months: std::collections::BTreeMap<String, Summary>,
+}
+
+impl History {
+    /// The history reservations through `through` (YYYY-MM-DD) read.
+    pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<Self, String> {
+        let last = Self::last_month(context, through);
+        let months = crate::engine::calculate_history_in(b, &last, context)?;
+        Ok(History { context: context.clone(), last, months })
+    }
+
+    fn last_month(context: &CalculationContext, through: &str) -> String {
+        let as_of = context.as_of_month.as_str();
+        through.get(..7).filter(|m| *m > as_of).unwrap_or(as_of).to_owned()
+    }
+
+    /// Whether this is the history reservations through `through` read with `context`.
+    fn serves(&self, context: &CalculationContext, through: &str) -> bool {
+        self.context == *context && self.last == Self::last_month(context, through)
+    }
+
+    /// Each month's summary as `engine::calculate_history_in` gives it: before later months'
+    /// assignments are held back, and with Reduce Overfunding's removable surplus only in the last.
+    /// It starts at the budget's first assignment or transaction.
+    pub fn months(&self) -> &std::collections::BTreeMap<String, Summary> {
+        &self.months
+    }
+}
+
+/// [`reserve`] with the history already read for the same context and day ([`History::read`]
+/// with the occurrences' `through`). Another history is never used: it reads its own.
+pub fn reserve_with(b: &Budget, context: &CalculationContext, occ: &occurrences::Occurrences, history: &History)
+    -> Result<Reservations, String> {
+    let serves = history.serves(context, &occ.through);
+    debug_assert!(serves, "reserve_with was handed a history for another context or day");
+    let own;
+    let history = if serves {
+        history
+    } else {
+        own = History::read(b, context, &occ.through)?;
+        &own
+    };
     let as_of = context.as_of_month.clone();
-    let last = through.get(..7).filter(|m| *m > as_of.as_str()).unwrap_or(&as_of).to_owned();
-    let history = crate::engine::calculate_history_in(b, &last, context)?;
+    let last = history.last.clone();
+    let history = &history.months;
     // The history starts at the budget's first assignment or transaction: a month before that (a
     // new budget with only schedules) has 0 in every category, not an unknown amount.
     let first = history.keys().next().cloned();

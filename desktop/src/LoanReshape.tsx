@@ -70,6 +70,7 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
     [transactionId, JSON.stringify(ask)],
     ask ? (signal) => api.loanRead<Setup>(budget, "loanReshapeSetup", ask, signal) : null,
     [budget],
+    { typed: lines.map((l) => l.amount).join("\n") },
   );
   const preview = previewPage.current && !previewPage.error ? previewPage.data?.preview : undefined;
   const save = async () => {

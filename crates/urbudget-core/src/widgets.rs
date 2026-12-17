@@ -396,8 +396,33 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
     snapshot_with(b, today, Options::default())
 }
 
+/// `month`'s summary as `engine::calculate_in` gives it, taken from the history the reservations
+/// read: the same walk, with later months' assignments then held back. Only Reduce Overfunding's
+/// removable surplus, which no widget shows, is left out: the history works it out for its last
+/// month alone. A budget whose first transaction or assignment is after `month` has no `month` in
+/// the history, so it is calculated on its own.
+fn month_summary(b: &Budget, history: &funding::History, month: &str, context: &CalculationContext) -> Result<Summary, String> {
+    match history.months().get(month) {
+        Some(summary) => engine::hold_back_future(b, month, &context.as_of_month, summary.clone()),
+        None => engine::calculate_in(b, month, context),
+    }
+}
+
 /// The budget on `today` (YYYY-MM-DD), in that day's month, as `options` ask.
 pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapshot, String> {
+    snapshot_from(b, today, options, Walk::Shared)
+}
+
+/// How the snapshot reads the budget's history: once, shared by this month's figures and the
+/// bills' reservations, or (only for the test that proves the two agree) once for each.
+#[derive(Clone, Copy)]
+enum Walk {
+    Shared,
+    #[cfg(test)]
+    Separate,
+}
+
+fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Result<Snapshot, String> {
     let day = parse(today)?;
     let month = today[..7].to_owned();
     let first = day.with_day(1).ok_or_else(|| t!("Invalid date"))?;
@@ -406,7 +431,18 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
     let days_left = days_in_month - day.day() + 1;
     // With the day, as Budget calculates: a linked loan goal's effective target knows what's overdue.
     let context = CalculationContext::new(&month, today)?;
-    let summary = engine::calculate_in(b, &month, &context)?;
+    // The calendar's last day. The bills' reservations read every month's summary through it, and
+    // this month's figures come from the same walk of the budget's history (plan 10: index once).
+    let through = (day + Duration::days(AGENDA_DAYS - 1)).to_string();
+    let history = match walk {
+        Walk::Shared => Some(funding::History::read(b, &context, &through)?),
+        #[cfg(test)]
+        Walk::Separate => None,
+    };
+    let summary = match &history {
+        Some(history) => month_summary(b, history, &month, &context)?,
+        None => engine::calculate_in(b, &month, &context)?,
+    };
     let totals: HashMap<&str, &CategorySummary> = summary.categories.iter().map(|c| (c.id.as_str(), c)).collect();
     let sides = Sides::new(b);
 
@@ -520,7 +556,7 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
     // What's due through the calendar's last day, funded once by the shared reservations; then
     // every bill of the fortnight, and what Coming up and the nudges show of them, each counting
     // what it leaves out.
-    let owed = owed(b, &scheduled, &context, &(day + Duration::days(AGENDA_DAYS - 1)).to_string())?;
+    let owed = owed(b, &scheduled, &context, history.as_ref(), &through)?;
     let due = bills(&owed, day, &month, &names);
     let (upcoming, more_bills) = coming_up(&due);
     let warnings = bill_warnings(&due, day, options.bill_nudge_days);
@@ -918,9 +954,16 @@ fn payee_or_loan(payee: &str, loan: Option<&str>, accounts: &HashMap<&str, &str>
 ///   which stays open until its month ends, joins that installment's missed minimum as one bill:
 ///   it can't fall behind, so a shortfall within it never warns.
 /// - Money in is listed (the calendar shows it) and never funded.
-fn owed(b: &Budget, scheduled: &[Schedule], context: &CalculationContext, through: &str) -> Result<Vec<Owed>, String> {
+///
+/// `history` is the one this month's figures came from ([`funding::History::read`] through the
+/// same day); without one, the reservations read their own.
+fn owed(b: &Budget, scheduled: &[Schedule], context: &CalculationContext, history: Option<&funding::History>, through: &str)
+    -> Result<Vec<Owed>, String> {
     let occ = occurrences::read(b, context, through)?;
-    let funded = funding::reserve(b, context, &occ)?;
+    let funded = match history {
+        Some(history) => funding::reserve_with(b, context, &occ, history)?,
+        None => funding::reserve(b, context, &occ)?,
+    };
     let schedules: HashMap<&str, &Schedule> = scheduled.iter().map(|s| (s.id.as_str(), s)).collect();
     let accounts: HashMap<&str, &str> = b.accounts.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
     let of = |source: Source, schedule: Option<&str>, loan: Option<&str>, category: Option<&str>| match (schedule, loan) {
@@ -2267,5 +2310,124 @@ mod tests {
             let error = ask(json!({"today":"2026-12-01","billNudgeDays":wrong})).unwrap_err();
             assert!(error.contains("billNudgeDays"), "{error}");
         }
+    }
+
+    /// Every budget in the shared fixtures (each file under shared/fixtures that holds one), and
+    /// this module's own, on days before, through and after its history.
+    fn shared_fixture_budgets() -> Vec<(String, Budget)> {
+        const FILES: &[(&str, &str)] = &[
+            ("accounts", include_str!("../../../shared/fixtures/accounts.json")),
+            ("forecast-due-now", include_str!("../../../shared/fixtures/forecast-due-now.json")),
+            ("investments-report", include_str!("../../../shared/fixtures/investments-report.json")),
+            ("investments-report-legacy", include_str!("../../../shared/fixtures/investments-report-legacy.json")),
+            ("loan-funding-x14", include_str!("../../../shared/fixtures/loan-funding-x14.json")),
+            ("loan-payoff", include_str!("../../../shared/fixtures/loan-payoff.json")),
+            ("loan-writes", include_str!("../../../shared/fixtures/loan-writes.json")),
+            ("native-roundtrip", include_str!("../../../shared/fixtures/native-roundtrip.json")),
+            ("patch-cases", include_str!("../../../shared/fixtures/patch-cases.json")),
+            ("payee-choices", include_str!("../../../shared/fixtures/payee-choices.json")),
+            ("subcategories", include_str!("../../../shared/fixtures/subcategories.json")),
+        ];
+        fn budgets_in(path: String, v: &Value, out: &mut Vec<(String, Value)>) {
+            match v {
+                Value::Object(o) => {
+                    if o.get("accounts").is_some_and(Value::is_array) && o.get("transactions").is_some_and(Value::is_array) {
+                        out.push((path.clone(), v.clone()));
+                    }
+                    for (k, x) in o {
+                        budgets_in(format!("{path}.{k}"), x, out);
+                    }
+                }
+                Value::Array(a) => {
+                    for (i, x) in a.iter().enumerate() {
+                        budgets_in(format!("{path}[{i}]"), x, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut found = vec![];
+        for (file, text) in FILES {
+            budgets_in(file.to_string(), &serde_json::from_str(text).unwrap(), &mut found);
+        }
+        let mut out: Vec<(String, Budget)> = found.into_iter()
+            .filter_map(|(path, raw)| serde_json::from_value::<Budget>(raw).ok().map(|b| (path, b)))
+            .filter(|(_, b)| crate::domain::validate(b).is_ok())
+            .collect();
+        out.push(("widgets.base".into(), budget(base())));
+        out.push(("widgets.forecast_fixture(assigned)".into(), forecast_fixture(true)));
+        out
+    }
+
+    /// Days to look at a budget on: before its first month, in its first, middle and last months
+    /// (first, middle and last days), the month after, and a year's turn.
+    fn days_for(b: &Budget) -> Vec<String> {
+        let mut months: Vec<String> = b.transactions.iter().map(|t| t.date[..7].to_owned())
+            .chain(b.assignments.iter().map(|a| a.month.clone()))
+            .collect();
+        months.sort();
+        months.dedup();
+        let mut days: Vec<String> = vec!["2026-12-17".into(), "2026-12-31".into(), "2027-01-01".into()];
+        if let (Some(first), Some(last)) = (months.first(), months.last()) {
+            let first = parse(&format!("{first}-01")).unwrap();
+            let last = parse(&format!("{last}-01")).unwrap();
+            let middle = parse(&format!("{}-01", months[months.len() / 2])).unwrap();
+            let end = |d: NaiveDate| d.checked_add_months(Months::new(1)).unwrap() - Duration::days(1);
+            for d in [first - Duration::days(20), first, first + Duration::days(14), end(first), middle + Duration::days(9),
+                last, last + Duration::days(14), end(last), end(last) + Duration::days(1)] {
+                days.push(d.to_string());
+            }
+        }
+        days.sort();
+        days.dedup();
+        days
+    }
+
+    /// Review 7 (A7-F1): the snapshot reads the budget's history once, for this month's figures
+    /// and the bills' reservations alike, and shows exactly what it showed when each read its own:
+    /// every snapshot field, every month summary field but Reduce Overfunding's removable surplus
+    /// (no widget shows it), and every reservation.
+    #[test]
+    fn one_walk_of_the_history_gives_the_same_snapshot_as_two_on_every_shared_fixture() {
+        let (mut shown, mut compared, mut linked, mut before_history) = (0, 0, 0, 0);
+        for (path, b) in shared_fixture_budgets() {
+            let has_linked = b.categories.iter().any(funding::is_linked);
+            for today in days_for(&b) {
+                for nudge in BILL_NUDGE_CHOICES {
+                    let options = Options { bill_nudge_days: nudge };
+                    let shared = snapshot_from(&b, &today, options, Walk::Shared);
+                    let separate = snapshot_from(&b, &today, options, Walk::Separate);
+                    assert_eq!(shared, separate, "{path} on {today}, {nudge} days");
+                    shown += usize::from(shared.is_ok() && nudge == DEFAULT_BILL_NUDGE_DAYS);
+                }
+                let month = &today[..7];
+                let context = CalculationContext::new(month, &today).unwrap();
+                let through = (parse(&today).unwrap() + Duration::days(AGENDA_DAYS - 1)).to_string();
+                let Ok(history) = funding::History::read(&b, &context, &through) else { continue };
+                before_history += usize::from(!history.months().contains_key(month));
+                // This month's summary, with the surplus only the month asked for has left out.
+                let strip = |mut s: Summary| {
+                    for c in &mut s.categories {
+                        if let Some(e) = c.effective_target.as_mut() {
+                            e.removable_surplus = None;
+                        }
+                    }
+                    serde_json::to_value(s).unwrap()
+                };
+                let alone = engine::calculate_in(&b, month, &context).map(strip);
+                assert_eq!(month_summary(&b, &history, month, &context).map(strip), alone, "{path} on {today}");
+                let json = |r: funding::Reservations| serde_json::to_value(r).unwrap();
+                let shared = occurrences::read(&b, &context, &through)
+                    .and_then(|occ| funding::reserve_with(&b, &context, &occ, &history)).map(json);
+                assert_eq!(shared, funding::reservations(&b, &context, &through).map(json), "{path} on {today}");
+                compared += 1;
+                linked += usize::from(has_linked);
+            }
+        }
+        // Every shared fixture budget on several days, linked loan goals among them, and days
+        // before a budget's first month (which the history doesn't hold).
+        assert!(shown >= 300 && compared >= 300, "only {shown} snapshots and {compared} days compared");
+        assert!(linked >= 20, "only {linked} days with a linked loan goal");
+        assert!(before_history >= 20, "only {before_history} days before a budget's history");
     }
 }

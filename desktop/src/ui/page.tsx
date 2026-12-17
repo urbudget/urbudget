@@ -17,6 +17,11 @@ import { useLasted } from "../useSteady";
 export const SLOW_MS = 300;
 /** How long the window is left alone before the main pages are worked out ahead. */
 export const WARM_AFTER = 1500;
+/**
+ * How long typing must pause before a scope typed a key at a time is read (`typed`): the phones
+ * wait the same before their loan previews and the Forecast treatment.
+ */
+export const TYPING_PAUSE_MS = 150;
 
 type Entry = { deps: readonly unknown[]; data: unknown; stamp: number };
 type Flight = { deps: readonly unknown[]; promise: Promise<unknown>; controller: AbortController; users: number; stamp: number };
@@ -169,6 +174,15 @@ export type PageOptions = {
    * kept shows at once, held (not `current`), and is read again in place.
    */
   service?: boolean;
+  /**
+   * What's typed into the fields the scope comes from (an amount in a preview), for a scope typed
+   * a key at a time. Once it or the scope changes, the scope is read only when both have stayed the
+   * same for TYPING_PAUSE_MS, so the engine isn't asked for a whole-budget read at every key (a key
+   * that leaves the scope as it was, "1234" to "1234.", starts the pause over too); what was asked
+   * for meanwhile is never read. The scope a page opens with, a read of it already on its way, a
+   * reload and a new snapshot of the budget are read at once, as without it.
+   */
+  typed?: string;
 };
 
 /**
@@ -184,7 +198,7 @@ export function usePageData<T>(
   scope: unknown,
   load: ((signal: AbortSignal) => Promise<T>) | null,
   deps: readonly unknown[],
-  { service = false }: PageOptions = {},
+  { service = false, typed }: PageOptions = {},
 ): PageData<T> {
   const key = keyOf(name, scope);
   const loader = useRef(load);
@@ -205,6 +219,10 @@ export function usePageData<T>(
   readNow.current = readHere;
   const [, landed] = useReducer((n: number) => n + 1, 0);
   const ran = useRef(attempt);
+  // The scope this page was last at and what was typed for it (`typed`): when either changes, the
+  // read waits for typing to pause.
+  const lastKey = useRef(key);
+  const lastTyped = useRef(typed);
   const looked = on ? lookup(key, deps) : { entry: undefined, current: false };
   const entry = looked.entry;
   const current = looked.current && (!service || readHere === ask);
@@ -226,6 +244,9 @@ export function usePageData<T>(
     };
   }, [key, on]);
   useEffect(() => {
+    const moved = lastKey.current !== key || lastTyped.current !== typed;
+    lastKey.current = key;
+    lastTyped.current = typed;
     const run = loader.current;
     if (!run) return;
     const again = ran.current !== attempt;
@@ -235,24 +256,34 @@ export function usePageData<T>(
     // Nothing to do when what's kept is of these deps (and, for a service, was read since the
     // page opened). Otherwise it's read. (What a page on screen shows is never let go: above.)
     if (!again && kept.current && (!service || readNow.current === ask)) return;
-    const flight = join(key, wanted, run, again);
     let live = true;
-    flight.promise.then(
-      () => {
-        if (!live) return;
-        setReadHere(ask);
-        setFailure((was) => (was?.key === key ? null : was));
-        landed();
-      },
-      (e: unknown) => {
-        if (live && !flight.signal.aborted) setFailure({ key, version, attempt, stamp: flight.stamp, error: errorText(e) });
-      },
-    );
+    let flight: ReturnType<typeof join> | undefined;
+    const read = () => {
+      const mine = (flight = join(key, wanted, run, again));
+      mine.promise.then(
+        () => {
+          if (!live) return;
+          setReadHere(ask);
+          setFailure((was) => (was?.key === key ? null : was));
+          landed();
+        },
+        (e: unknown) => {
+          if (live && !mine.signal.aborted) setFailure({ key, version, attempt, stamp: mine.stamp, error: errorText(e) });
+        },
+      );
+    };
+    // A typed scope that has just changed waits for typing to pause; another key starts over. One
+    // already on its way (the key left it as it was) is joined.
+    const going = flights.get(key);
+    const joins = !!going && same(going.deps, wanted) && !going.controller.signal.aborted;
+    const pause = typed !== undefined && moved && !again && !joins ? setTimeout(read, TYPING_PAUSE_MS) : undefined;
+    if (pause === undefined) read();
     return () => {
       live = false;
-      flight.leave();
+      clearTimeout(pause);
+      flight?.leave();
     };
-  }, [key, version, attempt, on]);
+  }, [key, version, attempt, on, typed]);
   return {
     data: entry?.data as T | undefined,
     current,
