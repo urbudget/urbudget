@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { MessageSquareText, Undo2 } from "lucide-react";
-import { api, type BankRow, type MatchReason, type RefundOf } from "./bridge";
+import { Landmark, MessageSquareText, Undo2 } from "lucide-react";
+import { api, type BankRow, type MatchReason, type RefundOf, type StatementCharge } from "./bridge";
 import { subcategoryIndex } from "./categories";
 import { placeholder } from "./bankNames";
 import { unassignedLine } from "./accounting";
@@ -175,6 +175,12 @@ export function refundText(refund: RefundOf, budget: Budget) {
   const child = refund.subcategoryId ? subcategoryIndex(budget).get(refund.subcategoryId) : undefined;
   const of = t("Refund of {payee} · {amount} on {date}", { payee: refund.payee, amount: money(-refund.amount), date: formatDate(refund.date) });
   return `${of}${category ? ` · ${category}` : ""}${category && child && child.categoryId === refund.categoryId ? ` › ${child.name}` : ""}`;
+}
+
+/** What a lender's row on a planned loan's account becomes, imported as new: its installment's statement. */
+export function statementChargeText(charge: StatementCharge) {
+  const of = t("The lender's charge for the installment due {date}", { date: formatDate(charge.dueDate) });
+  return charge.replaces.length ? `${of} · ${t("replaces the estimate of {amount}", { amount: money(charge.estimated) })}` : of;
 }
 
 /**
@@ -386,6 +392,11 @@ export function ImportReview({
                     {r.refundOf && !r.duplicate && (
                       <small className="refund-note">
                         <Undo2 size={11} aria-hidden /> {refundText(r.refundOf, budget)}
+                      </small>
+                    )}
+                    {r.statementCharge && !r.duplicate && (
+                      <small className="refund-note">
+                        <Landmark size={11} aria-hidden /> {statementChargeText(r.statementCharge)}
                       </small>
                     )}
                   </td>

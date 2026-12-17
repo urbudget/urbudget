@@ -584,6 +584,11 @@ export type BankRow = {
   batch?: string;
   /** The purchase it may be a refund of; imported, it takes that purchase's category when it has none. */
   refundOf?: RefundOf;
+  /**
+   * On a planned loan's own account, the lender's charge this row is for one installment: imported
+   * as new, it's that installment's statement, in place of the estimates it replaces.
+   */
+  statementCharge?: StatementCharge;
   /** How far from `amount` the same money may be recorded elsewhere: a broker's deposit in another currency. */
   near?: number;
   /**
@@ -614,6 +619,16 @@ export type MatchReason =
   | "noMerchantEvidence"
   | "dateGap"
   | "";
+/** A lender's charge read as one installment's statement (`bank_import::StatementCharge`). Cents. */
+export type StatementCharge = {
+  dueDate: string;
+  interest: number;
+  fees: number;
+  escrow: number;
+  /** The generated estimates it replaces, and what they came to. */
+  replaces: string[];
+  estimated: number;
+};
 export type RefundOf = {
   id: string;
   date: string;

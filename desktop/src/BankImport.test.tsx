@@ -17,6 +17,7 @@ import {
   bankTemplate,
   categorizeText,
   importHelpText,
+  statementChargeText,
   statementFile,
   statementText,
   uncategorizedImports,
@@ -435,6 +436,17 @@ it("names the subcategory a refund takes when its purchases all have it", () => 
   render(<ImportReview budget={b} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={() => {}} />);
   const groceries = b.categories.find((c) => c.id === "groceries")!.name;
   expect(screen.getByText(new RegExp(`Refund of Amazon EU · .* · ${groceries} › Books$`))).toBeTruthy();
+});
+
+// Brief 04 wave 3 (Requests 36, 44): a lender's row on a planned loan's account says which
+// installment's statement it is, and the estimate it replaces.
+it("says which installment a lender's charge is the statement for, and the estimate it replaces", () => {
+  const charge = { dueDate: "2027-01-20", interest: 6000, fees: 0, escrow: 0, replaces: ["loan-charge:x"], estimated: 6000 };
+  const row = { id: "a", date: "2027-01-21", memo: "", duplicate: false, candidates: [], payee: "INTEREST", amount: -6000, statementCharge: charge };
+  const before = { ...row, id: "b", date: "2027-02-19", statementCharge: { ...charge, dueDate: "2027-02-20", replaces: [], estimated: 0 } };
+  render(<ImportReview budget={demoBudget()} rows={[row, before]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={() => {}} />);
+  expect(screen.getByText(/^The lender's charge for the installment due .+ · replaces the estimate of .*60[.,]00/)).toBeTruthy();
+  expect(statementChargeText(before.statementCharge)).toMatch(/^The lender's charge for the installment due [^·]+$/);
 });
 
 it("words the request to the assistant, with the problem when there is one", () => {
