@@ -25,7 +25,7 @@ import { compile, linePair, type Term } from "./search";
 import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
 import { frequencies, useLoanActions } from "./Planning";
-import { plannedLoanPaid } from "./loanQuote";
+import { isLoanEstimate, plannedLoanPaid } from "./loanQuote";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
 import { cardDestination, creditLeft } from "./accounts";
@@ -1047,6 +1047,12 @@ export function Register({
   };
   const remove = async (list: string[]) => {
     if (!list.length) return;
+    // One planned loan's estimated charge asks first, and is waived when still needed (brief 06).
+    const only = list.length === 1 ? budget.transactions.find((x) => x.id === list[0]) : undefined;
+    if (only && isLoanEstimate(budget, only) && loanActions?.removeEstimate) {
+      loanActions.removeEstimate(only.id, only.accountId);
+      return;
+    }
     try {
       await transform((b) => api.action(b, { type: "bulk", ids: list, operation: "delete", value: "", accountId }));
       setSelected(new Set());

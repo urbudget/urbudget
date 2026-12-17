@@ -4,9 +4,11 @@
 // CONFIRM_UPGRADE: or CONFIRM_RECONCILED: message; the window asks for its review, shows it here,
 // and saves again with the review's key. STALE_PREVIEW: means the edit or budget changed since the
 // review was shown: it is reviewed and asked again.
+import { useEffect, useRef } from "react";
 import { Modal } from "./forms";
 import { formatDate, money } from "./format";
 import { msg, t } from "./i18n";
+import { useToast } from "./ui";
 import type { Account, Budget } from "./types";
 import type { AccountUpdateImpact } from "./accounts";
 
@@ -57,6 +59,21 @@ export class ReviewDeclined extends Error {
     super(t("Not saved."));
     this.name = "ReviewDeclined";
   }
+}
+/**
+ * Review 5, as Android says it (brief 01 wave 3): a change declined at its review saved nothing and
+ * is kept, an edit in Redo and an Undo or Redo where it was. Each one's message says so and offers
+ * Try again, which makes it again and reviews it again. `notSaved` is the newest one's number
+ * (useBudget), 0 for none.
+ */
+export function useNotSavedMessage(notSaved: number, tryAgain: (id: number) => unknown) {
+  const toast = useToast();
+  const again = useRef(tryAgain);
+  again.current = tryAgain;
+  useEffect(() => {
+    if (!notSaved) return;
+    toast({ message: t("Not saved. Your change is still here to try again."), action: { label: t("Try again"), onClick: () => again.current(notSaved) } });
+  }, [notSaved, toast]);
 }
 /** Whether an undo or redo between these could change a protected reconciled entry, so it is
  * reviewed first; otherwise it stays immediate. */

@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { EditReviewDialog, genericLine, impactLines, needsReview, protectsReconciled, type Review } from "./EditReview";
+import { EditReviewDialog, genericLine, impactLines, needsReview, protectsReconciled, useNotSavedMessage, type Review } from "./EditReview";
+import { ToastProvider } from "./ui";
 import type { Budget } from "./types";
 
 afterEach(cleanup);
@@ -106,4 +107,24 @@ it("turns on asking before reconciled entries change in the account's settings (
   expect(screen.getByText(/You'll be asked before the budget is upgraded/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   expect(save.mock.calls[0][0].confirmReconciledChanges).toBe(true);
+});
+
+// Review 5, as Android says it (brief 01 wave 3): a change declined at its review says so, with Try
+// again for that change; a newer one's message is its own.
+it("says a declined change wasn't saved and offers Try again for that change", () => {
+  const tryAgain = vi.fn();
+  function Window({ notSaved }: { notSaved: number }) {
+    useNotSavedMessage(notSaved, tryAgain);
+    return null;
+  }
+  const { rerender } = render(<ToastProvider><Window notSaved={0} /></ToastProvider>);
+  expect(screen.queryByText("Not saved. Your change is still here to try again.")).toBeNull();
+  rerender(<ToastProvider><Window notSaved={1} /></ToastProvider>);
+  expect(screen.getByRole("status").textContent).toContain("Not saved. Your change is still here to try again.");
+  act(() => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+  expect(tryAgain).toHaveBeenCalledWith(1);
+  expect(screen.queryByText("Not saved. Your change is still here to try again.")).toBeNull();
+  rerender(<ToastProvider><Window notSaved={2} /></ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(tryAgain).toHaveBeenLastCalledWith(2);
 });

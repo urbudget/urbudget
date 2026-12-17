@@ -6,7 +6,7 @@ import { useLoanActions } from "./Planning";
 import { draftPlan, planOf, unavailableText, useLoanSchedule, type PayoffPlan, type PlanMode, type PlanSetup } from "./loanQuote";
 import { ReviewDeclined } from "./EditReview";
 import { id, today, type Account, type Budget, type LoanTerms } from "./types";
-import { t } from "./i18n";
+import { formatCount, t, tn } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 import "./loans.css";
 
@@ -286,9 +286,10 @@ export function LoanPlanForm({
           {unavailable
             ? unavailableText(unavailable)
             : estimate
-              ? t("Paid off {month}: {count} payments, the last {last}, with {interest} of interest.", {
+              ? tn(estimate.paymentsLeft, "Paid off {month}: {count} payment, the last {last}, with {interest} of interest.",
+                  "Paid off {month}: {count} payments, the last {last}, with {interest} of interest.", {
                   month: monthName(estimate.payoffDate.slice(0, 7)),
-                  count: String(estimate.paymentsLeft),
+                  count: formatCount(estimate.paymentsLeft),
                   last: money(estimate.lastAmount),
                   interest: money(estimate.remainingInterest),
                 }) + (estimate.solvedMonthly !== undefined ? " " + t("That takes {amount} a month.", { amount: money(estimate.regularMonthly) }) : "")

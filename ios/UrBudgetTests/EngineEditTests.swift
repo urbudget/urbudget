@@ -601,7 +601,8 @@ final class EditReviewStoreTests: XCTestCase {
         try await store.saveTransaction(edited)
         XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -11_200)
 
-        // Undo is reviewed first: Later moves nothing and says nothing; approved, it moves once.
+        // Undo is reviewed first: Later moves nothing and says so, with Try again (review 5, as
+        // Android says it); Try again is the same Undo, reviewed again, and approved it moves once.
         answer = .later
         let changed = store.revision
         let reviews = asked.count
@@ -612,14 +613,25 @@ final class EditReviewStoreTests: XCTestCase {
         XCTAssertNil(store.error)
         XCTAssertTrue(store.undoAvailable)
         XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -11_200)
+        let notSaved = String(localized: "Not saved. Your change is still here to try again.")
+        let undoMessage = try XCTUnwrap(store.toasts.last)
+        XCTAssertEqual(undoMessage.message, notSaved)
+        XCTAssertEqual(undoMessage.action?.label, String(localized: "Try again"))
+        XCTAssertFalse(undoMessage.undo)
         answer = .approve
-        store.undo()
+        undoMessage.action?.run()
         await settled(store)
+        XCTAssertEqual(asked.count, reviews + 2, "Try again is reviewed again")
         XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -9_000)
         XCTAssertTrue(store.redoAvailable)
+        // Once: the same message's Try again does nothing more.
+        undoMessage.action?.run()
+        await settled(store)
+        XCTAssertEqual(asked.count, reviews + 2)
+        XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -9_000)
 
-        // Redo after that protected Undo is its own review (X18): Later moves nothing and keeps
-        // Redo; approved, it moves once and Undo is back.
+        // Redo after that protected Undo is its own review (X18): Later moves nothing, keeps Redo
+        // and says so; approved, it moves once and Undo is back.
         answer = .later
         let undone = store.revision
         let beforeRedo = asked.count
@@ -631,6 +643,9 @@ final class EditReviewStoreTests: XCTestCase {
         XCTAssertNil(store.error)
         XCTAssertTrue(store.redoAvailable)
         XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -9_000)
+        let redoMessage = try XCTUnwrap(store.toasts.last)
+        XCTAssertEqual(redoMessage.message, notSaved)
+        XCTAssertEqual(redoMessage.action?.label, String(localized: "Try again"))
         answer = .approve
         store.redo()
         await settled(store)
@@ -638,10 +653,23 @@ final class EditReviewStoreTests: XCTestCase {
         XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -11_200)
         XCTAssertTrue(store.undoAvailable)
         XCTAssertFalse(store.redoAvailable)
-        // An ordinary change stays immediate: no review.
+        // The protected Undo declined once more; then an ordinary change, which stays immediate: no review.
+        answer = .later
+        store.undo()
+        await settled(store)
+        let staleMessage = try XCTUnwrap(store.toasts.last)
+        XCTAssertEqual(staleMessage.message, notSaved)
         let quiet = asked.count
         try await store.committing("workflow", ["action": ["type": "assignAmount", "month": .string(store.month), "categoryId": .string(groceries), "amount": 1_000]])
         XCTAssertEqual(asked.count, quiet)
+        // With that saved since, the message's Try again would take back the assignment: it does nothing.
+        let assigned = store.revision
+        answer = .approve
+        staleMessage.action?.run()
+        await settled(store)
+        XCTAssertEqual(asked.count, quiet)
+        XCTAssertEqual(store.revision, assigned)
+        XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -11_200)
     }
 
     /// Brief 04 (Request 45, F05 in imports): a bank connection's import that changes protected

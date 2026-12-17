@@ -71,6 +71,11 @@ describe("what a save does to the treatment", () => {
       "Kept as Everyday spending, but not used now: a repeating schedule in this category already counts in the Forecast.",
     );
     expect(treatmentHelp({ ...base, offer: false, saved: "setAside", suppressed: "hidden" }, "setAside")).toContain("the Forecast leaves out hidden categories");
+    // A planned loan pays from the category: its payment is the Forecast's one outflow there.
+    expect(treatmentHelp({ ...base, offer: false, saved: "setAside", suppressed: "loan" }, "setAside")).toBe(
+      "Kept as Money set aside, but not used now: a loan's payoff plan pays from this category and already counts in the Forecast.",
+    );
+    expect(treatmentToSave({ ...base, offer: false, saved: "setAside", suppressed: "loan" }, "everyday")).toBeNull();
   });
 });
 

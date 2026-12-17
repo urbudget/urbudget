@@ -16,9 +16,10 @@
 | --- | --- | --- | --- | --- | --- |
 | Shared reads and attention | Checkpoint 1 regressions (split transfer in check-in and guide, split card payment), `calculate_in` in the guide, one Needs-a-category read on every client, attention read and `ClientAttentionState` (S04) | `1d27db5b` | running | — | Paired arrears in `occurrences.rs` waits for December loan fixes. |
 | Matcher, desktop register, saved views | Rust `ResolvedQuery` matcher, register read API, 50,000-transaction workload and register baselines, desktop register and strict bounds, saved views schema 2 on desktop (S01, S02, S03, S05) | `1d27db5b` | running | — | Phone registers and saved views go to a later agent on its API. |
-| Search engine and session | Types, destination registry, index, intent catalog (English plus structure), ranking, answers, session service, Tauri and mobile reads (S07–S10, S13, S14, S15 engine parts) | `1d27db5b` | running | — | Consumes the two contracts above. |
+| Search engine and session | Types, destination registry, index, intent catalog (English plus structure), ranking, answers, session service, Tauri and mobile reads (S07–S10, S13, S14, S15 engine parts) | `1d27db5b` | running; contract published at `4b4ab8d7` (`contract.md`, `search-destinations.json`) | — | Consumes the two contracts above. `every_locale_has_phrases_for_every_intent` fails by design until Gemini supplies 13 languages' phrases. |
 | Phone registers and saved views | iOS and Android registers on the shared matcher, phone saved views schema 2 (S01–S03, S05 phones) | — | queued for the matcher's API | — | |
-| Desktop, iPhone/iPad and Android interfaces | Launchers, dialogs and sheets, keyboard and screen readers, routing for every destination, local search changes, privacy cover, return paths (S06, S11, S12, S13, S14 clients) | — | queued for the engine contract | — | |
+| Desktop interface | Host and launchers, ⌘K/Ctrl+K, dialog and keyboard, routing for every desktop key with the route test, local fields, return paths, hide amounts and blur cover, captures for the visual reviewer (S06, S11–S14 desktop) | `2ba87f1d` + `4b4ab8d7` | running | — | Calls the matcher agent's register handoff entry point; doesn't edit the register. |
+| iPhone/iPad and Android interfaces | Launchers in the trailing slot, sheets and full-screen search, More root/sheet headers, tablets and folds, routing, return paths, cover on app switch (S06, S11–S14 phones) | — | queued for disk (each needs a Rust mobile build) | — | |
 
 ## Merge log
 
@@ -26,11 +27,14 @@
 | --- | --- | --- | --- |
 | 2026-12-17 | December `6948e746` (storage and sync integration, review 4 fixes) into `lead/search` at `1538d8f3` | None | Same tree as the December run at `6948e746`: Rust 1,381, desktop 1,373, Tauri tests, Android 714 run, iOS 519 (expected translation failures only); sync checks X13, X03, A29, X21 PASS. Search agents merge it at their next sync. |
 | 2026-12-17 | December `9381601d` (help and guide) into `lead/search` at `944d1f83` | None | Same tree as the December run at `14a097da`: Rust 1,388, desktop 1,374, Tauri check, Android 714 run, iOS 519 (expected translation failures only). The guide's Learn catalog grew; the engine's Learn source reads it. |
+| 2026-12-17 | December `204314a9` (review 5 fixes, 06 wave 2, funding fixes, guide) into `lead/search` | None | Same tree as the December runs at `ba20075f`/`174ae0a4`: Rust 1,416 (3 expected), desktop 1,383 (catalog; one load timeout passing 12/12 alone), Tauri check, Android 726 run, iOS 525; sync checks X13, X03, X21, X18, A11, A27 PASS. Loan reads the engine's answers use (`loanSummary`, `loan_timeline`, `occurrences`) changed: waivers, repairs, capped last installment, missed period from today. |
 
 ## Decisions
 
 | Date | Topic | Decision | Evidence |
 | --- | --- | --- | --- |
+| 2026-12-17 | Zero matches never widen | An answer's "see these transactions" destination carries its exact `transactionIds`, an explicit `[]` for none, and no filters. The register treats IDs as authoritative, with filters only narrowing within them, and reads no IDs, no text and no filters as an empty view. Raised by the matcher agent (`a992b6b9`); engine and register agents told. | Plan 5 "A safe handoff to Transactions" |
+| 2026-12-17 | Module ownership in `search/` | The engine owns `search/mod.rs`, contract, registry, intents and index; the matcher's `query`, `normalize` and `matcher` modules register there after it merges `4b4ab8d7`. `search::text::fold` is the engine's adapter until it switches to `normalize`. | Lead |
 | 2026-12-17 | Branching | Search is a release after December's, so it lives on `lead/search` and takes December fixes by merge. Nothing from search enters `lead/merge` until December is handed off. | Prompt "Start in the repository" step 2 |
 
 ## Checks S01–S15

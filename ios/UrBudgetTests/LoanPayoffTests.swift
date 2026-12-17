@@ -56,7 +56,7 @@ final class LoanPayoffTests: XCTestCase {
     func testEveryPayoffCaseGivesItsExactCentsOnThePhone() throws {
         let f = try fixture()
         let cases = f["cases"].array
-        XCTAssertEqual(cases.count, 13)
+        XCTAssertEqual(cases.count, 14)
         for c in cases {
             let name = c.text("name")
             var b = budget(f, c)
@@ -242,5 +242,72 @@ final class LoanStatementTests: XCTestCase {
         let saved = try NativeCore.engine("loanRepairCharge", budget: b, params: ["loanAccountId": "car", "dueDate": "2027-01-20", "action": "useStatement",
             "transactionId": "lender", "interest": 6_000, "fees": 500, "replaces": [.string(estimate)]])
         XCTAssertNil(saved.row("transactions", id: estimate))
+    }
+}
+
+/// Brief 06 wave 2: the answers the loan screens give (loanRepairChoices) as the commands one
+/// change runs, the register's estimate removal, and what a payment counts toward at entry (L03).
+final class LoanRepairChoicesTests: XCTestCase {
+    private func paid() throws -> JSON {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "loan-payoff", withExtension: "json"))
+        let b = try JSON.parse(Data(contentsOf: url))["budget"]
+        return try NativeCore.engine("loanRecordPayment", budget: b, params: ["id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35_000,
+                                                                             "date": "2027-01-20", "asOfDate": "2027-01-20"])
+    }
+
+    private func run(_ commands: [(String, JSON)], on budget: JSON) throws -> JSON {
+        try commands.reduce(budget) { b, c in try NativeCore.engine(c.0, budget: b, params: c.1) }
+    }
+
+    func testAMissingChargeIsWaivedInOneChangeAndTheWaiverRestored() throws {
+        var b = try paid()
+        // Another writer removed January's estimate: the missing-charge review.
+        b["transactions"] = .array(b["transactions"].array.filter { !$0.text("id").hasPrefix("loan-charge:") })
+        let ask: JSON = ["loanAccountId": "car", "asOfDate": "2027-01-21"]
+        let choices = try NativeCore.engine("loanRepairChoices", budget: b, params: ask)
+        let part = try XCTUnwrap(choices.rows("missing").first?.rows("components").first)
+        XCTAssertEqual(part.text("component"), "interest")
+        var made = 0
+        let commands = LoanQuote.commands(part.rows("waive")) { made += 1; return "adj-test-\(made)" }
+        XCTAssertEqual(commands.first?.0, "loanWaive")
+        XCTAssertEqual(commands.first?.1.text("id"), "adj-test-1", "the waiver gets its fresh ID")
+        let waived = try run(commands, on: b)
+        let summary = try NativeCore.engine("loanSummary", budget: waived, params: ["accountId": "car", "asOfDate": "2027-01-21"])
+        XCTAssertTrue(summary.rows("repairs").isEmpty)
+        let after = try NativeCore.engine("loanRepairChoices", budget: waived, params: ask)
+        let waiver = try XCTUnwrap(after.rows("waivers").first)
+        XCTAssertEqual(waiver.text("id"), "adj-test-1")
+        let restored = try run(LoanQuote.commands([waiver["restore"]]), on: waived)
+        XCTAssertTrue(try NativeCore.engine("loanRepairChoices", budget: restored, params: ask).rows("waivers").isEmpty)
+        XCTAssertEqual(LoanQuote.part("unclassified"), String(localized: "other charges"))
+    }
+
+    func testRemovingAStillNeededEstimateWaivesItInTheSameChange() throws {
+        let b = try paid()
+        let estimate = try XCTUnwrap(b["transactions"].array.first { $0.text("id").hasPrefix("loan-charge:") })
+        let request = try XCTUnwrap(LoanEstimateRequest.of(estimate.text("id"), in: b))
+        XCTAssertEqual(request.loanAccountId, "car")
+        XCTAssertNil(LoanEstimateRequest.of("pay", in: b), "a payment isn't an estimate")
+        let read = try NativeCore.engine("loanRepairChoices", budget: b, params: ["loanAccountId": "car", "asOfDate": "2027-01-21",
+                                                                                 "transactionId": .string(request.transactionId)])
+        let e = read["estimate"]
+        XCTAssertTrue(e.flag("required"))
+        let removed = try run(LoanQuote.commands([e["remove"]]), on: b)
+        XCTAssertNil(removed.row("transactions", id: request.transactionId))
+        let summary = try NativeCore.engine("loanSummary", budget: removed, params: ["accountId": "car", "asOfDate": "2027-01-21"])
+        XCTAssertTrue(summary.rows("repairs").isEmpty, "waived, so nothing is missing")
+    }
+
+    func testAPaymentAfterTheMonthsInstallmentIsExtraPrincipalUnlessThePersonPicksTheNextOne() {
+        // L03's January 28: January is paid, February 20 is the first open installment.
+        XCTAssertTrue(LoanQuote.early(nextDue: "2027-02-20", date: "2027-01-28"))
+        XCTAssertEqual(LoanQuote.entryMatch("", nextDue: "2027-02-20", date: "2027-01-28"), "principal")
+        XCTAssertEqual(LoanQuote.entryMatch("2027-02-20", nextDue: "2027-02-20", date: "2027-01-28"), "2027-02-20")
+        // Before it's paid, the next installment due is the engine's own choice.
+        XCTAssertFalse(LoanQuote.early(nextDue: "2027-01-20", date: "2027-01-18"))
+        XCTAssertEqual(LoanQuote.entryMatch("", nextDue: "2027-01-20", date: "2027-01-18"), "")
+        XCTAssertEqual(LoanQuote.entryMatch("principal", nextDue: "2027-01-20", date: "2027-01-18"), "principal")
+        // A date picked on another day leaves no stale installment behind.
+        XCTAssertEqual(LoanQuote.entryMatch("2027-02-20", nextDue: "2027-01-20", date: "2027-01-18"), "")
     }
 }

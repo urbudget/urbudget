@@ -96,6 +96,10 @@ export type LoanActions = {
   statement?: (transactionId: string, loanAccountId: string) => void;
   /** Skips a plan's scheduled transfer that a payment already made stands in for. */
   skipOccurrence?: (scheduleId: string, scheduledDate: string) => Promise<void>;
+  /** Runs several typed loan writes as one change (one review, one Undo), then says `done`. */
+  writes?: (writes: { method: string; params: Record<string, unknown> }[], done: string) => Promise<void>;
+  /** Removing a planned loan's estimated charge: asks first, and waives it when it's still needed. */
+  removeEstimate?: (transactionId: string, loanAccountId: string) => void;
 };
 export const LoanActionsContext = createContext<LoanActions | null>(null);
 export const useLoanActions = () => useContext(LoanActionsContext);

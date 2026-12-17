@@ -873,6 +873,59 @@ describe("edits and history that need approval", () => {
     expect(mocked.commit).toHaveBeenCalledTimes(1);
   });
 
+  // Review 5, as Android says it (brief 01 wave 3): the declined edit, kept in Redo, gets its
+  // message's Try again, which makes it again and reviews it again, once.
+  it("Later's message offers Try again, which reviews the kept edit again and saves it once approved", async () => {
+    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
+      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_UPGRADE:"));
+    mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
+    const { result } = await start();
+    expect(result.current.notSaved).toBe(0);
+    act(() => result.current.edit((b) => { b.name = "Needs the newer format"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await act(async () => { result.current.reviewing!.answer("later"); });
+    const first = result.current.notSaved;
+    expect(first).toBeGreaterThan(0);
+    expect(result.current.budget?.name).toBe("Original");
+    // Try again: the same change, reviewed again; approved, saved with that review's key.
+    let started = false;
+    act(() => { started = result.current.tryAgain(first); });
+    expect(started).toBe(true);
+    await settle();
+    expect(result.current.reviewing?.review.previewKey).toBe("k1");
+    await act(async () => { result.current.reviewing!.answer("approve"); });
+    await settle();
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "k1" }, true);
+    expect(result.current.budget?.name).toBe("Needs the newer format");
+    expect(result.current.canRedo).toBe(false);
+    expect(result.current.notSaved).toBe(first);
+    // Once: the same message's Try again does nothing more.
+    act(() => { started = result.current.tryAgain(first); });
+    expect(started).toBe(false);
+  });
+
+  it("Try again does nothing once the history has moved since the change was declined", async () => {
+    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
+      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_UPGRADE:"));
+    mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
+    const { result } = await start();
+    act(() => result.current.edit((b) => { b.name = "Needs the newer format"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await act(async () => { result.current.reviewing!.answer("later"); });
+    const declined = result.current.notSaved;
+    // Another edit drops Redo, and with it the declined change.
+    mocked.commit.mockResolvedValue({ ...status, token: "1:1" });
+    act(() => result.current.edit((b) => { b.currency = "USD"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    const reviews = mocked.editPreview.mock.calls.length;
+    let started = true;
+    act(() => { started = result.current.tryAgain(declined); });
+    expect(started).toBe(false);
+    await settle();
+    expect(mocked.editPreview.mock.calls.length).toBe(reviews);
+    expect(result.current.budget?.name).toBe("Original");
+  });
+
   // Brief 03 wave 3: the pieces joined. The first subcategory, added from a category's manager,
   // reaches the newer format's review; Later keeps what was typed and saves nothing.
   it("the first subcategory added from a category's manager is reviewed first (the newer format)", async () => {
@@ -987,6 +1040,41 @@ describe("edits and history that need approval", () => {
     expect(result.current.budget?.name).toBe("Original");
     expect(result.current.canUndo).toBe(false);
     expect(result.current.canRedo).toBe(true);
+  });
+
+  // Review 5: a declined Undo says so too, and its Try again is the same Undo, reviewed again.
+  it("a declined protected Undo offers Try again, which asks again and moves once approved", async () => {
+    mocked.load.mockResolvedValue({ ...status, budget: structuredClone(protectedBudget) });
+    const { result } = await start();
+    act(() => result.current.edit((b) => { b.name = "Memo edit"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    mocked.status.mockResolvedValue({ ...status, token: "1:1" });
+    mocked.editPreview.mockResolvedValue(review("u1"));
+    act(() => { result.current.undo(); });
+    await settle();
+    const before = result.current.notSaved;
+    await act(async () => { result.current.reviewing!.answer("later"); });
+    await settle();
+    const declined = result.current.notSaved;
+    expect(declined).toBeGreaterThan(before);
+    expect(result.current.budget?.name).toBe("Memo edit");
+    mocked.commit.mockResolvedValue({ ...status, token: "2:1" });
+    act(() => { expect(result.current.tryAgain(declined)).toBe(true); });
+    await settle();
+    expect(result.current.reviewing?.review.previewKey).toBe("u1");
+    await act(async () => { result.current.reviewing!.answer("approve"); });
+    await settle();
+    expect(mocked.commit).toHaveBeenLastCalledWith("1:1", { previewKey: "u1" }, true);
+    expect(result.current.budget?.name).toBe("Original");
+    expect(result.current.canRedo).toBe(true);
+    // A caller that waits for the step (an assistant card's Undo) answers a decline itself: no message.
+    mocked.status.mockResolvedValue({ ...status, token: "2:1" });
+    let outcome!: Promise<string>;
+    act(() => { outcome = result.current.travelNow(true); });
+    await settle();
+    await act(async () => { result.current.reviewing!.answer("later"); });
+    expect(await outcome).toBe("declined");
+    expect(result.current.notSaved).toBe(declined);
   });
 
   it("a protected Undo whose save fails moves nothing and puts the draft back", async () => {
