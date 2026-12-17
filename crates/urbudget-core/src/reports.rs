@@ -730,8 +730,6 @@ pub fn csv(budget: &Budget, report: &Report) -> Result<String, String> {
     String::from_utf8(w.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 #[cfg(test)]
-pub(crate) mod visitor_oracle;
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::tests::*;

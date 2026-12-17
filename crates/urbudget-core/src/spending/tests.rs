@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::tests::*;
-use crate::reports::{self, visitor_oracle as before};
+use crate::reports;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -214,35 +214,27 @@ fn keys(report: &reports::Report) -> Vec<(&'static str, String)> {
     keys
 }
 
-/// The visitor gives exactly the report, the lines and the details the pre-visitor code gave, and
-/// each line's key names the saved split it came from.
+/// A line as the report's details name it, for comparing lists.
+type Shape = (String, String, String, String, String, String, i64);
+
+/// Each visited line names the saved split it came from, once; each dimension's details are the
+/// visited lines of that payee, day or category with the child they resolve to; and each
+/// category's breakdown and CSV agree with the report (`assert_breakdowns_match`).
+///
+/// Until brief 08's second wave, `reports::visitor_oracle` kept a frozen copy of the code before
+/// the visitor, and these same budgets and filters proved the report, every line, every detail
+/// list, each breakdown and each CSV equal to it. It was removed once they did.
 fn assert_same(name: &str, b: &Budget, f: &Filter) {
-    let now = reports::calculate(b, f);
-    let then = before::calculate(b, f);
-    let report = match (now, then) {
-        (Ok(now), Ok(then)) => {
-            assert_eq!(serde_json::to_value(&now).unwrap(), serde_json::to_value(&then).unwrap(), "{name} {}..{} report", f.from, f.to);
-            now
-        }
-        (Err(now), Err(then)) => return assert_eq!(now, then, "{name} refused alike"),
-        (now, then) => panic!("{name}: {:?} vs {:?}", now.err(), then.err()),
+    let report = match reports::calculate(b, f) {
+        Ok(report) => report,
+        Err(error) => return assert_eq!(visit(b, f, |_| {}).err(), Some(error), "{name} refused alike"),
     };
-    // Every line the report counts, zero ones included, in the same order.
-    let mut then = vec![];
-    before::calculate_with(b, f, |t, saved_id, account_id, part, category_id, amount| {
-        then.push(before::Contribution {
-            transaction_id: saved_id.into(), date: t.date.clone(), account_id: account_id.into(), category_id: category_id.into(),
-            payee: ledger::split_payee(t, part).into(), memo: part.extra.get("memo").and_then(Value::as_str).unwrap_or(&t.memo).into(), amount,
-        });
-    }).unwrap();
     let saved: HashMap<&str, &Transaction> = b.transactions.iter().map(|t| (t.id.as_str(), t)).collect();
-    let mut now = vec![];
+    let mut visited: Vec<(Shape, String)> = vec![];
     let mut seen = HashSet::new();
     visit(b, f, |line| {
-        now.push(before::Contribution {
-            transaction_id: line.saved_id.into(), date: line.entry.date.clone(), account_id: line.account_id.into(),
-            category_id: line.category_id.into(), payee: line.payee().into(), memo: line.memo().into(), amount: line.amount,
-        });
+        visited.push(((line.saved_id.into(), line.entry.date.clone(), line.account_id.into(), line.category_id.into(),
+            line.payee().into(), line.memo().into(), line.amount), line.line_key()));
         assert!(seen.insert(line.line_key()), "{name}: one visit per line, {}", line.line_key());
         let split = &saved[line.saved_id].splits[line.ordinal];
         assert_eq!(split.amount.abs(), line.amount.abs(), "{name}: {} is that split", line.line_key());
@@ -252,16 +244,16 @@ fn assert_same(name: &str, b: &Budget, f: &Filter) {
         }
         assert_eq!(line.subcategory_id(), split.extra.get("subcategoryId").and_then(Value::as_str));
     }).unwrap();
-    assert_eq!(now, then, "{name} {}..{} lines", f.from, f.to);
+    let index = crate::subcategories::Index::new(b);
+    let lines = crate::subcategories::Lines::new(b);
     for (dimension, key) in keys(&report) {
         let now = reports::details(b, f, dimension, &key).unwrap();
-        let shape: Vec<_> = now.iter().map(|c| before::Contribution {
-            transaction_id: c.transaction_id.clone(), date: c.date.clone(), account_id: c.account_id.clone(),
-            category_id: c.category_id.clone(), payee: c.payee.clone(), memo: c.memo.clone(), amount: c.amount,
+        let shape: Vec<Shape> = now.iter().map(|c| (c.transaction_id.clone(), c.date.clone(), c.account_id.clone(),
+            c.category_id.clone(), c.payee.clone(), c.memo.clone(), c.amount)).collect();
+        let wanted: Vec<Shape> = visited.iter().map(|(s, _)| s.clone()).filter(|s| s.6 != 0 && match dimension {
+            "category" => s.3 == key, "payee" => s.4 == key, _ => s.1 == key,
         }).collect();
-        assert_eq!(shape, before::details(b, f, dimension, &key).unwrap(), "{name} {dimension} {key}");
-        let index = crate::subcategories::Index::new(b);
-        let lines = crate::subcategories::Lines::new(b);
+        assert_eq!(shape, wanted, "{name} {dimension} {key}");
         for row in &now {
             let (id, ordinal) = row.line_key.rsplit_once(':').unwrap();
             assert_eq!(id, row.transaction_id);
@@ -277,10 +269,10 @@ fn assert_same(name: &str, b: &Budget, f: &Filter) {
     assert_breakdowns_match(name, b, f);
 }
 
-/// Each category's breakdown and CSV give exactly the frozen code's details and monthly figures:
-/// the same lines in the same order, a total equal to the report's, rows that add up to it.
+/// Each category's breakdown and CSV give exactly the report's details and monthly figures: the
+/// same lines in the same order, a total equal to the report's, rows that add up to it.
 fn assert_breakdowns_match(name: &str, b: &Budget, f: &Filter) {
-    let Ok(then) = before::calculate(b, f) else { return };
+    let Ok(then) = reports::calculate(b, f) else { return };
     for category in &b.categories {
         let request = |selector: Value| {
             let mut p = json!({"from": f.from, "to": f.to, "accountIds": f.account_ids, "categoryIds": f.category_ids, "parentCategoryId": category.id});
@@ -288,12 +280,14 @@ fn assert_breakdowns_match(name: &str, b: &Budget, f: &Filter) {
             crate::spending::Request::read(&p).unwrap()
         };
         let whole = crate::spending::breakdown(b, &request(Value::Null)).unwrap();
-        let frozen = before::details(b, f, "category", &category.id).unwrap();
-        let shape: Vec<_> = whole.lines.iter().map(|l| before::Contribution {
-            transaction_id: l.transaction_id.clone(), date: l.date.clone(), account_id: l.account_id.clone(),
-            category_id: l.category_id.clone(), payee: l.payee.clone(), memo: l.memo.clone(), amount: l.amount,
-        }).collect();
-        assert_eq!(shape, frozen, "{name} {} lines", category.id);
+        let frozen = reports::details(b, f, "category", &category.id).unwrap();
+        let shape: Vec<Shape> = whole.lines.iter().map(|l| (l.transaction_id.clone(), l.date.clone(), l.account_id.clone(),
+            l.category_id.clone(), l.payee.clone(), l.memo.clone(), l.amount)).collect();
+        let details: Vec<Shape> = frozen.iter().map(|c| (c.transaction_id.clone(), c.date.clone(), c.account_id.clone(),
+            c.category_id.clone(), c.payee.clone(), c.memo.clone(), c.amount)).collect();
+        assert_eq!(shape, details, "{name} {} lines", category.id);
+        assert_eq!(whole.lines.iter().map(|l| l.subcategory_id.clone()).collect::<Vec<_>>(),
+            frozen.iter().map(|c| c.subcategory_id.clone()).collect::<Vec<_>>(), "{name} {} children", category.id);
         assert_eq!(whole.total, then.categories.get(&category.id).copied().unwrap_or(0), "{name} {} total", category.id);
         assert_eq!(whole.rows.iter().map(|r| r.amount).sum::<i64>(), whole.total);
         assert_eq!(whole.rows.iter().map(|r| r.line_count).sum::<usize>(), whole.lines.len());
@@ -327,7 +321,7 @@ fn assert_breakdowns_match(name: &str, b: &Budget, f: &Filter) {
 }
 
 #[test]
-fn the_visitor_matches_the_report_and_details_before_it_on_the_shared_fixtures() {
+fn visited_lines_details_and_breakdowns_agree_on_the_shared_fixtures() {
     for (name, b, filters) in fixtures() {
         for f in &filters {
             assert_same(&name, &b, f);
@@ -340,7 +334,7 @@ fn the_visitor_matches_the_report_and_details_before_it_on_the_shared_fixtures()
 }
 
 #[test]
-fn the_visitor_matches_the_report_and_details_before_it_on_seeded_generated_budgets() {
+fn visited_lines_details_and_breakdowns_agree_on_seeded_generated_budgets() {
     let filters = [
         filter("2026-01", "2026-12", &[], &[]),
         filter("2026-04", "2026-09", &[], &[]),
