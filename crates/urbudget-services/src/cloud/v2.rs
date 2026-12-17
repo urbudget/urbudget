@@ -2489,9 +2489,10 @@ async fn process_budget(
             crate::sync_merge::merge(Some(&binding.base), &local, &remote, &Default::default())?
         };
         let mut merged = merged;
-        // The merged budget keeps this file's floor and what its content needs: the same budget
-        // is sealed, frozen in the upload intent, saved and compared with its base.
-        crate::format::raise_to_floor(&mut merged.budget, local.schema_version);
+        // The merged budget keeps this file's floor, the cloud copy's schema and what its content
+        // needs, whichever version a review kept (plan 5.2, 5.3: no downgrade through a merge):
+        // the same budget is sealed, frozen in the upload intent, saved and compared with its base.
+        crate::format::raise_to_floor(&mut merged.budget, local.schema_version.max(remote.schema_version));
         if !merged.conflicts.is_empty() {
             outcome.state = "conflict";
             outcome.conflicts = merged.conflicts;
