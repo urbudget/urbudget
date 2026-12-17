@@ -140,8 +140,12 @@ class EngineEditLifecycleTest {
         assertEquals(light.rows("transactions").count { it.has("hasImportSource") }, whole.rows("transactions").count { it.has("source") })
 
         val date = LocalDate.now()
-        assertEquals(Uncategorized(whole, date.toString()).counts(whole), Uncategorized(light, date.toString()).counts(light))
-        assertEquals(accountBadges(whole, date.toString()), accountBadges(light, date.toString()))
+        // How many need a category is the engine's set now (f14dbc5e); what the app still works out
+        // from its copy is each row's label and the account badges around that set.
+        val (wholeLabels, lightLabels) = Uncategorized(whole, date.toString()) to Uncategorized(light, date.toString())
+        assertEquals(whole.rows("transactions").filter(wholeLabels::needs).map { it.text("id") },
+            light.rows("transactions").filter(lightLabels::needs).map { it.text("id") })
+        assertEquals(accountBadges(whole, null), accountBadges(light, null))
         val (wholeReport, lightReport) = parseReportBudget(whole, date) to parseReportBudget(light, date)
         val from = month.minusMonths(23).toString()
         for (payee in whole.rows("transactions").map { it.text("payee") }.distinct().take(20)) {
