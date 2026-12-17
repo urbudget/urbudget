@@ -343,6 +343,24 @@ fn reimbursement_details(db: State<'_, Database>, patch: Option<Patch>, expense_
 fn reimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, request: urbudget_core::reimburse::Request) -> Result<Patch, String> {
     db.change(patch, |b| urbudget_core::reimburse::reimburse(b, request))
 }
+/// Brief 02: a card paid from a budget cash account, and an account created or edited with its
+/// payment category (`accounts`).
+#[tauri::command(async)]
+fn card_payment(db: State<'_, Database>, patch: Option<Patch>, payment: urbudget_core::accounts::CardPayment) -> Result<Patch, String> {
+    db.change(patch, |b| urbudget_core::accounts::card_payment(b, payment))
+}
+#[tauri::command(async)]
+fn account_create(db: State<'_, Database>, patch: Option<Patch>, account: urbudget_core::accounts::NewAccount) -> Result<Patch, String> {
+    db.change(patch, |b| urbudget_core::accounts::create(b, account))
+}
+#[tauri::command(async)]
+fn account_update(db: State<'_, Database>, patch: Option<Patch>, change: urbudget_core::accounts::AccountUpdate) -> Result<Patch, String> {
+    db.change(patch, |b| urbudget_core::accounts::update(b, change))
+}
+#[tauri::command(async)]
+fn account_update_preview(db: State<'_, Database>, patch: Option<Patch>, change: urbudget_core::accounts::AccountUpdate) -> Result<urbudget_core::accounts::Impact, String> {
+    db.read(patch, |b| urbudget_core::accounts::update_impact(b, &change))
+}
 /// Delete a reimbursement deposit or release an existing deposit's linked lines.
 #[tauri::command(async)]
 fn unreimburse_transaction(db: State<'_, Database>, patch: Option<Patch>, transaction_id: String, expense_id: String, delete_transaction: bool) -> Result<Patch, String> {
@@ -703,6 +721,10 @@ pub fn run() {
             reimbursement_details,
             reimburse_transaction,
             unreimburse_transaction,
+            card_payment,
+            account_create,
+            account_update,
+            account_update_preview,
             auto_assign_preview,
             preview_auto_assign_result,
             calculate_reports,
