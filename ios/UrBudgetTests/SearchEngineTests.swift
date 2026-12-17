@@ -154,6 +154,41 @@ final class SearchEngineTests: XCTestCase {
         XCTAssertGreaterThan(seen, 20)
     }
 
+    /// S07-S10 shown: every answer the engine gives has this app's own sentence (never its
+    /// subject-and-period fallback), every attention group has its own words, and every link
+    /// under a row has words: its role's, or the title this app gives its destination.
+    func testEveryAnswerAndLinkHasThisAppsWords() async throws {
+        let questions = ["groceries", "maple", "visa", "mortgage", "rent", "How much did I spend on groceries in December 2026?",
+                         "How much is left in groceries?", "How does groceries add up?", "How much is in checking?", "What needs attention?",
+                         "Which bills are short?", "What's due in the next 7 days?", "When will I finish my mortgage?", "What do I owe this month?",
+                         "What would Maple Market get today and why?", "Where did that refund go?", "Why is my card payment short?",
+                         "Extra payment on my mortgage", "What is AAPL worth?", "How much did I spend on fuel last month?"]
+        var answers = Set<String>()
+        for (budget, scene) in [(Self.engineFixture, "words-fixture"), (Self.sample, "words-sample")] {
+            let (environment, _, _) = try await open(budget, scene: scene)
+            let opened = try await session(environment)
+            defer { try? service.close(session: opened.session) }
+            for text in questions {
+                let rows = hits(try ask(opened, environment, text))
+                for hit in rows + rows.flatMap(\.choices) {
+                    if let answer = hit.answer {
+                        answers.insert(answer.summary)
+                        XCTAssertTrue(SearchWords.sentences.contains(answer.summary), "\(text): \(answer.summary)")
+                        if answer.summary == "attention" {
+                            for figure in answer.figures {
+                                XCTAssertNotEqual(SearchWords.attentionKind(figure.role), String(localized: "to review"), "\(text): \(figure.role)")
+                            }
+                        }
+                    }
+                    for related in hit.related {
+                        XCTAssertNotEqual(SearchWords.related(related), String(localized: "Open"), "\(text): \(related.role)")
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(answers.count, 10, "\(answers.sorted())")
+    }
+
     /// S12: only the latest request's page is shown; an edit refreshes with a new context key, and
     /// resolving a deleted record says so rather than opening it.
     func testFreshnessOnTheEngine() async throws {

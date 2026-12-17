@@ -469,7 +469,7 @@ struct SearchRelatedButton: View {
         Button {
             if let link = related.link { host.session.follow(link) } else if let destination = related.destination { host.open(destination) }
         } label: {
-            Label(related.title ?? SearchWords.related(related.role), systemImage: related.link != nil ? "arrow.turn.down.right" : "arrow.forward.circle")
+            Label(SearchWords.related(related), systemImage: related.link != nil ? "arrow.turn.down.right" : "arrow.forward.circle")
                 .font(.subheadline)
                 .foregroundStyle(Color.urAccent)
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)

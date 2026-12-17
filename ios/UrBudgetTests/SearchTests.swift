@@ -328,7 +328,7 @@ final class SearchWordsTests: XCTestCase {
             SearchWords.answer(SearchAnswer(intent: .spending, asOf: "2026-12-17", figures: figures, summary: summary),
                                currency: "USD", budget: nil, masked: false).shown
         }
-        let attention = words("attention", [SearchFigure(role: "needsCategory", count: 1), SearchFigure(role: "missed", count: 2),
+        let attention = words("attention", [SearchFigure(role: "needsCategory", count: 1), SearchFigure(role: "overdueBills", count: 2),
                                             SearchFigure(role: "unapproved", count: 3), SearchFigure(role: "loanRepairs", count: 1)])
         XCTAssertEqual(attention, "1 needs a category · 2 overdue bills · 3 need approval · 1 loan to review")
         XCTAssertTrue(words("spentAcross", [SearchFigure(role: "spent", amount: 2000), SearchFigure(role: "count", count: 1)]).hasSuffix("spent across 1 transaction"))

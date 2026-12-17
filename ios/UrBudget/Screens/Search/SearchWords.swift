@@ -13,6 +13,11 @@ enum SearchWords {
 
     // MARK: Answers
 
+    /// The sentence ids this app words (`Answer.summary`); any other shows its subject and period.
+    static let sentences: Set<String> = ["spentAcross", "availableIn", "availableInParent", "howItAddsUp", "balanceOf", "payeeChoice", "refunds",
+                                         "cardPayment", "billsDue", "shortBills", "noShortBills", "shortBillsUnknown", "linkedEntry", "noLinkedEntry",
+                                         "loanPayoff", "planlessLoan", "loanOwed", "extraPayment", "holdingValue", "attention", "nothingNeedsAttention"]
+
     /// An answer's sentence from its sentence id (`Answer.summary`) and figures.
     static func answer(_ answer: SearchAnswer, currency: String, budget: JSON?, masked: Bool) -> Sentence {
         func figure(_ role: String) -> SearchFigure? { answer.figures.first { $0.role == role } }
@@ -36,6 +41,20 @@ enum SearchWords {
             return both({ String(localized: "\($0) available in \(subject)", comment: "Search answer: what's available in a category.") }, amount("available"))
         case "balanceOf":
             return both({ String(localized: "\(subject): \($0)", comment: "Search answer: an account's balance.") }, amount("balance"))
+        case "howItAddsUp":
+            let carried = amount("carried"), assigned = amount("assigned"), activity = amount("activity"), available = amount("available")
+            return Sentence(shown: String(localized: "\(carried.shown) carried, \(assigned.shown) assigned, \(activity.shown) activity: \(available.shown) available",
+                                          comment: "Search answer: how a category's available money adds up this month."),
+                            spoken: String(localized: "\(carried.spoken) carried, \(assigned.spoken) assigned, \(activity.spoken) activity: \(available.spoken) available",
+                                           comment: "Search answer: how a category's available money adds up this month."))
+        case "cardPayment":
+            let held = amount("available"), owed = amount("owed"), short = amount("short")
+            return Sentence(shown: String(localized: "\(held.shown) set aside for \(owed.shown) owed, \(short.shown) short",
+                                          comment: "Search answer: a card's payment: what's set aside, what's owed, and what's missing."),
+                            spoken: String(localized: "\(held.spoken) set aside for \(owed.spoken) owed, \(short.spoken) short",
+                                           comment: "Search answer: a card's payment: what's set aside, what's owed, and what's missing."))
+        case "extraPayment":
+            return both({ String(localized: "\(subject): \($0) left to pay", comment: "Search answer: a loan's balance, before an extra payment.") }, amount("balance"))
         case "payeeChoice":
             let names = answer.figures.compactMap { $0.subject }.filter { $0.kind != "payee" }.map { name(of: $0, budget: budget) }
             let list = names.formatted(.list(type: .and))
@@ -60,6 +79,10 @@ enum SearchWords {
             return Sentence(shown: line, spoken: line)
         case "noShortBills":
             let line = String(localized: "No short bills \(period)")
+            return Sentence(shown: line, spoken: line)
+        case "shortBillsUnknown":
+            // Not every bill could be checked: never an all-clear.
+            let line = String(localized: "Some bills \(period) couldn't be checked", comment: "Search answer: the short-bills read was incomplete.")
             return Sentence(shown: line, spoken: line)
         case "linkedEntry":
             let day = figure("date")?.date.map(Dates.shortDay) ?? ""
@@ -90,6 +113,10 @@ enum SearchWords {
             }
             let line = parts.isEmpty ? String(localized: "Nothing needs attention") : parts.joined(separator: " · ")
             return Sentence(shown: line, spoken: line)
+        case "nothingNeedsAttention":
+            // The engine says so only from a complete read.
+            let line = String(localized: "Nothing needs attention")
+            return Sentence(shown: line, spoken: line)
         default:
             // A sentence this build doesn't know: the subject and period, never an English sentence from the engine.
             let line = [subject, period].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -103,7 +130,10 @@ enum SearchWords {
         case "spentAcross", "refunds": return String(localized: "See these transactions")
         case "availableIn", "availableInParent": return String(localized: "How it adds up")
         case "billsDue", "shortBills", "noShortBills": return String(localized: "See the bills")
-        case "loanPayoff", "planlessLoan", "loanOwed": return String(localized: "Open the loan")
+        case "loanPayoff", "planlessLoan", "loanOwed", "extraPayment": return String(localized: "Open the loan")
+        case "howItAddsUp": return String(localized: "How it adds up")
+        case "shortBillsUnknown": return String(localized: "See the bills")
+        case "attention", "nothingNeedsAttention": return String(localized: "What needs attention")
         default: return String(localized: "Open")
         }
     }
@@ -114,13 +144,15 @@ enum SearchWords {
         switch role {
         case "overspent": return String(localized: "\(n) overspent", comment: "Search answer, attention: how many categories are overspent.")
         case "underfunded": return String(localized: "\(n) underfunded", comment: "Search answer, attention: how many categories are underfunded.")
-        case "missed", "overdue": return String(localized: "\(n) overdue bills", comment: "Search answer, attention: how many bills are overdue.")
+        case "overdueBills": return String(localized: "\(n) overdue bills", comment: "Search answer, attention: how many bills are overdue.")
         case "loanRepairs": return String(localized: "\(n) loans to review", comment: "Search answer, attention: how many loans need a look.")
-        case "bills", "billFunding": return String(localized: "\(n) bills to fund", comment: "Search answer, attention: how many bills still need money.")
-        case "forecast": return String(localized: "\(n) forecast gaps", comment: "Search answer, attention: how many gaps the forecast shows.")
+        case "fundingReview": return String(localized: "\(n) bills to fund", comment: "Search answer, attention: how many bills still need money.")
+        case "incompleteForecast": return String(localized: "\(n) forecast gaps", comment: "Search answer, attention: how many gaps the forecast shows.")
         case "needsCategory": return String(localized: "\(n) need a category", comment: "Search answer, attention: how many transactions need a category.")
         case "unapproved": return String(localized: "\(n) need approval", comment: "Search answer, attention: how many transactions need approval.")
         case "flagged": return String(localized: "\(n) flagged", comment: "Search answer, attention: how many transactions are flagged.")
+        case "savedViewRepair": return String(localized: "\(n) saved views to repair", comment: "Search answer, attention: how many saved views need repair.")
+        case "syncReview": return String(localized: "\(n) syncs to review", comment: "Search answer, attention: how many synced changes wait for review.")
         default: return String(localized: "\(n) to review", comment: "Search answer, attention: how many other things need a look.")
         }
     }
@@ -130,16 +162,19 @@ enum SearchWords {
         switch role {
         case "overspent": return String(localized: "overspent")
         case "underfunded": return String(localized: "underfunded")
-        case "missed", "overdue": return String(localized: "overdue bills")
+        case "overdueBills": return String(localized: "overdue bills")
         case "loanRepairs": return String(localized: "loans to review")
-        case "bills", "billFunding": return String(localized: "bills to fund")
-        case "forecast": return String(localized: "forecast gaps")
+        case "fundingReview": return String(localized: "bills to fund")
+        case "incompleteForecast": return String(localized: "forecast gaps")
         case "needsCategory": return String(localized: "need a category")
         case "unapproved": return String(localized: "need approval")
         case "flagged": return String(localized: "flagged")
+        case "savedViewRepair": return String(localized: "saved views to repair")
+        case "syncReview": return String(localized: "syncs to review")
         default: return String(localized: "to review")
         }
     }
+
 
     // MARK: Periods, chips, suggestions
 
@@ -207,7 +242,9 @@ enum SearchWords {
         }
     }
 
-    static func related(_ role: String) -> String {
+    static func related(_ role: String) -> String { roleWords(role) ?? String(localized: "Open") }
+
+    private static func roleWords(_ role: String) -> String? {
         switch role {
         case "spendingThisMonth": return String(localized: "Spending this month")
         case "howItAddsUp", "explainCategory": return String(localized: "How it adds up")
@@ -225,8 +262,19 @@ enum SearchWords {
         case "register": return String(localized: "Register")
         case "reimbursedBy": return String(localized: "Reimbursed by")
         case "reimburses": return String(localized: "Reimburses")
-        default: return String(localized: "Open")
+        case "available": return String(localized: "Available")
+        case "answer": return String(localized: "Answer for this one")
+        case "shortBills": return String(localized: "Short bills")
+        default: return nil
         }
+    }
+
+    /// A Related link's words: its role's, or for a role without words of its own (an attention
+    /// group, money moves, paying a card) the title this app gives its destination.
+    static func related(_ related: SearchRelated) -> String {
+        if let title = related.title { return title }
+        if let words = roleWords(related.role) { return words }
+        return related.destination.flatMap { SearchRoutes.handler($0.key)?.title } ?? String(localized: "Open")
     }
 
     static func kind(_ kind: SearchHitKind) -> String {

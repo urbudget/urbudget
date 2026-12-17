@@ -267160,6 +267160,17 @@
         }
       }
     },
+    "%@ carried, %@ assigned, %@ activity: %@ available": {
+      "comment": "Search answer: how a category's available money adds up this month.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ carried, %2$@ assigned, %3$@ activity: %4$@ available"
+          }
+        }
+      }
+    },
     "%@ due this month, %@ overdue, %@ optional extra": {
       "localizations": {
         "en": {
@@ -267187,6 +267198,17 @@
           "stringUnit": {
             "state": "new",
             "value": "%1$@ on %2$@: linked entry"
+          }
+        }
+      }
+    },
+    "%@ set aside for %@ owed, %@ short": {
+      "comment": "Search answer: a card's payment: what's set aside, what's owed, and what's missing.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ set aside for %2$@ owed, %3$@ short"
           }
         }
       }
@@ -267241,6 +267263,17 @@
           "stringUnit": {
             "state": "new",
             "value": "%1$@'s receipts were saved in %2$@."
+          }
+        }
+      }
+    },
+    "%@: %@ left to pay": {
+      "comment": "Search answer: a loan's balance, before an extra payment.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$@ left to pay"
           }
         }
       }
@@ -267550,6 +267583,52 @@
         }
       }
     },
+    "%lld saved views to repair": {
+      "comment": "Search answer, attention: how many saved views need repair.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld saved view to repair"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld saved views to repair"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld syncs to review": {
+      "comment": "Search answer, attention: how many synced changes wait for review.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld sync to review"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld syncs to review"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld to review": {
       "comment": "Search answer, attention: how many other things need a look.",
       "localizations": {
@@ -267600,6 +267679,7 @@
     "Account note": {},
     "Add income": {},
     "Answer": {},
+    "Answer for this one": {},
     "Any category": {},
     "Backup retention": {},
     "Based on part of your budget": {},
@@ -267756,8 +267836,12 @@
     "See the bills": {},
     "See these transactions": {},
     "Set up a payoff plan": {},
+    "Short bills": {},
     "Show more": {},
     "Snooze a target": {},
+    "Some bills %@ couldn't be checked": {
+      "comment": "Search answer: the short-bills read was incomplete."
+    },
     "Some of your budget couldn't be searched.": {},
     "Some results may be missing.": {},
     "Something went wrong while searching. Try again.": {},
@@ -267785,6 +267869,7 @@
     "need approval": {},
     "overdue bills": {},
     "overspent": {},
+    "saved views to repair": {},
     "search.scope.all": {
       "comment": "Search scope: everything.",
       "localizations": {
@@ -267807,6 +267892,7 @@
         }
       }
     },
+    "syncs to review": {},
     "to review": {},
     "underfunded": {},
     "%lld loans": {
