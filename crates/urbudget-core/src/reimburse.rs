@@ -96,6 +96,44 @@ pub(crate) fn overpaid(b: &Budget) -> std::collections::BTreeSet<String> {
     }).collect()
 }
 
+/// The transactions every register marks for money back (desktop `reimbursedOf` and `paysBack`,
+/// iOS and Android `Reimbursements`): spending that has had money back, in full or in part (its
+/// "Reimbursed" label), and money in that pays something back ("Reimbursement"). Only links that
+/// count make a mark: a line of money in a budget account naming other spending that is here and
+/// can be paid back (see the module's notes). One transaction can carry both.
+#[derive(Default)]
+pub(crate) struct Marks<'b> {
+    pub reimbursed: std::collections::HashSet<&'b str>,
+    pub reimbursement: std::collections::HashSet<&'b str>,
+}
+
+/// [`Marks`] for the whole budget: one pass over its lines, and a second only when some line
+/// names an expense.
+pub(crate) fn marks(b: &Budget) -> Marks<'_> {
+    let mut links: Vec<(&str, &str)> = vec![];
+    for t in &b.transactions {
+        let start = links.len();
+        links.extend(t.splits.iter().filter_map(link).filter(|id| *id != t.id).map(|id| (t.id.as_str(), id)));
+        if links.len() > start && !can_return(b, t) {
+            links.truncate(start);
+        }
+    }
+    if links.is_empty() {
+        return Marks::default();
+    }
+    let named: std::collections::HashSet<&str> = links.iter().map(|(_, expense)| *expense).collect();
+    let alive: std::collections::HashSet<&str> = b.transactions.iter()
+        .filter(|t| named.contains(t.id.as_str()) && check(b, t).is_ok())
+        .map(|t| t.id.as_str())
+        .collect();
+    let mut marks = Marks::default();
+    for (deposit, expense) in links.into_iter().filter(|(_, expense)| alive.contains(expense)) {
+        marks.reimbursement.insert(deposit);
+        marks.reimbursed.insert(expense);
+    }
+    marks
+}
+
 /// What has come back for `expense` so far, by category, including categories the expense no
 /// longer has (which `left` counts toward the whole).
 fn returned_by_category(b: &Budget, expense: &str) -> Vec<(Option<String>, i64)> {

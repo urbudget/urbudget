@@ -2,7 +2,7 @@
 
 Search review (Request 57), the matcher area: the shared register matcher, the desktop register on it, search's handoff into the register, and saved views schema 2. All new strings are desktop strings (`t()`/`tn()`). The Rust matcher and the register reads add no person-facing message: their errors (`REGISTER_NO_INDEX:`, `REGISTER_BAD_QUERY:`) are codes for the apps, never shown. iPhone and Android register strings belong to their own agents' inventories.
 
-Changed meaning, no new string: in the register search, `>` and `<` now leave the amount itself out (strict); `>=`, `<=`, `≥` and `≤` still include it. The existing labels “Amount ≥ {amount}” and “Amount ≤ {amount}” keep their meaning. The search no longer matches the words “Reimbursed” and “Reimbursement” typed as text (they were the pills' words); both strings stay in use on the pills themselves.
+Changed meaning, no new string: in the register search, `>` and `<` now leave the amount itself out (strict); `>=`, `<=`, `≥` and `≤` still include it. The existing labels “Amount ≥ {amount}” and “Amount ≤ {amount}” keep their meaning. The words “Reimbursed” and “Reimbursement” typed as text find money back again, now in the shared matcher on every platform (the owner's decision of 17 December); its engine strings are in [reimbursed.md](reimbursed.md).
 
 | Brief and surface | Source path and key | Action and draft English | Meaning and interaction | Substitutions and variants | Constraints |
 | --- | --- | --- | --- | --- | --- |

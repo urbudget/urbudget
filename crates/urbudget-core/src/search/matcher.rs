@@ -20,10 +20,17 @@
 //! clearing, approval) count for every line; a line's own payee, memo, category, subcategory,
 //! amount and transfer account must hold on one line together. A receipt matches when some line
 //! satisfies every term, and those lines are its matched lines.
+//!
+//! **Money back.** A receipt also has two derived terms, the words its row's money-back label
+//! shows (`reimburse::marks`): "Reimbursed" on spending that has had money back, in full or in
+//! part, and "Reimbursement" on money in that pays something back. A typed word or phrase matches
+//! them as it matches a field (folded, anywhere in the word, any one of several words), on every
+//! side of the receipt, like its payee. They are read in the engine's language when the query
+//! runs, and in English too, as the field shortcuts are English in every language.
 use super::normalize::{fold, NumberFormat};
 use super::query::{AmountOp, AmountScope, Kind, Literal, ResolvedQuery, StatusValue, SubcategorySelector, Term};
 use crate::domain::{Budget, Cleared, Split, Transaction};
-use crate::{ledger, subcategories};
+use crate::{ledger, reimburse, subcategories, t};
 use base64::Engine;
 use serde::Serialize;
 use serde_json::Value;
@@ -56,6 +63,10 @@ struct Entry {
     approved: bool,
     /// More than one line as saved.
     split: bool,
+    /// Spending that has had money back, in full or in part: its row says "Reimbursed".
+    reimbursed: bool,
+    /// Money in that pays something back: its row says "Reimbursement".
+    reimbursement: bool,
     sides: Vec<Side>,
 }
 
@@ -202,7 +213,8 @@ impl RegisterIndex {
         }
         let lines = subcategories::Lines::new(b);
         let on_budget: HashMap<&str, bool> = b.accounts.iter().map(|a| (a.id.as_str(), a.on_budget())).collect();
-        let reader = Reader { b, index: &index, children: &children, lines: &lines, on_budget: &on_budget };
+        let marks = reimburse::marks(b);
+        let reader = Reader { b, index: &index, children: &children, lines: &lines, on_budget: &on_budget, marks: &marks };
         let mut entries = Vec::with_capacity(b.transactions.len());
         for t in &b.transactions {
             entries.push(reader.entry(t, &t.date, false));
@@ -299,6 +311,8 @@ struct Reader<'a> {
     children: &'a subcategories::Index,
     lines: &'a subcategories::Lines<'a>,
     on_budget: &'a HashMap<&'a str, bool>,
+    /// Money back: no schedule template has any (one dated ahead pays nothing back).
+    marks: &'a reimburse::Marks<'a>,
 }
 impl Reader<'_> {
     fn account(&self, id: &str) -> u32 {
@@ -356,7 +370,9 @@ impl Reader<'_> {
             let amount: i64 = legs.iter().map(|l| l.amount).sum();
             sides.push(self.side(t, account, true, amount, status, None, "", date, vec![account, own], legs, &plain));
         }
-        Entry { date: date.into(), approved, split: t.splits.len() > 1, sides }
+        let marked = |set: &std::collections::HashSet<&str>| !template && set.contains(t.id.as_str());
+        Entry { date: date.into(), approved, split: t.splits.len() > 1, reimbursed: marked(&self.marks.reimbursed),
+            reimbursement: marked(&self.marks.reimbursement), sides }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -432,7 +448,7 @@ impl Reader<'_> {
 // Matching.
 
 enum Cond {
-    Literal(Literal),
+    Literal(Literal, Derived),
     PayeeContains(Box<str>),
     PayeeIs(Box<str>),
     Memo(Box<str>),
@@ -450,6 +466,51 @@ enum Cond {
     Split,
     Transfer,
     Direction(AmountScope, bool),
+}
+
+/// Which of a receipt's derived terms a typed word or phrase is part of.
+#[derive(Clone, Copy, Default)]
+struct Derived {
+    reimbursed: bool,
+    reimbursement: bool,
+}
+impl Derived {
+    fn of(literal: &Literal, labels: &Labels) -> Self {
+        let within = |words: &[String]| words.iter().any(|w| w.contains(literal.text.as_str()));
+        Derived { reimbursed: within(&labels.reimbursed), reimbursement: within(&labels.reimbursement) }
+    }
+    fn holds(self, entry: &Entry) -> bool {
+        (self.reimbursed && entry.reimbursed) || (self.reimbursement && entry.reimbursement)
+    }
+}
+
+/// The money-back labels' words, folded: in the engine's language as the query runs (the same
+/// text each platform's row shows, once translated alike) and in English. Spending paid back in
+/// part shows "{amount} reimbursed", whose words some languages write differently from the
+/// whole "Reimbursed" (another form of the word, or another word): both count.
+struct Labels {
+    reimbursed: Vec<String>,
+    reimbursement: Vec<String>,
+}
+impl Labels {
+    fn now() -> Self {
+        let part = t!("{amount} reimbursed", amount = "");
+        Self::of(&[&t!("Reimbursed"), &part], &[&t!("Reimbursement")])
+    }
+    /// The labels as one language writes them, with the English.
+    fn of(reimbursed: &[&str], reimbursement: &[&str]) -> Self {
+        let words = |own: &[&str], english: &str| {
+            let mut out: Vec<String> = vec![];
+            for text in own.iter().copied().chain([english]) {
+                let folded = fold(text).trim().to_owned();
+                if !folded.is_empty() && !out.contains(&folded) {
+                    out.push(folded);
+                }
+            }
+            out
+        };
+        Labels { reimbursed: words(reimbursed, "Reimbursed"), reimbursement: words(reimbursement, "Reimbursement") }
+    }
 }
 
 struct Compiled<'a> {
@@ -500,7 +561,12 @@ impl<'a> Compiled<'a> {
             }
         }
         let mut groups: Vec<Vec<Cond>> = groups.into_iter().map(|(_, g)| g).collect();
-        groups.extend(q.literals.iter().map(|l| vec![Cond::Literal(l.clone())]));
+        // Money back's words, in the language this query runs in.
+        let labels = (!q.literals.is_empty()).then(Labels::now);
+        for l in &q.literals {
+            let derived = labels.as_ref().map_or(Derived::default(), |labels| Derived::of(l, labels));
+            groups.push(vec![Cond::Literal(l.clone(), derived)]);
+        }
         let account = (!q.account.is_empty()).then(|| index.account_at.get(&q.account).copied().unwrap_or(u32::MAX));
         Compiled { index, account, from: q.from.as_deref(), to: q.to.as_deref(), groups }
     }
@@ -555,7 +621,7 @@ impl<'a> Compiled<'a> {
     /// Whether the receipt's own fields on this side meet a condition, for every line.
     fn receipt(&self, c: &Cond, entry: &Entry, side: &Side) -> bool {
         match c {
-            Cond::Literal(l) => side.text.contains(l.text.as_str()) || l.amount.is_some_and(|a| a == side.amount.abs()),
+            Cond::Literal(l, derived) => side.text.contains(l.text.as_str()) || l.amount.is_some_and(|a| a == side.amount.abs()) || derived.holds(entry),
             Cond::PayeeContains(f) => side.payee_folded.contains(&**f),
             Cond::Memo(f) => !side.per_leg && side.memo_folded.contains(&**f),
             Cond::Account(a) => side.accounts.contains(a),
@@ -580,7 +646,7 @@ impl<'a> Compiled<'a> {
     /// Whether one line meets a condition with its own fields.
     fn line(&self, c: &Cond, side: &Side, l: &Line) -> bool {
         match c {
-            Cond::Literal(lit) => l.text.contains(lit.text.as_str()) || lit.amount.is_some_and(|a| a == l.amount.abs()),
+            Cond::Literal(lit, _) => l.text.contains(lit.text.as_str()) || lit.amount.is_some_and(|a| a == l.amount.abs()),
             Cond::PayeeContains(f) => l.payee_folded.contains(&**f),
             Cond::PayeeIs(p) => l.payee.as_deref().unwrap_or(&side.payee) == &**p,
             Cond::Memo(f) => l.memo_folded.contains(&**f),
@@ -775,6 +841,80 @@ mod tests {
         }
     }
 
+    /// Money back's words (Request 57) mark exactly the rows the registers label: links that
+    /// count, from money in a budget account to spending that is here and can be paid back.
+    #[test]
+    fn money_back_marks_only_links_that_count() {
+        let ids = |b: &Budget, account: &str, text: &str| run(b, account, json!({"text": text})).1.iter().map(|h| h.id.clone()).collect::<Vec<_>>();
+        let b = sample();
+        assert_eq!(ids(&b, "", "reimbursed"), ["dinner", "hotel"]);
+        assert_eq!(ids(&b, "", "reimbursement"), ["payback"]);
+        // The expense gone: its deposit's link is inert, and nothing is marked.
+        let mut gone = sample();
+        gone.transactions.retain(|t| t.id != "dinner" && t.id != "hotel");
+        assert!(ids(&gone, "", "reimb").is_empty());
+        // Money in an account outside the budget pays nothing back.
+        let mut tracking = sample();
+        tracking.accounts.push(serde_json::from_value(json!({"id": "loan", "name": "Loan", "kind": "tracking", "openingBalance": 0, "archived": false})).unwrap());
+        tracking.transactions.iter_mut().find(|t| t.id == "payback").unwrap().account_id = "loan".into();
+        assert!(ids(&tracking, "", "reimb").is_empty());
+        // A link to a move between accounts (nothing spent), or to the deposit itself, counts for nothing.
+        let mut odd = sample();
+        let payback = odd.transactions.iter_mut().find(|t| t.id == "payback").unwrap();
+        payback.splits[0].extra.insert("reimburses".into(), json!("legs"));
+        payback.splits[1].extra.insert("reimburses".into(), json!("payback"));
+        assert!(ids(&odd, "", "reimb").is_empty());
+        // A schedule's template never pays anything back, even with a link on a line.
+        let mut scheduled = sample();
+        let template = &mut scheduled.extra.get_mut("schedules").unwrap()[0]["transaction"];
+        template["amount"] = json!(4500);
+        template["splits"][0] = json!({"categoryId": "trip", "amount": 4500, "reimburses": "dinner"});
+        assert_eq!(run(&scheduled, "", json!({"text": "reimbursement"})).0.schedule_count, 0);
+        // Spending that also pays something back carries both words.
+        let mut both = sample();
+        let hotel = both.transactions.iter_mut().find(|t| t.id == "hotel").unwrap();
+        hotel.amount = -11000;
+        hotel.splits.push(serde_json::from_value(json!({"categoryId": "trip", "amount": 1000, "reimburses": "small"})).unwrap());
+        assert_eq!(ids(&both, "", "reimbursement"), ["hotel", "payback"]);
+        assert_eq!(ids(&both, "", "reimbursed"), ["small", "dinner", "hotel"]);
+    }
+
+    /// A receipt's words count on every side of it, like its payee: a split leg's account too.
+    #[test]
+    fn money_back_reads_on_a_legs_side() {
+        let mut b = sample();
+        let payback = b.transactions.iter_mut().find(|t| t.id == "payback").unwrap();
+        payback.amount = 11000;
+        payback.splits.push(serde_json::from_value(json!({"categoryId": null, "amount": -2000, "transferAccountId": "savings"})).unwrap());
+        let (m, hits, _) = run(&b, "savings", json!({"text": "reimbursement"}));
+        assert_eq!((m.count, m.receiving_rows), (1, 1));
+        assert_eq!(keys(&hits), [("payback".to_string(), vec!["payback:2".to_string()])]);
+    }
+
+    /// The words in the engine's language and in English; a word matches as in a field.
+    #[test]
+    fn money_back_words_in_two_languages() {
+        let labels = Labels::of(&["Erstattet", "\u{2068}\u{2069} erstattet"], &["Rückerstattung"]);
+        assert_eq!(labels.reimbursed, ["erstattet", "reimbursed"], "the part label's word, once");
+        let word = |text: &str| Literal { text: fold(text), phrase: false, amount: None };
+        let derived = |text: &str| {
+            let d = Derived::of(&word(text), &labels);
+            (d.reimbursed, d.reimbursement)
+        };
+        assert_eq!(derived("erstattet"), (true, false));
+        assert_eq!(derived("RUCKERSTATTUNG"), (false, true), "folded");
+        assert_eq!(derived("erstatt"), (true, true), "within either word");
+        assert_eq!(derived("Reimbursed"), (true, false), "English too");
+        assert_eq!(derived("reimbursement"), (false, true));
+        assert_eq!(derived("dinner"), (false, false));
+        // A part label with another form of the word (Italian "Rimborsato", "{amount} rimborsati").
+        let italian = Labels::of(&["Rimborsato", " rimborsati"], &["Rimborso"]);
+        assert!(Derived::of(&word("rimborsati"), &italian).reimbursed);
+        // English needs no second copy of its own words.
+        let english = crate::i18n::with_language(crate::i18n::Language::English, Labels::now);
+        assert_eq!((english.reimbursed, english.reimbursement), (vec!["reimbursed".to_owned()], vec!["reimbursement".to_owned()]));
+    }
+
     #[test]
     fn amounts_read_in_a_comma_budget() {
         let mut b = sample();
@@ -782,7 +922,7 @@ mod tests {
         let ids = |q: Value| run(&b, "", q).1.iter().map(|h| h.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(json!({"text": "72,40"})), ["mixed"]);
         assert_eq!(ids(json!({"text": "٧٢٫٤٠"})), ["mixed"]);
-        assert_eq!(ids(json!({"text": ">54,20"})), ["mixed"]);
+        assert_eq!(ids(json!({"text": ">54,20"})), ["mixed", "dinner", "hotel", "payback"]);
     }
 
     #[test]
