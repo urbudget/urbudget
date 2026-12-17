@@ -340,6 +340,9 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "widgetSnapshot" => encode(crate::widgets::snapshot_request(budget, p)?),
         // Whether The usual's subcategory still holds when its widget button is tapped (widgets.rs).
         "widgetUsualChild" => crate::widgets::usual_child_request(budget, p),
+        // What needs a category through the local day, and what needs attention (attention.rs).
+        "needsCategory" => encode(crate::attention::needs_category_request(budget, p)?),
+        "attention" => encode(crate::attention::attention_request(budget, p)?),
         // The tip a new budget is at today, for the card on Budget (guide.rs).
         "guideTip" => encode(crate::guide::tip(
             budget,
@@ -348,12 +351,15 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &optional::<Vec<String>>(p, "seen")?.unwrap_or_default(),
         )?),
         // How a number on Budget adds up: Unassigned, or a category's Available (guide/explain.rs).
-        // With `asOfDate` (today), day rules apply as on Budget: a loan minimum past due.
-        "guideExplain" => encode(crate::guide::explain::explain_on(
+        // `month` is the one shown, seen on `today` (or `asOfDate`, or a `context`); without a day,
+        // the device's local day.
+        "guideExplain" => encode(crate::guide::explain::explain(
             budget,
-            &required::<String>(p, "month")?,
+            &crate::calendar::CalculationContext::from_params(
+                &json!({"month": required::<String>(p, "month")?, "today": p.get("today"), "asOfDate": p.get("asOfDate"), "context": p.get("context")}),
+                Some(&crate::calendar::local_today()),
+            )?,
             &required::<crate::guide::explain::Subject>(p, "subject")?,
-            optional::<String>(p, "asOfDate")?.as_deref(),
         )?),
         // Which practice tasks the budget shows done (guide/practice.rs). `month` is today's.
         "guideTasks" => encode(crate::guide::practice::tasks(budget, &required::<String>(p, "month")?)?),

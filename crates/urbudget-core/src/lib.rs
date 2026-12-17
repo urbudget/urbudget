@@ -5,6 +5,7 @@
 //! portable data formats, merge rules, and SQLite persistence.
 pub mod accounts;
 pub mod ahead;
+pub mod attention;
 pub mod bank_csv;
 pub mod bank_import;
 pub mod bank_statement;
