@@ -177,11 +177,15 @@ fn reimbursements_give_each_envelope_the_same_back_with_or_without_children() {
         let ids = ["back-1", "pay-in"];
         assert_eq!(allocations(&x, &ids), allocations(&y, &ids), "{what}: grouped allocations");
         assert!(allocations(&x, &ids).get("food").is_some_and(|n| *n > 0), "{what}: Food gets money back");
-        assert_same_figures(what, &x, &y, &scope);
+        // Labeled and plain deposits differ in line count (one line per child), so per-line
+        // detail rows aren't compared between them; every financial figure is.
+        assert_same_outcomes(what, &x, &y, &scope);
         assert_same_figures(what, &x, &strip(&x), &scope);
         let id = if what == "new deposit" { "back-1" } else { "pay-in" };
         let (rx, ry) = (reimburse::reverse(x.clone(), id, "a4-receipt", None).unwrap(), reimburse::reverse(y.clone(), id, "a4-receipt", None).unwrap());
-        assert_same_figures(&format!("{what} reversed"), &rx, &ry, &scope);
+        // A carved deposit keeps its lines when unlinked (plan 8), so the same applies.
+        assert_same_outcomes(&format!("{what} reversed"), &rx, &ry, &scope);
+        assert_same_figures(&format!("{what} reversed"), &rx, &strip(&rx), &scope);
     }
 }
 

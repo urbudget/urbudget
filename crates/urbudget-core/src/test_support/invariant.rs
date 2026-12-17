@@ -306,6 +306,16 @@ pub fn assert_same_figures(name: &str, a: &Budget, b: &Budget, scope: &Scope) {
     assert!(differ.is_empty(), "{name}: definition or child metadata changed {differ:?}");
 }
 
+/// As `assert_same_figures`, without the line-level detail rows. For reimbursements the plan
+/// compares grouped category allocations and financial outcomes, since splitting a deposit by
+/// child changes its line count (plan section 11, "Accounting invariant").
+pub fn assert_same_outcomes(name: &str, a: &Budget, b: &Budget, scope: &Scope) {
+    let outcomes = |b: &Budget| figures(b, scope).into_iter().filter(|(k, _)| !k.starts_with("details/")).collect::<BTreeMap<_, _>>();
+    let (x, y) = (outcomes(a), outcomes(b));
+    let differ: Vec<&String> = x.keys().chain(y.keys()).collect::<BTreeSet<_>>().into_iter().filter(|k| x.get(*k) != y.get(*k)).collect();
+    assert!(differ.is_empty(), "{name}: definition or child metadata changed {differ:?}");
+}
+
 /// The accounting invariant for one budget: stripped, as given and with synthetic labels added,
 /// the figures are the same. Returns the figures, for a caller that also pins them.
 pub fn check(name: &str, b: &Budget) -> BTreeMap<String, String> {
