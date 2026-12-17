@@ -193,7 +193,7 @@ struct ReimburseSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { back in
-            Text([back.text("payee"), accountName(back.text("accountId")), Money.date(back.text("date")),
+            Text(amounts: [back.text("payee"), accountName(back.text("accountId")), Money.date(back.text("date")),
                   money(back.long("amount"), currency)].filter { !$0.isEmpty }.joined(separator: " · "))
         }
         .safeAreaInset(edge: .bottom) {
@@ -218,7 +218,7 @@ struct ReimburseSheet: View {
                     HStack(spacing: 8) {
                         Text(payee.isEmpty ? String(localized: "No payee") : payee).font(.body.weight(.semibold)).lineLimit(1)
                         Spacer(minLength: 8)
-                        Text(money(expense.long("amount"), currency)).figure(17, weight: .semibold).lineLimit(1).layoutPriority(1)
+                        Text(amounts: money(expense.long("amount"), currency)).figure(17, weight: .semibold).lineLimit(1).layoutPriority(1)
                     }
                     HStack(spacing: 6) {
                         TagChip(text: categoryLabel(expense))
@@ -256,7 +256,7 @@ struct ReimburseSheet: View {
                                 .frame(width: proxy.size.width * (spent > 0 ? min(1, CGFloat(reimbursed) / CGFloat(spent)) : 0))
                         }
                     }
-                Text("\(money(reimbursed, currency)) of \(money(spent, currency)) reimbursed")
+                Text(amounts: String(localized: "\(money(reimbursed, currency)) of \(money(spent, currency)) reimbursed"))
                     .font(.subheadline).monospacedDigit().foregroundStyle(Color.secondary)
             }
             .padding(.vertical, 4)
@@ -270,7 +270,7 @@ struct ReimburseSheet: View {
                             .font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    Text(Money.plus(back.long("amount"), currency: currency))
+                    Text(amounts: Money.plus(back.long("amount"), currency: currency))
                         .monospacedDigit().fontWeight(.semibold).foregroundStyle(Color.urPositive).lineLimit(1).layoutPriority(1)
                 }
                 .accessibilityElement(children: .combine)
@@ -327,11 +327,11 @@ struct ReimburseSheet: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                     }
-                    .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
+                    .accessibilityLabel(Text("Amount, \(pad.spoken(currency)). Edit amount"))
                 }
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
             } else {
-                Text(Money.plus(remaining, currency: currency))
+                Text(amounts: Money.plus(remaining, currency: currency))
                     .font(.system(size: 42, weight: .heavy)).monospacedDigit()
                     .foregroundStyle(Color.urPositive)
                     .lineLimit(1).minimumScaleFactor(0.5)
@@ -342,9 +342,9 @@ struct ReimburseSheet: View {
             if partial {
                 PadReader {
                     if let typed = pad.cents, typed > remaining {
-                        Text("That's more than the \(money(remaining, currency)) left to reimburse.").foregroundStyle(Color.urNegative)
+                        Text(amounts: String(localized: "That's more than the \(money(remaining, currency)) left to reimburse.")).foregroundStyle(Color.urNegative)
                     } else if let typed = pad.cents, typed > 0, typed < remaining {
-                        Text("\(money(remaining - typed, currency)) left to reimburse after this")
+                        Text(amounts: String(localized: "\(money(remaining - typed, currency)) left to reimburse after this"))
                     }
                 }
             }
@@ -378,7 +378,7 @@ struct ReimburseSheet: View {
                         // How much of a part it covers follows the keypad.
                         PadReader {
                             if chosen.long("free") < amount {
-                                Text("This deposit covers \(money(chosen.long("free"), currency)) of it.").foregroundStyle(Color.urWarning)
+                                Text(amounts: String(localized: "This deposit covers \(money(chosen.long("free"), currency)) of it.")).foregroundStyle(Color.urWarning)
                             }
                         }
                     }
@@ -447,10 +447,10 @@ struct ReimburseSheet: View {
                         Text(deposit.text("payee").isEmpty ? String(localized: "No payee") : deposit.text("payee")).foregroundStyle(Color.primary).lineLimit(1)
                         if deposit.flag("exact") { TagChip(text: String(localized: "Match"), positive: true) }
                     }
-                    Text(detail.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+                    Text(amounts: detail.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(Money.plus(deposit.long("amount"), currency: currency))
+                Text(amounts: Money.plus(deposit.long("amount"), currency: currency))
                     .monospacedDigit().fontWeight(.semibold).foregroundStyle(Color.urPositive).lineLimit(1).layoutPriority(1)
             }
         }

@@ -299,7 +299,7 @@ private struct PayeeEditor: View {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(original).font(.title2.bold())
-                            Text(usageLine(currency))
+                            Text(amounts: usageLine(currency))
                                 .font(.subheadline).foregroundStyle(Color.secondary).monospacedDigit()
                         }
                         .listRowBackground(Color.clear)
@@ -415,7 +415,7 @@ private struct PayeeEditor: View {
                 Text([account, category].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
             }
             Spacer()
-            Text(money(line.amount, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).foregroundStyle(line.amount > 0 ? Color.urPositive : .primary)
+            Text(amounts: money(line.amount, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).foregroundStyle(line.amount > 0 ? Color.urPositive : .primary)
         }
     }
 
