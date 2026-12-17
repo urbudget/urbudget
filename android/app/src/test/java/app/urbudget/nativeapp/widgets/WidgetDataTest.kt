@@ -552,6 +552,58 @@ class WidgetDataTest {
         assertEquals(listOf("Mobile plan", "Salary", "Rent"), more().due(today).map { it.payee })
     }
 
+    // Brief 09 wave 2 (Requests 48, 49, 35, 36)
+
+    /** A loan's bills, The usual's and Recent's subcategory and a loan's envelope are read; an earlier app's file, or one restored from an older backup, still reads without them. */
+    @Test fun loanBillsSubcategoriesAndLoanEnvelopesAreReadAndEarlierFilesStillAre() {
+        fun loanBill(schedule: String?, status: String, short: Long) = JSONObject().put("date", "2026-12-20").put("dueDate", "2026-12-20").put("payee", "Car loan")
+            .put("amount", 10000).put("categoryId", "auto").put("categoryName", "Auto").put("status", status).put("short", short)
+            .put("fundingStatus", status).put("shortfall", short).put("loanAccountId", "car").apply { schedule?.let { put("scheduleId", it) } }
+        val d = more { json ->
+            json.put("upcoming", JSONArray().put(loanBill(null, "funded", 0)).put(loanBill("car-transfer", "short", 4000)).put(dueBill("2026-12-18", "2026-12-18")))
+            json.getJSONArray("usuals").getJSONObject(0).put("subcategoryId", "sc-beans").put("subcategoryName", "Beans")
+            json.getJSONArray("recent").getJSONObject(0).put("subcategoryName", "Beans")
+            val categories = json.getJSONArray("categories")
+            (0 until categories.length()).map(categories::getJSONObject).first { it.getString("id") == "dining" }.put("loan", true)
+        }
+        val (plan, linked, ordinary) = d.upcoming
+        assertEquals(Pair("", "car"), Pair(plan.scheduleId, plan.loanAccountId))
+        // A plan's own payment opens its loan, Scheduled doesn't list it; a short one opens Assign; the rest Scheduled.
+        assertEquals(AppLink.Account("car"), plan.link)
+        assertEquals(AppLink.Assign("auto", 4000), linked.link)
+        assertNull(ordinary.loanAccountId)
+        assertEquals(AppLink.Scheduled, ordinary.link)
+        assertEquals(WidgetUsual("Corner Café", 475, "checking", "coffee", "Coffee", 9, "sc-beans", "Beans"), d.usuals.single())
+        assertEquals("Beans", d.recent[0].subcategoryName)
+        // The loan's envelope has no share for the day and isn't in Safe to spend unless chosen by name.
+        val dining = d.category("dining")!!
+        assertTrue(dining.loan)
+        assertNull(d.daily(dining, today))
+        assertEquals(listOf("groceries", "coffee"), d.safeCategories().map { it.id })
+        assertEquals(listOf("dining"), d.safeCategories(SafeChoice(SafeChoice.CHOSEN, listOf("dining"))).map { it.id })
+        assertFalse(d.safeCategories(SafeChoice(SafeChoice.GROUP, group = "Everyday")).any { it.id == "dining" })
+        // Nor is it Left to spend's own pick (dining was spent from most this week), though it may be chosen.
+        assertEquals("dining", more().leftToSpend(null)!!.id)
+        assertEquals("groceries", d.leftToSpend(null)!!.id)
+        assertEquals("dining", d.leftToSpend("dining")!!.id)
+        // An earlier app's file: none of it, and what it had reads as before.
+        val earlier = more()
+        assertNull(earlier.usuals.single().subcategoryId)
+        assertNull(earlier.recent[0].subcategoryName)
+        assertFalse(earlier.categories.any { it.loan })
+        assertEquals(9600L / 15, earlier.daily(earlier.category("dining")!!, today))
+        assertEquals(listOf("groceries", "dining", "coffee"), earlier.safeCategories().map { it.id })
+    }
+
+    @Test fun theUsualsButtonCarriesTheSubcategoryItShowed() {
+        val usual = WidgetUsual("Corner Café", 475, "checking", "coffee", "Coffee", 9, "sc-beans", "Beans")
+        val shown = UsualAddAction.parameters(usual)
+        assertEquals(listOf("Corner Café", "checking", "coffee", "sc-beans"),
+            listOf(shown[UsualAddAction.Payee], shown[UsualAddAction.Account], shown[UsualAddAction.Category], shown[UsualAddAction.Subcategory]))
+        assertEquals(475L, shown[UsualAddAction.Amount])
+        assertNull(UsualAddAction.parameters(usual.copy(subcategoryId = null))[UsualAddAction.Subcategory])
+    }
+
     @Test fun theKeypadsDigitsComeInFromTheRightAsCents() {
         var text = ""
         listOf("1", "2", "5", "0").forEach { text = KeypadText.press(it, text) }

@@ -53,6 +53,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import app.urbudget.nativeapp.MainActivity
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.isolate
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as DayStyle
@@ -109,6 +110,10 @@ internal class WidgetWords(context: Context, val language: String, private val f
     fun month(month: String): String = runCatching { java.time.YearMonth.parse(month).format(DateTimeFormatter.ofPattern("LLLL", locale)) }.getOrDefault(month)
     /** A name the person wrote, kept in its own direction inside Arabic. */
     fun own(text: String): String = if (rtl && text.any { Character.getDirectionality(it) == Character.DIRECTIONALITY_LEFT_TO_RIGHT }) "\u2068$text\u2069" else text
+
+    /** A category with its subcategory as the app writes it ("Food & Drinks › Coffee", subcategoryPath's words) in the widget's language; the category alone without one. */
+    fun path(category: String, subcategory: String?): String =
+        subcategory?.takeIf { it.isNotEmpty() }?.let { get(R.string.subcategory_path, isolate(category), isolate(it)) } ?: own(category)
 }
 
 /**
