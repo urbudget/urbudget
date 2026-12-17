@@ -1,0 +1,215 @@
+import XCTest
+@testable import UrBudget
+
+/// Brief 06 (Request 36) on the engine the phone runs: the payoff fixture's quotes, plans and
+/// comparison replayed through NativeCore with their exact cents (shared/fixtures/loan-payoff.json,
+/// which Rust, the desktop and Android read too), the sentences the screens build from a quote, and
+/// one plan saved the way LoanPlanForm saves it.
+final class LoanPayoffTests: XCTestCase {
+    private func fixture() throws -> JSON {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "loan-payoff", withExtension: "json"))
+        return try JSON.parse(Data(contentsOf: url))
+    }
+
+    override func setUp() {
+        super.setUp()
+        Money.configure(budget: ["currency": "USD", "dateFormat": "iso", "numberFormat": ["decimal": ".", "group": ",", "symbol": "none"]])
+    }
+
+    override func tearDown() {
+        Money.configure(budget: ["currency": "SAR"])
+        super.tearDown()
+    }
+
+    /// A case's budget: the fixture's, with the case's plan merged in, its schedules and transactions.
+    private func budget(_ f: JSON, _ c: JSON) -> JSON {
+        var b = f["budget"]
+        if c["plan"].isObject {
+            var loans = b["loans"].array
+            var plan = loans[0]["payoffPlan"]
+            for (key, value) in c["plan"].object { plan[key] = value }
+            plan = .object(plan.object.filter { !$0.value.isNull })
+            loans[0]["payoffPlan"] = plan
+            b["loans"] = .array(loans)
+        }
+        if !c["schedules"].array.isEmpty { b["schedules"] = .array(c["schedules"].array.map { f["schedules"][$0.string] }) }
+        if !c["transactions"].array.isEmpty { b["transactions"] = .array(b["transactions"].array + c["transactions"].array) }
+        return b
+    }
+
+    /// The value at a JSON pointer ("/quote/estimate/payoffDate"), null when it's absent.
+    private func pointer(_ value: JSON, _ path: String) -> JSON {
+        path.split(separator: "/", omittingEmptySubsequences: true).reduce(value) { node, part in
+            if case .array(let list) = node { return Int(part).flatMap { $0 < list.count ? list[$0] : nil } ?? .null }
+            return node.isObject && node.has(String(part)) ? node[String(part)] : .null
+        }
+    }
+
+    private func check(_ name: String, _ what: String, _ value: JSON, _ expect: JSON) {
+        for (path, want) in expect.object {
+            let got = pointer(value, path)
+            // Whole numbers may come back as either; compare the money as integers.
+            if case .int = want { XCTAssertEqual(got.int, want.int, "\(name): \(what) \(path)") } else { XCTAssertEqual(got, want, "\(name): \(what) \(path)") }
+        }
+    }
+
+    func testEveryPayoffCaseGivesItsExactCentsOnThePhone() throws {
+        let f = try fixture()
+        let cases = f["cases"].array
+        XCTAssertEqual(cases.count, 13)
+        for c in cases {
+            let name = c.text("name")
+            var b = budget(f, c)
+            for step in c["steps"].array {
+                let method = step.text("method")
+                if step.flag("fails") {
+                    XCTAssertThrowsError(try NativeCore.engine(method, budget: b, params: step["params"]), "\(name): \(method) should be refused")
+                } else {
+                    b = try NativeCore.engine(method, budget: b, params: step["params"])
+                }
+            }
+            let read = try NativeCore.engine(c.text("method"), budget: b, params: c["params"])
+            check(name, c.text("method"), read, c["expect"])
+            check(name, "budget", b, c["expectBudget"])
+        }
+    }
+
+    /// What the register card, the editor and Budget say from a quote: "Paid off" only for a
+    /// confirmed payoff, the estimate's month otherwise, "—" without one.
+    func testTheScreensWordTheQuoteAndNeverGuessAPayoff() throws {
+        let f = try fixture()
+        let minimum = try NativeCore.engine("loanSummary", budget: f["budget"], params: ["accountId": "car", "asOfDate": "2026-12-17"])
+        XCTAssertEqual(LoanQuote.payoff(minimum), Dates.shortMonthLabel("2030-02"))
+        XCTAssertEqual(LoanQuote.interest(minimum, "USD"), money(119_675, "USD"))
+        XCTAssertEqual(LoanQuote.payment(minimum, terms: nil, plan: nil), 35_000)
+        XCTAssertEqual(LoanQuote.installment(minimum["firstOpen"], "USD"), "Next: \(money(35_000, "USD")) due \(Money.date("2027-01-20")).")
+
+        let credit = try XCTUnwrap(f["cases"].array.first { $0.text("name").hasPrefix("Payoff with a balance credit") })
+        let paid = try NativeCore.engine("loanSummary", budget: budget(f, credit), params: ["accountId": "car", "asOfDate": "2026-12-17"])
+        XCTAssertEqual(LoanQuote.payoff(paid), String(localized: "Paid off"))
+        XCTAssertEqual(paid.long("owed"), -50_000)
+
+        // Without an estimate and not paid off: nothing is guessed.
+        XCTAssertEqual(LoanQuote.payoff(["unavailable": "notAmortizing"]), "—")
+        XCTAssertEqual(LoanQuote.interest(["unavailable": "notAmortizing"], "USD"), "—")
+        XCTAssertEqual(LoanQuote.unavailable("infeasible"), "No payment pays it off by that date.")
+
+        // Late, part paid and waived are each said apart.
+        let open: JSON = ["dueDate": "2027-01-20", "required": 35_000, "waived": 0, "creditedRequired": 10_000, "status": "partial", "overdue": false]
+        XCTAssertEqual(LoanQuote.installment(open, "USD"), "\(money(25_000, "USD")) still to pay by \(Money.date("2027-01-20")).")
+        XCTAssertEqual(LoanQuote.installment(open.with("overdue", true), "USD"), "Late: \(money(25_000, "USD")) was due \(Money.date("2027-01-20")).")
+        XCTAssertEqual(LoanQuote.installment(open.with("status", "skipped"), "USD"), "The installment due \(Money.date("2027-01-20")) is waived.")
+        XCTAssertEqual(LoanQuote.installment(open.with("status", "covered"), "USD"), "The installment due \(Money.date("2027-01-20")) is paid.")
+
+        // Brief 07's funding: shown only once the engine fills it.
+        XCTAssertNil(LoanQuote.funding(["funded": .null, "remaining": .null], "USD"))
+        XCTAssertEqual(LoanQuote.funding(["funded": 20_000, "remaining": 15_000], "USD"), "\(money(20_000, "USD")) set aside · \(money(15_000, "USD")) still needed")
+    }
+
+    /// The reservations a loan shows are its installments' and its linked transfer's, and no other loan's.
+    func testALoanShowsOnlyItsOwnReservations() {
+        let reply: JSON = ["items": [
+            ["key": ["kind": "loan", "loanAccountId": "car", "dueDate": "2027-01-20"], "dueDate": "2027-01-20", "remaining": 35_000, "reserved": 35_000, "status": "funded"],
+            ["key": ["kind": "loan", "loanAccountId": "bike", "dueDate": "2027-01-05"], "dueDate": "2027-01-05", "remaining": 15_000, "reserved": 0, "status": "short"],
+            ["key": ["kind": "schedule", "scheduleId": "car-transfer", "dueDate": "2027-01-18"], "dueDate": "2027-01-18", "remaining": 35_000, "reserved": 10_000, "status": "short", "shortfall": 25_000],
+        ]]
+        let plan: JSON = ["linkedScheduleId": "car-transfer"]
+        let mine = LoanQuote.reservations(reply, accountId: "car", plan: plan)
+        XCTAssertEqual(mine.map { $0.text("dueDate") }, ["2027-01-20", "2027-01-18"])
+        XCTAssertEqual(LoanQuote.reservation(mine[1], "USD"), "\(Money.date("2027-01-18")): \(money(25_000, "USD")) short of \(money(35_000, "USD"))")
+        XCTAssertEqual(LoanQuote.reservations(reply, accountId: "car", plan: nil).count, 1)
+        XCTAssertEqual(LoanQuote.reservationsThrough("2026-12-17"), "2027-02-28")
+    }
+
+    /// The plan form's save, as LoanPlanForm sends it: the setup's suggested date, the draft, and
+    /// the exact funding set the setup read showed. Without that set the engine refuses it.
+    func testAPlanIsSavedWithTheFundingSetItsSetupShowed() throws {
+        let f = try fixture()
+        var b = f["budget"]
+        let setup = try NativeCore.engine("loanPlanSetup", budget: b, params: ["accountId": "bike", "asOfDate": "2026-12-17"])
+        let suggestion = setup["suggestion"]
+        XCTAssertEqual(suggestion.text("firstDueDate"), "2027-01-01")
+        XCTAssertTrue(suggestion.flag("approximate"))
+        let draft = LoanQuote.draft(base: nil, firstDueDate: suggestion.text("firstDueDate"), dueDay: suggestion.long("dueDay"), mode: "required",
+                                    acceptedMonthly: setup.long("monthlyPayment"), payoffBy: "2029-01-01", fund: true, source: "cash",
+                                    linkedScheduleId: nil, firstScheduleDate: nil)
+        XCTAssertEqual(draft, ["version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-01", "dueDay": 1, "mode": "required",
+                               "acceptedMonthly": 15_000, "fundFromCategory": true, "sourceAccountId": "cash"], "a payoff date only for a deadline")
+        let changes = try NativeCore.engine("loanPlanSetup", budget: b, params: ["accountId": "bike", "asOfDate": "2026-12-17", "plan": draft])
+        let funding = changes.rows("funding")
+        XCTAssertEqual(funding.map { $0["after"] }, [["bike", "car"]])
+        XCTAssertEqual(funding[0].rows("members").map { $0.text("name") }, ["Bike loan", "Car loan"], "each loan the shared category funds, by name")
+
+        XCTAssertThrowsError(try NativeCore.engine("loanSavePlan", budget: b, params: LoanQuote.saveParams(accountId: "bike", plan: draft, funding: [])))
+        b = try NativeCore.engine("loanSavePlan", budget: b, params: LoanQuote.saveParams(accountId: "bike", plan: draft, funding: funding))
+        XCTAssertEqual(LoanQuote.plan(b, "bike"), draft)
+        XCTAssertEqual(b.row("categories", id: "auto")?["goal"]["loanAccountIds"], ["bike", "car"])
+
+        // Removing it releases the funding the same way: the set with this loan taken out.
+        var released = draft
+        released["fundFromCategory"] = false
+        let release = try NativeCore.engine("loanPlanSetup", budget: b, params: ["accountId": "bike", "asOfDate": "2026-12-17", "plan": released])
+        b = try NativeCore.engine("loanSavePlan", budget: b, params: LoanQuote.saveParams(accountId: "bike", plan: nil, funding: release.rows("funding")))
+        XCTAssertNil(LoanQuote.plan(b, "bike"))
+        XCTAssertEqual(b.row("categories", id: "auto")?["goal"]["loanAccountIds"], ["car"])
+
+        // An edited plan keeps what this app doesn't know of, and never moves its first month later.
+        let edited = LoanQuote.draft(base: ["effectiveMonth": "2027-01", "note": "kept", "payoffBy": "2029-01-01"], firstDueDate: "2027-03-31", dueDay: 31,
+                                     mode: "monthly", acceptedMonthly: 20_000, payoffBy: "2029-01-01", fund: false, source: nil, linkedScheduleId: nil, firstScheduleDate: nil)
+        XCTAssertEqual(edited["effectiveMonth"], "2027-01")
+        XCTAssertEqual(edited["dueDay"], 31)
+        XCTAssertEqual(edited["note"], "kept")
+        XCTAssertFalse(edited.has("payoffBy"))
+    }
+
+    /// A planned payment goes through loanRecordPayment with its choices; its category is for the
+    /// payment only, and the register offers its lines for review.
+    func testAPlannedPaymentIsRecordedWithItsChoicesAndItsLinesCanBeReviewed() throws {
+        let f = try fixture()
+        var b = f["budget"]
+        // A matched or itemized payment is entered when it's paid (loan_writes.rs): today, not ahead.
+        let params = LoanPayment.params(id: "pay-1", loan: "car", from: "cash", amount: 40_000, date: "2026-12-17", today: "2026-12-17",
+                                        category: "fun", match: "principal")
+        XCTAssertEqual(params["match"], "principal")
+        XCTAssertFalse(params.has("costs"))
+        let preview = try NativeCore.engine("loanPaymentPreview", budget: b, params: LoanQuote.ask("car", today: "2026-12-17",
+            ["amount": 40_000, "date": "2026-12-17", "id": "pay-1", "from": "cash", "match": "principal"]))
+        XCTAssertEqual(preview["payment"]["applied"].long("principal"), 40_000)
+        b = try NativeCore.engine("loanRecordPayment", budget: b, params: params)
+        let paid = try XCTUnwrap(b.row("transactions", id: "pay-1"))
+        XCTAssertEqual(LoanQuote.entry(b, "car")?.text("categoryId"), "auto", "the plan keeps its own category")
+        XCTAssertEqual(LoanQuote.plannedLoanPaid(b, paid), "car")
+        XCTAssertNil(LoanQuote.plannedLoanPaid(b, paid.with("transferAccountId", "bike")), "the bike has no plan")
+
+        // Its lines, as the payment-lines sheet asks for them.
+        let sheet = try NativeCore.engine("loanReshapeSetup", budget: b, params: ["loanAccountId": "car", "transactionId": "pay-1", "asOfDate": "2026-12-17"])
+        XCTAssertEqual(sheet.text("shape"), "split")
+        XCTAssertEqual(sheet.long("gross"), 40_000)
+
+        // Costs paid with it are their own line.
+        let costs = LoanPayment.params(id: "pay-2", loan: "car", from: "cash", amount: 35_000, date: "2026-12-17", today: "2026-12-17",
+                                       category: "auto", cost: 6_000, component: "interest")
+        XCTAssertEqual(costs["costs"], [["component": "interest", "amount": 6_000]])
+    }
+
+    /// The comparison reads only: the same two debts in both orders, with the minimums-only total.
+    func testTheComparisonOrdersTheDebtsAndChangesNothing() throws {
+        let f = try fixture()
+        let b = f["budget"]
+        let read = try NativeCore.engine("loanCompare", budget: b, params: ["asOfDate": "2026-12-17", "limit": 60_000, "strategy": "highestRate"])
+        XCTAssertEqual(read["order"], ["car", "bike"])
+        XCTAssertEqual(read["total"].long("interest"), 103_344)
+        XCTAssertEqual(read["minimumsOnly"].long("interest"), 133_570)
+        let smallest = try NativeCore.engine("loanCompare", budget: b, params: ["asOfDate": "2026-12-17", "limit": 60_000, "strategy": "smallestBalance"])
+        XCTAssertEqual(smallest["order"], ["bike", "car"])
+    }
+}
+
+private extension JSON {
+    /// A copy with one key set.
+    func with(_ key: String, _ value: JSON) -> JSON {
+        var copy = self
+        copy[key] = value
+        return copy
+    }
+}

@@ -355,6 +355,8 @@ struct TransactionsList: View {
     /// The spending whose money back is being recorded (ReimburseSheet).
     @State private var reimbursing: String?
     @State private var loanFor: String?
+    /// A planned loan payment whose lines to review (LoanReshapeSheet, brief 06).
+    @State private var reshaping: LoanReshapeRequest?
     /// A loan whose payment is being recorded, from its register's loan card.
     @State private var recordingLoan: String?
     @State private var editingSchedule: IdentifiedJSON?
@@ -576,8 +578,9 @@ struct TransactionsList: View {
             .navigationDestination(item: $jump) { TransactionsList(target: $0) }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
             .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
             .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
+            .sheet(item: $reshaping) { LoanReshapeSheet(request: $0) }
             .sheet(item: $editingSchedule) { ScheduleEditor(schedule: $0.value) }
             .sheet(isPresented: $importing) { BankFileImportView(account: target.account) }
             .assistant($asking)
@@ -978,6 +981,12 @@ struct TransactionsList: View {
             if line.transfer, line.otherAccount != target.account, let other = store.budget?.row("accounts", id: line.otherAccount) {
                 Button { jump = RegisterTarget(account: line.otherAccount) } label: {
                     Label("Go to \(other.text("name"))", systemImage: "arrow.forward.circle")
+                }
+            }
+            // A planned loan payment's lines change shape only on its review sheet (brief 06, L07).
+            if let t = store.budget?.row("transactions", id: line.id), let loan = LoanQuote.plannedLoanPaid(store.budget, t) {
+                Button { reshaping = LoanReshapeRequest(transactionId: line.id, loanAccountId: loan) } label: {
+                    Label("Review payment lines…", systemImage: "building.columns")
                 }
             }
             Button { bulk([line.id], "duplicate", done: String(localized: "Duplicated \(line.payee).")) } label: {
@@ -1619,15 +1628,16 @@ private struct AccountSummary: View {
 
 /// Where a loan stands, in its register's card (Android's LoanHeader): what's owed, the rate and
 /// payment, when it's paid off and the interest still to pay, with Record payment and its details
-/// and planner. A loan account without details asks for them instead.
+/// and planner. A loan account without details asks for them instead. Every figure is the
+/// engine's quote for today (loanSummary, brief 06), the same the loan editor and Budget show.
 private struct RegisterLoanCard: View {
     @Environment(BudgetStore.self) private var store
     var account: JSON
     var balance: Int64
     var details: () -> Void
     var record: () -> Void
-    /// When it's paid off and the interest on the way, kept per loan: the card opens on them, and
-    /// after a change rolls to the new ones rather than blanking to "—" each time.
+    /// The loan's quote, kept per loan: the card opens on it, and after a change rolls to the new
+    /// one rather than blanking to "—" each time.
     @State private var projection = Loaded<JSON?>()
 
     private var accountId: String { account.text("id") }
@@ -1635,8 +1645,8 @@ private struct RegisterLoanCard: View {
     private var owed: Int64 { max(0, -balance) }
     private var archived: Bool { account.flag("archived") }
     private var type: String { AccountTypes.infer(account, balance: balance) }
-    /// What the projection is worked out from: a change to any of it asks again.
-    private var key: String { "\(owed)|\(terms.map { "\($0)" } ?? "")|\(store.version)" }
+    /// What the quote is read for: the budget's version (the day is DayVersion's).
+    private var key: Int { store.version }
 
     var body: some View {
         if let terms {
@@ -1649,24 +1659,39 @@ private struct RegisterLoanCard: View {
     private func facts(_ terms: JSON) -> some View {
         let currency = store.currency
         let month = String(Dates.today.prefix(7))
-        let plan = projection.value ?? nil
-        let payoff = owed == 0 ? String(localized: "Paid off") : plan.map { Dates.shortMonthLabel(String($0.text("payoffDate").prefix(7))) } ?? "—"
-        let interest = owed == 0 ? money(0, currency) : plan.map { money($0.long("totalInterest"), currency) } ?? "—"
+        let quote = projection.value ?? nil
+        let plan = terms["payoffPlan"].isObject ? terms["payoffPlan"] : nil
+        let paidOff = quote?.text("unavailable") == "paidOff"
+        let owedNow = quote.map { $0.long("owed") } ?? -balance
         return VStack(alignment: .leading, spacing: 12) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
-                    Figure(label: String(localized: "Owed"), value: money(owed, currency))
+                    Figure(label: String(localized: "Owed"), value: money(max(0, owedNow), currency))
                     Figure(label: String(localized: "Rate"), value: "\(LoanMath.rateText(LoanMath.rateIn(terms, month: month), decimal: Money.decimalMark()))%")
-                    Figure(label: String(localized: "Payment"), value: money(terms.long("monthlyPayment"), currency))
+                    Figure(label: String(localized: "Payment"), value: money(LoanQuote.payment(quote, terms: terms, plan: plan), currency))
                 }
                 GridRow {
-                    Figure(label: String(localized: "Paid off"), value: payoff)
-                    Figure(label: String(localized: "Interest to pay"), value: interest).gridCellColumns(2)
+                    Figure(label: String(localized: "Paid off"), value: quote == nil ? "—" : LoanQuote.payoff(quote))
+                    Figure(label: String(localized: "Interest to pay"), value: LoanQuote.interest(quote, currency)).gridCellColumns(2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentTransition(.numericText())
             .accessibilityElement(children: .combine)
+            if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject, !paidOff {
+                let open = quote["firstOpen"]
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
+                    if let funding = LoanQuote.funding(quote, currency) { Text(funding).foregroundStyle(Color.secondary) }
+                }
+                .font(.footnote)
+            }
+            if paidOff && owedNow < 0 {
+                Text("\(money(-owedNow, currency)) more was paid than owed: a credit on this loan.").font(.footnote)
+            }
+            if let quote, !quote.rows("repairs").isEmpty || !quote.rows("reviews").isEmpty {
+                Label("Needs a look: open Loan details & payoff.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Color.urWarning)
+            }
             if owed > 0 && !archived {
                 Button(action: record) { Label("Record payment", systemImage: "banknote").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
@@ -1706,13 +1731,9 @@ private struct RegisterLoanCard: View {
         .background(Color.groupedBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    /// When it's paid off at its payment, and the interest on the way, from the shared engine.
+    /// The loan's quote for today from the shared engine (loanSummary).
     private func project(_ terms: JSON) async -> JSON? {
-        guard owed > 0, let budget = store.budget else { return nil }
-        let id = accountId
-        let today = Dates.today
-        let start = await Task.detached(priority: .utility) { LoanMath.nextPayment(budget, accountId: id, today: today) }.value
-        return try? await store.planningPure("loanProjection", ["balance": .int(owed), "terms": terms, "start": .string(start)])
+        try? await store.query("loanSummary", LoanQuote.ask(accountId))
     }
 }
 

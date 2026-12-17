@@ -195,42 +195,8 @@ enum LoanMath {
         return String(localized: "\(rest) months", locale: .app)
     }
 
-    /// Whether a transaction pays money into the loan account (Planning.tsx's paysInto).
-    static func paysInto(_ t: JSON, _ accountId: String) -> Bool {
-        if t.text("transferAccountId") == accountId && t.long("amount") < 0 { return true }
-        if t.rows("splits").contains(where: { $0.text("transferAccountId") == accountId && $0.long("amount") < 0 }) { return true }
-        return t.text("accountId") == accountId && t.long("amount") > 0 && !t.text("transferAccountId").isEmpty
-    }
-
-    /// When the next payment falls, for projections: the 1st of next month once this month's
-    /// payment is in (its interest is charged), else today (Planning.tsx's nextPayment).
-    static func nextPayment(_ budget: JSON, accountId: String, today: String) -> String {
-        let month = String(today.prefix(7))
-        let paid = budget.rows("transactions").contains { t in
-            let date = t.text("date")
-            return date.hasPrefix(month) && date <= today && paysInto(t, accountId)
-        }
-        return paid ? Dates.addMonths(month, 1) + "-01" : today
-    }
-
-    /// This month's payments into the loan that came without its interest: a transfer entered
-    /// before the loan had details, say. Empty once the month's interest is in.
-    static func paymentsWithoutInterest(_ budget: JSON, accountId: String, today: String) -> [JSON] {
-        let month = String(today.prefix(7))
-        let transactions = budget.rows("transactions")
-        let charged = transactions.contains { t in
-            t.text("id") == "loan-interest:\(accountId):\(month)"
-                || t.text("accountId") == accountId && t.text("date").hasPrefix(month)
-                && (t.flag("loanInterest") || t["source"].text("debt_transaction_type") == "interest"
-                    // The app's copy leaves an import's `source` in the store; YNAB's interest keeps its name.
-                    || t.flag("hasImportSource") && t.text("payee") == "Loan interest")
-        }
-        if charged { return [] }
-        return transactions.filter { t in
-            let date = t.text("date")
-            return date.hasPrefix(month) && date <= today && paysInto(t, accountId)
-        }
-    }
+    // When the next payment falls, and which payments came without their interest, are the
+    // engine's (loanSummary's quote and loanUncharged, brief 06), never worked out here.
 
     /// The account a loan payment comes from by default: the one that paid this loan last, else a
     /// checking account, then the one with the most in it (LoanPayment.tsx).
@@ -501,11 +467,6 @@ extension BudgetStore {
                 try transform(&budget)
             }, then: commands))
         }
-    }
-
-    /// An engine request that needs no budget (loan projections), off the main thread.
-    nonisolated func planningPure(_ method: String, _ params: JSON) async throws -> JSON {
-        try await Task.detached(priority: .userInitiated) { try NativeCore.engine(method, params: params) }.value
     }
 
     /// Accounts' balances from the published figures.

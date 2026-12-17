@@ -1079,7 +1079,7 @@ private struct ReportBalanceSheetBody: View {
                                     NavigationLink(value: ReportNav.security(ReportSecurityLink(detail: detail, accounts: child.positionAccount.map { Set([$0]) }))) {
                                         ReportFigureRowView(row: child)
                                     }
-                                } else { ReportFigureRowView(row: child) }
+                                } else { ReportLoanAwareRow(row: child) }
                             }
                         } label: {
                             VStack {
@@ -1119,6 +1119,48 @@ private struct ReportBalanceSheetBody: View {
             }
         }
         if let cash = model.cash { ReportFigureCardSection(card: cash) { EmptyView() } }
+    }
+}
+
+/// A Balance sheet line (brief 06, from 08's open item; Wealth.tsx's "Open in register"): a loan's
+/// own line opens its register, and holding it offers the loan's details and payoff, and Record
+/// payment, as Accounts and the register do. Any other line is shown as it is.
+private struct ReportLoanAwareRow: View {
+    @Environment(BudgetStore.self) private var store
+    var row: ReportFigureRow
+    @State private var opening: String?
+    @State private var paying = false
+
+    /// The loan account the line is: an account's whole line ("a:" and its ID), never its margin.
+    private var loanId: String? {
+        guard row.key.hasPrefix("a:"), !row.key.hasSuffix(":margin"), let budget = store.budget else { return nil }
+        let id = String(row.key.dropFirst(2))
+        guard let account = budget.row("accounts", id: id) else { return nil }
+        let balance = store.planningBalance(id) ?? account.long("openingBalance")
+        return LoanMath.hasLoan(account, balance: balance, saved: Set(budget.rows("loans").map { $0.text("accountId") })) ? id : nil
+    }
+
+    var body: some View {
+        if let id = loanId, let account = store.budget?.row("accounts", id: id) {
+            let terms = LoanQuote.entry(store.budget, id)
+            let owed = max(0, -(store.planningBalance(id) ?? account.long("openingBalance")))
+            NavigationLink { TransactionsList(target: RegisterTarget(account: id)) } label: { ReportFigureRowView(row: row) }
+                .accessibilityHint("Opens the loan's register")
+                .contextMenu {
+                    Button { opening = id } label: { Label("Loan details & payoff", systemImage: "percent") }
+                    if terms != nil && owed > 0 && !account.flag("archived") {
+                        Button { paying = true } label: { Label("Record payment", systemImage: "banknote") }
+                    }
+                }
+                .sheet(item: Binding(get: { opening.map { IdentifiedText(value: $0) } }, set: { opening = $0?.value })) {
+                    LoanEditor(opening: $0.value, budget: store.budget)
+                }
+                .sheet(isPresented: $paying) {
+                    if let terms { LoanPaymentSheet(account: account, terms: terms) }
+                }
+        } else {
+            ReportFigureRowView(row: row)
+        }
     }
 }
 
