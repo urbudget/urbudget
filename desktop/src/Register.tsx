@@ -52,7 +52,6 @@ import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
 import { lineBudgetAmount, unassignedLine } from "./accounting";
 import { ReimburseForm } from "./Reimburse";
 import { paysBack, reimbursable, reimbursedOf } from "./reimbursements";
-import { subcategoryIndex } from "./categories";
 import { keyLabel } from "./platform";
 import {
   scheduledAhead,

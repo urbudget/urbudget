@@ -812,7 +812,7 @@ class ReportMathTest {
         val all = drillFromDetails(items, budget, ctx, "2026-10-01", "2026-10-31", emptySet())
         assertEquals("55.00", all.figure)
         assertEquals("3", all.count)
-        assertTrue(all.lines.any { it.detail.endsWith("Food & Drinks › Coffee") })
+        assertTrue(all.lines.any { it.detail.endsWith(subcategoryPath("Food & Drinks", "Coffee")) })
         assertTrue(all.lines.any { it.detail.endsWith("Food & Drinks") })
         for ((choice, figure, keys) in listOf(Triple("sc-coffee", "5.00", setOf("a4-receipt:1")), Triple("sc-groceries", "40.00", setOf("a4-receipt:0", "a4-refund:0")),
                 Triple(SubcategoryChoice.PLAIN, "10.00", setOf("a4-cash:0")))) {

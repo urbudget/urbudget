@@ -4,7 +4,7 @@ import { Modal } from "../forms";
 import { errorText, formatDate, money } from "../format";
 import { api, read } from "../bridge";
 import { usePageData, useToast } from "../ui";
-import { subcategoryIndex } from "../categories";
+import { subcategoryIndex, subcategoryName, subcategoryPath } from "../categories";
 import type { SubcategorySelector } from "../search";
 import { SubcategoryRows, type SubcategoryBreakdown, type SubcategoryRequest } from "./subcategoryBreakdown";
 import { onBudget } from "../ActivityPopover";
@@ -104,7 +104,7 @@ function reportEntries(b: Budget, q: LineQuery) {
           account: name(account),
           memo: s.memo || tx.memo,
           amount,
-          category: role === "uncategorized" ? t(NEEDS_CATEGORY) : category ? (child ? `${category.name} › ${child.name}` : category.name) : t("Unassigned"),
+          category: role === "uncategorized" ? t(NEEDS_CATEGORY) : category ? (child ? subcategoryPath(category.name, subcategoryName(index, child)) : category.name) : t("Unassigned"),
         },
       });
     });

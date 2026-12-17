@@ -23,6 +23,7 @@ import { Reports } from "../Reports";
 import { Register } from "../Register";
 import { ToastProvider } from "../ui";
 import { reportLines, reportTransactionIds } from "./TransactionsDialog";
+import { subcategoryPath } from "../categories";
 import { compile, linePair, suggest, termLabel, type Searchable, type SubcategorySelector, type Term } from "../search";
 import { problemsOf, stateOf, viewOf, withoutProblems, type SavedView } from "../savedViews";
 
@@ -70,11 +71,11 @@ it("A4/X11: shows Food's rows above its lines, narrows to Coffee, keeps the choi
   expect(labels.slice(0, 4)).toEqual(["All transactions$55.003", "Groceries$40.002", "Coffee$5.001", "No subcategory$10.001"]);
   expect(within(rows()).getByRole("button", { name: /All transactions/ }).getAttribute("aria-pressed")).toBe("true");
   // All four lines, each with its path.
-  expect(within(dialog()).getAllByText("Food & Drinks › Groceries")).toHaveLength(2);
+  expect(within(dialog()).getAllByText(subcategoryPath("Food & Drinks", "Groceries"))).toHaveLength(2);
   fireEvent.click(within(rows()).getByRole("button", { name: /Coffee/ }));
   expect(within(rows()).getByRole("button", { name: /Coffee/ }).getAttribute("aria-pressed")).toBe("true");
-  expect(within(dialog()).getByText("Food & Drinks › Coffee")).toBeTruthy();
-  expect(within(dialog()).queryByText("Food & Drinks › Groceries")).toBeNull();
+  expect(within(dialog()).getByText(subcategoryPath("Food & Drinks", "Coffee"))).toBeTruthy();
+  expect(within(dialog()).queryByText(subcategoryPath("Food & Drinks", "Groceries"))).toBeNull();
   // The tiles follow the choice: $5 over one transaction.
   const tiles = within(dialog()).getAllByRole("definition").map((d) => d.textContent);
   expect(tiles).toEqual(["$5.00", "1", "$5.00"]);
@@ -153,7 +154,7 @@ it("A7: a line's child is matched on that line only, by its own parent, on both 
     { field: "category", value: "Food & Drinks", id: "food", subcategory: { mode: "id", id: "sc-coffee" }, detail: "Coffee" },
     { field: "category", value: "Dining Out", id: "dining", subcategory: { mode: "id", id: "sc-dining-coffee" }, detail: "Coffee" },
   ]);
-  expect(termLabel(offered[0])).toBe("Category: Food & Drinks › Coffee");
+  expect(termLabel(offered[0])).toBe(`Category: ${subcategoryPath("Food & Drinks", "Coffee")}`);
 });
 
 it("F07: a saved view's child selector opens in the register as saved, and one that no longer fits asks for repair", () => {
@@ -169,7 +170,7 @@ it("F07: a saved view's child selector opens in the register as saved, and one t
   const listed = () => screen.getAllByRole("row").filter((r) => r.hasAttribute("aria-selected")).map((r) => r.textContent ?? "");
   expect(listed()).toHaveLength(1);
   expect(listed()[0]).toContain("Market");
-  expect(screen.getByText("Category: Food & Drinks › Coffee")).toBeTruthy();
+  expect(screen.getByText(`Category: ${subcategoryPath("Food & Drinks", "Coffee")}`)).toBeTruthy();
   cleanup();
   // Plain lines only.
   const plain = { ...coffee, predicates: { text: "", terms: [{ field: "category", id: "food", value: "Food", subcategory: { mode: "none" } }] } } as SavedView;

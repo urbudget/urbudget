@@ -2942,7 +2942,7 @@ fun drillFromDetails(items: List<JSONObject>, budget: JSONObject, ctx: ReportBud
         val category = if (categoryId == UNCATEGORIZED_BUCKET) ctx.needsCategory else ctx.nameOf[categoryId] ?: Words[R.string.category_unassigned]
         val child = part.str("subcategoryId").takeIf { it.isNotEmpty() }?.let(children::get)?.takeIf { it.categoryId == categoryId }
         DrillEntry(t, i, part.str("date"), if (transferPeer != null) Words[R.string.transfer_to_account, ctx.accountName(transferPeer)] else part.str("payee").ifEmpty { Words[R.string.payee_none] },
-            ctx.accountName(account), child?.let { Words[R.string.reports_subcategory_path, category, it.name] } ?: category, -part.optLong("amount"))
+            ctx.accountName(account), child?.let { subcategoryPath(category, children.displayName(it)) } ?: category, -part.optLong("amount"))
     }
     return drillModel(entries, ctx, false, from, to, accounts, items.sumOf { it.optLong("amount") })
 }

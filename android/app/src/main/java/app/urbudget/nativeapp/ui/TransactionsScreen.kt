@@ -67,11 +67,11 @@ import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.PayeeChoices
 import app.urbudget.nativeapp.SplitIdentity
 import app.urbudget.nativeapp.SubcategoryIndex
+import app.urbudget.nativeapp.subcategoryPath
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
 import app.urbudget.nativeapp.SubcategoryChoice
-import app.urbudget.nativeapp.SubcategoryIndex
 import app.urbudget.nativeapp.Reimbursements
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.R
@@ -525,9 +525,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
             val child = when (subcategory) {
                 "" -> null
                 SubcategoryChoice.PLAIN -> stringResource(R.string.reports_no_subcategory)
-                else -> SubcategoryIndex.of(budget).get(subcategory)?.name
+                else -> SubcategoryIndex.of(budget).let { index -> index.get(subcategory)?.let(index::displayName) }
             }
-            if (child == null) name else stringResource(R.string.reports_subcategory_path, name, child)
+            if (child == null) name else subcategoryPath(name, child)
         }
         else -> stringResource(R.string.tab_transactions)
     }

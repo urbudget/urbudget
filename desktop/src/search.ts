@@ -2,7 +2,7 @@ import { READY_TO_ASSIGN } from "./ui";
 import { evaluateAmount, money } from "./format";
 import { FLAGS, flagName } from "./TransactionRow";
 import type { Budget, Status } from "./types";
-import { subcategoryIndex } from "./categories";
+import { subcategoryIndex, subcategoryPath } from "./categories";
 import { msg, t } from "./i18n";
 
 /**
@@ -47,7 +47,7 @@ export function termLabel(term: Term, b?: Pick<Budget, "flagNames">) {
     case "category":
       if (term.subcategory)
         return t("Category: {value}", {
-          value: `${term.value} › ${term.subcategory.mode === "none" ? t("No subcategory") : term.detail ?? term.subcategory.id}`,
+          value: subcategoryPath(term.value, term.subcategory.mode === "none" ? t("No subcategory") : term.detail ?? term.subcategory.id),
         });
       return t("Category: {value}", { value: term.id === READY_TO_ASSIGN ? t("Unassigned") : term.value });
     case "account":
