@@ -294,8 +294,15 @@ fn definitions_and_child_metadata_never_change_any_figure() {
         }
         assert_eq!(report(&b), report(&plain), "{}", b.name);
         let all = reports::Filter { from: "2026-10".into(), to: "2026-10".into(), account_ids: vec![], category_ids: vec!["food".into()] };
-        assert_eq!(serde_json::to_value(reports::details(&b, &all, "category", "food").unwrap()).unwrap(),
-            serde_json::to_value(reports::details(&plain, &all, "category", "food").unwrap()).unwrap());
+        // Detail rows name the line's child (`subcategoryId`, brief 08); every figure stays.
+        let figures = |budget: &Budget| {
+            let mut rows = serde_json::to_value(reports::details(budget, &all, "category", "food").unwrap()).unwrap();
+            for row in rows.as_array_mut().into_iter().flatten() {
+                row.as_object_mut().map(|r| r.remove("subcategoryId"));
+            }
+            rows
+        };
+        assert_eq!(figures(&b), figures(&plain), "{}", b.name);
     }
 }
 
