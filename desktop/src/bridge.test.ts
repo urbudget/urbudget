@@ -86,3 +86,11 @@ it("preserves local-only creation for private budgets, fresh starts and samples"
   await api.createBudget(sample);
   expect(invoke).toHaveBeenLastCalledWith("create_budget", {budget: sample, localOnly: true});
 });
+it("sends a review's key and the history flag only when given (brief 01)", async () => {
+  const { api } = await import("./bridge");
+  invoke.mockImplementation(async () => ({}));
+  await api.commit("v2", { previewKey: "k" }, true);
+  expect(invoke).toHaveBeenLastCalledWith("commit_budget", { expectedToken: "v2", approval: { previewKey: "k" }, history: true });
+  await api.editPreview("v2");
+  expect(invoke).toHaveBeenLastCalledWith("edit_preview", { expectedToken: "v2", patch: null });
+});

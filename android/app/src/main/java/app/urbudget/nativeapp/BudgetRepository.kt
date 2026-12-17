@@ -47,6 +47,21 @@ interface BudgetStorage {
     fun redoEdit(month: String, asOfMonth: String): BudgetEdit = error("Not an engine-edit storage")
     /** A read or a dry run on the store's copy. With `revision`, throws `StaleBudget` if that's no longer what's stored. */
     fun query(method: String, params: JSONObject, revision: String?): Any? = error("Not an engine-edit storage")
+    /**
+     * Brief 01: an edit, Undo or Redo again with the key of the review the person approved
+     * ([BudgetRepository.ReviewNeeded]); without one, as ever.
+     */
+    fun edit(steps: JSONArray, month: String, asOfMonth: String, approval: String?): BudgetEdit =
+        if (approval == null) edit(steps, month, asOfMonth) else error("Not an engine-edit storage")
+    fun historyEdit(redo: Boolean, month: String, asOfMonth: String, approval: String?): BudgetEdit = when {
+        approval != null -> error("Not an engine-edit storage")
+        redo -> redoEdit(month, asOfMonth)
+        else -> undoEdit(month, asOfMonth)
+    }
+    /** The review of an edit the store refused for approval (`edit_preview`), on the same revision. */
+    fun reviewEdit(steps: JSONArray, asOfMonth: String): JSONObject = error("Not an engine-edit storage")
+    /** The review of the next Undo or Redo (`history_peek`); null when it needs none. */
+    fun reviewHistory(redo: Boolean): JSONObject? = error("Not an engine-edit storage")
 }
 
 class AtomicBudgetStorage(context: Context, directory: File = context.filesDir) : BudgetStorage {
@@ -103,6 +118,9 @@ internal class SavedNotShown(val snapshot: BudgetSnapshot?, message: String) : R
 internal class StaleBudget(message: String) : IllegalArgumentException(message)
 
 private fun Throwable.isConflict() = this is IllegalStateException && message?.startsWith("CONFLICT:") == true
+/** Brief 01: refused until the person approves it (the newer budget format, protected reconciled entries), or that review went stale. */
+internal fun Throwable.needsReview() = this is IllegalStateException &&
+    listOf("CONFIRM_UPGRADE:", "CONFIRM_RECONCILED:", "STALE_PREVIEW:").any { message?.startsWith(it) == true }
 
 internal fun commandStep(method: String, params: JSONObject) = JSONObject().put("method", method).put("params", params)
 internal fun patchStep(patch: JSONObject) = JSONObject().put("patch", patch)
@@ -128,6 +146,9 @@ class BudgetRepository(
     private var month: String = initialMonth
     private val history = ArrayDeque<String>()
     private val future = ArrayDeque<String>()
+    /** Brief 01: the edit, Undo or Redo waiting on its review: what it was planned on, its steps (null for history) and as-of month. */
+    private class Held(val base: JSONObject, val plan: JSONArray?, val asOf: String, val redo: Boolean)
+    private var held: Held? = null
     @Volatile private var exportedIdentity: String? = null
     @Volatile private var recoveryReady: Boolean = false
     /**
@@ -292,7 +313,7 @@ class BudgetRepository(
 
     suspend fun undo(): BudgetSnapshot = mutex.withLock {
         traced("repo.undo") {
-            if (storage.editsInStore) return@traced historyStep(storage::undoEdit)
+            if (storage.editsInStore) return@traced historyStep(redo = false)
             val previous = history.lastOrNull() ?: return@traced snapshot(current, month)
             val prepared = snapshot(previous, month)
             storage.write(previous)
@@ -305,7 +326,7 @@ class BudgetRepository(
 
     suspend fun redo(): BudgetSnapshot = mutex.withLock {
         traced("repo.redo") {
-            if (storage.editsInStore) return@traced historyStep(storage::redoEdit)
+            if (storage.editsInStore) return@traced historyStep(redo = true)
             val next = future.lastOrNull() ?: return@traced snapshot(current, month)
             val prepared = snapshot(next, month)
             storage.write(next)
@@ -406,11 +427,13 @@ class BudgetRepository(
      * resent.
      */
     private fun submit(guard: BudgetEditGuard?, steps: (JSONObject) -> JSONArray?): BudgetSnapshot {
+        held = null
         val base = root ?: error(Words[R.string.model_no_budget])
         guard?.verify(base, storage.identity)
         val plan = steps(base) ?: return settled(base, month)
         val asOf = YearMonth.now().toString()
         val first = try { storage.edit(plan, month, asOf) } catch (refused: IllegalStateException) {
+            if (refused.needsReview()) throw hold(Held(base, plan, asOf, false))
             if (!refused.isConflict()) throw refused
             null
         }
@@ -421,7 +444,11 @@ class BudgetRepository(
             val next = fresh.budget ?: error(Words[R.string.model_no_budget])
             guard?.verify(next, storage.identity)
             val again = steps(next) ?: return fresh
-            next to storage.edit(again, month, asOf)
+            next to try { storage.edit(again, month, asOf) } catch (refused: IllegalStateException) {
+                if (refused.needsReview()) throw hold(Held(next, again, asOf, false)) else throw refused
+            }
+        } catch (needed: ReviewNeeded) {
+            throw needed
         } catch (failed: Exception) {
             throw BudgetConflict(fresh, failed.message ?: Words[R.string.model_action_not_saved])
         }
@@ -468,13 +495,55 @@ class BudgetRepository(
         }
     }
 
-    private fun historyStep(run: (String, String) -> BudgetEdit): BudgetSnapshot {
+    private fun historyStep(redo: Boolean): BudgetSnapshot {
+        held = null
         val base = root ?: error(Words[R.string.model_no_budget])
         val asOf = YearMonth.now().toString()
-        val edit = try { run(month, asOf) } catch (refused: IllegalStateException) {
+        val edit = try { storage.historyEdit(redo, month, asOf, null) } catch (refused: IllegalStateException) {
+            // A protected change (F05): its review first, with nothing moved.
+            if (refused.needsReview()) throw hold(Held(base, null, asOf, redo))
             if (refused.isConflict()) throw BudgetConflict(reload(), refused.message!!) else throw refused
         }
         return applied(base, edit, asOf)
+    }
+
+    /**
+     * Brief 01: refused until the person approves it. [review] is what they see (EditReview.kt);
+     * nothing was saved, and the repository keeps the edit to make with the review's key
+     * ([approve]) or let go ([release]).
+     */
+    class ReviewNeeded(val review: JSONObject) : RuntimeException(review.optString("summary"))
+
+    /** Keeps the refused edit with its review, read on the same revision so its key is the edit's. */
+    private fun hold(edit: Held): ReviewNeeded {
+        val review = if (edit.plan == null) storage.reviewHistory(edit.redo) else storage.reviewEdit(edit.plan, edit.asOf)
+        held = edit
+        return ReviewNeeded(review ?: JSONObject())
+    }
+
+    /**
+     * Makes the held edit with the key of the review the person approved. A review gone stale is
+     * read and asked again ([ReviewNeeded]); a budget changed underneath is a conflict, as for any edit.
+     */
+    suspend fun approve(key: String): BudgetSnapshot = mutex.withLock {
+        traced("repo.approve") {
+            val edit = held ?: return@traced root?.let { settled(it, month) } ?: reload()
+            val reply = try {
+                if (edit.plan == null) storage.historyEdit(edit.redo, month, edit.asOf, key) else storage.edit(edit.plan, month, edit.asOf, key)
+            } catch (refused: IllegalStateException) {
+                if (refused.needsReview()) throw hold(edit)
+                held = null
+                if (refused.isConflict()) throw BudgetConflict(reload(), refused.message!!) else throw refused
+            }
+            held = null
+            applied(edit.base, reply, edit.asOf)
+        }
+    }
+
+    /** Lets the held edit go: nothing was saved. The budget as the repository has it now. */
+    suspend fun release(): BudgetSnapshot = mutex.withLock {
+        held = null
+        root?.let { settled(it, month) } ?: reload()
     }
 
     private fun call(method: String, budget: JSONObject?, params: JSONObject = JSONObject()): Any? = traced("repo.call:$method") {

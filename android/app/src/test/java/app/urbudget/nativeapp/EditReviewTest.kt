@@ -1,0 +1,157 @@
+package app.urbudget.nativeapp
+
+import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Brief 01 (Requests 35, 36, 50; checks X18, X23): an edit, Undo or Redo the store refuses until
+ * the person approves it comes back as its review with nothing saved or moved, is made with that
+ * review's key once approved, is reviewed again when the review went stale, and is let go on Later.
+ */
+class EditReviewTest {
+    /** The store's side, with one protected entry: changing it, or undoing a change to it, needs approval. */
+    private class ReviewingStorage(var stored: JSONObject) : BudgetStorage {
+        override val identity = "budget-1"
+        override val managesHistory = true
+        override val editsInStore = true
+        override var canUndo = false
+        override var canRedo = false
+        override val revision get() = "token-$token"
+        var token = 1
+        private var seen: Int? = null
+        /** The key the store's review gives now: changed to make an approval stale. */
+        var key = "key-1"
+        private var undoPatch: JSONObject? = null
+        val sent = mutableListOf<String?>()
+        val reviews = mutableListOf<String>()
+
+        private fun protectedChange(steps: JSONArray) = (0 until steps.length()).any { steps.getJSONObject(it).optJSONObject("patch") != null }
+        private fun review() = JSONObject().put("approvals", JSONArray().put("reconciled")).put("previewKey", key)
+            .put("reconciled", JSONObject().put("accounts", JSONArray().put(JSONObject().put("accountId", "cash").put("name", "Cash")
+                .put("balanceBefore", -9000).put("balanceAfter", -11200).put("clearedBefore", -9000).put("clearedAfter", -11200))))
+        private fun approved(approval: String?) {
+            sent += approval
+            if (approval == null) throw IllegalStateException("CONFIRM_RECONCILED: Review the change to reconciled entries first.")
+            if (approval != key) throw IllegalStateException("STALE_PREVIEW: The change was reviewed on an older version.")
+        }
+
+        override fun read() = stored.toString()
+        override fun write(json: String) = error("Not written whole")
+        override fun open(): StoredBudget {
+            if (seen == token) return StoredBudget.Unchanged
+            seen = token
+            return StoredBudget.Parsed(JSONObject(stored.toString()))
+        }
+        override fun edit(steps: JSONArray, month: String, asOfMonth: String) = edit(steps, month, asOfMonth, null)
+        override fun edit(steps: JSONArray, month: String, asOfMonth: String, approval: String?): BudgetEdit {
+            if (seen != token) throw IllegalStateException("CONFLICT: The budget changed.")
+            if (protectedChange(steps)) approved(approval) else sent += approval
+            val patch = steps.getJSONObject(0).optJSONObject("patch") ?: JSONObject().put("name", steps.getJSONObject(0).getJSONObject("params").getString("name"))
+            undoPatch = JSONObject().put("transactions", JSONObject().put("delete", JSONArray()).put("upsert", JSONArray().put(stored.records("transactions")[0])))
+            stored = applyBudgetPatch(stored, patch); token++; seen = token; canUndo = true
+            return BudgetEdit(patch, null)
+        }
+        override fun historyEdit(redo: Boolean, month: String, asOfMonth: String, approval: String?): BudgetEdit {
+            approved(approval)
+            val patch = undoPatch!!
+            stored = applyBudgetPatch(stored, patch); token++; seen = token; canUndo = false; canRedo = true
+            return BudgetEdit(patch, null)
+        }
+        override fun reviewEdit(steps: JSONArray, asOfMonth: String): JSONObject { reviews += "edit"; return review() }
+        override fun reviewHistory(redo: Boolean): JSONObject { reviews += if (redo) "redo" else "undo"; return review() }
+        override fun query(method: String, params: JSONObject, revision: String?): Any? = JSONObject()
+    }
+
+    private val engine = BudgetEngine { JSONObject().put("ok", true).put("value", JSONObject()).toString() }
+
+    @Before fun english() = EnglishWords.install()
+
+    private fun entry(amount: Long) = JSONObject().put("id", "rec-1").put("accountId", "cash").put("amount", amount).put("status", "reconciled")
+    private fun budget() = JSONObject("""{"schemaVersion":3,"name":"Home","currency":"SAR","accounts":[{"id":"cash","name":"Cash","confirmReconciledChanges":true}],"categories":[],"assignments":[],"transactions":[]}""")
+        .put("transactions", JSONArray().put(entry(-9000)))
+    private fun BudgetSnapshot.amount() = budget!!.records("transactions")[0].getLong("amount")
+
+    @Test fun aProtectedEditIsReviewedFirstAndMadeOnlyWithItsKey() = runTest {
+        val storage = ReviewingStorage(budget())
+        val repository = BudgetRepository(storage, engine, "2026-12")
+        repository.load()
+        val needed = reviewOf { repository.upsertEntry(-11200) }
+        assertEquals(listOf("edit"), storage.reviews)
+        assertEquals("key-1", needed.getString("previewKey"))
+        assertEquals(-9000, storage.stored.records("transactions")[0].getLong("amount"))
+        assertEquals("token-1", storage.revision)
+
+        // Another review's key: reviewed and asked again, still nothing saved.
+        storage.key = "key-2"
+        val again = reviewOf { repository.approve("key-1") }
+        assertEquals("key-2", again.getString("previewKey"))
+        assertEquals(-9000, storage.stored.records("transactions")[0].getLong("amount"))
+        // With its own key it's made once.
+        val saved = repository.approve("key-2")
+        assertEquals(-11200, saved.amount())
+        assertEquals(listOf(null, "key-1", "key-2"), storage.sent)
+        // Nothing held any more: approving again saves nothing.
+        assertEquals(-11200, repository.approve("key-2").amount())
+        assertEquals(3, storage.sent.size)
+    }
+
+    private suspend fun BudgetRepository.upsertEntry(amount: Long) = edit { it.upsertRecord("transactions", entry(amount)) }
+    /** The review a refused change comes back as. */
+    private suspend fun reviewOf(work: suspend () -> Unit): JSONObject =
+        try { work(); throw AssertionError("Needs approval") } catch (needed: BudgetRepository.ReviewNeeded) { needed.review }
+
+    @Test fun undoIsReviewedAndLaterKeepsBothStacks() = runTest {
+        val storage = ReviewingStorage(budget())
+        val repository = BudgetRepository(storage, engine, "2026-12")
+        repository.load()
+        // An ordinary change first (a rename), immediate, then the protected entry's change approved.
+        repository.command("rename", JSONObject().put("name", "Renamed"))
+        repository.approve(reviewOf { repository.upsertEntry(-11200) }.getString("previewKey"))
+        val before = storage.revision
+
+        // Undo needs approval: its review comes from history_peek; Later moves nothing.
+        reviewOf { repository.undo() }
+        assertEquals(listOf("edit", "undo"), storage.reviews)
+        val kept = repository.release()
+        assertEquals(before, storage.revision)
+        assertEquals(-11200, kept.amount())
+        assertTrue(kept.undoAvailable)
+        assertFalse(kept.redoAvailable)
+
+        // Approved, it moves once, with the key.
+        val undone = repository.approve(reviewOf { repository.undo() }.getString("previewKey"))
+        assertEquals(-9000, undone.amount())
+        assertTrue(undone.redoAvailable)
+    }
+
+    @Test fun theOldSyncAndAnAccountChangesImpactReadAsSaid() {
+        val status = JSONObject().put("email", "someone@example.test").put("sync", JSONObject().put("protocol", 1)
+            .put("last", JSONObject().put("budgets", JSONArray().put(JSONObject().put("id", "home").put("state", "synced"))
+                .put(JSONObject().put("id", "local").put("state", "local_only")))))
+        assertTrue(EditReview.oldSync(status, "home"))
+        assertFalse(EditReview.oldSync(status, "local"))
+        assertFalse(EditReview.oldSync(status, "other"))
+        status.getJSONObject("sync").put("protocol", 2)
+        assertFalse(EditReview.oldSync(status, "home"))
+        assertFalse(EditReview.oldSync(JSONObject().put("sync", JSONObject().put("protocol", 1)), "home"))
+
+        val budget = JSONObject().put("schedules", JSONArray().put(JSONObject().put("id", "s1").put("transaction", JSONObject().put("payee", "Rent"))))
+        val impact = JSONObject().put("paymentCategoryAdded", false).put("loanCapableBefore", true).put("loanCapableAfter", false)
+            .put("loanTerms", true).put("schedules", JSONArray().put("s1")).put("pausedPlans", JSONArray().put("p1").put("p2"))
+        assertEquals(listOf(
+            "Scheduled transactions that use this account stay as they are: Rent.",
+            "Its loan details are kept.",
+            "Loan details won't be offered for this account type.",
+            "Paused plans: 2",
+        ), EditReview.impactLines(impact, budget))
+        assertTrue(EditReview.impactLines(JSONObject().put("loanCapableBefore", false).put("loanCapableAfter", false)
+            .put("loanTerms", false).put("schedules", JSONArray()), budget).isEmpty())
+        assertTrue(IllegalStateException("CONFIRM_UPGRADE: Upgrade first.").needsReview())
+        assertFalse(IllegalStateException("CONFLICT: The budget changed.").needsReview())
+        assertEquals("Subcategories", EditReview.reason("subcategories"))
+    }
+}

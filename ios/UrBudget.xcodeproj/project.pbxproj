@@ -53,6 +53,7 @@
 		561E17F0F51CDA2B29FB063E /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7278927D6BB56458DAC34A6C /* Theme.swift */; };
 		56A01357B0798F6E182A514E /* HoldingsSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A34085C44FD5FF08BD4759 /* HoldingsSetup.swift */; };
 		5768748AFCE79DFB09818D34 /* BudgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CB70081738D8673A81F8866 /* BudgetStore.swift */; };
+		A48A8327217388A5B4C546A1 /* EditReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8E4A18227B427FF804D46E /* EditReview.swift */; };
 		57C0BE4BF9F6C2C95DB06847 /* ArrangeCategories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0889F8AB42F4BAEBCFE96E2D /* ArrangeCategories.swift */; };
 		580B537B4711384B29EF03F7 /* WidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDF55DFB86C21574ACDEDAA6 /* WidgetViews.swift */; };
 		FA69130C5254FC84534F3174 /* WidgetMore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30776548C14DAF26DE3C610E /* WidgetMore.swift */; };
@@ -192,6 +193,7 @@
 		08C1160909AC79F698652373 /* UrBudgetWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UrBudgetWidgets.swift; sourceTree = "<group>"; };
 		0BBABBC296FD789EB9AC78EA /* PayeesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayeesView.swift; sourceTree = "<group>"; };
 		0CB70081738D8673A81F8866 /* BudgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetStore.swift; sourceTree = "<group>"; };
+		7B8E4A18227B427FF804D46E /* EditReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditReview.swift; sourceTree = "<group>"; };
 		0CD7DD576A283795F2D6BEDE /* Fold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fold.swift; sourceTree = "<group>"; };
 		0F9719826F7077F7A1C4916F /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		120AA288E4DA6DD0D0B3B5FC /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
@@ -436,6 +438,7 @@
 				376E302779D401DFE622957F /* BudgetModel.swift */,
 				B3D634BF8C5D070CAC2AB37D /* BudgetPatch.swift */,
 				0CB70081738D8673A81F8866 /* BudgetStore.swift */,
+				7B8E4A18227B427FF804D46E /* EditReview.swift */,
 				C64DCD9F66113F300833BE02 /* CategoryStatus.swift */,
 				D4E211269D62E11E4E7CAB32 /* CurrencyText.swift */,
 				AC23CE105498672BB7B6AA01 /* Dates.swift */,
@@ -951,6 +954,7 @@
 				093768C1726C057B3EE0C871 /* BudgetModel.swift in Sources */,
 				B3DD7E7F7B1A508472D963D3 /* BudgetPatch.swift in Sources */,
 				5768748AFCE79DFB09818D34 /* BudgetStore.swift in Sources */,
+				A48A8327217388A5B4C546A1 /* EditReview.swift in Sources */,
 				FE9E42F0F847011D8DB25450 /* BudgetView.swift in Sources */,
 				CA7B9CB768072114024AFF8F /* CardPaymentSheet.swift in Sources */,
 				B1918A772269C5A7E98BC12B /* CategorySheet.swift in Sources */,

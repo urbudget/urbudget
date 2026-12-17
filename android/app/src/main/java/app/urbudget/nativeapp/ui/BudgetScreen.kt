@@ -114,8 +114,12 @@ internal fun orderedGroups(budget: JSONObject, include: (JSONObject) -> Boolean 
     return if (hidden.isEmpty()) groups else groups + OrderedGroup(HiddenGroup, hidden, hidden = true)
 }
 
-/** Where a budget figure leads in the register: a category or an account, optionally for a month. */
-internal data class RegisterTarget(val category: String = "", val account: String = "", val from: String = "", val through: String = "", val search: String = "")
+/**
+ * Where a budget figure leads in the register: a category or an account, optionally for a month. A report's
+ * category drill adds the subcategory choice it was on ([app.urbudget.nativeapp.SubcategoryChoice]).
+ */
+internal data class RegisterTarget(val category: String = "", val account: String = "", val from: String = "", val through: String = "", val search: String = "",
+                                   val subcategory: String = "")
 
 /**
  * The budget on a phone, as YNAB's app lays it out: Unassigned as a solid banner, then each group a

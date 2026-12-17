@@ -588,3 +588,26 @@ it("says how many months of budget spending the budget's cash covers, only where
   // Spending of some categories only would make the months too many.
   expect(covers(520_000 / 2.4, true)).toEqual([]);
 });
+
+it("X12: a loan's own row on the Balance Sheet opens its register; cards, margin, headings and totals don't", async () => {
+  read.mockResolvedValue(portfolio());
+  const b = investingBudget();
+  b.accounts.push({ id: "car", name: "Car loan", kind: "tracking", accountType: "autoLoan", archived: false, openingBalance: -1_200_000 });
+  const data = investingReport();
+  for (const m of data.months) m.accounts.car = -1_100_000;
+  data.openingAccounts!.car = -1_200_000;
+  const s = scope(data, b);
+  const opened = vi.fn();
+  s.onOpenAccount = opened;
+  render(<BalanceSheet scope={s} />);
+  await screen.findByText("Statement");
+  expandStatement();
+  const loan = screen.getByRole("button", { name: "Car loan" });
+  expect(loan.getAttribute("title")).toBe("Open in register");
+  fireEvent.click(loan);
+  expect(opened).toHaveBeenCalledWith("car");
+  // The card is a debt too, but no loan; margin is part of an account; totals are sums.
+  expect(screen.queryByRole("button", { name: "Card" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Margin loan at/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Total liabilities" })).toBeNull();
+});

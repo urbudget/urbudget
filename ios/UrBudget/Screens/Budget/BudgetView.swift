@@ -12,6 +12,8 @@ struct RegisterTarget: Hashable {
     var search = ""
     /// A saved view the register starts on, opened from another register (SavedViews).
     var view: SavedViews.Opening?
+    /// Which of `category`'s lines a report's drill was on (`SubcategoryChoice.key`): all, plain or one child's.
+    var subcategory = ""
 }
 
 /// A request to move money: the category it starts from, and whether money goes to or comes from another.

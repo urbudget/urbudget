@@ -20,6 +20,9 @@ export type Account = {
   simplefin?: SimpleFinLink;
   /** How this account's bank files read, kept when one is imported (bank_csv.rs). */
   fileImport?: BankFileSettings;
+  /** F05: changes to its reconciled entries are reviewed first (reconciled.rs). Set with the
+   * workflow action setReconciledProtection, never directly. */
+  confirmReconciledChanges?: boolean;
 };
 /** Which of a CSV's columns hold what, by their header text. A column left out isn't read. */
 export type BankColumns = {

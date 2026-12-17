@@ -1,3 +1,4 @@
+import type { SubcategorySelector } from "../search";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { money, plusMoney } from "../format";
 import { ltr, t } from "../i18n";
@@ -83,8 +84,11 @@ export type Scope = {
   /** Lists the transactions behind a figure in a dialog (dates default to the range). */
   show: (figure: Figure) => void;
 };
-/** A figure whose transactions can be listed: a payee, a category, an income source or a day. */
-export type Figure = { title: string; payee?: string; categoryId?: string; income?: boolean; from?: string; to?: string };
+/**
+ * A figure whose transactions can be listed: a payee, a category, an income source or a day. A
+ * category's can keep a subcategory chosen in its dialog, by id, for Back to return to.
+ */
+export type Figure = { title: string; payee?: string; categoryId?: string; income?: boolean; from?: string; to?: string; subcategory?: SubcategorySelector };
 
 export const SERIES = (i: number) => `var(--series-${i + 1})`;
 export const OTHER = "var(--series-other)";

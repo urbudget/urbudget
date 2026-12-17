@@ -701,6 +701,34 @@ fn the_desktop_draft_is_checked_at_commit_and_undo_may_bring_history_back() {
 }
 
 #[test]
+fn the_desktop_undo_of_a_deleted_line_brings_back_its_unknown_or_crossed_child() {
+    // The line was saved with a child that no longer holds (another parent's), then deleted.
+    let a4 = case("A4");
+    let mut kept = a4.clone();
+    kept.transactions[1].splits[0].extra.insert(REFERENCE.into(), json!("sc-lunch"));
+    kept.transactions[2].splits[0].extra.insert(REFERENCE.into(), json!("sc-missing"));
+    let (_dir, mut store, token) = store_with(&kept);
+    let mut deleted = kept.clone();
+    deleted.transactions.remove(2);
+    deleted.transactions.remove(1);
+    store.replace_draft(deleted).unwrap();
+    let token = store.commit(&token).unwrap().token;
+    // The window's Undo is its history as it was: refused as a new choice, put back as history.
+    store.replace_draft(kept.clone()).unwrap();
+    assert_eq!(store.commit(&token).unwrap_err(), t!("This subcategory isn't available here. Choose another or clear it."));
+    let token = store.commit_history(&token).unwrap().token;
+    let restored = store.load().unwrap();
+    assert_eq!(restored.token, token);
+    assert_eq!(child_of(&restored.budget.transactions[1].splits[0]), Some("sc-lunch"));
+    assert_eq!(child_of(&restored.budget.transactions[2].splits[0]), Some("sc-missing"));
+    // The next ordinary commit is checked again.
+    let mut crossed = restored.budget.clone();
+    crossed.transactions[0].splits[0].extra.insert(REFERENCE.into(), json!("sc-lunch"));
+    store.replace_draft(crossed).unwrap();
+    assert!(store.commit(&token).is_err());
+}
+
+#[test]
 fn undo_and_redo_replay_history_without_checks() {
     let (_dir, mut store, token) = store_with(&case("A2"));
     let (edit, _) = store.edit_steps(&token, vec![step(json!({"method": "workflow", "params": {"action":

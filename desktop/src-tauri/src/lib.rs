@@ -121,9 +121,10 @@ fn replace_draft(db: State<'_, Database>, budget: Budget) -> Result<Applied, Str
 }
 /// Commits the window's draft. `approval` is the key of the review the person saw, for an edit
 /// that needs one (`edit_review`); without it such an edit is refused and nothing changes.
+/// `history` says the draft is the window's own Undo or Redo (`Store::commit_history`).
 #[tauri::command(async)]
-fn commit_budget(db: State<'_, Database>, expected_token: String, approval: Option<edit_review::Approval>) -> Result<Status, String> {
-    db.store()?.approved(approval, |s| s.commit(&expected_token))
+fn commit_budget(db: State<'_, Database>, expected_token: String, approval: Option<edit_review::Approval>, history: Option<bool>) -> Result<Status, String> {
+    db.store()?.approved(approval, |s| if history == Some(true) { s.commit_history(&expected_token) } else { s.commit(&expected_token) })
 }
 /// The review of committing the window's draft with `patch` applied to it, without committing.
 #[tauri::command(async)]
@@ -369,6 +370,12 @@ fn account_create(db: State<'_, Database>, patch: Option<Patch>, account: urbudg
 fn account_update(db: State<'_, Database>, patch: Option<Patch>, change: urbudget_core::accounts::AccountUpdate) -> Result<Patch, String> {
     db.change(patch, |b| urbudget_core::accounts::update(b, change))
 }
+/// The card payment form's sources and figures, with the `revision` its payment sends back so a
+/// card, source or payment category changed meanwhile is refused (`accounts::card_payment_preview`).
+#[tauri::command(async)]
+fn card_payment_preview(db: State<'_, Database>, patch: Option<Patch>, card_id: String, from_id: Option<String>, month: Option<String>) -> Result<urbudget_core::accounts::CardPaymentPreview, String> {
+    db.read(patch, |b| urbudget_core::accounts::card_payment_preview(b, &card_id, from_id.as_deref(), month.as_deref()))
+}
 #[tauri::command(async)]
 fn account_update_preview(db: State<'_, Database>, patch: Option<Patch>, change: urbudget_core::accounts::AccountUpdate) -> Result<urbudget_core::accounts::Impact, String> {
     db.read(patch, |b| urbudget_core::accounts::update_impact(b, &change))
@@ -465,6 +472,28 @@ fn export_reports(
 ) -> Result<Option<String>, String> {
     let data = db.read(patch, |b| reports::csv(b, &reports::calculate(b, &filter)?))?;
     save::file(&window, &save::dated("Reports", "csv"), save::Kind::Csv, data.as_bytes())
+}
+/// A category's spending by subcategory (`spending::breakdown`): its rows, its contributing lines
+/// and, with a subcategory choice, that choice's subtotal.
+#[tauri::command(async)]
+fn subcategory_breakdown(
+    db: State<'_, Database>,
+    patch: Option<Patch>,
+    request: serde_json::Value,
+) -> Result<urbudget_core::spending::Breakdown, String> {
+    db.read(patch, |b| urbudget_core::spending::breakdown(b, &urbudget_core::spending::Request::read(&request)?))
+}
+/// Saves a category's spending by subcategory as CSV (`spending::csv`) where you choose and
+/// returns the path (`None` when cancelled).
+#[tauri::command(async)]
+fn export_subcategories(
+    window: WebviewWindow,
+    db: State<'_, Database>,
+    patch: Option<Patch>,
+    request: serde_json::Value,
+) -> Result<Option<String>, String> {
+    let data = db.read(patch, |b| urbudget_core::spending::csv(b, &urbudget_core::spending::Request::read(&request)?))?;
+    save::file(&window, &save::dated("Subcategories", "csv"), save::Kind::Csv, data.as_bytes())
 }
 /// An investment account's page: how it did over each period, what it holds, earned and was
 /// charged (`investment_stats::page`). None for an account no source fills.
@@ -751,6 +780,7 @@ pub fn run() {
             account_create,
             account_update,
             account_update_preview,
+            card_payment_preview,
             auto_assign_preview,
             preview_auto_assign_result,
             underfunded_preview,
@@ -758,6 +788,8 @@ pub fn run() {
             calculate_reports,
             forecast,
             export_reports,
+            subcategory_breakdown,
+            export_subcategories,
             investment_page,
             investments_report,
             export_investments,

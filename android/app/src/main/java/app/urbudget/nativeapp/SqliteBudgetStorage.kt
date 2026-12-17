@@ -67,13 +67,20 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
         hasSnapshot = true
     }
 
-    override fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit = traced("storage.edit") {
+    override fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit = edit(steps, month, asOfMonth, null)
+    override fun edit(steps: JSONArray, month: String, asOfMonth: String, approval: String?): BudgetEdit = traced("storage.edit") {
         // The storage's own token, not the shown one: a queued second tap would conflict with the first.
-        val reply = NativeServices.call("edit_budget", JSONObject().put("steps", steps)
-            .put("expectedToken", token).put("month", month).put("asOfMonth", asOfMonth).put("light", true)) as JSONObject
+        val request = JSONObject().put("steps", steps)
+            .put("expectedToken", token).put("month", month).put("asOfMonth", asOfMonth).put("light", true)
+        approval?.let { request.put("approval", JSONObject().put("previewKey", it)) }
+        val reply = NativeServices.call("edit_budget", request) as JSONObject
         update(reply)
         BudgetEdit(reply.getJSONObject("patch"), reply.optJSONObject("summary"))
     }
+    override fun reviewEdit(steps: JSONArray, asOfMonth: String) =
+        NativeServices.call("edit_preview", JSONObject().put("steps", steps).put("expectedToken", token).put("asOfMonth", asOfMonth)) as JSONObject
+    override fun reviewHistory(redo: Boolean) =
+        NativeServices.call("history_peek", JSONObject().put("redo", redo).put("expectedToken", token)) as? JSONObject
     override fun query(method: String, params: JSONObject, revision: String?): Any? = traced("storage.query") {
         try {
             NativeServices.call("query_budget", JSONObject().put("method", method).put("params", params)
@@ -82,11 +89,13 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
             if (refused.message?.startsWith("CONFLICT:") == true) throw StaleBudget(Words[R.string.model_changed_preview]) else throw refused
         }
     }
-    override fun undoEdit(month: String, asOfMonth: String) = historyEdit("undo_budget", month, asOfMonth)
-    override fun redoEdit(month: String, asOfMonth: String) = historyEdit("redo_budget", month, asOfMonth)
-    private fun historyEdit(method: String, month: String, asOfMonth: String): BudgetEdit = traced("storage.historyEdit") {
-        val reply = NativeServices.call(method, JSONObject().put("patchOnly", true).put("expectedToken", token)
-            .put("month", month).put("asOfMonth", asOfMonth).put("light", true)) as JSONObject
+    override fun undoEdit(month: String, asOfMonth: String) = historyEdit(false, month, asOfMonth, null)
+    override fun redoEdit(month: String, asOfMonth: String) = historyEdit(true, month, asOfMonth, null)
+    override fun historyEdit(redo: Boolean, month: String, asOfMonth: String, approval: String?): BudgetEdit = traced("storage.historyEdit") {
+        val request = JSONObject().put("patchOnly", true).put("expectedToken", token)
+            .put("month", month).put("asOfMonth", asOfMonth).put("light", true)
+        approval?.let { request.put("approval", JSONObject().put("previewKey", it)) }
+        val reply = NativeServices.call(if (redo) "redo_budget" else "undo_budget", request) as JSONObject
         update(reply)
         BudgetEdit(reply.getJSONObject("patch"), reply.optJSONObject("summary"))
     }

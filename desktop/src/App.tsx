@@ -43,7 +43,8 @@ import { Sidebar, useSidebarLayout, type Page } from "./Sidebar";
 import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
 import { SampleBanner, Welcome, FirstRunWelcome, isUntouched } from "./Welcome";
 import { SetupWalkthrough, type SetupSession } from "./SetupWalkthrough";
-import { accountChange, purchaseAccount } from "./accounts";
+import { accountChange, purchaseAccount, type AccountUpdateRequest } from "./accounts";
+import { EditReviewDialog, impactLines, protectsReconciled, ReviewDeclined } from "./EditReview";
 import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
@@ -277,6 +278,10 @@ export default function App() {
   const flushImport = useEditorCheckpoint(budgetId, importing ? "bankImport" : null, {revision: metadata?.token, account: importing?.account},
     error => toast({ message: errorText(error), tone: "error" }), importing ? {...importing, content: undefined, file: importing.file ? {name: importing.file.name, size: importing.file.size} : undefined} : undefined,
     ".import-page input, .import-page textarea, .import-page select");
+  // Brief 01: the open budget is synced by the old sync (protocol 1), so the newer budget format
+  // waits for the account's move to the new sync (EditReview.tsx).
+  const oldSync = !!cloud.status?.email && cloud.status.sync.protocol !== 2 &&
+    !!cloud.status.sync.last?.budgets.some((s) => s.id === budgetId && s.state !== "local_only" && s.state !== "cloud_only");
   model.setExitDrain(async () => { await flushEditor(); await flushImport(); await flushAllEditorDrafts(); await cloud.syncNow(); });
   const updates = useUpdates();
   useUsageCounts();
@@ -339,7 +344,8 @@ export default function App() {
   const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
   const headerSlots = useMemo(() => ({ title: headerSlot, actions: headerActions }), [headerSlot, headerActions]);
   const [theme, setTheme] = useTheme();
-  const fail = (e: unknown, prefix = "") => toast({ message: prefix + errorText(e), tone: "error" });
+  // A change whose review was declined (EditReview.tsx) saved nothing, and isn't an error to show.
+  const fail = (e: unknown, prefix = "") => { if (!(e instanceof ReviewDeclined)) toast({ message: prefix + errorText(e), tone: "error" }); };
   const [assistantOpen, setAssistantOpen] = useState(() => {
     try {
       return localStorage.getItem("lb:assistant:open") === "1";
@@ -481,6 +487,36 @@ export default function App() {
 
   const confirm = (title: string, text: string, label: string, action: () => void | Promise<void>) =>
     setDialog({ type: "confirm", title, text, label, action });
+  // Brief 01: what an account's close, reopen or type change touches beyond the account, asked
+  // over whatever is open (the account form stays open beneath it). Resolves whether to go ahead.
+  const [impactQuestion, setImpactQuestion] = useState<{ title: string; lines: string[]; label: string; answer: (go: boolean) => void } | null>(null);
+  const askImpact = (title: string, lines: string[], label: string) =>
+    new Promise<boolean>((resolve) => setImpactQuestion({ title, lines, label, answer: (go) => { setImpactQuestion(null); resolve(go); } }));
+  /** Whether to go ahead with an account edit that closes, reopens or retypes it: said first when
+   * it touches anything beyond the account (accounts.rs `update_impact`), at once otherwise. */
+  const accountImpactAllows = async (b: Budget, change: AccountUpdateRequest, name: string) => {
+    if (change.archived === undefined && change.accountType === undefined) return true;
+    const lines = impactLines(await api.accountUpdatePreview(b, change), b);
+    if (!lines.length) return true;
+    const [title, label] = change.archived === true
+      ? [t("Close {account}?", { account: name }), t("Close account")]
+      : change.archived === false
+        ? [t("Reopen {account}?", { account: name }), t("Reopen account")]
+        : [t("Change the type of {account}?", { account: name }), t("Change type")];
+    return askImpact(title, lines, label);
+  };
+  /** Closes or reopens an account as one change, once what it touches is said. Whether it did. */
+  const setAccountArchived = async (account: Account, archived: boolean) => {
+    const change = { id: account.id, archived };
+    try {
+      if (!budgetNow.current || !(await accountImpactAllows(budgetNow.current, change, account.name))) return false;
+      await model.transform((b) => api.accountUpdate(b, change));
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  };
   const exportDraft = async (value: Budget | null = budget, recovery = false) => {
     if (!value) return;
     try {
@@ -791,6 +827,8 @@ export default function App() {
       });
     } catch (e) {
       if (outcome && !outcome.patch) return outcome.proposal;
+      // Its review was declined (EditReview.tsx): nothing was saved, and the card stays to apply later.
+      if (e instanceof ReviewDeclined) return p;
       // In the window's budget though not saved yet: the card is applied, and what couldn't be
       // saved is said as it is for any other change.
       if (!(e instanceof AppliedChangeError) || !made) throw e;
@@ -815,7 +853,14 @@ export default function App() {
   const undoProposal = async (threadId: string, p: Proposal): Promise<Proposal> => {
     const card = appliedCards.current.find((c) => c.id === p.id && c.threadId === threadId && !c.undone);
     if (!card || card.after !== budgetNow.current) throw new Error(t("Not undone: the budget has changed since it was applied."));
-    if (!model.undo()) throw new Error(t("Finish the current operation or recovery first."));
+    if (protectsReconciled(card.after, card.before)) {
+      // It could change a protected reconciled entry: reviewed first, and marked only once saved.
+      const undone = await model.travelNow();
+      // Declined at its review: the change stays, and so does the card.
+      if (undone === "declined") return p;
+      if (undone === "busy") throw new Error(t("Finish the current operation or recovery first."));
+      if (undone === "failed") throw new Error(t("Not undone: the budget has changed since it was applied."));
+    } else if (!model.undo()) throw new Error(t("Finish the current operation or recovery first."));
     card.undone = true;
     return assistant.mark(threadId, p.id, "undone");
   };
@@ -1009,7 +1054,7 @@ export default function App() {
         onSync={(account) => setDialog({ type: "bankSync", account })}
         onSyncDetails={(account) => setDialog({ type: "bankSyncDetails", account })}
         onLoan={loanActions.plan}
-        onSetArchived={(account, archived) => model.transform((b) => api.accountUpdate(b, { id: account.id, archived })).catch(fail)}
+        onSetArchived={setAccountArchived}
         onSwitchBudget={(id) => void switchBudget(id).catch(() => {})}
         onNewBudget={() => setDialog({ type: "newBudget" })}
         onManageBudgets={() => setDialog({ type: "manageBudgets" })}
@@ -1341,6 +1386,9 @@ export default function App() {
           close={close}
           save={async (account, loan, opening) => {
             const initial = dialog.account;
+            // A close, reopen or type change says first what else it touches (brief 01).
+            const before = initial && budgetNow.current?.accounts.find((a) => a.id === account.id);
+            if (before && budgetNow.current && !(await accountImpactAllows(budgetNow.current, accountChange(before, account), before.name))) return;
             // One change in the engine (accounts.rs): the account with its payment category (a card's
             // follows its name, by id), and with the loan's details when they changed.
             await model.transform(async (b) => {
@@ -1360,6 +1408,11 @@ export default function App() {
               // A loan's details, by account (null removes them).
               if (loan !== undefined && (loan || next.loans?.some((l) => l.accountId === account.id)))
                 next = { ...next, loans: [...(next.loans ?? []).filter((l) => l.accountId !== account.id), ...(loan ? [loan] : [])] };
+              // F05: asking before its reconciled entries change. Turned on in a budget of the older
+              // format, saving it asks to upgrade the budget first (EditReview.tsx).
+              const protect = account.confirmReconciledChanges === true;
+              if (existing && protect !== (existing.confirmReconciledChanges === true))
+                next = await api.action(next, { type: "setReconciledProtection", accountId: account.id, enabled: protect });
               return next;
             });
             close();
@@ -1468,10 +1521,12 @@ export default function App() {
           available={available}
           close={close}
           onAddAccount={() => setDialog({ type: "account" })}
-          pay={async (payment) => {
+          pay={async (payment, revision) => {
             // Checked and recorded in the engine (accounts.rs card_payment); dated ahead, it waits as a scheduled payment.
+            // `revision` is what the form was shown: a card, source or payment category changed since is refused.
             await transformCalculated((b) =>
               api.cardPayment(b, {
+                revision,
                 id: payment.id,
                 cardId: payment.transferAccountId!,
                 fromId: payment.accountId,
@@ -1534,6 +1589,33 @@ export default function App() {
         />
       )}
       <PrivacyPrompt />
+      {impactQuestion && (
+        <Modal title={impactQuestion.title} close={() => impactQuestion.answer(false)}>
+          <ul className="edit-review-other">
+            {impactQuestion.lines.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+          <div className="modal-actions">
+            <button className="secondary" onClick={() => impactQuestion.answer(false)}>
+              {t("Cancel")}
+            </button>
+            <button className="primary" onClick={() => impactQuestion.answer(true)}>
+              {impactQuestion.label}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {model.reviewing && (
+        <EditReviewDialog
+          review={model.reviewing.review}
+          budgetName={budget?.name ?? ""}
+          oldSync={oldSync}
+          answer={(answer) => {
+            model.reviewing?.answer(answer);
+            // The account's move to the new sync is in Sync settings, with its own consent.
+            if (answer === "move") openSettings("sync");
+          }}
+        />
+      )}
       {dialog?.type === "confirm" && (
         <Modal title={dialog.title} close={close}>
           <p>{dialog.text}</p>

@@ -68,6 +68,8 @@ object SavedViews {
         val minimum: Long? = null,
         val maximum: Long? = null,
         val order: String = "newest",
+        /** Which of [category]'s lines (SubcategoryChoice): all of them, the plain ones, or one child's. */
+        val subcategory: String = "",
     )
 
     data class View(val id: String, val name: String, val json: JSONObject)
@@ -146,8 +148,10 @@ object SavedViews {
         state.maximum?.let { predicates.put("maximum", it) }
         val json = JSONObject().put("id", id).put("name", name.trim()).put("schema", SCHEMA).put("budget", scope.budget)
             .put("account", state.account).put("dates", dates).put("predicates", predicates).put("order", state.order)
-        // A real category id (or the register's own choices); a subcategory selector goes beside it once the register has one.
-        if (state.category.isNotEmpty()) json.put("category", JSONObject().put("id", state.category))
+        // A real category id (or the register's own choices), with a subcategory selector beside a real one's.
+        if (state.category.isNotEmpty()) json.put("category", JSONObject().put("id", state.category).apply {
+            if (state.category != NEEDS_CATEGORY && state.category != UNASSIGNED) SubcategoryChoice.selector(state.subcategory)?.let { put("subcategory", it) }
+        })
         return View(id, name.trim(), json)
     }
 
@@ -208,15 +212,26 @@ object SavedViews {
         json.optJSONObject("category")?.let { category ->
             val id = category.optString("id")
             if (id != NEEDS_CATEGORY && id != UNASSIGNED && id !in ids(budget, "categories")) found += Problem.CATEGORY
-            else category.optJSONObject("subcategory")?.let { selector ->
-                val children = budget.optJSONArray("subcategories")
-                val child = selector.optString("id")
-                val known = children != null && (0 until children.length()).any { children.optJSONObject(it)?.let { c -> c.optString("id") == child && c.optString("categoryId") == id } == true }
-                // The register can't narrow to a child yet (03a): a selector would list more than saved.
-                found += if (selector.optString("mode") == "id" && !known) Problem.SUBCATEGORY else Problem.UNREADABLE
+            else if (category.has("subcategory")) {
+                // The register narrows to plain lines or one child's; a child gone, or now another category's, asks first.
+                val choice = choiceOf(category)
+                when {
+                    choice == null || id == NEEDS_CATEGORY || id == UNASSIGNED -> found += Problem.UNREADABLE
+                    choice != SubcategoryChoice.PLAIN && SubcategoryIndex.of(budget).children(id).none { it.id == choice } -> found += Problem.SUBCATEGORY
+                }
             }
         }
         return found.toList()
+    }
+    /** A saved selector as the register's choice: plain or a child's id; null for one this version can't read. */
+    private fun choiceOf(category: JSONObject): String? {
+        val selector = category.opt("subcategory") as? JSONObject ?: return null
+        val keys = selector.keys().asSequence().toSet()
+        return when (selector.opt("mode")) {
+            "none" -> SubcategoryChoice.PLAIN.takeIf { keys == setOf("mode") }
+            "id" -> (selector.opt("id") as? String)?.takeIf { keys == setOf("mode", "id") && it.isNotBlank() && it != SubcategoryChoice.PLAIN }
+            else -> null
+        }
     }
     private fun amountReadable(predicates: JSONObject, key: String) = !predicates.has(key) || predicates.isNull(key) || predicates.opt(key) is Number
     private fun ids(budget: JSONObject, key: String): Set<String> {
@@ -229,8 +244,11 @@ object SavedViews {
         val state = stateOf(view, LocalDate.now(), lenient = true)
         val accounts = ids(budget, "accounts")
         val categories = ids(budget, "categories")
-        val category = state.category.takeIf { it == NEEDS_CATEGORY || it == UNASSIGNED || it in categories && view.json.optJSONObject("category")?.has("subcategory") != true }.orEmpty()
-        val repaired = state.copy(account = state.account.takeIf { it in accounts }.orEmpty(), category = category)
+        // A category whose child doesn't fit goes with it, rather than list all of that category.
+        val fits = problems(view, budget).none { it == Problem.SUBCATEGORY } && (view.json.optJSONObject("category")?.let { !it.has("subcategory") || choiceOf(it) != null } ?: true)
+        val category = state.category.takeIf { it == NEEDS_CATEGORY || it == UNASSIGNED || it in categories && fits }.orEmpty()
+        val repaired = state.copy(account = state.account.takeIf { it in accounts }.orEmpty(), category = category,
+            subcategory = if (category.isEmpty() || category == NEEDS_CATEGORY || category == UNASSIGNED) "" else state.subcategory)
         return viewOf(Scope("", view.json.optString("budget")), view.name, repaired, view.id)
     }
 
@@ -249,6 +267,7 @@ object SavedViews {
             status = choice(predicates.optString("status"), STATUSES),
             flag = predicates.optString("flag"),
             category = json.optJSONObject("category")?.optString("id").orEmpty(),
+            subcategory = json.optJSONObject("category")?.let(::choiceOf).orEmpty(),
             preset = preset,
             from = from,
             through = through,

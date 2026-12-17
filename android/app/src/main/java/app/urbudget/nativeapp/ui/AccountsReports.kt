@@ -31,6 +31,7 @@ import app.urbudget.nativeapp.FormTours
 import app.urbudget.nativeapp.formTarget
 import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.Words
+import app.urbudget.nativeapp.EditReview
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.urbudget.nativeapp.accountBadges
@@ -137,8 +138,10 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
             }
         }
     }
+    // Brief 01: a close or reopen that touches more than the account, said first.
+    var closing by remember { mutableStateOf<Triple<AccountLine, Boolean, List<String>>?>(null) }
     // Closing and reopening are one engine edit (accounts.rs update), with its Undo the same edit back.
-    fun setClosed(line: AccountLine, archived: Boolean) = withCurrentBudget(budget, vm) {
+    fun closeNow(line: AccountLine, archived: Boolean) = withCurrentBudget(budget, vm) {
         vm.saveAccountChange("accountUpdate", JSONObject().put("id", line.id).put("archived", archived))
         val message = when {
             !archived -> Words[R.string.account_reopened, line.name]
@@ -147,6 +150,20 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
         }
         // Its Undo puts this account back as it was, whatever has changed since.
         toasts?.show(message, ToastAction(undo, undo = true) { vm.saveAccountChange("accountUpdate", JSONObject().put("id", line.id).put("archived", !archived)) })
+    }
+    // What else it touches (schedules, loan details) is said first; else it's at once.
+    fun setClosed(line: AccountLine, archived: Boolean) {
+        vm.query("accountUpdatePreview", JSONObject().put("id", line.id).put("archived", archived), onError = { closeNow(line, archived) }) { found ->
+            val lines = EditReview.impactLines(found, budget)
+            if (lines.isEmpty()) closeNow(line, archived) else closing = Triple(line, archived, lines)
+        }
+    }
+    closing?.let { (line, archived, lines) ->
+        AlertDialog(onDismissRequest = { closing = null },
+            title = { Text(if (archived) stringResource(R.string.account_close_title, line.name) else stringResource(R.string.account_reopen_title, line.name)) },
+            text = { Text(lines.joinToString("\n")) },
+            confirmButton = { TextButton({ closing = null; closeNow(line, archived) }) { Text(if (archived) stringResource(R.string.account_close) else stringResource(R.string.account_reopen)) } },
+            dismissButton = { TextButton({ closing = null }) { Text(stringResource(R.string.common_cancel)) } }, containerColor = ur.surface)
     }
     Box(Modifier.fillMaxSize()) {
         GlassTop(Modifier.fillMaxSize(), top = {
@@ -270,6 +287,12 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
     var note by remember { mutableStateOf(original?.text("note") ?: "") }
     var archived by remember { mutableStateOf(original?.optBoolean("archived") ?: false) }
     var netWorth by remember { mutableStateOf(original?.let(AccountTypes::inNetWorth) ?: true) }
+    // F05 (brief 01): changes to its reconciled entries are reviewed first.
+    val protecting = original?.optBoolean("confirmReconciledChanges") ?: false
+    var protect by remember { mutableStateOf(protecting) }
+    // A close, reopen or type change that touches more than the account, said before it's saved.
+    var impact by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var afterImpact by remember { mutableStateOf<(() -> Unit)?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val typeChoices = remember(existingKind, languageKey()) { accountTypes().filter { existingKind == null || AccountTypes.kindFor(it.first) == existingKind } }
     // A debt's loan details (LoanDetails.kt), saved with the account.
@@ -325,9 +348,29 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
                 if (archived != original.optBoolean("archived")) change.put("archived", archived)
                 if (counted != AccountTypes.inNetWorth(original)) change.put("netWorth", counted)
                 if (kind == "credit" && creditLimit != smsCreditLimit(original)) change.put("creditLimit", creditLimit ?: JSONObject.NULL)
-                vm.saveAccountChange("accountUpdate", change, terms, removeLoan = changeLoan && terms == null)
+                val save = {
+                    vm.saveAccountChange("accountUpdate", change, terms, removeLoan = changeLoan && terms == null, protect = protect.takeIf { it != protecting })
+                    close()
+                }
+                // What a close, reopen or type change touches beyond the account is said first (accountUpdatePreview).
+                if (!change.has("archived") && !change.has("accountType")) save()
+                else vm.query("accountUpdatePreview", JSONObject(change.toString()), onError = { save() }) { found ->
+                    val lines = EditReview.impactLines(found, budget)
+                    if (lines.isEmpty()) save()
+                    else {
+                        val title = when {
+                            !change.has("archived") -> Words[R.string.account_retype_title, original.text("name")]
+                            archived -> Words[R.string.account_close_title, original.text("name")]
+                            else -> Words[R.string.account_reopen_title, original.text("name")]
+                        }
+                        impact = title to lines
+                        afterImpact = save
+                    }
+                }
+                return@runCatching
             }
-        }.onSuccess { close() }.onFailure { error = it.message }
+            close()
+        }.onFailure { error = it.message }
     }, tour = formTour) {
         Field(name, { name = it }, stringResource(R.string.account_name))
         Box(Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "type"))) { Choice(stringResource(R.string.account_type), type, typeChoices, { type = it }) }
@@ -369,7 +412,19 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
             }
             if (original != null) SwitchRow(stringResource(R.string.account_closed), archived, { archived = it }, subtitle = stringResource(R.string.account_closed_detail))
         }
+        if (original != null) ListCard {
+            // Turned on in a budget of the older format, saving it asks to upgrade the budget first.
+            val upgrade = protect && !protecting && budget.optInt("schemaVersion", 2) < 3
+            SwitchRow(stringResource(R.string.account_protect_reconciled), protect, { protect = it },
+                subtitle = listOfNotNull(stringResource(R.string.account_protect_reconciled_help), stringResource(R.string.account_protect_reconciled_older),
+                    if (upgrade) stringResource(R.string.account_protect_reconciled_upgrade) else null).joinToString(" "))
+        }
         FormError(error)
+    }
+    impact?.let { (title, lines) ->
+        AlertDialog(onDismissRequest = { impact = null; afterImpact = null }, title = { Text(title) }, text = { Text(lines.joinToString("\n")) },
+            confirmButton = { TextButton({ val then = afterImpact; impact = null; afterImpact = null; then?.invoke() }) { Text(stringResource(R.string.common_save)) } },
+            dismissButton = { TextButton({ impact = null; afterImpact = null }) { Text(stringResource(R.string.common_cancel)) } }, containerColor = ur.surface)
     }
 }
 

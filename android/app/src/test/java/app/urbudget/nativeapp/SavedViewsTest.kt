@@ -32,7 +32,7 @@ class SavedViewsTest {
         {"id":"jan-market","date":"2027-01-05","accountId":"card","amount":-2000,"payee":"Market","status":"cleared","splits":[{"amount":-2000,"categoryId":"food"}]},
         {"id":"jan-payment","date":"2027-01-07","accountId":"checking","transferAccountId":"card","amount":-5000,"payee":"Payment","status":"cleared","transferStatus":"uncleared","splits":[]}]}""")
 
-    private fun SavedViews.State.filter() = RegisterIndex.Filter(account, status, category, flag, from, through, minimum, maximum, false, search, order)
+    private fun SavedViews.State.filter() = RegisterIndex.Filter(account, status, category, flag, from, through, minimum, maximum, false, search, order, subcategory)
     private fun unreconciledCardThisMonth(today: LocalDate): SavedViews.State {
         val (from, through) = SavedViews.range("thisMonth", today)
         return SavedViews.State(account = "card", status = "notReconciled", preset = "thisMonth", from = from, through = through)
@@ -134,9 +134,17 @@ class SavedViewsTest {
         assertEquals(listOf(SavedViews.Problem.SUBCATEGORY), SavedViews.problems(with {
             it.getJSONObject("category").put("subcategory", JSONObject().put("mode", "id").put("id", "sc-gone"))
         }, budget()))
-        // An archived child is still there, but the register can't narrow to it yet: it would list more.
-        assertEquals(listOf(SavedViews.Problem.UNREADABLE), SavedViews.problems(with {
+        // An archived child is still there, and the register narrows to it, or to the plain lines, as saved.
+        assertTrue(SavedViews.problems(with {
             it.getJSONObject("category").put("subcategory", JSONObject().put("mode", "id").put("id", "sc-coffee"))
+        }, budget()).isEmpty())
+        assertTrue(SavedViews.problems(with { it.getJSONObject("category").put("subcategory", JSONObject().put("mode", "none")) }, budget()).isEmpty())
+        // Selectors it can't read, or one on the register's own choices, never widen.
+        for (odd in listOf(JSONObject().put("mode", "all"), JSONObject().put("mode", "id"), JSONObject().put("mode", "id").put("id", " "),
+                JSONObject().put("mode", "none").put("id", "x"), JSONObject().put("mode", "id").put("id", "sc-coffee").put("extra", 1), "sc-coffee", JSONObject.NULL))
+            assertEquals(odd.toString(), listOf(SavedViews.Problem.UNREADABLE), SavedViews.problems(with { it.getJSONObject("category").put("subcategory", odd) }, budget()))
+        assertEquals(listOf(SavedViews.Problem.UNREADABLE), SavedViews.problems(with {
+            it.getJSONObject("category").put("id", "__none").put("subcategory", JSONObject().put("mode", "none"))
         }, budget()))
         assertEquals(listOf(SavedViews.Problem.UNREADABLE), SavedViews.problems(with { it.getJSONObject("predicates").put("status", "pending") }, budget()))
         assertEquals(listOf(SavedViews.Problem.UNREADABLE), SavedViews.problems(with { it.getJSONObject("predicates").put("minimum", "25.00") }, budget()))
@@ -227,5 +235,32 @@ class SavedViewsTest {
         SavedViews.hand("budget-a", "card", "v1", state)
         assertEquals("v1" to state, SavedViews.take("budget-a", "card"))
         assertNull(SavedViews.take("budget-a", "card"))
+    }
+
+    @Test fun aChildSelectorOpensAsSavedAndOneThatNoLongerFitsIsRemovedWithItsCategory() = runTest {
+        val b = budget()
+        b.getJSONArray("subcategories").put(JSONObject("""{"id":"sc-market","categoryId":"food","name":"Market"}"""))
+        b.getJSONArray("transactions").getJSONObject(0).getJSONArray("splits").getJSONObject(0).put("subcategoryId", "sc-market")
+        b.getJSONArray("transactions").getJSONObject(1).getJSONArray("splits").getJSONObject(0).put("subcategoryId", "sc-coffee")
+        val index = RegisterIndex.build(b)
+        for ((choice, ids) in listOf("sc-market" to listOf("dec-market"), "sc-coffee" to listOf("dec-cafe"), SubcategoryChoice.PLAIN to listOf("jan-market"))) {
+            val view = SavedViews.viewOf(local, "Food", SavedViews.State(category = "food", subcategory = choice))
+            assertTrue(SavedViews.problems(view, b).isEmpty())
+            val state = SavedViews.stateOf(view)
+            assertEquals(choice, state.subcategory)
+            assertEquals(ids, index.matching(state.filter()).map { it.id })
+            assertTrue(SavedViews.shows(view, state))
+        }
+        // The register's own choices keep no child.
+        assertFalse(SavedViews.viewOf(local, "None", SavedViews.State(category = "__none", subcategory = "sc-market")).json.getJSONObject("category").has("subcategory"))
+        // Market moved to another category: repair, and Remove takes the category with it rather than list all of Food.
+        val moved = JSONObject(b.toString())
+        moved.getJSONArray("categories").put(JSONObject("""{"id":"dining","name":"Dining"}"""))
+        moved.getJSONArray("subcategories").getJSONObject(1).put("categoryId", "dining")
+        val market = SavedViews.viewOf(local, "Market", SavedViews.State(category = "food", subcategory = "sc-market"))
+        assertEquals(listOf(SavedViews.Problem.SUBCATEGORY), SavedViews.problems(market, moved))
+        val repaired = SavedViews.stateOf(SavedViews.withoutProblems(market, moved))
+        assertEquals("", repaired.category)
+        assertEquals("", repaired.subcategory)
     }
 }

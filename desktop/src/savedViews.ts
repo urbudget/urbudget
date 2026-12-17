@@ -1,6 +1,6 @@
 import { READY_TO_ASSIGN } from "./ui/Pickers";
 import { rangeFor, type DateRange, type RangePreset } from "./ui/DatePickers";
-import type { Term } from "./search";
+import type { SubcategorySelector, Term } from "./search";
 import type { Budget } from "./types";
 
 /**
@@ -24,10 +24,9 @@ export const VIEWS_VERSION = 1;
 /** One view's format; a newer one is listed but asks for repair rather than opening wider. */
 export const VIEW_SCHEMA = 1;
 
-/** A child of the category: plain spending (`none`) or one subcategory. Left out for all of it. */
-export type SubcategorySelector = { mode: "none" } | { mode: "id"; id: string };
-/** A register's search chip, as typed data; a category chip has room for a subcategory selector. */
-export type ViewTerm = Term & { subcategory?: SubcategorySelector };
+export type { SubcategorySelector };
+/** A register's search chip, as typed data; a category chip can carry a subcategory selector. */
+export type ViewTerm = Term;
 /** A preset by its key (worked out on opening), or inclusive ISO days with either end open. */
 export type ViewDates = { preset: Exclude<RangePreset, "custom"> } | { preset: "custom"; from?: string; to?: string };
 export type ViewOrder = { key: string; desc: boolean };
@@ -191,10 +190,19 @@ const ORDER_KEYS = new Set(["date", "payee", "account", "category", "flag", "mem
 type Subcategory = { id: string; categoryId: string };
 const subcategoriesOf = (b: Budget) => ((b as { subcategories?: Subcategory[] }).subcategories ?? []).filter((s) => s && typeof s.id === "string");
 
+/** A selector this version reads: plain, or a child by a non-blank id; nothing else. */
+const readableSelector = (s: unknown) => {
+  if (!s || typeof s !== "object") return false;
+  const { mode, id, ...rest } = s as { mode?: unknown; id?: unknown };
+  if (Object.keys(rest).length) return false;
+  return mode === "none" ? id === undefined : mode === "id" && typeof id === "string" && !!id.trim();
+};
 /** A term this version reads, as it reads it. */
 function readable(term: ViewTerm) {
   if (!term || typeof term !== "object" || !FIELDS.has(term.field)) return false;
   switch (term.field) {
+    case "category":
+      return typeof term.value === "string" && (term.subcategory === undefined || (!!term.id && readableSelector(term.subcategory)));
     case "amount":
       return ["=", ">=", "<="].includes(term.op) && Number.isFinite(term.value);
     case "status":
@@ -225,12 +233,8 @@ export function problemsOf(view: SavedView, b: Budget): ViewProblem[] {
     if (!readable(term)) problems.add("unreadable");
     else if (term.field === "account" && term.id && term.id !== "__no_account" && !accounts.has(term.id)) problems.add("account");
     else if (term.field === "category" && term.id && term.id !== READY_TO_ASSIGN && !categories.has(term.id)) problems.add("category");
-    else if (term.field === "category" && term.subcategory) {
-      const selector = term.subcategory;
-      if (selector.mode === "id" && children.get(selector.id) !== term.id) problems.add("subcategory");
-      // The register can't narrow to a child yet (03a), so a selector would list more than saved.
-      else problems.add("unreadable");
-    }
+    // A child of another category, or one no longer there, would list other lines: repair first.
+    else if (term.field === "category" && term.subcategory?.mode === "id" && children.get(term.subcategory.id) !== term.id) problems.add("subcategory");
   }
   return [...problems];
 }
@@ -239,11 +243,14 @@ export function problemsOf(view: SavedView, b: Budget): ViewProblem[] {
 export function withoutProblems(view: SavedView, b: Budget): SavedView {
   const accounts = new Set(b.accounts.map((a) => a.id));
   const categories = new Set(b.categories.map((c) => c.id));
+  const children = new Map(subcategoriesOf(b).map((s) => [s.id, s.categoryId]));
   const terms = (Array.isArray(view.predicates?.terms) ? view.predicates.terms : []).filter((term) => {
     if (!readable(term)) return false;
     if (term.field === "account" && term.id && term.id !== "__no_account") return accounts.has(term.id);
-    if (term.field === "category" && term.id && term.id !== READY_TO_ASSIGN) return categories.has(term.id) && !term.subcategory;
-    return !(term.field === "category" && term.subcategory);
+    // A selector that no longer fits goes with its chip: on its own the category would list more.
+    if (term.field === "category" && term.subcategory?.mode === "id" && children.get(term.subcategory.id) !== term.id) return false;
+    if (term.field === "category" && term.id && term.id !== READY_TO_ASSIGN) return categories.has(term.id);
+    return true;
   });
   return {
     ...view,
@@ -265,10 +272,15 @@ export function rangeOf(dates: ViewDates, today = new Date()): DateRange {
 /** The register's state a (sound) view opens on, with today's names for its accounts and categories. */
 export function stateOf(view: SavedView, b: Budget, today = new Date()): ViewState {
   const names = new Map([...b.accounts, ...b.categories].map((x) => [x.id, x.name]));
+  const childNames = new Map(subcategoriesOf(b).map((s) => [s.id, (s as { name?: string }).name ?? s.id]));
   const terms = view.predicates.terms.map((term): Term => {
-    const { subcategory: _, ...plain } = term as ViewTerm & { subcategory?: unknown };
-    if ((plain.field === "category" || plain.field === "account") && plain.id && names.has(plain.id)) return { ...plain, value: names.get(plain.id)! };
-    return plain as Term;
+    if (term.field === "category" && term.subcategory) {
+      const { detail: _, ...kept } = term;
+      const named = term.id && names.has(term.id) ? { ...kept, value: names.get(term.id)! } : kept;
+      return term.subcategory.mode === "id" ? { ...named, detail: childNames.get(term.subcategory.id) ?? term.subcategory.id } : named;
+    }
+    if ((term.field === "category" || term.field === "account") && term.id && names.has(term.id)) return { ...term, value: names.get(term.id)! };
+    return term;
   });
   return {
     account: view.account || "all",
@@ -286,7 +298,13 @@ const compared = (v: SavedView) =>
     name: "",
     predicates: {
       text: v.predicates.text,
-      terms: v.predicates.terms.map((t) => ((t.field === "category" || t.field === "account") && t.id ? { ...t, value: "" } : t)),
+      terms: v.predicates.terms.map((t) => {
+        if (t.field === "category" && t.id) {
+          const { detail: _, ...kept } = t;
+          return { ...kept, value: "" };
+        }
+        return t.field === "account" && t.id ? { ...t, value: "" } : t;
+      }),
     },
   });
 /** Whether the register shows what the view says (to offer Update when it doesn't). */

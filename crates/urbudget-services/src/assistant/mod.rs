@@ -1958,6 +1958,61 @@ mod tests {
     }
 
     #[test]
+    fn a_proposal_that_needs_approval_comes_back_as_its_review_and_applies_with_its_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(directory.path()).unwrap();
+        let call = |method: &str, p: Value| crate::block_on(runtime.dispatch(method, p));
+        // Schema 3 already, with the card protected and its purchase reconciled.
+        let mut before = urbudget_core::test_support::sample();
+        before.schema_version = 3;
+        urbudget_core::reconciled::set(&mut before.accounts[1], true);
+        let mut purchase = urbudget_core::test_support::purchase();
+        purchase.status = crate::domain::Cleared::Reconciled;
+        before.transactions.push(purchase);
+        let initial = runtime.load().unwrap();
+        call("save_budget", json!({"budget":before,"expectedToken":initial["token"]})).unwrap();
+        let token = runtime.load().unwrap()["token"].clone();
+        let proposal = proposals::build(proposals::Change::Edits {
+            edits: vec![proposals::Edit { id: "tx".into(), amount: Some(-6000), previous_amount: Some(-5000), ..Default::default() }],
+            rules: vec![],
+        }, "Correct the amount".into(), &before).unwrap();
+        let folder = runtime.db.store().unwrap().folder().to_path_buf();
+        let thread = Thread { id: "t_review".into(), title: "Synthetic proposal".into(), created: now(), updated: now(), instructions: String::new(), items: vec![], proposals: vec![proposal.clone()], ..Default::default() };
+        history::save(&folder, &thread).unwrap();
+        let request = json!({"threadId":thread.id,"proposalId":proposal.id});
+        // Not a refusal: the review, with the card as it was and nothing saved.
+        let asked = call("assistant_apply_commit", request.clone()).unwrap();
+        assert_eq!(asked["review"]["approvals"], json!(["reconciled"]));
+        assert_eq!(asked["review"]["reconciled"]["accounts"][0]["balanceAfter"].as_i64().unwrap() - asked["review"]["reconciled"]["accounts"][0]["balanceBefore"].as_i64().unwrap(), -1000);
+        assert!(asked["patch"].is_null());
+        assert_eq!(asked["proposal"]["status"], "proposed");
+        assert_eq!(runtime.load().unwrap()["token"], token);
+        // Another review's key asks again.
+        let mut stale = request.clone();
+        stale["approval"] = json!({"previewKey":"not-this-one"});
+        let again = call("assistant_apply_commit", stale).unwrap();
+        assert_eq!(again["review"]["previewKey"], asked["review"]["previewKey"]);
+        assert_eq!(runtime.load().unwrap()["token"], token);
+        // With its own key it applies once.
+        let mut approved = request.clone();
+        approved["approval"] = json!({"previewKey":asked["review"]["previewKey"]});
+        let applied = call("assistant_apply_commit", approved).unwrap();
+        assert!(applied.get("review").is_none());
+        assert_eq!(applied["proposal"]["status"], "applied");
+        assert_eq!(applied["snapshot"]["budget"]["transactions"][0]["amount"], -6000);
+        // Its Undo changes the reconciled entry back, so it is reviewed too, with nothing moved.
+        let undo = json!({"threadId":thread.id,"proposalId":proposal.id,"expectedToken":applied["snapshot"]["token"]});
+        let review = call("assistant_undo_commit", undo.clone()).unwrap();
+        assert_eq!(review["review"]["approvals"], json!(["reconciled"]));
+        assert_eq!(runtime.load().unwrap()["token"], applied["snapshot"]["token"]);
+        let mut approved = undo;
+        approved["approval"] = json!({"previewKey":review["review"]["previewKey"]});
+        let undone = call("assistant_undo_commit", approved).unwrap();
+        assert_eq!(undone["proposal"]["status"], "undone");
+        assert_eq!(undone["snapshot"]["budget"]["transactions"][0]["amount"], -5000);
+    }
+
+    #[test]
     fn native_proposals_commit_and_undo_only_the_exact_latest_change() {
         let directory = tempfile::tempdir().unwrap();
         let runtime = crate::runtime::Runtime::new(directory.path()).unwrap();
