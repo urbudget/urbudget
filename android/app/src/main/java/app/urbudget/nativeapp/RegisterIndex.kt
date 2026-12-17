@@ -119,6 +119,19 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
         /** A line's category and subcategory as [Entry.pairs] keeps them. */
         fun pair(category: String, child: String?) = "$category\u0000${child.orEmpty()}"
 
+        /**
+         * The words a row's money-back label says (Request 57: "Reimbursed" on spending with money back,
+         * in full or in part, "Reimbursement" on money in that pays something back), in the app's language
+         * and in English, as the shared matcher reads them (matcher.rs `Labels`), for the register's own
+         * filter where the matcher isn't asked. English alone until the app's words are loaded.
+         */
+        fun moneyBackWords(): Pair<String, String> {
+            val loaded = Words.source != null
+            val reimbursed = if (loaded) listOf(Words[R.string.reimburse_chip_full], Words[R.string.reimburse_chip_partial, ""].trim()) else emptyList()
+            val reimbursement = if (loaded) listOf(Words[R.string.reimburse_chip_deposit]) else emptyList()
+            return (reimbursed + "Reimbursed").joinToString("\n") to (reimbursement + "Reimbursement").joinToString("\n")
+        }
+
         /** [reimbursements]: what has come back for each expense in [budget], when it's been worked out already. */
         suspend fun build(budget: JSONObject, reimbursements: Reimbursements = Reimbursements.of(budget)): RegisterIndex {
             val context = currentCoroutineContext()
@@ -128,6 +141,7 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
             // counts wait until it has happened), as the engine and the desktop register say.
             val uncategorized = Uncategorized(budget, "9999-12-31")
             val children = SubcategoryIndex.of(budget)
+            val (reimbursedWords, reimbursementWords) = moneyBackWords()
             val transactions = budget.optJSONArray("transactions")
             val entries = ArrayList<Entry>(transactions?.length() ?: 0)
             for (index in 0 until (transactions?.length() ?: 0)) {
@@ -170,15 +184,19 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                         fun first(key: String) = sources.firstNotNullOfOrNull { it.indexText(key).takeIf(String::isNotBlank) }.orEmpty()
                         side(first("memo").ifBlank { memo }, first("flag_color"), amounts.getValue(id))
                     }
+                val back = reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }
+                val reimbursement = reimbursements.isReimbursement(transaction)
                 entries.add(Entry(transaction, transaction.indexText("id"), transaction.indexText("date"), transaction.indexText("createdAt"),
                     transaction.indexText("payee").lowercase(Locale.ROOT), amount,
                     amounts, transaction.indexText("status"),
                     accountIds.associateWith { registerStatuses(transaction, it) }, transaction.optBoolean("approved", true), tags,
                     listOf(transaction.indexText("payee"), transaction.indexText("date"),
                         accounts[transaction.indexText("accountId")].orEmpty(), accounts[transaction.indexText("transferAccountId")].orEmpty(),
-                        splits.withIndex().joinToString(" ") { (i, it) -> "${categories[it.indexText("categoryId")].orEmpty()} ${lineChildren[i]?.name.orEmpty()} ${it.indexText("memo")} ${it.indexText("payee")}" }),
+                        splits.withIndex().joinToString(" ") { (i, it) -> "${categories[it.indexText("categoryId")].orEmpty()} ${lineChildren[i]?.name.orEmpty()} ${it.indexText("memo")} ${it.indexText("payee")}" }) +
+                        // The words its money-back label says, on every side, as the shared matcher reads them.
+                        listOfNotNull(reimbursedWords.takeIf { back != null }, reimbursementWords.takeIf { reimbursement }),
                     side(memo, transaction.indexText("flag"), amount), receiving,
-                    needs, reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }, reimbursements.isReimbursement(transaction), pairs))
+                    needs, back, reimbursement, pairs))
             }
             context.ensureActive()
             return RegisterIndex(entries)
