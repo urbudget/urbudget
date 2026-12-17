@@ -52,7 +52,10 @@ fn rows_agree(name: &str, read: &Value) {
     assert_eq!(rows["payoffDate"], estimate["payoffDate"], "{name}: payoff");
     assert_eq!(schedule.last().unwrap()["payment"], estimate["lastAmount"], "{name}: last amount");
     assert_eq!(rows["totalInterest"], estimate["remainingInterest"], "{name}: interest");
-    assert_eq!(schedule[0]["date"], estimate["firstDueDate"], "{name}: first date");
+    // A missed installment is paid from the as-of day (plan 9.8); otherwise on its due date.
+    let as_of = read["quote"]["asOfDate"].as_str().unwrap();
+    let first = estimate["firstDueDate"].as_str().unwrap().max(as_of);
+    assert_eq!(schedule[0]["date"], json!(first), "{name}: first date");
 }
 
 #[test]
@@ -364,4 +367,177 @@ fn a_lenders_row_becomes_one_installments_statement_split_by_the_person() {
     assert!(ask(json!({"transactionId": estimate})).is_err());
     assert!(ask(json!({"dueDate": "2027-01-21"})).is_err());
     assert!(read_method(&b, "loanStatementSetup", &json!({"loanAccountId": "car", "transactionId": "lender", "asOfDate": "2027-01-25"})).is_ok());
+}
+
+// ---------- loanRepairChoices ----------
+
+fn planned_with(changes: Value) -> Budget {
+    let mut p = plan();
+    merge(&mut p, &changes);
+    planned(p)
+}
+
+fn with_transfer_schedule(b: &mut Budget, id: &str, amount: i64) {
+    b.extra.insert("schedules".into(), json!([{
+        "id": id, "nextDate": "2027-01-18", "anchorDate": "2027-01-18", "frequency": "monthly", "paused": false,
+        "transaction": transfer("template", "2027-01-18", amount)
+    }]));
+}
+
+fn apply(b: &Budget, method: &str, params: Value) -> Budget {
+    run_method(b.clone(), method, &params).unwrap_or_else(|e| panic!("{method}: {e}")).budget
+}
+
+fn paid(b: &Budget, id: &str, date: &str, amount: i64) -> Budget {
+    apply(b, "loanRecordPayment", json!({"id": id, "loanAccountId": "car", "fromAccountId": "cash", "amount": amount, "date": date, "asOfDate": date}))
+}
+
+fn choices(b: &Budget, as_of: &str, transaction: Option<&str>) -> Value {
+    let mut p = json!({"loanAccountId": "car", "asOfDate": as_of});
+    if let Some(id) = transaction {
+        p["transactionId"] = json!(id);
+    }
+    let before = b.clone();
+    let read = read_method(b, "loanRepairChoices", &p).unwrap();
+    assert_eq!(b, &before, "a read changes nothing");
+    read
+}
+
+/// Runs an answer's writes in order, as a client does in one change, with the `adj-` IDs it makes.
+fn answer(b: &Budget, writes: &Value) -> Budget {
+    let mut b = b.clone();
+    for (i, w) in writes.as_array().unwrap().iter().enumerate() {
+        let mut params = w["params"].clone();
+        if let Some(key) = w["needsId"].as_str() {
+            params[key] = json!(format!("adj-test-{i}"));
+        }
+        b = apply(&b, w["method"].as_str().unwrap(), params);
+        assert_eq!(loan_records::inspect(&b), vec![], "{w}: valid records");
+    }
+    b
+}
+
+fn repairs(b: &Budget, as_of: &str) -> Value {
+    read_method(b, "loanSummary", &json!({"accountId": "car", "asOfDate": as_of})).unwrap()
+}
+
+#[test]
+fn a_missing_charge_is_waived_part_by_part_and_the_waiver_restored() {
+    let mut b = planned_with(json!({}));
+    b.extra.get_mut("loans").unwrap()[0]["monthlyFees"] = json!(1000);
+    let mut b = paid(&b, "pay", "2027-01-20", 45000);
+    // Another writer removed January's estimates: the missing-charge review.
+    b.transactions.retain(|t| !t.id.starts_with(loan_charges::CHARGE_PREFIX));
+    assert_eq!(repairs(&b, "2027-01-21")["repairs"][0]["kind"], "missingCharge");
+    let c = choices(&b, "2027-01-21", None);
+    let parts = &c["missing"][0]["components"];
+    assert_eq!((parts[0]["component"].as_str(), parts[0]["amount"].as_i64()), (Some("interest"), Some(6000)));
+    assert_eq!((parts[1]["component"].as_str(), parts[1]["amount"].as_i64()), (Some("unclassified"), Some(1000)));
+    // Waive the interest: the fees are estimated in the same change, so nothing is dropped.
+    let waived = answer(&b, &parts[0]["waive"]);
+    let read = repairs(&waived, "2027-01-21");
+    assert!(read.get("repairs").is_none(), "{read}");
+    let estimates: Vec<&str> = waived.transactions.iter().filter(|t| t.id.starts_with(loan_charges::CHARGE_PREFIX)).map(|t| t.id.as_str()).collect();
+    assert_eq!(estimates, vec![loan_charges::charge_id("car", "2027-01-20", loan_records::ChargeComponent::Unclassified)]);
+    // The waiver shows where it is, and Restore takes it away again.
+    let c = choices(&waived, "2027-01-21", None);
+    assert_eq!((c["waivers"][0]["dueDate"].as_str(), c["waivers"][0]["component"].as_str(), c["waivers"][0]["amount"].as_i64()),
+        (Some("2027-01-20"), Some("interest"), Some(6000)));
+    let restored = answer(&waived, &json!([c["waivers"][0]["restore"]]));
+    assert_eq!(choices(&restored, "2027-01-21", None)["waivers"], json!([]));
+    // Or every part at once.
+    let all = answer(&b, &choices(&b, "2027-01-21", None)["missing"][0]["waiveAll"]);
+    assert!(repairs(&all, "2027-01-21").get("repairs").is_none());
+    assert!(!all.transactions.iter().any(|t| t.id.starts_with(loan_charges::CHARGE_PREFIX)));
+}
+
+#[test]
+fn an_overlap_keeps_the_lenders_statement_and_removes_the_estimate_it_replaces() {
+    let b = paid(&planned_with(json!({})), "pay", "2027-01-20", 45000);
+    let estimate = loan_charges::charge_id("car", "2027-01-20", loan_records::ChargeComponent::Interest);
+    let mut both = b.clone();
+    let mut stmt = crate::loan_writes::charge_row("car", "2027-01-20", loan_records::ChargeComponent::Interest, 6000, "2027-01-21", "2027-01-21T00:00:00.000Z");
+    stmt.id = "stmt-jan".into();
+    stmt.extra.insert(keys::LOAN_CHARGE.into(), json!({"version": 1, "loanAccountId": "car", "dueDate": "2027-01-20", "source": "statement", "interest": 6000}));
+    both.transactions.push(stmt);
+    let c = choices(&both, "2027-01-21", None);
+    let charges = c["overlaps"][0]["charges"].as_array().unwrap();
+    let generated = charges.iter().find(|x| x["transactionId"] == estimate.as_str()).unwrap();
+    let statement = charges.iter().find(|x| x["transactionId"] == "stmt-jan").unwrap();
+    assert_eq!((generated["source"].as_str(), generated["reassign"].as_bool()), (Some("generated"), Some(false)));
+    assert_eq!((statement["source"].as_str(), statement["reassign"].as_bool(), statement.get("remove")), (Some("statement"), Some(true), None));
+    let kept = answer(&both, &json!([generated["remove"]]));
+    assert!(repairs(&kept, "2027-01-21").get("repairs").is_none());
+    assert!(kept.transactions.iter().any(|t| t.id == "stmt-jan") && !kept.transactions.iter().any(|t| t.id == estimate));
+    // From the register, the same estimate goes without a waiver: the statement replaces it.
+    let e = &choices(&both, "2027-01-21", Some(&estimate))["estimate"];
+    assert_eq!((e["required"].as_bool(), e["remove"].get("needsId")), (Some(false), None));
+}
+
+#[test]
+fn removing_a_still_needed_estimate_from_the_register_waives_it_in_the_same_change() {
+    let b = paid(&planned_with(json!({})), "pay", "2027-01-20", 45000);
+    let estimate = loan_charges::charge_id("car", "2027-01-20", loan_records::ChargeComponent::Interest);
+    let e = &choices(&b, "2027-01-21", Some(&estimate))["estimate"];
+    assert_eq!((e["dueDate"].as_str(), e["component"].as_str(), e["amount"].as_i64(), e["required"].as_bool()),
+        (Some("2027-01-20"), Some("interest"), Some(6000), Some(true)));
+    assert_eq!((e["remove"]["needsId"].as_str(), e["remove"]["params"]["waive"].as_bool()), (Some("waiverId"), Some(true)));
+    let removed = answer(&b, &json!([e["remove"]]));
+    assert!(!removed.transactions.iter().any(|t| t.id == estimate));
+    assert!(repairs(&removed, "2027-01-21").get("repairs").is_none(), "no missing charge: it is waived");
+    assert_eq!(choices(&removed, "2027-01-21", None)["waivers"][0]["amount"], 6000);
+    // A row that isn't a generated estimate isn't asked about.
+    assert!(read_method(&b, "loanRepairChoices", &json!({"loanAccountId": "car", "asOfDate": "2027-01-21", "transactionId": "pay"})).is_err());
+}
+
+#[test]
+fn a_raced_transfer_is_answered_by_choosing_the_payment_that_covers_it() {
+    let mut b = planned_with(json!({"linkedScheduleId": "car-transfer", "firstScheduleDate": "2027-01-18"}));
+    with_transfer_schedule(&mut b, "car-transfer", 35000);
+    let mut b = apply(&b, "loanRecordPayment", json!({"id": "part", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000,
+        "date": "2027-01-17", "asOfDate": "2027-01-17", "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-18"}}));
+    let mut full = transfer("scheduled:car-transfer:2027-01-18", "2027-01-18", 35000);
+    full.extra.insert("scheduleId".into(), json!("car-transfer"));
+    full.extra.insert("scheduledDate".into(), json!("2027-01-18"));
+    b.transactions.push(full);
+    let c = choices(&b, "2027-01-19", None);
+    let row = &c["coverage"][0];
+    assert_eq!((row["scheduledDate"].as_str(), row["amount"].as_i64()), (Some("2027-01-18"), Some(35000)));
+    let payments = row["payments"].as_array().unwrap();
+    assert_eq!(payments.iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![15000, 35000]);
+    for p in payments {
+        let kept = answer(&b, &json!([p["keep"]]));
+        let read = repairs(&kept, "2027-01-19");
+        assert!(read.get("repairs").is_none(), "{read}");
+        assert_eq!(read["owed"], repairs(&b, "2027-01-19")["owed"], "both payments stay");
+    }
+}
+
+#[test]
+fn a_late_scheduled_extra_is_kept_as_principal_or_counted_toward_the_next_installment() {
+    let mut b = planned_with(json!({"linkedScheduleId": "car-full", "firstScheduleDate": "2027-01-18"}));
+    with_transfer_schedule(&mut b, "car-full", 45000);
+    let late = apply(&b, "loanPostResidual", json!({"scheduleId": "car-full", "scheduledDate": "2027-01-18", "date": "2027-02-01", "asOfDate": "2027-02-01"}));
+    let quote = repairs(&late, "2027-02-01");
+    assert_eq!(quote["reviews"][0]["kind"], "lateScheduledExtra");
+    let row = &choices(&late, "2027-02-01", None)["lateExtras"][0];
+    assert_eq!((row["dueDate"].as_str(), row["extra"].as_i64(), row["nextDueDate"].as_str()), (Some("2027-01-20"), Some(10000), Some("2027-02-20")));
+    let principal = answer(&late, &json!([row["principal"]]));
+    let read = repairs(&principal, "2027-02-01");
+    assert_eq!(read["reviews"], json!([]));
+    assert_eq!(read["owed"], quote["owed"], "the same money, now saved as principal");
+    let next = answer(&late, &json!([row["next"]]));
+    let read = repairs(&next, "2027-02-01");
+    assert_eq!(read["reviews"], json!([]));
+    let t = loan_timeline::for_loan(&next, "car", "2027-02-01").unwrap();
+    assert_eq!((t.installments[0].required_remaining(), t.installments[0].occurrence.as_ref().unwrap().remaining), (0, 0));
+    assert_eq!(t.installments[1].required_remaining(), 25000, "February has the extra 100");
+}
+
+#[test]
+fn a_paid_off_quote_offers_no_installment_or_payment() {
+    let mut b = planned_with(json!({}));
+    b.transactions.push(transfer("all", "2026-12-10", 1_250_000));
+    let q = repairs(&b, "2026-12-17");
+    assert_eq!((q["unavailable"].as_str(), q.get("firstOpen"), q.get("suggestedPayment")), (Some("paidOff"), None, None));
 }

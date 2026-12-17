@@ -2865,7 +2865,9 @@ fun incomeHelp(a: ForecastAhead): String {
 
 @Immutable data class ForecastRow(val key: String, val title: String, val detail: String, val amount: String, val amountPositive: Boolean, val balance: String, val balanceNegative: Boolean,
     /** "due 17 Dec" or "3 due since 10 Oct" for money already due, else null. */
-    val due: String? = null)
+    val due: String? = null,
+    /** A planned loan payment's loan: the row opens its payoff plan (brief 06). */
+    val loanAccountId: String? = null)
 
 /** A line of Due now (B02): the payee or loan, its due date(s), the amount, and where (or whether) the line counts it. */
 @Immutable data class ForecastDueRow(val key: String, val title: String, val due: String, val amount: String, val amountPositive: Boolean, val counted: String)
@@ -2925,7 +2927,7 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
         ForecastRow("$i:${item.date}:${e?.scheduleId ?: p?.categoryId ?: "income"}:${e?.accountId.orEmpty()}", title,
             Money.joined((listOf(Money.date(item.date)) + other).filter { it.isNotEmpty() }),
             ctx.money(item.amount), item.amount >= 0, ctx.money(plan.balances[i]), plan.balances[i] < 0,
-            (e?.dueDate ?: p?.dueDate)?.let { dueLabel(it, e?.count ?: p?.count ?: 1) })
+            (e?.dueDate ?: p?.dueDate)?.let { dueLabel(it, e?.count ?: p?.count ?: 1) }, p?.takeIf { it.kind == "loan" }?.loanAccountId)
     }
     // Due now, as the engine scoped it to the accounts asked for (either side of a transfer).
     val dueNow = data.dueNow.map { d ->

@@ -96,6 +96,13 @@
       "expect": {"/firstOpen/dueDate": "2027-02-20", "/firstOpen/overdue": false, "/owed": 1171000}
     },
     {
+      "name": "Missed period: the estimate pays the missed installment from today",
+      "method": "loanSchedule",
+      "params": {"accountId": "car", "asOfDate": "2027-02-05"},
+      "expect": {"/quote/estimate/firstDueDate": "2027-01-20", "/quote/estimate/paymentsLeft": 38, "/quote/estimate/payoffDate": "2030-02-20",
+        "/current/schedule/0/date": "2027-02-05", "/current/schedule/1/date": "2027-02-20"}
+    },
+    {
       "name": "Shared funding: a bike plan would join the Auto target",
       "method": "loanPlanSetup",
       "params": {"accountId": "bike", "asOfDate": "2026-12-17", "plan": {"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-05",
@@ -166,7 +173,7 @@
       ],
       "method": "loanSummary",
       "params": {"accountId": "car", "asOfDate": "2026-12-17"},
-      "expect": {"/unavailable": "paidOff", "/owed": -50000, "/balance": -50000, "/estimate": null},
+      "expect": {"/unavailable": "paidOff", "/owed": -50000, "/balance": -50000, "/estimate": null, "/firstOpen": null, "/suggestedPayment": null},
       "expectBudget": {"/schedules/0/paused": true, "/schedules/0/loanPauseReason": "payoff"}
     }
   ]

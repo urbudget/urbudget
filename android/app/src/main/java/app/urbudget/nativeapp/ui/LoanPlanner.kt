@@ -110,7 +110,7 @@ internal fun LoanPlannerSheet(account: JSONObject, terms: JSONObject, budget: JS
                               setup: ((LoanPlanSeed) -> Unit)? = null, compare: (() -> Unit)? = null, close: () -> Unit) {
     val currency = budget.text("currency")
     val accountId = account.text("id")
-    val today = remember { LocalDate.now().toString() }
+    val today = rememberLoanDay()
     val balance = remember(summary, accountId) { summary?.rows("accounts")?.firstOrNull { it.text("id") == accountId }?.optLong("balance") } ?: account.optLong("openingBalance")
     val saved = remember(budget, accountId) { LoanQuote.plan(budget, accountId) }
     var extraText by remember { mutableStateOf("") }

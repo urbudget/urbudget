@@ -13,7 +13,9 @@
 //! action), which checks the value, removes the key on reset and keeps the category's other fields.
 //!
 //! A repeating schedule in the category already says what it costs and when, so its target adds
-//! nothing; nor does a hidden category's. A saved choice then waits (dormant) and can be reset,
+//! nothing; nor does the target of a category a planned loan pays from, whose payments the
+//! Forecast counts from the plan (plan 8.6: no target may duplicate a planned outflow), nor a
+//! hidden category's. A saved choice then waits (dormant) and can be reset,
 //! but a new one isn't taken. A one-off schedule in the category is part of what the target plans
 //! for, so its monthly share comes off the target's once. Typed everyday spending and three full
 //! months of history supersede targets without erasing the choice.
@@ -144,7 +146,7 @@ pub struct Contribution {
     /// The monthly share of the category's one-off scheduled spending, which the target covers.
     pub one_off: i64,
     /// Why the target adds nothing whatever the choice: "schedule" (a repeating schedule in the
-    /// category) or "hidden".
+    /// category), "loan" (a planned loan pays from it) or "hidden".
     pub suppressed: Option<&'static str>,
     /// What it adds to everyday spending a month.
     pub amount: i64,
@@ -162,15 +164,31 @@ impl Contribution {
     }
 }
 
-/// What the forecast knows of a budget's schedules that the targets need: the categories a
-/// repeating active schedule covers, and the ids of one-off schedules.
+/// What the forecast knows of a budget's schedules and planned outflows that the targets need:
+/// the categories a repeating active schedule covers, the ids of one-off schedules, and the
+/// planned loans (their categories' targets add nothing).
 pub(crate) struct Schedules {
     pub repeating: HashSet<String>,
     pub one_off: HashSet<String>,
+    pub planned: crate::funding::PlannedLoans,
+}
+
+impl Schedules {
+    /// Why a category's target adds nothing to the Forecast whatever its kind: a repeating
+    /// schedule or a planned loan already counts what the category pays.
+    pub(crate) fn covers(&self, category: &str) -> Option<&'static str> {
+        if self.repeating.contains(category) {
+            Some("schedule")
+        } else if self.planned.categories.contains(category) {
+            Some("loan")
+        } else {
+            None
+        }
+    }
 }
 
 pub(crate) fn schedules(b: &Budget) -> Result<Schedules, String> {
-    let mut out = Schedules { repeating: HashSet::new(), one_off: HashSet::new() };
+    let mut out = Schedules { repeating: HashSet::new(), one_off: HashSet::new(), planned: crate::funding::planned_loans(b) };
     for s in crate::schedules::read(b)?.into_iter().filter(|s| !s.paused && s.next_date.is_some()) {
         if s.frequency == "never" {
             out.one_off.insert(s.id);
@@ -189,13 +207,7 @@ pub(crate) fn contribution(c: &Category, schedules: &Schedules, one_off: &HashMa
     let (automatic, automatic_reason) = automatic(c, shape);
     let saved = saved(c);
     let hidden = c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false);
-    let suppressed = if schedules.repeating.contains(&c.id) {
-        Some("schedule")
-    } else if hidden {
-        Some("hidden")
-    } else {
-        None
-    };
+    let suppressed = schedules.covers(&c.id).or(hidden.then_some("hidden"));
     let mut out = Contribution {
         category_id: c.id.clone(),
         shape,
@@ -235,7 +247,7 @@ pub fn set(b: &mut Budget, action: &Value) -> Result<(), String> {
             return Err(t!("This target can't change how the Forecast counts it."));
         }
         let hidden = c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false);
-        if hidden || schedules(b)?.repeating.contains(id) {
+        if hidden || schedules(b)?.covers(id).is_some() {
             return Err(t!("The Forecast doesn't count this target right now. You can still reset its treatment to Automatic."));
         }
     }
@@ -305,8 +317,8 @@ pub struct Read {
     pub contribution: i64,
     /// The monthly share of one-off scheduled spending taken off the target's.
     pub one_off: i64,
-    /// Why the target adds nothing whatever the choice: "schedule" or "hidden". A saved choice
-    /// then waits, dormant.
+    /// Why the target adds nothing whatever the choice: "schedule", "loan" or "hidden". A saved
+    /// choice then waits, dormant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suppressed: Option<&'static str>,
     /// What sets everyday spending instead of the targets: "typed" or "history".

@@ -5,6 +5,7 @@ import app.urbudget.nativeapp.BudgetRepository
 import app.urbudget.nativeapp.BudgetStorage
 import app.urbudget.nativeapp.EnglishWords
 import app.urbudget.nativeapp.Money
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -167,6 +168,91 @@ class LoanPayoffTest {
         // A split payment with one line to the loan, as the review sheet leaves one.
         val split = JSONArray().put(JSONObject().put("transferAccountId", "car").put("amount", -34_000)).put(JSONObject().put("categoryId", "auto").put("amount", -6_000))
         assertEquals("car", LoanQuote.plannedLoanPaid(budget, payment(null, split)))
+    }
+
+    /** The statement sheet sends the lender's parts and the estimates they replace (loanRepairCharge `useStatement`). */
+    @Test fun theStatementSheetSendsTheLendersPartsAndTheEstimatesTheyReplace() {
+        val params = LoanQuote.statementParams("car", "lender-1", "2027-01-20", mapOf("interest" to 5_000L, "fees" to 1_500L), listOf("est-b", "est-a"))
+        assertEquals("useStatement", params.getString("action"))
+        assertEquals("lender-1", params.getString("transactionId"))
+        assertEquals("car", params.getString("loanAccountId"))
+        assertEquals("2027-01-20", params.getString("dueDate"))
+        assertEquals(listOf(5_000L, 1_500L, 0L, 0L), listOf("interest", "fees", "escrow", "unclassified").map(params::getLong))
+        assertEquals("""["est-a","est-b"]""", params.getJSONArray("replaces").toString())
+        // Nothing replaced is said as such, not left out.
+        assertEquals(0, LoanQuote.statementParams("car", "lender-1", "2027-01-20", mapOf("interest" to 5_000L), emptyList()).getJSONArray("replaces").length())
+    }
+
+    /** A5-05: Review payment lines takes as many cost lines as the statement has: interest and fees here. */
+    @Test fun reviewPaymentLinesTakesInterestAndFees() {
+        val costs = LoanQuote.costs(listOf(LoanCostLine("interest", "45.20"), LoanCostLine("fees", "5", "bank"), LoanCostLine("escrow", " ")))
+        assertEquals("""[{"component":"interest","amount":4520},{"component":"fees","amount":500,"categoryId":"bank"}]""", costs.toString())
+        assertNull("a line that doesn't read stops the save", LoanQuote.costs(listOf(LoanCostLine("interest", "45.20"), LoanCostLine("fees", "five"))))
+        assertNull("nor does a zero", LoanQuote.costs(listOf(LoanCostLine("fees", "0"))))
+        assertEquals(0, LoanQuote.costs(listOf(LoanCostLine()))!!.length())
+    }
+
+    /** An answer's writes (loanRepairChoices) go as one change's commands, each asking for an ID given a fresh one. */
+    @Test fun anAnswersWritesGoAsCommandsWithTheirOwnIds() {
+        val waive = JSONObject().put("method", "loanWaive").put("needsId", "id")
+            .put("params", JSONObject().put("loanAccountId", "car").put("dueDate", "2027-01-20").put("component", "interest"))
+        val estimate = JSONObject().put("method", "loanRepairCharge").put("params", JSONObject().put("loanAccountId", "car").put("action", "addEstimate"))
+        var n = 0
+        val commands = LoanQuote.commands(listOf(waive, estimate)) { "adj-${++n}" }
+        assertEquals(listOf("loanWaive", "loanRepairCharge"), commands.map { it.first })
+        assertEquals("adj-1", commands[0].second.getString("id"))
+        assertEquals("interest", commands[0].second.getString("component"))
+        assertFalse(commands[1].second.has("id"))
+        assertFalse("the engine's write itself is left as it was", waive.getJSONObject("params").has("id"))
+        val delete = JSONObject().put("method", "loanRepairCharge").put("needsId", "waiverId").put("params", JSONObject().put("action", "delete").put("waive", true))
+        assertTrue(LoanQuote.commands(listOf(delete)).single().second.getString("waiverId").startsWith("adj-"))
+    }
+
+    /** L03: once the month's installment is paid, a payment is extra principal unless the next installment is chosen by its date. */
+    @Test fun aPaymentAfterItsMonthsInstallmentIsPaidCountsOnlyAsChosen() {
+        assertTrue(LoanQuote.early("2027-02-20", "2027-01-25"))
+        assertFalse(LoanQuote.early("2027-01-20", "2027-01-25"))
+        assertEquals("principal", LoanQuote.entryMatch("", "2027-02-20", "2027-01-25"))
+        assertEquals("2027-02-20", LoanQuote.entryMatch("2027-02-20", "2027-02-20", "2027-01-25"))
+        assertEquals("principal", LoanQuote.entryMatch("principal", "2027-02-20", "2027-01-25"))
+        // Before it's paid, the next installment due is the default.
+        assertEquals("", LoanQuote.entryMatch("", "2027-01-20", "2027-01-10"))
+        assertEquals("principal", LoanQuote.entryMatch("principal", "2027-01-20", "2027-01-10"))
+        assertEquals("", LoanQuote.entryMatch("", null, "2027-01-10"))
+    }
+
+    /** Removing a row asks what it takes only for a planned loan's generated estimate. */
+    @Test fun onlyAPlannedLoansEstimateAsksBeforeItsRemoved() {
+        val budget = fixture.getJSONObject("budget")
+        fun row(id: String, account: String) = JSONObject().put("id", id).put("accountId", account)
+        assertTrue(LoanQuote.isEstimate(budget, row("loan-charge:abc", "car")))
+        assertFalse("the bike has no plan", LoanQuote.isEstimate(budget, row("loan-charge:abc", "bike")))
+        assertFalse(LoanQuote.isEstimate(budget, row("lender-1", "car")))
+    }
+
+    /** A5-04: the loan sentences that count take their plural forms. */
+    @Test fun countedLoanSentencesTakeTheirPluralForms() {
+        assertEquals("1 estimated charge is removed.", app.urbudget.nativeapp.Words.count(app.urbudget.nativeapp.R.plurals.payoff_reshape_removed, 1))
+        assertEquals("2 estimated charges are removed.", app.urbudget.nativeapp.Words.count(app.urbudget.nativeapp.R.plurals.payoff_reshape_removed, 2))
+        assertEquals("Paid off February 2029: 1 payment, the last 12.00, with 0.40 of interest.",
+            app.urbudget.nativeapp.Words.count(app.urbudget.nativeapp.R.plurals.payoff_preview, 1, "February 2029", "12.00", "0.40"))
+        assertTrue(app.urbudget.nativeapp.Words.count(app.urbudget.nativeapp.R.plurals.payoff_reshape_collapse, 1, "6.00").startsWith("Its 1 cost line (6.00) will become one charge on the loan"))
+    }
+
+    /** A5-08: the loan screens' day is the register's: told again at midnight, and only when it changes. */
+    @Test fun theLoanScreensDayMovesAtMidnight() = runTest {
+        var today = java.time.LocalDate.of(2026, 12, 31)
+        val seen = mutableListOf<String>()
+        val watching = launch { LoanDay.flow { today }.collect { seen += it } }
+        testScheduler.runCurrent()
+        testScheduler.advanceTimeBy(60_001)
+        today = java.time.LocalDate.of(2027, 1, 1)
+        testScheduler.advanceTimeBy(60_001)
+        testScheduler.advanceTimeBy(60_001)
+        watching.cancel()
+        assertEquals(listOf("2026-12-31", "2027-01-01"), seen)
+        // A quote asked after midnight is asked for the new day.
+        assertEquals("2027-01-01", LoanQuote.ask("car", seen.last()).getString("asOfDate"))
     }
 
     private class Memory(var saved: String?) : BudgetStorage {
