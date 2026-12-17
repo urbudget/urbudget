@@ -1218,10 +1218,8 @@ struct LoanPaymentSheet: View {
                     }
                     Text("Extra principal only").tag("principal")
                 }
-                LabeledContent("Of which interest and fees") {
-                    TextField(Money.editable(0), text: $costText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
-                        .privateAmount(costText, title: String(localized: "Of which interest and fees"))
-                }
+                // Its own row, whose label wraps rather than being cut ("Of which interest an…").
+                AmountField(title: String(localized: "Of which interest and fees"), text: $costText)
             }
             if (cost ?? 0) > 0 && !ahead {
                 Picker("Charge type", selection: $component) {

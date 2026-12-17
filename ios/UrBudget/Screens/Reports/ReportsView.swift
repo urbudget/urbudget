@@ -2223,7 +2223,7 @@ private struct ReportDrillView: View {
                 if let drill { Text(drill.range).font(.subheadline).foregroundStyle(Color.secondary) }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top) { figures(drill) }
-                    VStack(alignment: .leading, spacing: 10) { figures(drill) }
+                    VStack(alignment: .leading, spacing: 10) { figures(drill, stacked: true) }
                 }
                 .padding(.vertical, 4)
                 if let register = registerTarget {
@@ -2358,13 +2358,14 @@ private struct ReportDrillView: View {
         }
     }
 
-    @ViewBuilder private func figures(_ drill: ReportDrillModel?) -> some View {
+    /// `stacked`: one under another, every figure starts at the edge, Average too (A6-F97).
+    @ViewBuilder private func figures(_ drill: ReportDrillModel?, stacked: Bool = false) -> some View {
         let income = request.target.dimension == "income"
         Figure(label: drill?.figureLabel ?? (income ? String(localized: "Received") : String(localized: "Spent")), value: drill?.figure ?? "—")
-        Spacer(minLength: 12)
+        if !stacked { Spacer(minLength: 12) }
         Figure(label: String(localized: "Transactions"), value: drill?.count ?? "—")
-        Spacer(minLength: 12)
-        Figure(label: String(localized: "Average"), value: drill?.average ?? "—", alignment: .trailing)
+        if !stacked { Spacer(minLength: 12) }
+        Figure(label: String(localized: "Average"), value: drill?.average ?? "—", alignment: stacked ? .leading : .trailing)
     }
 
     private func row(_ line: ReportDrillLine) -> some View {

@@ -928,10 +928,9 @@ struct LoanCompareView: View {
         let ordered = (c?["order"].array ?? []).compactMap { byId[$0.string] }
         CompactForm {
             Section {
-                LabeledContent("Each month for all of them") {
-                    TextField(c.map { PrivateAmount.prompt($0.long("required")) } ?? "", text: $limitText)
-                        .decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
-                }
+                // Its own row, whose label wraps rather than being cut ("Each month for all of…").
+                AmountField(title: String(localized: "Each month for all of them"), text: $limitText,
+                            prompt: c.map { PrivateAmount.prompt($0.long("required")) } ?? "")
                 if limit == nil { FormErrorView(message: String(localized: "Enter amounts like 50 or 25.50.")) }
                 Picker("Pay extra to", selection: $strategy) {
                     Text("Highest rate first").tag("highestRate")

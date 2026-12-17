@@ -304,6 +304,7 @@ struct TextFile: FileDocument {
 struct TransactionsList: View {
     @Environment(BudgetStore.self) private var store
     @Environment(SyncCoordinator.self) private var sync
+    @Environment(\.dynamicTypeSize) private var typeSize
     var target: RegisterTarget
 
     @State private var search = ""
@@ -729,14 +730,20 @@ struct TransactionsList: View {
         let soonText = Text(amounts: String(localized: "30 days: \(figures.joined(separator: "  "))")).font(.subheadline.weight(.semibold)).monospacedDigit()
             .foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
         return Button { withAnimation { scheduledOpen.toggle() } } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
-                    .rotationEffect(.degrees(scheduledOpen ? 90 : 0)).flipsForRightToLeftLayoutDirection(true)
-                Text("Scheduled · \(schedules.count)").font(.body.weight(.bold)).foregroundStyle(Color.primary)
-                Spacer(minLength: 8)
-                if !figures.isEmpty {
-                    Text(amounts: String(localized: "30 days: \(figures.joined(separator: "  "))")).font(.subheadline.weight(.semibold)).monospacedDigit()
-                        .foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            Group {
+                // At accessibility sizes the figures go under the title, which keeps its words whole.
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        title
+                        if !figures.isEmpty { soonText }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(spacing: 6) {
+                        title
+                        Spacer(minLength: 8)
+                        if !figures.isEmpty { soonText }
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -1392,6 +1399,22 @@ private struct TransactionRow: View, Equatable {
     private func toggleCleared() { TransactionsList.toggleCleared(line, account: account, in: store) }
     private func approve() { TransactionsList.bulk([line.id], "approve", account: account, in: store) }
 
+    /// The chips line's end: Approve, then the cleared mark's column.
+    @ViewBuilder private var trailing: some View {
+        // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
+        if !line.approved && !selecting {
+            Button(action: approve) {
+                Label("Approve", systemImage: "checkmark").font(.footnote.weight(.semibold)).labelStyle(.titleAndIcon)
+                    .foregroundStyle(Color.urAccent)
+                    .padding(.horizontal, 9).frame(minHeight: 26)
+                    .background(Color.urAccent.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+        }
+        Color.clear.frame(width: Self.clearedColumn - 6, height: 1)
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             if selecting {
@@ -1422,26 +1445,32 @@ private struct TransactionRow: View, Equatable {
                             .accessibilityHint("Changes whether it has cleared")
                     }
                 }
-                HStack(spacing: 6) {
-                    ForEach(line.chips, id: \.self) { chip in
-                        // Money back is said in full; the account's name gives way to it first.
-                        TagChip(text: chip.text, attention: chip.attention, positive: chip.positive).layoutPriority(chip.positive ? 1 : 0)
-                    }
-                    Spacer(minLength: 4)
-                    if !line.accountName.isEmpty {
-                        Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                    }
-                    // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
-                    if !line.approved && !selecting {
-                        Button(action: approve) {
-                            Label("Approve", systemImage: "checkmark").font(.footnote.weight(.semibold)).labelStyle(.titleAndIcon)
-                                .foregroundStyle(Color.urAccent)
-                                .padding(.horizontal, 9).frame(minHeight: 26)
-                                .background(Color.urAccent.opacity(0.12), in: Capsule())
+                // The chips in full on one line, the account's name giving way first; when they
+                // don't fit (a split's paths, large text), one chip a line, so each path reads.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(line.chips, id: \.self) { chip in
+                            TagChip(text: chip.text, attention: chip.attention, positive: chip.positive)
                         }
-                        .buttonStyle(.plain)
+                        Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                            .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                            .padding(.leading, 4)
+                        trailing
                     }
-                    Color.clear.frame(width: Self.clearedColumn - 6, height: 1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(line.chips, id: \.self) { chip in
+                            TagChip(text: chip.text, attention: chip.attention, positive: chip.positive)
+                        }
+                        if !line.accountName.isEmpty || (!line.approved && !selecting) {
+                            HStack(spacing: 6) {
+                                Spacer(minLength: 4)
+                                if !line.accountName.isEmpty {
+                                    Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                                }
+                                trailing
+                            }
+                        }
+                    }
                 }
                 if !line.memo.isEmpty {
                     Text(line.memo).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1).padding(.trailing, Self.clearedColumn)
@@ -1496,6 +1525,7 @@ private struct ScheduleLine: View {
     var currency: String
     var edit: () -> Void
     @State private var confirmDelete = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let t = schedule["transaction"]
@@ -1514,24 +1544,22 @@ private struct ScheduleLine: View {
                 Text(amounts: Money.plus(amount, currency: currency)).figure(17, weight: .semibold)
                     .foregroundStyle(amount > 0 ? Color.urPositive : .secondary)
             }
-            HStack(spacing: 8) {
-                if let categoryName { TagChip(text: categoryName) }
-                Text(paused ? String(localized: "Paused") : when(next, today: today, due: due))
-                    .font(.subheadline).foregroundStyle(due ? Color.urWarning : .secondary)
-                Spacer()
-                if !paused {
-                    Button("Enter") {
-                        store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id"))]) {
-                            store.showToast(String(localized: "Entered \(name)."), undo: true)
-                        }
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.urAccent)
-                    Button("Skip") {
-                        store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id")), "skip": true]) {
-                            store.showToast(String(localized: "Skipped \(name) on \(Money.date(next))."), undo: true)
-                        }
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.secondary)
+            let whenText = Text(paused ? String(localized: "Paused") : when(next, today: today, due: due))
+                .font(.subheadline).foregroundStyle(due ? Color.urWarning : .secondary)
+            // At accessibility sizes the date and the buttons go under the category, each whole,
+            // as the budget rows stack, rather than breaking inside a date or a word.
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let categoryName { TagChip(text: categoryName) }
+                    whenText
+                    if !paused { HStack(spacing: 8) { actions(next: next, today: today) } }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    if let categoryName { TagChip(text: categoryName) }
+                    whenText
+                    Spacer()
+                    if !paused { actions(next: next, today: today) }
                 }
             }
         }
