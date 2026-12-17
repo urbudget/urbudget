@@ -21,6 +21,7 @@ import { api } from "./bridge";
 import { onGuideOpen, type GuideOpen } from "./guideState";
 import { produce } from "immer";
 import { setHidden } from "./budgetEdits";
+import { setPref } from "./prefs";
 import type { Budget, Schedule, Transaction } from "./types";
 
 // Request 35 (A2, A8, A16, A20, A26) in the desktop's editors, on the shared subcategory budget
@@ -60,6 +61,20 @@ describe("display and matching helpers", () => {
   it("isolate each name of a path, so either direction reads it whole", () => {
     expect(subcategoryPath("Food & Drinks", "Coffee")).toBe(`${isolate("Food & Drinks")} › ${isolate("Coffee")}`);
     expect(isolate("قهوة")).toBe("⁨قهوة⁩");
+  });
+
+  it("start a path with a right-to-left mark in Arabic, so it reads parent first from the right (A6-F1)", () => {
+    // The template has no letters outside the isolates: a view that takes its direction from
+    // its text would otherwise lay the path out left to right, child first when read in Arabic.
+    expect(subcategoryPath("Food & Drinks", "Coffee").startsWith("\u200f")).toBe(false);
+    setPref("language", "ar");
+    try {
+      const path = subcategoryPath("الطعام", "قهوة");
+      expect(path.startsWith("\u200f")).toBe(true);
+      expect(path.replace(/[\u2066-\u2069\u200f]/g, "")).toBe("الطعام › قهوة");
+    } finally {
+      setPref("language", "system");
+    }
   });
 
   it("name a line by its path while its child holds, archived too, else by its category", () => {

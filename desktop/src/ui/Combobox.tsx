@@ -40,8 +40,8 @@ export type Option = {
   searchDetail?: ReactNode;
 };
 const LIMIT = 200;
-/** Bidi isolation marks, which labels may carry for right-to-left text: not part of a search. */
-const plain = (text: string) => text.replace(/[\u2066-\u2069]/g, "");
+/** Bidi isolation and direction marks, which labels may carry for right-to-left text: not part of a search. */
+const plain = (text: string) => text.replace(/[\u2066-\u2069\u200e\u200f]/g, "");
 
 /**
  * A text field with a filtered list. In select mode `value` is an option id; in free-text

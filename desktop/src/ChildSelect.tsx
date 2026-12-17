@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { subcategoryIndex } from "./categories";
+import { subcategoryIndex, subcategoryPath } from "./categories";
 import type { Budget } from "./types";
 import { t } from "./i18n";
 
@@ -67,5 +67,5 @@ export function pairLabel(budget: Budget, categoryId: string | null | undefined,
   const parent = categoryId ? (budget.categories.find((c) => c.id === categoryId)?.name ?? t("Deleted category")) : null;
   if (!parent || !child) return parent;
   const resolution = subcategoryIndex(budget).resolveDefault({ categoryId, subcategoryId: child });
-  return resolution.kind === "valid" && !resolution.subcategory.archived ? `${parent} › ${resolution.subcategory.name}` : parent;
+  return resolution.kind === "valid" && !resolution.subcategory.archived ? subcategoryPath(parent, resolution.subcategory.name) : parent;
 }

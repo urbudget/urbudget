@@ -57,6 +57,7 @@ type Action = {
   rule?: NonNullable<Budget["payeeRules"]>[number];
 };
 import { api } from "./bridge";
+import { isolate } from "./categories";
 import { demoBudget } from "./demo";
 import { Payees, payeeUsage, tidyPayees } from "./PayeesPage";
 import { payeeIndex } from "./payees";
@@ -309,7 +310,8 @@ it("saves a rule's and a payee's default subcategory with its category, and a ne
   expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "savePayee", record: { id: "p", name: "Electricity", subcategoryId: "sc-fruit" } });
 
   fireEvent.click(screen.getByRole("tab", { name: /Import rules/ }));
-  expect(screen.getByText("Groceries › Fruit")).toBeTruthy();
+  // The path as every other surface draws it, each name isolated (A6-F1).
+  expect(screen.getByText(`${isolate("Groceries")} › ${isolate("Fruit")}`)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit rule 1" }));
   const form = screen.getByRole("form", { name: "Edit rule" });
   expect((within(form).getByRole("combobox", { name: "Rule subcategory" }) as HTMLSelectElement).value).toBe("sc-fruit");
