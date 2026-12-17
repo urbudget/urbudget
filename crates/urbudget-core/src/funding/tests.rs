@@ -205,6 +205,31 @@ fn limited_underfunded_funds_minimums_before_regular_targets_and_extras_last() {
     assert_eq!(after.assignments.iter().find(|a| a.month == "2027-02" && a.category_id == "auto").map(|a| a.amount), Some(60000));
 }
 
+/// L05 as the plan words it: the 600 gap (150 of January after the 200 carried, 350, and the
+/// 100 extra) with 500 to assign covers the minimums and leaves the extra; with 600 and a 75.00
+/// card payment target, the card gets 75 before the extra, which gets 25.
+#[test]
+fn l05_a_limited_quick_assign_covers_minimums_then_cards_then_the_extra() {
+    let mut b = budget("2027-02");
+    assign(&mut b, "2027-01", "auto", 20000);
+    // The sample's card payment category, with a 75.00 target.
+    b.categories.iter_mut().find(|c| c.id == "payment").unwrap().target = 7500;
+    let with = |capacity: i64, ids: &[&str]| {
+        let mut b = b.clone();
+        let ready = crate::engine::calculate_at(&b, "2027-02", "2027-02").unwrap().ready_to_assign;
+        b.accounts[0].opening_balance -= ready - capacity;
+        let after = crate::workflows::apply(b, &json!({"type": "autoAssign", "month": "2027-02", "mode": "underfunded",
+            "categories": ids, "limitToAvailable": true})).unwrap();
+        let of = |id: &str| after.assignments.iter().find(|a| a.month == "2027-02" && a.category_id == id).map_or(0, |a| a.amount);
+        let left = row(&after, "2027-02", "2027-02", None);
+        (of("auto"), of("payment"), left.needed, effective(&left).unmet_required, effective(&left).unmet_optional)
+    };
+    // 500: January's 150 and February's 350; the 100 extra stays needed, nothing required is left.
+    assert_eq!(with(50000, &["auto"]), (50000, 0, 10000, 0, 10000));
+    // 600 with the card: minimums, then the card's 75, then 25 of the extra.
+    assert_eq!(with(60000, &["auto", "payment"]), (52500, 7500, 7500, 0, 7500));
+}
+
 #[test]
 fn reduce_overfunding_takes_only_the_removable_surplus_from_a_linked_category() {
     let mut b = budget("2027-01");
