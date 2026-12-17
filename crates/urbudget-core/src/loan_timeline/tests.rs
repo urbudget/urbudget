@@ -314,3 +314,32 @@ fn a_damaged_or_newer_plan_gives_a_reason_not_an_estimate() {
     assert_eq!(for_loan(&b, "car", "2027-01-01").unwrap_err(), Unavailable::NeedsRepair);
     assert_eq!(for_loan(&b, "nothing", "2027-01-01").unwrap_err(), Unavailable::NoLoan);
 }
+
+#[test]
+fn a_gross_transfer_and_a_confirmed_principal_and_interest_split_leave_the_same_amount_owed() {
+    // Gross: 450 to the loan, January's 60 interest estimated on 12,000.
+    let mut gross = with_plan(json!({}));
+    gross.transactions.push(transfer("gross", "2027-01-20", 45000));
+    let g = timeline(&gross, "2027-01-20");
+    // Split: 390 to the loan and a confirmed 60 interest expense linked to it.
+    let mut split = with_plan(json!({}));
+    let mut t = transfer("split", "2027-01-20", 45000);
+    t.transfer_account_id = None;
+    t.transfer_status = None;
+    t.splits = vec![
+        Split { category_id: Some("auto".into()), amount: -39000, extra: json!({
+            "transferAccountId": "car", "transferStatus": "uncleared", "legId": "lg-pay",
+            "loanAllocations": [{"version":1,"loanAccountId":"car","kind":"installment","dueDate":"2027-01-20","amount":45000,"costLegIds":["lg-int"]}]
+        }).as_object().unwrap().clone().into() },
+        Split { category_id: Some("auto".into()), amount: -6000, extra: json!({
+            "legId": "lg-int", "loanCharge": {"version":1,"loanAccountId":"car","dueDate":"2027-01-20","source":"sibling","interest":6000}
+        }).as_object().unwrap().clone().into() },
+    ];
+    split.transactions.push(t);
+    assert_eq!(loan_records::inspect(&split), vec![]);
+    let s = timeline(&split, "2027-01-20");
+    assert_eq!((g.owed(), s.owed()), (1_161_000, 1_161_000), "$11,610 owed either way");
+    assert_eq!((g.installments[0].charge_estimated, g.installments[0].charge_posted), (6000, 0));
+    assert_eq!((s.installments[0].charge_estimated, s.installments[0].charge_posted), (0, 6000), "no second interest");
+    assert_eq!((s.installments[0].credited_required, s.installments[0].credited_extra), (35000, 10000), "450 credited");
+}
