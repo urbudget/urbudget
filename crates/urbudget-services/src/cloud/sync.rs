@@ -1727,6 +1727,70 @@ mod tests {
         assert_eq!(server.revision, head);
     }
 
+    /// A28 through sync on protocol 1's merge (brief 01 wave 3): Coffee kept as a subcategory of
+    /// Food & Drinks on one device while the other, offline, renames the budget and charges a
+    /// mocha to Coffee. One merge, no question: Coffee stays only for the new purchase with nothing
+    /// assigned, the conversion's $25 moves once, and both devices converge. (A real protocol-1
+    /// account refuses to publish the labeled result, `seal_budget`; this is the merge it shares
+    /// with protocol 2.)
+    #[test]
+    fn a28_a_conversion_merges_once_with_the_other_devices_edits_on_protocol_1() {
+        let tx = |id: &str, date: &str, category: &str, amount: i64| -> urbudget_core::domain::Transaction {
+            serde_json::from_value(json!({"id": id, "date": date, "accountId": "card", "payee": "Cafe", "memo": "", "amount": amount,
+                "status": "cleared", "splits": [{"categoryId": category, "amount": amount}], "transferAccountId": null, "transferStatus": null})).unwrap()
+        };
+        let mut base: Budget = serde_json::from_value(json!({
+            "schemaVersion": 2, "name": "Replacement", "currency": "USD",
+            "accounts": [{"id": "cash", "name": "Cash", "kind": "cash", "openingBalance": 100000, "archived": false},
+                {"id": "card", "name": "Card", "kind": "credit", "openingBalance": 0, "archived": false}],
+            "categories": [{"id": "food", "name": "Food & Drinks", "group": "Living", "target": 0},
+                {"id": "coffee", "name": "Coffee", "group": "Living", "target": 0},
+                {"id": "card-payment", "name": "Card", "group": "Credit Card Payments", "target": 0, "paymentAccountId": "card"}],
+            "assignments": [{"month": "2026-10", "categoryId": "coffee", "amount": 2500}, {"month": "2026-10", "categoryId": "food", "amount": 47500}],
+            "transactions": []
+        })).unwrap();
+        base.extra.insert("calculationAsOfMonth".into(), json!("2026-10"));
+        base.transactions.push(tx("latte", "2026-10-10", "coffee", -4000));
+        let assigned = |b: &Budget| b.assignments.iter().filter(|a| a.month == "2026-10").map(|a| a.amount).sum::<i64>();
+        let mut server = Server::default();
+        server.put(0, &base).unwrap();
+        let mut one = Device::download(&server);
+        let mut two = Device::download(&server);
+        // Here: the conversion, previewed then confirmed with the preview's key, as the clients do.
+        let mut action = json!({"id": "coffee", "replacement": "food", "keepAsSubcategory": {"mode": "create", "id": "sc-coffee"}});
+        let shown = urbudget_core::commands::read(&base, "categoryReplacementPreview", &action).unwrap();
+        action["type"] = json!("deleteCategory");
+        action["confirmedPreviewKey"] = shown["previewKey"].clone();
+        let converted = urbudget_core::workflows::apply(one.budget(), &action).unwrap();
+        let token = one.store.status().unwrap().token;
+        one.store.save(&converted, &token).unwrap();
+        // There, offline: a rename and a new mocha on Coffee.
+        two.edit(|b| {
+            b.name = "Shared".into();
+            b.transactions.push(tx("mocha", "2026-10-12", "coffee", -600));
+        });
+        assert_eq!(one.sync(&mut server, &Choices::default()).0, "uploaded");
+        let (state, conflicts) = two.sync(&mut server, &Choices::default());
+        assert_eq!((state, conflicts.len()), ("merged", 0), "{:?}", conflicts.iter().map(|c| &c.key).collect::<Vec<_>>());
+        let merged = two.budget();
+        assert_eq!(merged.name, "Shared");
+        let coffee = merged.categories.iter().find(|c| c.id == "coffee");
+        assert!(coffee.is_some(), "kept for the new purchase");
+        assert!(!merged.assignments.iter().any(|a| a.category_id == "coffee" && a.amount != 0), "nothing assigned to it");
+        assert_eq!(assigned(&merged), 50000, "the $25 moved once");
+        let label = |b: &Budget, id: &str| b.transactions.iter().find(|t| t.id == id).and_then(|t| t.splits[0].extra.get("subcategoryId").cloned());
+        assert_eq!(label(&merged, "latte"), Some(json!("sc-coffee")));
+        assert_eq!(merged.transactions.iter().find(|t| t.id == "mocha").unwrap().splits[0].category_id.as_deref(), Some("coffee"));
+        urbudget_core::domain::validate(&merged).unwrap();
+        assert_eq!(one.sync(&mut server, &Choices::default()).0, "downloaded");
+        assert_eq!(one.budget(), merged);
+        let head = server.revision;
+        for device in [&mut one, &mut two] {
+            assert_eq!(device.sync(&mut server, &Choices::default()).0, "synced");
+        }
+        assert_eq!(server.revision, head);
+    }
+
     /// X13 on protocol 1 (brief 01 wave 3, QA tooling's defect): a full posting raced offline
     /// against a 150.00 part payment keeps both real payments and one period charge, with no
     /// question; the other device downloads the result and the next syncs are clean.
