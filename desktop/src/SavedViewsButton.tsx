@@ -59,6 +59,7 @@ export function SavedViewsButton({
   state,
   opened,
   savable = true,
+  refusal,
   elsewhere = true,
   onApply,
 }: {
@@ -71,6 +72,8 @@ export function SavedViewsButton({
   opened?: string;
   /** False while the register shows what a view can't keep (a report's transactions). */
   savable?: boolean;
+  /** Why the register's list can't be saved, said beside Save view (search's list of transactions). */
+  refusal?: string;
   /** Whether a view of another account can open (its register is reachable from here). */
   elsewhere?: boolean;
   /** Shows a view's state: in this register, or on another account's. */
@@ -124,10 +127,11 @@ export function SavedViewsButton({
       onSelect: () => choose(view),
     })),
     ...(views.length ? ["separator" as const] : []),
-    { label: t("Save view…"), disabled: !writable || !savable, onSelect: () => setTimeout(() => setNaming("save")) },
+    // Search's list of transactions isn't a view: choosing Save says why instead of naming one.
+    { label: t("Save view…"), disabled: !writable || !savable, onSelect: () => (refusal ? toast({ message: refusal }) : setTimeout(() => setNaming("save"))) },
     ...(open
       ? [
-          { label: t("Update “{name}”", { name: open.name }), disabled: !changed || !writable || !savable, onSelect: () => {
+          { label: t("Update “{name}”", { name: open.name }), disabled: !changed || !writable || !savable || !!refusal, onSelect: () => {
             if (scope) updateView(scope, open.id, state);
             reload();
           } },

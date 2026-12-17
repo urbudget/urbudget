@@ -5,7 +5,6 @@
  * index once per budget revision, through the bridge's queue so it reads the draft the window
  * shows, and asks it on each keystroke outside the queue, so typing never waits for a save.
  */
-import { api } from "./bridge";
 import type { SubcategorySelector } from "./categories";
 import type { Budget, Status } from "./types";
 
@@ -57,7 +56,9 @@ let standIn: RegisterReads | null = null;
 export function standInRegisterReads(reads: RegisterReads | null) {
   standIn = reads;
 }
-export const registerReads = (): RegisterReads =>
+/** The engine's reads through the bridge (passed in, so a test's stand-in needs no bridge). */
+type Bridge = Pick<typeof import("./bridge").api, "registerPrepare" | "registerQuery" | "registerRelease">;
+export const registerReads = (api: Bridge): RegisterReads =>
   standIn ?? {
     prepare: (budget, signal) => api.registerPrepare(budget, signal),
     query: (handle, query, account, today) => api.registerQuery(handle, query, account, today),

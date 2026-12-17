@@ -52,8 +52,8 @@ it("applies placement once to register totals and rows, and retains numeric sear
   const budget = demoBudget();
   budget.currency = "USD";
   budget.transactions = [{ ...budget.transactions[0], payee: "Currency example", amount: -123456, splits: [] }];
-  const page = () => <ToastProvider><TransactionsPage
-    budget={budget} accountId="all" netWorth={123456}
+  const page = (b = budget) => <ToastProvider><TransactionsPage
+    budget={b} accountId="all" netWorth={123456}
     edit={() => {}} transform={async () => {}} onEdit={() => {}} onAddDialog={() => {}}
     onEditAccount={() => {}} onReconcile={() => {}} onImport={() => {}} onSync={() => {}}
   /></ToastProvider>;
@@ -67,8 +67,10 @@ it("applies placement once to register totals and rows, and retains numeric sear
   view.rerender(page());
   expect(view.container.querySelector(".register-summary strong")?.textContent).toBe("1,234.56");
   expect(view.container.querySelector('[data-field="Outflow"]')?.textContent).toBe("1,234.56");
-  configureFormat({ ...budget, numberFormat: { decimal: ",", group: ".", symbol: "after" } });
-  view.rerender(page());
+  // Search reads amounts in the budget's own format (the shared matcher), as the window shows them.
+  const comma = { ...budget, numberFormat: { decimal: ",", group: ".", symbol: "after" } } as typeof budget;
+  configureFormat(comma);
+  view.rerender(page(comma));
   fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "1.234,56" } });
   expect(screen.getByText("Currency example")).toBeTruthy();
   expect(view.container.querySelector('[data-field="Outflow"]')?.textContent).toBe("1.234,56 $");

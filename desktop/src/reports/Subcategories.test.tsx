@@ -24,7 +24,8 @@ import { Register } from "../Register";
 import { ToastProvider } from "../ui";
 import { reportLines, reportTransactionIds } from "./TransactionsDialog";
 import { subcategoryPath } from "../categories";
-import { compile, linePair, suggest, termLabel, type Searchable, type SubcategorySelector, type Term } from "../search";
+import { suggest, termLabel, type SubcategorySelector, type Term } from "../search";
+import { matchRegister } from "../registerQuery.fixture";
 import { problemsOf, stateOf, viewOf, withoutProblems, type SavedView } from "../savedViews";
 
 // Spending, by category, over October 2026.
@@ -135,19 +136,17 @@ it("A7: a line's child is matched on that line only, by its own parent, on both 
   // Another parent's child under Food finds nothing; so does a child with no single category.
   expect(reportLines(b, q({ mode: "id", id: "sc-dining-coffee" }))).toEqual([]);
   expect(reportLines(b, { from: "2026-10-01", to: "2026-10-31", subcategory: { mode: "id", id: "sc-coffee" } })).toEqual([]);
-  // Search chips: the category and the child on one line.
-  const row = (pairs: [string, string | null][]): Searchable => ({ text: "", payee: "", memo: "", categoryIds: new Set(pairs.map((p) => p[0])),
-    categories: "", accountIds: new Set(), account: "", amount: 0, flag: "", status: "cleared", approved: true,
-    pairs: new Set(pairs.map(([c, s]) => linePair(c, s))) });
-  const twin = row([["food", "sc-groceries"], ["dining", "sc-dining-coffee"]]);
+  // Search chips (the shared matcher, here its stand-in): the category and the child on one line.
+  const lines = (term: Term, id = "twin") =>
+    matchRegister(b, { text: "", terms: [term] }, "", "2026-10-31").hits.find((h) => h.id === id)?.lines ?? [];
   const chip = (id: string, subcategory: SubcategorySelector): Term => ({ field: "category", value: id, id, subcategory });
-  expect(compile([chip("food", { mode: "id", id: "sc-groceries" })])(twin)).toBe(true);
-  expect(compile([chip("food", { mode: "id", id: "sc-dining-coffee" })])(twin)).toBe(false);
-  expect(compile([chip("dining", { mode: "id", id: "sc-groceries" })])(twin)).toBe(false);
-  expect(compile([chip("food", { mode: "none" })])(twin)).toBe(false);
-  expect(compile([chip("food", { mode: "none" })])(row([["food", null]]))).toBe(true);
+  expect(lines(chip("food", { mode: "id", id: "sc-groceries" }))).toEqual(["twin:0"]);
+  expect(lines(chip("food", { mode: "id", id: "sc-dining-coffee" }))).toEqual([]);
+  expect(lines(chip("dining", { mode: "id", id: "sc-groceries" }))).toEqual([]);
+  expect(lines(chip("food", { mode: "none" }))).toEqual([]);
+  expect(lines(chip("food", { mode: "none" }), "a4-cash")).toEqual(["a4-cash:0"]);
   // A chip without its category's id never matches.
-  expect(compile([{ field: "category", value: "Food", subcategory: { mode: "none" } }])(row([["food", null]]))).toBe(false);
+  expect(lines({ field: "category", value: "Food", subcategory: { mode: "none" } }, "a4-cash")).toEqual([]);
   // Typed search offers the child with its category, and the chip says both.
   const offered = suggest("coffee", b, []).filter((s) => s.term?.field === "category").map((s) => s.term!);
   expect(offered).toEqual([
