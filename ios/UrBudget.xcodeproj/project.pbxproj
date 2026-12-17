@@ -11,6 +11,7 @@
 		093768C1726C057B3EE0C871 /* BudgetModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 376E302779D401DFE622957F /* BudgetModel.swift */; };
 		099FA81FC74B74857D1BE836 /* WidgetSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31DA170F8946E2BB0B401C47 /* WidgetSettingsView.swift */; };
 		0A93796D3FB217AE49D3B69C /* EngineEditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23C8369ACF57DEB90F9F3B33 /* EngineEditTests.swift */; };
+		79D04788032527EC595453C3 /* SubcategoriesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B8F9FFF4DF03F154EF24AE /* SubcategoriesTests.swift */; };
 		0B6F04EA55F482A342931D00 /* RegisterIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6F8E93B276C4CF835D8517A /* RegisterIndex.swift */; };
 		0CA32ED2978E6B05A84F8F4E /* WideLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82BDEA4D608E735DA51CE8C2 /* WideLayoutTests.swift */; };
 		0D9EA9A732041B56306F5BD9 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57202CAEE0F4B1005880269E /* SettingsView.swift */; };
@@ -97,6 +98,7 @@
 		B86131FD5D3550ADE7166C1F /* SyncSubscriptionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B864E894F8B11F4AFAEDFF4 /* SyncSubscriptionSection.swift */; };
 		B97AEF2C2A6DE6DC42FEBA55 /* Guide.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DBBE8B5B63E2E21B37AC8A5 /* Guide.swift */; };
 		BA62514BBB3907CE9E0AC281 /* PayeeIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74C81AAF4BADAF4239122299 /* PayeeIndex.swift */; };
+		5FBC3D5E0E1AB1105DFA8F62 /* Subcategories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29B765E6D4CFB2313B6CA339 /* Subcategories.swift */; };
 		BBAF9AF2816D33ADEFC2A407 /* NewBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F850BBE7FADE0098EAD587 /* NewBudgetTests.swift */; };
 		C31059AFBC51D1EE5A66FB1B /* LibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 120AA288E4DA6DD0D0B3B5FC /* LibraryTests.swift */; };
 		C46008D66F982C3C55315614 /* UrBudgetWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = FCDDDCD45CB595A0D582400F /* UrBudgetWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -134,6 +136,8 @@
 		FC624F6717A7A75ACF13AFCF /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B8D61B5169FF65FB118B4CA3 /* Localizable.xcstrings */; };
 		33CBB3433E43940AD15223CE /* investments-report.json in Resources */ = {isa = PBXBuildFile; fileRef = 41CB37D137EA246F120DCAA3 /* investments-report.json */; };
 		AC5AAFDF56CC33A629F99882 /* investments-report-expected.json in Resources */ = {isa = PBXBuildFile; fileRef = 9DC3F21E916090A85E6435FA /* investments-report-expected.json */; };
+		D300596C290E89EF849181BC /* subcategories.json in Resources */ = {isa = PBXBuildFile; fileRef = DC413637CF7EE2CCCD4FD6F8 /* subcategories.json */; };
+		CE7FD45A246560A039D789CC /* subcategories-expected.json in Resources */ = {isa = PBXBuildFile; fileRef = 34ED19181397193949202735 /* subcategories-expected.json */; };
 		E2ECAAD2FC2EB3FCD0F1A5AA /* investments-report-legacy.json in Resources */ = {isa = PBXBuildFile; fileRef = AF7A38B2CB7A4919F90A8C5D /* investments-report-legacy.json */; };
 		FDD2372F14708F26F35C4EC0 /* patch-cases.json in Resources */ = {isa = PBXBuildFile; fileRef = D3372B068BF2510B43FEBF10 /* patch-cases.json */; };
 		FE9E42F0F847011D8DB25450 /* BudgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 434CC7B1D9814E9D19D051CB /* BudgetView.swift */; };
@@ -187,6 +191,7 @@
 		2308A4D9E15006FAC1156CC0 /* AssistantTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantTests.swift; sourceTree = "<group>"; };
 		2381B29DB1FB8DF428D699D9 /* BankNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BankNames.swift; sourceTree = "<group>"; };
 		23C8369ACF57DEB90F9F3B33 /* EngineEditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineEditTests.swift; sourceTree = "<group>"; };
+		A2B8F9FFF4DF03F154EF24AE /* SubcategoriesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubcategoriesTests.swift; sourceTree = "<group>"; };
 		242C3743FADB21A977C86AE8 /* AssistantPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantPresentation.swift; sourceTree = "<group>"; };
 		250FE34A0A4F3088F7113DDA /* GettingStarted.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GettingStarted.swift; sourceTree = "<group>"; };
 		98C2D1D5DA1A3359A4745395 /* GuideJourney.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideJourney.swift; sourceTree = "<group>"; };
@@ -233,6 +238,7 @@
 		70BD76E36AB5C8C0087DC077 /* GuideTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideTests.swift; sourceTree = "<group>"; };
 		7278927D6BB56458DAC34A6C /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		74C81AAF4BADAF4239122299 /* PayeeIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayeeIndex.swift; sourceTree = "<group>"; };
+		29B765E6D4CFB2313B6CA339 /* Subcategories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Subcategories.swift; sourceTree = "<group>"; };
 		DB6481A48FC8DED3661972EA /* ReimburseSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReimburseSheet.swift; sourceTree = "<group>"; };
 		76F924CDAA07D5DA28AD9916 /* TransactionEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionEditor.swift; sourceTree = "<group>"; };
 		797BFFEFE6E71691CA8627BA /* WidgetModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetModel.swift; sourceTree = "<group>"; };
@@ -285,6 +291,8 @@
 		D1F850BBE7FADE0098EAD587 /* NewBudgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewBudgetTests.swift; sourceTree = "<group>"; };
 		41CB37D137EA246F120DCAA3 /* investments-report.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "investments-report.json"; sourceTree = "<group>"; };
 		9DC3F21E916090A85E6435FA /* investments-report-expected.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "investments-report-expected.json"; sourceTree = "<group>"; };
+		DC413637CF7EE2CCCD4FD6F8 /* subcategories.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = subcategories.json; sourceTree = "<group>"; };
+		34ED19181397193949202735 /* subcategories-expected.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "subcategories-expected.json"; sourceTree = "<group>"; };
 		AF7A38B2CB7A4919F90A8C5D /* investments-report-legacy.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "investments-report-legacy.json"; sourceTree = "<group>"; };
 		D3372B068BF2510B43FEBF10 /* patch-cases.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "patch-cases.json"; sourceTree = "<group>"; };
 		D4E211269D62E11E4E7CAB32 /* CurrencyText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurrencyText.swift; sourceTree = "<group>"; };
@@ -411,6 +419,7 @@
 				FCBC01AC237EAE7D676A6409 /* NativeCore.swift */,
 				FB45BC7F86D5AFE0E011F9FB /* PageKeep.swift */,
 				74C81AAF4BADAF4239122299 /* PayeeIndex.swift */,
+				29B765E6D4CFB2313B6CA339 /* Subcategories.swift */,
 				D6F8E93B276C4CF835D8517A /* RegisterIndex.swift */,
 				AE41779963DD98FDE2415FBF /* SyncCoordinator.swift */,
 				9A46FCA2F7D668384A64B9FB /* Uncategorized.swift */,
@@ -422,6 +431,8 @@
 			isa = PBXGroup;
 			children = (
 				9DC3F21E916090A85E6435FA /* investments-report-expected.json */,
+				DC413637CF7EE2CCCD4FD6F8 /* subcategories.json */,
+				34ED19181397193949202735 /* subcategories-expected.json */,
 				AF7A38B2CB7A4919F90A8C5D /* investments-report-legacy.json */,
 				41CB37D137EA246F120DCAA3 /* investments-report.json */,
 				D3372B068BF2510B43FEBF10 /* patch-cases.json */,
@@ -583,6 +594,7 @@
 			children = (
 				2308A4D9E15006FAC1156CC0 /* AssistantTests.swift */,
 				23C8369ACF57DEB90F9F3B33 /* EngineEditTests.swift */,
+				A2B8F9FFF4DF03F154EF24AE /* SubcategoriesTests.swift */,
 				45C8681CF3503151863AF8E7 /* FoldTests.swift */,
 				70BD76E36AB5C8C0087DC077 /* GuideTests.swift */,
 				A06EDC3834B31CCE82F50D45 /* ImportsTests.swift */,
@@ -793,6 +805,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				AC5AAFDF56CC33A629F99882 /* investments-report-expected.json in Resources */,
+				D300596C290E89EF849181BC /* subcategories.json in Resources */,
+				CE7FD45A246560A039D789CC /* subcategories-expected.json in Resources */,
 				E2ECAAD2FC2EB3FCD0F1A5AA /* investments-report-legacy.json in Resources */,
 				33CBB3433E43940AD15223CE /* investments-report.json in Resources */,
 				FDD2372F14708F26F35C4EC0 /* patch-cases.json in Resources */,
@@ -843,6 +857,7 @@
 			files = (
 				80A7B93D0EAD062457F5F12F /* AssistantTests.swift in Sources */,
 				0A93796D3FB217AE49D3B69C /* EngineEditTests.swift in Sources */,
+				79D04788032527EC595453C3 /* SubcategoriesTests.swift in Sources */,
 				DEF91AC90AC10C01B3B7E839 /* FoldTests.swift in Sources */,
 				30AE06AAC89052AB02DF6DB0 /* GuideTests.swift in Sources */,
 				DFC90330CCFE3C8C2643A568 /* ImportsTests.swift in Sources */,
@@ -924,6 +939,7 @@
 				5ED02F58DC2F489D93706ACC /* PageKeep.swift in Sources */,
 				CE0A666A3589F61C643C27CE /* PageLoading.swift in Sources */,
 				BA62514BBB3907CE9E0AC281 /* PayeeIndex.swift in Sources */,
+				5FBC3D5E0E1AB1105DFA8F62 /* Subcategories.swift in Sources */,
 				8E445B5D186D808968EA4C7F /* PayeesView.swift in Sources */,
 				E7063078B94564F7C0761A53 /* Pickers.swift in Sources */,
 				72B3F48CA5D3319CE24F8DF4 /* PlanningMath.swift in Sources */,
