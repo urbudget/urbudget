@@ -32,6 +32,8 @@
 
 | Date | Topic | Decision | Evidence |
 | --- | --- | --- | --- |
+| 2026-12-17 | Zero matches never widen | An answer's "see these transactions" destination carries its exact `transactionIds`, an explicit `[]` for none, and no filters. The register treats IDs as authoritative, with filters only narrowing within them, and reads no IDs, no text and no filters as an empty view. Raised by the matcher agent (`a992b6b9`); engine and register agents told. | Plan 5 "A safe handoff to Transactions" |
+| 2026-12-17 | Module ownership in `search/` | The engine owns `search/mod.rs`, contract, registry, intents and index; the matcher's `query`, `normalize` and `matcher` modules register there after it merges `4b4ab8d7`. `search::text::fold` is the engine's adapter until it switches to `normalize`. | Lead |
 | 2026-12-17 | Branching | Search is a release after December's, so it lives on `lead/search` and takes December fixes by merge. Nothing from search enters `lead/merge` until December is handed off. | Prompt "Start in the repository" step 2 |
 
 ## Checks S01–S15
