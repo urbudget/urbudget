@@ -446,6 +446,15 @@ export function BudgetPage({
     const row = c ? document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(c.id)}"] .available`) : null;
     row?.scrollIntoView?.({ block: "nearest" });
     const el = row ?? rtaButton.current;
+    // Search's (Request 57): a view of the list, the category selected, or its Activity or moves.
+    if (action.kind === "view") return setView(action.view);
+    if (action.kind === "select" || action.kind === "activity" || action.kind === "moves") {
+      if (!c) return;
+      setSelected([c.id]);
+      if (row && action.kind === "activity") showActivity(c, row);
+      else if (row && action.kind === "moves") showMoves(c, row);
+      return;
+    }
     if (action.kind === "assign" || !c) {
       if (rtaButton.current) setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rtaRef.current, anchor: rtaButton });
     } else if (action.kind === "target") {
