@@ -75,3 +75,4 @@ Status per client: desktop (D), iPhone/iPad (I), Android (A), Rust (R). Values: 
 | S13 | engine, clients | unexecuted | unexecuted | unexecuted | unexecuted | Gemini for 13 languages | — | | | | | | |
 | S14 | engine, clients | unexecuted | unexecuted | unexecuted | unexecuted | S11 | — | | | | | | |
 | S15 | engine | unexecuted | unexecuted | unexecuted | unexecuted | S05 | — | 50,000-transaction workload | | | | | |
+| 2026-12-18 | GitHub CI on the pushed `lead/search` `ab448525` | App validation 50144081675: Shared UI failed only in `catalog.test.ts` (expected until Gemini). Native iOS 50144076384: bridge passed; the iOS build fails on the runner's Xcode 26.6 at `AccountsView.swift:168` and `UrBudgetApp.swift:273` (too complex to type-check) and `SearchSheet.swift:504` (`.topBarPinnedTrailing` is iOS 27 SDK only), so no test ran there; "Every string is translated" failed (expected). Fixes assigned; December's `AccountsView` fix arrives by merge. |
