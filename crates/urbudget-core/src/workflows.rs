@@ -1113,7 +1113,13 @@ pub fn reapply_payee_rules(b: &mut Budget, only: Option<&HashSet<&str>>) -> usiz
     changed
 }
 /// Adds `transaction`, or puts it in place of the one with its id.
-pub fn upsert_transaction(mut budget: Budget, mut transaction: Transaction) -> Result<Budget, String> {
+pub fn upsert_transaction(budget: Budget, transaction: Transaction) -> Result<Budget, String> {
+    upsert_transaction_through(budget, transaction, None)
+}
+
+/// `upsert_transaction` for a save whose today is `through` (the local day when None): a new
+/// loan payment that becomes a one-time schedule posts no charge before it is entered.
+pub fn upsert_transaction_through(mut budget: Budget, mut transaction: Transaction, through: Option<&str>) -> Result<Budget, String> {
     crate::reimburse::clean_links(&budget, &mut transaction);
     let is_new = !budget.transactions.iter().any(|t| t.id == transaction.id);
     if is_new {
@@ -1137,7 +1143,8 @@ pub fn upsert_transaction(mut budget: Budget, mut transaction: Transaction) -> R
     }
     if is_new {
         // The loan helper validates the assembled input before any derived ledger work.
-        crate::loans::apply_new_payments(&mut budget, &std::collections::HashSet::from([id]))?;
+        let today = crate::calendar::local_today();
+        crate::loans::apply_new_payments_through(&mut budget, &std::collections::HashSet::from([id]), through.unwrap_or(&today))?;
     }
     validate(&budget)?;
     Ok(budget)

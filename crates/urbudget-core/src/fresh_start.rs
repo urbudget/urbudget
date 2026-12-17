@@ -60,6 +60,12 @@ struct History {
     bank_import_ids: BTreeSet<String>,
     #[serde(default)]
     loan_interest_months: BTreeMap<String, BTreeSet<String>>,
+    /// Planned loans' installment facts (`loan_records::Period`), folded by `loan_timeline`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loan_periods: Vec<Value>,
+    /// Keys a newer app wrote, kept as they are.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
 }
 
 /// Opaque bank IDs remain duplicates even after the corresponding transactions are capitalized.
@@ -70,17 +76,18 @@ pub fn bank_import_ids(b: &Budget) -> impl Iterator<Item = &str> {
         .into_iter().flatten().filter_map(Value::as_str)
 }
 
+/// Whether a Fresh Start removed `account`'s charge for `month` (the same period lookup as
+/// `loan_charges::ChargeIndex`).
 pub fn interest_was_charged(b: &Budget, account: &str, month: &str) -> bool {
-    b.extra.get(KEY)
-        .and_then(|h| h.get("loanInterestMonths"))
-        .and_then(|h| h.get(account))
-        .and_then(Value::as_array)
-        .is_some_and(|months| months.iter().any(|m| m.as_str() == Some(month)))
+    let mut history = Budget::default();
+    history.extra.insert(KEY.into(), b.extra.get(KEY).cloned().unwrap_or(json!({})));
+    crate::loan_charges::ChargeIndex::new(&history).month_covered(account, month)
 }
 
+/// Whether `t` is a loan charge (`loan_charges::is_charge`): a legacy ID for any month, a YNAB
+/// interest marker, charge metadata or the interest flag.
 pub fn is_interest(t: &Transaction) -> bool {
-    t.id == format!("loan-interest:{}:{}", t.account_id, &t.date[..7])
-        || t.extra.get("source").is_some_and(|s| s["debt_transaction_type"] == "interest")
+    crate::loan_charges::is_charge(t)
 }
 
 /// Enriches the frontend's fresh-start snapshot using the verified source draft, including
@@ -110,12 +117,19 @@ pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
         history.bank_import_ids.extend(t.extra.get("bankImportIds")
             .and_then(Value::as_array).into_iter().flatten()
             .filter_map(Value::as_str).map(str::to_owned));
-        if is_interest(t) {
-            history.loan_interest_months.entry(t.account_id.clone())
-                .or_default().insert(t.date[..7].to_owned());
+        // A legacy charge counts for the month its ID names, not the day it was moved to.
+        for fact in crate::loan_charges::classify(t) {
+            if let (crate::loan_charges::Evidence::LegacyId | crate::loan_charges::Evidence::YnabMarker, Some(month)) =
+                (fact.evidence, fact.period.month())
+            {
+                history.loan_interest_months.entry(fact.loan_account_id).or_default().insert(month.to_owned());
+            }
         }
     }
-    if !history.bank_import_ids.is_empty() || !history.loan_interest_months.is_empty() {
+    history.loan_periods = crate::loan_timeline::fold_removed(source, &next, std::mem::take(&mut history.loan_periods));
+    if !history.bank_import_ids.is_empty() || !history.loan_interest_months.is_empty()
+        || !history.loan_periods.is_empty() || !history.extra.is_empty()
+    {
         next.extra.insert(KEY.into(), json!(history));
     }
     Ok(next)
