@@ -10,6 +10,7 @@ import { MoveList, moveDay } from "./MovesPopover";
 import { categoryMoves } from "./moves";
 import { CategoryLoans } from "./LoanHeader";
 import type { Budget, Category, Summary } from "./types";
+import { cardDestination } from "./accounts";
 import type { TargetMonthContext } from "./TargetFields";
 import { Reveal, useToast } from "./ui";
 import { t, tn } from "./i18n";
@@ -350,7 +351,7 @@ export function BudgetInspector({
       <div className={`inspector-amount ${tone(totals.available)}`}>
         {money(totals.available, { symbol: true })} <small>{one?.paymentAccountId ? t("set aside for the card") : t("available")}</small>
       </div>
-      {one?.paymentAccountId && onPayCard && budget.accounts.some((a) => a.id === one.paymentAccountId && !a.archived) && (
+      {one?.paymentAccountId && onPayCard && budget.accounts.some((a) => a.id === one.paymentAccountId && cardDestination(budget, a)) && (
         <button className="primary pay-card" onClick={() => onPayCard(one.paymentAccountId!)}>
           <CreditCard size={15} aria-hidden /> {t("Make a payment")}
         </button>
