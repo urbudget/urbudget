@@ -86,21 +86,64 @@ enum LoanQuote {
         switch r.text("kind") {
         case "nextInstallment":
             let date = Money.date(r.text("dueDate"))
-            return String(localized: "A payment went to the next installment, due \(date). Keep it there or count it as extra principal.")
+            return String(localized: "A payment may be for the next installment, due \(date). It counts as extra principal until you choose.")
         case "openOccurrence":
             let date = Money.date(r.text("scheduledDate"))
             return String(localized: "The transfer due \(date) hasn't been recorded yet.")
         case "unknownCharge":
             return String(localized: "A charge on this loan doesn't say which month it's for.")
         default:
-            return String(localized: "A scheduled extra payment is late.")
+            let date = Money.date(r.text("dueDate"))
+            return String(localized: "A scheduled transfer for the installment due \(date) came after it, with more than it needed.")
         }
+    }
+
+    /// A charge part's name, as a noun in a sentence ("Waive the interest").
+    static func part(_ component: String) -> String {
+        switch component {
+        case "interest": return String(localized: "interest")
+        case "fees": return String(localized: "fees")
+        case "escrow": return String(localized: "escrow")
+        case "installment": return String(localized: "installment")
+        default: return String(localized: "other charges")
+        }
+    }
+
+    /// An answer's typed writes (loanRepairChoices' `Write`s) as commands for one change, each
+    /// that asks for one with a fresh `adj-` ID (made once, when the person answers).
+    static func commands(_ writes: [JSON], id: () -> String = { "adj-\(UUID().uuidString.lowercased())" }) -> [(String, JSON)] {
+        writes.map { w in
+            var params = w["params"]
+            let key = w.text("needsId")
+            if !key.isEmpty { params[key] = .string(id()) }
+            return (w.text("method"), params)
+        }
+    }
+
+    /// Whether the installment for a payment's month is already paid: the first open one is due
+    /// in a later month (L03).
+    static func early(nextDue: String, date: String) -> Bool {
+        !date.isEmpty && nextDue.prefix(7) > date.prefix(7)
+    }
+
+    /// What a planned payment counts toward at entry (loanRecordPayment's `match`; L03): once the
+    /// installment for its month is paid it's extra principal unless the person picks the next
+    /// installment by its date; otherwise the next installment due ("") or extra principal.
+    static func entryMatch(_ chosen: String, nextDue: String?, date: String) -> String {
+        if let next = nextDue, early(nextDue: next, date: date) { return chosen == next ? next : "principal" }
+        return chosen == "principal" ? "principal" : ""
+    }
+
+    /// Whether a row is a planned loan's generated estimate (loan_charges.rs contract IDs); the
+    /// engine still decides what removing it takes (loanRepairChoices' `estimate`).
+    static func isEstimate(_ budget: JSON?, _ t: JSON) -> Bool {
+        t.text("id").hasPrefix("loan-charge:") && plan(budget, t.text("accountId")) != nil
     }
 
     /// The next installment's state: upcoming, part paid, paid, late or waived.
     static func installment(_ i: JSON, _ currency: String) -> String {
         let due = Money.date(i.text("dueDate"))
-        let left = money(max(0, i.long("required") - i.long("waived") - i.long("creditedRequired")), currency)
+        let left = money(max(0, i.long("required") - i.long("creditedRequired")), currency)  // `required` is less any waiver
         switch i.text("status") {
         case "covered": return String(localized: "The installment due \(due) is paid.")
         case "skipped": return String(localized: "The installment due \(due) is waived.")
@@ -192,70 +235,55 @@ enum LoanQuote {
 // MARK: Needs a look
 
 /// What needs a look on a loan, each with what fixes it (LoanHeader.tsx's LoanIssues): a payment
-/// that came without its interest, an estimate no longer needed, a payment that went to the next
-/// installment. Every fix is a typed write with brief 01's review; nothing is fixed by itself.
+/// that came without its interest, an estimate no longer needed, a payment that may be for the
+/// next installment, a transfer two payments cover, a late scheduled extra. The answers are the
+/// engine's (loanRepairChoices): a missing charge waived part by part, the estimate a lender's
+/// charge replaces removed, the payment that is the transfer chosen. Saved waivers show by their
+/// installment with Restore. Every fix is a typed write with brief 01's review; several go as one
+/// change; nothing is fixed by itself.
 struct LoanIssuesSection: View {
     @Environment(BudgetStore.self) private var store
     var quote: JSON
+    /// The engine's answers for the same day, once read; nil shows the fixes the quote alone gives.
+    var choices: JSON?
     @State private var busy = false
     @State private var error: String?
     @State private var splitting: LoanReshapeRequest?
 
     var body: some View {
         let repairs = quote.rows("repairs"), reviews = quote.rows("reviews")
+        let waivers = choices?.rows("waivers") ?? []
+        let currency = store.currency
+        let loan = quote.text("loanAccountId")
+        if !waivers.isEmpty {
+            Section {
+                ForEach(waivers.map { ($0.text("id"), $0) }, id: \.0) { _, w in
+                    let part = LoanQuote.part(w.text("component")), date = Money.date(w.text("dueDate"))
+                    HStack {
+                        Text("Waived: \(money(w.long("amount"), currency)) of \(part) for the installment due \(date).").font(.subheadline)
+                        Spacer(minLength: 8)
+                        Button("Restore") { answer([w["restore"]], String(localized: "Restored the \(part) for \(date).")) }
+                    }
+                    .buttonStyle(.borderless)
+                }
+            } header: {
+                Text("Waived")
+            }
+            .disabled(busy)
+        }
         if !repairs.isEmpty || !reviews.isEmpty {
-            let loan = quote.text("loanAccountId")
             Section {
                 ForEach(Array(repairs.enumerated()), id: \.offset) { _, r in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(LoanQuote.repair(r, store.currency)).font(.subheadline)
-                        if r.text("kind") == "missingCharge" {
-                            Button("Add estimate") {
-                                run("loanRepairCharge", ["loanAccountId": .string(loan), "dueDate": r["dueDate"], "action": "addEstimate"],
-                                    String(localized: "Added the estimated charges."))
-                            }
-                        } else if r.text("kind") == "unneededCharge" {
-                            Button("Remove estimate") {
-                                run("loanRepairCharge", ["loanAccountId": .string(loan), "dueDate": r["dueDate"], "action": "delete",
-                                                         "transactionId": r["transactionId"]], String(localized: "Removed the estimate."))
-                            }
-                        }
+                        Text(LoanQuote.repair(r, currency)).font(.subheadline)
+                        repairAnswers(r, loan: loan, currency: currency)
                     }
                     .buttonStyle(.borderless)
                 }
                 ForEach(Array(reviews.enumerated()), id: \.offset) { _, r in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(LoanQuote.review(r)).font(.subheadline)
-                        if r.text("kind") == "nextInstallment" {
-                            HStack(spacing: 16) {
-                                Button("Keep for next installment") {
-                                    run("loanRematch", ["transactionId": r["transactionId"], "loanAccountId": .string(loan), "match": r["dueDate"]],
-                                        String(localized: "Kept it for the next installment."))
-                                }
-                                Button("Count as extra principal") {
-                                    run("loanRematch", ["transactionId": r["transactionId"], "loanAccountId": .string(loan), "match": "principal"],
-                                        String(localized: "Counted it as extra principal."))
-                                }
-                            }
-                        } else if r.text("kind") == "unknownCharge" {
-                            // 04's lender's row and 05's charge that says no month: the person splits it.
-                            Button("Split into a statement…") {
-                                splitting = LoanReshapeRequest(transactionId: r.text("transactionId"), loanAccountId: loan)
-                            }
-                        } else if r.text("kind") == "openOccurrence" {
-                            // A payment stood in for the plan's scheduled transfer, or the transfer went too.
-                            HStack(spacing: 16) {
-                                Button("Enter the transfer") {
-                                    run("loanPostResidual", ["scheduleId": r["scheduleId"], "scheduledDate": r["scheduledDate"],
-                                                             "date": .string(Dates.today), "asOfDate": .string(Dates.today)],
-                                        String(localized: "Entered the scheduled transfer."))
-                                }
-                                Button("Skip it: a payment stood in for it") {
-                                    run("applySchedules", ["through": r["scheduledDate"], "selected": r["scheduleId"], "skip": true],
-                                        String(localized: "Skipped the scheduled transfer due \(Money.date(r.text("scheduledDate")))."))
-                                }
-                            }
-                        }
+                        reviewAnswers(r, loan: loan, currency: currency)
                     }
                     .buttonStyle(.borderless)
                 }
@@ -265,6 +293,118 @@ struct LoanIssuesSection: View {
             }
             .disabled(busy)
             .sheet(item: $splitting) { LoanStatementSheet(request: $0) }
+        } else if error != nil {
+            Section { FormErrorView(message: error) }
+        }
+    }
+
+    @ViewBuilder
+    private func repairAnswers(_ r: JSON, loan: String, currency: String) -> some View {
+        let due = r.text("dueDate")
+        switch r.text("kind") {
+        case "missingCharge":
+            Button("Add estimate") {
+                run("loanRepairCharge", ["loanAccountId": .string(loan), "dueDate": r["dueDate"], "action": "addEstimate"],
+                    String(localized: "Added the estimated charges."))
+            }
+            if let m = choices?.rows("missing").first(where: { $0.text("dueDate") == due }) {
+                let date = Money.date(due)
+                ForEach(m.rows("components").map { ($0.text("component"), $0) }, id: \.0) { component, c in
+                    let part = LoanQuote.part(component)
+                    Button("Waive the \(part) (\(money(c.long("amount"), currency)))") {
+                        answer(c.rows("waive"), String(localized: "Waived the \(part) for \(date)."))
+                    }
+                }
+                if !m.rows("waiveAll").isEmpty {
+                    Button("Waive all") { answer(m.rows("waiveAll"), String(localized: "Waived the charges for \(date).")) }
+                }
+            }
+        case "unneededCharge":
+            Button("Remove estimate") {
+                run("loanRepairCharge", ["loanAccountId": .string(loan), "dueDate": r["dueDate"], "action": "delete",
+                                         "transactionId": r["transactionId"]], String(localized: "Removed the estimate."))
+            }
+        case "chargeOverlap":
+            if let o = choices?.rows("overlaps").first(where: { $0.text("dueDate") == due && $0.text("component") == r.text("component") }) {
+                let part = LoanQuote.part(o.text("component"))
+                ForEach(o.rows("charges").map { ($0.text("transactionId"), $0) }, id: \.0) { id, c in
+                    let amount = money(c.long("amount"), currency), date = Money.date(c.text("date"))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(c.text("source") == "generated" ? String(localized: "Estimated \(part) of \(amount) on \(date)")
+                             : String(localized: "Lender's \(part) of \(amount) on \(date)")).font(.footnote).foregroundStyle(Color.secondary)
+                        if c["remove"].isObject {
+                            Button("Remove estimate") { answer([c["remove"]], String(localized: "Removed the estimate.")) }
+                        }
+                        if c.flag("reassign") {
+                            Button("Move to its installment…") { splitting = LoanReshapeRequest(transactionId: id, loanAccountId: loan) }
+                        }
+                    }
+                }
+            }
+        case "competingCoverage":
+            if let c = choices?.rows("coverage").first(where: { $0.text("scheduleId") == r.text("scheduleId") && $0.text("scheduledDate") == r.text("scheduledDate") }) {
+                Text("Which payment is the \(money(c.long("amount"), currency)) transfer due \(Money.date(c.text("scheduledDate")))?")
+                    .font(.footnote).foregroundStyle(Color.secondary)
+                ForEach(c.rows("payments").map { ($0.text("transactionId"), $0) }, id: \.0) { _, p in
+                    let date = Money.date(p.text("date"))
+                    HStack {
+                        Text("\(money(p.long("amount"), currency)) on \(date)").font(.footnote)
+                        Spacer(minLength: 8)
+                        Button("This is the transfer") {
+                            answer([p["keep"]], String(localized: "The \(date) payment is the scheduled transfer; the other stays a payment."))
+                        }
+                    }
+                }
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func reviewAnswers(_ r: JSON, loan: String, currency: String) -> some View {
+        switch r.text("kind") {
+        case "nextInstallment":
+            let date = Money.date(r.text("dueDate"))
+            Button("Count it toward the installment due \(date)") {
+                run("loanRematch", ["transactionId": r["transactionId"], "loanAccountId": .string(loan), "match": r["dueDate"]],
+                    String(localized: "Counted it toward the installment due \(date)."))
+            }
+            Button("Count as extra principal") {
+                run("loanRematch", ["transactionId": r["transactionId"], "loanAccountId": .string(loan), "match": "principal"],
+                    String(localized: "Counted it as extra principal."))
+            }
+        case "lateScheduledExtra":
+            if let l = choices?.rows("lateExtras").first(where: { $0.text("transactionId") == r.text("transactionId") && $0.text("dueDate") == r.text("dueDate") }) {
+                let amount = money(l.long("extra"), currency)
+                Button("Keep \(amount) as extra principal") { answer([l["principal"]], String(localized: "Kept the \(amount) as extra principal.")) }
+                if l["next"].isObject {
+                    let date = Money.date(l.text("nextDueDate"))
+                    Button("Count it toward the installment due \(date)") {
+                        answer([l["next"]], String(localized: "Counted the \(amount) toward the installment due \(date)."))
+                    }
+                }
+            }
+        case "unknownCharge":
+            // 04's lender's row and 05's charge that says no month: the person splits it.
+            Button("Split into a statement…") {
+                splitting = LoanReshapeRequest(transactionId: r.text("transactionId"), loanAccountId: loan)
+            }
+        case "openOccurrence":
+            // A payment stood in for the plan's scheduled transfer, or the transfer went too.
+            HStack(spacing: 16) {
+                Button("Enter the transfer") {
+                    run("loanPostResidual", ["scheduleId": r["scheduleId"], "scheduledDate": r["scheduledDate"],
+                                             "date": .string(Dates.today), "asOfDate": .string(Dates.today)],
+                        String(localized: "Entered the scheduled transfer."))
+                }
+                Button("Skip it: a payment stood in for it") {
+                    run("applySchedules", ["through": r["scheduledDate"], "selected": r["scheduleId"], "skip": true],
+                        String(localized: "Skipped the scheduled transfer due \(Money.date(r.text("scheduledDate")))."))
+                }
+            }
+        default:
+            EmptyView()
         }
     }
 
@@ -272,6 +412,98 @@ struct LoanIssuesSection: View {
         attempt($error, saving: $busy) {
             try await store.committing(method, params)
             store.showToast(done, undo: true)
+        }
+    }
+
+    /// The engine's writes for one answer, as one change with one review and one Undo.
+    private func answer(_ writes: [JSON], _ done: String) {
+        let commands = LoanQuote.commands(writes)
+        guard !commands.isEmpty else { return }
+        attempt($error, saving: $busy) {
+            try await store.committing(commands)
+            store.showToast(done, undo: true)
+        }
+    }
+}
+
+/// A planned loan's estimated charge to remove, from its register.
+struct LoanEstimateRequest: Identifiable, Hashable {
+    var transactionId: String
+    var loanAccountId: String
+    var id: String { transactionId }
+
+    /// The request for a saved transaction, when it is a planned loan's generated estimate.
+    static func of(_ id: String, in budget: JSON?) -> LoanEstimateRequest? {
+        guard let t = budget?.row("transactions", id: id), LoanQuote.isEstimate(budget, t) else { return nil }
+        return LoanEstimateRequest(transactionId: id, loanAccountId: t.text("accountId"))
+    }
+}
+
+/// Removing a planned loan's estimated charge (loan-records.md, "Deleting an estimate";
+/// LoanReshape.tsx's LoanEstimateRemove): an estimate a paid installment still needs goes only with
+/// its part waived in the same change; one another saved charge or a waiver already covers goes
+/// as it is. Cancel leaves the debit as it was.
+struct LoanEstimateSheet: View {
+    @Environment(BudgetStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var request: LoanEstimateRequest
+    /// After it's removed: an editor showing the row closes too.
+    var removed: () -> Void = {}
+
+    @State private var estimate: JSON?
+    @State private var error: String?
+    @State private var saving = false
+
+    var body: some View {
+        let currency = store.currency
+        NavigationStack {
+            CompactForm {
+                if let e = estimate {
+                    let part = LoanQuote.part(e.text("component"))
+                    Section {
+                        Text("The estimated \(part) of \(money(e.long("amount"), currency)) for the installment due \(Money.date(e.text("dueDate"))).")
+                        Text(e.flag("required")
+                             ? String(localized: "That installment is paid, so removing its estimate waives the \(part): the loan won't count it. Undo brings it back.")
+                             : String(localized: "Another charge or a waiver already covers it, so it can go as it is."))
+                            .foregroundStyle(Color.secondary)
+                    }
+                    Section {
+                        Button(e.flag("required") ? String(localized: "Waive and remove") : String(localized: "Remove estimate"), role: .destructive, action: remove)
+                            .frame(maxWidth: .infinity)
+                    }
+                } else if error == nil {
+                    Section { ProgressRow() }
+                }
+                if let error { FormErrorView(message: error) }
+            }
+            .disabled(saving)
+            .navigationTitle("Remove the estimate?")
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .sheetDetents([.medium, .large])
+        .interactiveDismissDisabled(saving)
+        .task(id: store.version) {
+            do {
+                let read = try await store.query("loanRepairChoices", ["loanAccountId": .string(request.loanAccountId), "asOfDate": .string(Dates.today),
+                                                                       "transactionId": .string(request.transactionId)])
+                if !Task.isCancelled { estimate = read["estimate"].isObject ? read["estimate"] : nil; error = nil }
+            } catch {
+                if !Task.isCancelled && !saving { self.error = BudgetStore.readable(error) }
+            }
+        }
+    }
+
+    private func remove() {
+        guard let e = estimate else { return }
+        let done = e.flag("required")
+            ? String(localized: "Removed the estimate and waived the \(LoanQuote.part(e.text("component"))) for \(Money.date(e.text("dueDate"))).")
+            : String(localized: "Removed the estimate.")
+        attempt($error, saving: $saving) {
+            try await store.committing(LoanQuote.commands([e["remove"]]))
+            store.showToast(done, undo: true)
+            dismiss()
+            removed()
         }
     }
 }

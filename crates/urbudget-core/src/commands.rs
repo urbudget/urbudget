@@ -121,6 +121,7 @@ pub fn changes_budget(method: &str) -> bool {
             | "loanResume"
             | "loanPostResidual"
             | "loanReshapePayment"
+            | "loanKeepCoverage"
     )
 }
 
@@ -240,6 +241,7 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
         "loanRestoreWaiver" => budget = crate::loan_writes::restore_waiver(budget, p)?,
         "loanRepairCharge" => budget = crate::loan_writes::repair_charge(budget, p)?,
         "loanConfirmPayoff" => budget = crate::loan_writes::confirm_payoff(budget, p)?,
+        "loanKeepCoverage" => budget = crate::loan_writes::keep_coverage(budget, p)?,
         "loanPause" => budget = crate::loan_writes::pause_schedule(budget, p)?,
         "loanResume" => budget = crate::loan_writes::resume_schedule(budget, p)?,
         "loanPostResidual" => budget = crate::loan_writes::post_residual(budget, p)?,
@@ -374,7 +376,7 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "loanSummary" => encode(crate::loan_reads::summary(budget, p)?),
         "loanPlanPreview" => encode(crate::loan_reads::plan_preview(budget, p)?),
         "loanPaymentPreview" => encode(crate::loan_reads::payment_preview(budget, p)?),
-        "loanSchedule" | "loanPlanSetup" | "loanCompare" | "loanUncharged" | "loanReshapeSetup" | "loanStatementSetup" => crate::loan_views::read(budget, method, p),
+        "loanSchedule" | "loanPlanSetup" | "loanCompare" | "loanUncharged" | "loanReshapeSetup" | "loanStatementSetup" | "loanRepairChoices" => crate::loan_views::read(budget, method, p),
         "loanTerms" => encode(loans::source_terms(
             budget,
             &required::<String>(p, "accountId")?,

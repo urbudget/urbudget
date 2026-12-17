@@ -206,10 +206,11 @@ struct CategorySheet: View {
             ValueRow(title: String(localized: "Still owed"), value: money(owed, currency))
             ValueRow(title: String(localized: "Monthly payment"), value: money(payment, currency))
             Button { loanFor = id } label: { Label("Loan details & payoff", systemImage: "percent") }
-            if category["goal"].text("goal_type") == "LOAN" {
-                // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
+            if category["goal"].text("goal_type") == "LOAN" || plan != nil {
+                // A linked goal's target is the plan, and a plan saved without category funding is
+                // still the plan (A5-07; LoanHeader.tsx): edit the plan, never replace it with a payment target.
                 if owed > 0 { Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: "target") } }
-            } else if plan == nil && owed > 0 {
+            } else if owed > 0 {
                 Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: "target") }
             }
             if category["goal"].text("goal_type") != "LOAN" && !targeted && payment > 0 && plan == nil {
@@ -1008,9 +1009,11 @@ func forecastTreatmentHelp(_ read: JSON, choice: String, currency: String) -> St
     let saved = read.text("saved")
     if !saved.isEmpty, !read.text("suppressed").isEmpty {
         let name = forecastTreatmentName(saved)
-        return read.text("suppressed") == "schedule"
-            ? String(localized: "Kept as \(name), but not used now: a repeating schedule in this category already counts in the Forecast.")
-            : String(localized: "Kept as \(name), but not used now: the Forecast leaves out hidden categories.")
+        switch read.text("suppressed") {
+        case "schedule": return String(localized: "Kept as \(name), but not used now: a repeating schedule in this category already counts in the Forecast.")
+        case "loan": return String(localized: "Kept as \(name), but not used now: a loan's payoff plan pays from this category and already counts in the Forecast.")
+        default: return String(localized: "Kept as \(name), but not used now: the Forecast leaves out hidden categories.")
+        }
     }
     let why: String
     switch read.text("automaticReason") {

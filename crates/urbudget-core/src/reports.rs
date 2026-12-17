@@ -397,6 +397,19 @@ pub struct DueNow {
     pub date: Option<String>,
 }
 
+/// A plan's own one-line schedule leg as posting enters it: `enters` of the template's
+/// `magnitude` (the residual after a part payment). Any other leg is entered whole.
+fn entering(t: &Transaction, enters: i64, magnitude: i64) -> Transaction {
+    let mut t = t.clone();
+    if enters != magnitude && t.splits.len() <= 1 && t.amount.saturating_abs() == magnitude {
+        let sign = t.amount.signum();
+        t.amount = sign * enters;
+        for s in &mut t.splits {
+            s.amount = sign * enters;
+        }
+    }
+    t
+}
 /// `t` with every amount `n` times over: several unentered occurrences as one.
 fn times(t: &Transaction, n: i64) -> Option<Transaction> {
     let mut t = t.clone();
@@ -552,6 +565,9 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
     for t in entries.iter().filter(|t| t.date.as_str() > today && t.date.as_str() <= through) {
         push(&mut events, &mut work, t, &t.date, None, None)?;
     }
+    // Planned loans: what entered and scheduled payments leave of each installment, and what a
+    // plan's own schedule enters for each occurrence (funding.rs).
+    let loan = crate::funding::loan_forecast(b, today, through);
     for s in schedules::read(b)?.into_iter().filter(|s| !s.paused) {
         // A scheduled split with transfers moves money in legs, like an entered one.
         let one = Budget {
@@ -565,8 +581,10 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             .collect();
         let mut next_date = s.next_date.clone();
         let mut count = 0;
-        // Unentered occurrences already due: (earliest, latest, how many).
-        let mut overdue: Option<(String, String, usize)> = None;
+        let magnitude = s.transaction.amount.saturating_abs();
+        // Unentered occurrences already due: (earliest, latest, how many, what they enter, and
+        // whether each enters the whole template).
+        let mut overdue: Option<(String, String, usize, i64, bool)> = None;
         while let Some(due) = next_date {
             if due.as_str() > through {
                 break;
@@ -576,27 +594,39 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             if count > 10_000 {
                 return Err(t!("A schedule repeats too often to forecast."));
             }
-            if due.as_str() > today {
+            // A plan's own schedule enters what payments leave of the occurrence, as posting
+            // does; nothing once they cover it. Any other occurrence is the template.
+            let enters = loan.posts.get(&(s.id.clone(), due.clone())).copied();
+            let enters_whole = enters.is_none_or(|n| n == magnitude);
+            let enters = enters.unwrap_or(magnitude);
+            if !enters_whole && enters == 0 {
+                // Covered already: nothing more to enter.
+            } else if due.as_str() > today {
                 for leg in &legs {
-                    push(&mut events, &mut work, leg, &due, Some(&s.id), None)?;
+                    let leg = entering(leg, enters, magnitude);
+                    push(&mut events, &mut work, &leg, &due, Some(&s.id), None)?;
                 }
             } else {
                 overdue = Some(match overdue {
-                    Some((earliest, _, n)) => (earliest, due.clone(), n + 1),
-                    None => (due.clone(), due.clone(), 1),
+                    Some((earliest, _, n, total, whole)) => (earliest, due.clone(), n + 1, total.saturating_add(enters), whole && enters_whole),
+                    None => (due.clone(), due.clone(), 1, enters, enters_whole),
                 });
             }
             next_date = schedules::next(&due, &s.anchor_date, &s.frequency)?;
         }
         // Still owed: an outflow counts once, on the first future day, never before today's
         // actual balance; income already due is listed but not counted (B02).
-        if let Some((earliest, latest, n)) = overdue {
+        if let Some((earliest, latest, n, total, whole)) = overdue {
             let template = &s.transaction;
             let mine = ids.contains(&template.account_id) || template.transfer_account_id.as_ref().is_some_and(|p| ids.contains(p));
             let count_it = counted && template.amount < 0;
             if count_it {
                 for leg in &legs {
-                    let leg = times(leg, n as i64).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?;
+                    let leg = if whole {
+                        times(leg, n as i64).ok_or_else(|| t!("Forecast totals exceed the safe numeric range."))?
+                    } else {
+                        entering(leg, total, magnitude)
+                    };
                     push(&mut events, &mut work, &leg, &tomorrow, Some(&s.id), Some((&earliest, n)))?;
                 }
             }
@@ -609,7 +639,8 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
                     account_id: if ids.contains(&template.account_id) { template.account_id.clone() }
                         else { template.transfer_account_id.clone().unwrap_or_default() },
                     category_id: template.splits.iter().find_map(|p| p.category_id.clone()),
-                    amount: if ids.contains(&template.account_id) { template.amount } else { -template.amount }.saturating_mul(n as i64),
+                    amount: if !whole { total * template.amount.signum() } else { template.amount.saturating_mul(n as i64) }
+                        * if ids.contains(&template.account_id) { 1 } else { -1 },
                     due_date: earliest,
                     latest,
                     count: n,
@@ -618,9 +649,8 @@ pub fn forecast_for_accounts(b: &Budget, today: &str, through: &str, account_ids
             }
         }
     }
-    // Planned loans: what entered and scheduled payments leave of each installment (funding.rs).
-    let (loans, incomplete) = crate::funding::loan_projection(b, today, through);
-    let loans: Vec<_> = loans.into_iter()
+    let incomplete = loan.incomplete;
+    let loans: Vec<_> = loan.payments.into_iter()
         .filter(|p| p.source_account_id.as_ref().map_or(whole, |a| ids.contains(a)))
         .collect();
     for p in loans.iter().filter(|p| p.due_date.as_str() <= today) {
