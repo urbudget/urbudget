@@ -197,7 +197,10 @@ struct AccountsView: View {
                 ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
+                // Search UrBudget, the bar's outermost item (Request 57).
+                SearchBarButton(page: "accounts")
             }
+            .searchResults(.accounts)
             .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
             .navigationDestination(for: AccountsPage.self) { _ in StandaloneReport(id: "networth") }
             .startsGuideTour("accounts")

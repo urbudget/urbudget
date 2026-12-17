@@ -24,11 +24,28 @@ struct GuideLearnView: View {
     /// Notifications aren't allowed, so the reminder stayed off: said under its switch.
     @State private var reminderBlocked = false
     @State private var error: String?
+    /// Where search opened Learn (Request 57): an item scrolled to, a term found in the glossary.
+    /// Nothing starts: no lesson, practice or progress.
+    var opening: GuideLearnOpening?
+
+    init(opening: GuideLearnOpening? = nil) { self.opening = opening }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+                .task(id: learn == nil) {
+                    guard let opening, let learn else { return }
+                    if opening.kind == "term", let term = learn.term(opening.id) { query = term.term }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    proxy.scrollTo(opening.id, anchor: .top)
+                }
+        }
+    }
+
+    private var page: some View {
         let done = Guide.seen(lessonsDone)
         let currency = store.budget == nil ? (Locale.current.currency?.identifier ?? "SAR") : store.currency
-        AppList {
+        return AppList {
             if let minute = learn?.lesson("minute") { startSection(minute, done: done.contains("minute")) }
             ForEach(learn?.tracks ?? []) { track in
                 let lessons = track.lessons.filter { $0.id != "minute" }

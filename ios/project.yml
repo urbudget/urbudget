@@ -181,6 +181,9 @@ targets:
       # The patch cases Rust, Kotlin and TypeScript apply too (BudgetPatchTests).
       - path: ../shared/fixtures/patch-cases.json
         buildPhase: resources
+      # Every search destination and its platforms (Request 57, contract section 4): the route test (SearchRoutesTests).
+      - path: ../shared/fixtures/search-destinations.json
+        buildPhase: resources
       # The account rules Rust, Kotlin and TypeScript check too (AccountRulesTests).
       - path: ../shared/fixtures/accounts.json
         buildPhase: resources

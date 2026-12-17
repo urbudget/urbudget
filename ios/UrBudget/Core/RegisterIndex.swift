@@ -51,6 +51,9 @@ struct RegisterIndex: Sendable {
         var order = "newest"
         /// Only these transactions, by id; empty for any.
         var only: Set<String> = []
+        /// Search's temporary view (Request 57): when set, exactly these transactions and no
+        /// others, an empty set an empty view. The other filters only narrow within it.
+        var scope: Set<String>?
         /// With `category`, which of its lines (`SubcategoryChoice.key`): all of them, the plain ones,
         /// or one child's, on a single line.
         var subcategory = ""
@@ -91,9 +94,11 @@ struct RegisterIndex: Sendable {
 
     func matching(_ filter: Filter) -> [Entry] {
         if filter.invalidAmount { return [] }
+        if let scope = filter.scope, scope.isEmpty { return [] }
         let terms = filter.search.split(whereSeparator: \.isWhitespace).map { Self.folded(String($0)) }
         var found = entries.filter { row in
             if !filter.only.isEmpty && !filter.only.contains(row.id) { return false }
+            if let scope = filter.scope, !scope.contains(row.id) { return false }
             if !filter.account.isEmpty && row.accountAmounts[filter.account] == nil { return false }
             let statuses = filter.account.isEmpty ? [row.status] : row.accountStatuses[filter.account] ?? []
             switch filter.status {

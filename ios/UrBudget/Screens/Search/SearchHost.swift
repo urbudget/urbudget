@@ -1,0 +1,277 @@
+import SwiftUI
+import UIKit
+
+/// A result to show on a tab's own navigation stack (`searchResults(tab:)`), pushed over whatever
+/// that tab shows so its Back comes back to search.
+struct SearchResultItem: Identifiable, Hashable {
+    let id = UUID()
+    var tab: AppTab
+    var target: SearchTarget
+    var args: SearchDestinationArgs
+}
+
+/// A result that's another tab, or something a tab's page opens itself (Budget's sheets, a report).
+struct SearchRouteRequest: Identifiable, Equatable {
+    let id = UUID()
+    var target: SearchTarget
+    var args: SearchDestinationArgs
+}
+
+/// Search in one window (Request 57, plan sections 3 and 5): the scene's root view owns it, above
+/// Welcome and the tabs, so there is one session per window and routing stays in that window.
+/// It presents the sheet from whatever is on top (never behind a modal), dismisses it before a
+/// result opens, brings it back on Back, and gives the original screen back on Close.
+@MainActor @Observable
+final class SearchHost {
+    let session: SearchSession
+    /// The tab on screen, kept by the tabs.
+    var currentTab: AppTab = .budget
+    /// A result that's a tab or a page of one: the tabs take it.
+    var route: SearchRouteRequest?
+    /// A result pushed on the current tab's stack.
+    var push: SearchResultItem?
+    /// Budget's part of a route (a month, a category's sheet), taken by Budget once it shows.
+    var budgetRequest: SearchRouteRequest?
+    /// A report and its period, taken by Reports.
+    var reportRequest: SearchRouteRequest?
+    /// The browsing pane's frame in the window, where an iPad's panel is anchored.
+    var paneFrame: CGRect = .zero
+    /// Whether the sheet is up.
+    private(set) var presented = false
+    /// The tab a route is taking the tabs to: that change is search's own, not the person's.
+    @ObservationIgnored var expectedTab: AppTab?
+
+    /// The scene as it is now: read when search opens and whenever the budget or a setting changes.
+    @ObservationIgnored var environment: () -> SearchEnvironment? = { nil }
+    /// The open budget, for the debug build's stand-in search (`-searchDouble`).
+    @ObservationIgnored var budget: () -> JSON? = { nil }
+    /// Puts the app's environment (store, sync, locale) around a view hosted outside the tabs.
+    @ObservationIgnored var wrap: (AnyView) -> AnyView = { $0 }
+    @ObservationIgnored private weak var controller: UIViewController?
+    @ObservationIgnored private weak var formController: UIViewController?
+
+    init(service: SearchService) {
+        session = SearchSession(service: service)
+    }
+
+    /// The engine's search, or the debug build's stand-in with `-searchDouble` (screenshots).
+    static func makeService() -> SearchService {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-searchDouble") { return SampleSearchService() }
+        #endif
+        return EngineSearchService()
+    }
+
+    // MARK: Opening
+
+    /// The magnifier, or ⌘K: one action, and the field is ready to type in.
+    func open(page: String, accountId: String? = nil, categoryId: String? = nil, text: String = "") {
+        guard !presented, var environment = environment() else { return }
+        // Nothing opens over a tour or the setup walkthrough: they own the screen until done.
+        guard GuideTour.shared.request == nil else { return }
+        environment.page = SearchPageContext(page: page, accountId: accountId, categoryId: categoryId)
+        #if DEBUG
+        (session.serviceForResolve as? SampleSearchService)?.use(budget())
+        #endif
+        let origin = SearchOrigin(tab: currentTab, page: page, accountId: accountId, categoryId: categoryId)
+        session.start(origin: session.phase == .showingResult ? (session.origin ?? origin) : origin, environment: environment)
+        // A local field's "Search all of UrBudget" copies its words, and only them.
+        if !text.isEmpty { session.restore(text: text, scope: .all) }
+        present()
+    }
+
+    private func present() {
+        guard let top = Self.topmost() else { return }
+        let sheet = UIHostingController(rootView: wrap(AnyView(SearchSheet(host: self))))
+        let wide = top.traitCollection.horizontalSizeClass == .regular && top.view.window.map { $0.bounds.width >= 700 } == true
+        if wide, let window = top.view.window {
+            // iPad and wide windows: a bounded panel over the pane in use, clear of the assistant.
+            let pane = paneFrame.width > 0 ? paneFrame : window.bounds
+            sheet.modalPresentationStyle = .popover
+            sheet.preferredContentSize = CGSize(width: min(620, pane.width - 48), height: min(720, window.bounds.height - 120))
+            if let popover = sheet.popoverPresentationController {
+                popover.sourceView = window
+                popover.sourceRect = CGRect(x: pane.midX, y: pane.midY, width: 1, height: 1)
+                popover.permittedArrowDirections = []
+                popover.delegate = PopoverAdapter.shared
+            }
+        } else {
+            // A phone: full height, the field just under the safe area, Close in reach.
+            sheet.modalPresentationStyle = .pageSheet
+            if let controller = sheet.sheetPresentationController {
+                controller.detents = [.large()]
+                controller.prefersGrabberVisible = false
+            }
+            sheet.presentationController?.delegate = DismissWatcher.shared
+        }
+        DismissWatcher.shared.onDismiss = { [weak self] in self?.dismissedBySwipe() }
+        controller = sheet
+        presented = true
+        top.present(sheet, animated: true)
+    }
+
+    /// Swiped down or tapped outside: the same as Close.
+    private func dismissedBySwipe() {
+        presented = false
+        close(dismissing: false)
+    }
+
+    // MARK: Results
+
+    /// A row, an answer's evidence or a Related link: checked against the budget as it is now,
+    /// then opened with the sheet gone. A destination that's no longer valid refreshes in place.
+    func open(_ destination: SearchDestinationWire) {
+        guard let handler = SearchRoutes.handler(destination.key) else { return }
+        guard let opened = session.opened, let context = session.context else { return follow(handler, destination) }
+        let service = SearchHost.service(for: session)
+        Task.detached(priority: .userInitiated) {
+            let resolved = try? service.resolve(session: opened.session, context: context, destination: destination)
+            await MainActor.run {
+                if let resolved, !resolved.valid {
+                    // Gone or changed since the results were read: the results refresh, nothing opens.
+                    self.session.update(self.environment() ?? context.environmentFallback)
+                    self.session.ask()
+                    return
+                }
+                self.follow(handler, resolved?.destination ?? destination)
+            }
+        }
+    }
+
+    private func follow(_ handler: SearchHandler, _ destination: SearchDestinationWire) {
+        session.openedResult()
+        dismissSheet { [self] in
+            switch handler.target {
+            case .tab, .budget, .report:
+                expectedTab = SearchHost.tab(of: handler.target)
+                route = SearchRouteRequest(target: handler.target, args: destination.args)
+            case .register, .page, .learn:
+                push = SearchResultItem(tab: currentTab, target: handler.target, args: destination.args)
+            case .form(let form):
+                presentForm(AnyView(SearchFormView(form: form, args: destination.args)))
+            case .help:
+                presentForm(AnyView(GuidePageHelp(page: session.origin?.page ?? "budget")))
+            }
+        }
+    }
+
+    /// A reviewed action's page, asked for from its form: search ends there, as any other way out.
+    func goToPlace(of form: SearchForm, args: SearchDestinationArgs) {
+        let place = SearchFormView.place(form)
+        session.close()
+        switch place {
+        case .tab, .budget, .report: route = SearchRouteRequest(target: place, args: args)
+        default: push = SearchResultItem(tab: currentTab, target: place, args: args)
+        }
+    }
+
+    /// Back from a result: the same search, as it was left.
+    func returnFromResult() {
+        guard session.phase == .showingResult, !presented else { return }
+        session.resume(environment())
+        present()
+    }
+
+    /// Close: the session ends and the screen it was opened from is back as it was.
+    func close(dismissing: Bool = true) {
+        let origin = session.origin
+        session.close()
+        if dismissing { dismissSheet {} }
+        if let origin, origin.tab != currentTab {
+            expectedTab = origin.tab
+            route = SearchRouteRequest(target: .tab(origin.tab), args: SearchDestinationArgs())
+        }
+    }
+
+    /// The tabs moved to `tab`. Unless a route took them there, the person went elsewhere while a
+    /// result was open, and the search ends (plan section 3, "Return").
+    func tabChanged(to tab: AppTab) {
+        currentTab = tab
+        if expectedTab == tab { expectedTab = nil; return }
+        expectedTab = nil
+        guard session.phase == .showingResult else { return }
+        session.close()
+    }
+
+    private func dismissSheet(then: @escaping () -> Void) {
+        guard let controller, presented else { then(); return }
+        presented = false
+        controller.dismiss(animated: true, completion: then)
+    }
+
+    // MARK: Forms
+
+    /// A form or picker to review, over whatever is on top; when it closes, search comes back.
+    private func presentForm(_ view: AnyView) {
+        guard let top = Self.topmost() else { return }
+        let form = UIHostingController(rootView: wrap(AnyView(view.onDisappear { [weak self] in self?.formClosed() })))
+        form.modalPresentationStyle = .pageSheet
+        formController = form
+        top.present(form, animated: true)
+    }
+
+    private func formClosed() {
+        formController = nil
+        returnFromResult()
+    }
+
+    // MARK: Helpers
+
+    /// The tab a route shows.
+    static func tab(of target: SearchTarget) -> AppTab? {
+        switch target {
+        case .tab(let tab): return tab
+        case .budget: return .budget
+        case .report: return .reports
+        default: return nil
+        }
+    }
+
+    static func topmost() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
+        return top
+    }
+
+    private static func service(for session: SearchSession) -> SearchService { session.serviceForResolve }
+
+    /// Keeps the iPad's panel a panel when the window narrows (compact width uses the phone's sheet).
+    private final class PopoverAdapter: NSObject, UIPopoverPresentationControllerDelegate {
+        static let shared = PopoverAdapter()
+        func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {
+            traitCollection.horizontalSizeClass == .compact ? .pageSheet : .none
+        }
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { DismissWatcher.shared.onDismiss?() }
+    }
+
+    /// Tells the host the sheet was swiped away or the panel tapped outside.
+    private final class DismissWatcher: NSObject, UIAdaptivePresentationControllerDelegate {
+        static let shared = DismissWatcher()
+        var onDismiss: (() -> Void)?
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { onDismiss?() }
+    }
+}
+
+private extension SearchContextWire {
+    /// The context as an environment, for a refresh when the host can't read the scene.
+    var environmentFallback: SearchEnvironment {
+        SearchEnvironment(scene: scene, profile: profile, budgetId: budget?.id, token: budget?.token ?? "", access: access,
+                          language: language, hideAmounts: privacy.hideAmounts, viewMonth: calculation.viewMonth,
+                          today: calculation.asOfDate, dateFormat: formatting.dateFormat, decimal: formatting.decimal, page: page,
+                          capabilities: capabilities)
+    }
+}
+
+private struct SearchHostKey: EnvironmentKey {
+    static let defaultValue: SearchHost? = nil
+}
+
+extension EnvironmentValues {
+    /// This window's search.
+    var searchHost: SearchHost? {
+        get { self[SearchHostKey.self] }
+        set { self[SearchHostKey.self] = newValue }
+    }
+}

@@ -384,6 +384,7 @@ struct TransactionsList: View {
     /// The budget's saved views (SavedViews), and the one this register was opened on.
     @State private var savedViews: SavedViewsModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.searchHost) private var searchHost
 
     init(target: RegisterTarget) {
         self.target = target
@@ -398,6 +399,9 @@ struct TransactionsList: View {
         _query = State(initialValue: target.search)
         _datePreset = State(initialValue: target.from.isEmpty && target.through.isEmpty ? "all" : "custom")
         _savedViews = State(initialValue: SavedViewsModel(current: target.view?.id))
+        // Search's register (Request 57) starts on its status or flag.
+        if !target.status.isEmpty { _status = State(initialValue: target.status) }
+        if !target.flag.isEmpty { _flag = State(initialValue: target.flag) }
         // A saved view opened from another register starts this one on it.
         if let view = target.view?.state {
             _status = State(initialValue: view.status); _flag = State(initialValue: view.flag); _category = State(initialValue: view.category)
@@ -443,13 +447,22 @@ struct TransactionsList: View {
         if a != from || b != through { from = a; through = b }
     }
 
+    /// Lists rows down to search's focus and brings it into view, once its rows are in hand.
+    private func focus(_ proxy: ScrollViewProxy) async {
+        guard !target.focus.isEmpty, let sections else { return }
+        guard let index = sections.flatMap(\.lines).firstIndex(where: { $0.id == target.focus }) else { return }
+        window.reach(index + 1)
+        try? await Task.sleep(for: .milliseconds(150))
+        proxy.scrollTo(target.focus, anchor: .center)
+    }
+
     private var filter: RegisterIndex.Filter {
         let low = minimum.isEmpty ? nil : try? Money.parse(minimum)
         let high = maximum.isEmpty ? nil : try? Money.parse(maximum)
         return RegisterIndex.Filter(account: target.account, status: status, category: category, flag: flag, from: from, through: through,
                                     minimum: low, maximum: high,
                                     invalidAmount: !minimum.isEmpty && low == nil || !maximum.isEmpty && high == nil,
-                                    search: query, order: order, only: only, subcategory: subcategory)
+                                    search: query, order: order, only: only, scope: target.scope.map(Set.init), subcategory: subcategory)
     }
 
     private var account: JSON? { target.account.isEmpty ? nil : store.budget?.row("accounts", id: target.account) }
@@ -511,7 +524,12 @@ struct TransactionsList: View {
     /// The list with its bar, search and selection dock; `body` adds the sheets. In two parts so an
     /// older Xcode (CI's 26.6) type-checks each in reasonable time.
     private var decorated: some View {
-        list
+        ScrollViewReader { proxy in
+            list
+                // Search's focus (Request 57): the receipt listed, scrolled to and marked as open is;
+                // never selected or opened in an editor.
+                .task(id: target.focus.isEmpty ? nil : sections?.count) { await focus(proxy) }
+        }
             // Messages stand above a selection's actions, where the tab bar was.
             .toastFloor()
             .barTitle(Text(screenTitle), large: target.account.isEmpty && target.category.isEmpty && !selecting)
@@ -863,7 +881,8 @@ struct TransactionsList: View {
                 // Rows stay in use while an edit's rows are worked out: what a row does reads
                 // its transaction by id when it runs, not the row's moment-old copy.
                 RegisterRows(sections: sections, window: window, account: target.account, selecting: selecting, selected: selected,
-                             openId: pane?.openId, guide: stop("row"), categorizing: $categorizing, removingEstimate: $removingEstimate)
+                             openId: pane?.openId ?? (target.focus.isEmpty ? nil : target.focus), guide: stop("row"),
+                             categorizing: $categorizing, removingEstimate: $removingEstimate)
             }
             Color.clear.frame(height: 64).listRowSeparator(.hidden).listRowBackground(Color.clear)
                 // The list's end in view while rows are still unlisted (another filter chosen far
@@ -894,6 +913,8 @@ struct TransactionsList: View {
         var parts: [String] = []
         // The ones a card of the assistant named: "Assistant · 3 transactions".
         if !only.isEmpty { parts += [String(localized: "Assistant"), transactionCount(only.count)] }
+        // Search's view: its ids are the whole membership (Request 57).
+        if let scope = target.scope { parts += [String(localized: "Search"), transactionCount(scope.count)] }
         if !from.isEmpty || !through.isEmpty { parts.append(dateRangeLabel(from, through)) }
         switch status {
         case "approval": parts.append(String(localized: "Needs approval"))
@@ -1067,6 +1088,9 @@ struct TransactionsList: View {
                 BudgetActionsMenu(place: target.account.isEmpty ? "transactions" : "accounts", account: target.account, category: target.category,
                                   help: tabRoot ? "transactions" : nil)
             }
+            // Search UrBudget, the bar's outermost item (Request 57).
+            SearchBarButton(page: tabRoot ? "transactions" : "accounts", accountId: target.account.isEmpty ? nil : target.account,
+                            categoryId: target.category.isEmpty ? nil : target.category)
         }
     }
 
@@ -1143,7 +1167,8 @@ struct TransactionsList: View {
                 }
             }
             SavedViewsMenu(model: savedViews, budget: store.budget ?? [:], state: viewState,
-                           savable: (minimum.isEmpty || (try? Money.parse(minimum)) != nil) && (maximum.isEmpty || (try? Money.parse(maximum)) != nil),
+                           // Search's temporary list of ids is never saved as a view (Request 57).
+                           savable: target.scope == nil && (minimum.isEmpty || (try? Money.parse(minimum)) != nil) && (maximum.isEmpty || (try? Money.parse(maximum)) != nil),
                            apply: applyView)
             if target.category.isEmpty {
                 Button { pickingCategory = true } label: {
@@ -1164,11 +1189,25 @@ struct TransactionsList: View {
             Button { export() } label: {
                 Label(filtered ? "Export these transactions" : "Export all transactions", systemImage: "square.and.arrow.up")
             }
-            .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true)
+            // A stale view's figures aren't for leaving the app (Request 57).
+            .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true || shown.waiting)
+            if !search.isEmpty {
+                Divider()
+                // The words go to Search UrBudget, and nothing else of this register (Request 57).
+                Button { searchHost?.open(page: "transactions", accountId: target.account.isEmpty ? nil : target.account, text: search) } label: {
+                    Label("Search all of UrBudget", systemImage: "magnifyingglass")
+                }
+            }
         } label: {
-            Image(systemName: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            Image(systemName: activeFilters > 0 ? "slider.horizontal.3" : "slider.horizontal.3")
+                .symbolVariant(activeFilters > 0 ? .fill : .none)
+                .overlay(alignment: .topTrailing) {
+                    // The active-filter mark.
+                    if activeFilters > 0 { Circle().fill(Color.urAccent).frame(width: 7, height: 7).offset(x: 3, y: -2).accessibilityHidden(true) }
+                }
         }
-        .accessibilityLabel("Filters and actions")
+        .accessibilityLabel("Search and filter transactions")
+        .accessibilityValue(activeFilters > 0 ? Text("\(activeFilters) filters on") : Text(""))
     }
 
     /// A menu choice, ticked when it's the one in force.
@@ -1177,7 +1216,7 @@ struct TransactionsList: View {
     }
 
     /// Whether the list shows less than the whole register, so an export takes just what it shows.
-    private var filtered: Bool { !target.account.isEmpty || !category.isEmpty || !query.isEmpty || activeFilters > 0 }
+    private var filtered: Bool { !target.account.isEmpty || !category.isEmpty || !query.isEmpty || activeFilters > 0 || target.scope != nil }
 
     private func export() {
         var params: JSON = [:]
@@ -1242,6 +1281,11 @@ struct IdentifiedJSON: Identifiable {
     private func add() {
         wanted = false
         limit = limit < Self.step ? Self.step : limit + Self.step
+    }
+    /// Lists at least `rows` rows (search's focus further down).
+    func reach(_ rows: Int) {
+        guard limit < rows else { return }
+        limit = (rows / Self.step + 1) * Self.step
     }
     /// Another filter's rows start from the top of theirs.
     func startOver() {
@@ -1920,7 +1964,7 @@ struct RegisterTab: View {
         // By the window's width, or by a fold: the register ends where it runs and the form takes the far side.
         let split = WideLayout.split(.register, span: span, fold: fold)
         ListDetail(split: split) {
-            NavigationStack { TransactionsList(target: target) }
+            NavigationStack { TransactionsList(target: target).searchResults(.transactions) }
                 .environment(\.editorPane, split == nil ? nil : pane)
         } detail: {
             FarSide(pane: pane) {

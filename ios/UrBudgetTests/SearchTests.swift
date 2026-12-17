@@ -1,0 +1,381 @@
+import XCTest
+@testable import UrBudget
+
+/// Search UrBudget on iOS (Request 57): the route table against the shared registry, the session's
+/// binding of replies, privacy and the background minute, the wire types, and the register's
+/// search view. The engine's `search_*` commands aren't in this build's engine yet, so the session
+/// runs against `SampleSearchService`, a contract-shaped stand-in.
+final class SearchRoutesTests: XCTestCase {
+    private func registry() throws -> JSON {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "search-destinations", withExtension: "json"))
+        return try JSON.parse(Data(contentsOf: url))
+    }
+
+    /// Contract section 4: every destination whose platforms include iOS has a handler, or needs a
+    /// capability this build lists as excluded (with why). A missing handler fails.
+    func testEveryIOSDestinationHasAHandler() throws {
+        let destinations = try registry()["destinations"].array
+        XCTAssertGreaterThan(destinations.count, 100)
+        var missing: [String] = []
+        for destination in destinations where destination["platforms"].array.map(\.string).contains("ios") {
+            let key = destination.text("id")
+            if SearchRoutes.handler(key) == nil && SearchRoutes.excluded[key] == nil { missing.append(key) }
+        }
+        XCTAssertEqual(missing, [], "iOS destinations without a handler")
+    }
+
+    /// No handler for a key the registry doesn't give iOS, and no key twice.
+    func testHandlersAreRegistryKeysForIOS() throws {
+        let ios = Set(try registry()["destinations"].array.filter { $0["platforms"].array.map(\.string).contains("ios") }.map { $0.text("id") })
+        let keys = SearchRoutes.handlers.map(\.key)
+        XCTAssertEqual(Set(keys).count, keys.count, "a key is handled twice")
+        XCTAssertEqual(Set(keys).subtracting(ios), [], "handlers for keys iOS doesn't have")
+    }
+
+    /// Every capability a destination needs is one this build has or one listed as excluded.
+    func testCapabilitiesAreKnown() throws {
+        let known = Set(try registry()["capabilities"].array.map(\.string))
+        XCTAssertTrue(Set(SearchRoutes.capabilities(signedIn: true)).isSubset(of: known))
+    }
+
+    /// Every handler has a title in the app's language, and actions open forms (never run).
+    func testHandlersHaveTitlesAndActionsAreForms() throws {
+        let destinations = try registry()["destinations"].array
+        for handler in SearchRoutes.handlers {
+            XCTAssertFalse(handler.title.isEmpty, handler.key)
+        }
+        for destination in destinations where destination.text("kind") == "action" && destination["platforms"].array.map(\.string).contains("ios") {
+            let key = destination.text("id")
+            guard let handler = SearchRoutes.handler(key) else { continue }
+            switch handler.target {
+            case .form, .budget, .page, .learn, .register: break
+            default: XCTFail("\(key) is an action but opens \(handler.target)")
+            }
+        }
+    }
+
+    /// Records open from ids: the register a destination opens. Ids present are the whole
+    /// membership, `[]` an empty view; focus is inspection only.
+    func testRegisterDestinations() {
+        let budget: JSON = ["accounts": [["id": "checking", "name": "Checking"]]]
+        var args = SearchDestinationArgs()
+        args.transactionIds = []
+        let empty = SearchResultPage.register(.query, args: args, budget: budget)
+        XCTAssertEqual(empty.scope, [])
+        XCTAssertTrue(empty.transient)
+        args.transactionIds = ["small", "mixed"]
+        args.accountId = "checking"
+        let some = SearchResultPage.register(.query, args: args, budget: budget)
+        XCTAssertEqual(some.scope, ["small", "mixed"])
+        XCTAssertEqual(some.account, "checking")
+        var focus = SearchDestinationArgs()
+        focus.transactionId = "mixed"
+        focus.lineKeys = ["mixed:0"]
+        let focused = SearchResultPage.register(.focus, args: focus, budget: budget)
+        XCTAssertEqual(focused.focus, "mixed")
+        XCTAssertEqual(focused.focusLines, ["mixed:0"])
+        XCTAssertNil(focused.scope, "focus is the whole register, scrolled to the receipt")
+        XCTAssertTrue(focused.only.isEmpty, "focus never selects")
+        // An account that's gone opens all accounts.
+        var gone = SearchDestinationArgs()
+        gone.accountId = "closed-elsewhere"
+        XCTAssertEqual(SearchResultPage.register(.account, args: gone, budget: budget).account, "")
+    }
+}
+
+@MainActor
+final class SearchSessionTests: XCTestCase {
+    private let sample: JSON = {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../docs/plans/2026-12-17-search-review/search-sample.json")
+        return (try? JSON.parse(Data(contentsOf: url))) ?? [:]
+    }()
+
+    private func environment(token: String = "t1", budget: String = "b1", hide: Bool = false, language: String = "en") -> SearchEnvironment {
+        SearchEnvironment(scene: "main", profile: "local", budgetId: budget, token: token, access: .open, language: language,
+                          hideAmounts: hide, viewMonth: "2026-12", today: "2026-12-17")
+    }
+
+    private func make() -> (SearchSession, SampleSearchService) {
+        let service = SampleSearchService(budget: sample)
+        let session = SearchSession(service: service, run: { $0() })
+        return (session, service)
+    }
+
+    /// Lets the replies hop back to the main actor.
+    private func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    private let origin = SearchOrigin(tab: .budget, page: "budget")
+
+    func testOpensAndAnswersTheLatestRequest() async {
+        let (session, _) = make()
+        session.start(origin: origin, environment: environment())
+        await settle()
+        XCTAssertEqual(session.status, .ready)
+        session.text = "maple"
+        await settle()
+        let page = try? XCTUnwrap(session.page)
+        XCTAssertEqual(page?.request, session.request)
+        XCTAssertNotNil(page?.best, "a best match")
+        XCTAssertEqual(page?.best?.choices.count, 2, "Maple Market and Maple Market Express to choose from")
+        XCTAssertTrue(page?.groups.allSatisfy { $0.hits.count <= SearchContract.allGroupRows } ?? false, "three rows a group in All")
+    }
+
+    /// Contract section 1: a reply for another request, session, context key or language epoch is dropped.
+    func testStaleRepliesAreDropped() async throws {
+        let (session, _) = make()
+        session.start(origin: origin, environment: environment())
+        await settle()
+        session.text = "maple"
+        await settle()
+        let current = try XCTUnwrap(session.page)
+        var older = current
+        older.request = current.request - 1
+        XCTAssertFalse(session.accept(older), "an earlier request")
+        var otherKey = current
+        otherKey.contextKey = "other"
+        XCTAssertFalse(session.accept(otherKey), "another context key")
+        var otherEpoch = current
+        otherEpoch.languageEpoch = current.languageEpoch + 1
+        XCTAssertFalse(session.accept(otherEpoch), "another language epoch")
+        var otherSession = current
+        otherSession.session = "elsewhere"
+        XCTAssertFalse(session.accept(otherSession), "another session")
+        var superseded = current
+        superseded.superseded = true
+        XCTAssertFalse(session.accept(superseded), "a superseded reply")
+        XCTAssertTrue(session.accept(current))
+    }
+
+    /// An edit (a new save token) refreshes: a new context key, and the words asked again.
+    func testEditRefreshesWithANewContextKey() async throws {
+        let (session, service) = make()
+        session.start(origin: origin, environment: environment())
+        await settle()
+        session.text = "apples"
+        await settle()
+        let before = try XCTUnwrap(session.opened?.contextKey)
+        let asked = service.requests.count
+        session.update(environment(token: "t2"))
+        await settle()
+        let after = try XCTUnwrap(session.opened?.contextKey)
+        XCTAssertNotEqual(before, after)
+        XCTAssertGreaterThan(service.requests.count, asked, "asked again after the refresh")
+        XCTAssertEqual(session.page?.contextKey, after)
+        XCTAssertEqual(session.text, "apples", "the words stay")
+    }
+
+    /// Another budget or profile ends the search: nothing private stays.
+    func testAnotherBudgetCloses() async {
+        let (session, _) = make()
+        session.start(origin: origin, environment: environment())
+        await settle()
+        session.text = "apples"
+        await settle()
+        session.update(environment(budget: "b2"))
+        XCTAssertEqual(session.phase, .closed)
+        XCTAssertEqual(session.text, "")
+        XCTAssertNil(session.page)
+        XCTAssertNil(session.opened)
+    }
+
+    /// Hiding amounts drops the page at once (memo excerpts can't stay) and asks again; reveals end.
+    func testHidingAmountsDropsThePageAndReveals() async {
+        let (session, _) = make()
+        session.start(origin: origin, environment: environment())
+        await settle()
+        session.text = "cafe"
+        await settle()
+        let memo = session.page?.groups.first { $0.kind == .transactions }?.hits.first ?? session.page?.best
+        XCTAssertEqual(memo?.fields.matched, .memo)
+        XCTAssertNotNil(memo?.fields.excerpt, "the memo shows while amounts show")
+        session.toggleReveal("x")
+        session.update(environment(hide: true))
+        XCTAssertFalse(session.isRevealed("x"))
+        await settle()
+        let hidden = session.page?.best
+        XCTAssertEqual(hidden?.fields.matched, .memo)
+        XCTAssertNil(hidden?.fields.excerpt, "no memo text while amounts are hidden")
+        XCTAssertEqual(SearchWords.detail(hidden!, budget: sample, hidden: true).contains(String(localized: "Matched memo")), true)
+    }
+
+    /// Plan section 6: covered when the app leaves the front, reveals ended; back within the
+    /// minute it uncovers once checked; past it, or for another budget, it ends.
+    func testCoverAndTheBackgroundMinute() async {
+        let (session, _) = make()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        session.start(origin: origin, environment: environment())
+        await settle()
+        session.text = "apples"
+        session.toggleReveal("answer")
+        session.cover(at: start)
+        XCTAssertTrue(session.covered)
+        XCTAssertFalse(session.isRevealed("answer"))
+        XCTAssertTrue(session.uncover(at: start.addingTimeInterval(59), environment: environment()))
+        XCTAssertFalse(session.covered)
+        XCTAssertEqual(session.text, "apples")
+
+        session.cover(at: start)
+        XCTAssertFalse(session.expired(at: start.addingTimeInterval(60)))
+        XCTAssertTrue(session.expired(at: start.addingTimeInterval(61)))
+        XCTAssertFalse(session.uncover(at: start.addingTimeInterval(61), environment: environment()))
+        XCTAssertEqual(session.phase, .closed)
+        XCTAssertEqual(session.text, "")
+
+        session.start(origin: origin, environment: environment())
+        await settle()
+        session.cover(at: start)
+        XCTAssertFalse(session.uncover(at: start.addingTimeInterval(5), environment: environment(budget: "b2")), "another budget ends it")
+    }
+
+    /// Back from a result: the same words, scope and group, and Close gives back where it was opened.
+    func testReturnKeepsTheSearch() async {
+        let (session, _) = make()
+        session.start(origin: SearchOrigin(tab: .reports, page: "reports"), environment: environment())
+        await settle()
+        session.text = "maple"
+        session.scope = .transactions
+        session.expand(.transactions)
+        await settle()
+        session.anchor = "transaction:mixed"
+        session.openedResult()
+        XCTAssertEqual(session.phase, .showingResult)
+        session.start(origin: SearchOrigin(tab: .budget, page: "budget"), environment: environment())
+        XCTAssertEqual(session.phase, .open)
+        XCTAssertEqual(session.text, "maple")
+        XCTAssertEqual(session.scope, .transactions)
+        XCTAssertEqual(session.expanded, .transactions)
+        XCTAssertEqual(session.anchor, "transaction:mixed")
+        XCTAssertEqual(session.origin?.tab, .reports, "the first origin is kept for Close")
+    }
+
+    /// Engine errors are told apart by their untranslated prefixes.
+    func testFailuresByPrefix() {
+        XCTAssertEqual(SearchContract.Failure(AppError("SEARCH_NO_SESSION: x")), .noSession)
+        XCTAssertEqual(SearchContract.Failure(AppError("SEARCH_STALE_REQUEST: x")), .staleRequest)
+        XCTAssertEqual(SearchContract.Failure(AppError("SEARCH_STALE_CONTEXT: x")), .staleContext)
+        XCTAssertEqual(SearchContract.Failure(AppError("SEARCH_VERSION: x")), .version)
+        XCTAssertEqual(SearchContract.Failure(AppError("Unknown native service command: search_open")), .unsupported)
+        XCTAssertEqual(SearchContract.Failure(AppError("disk")), .other)
+    }
+
+    /// A lost session (the engine let it go) opens a new one and asks the same words again.
+    func testNoSessionReopens() async {
+        let (session, service) = make()
+        session.start(origin: origin, environment: environment())
+        await settle()
+        session.text = "maple"
+        await settle()
+        if let id = session.opened?.session { try? service.close(session: id) }
+        session.text = "apples"
+        await settle()
+        XCTAssertEqual(session.status, .ready)
+        XCTAssertEqual(session.text, "apples")
+        XCTAssertEqual(session.page?.session, session.opened?.session)
+    }
+
+    /// Search's words and ids are never in the scene's saved state: the session lives in memory.
+    func testNothingIsWrittenToDefaults() async {
+        let (session, _) = make()
+        let before = UserDefaults.standard.dictionaryRepresentation().keys.count
+        session.start(origin: origin, environment: environment())
+        await settle()
+        session.text = "secret memo words"
+        await settle()
+        session.close()
+        let after = UserDefaults.standard.dictionaryRepresentation()
+        XCTAssertEqual(after.keys.count, before)
+        XCTAssertFalse(after.values.contains { "\($0)".contains("secret memo words") })
+    }
+}
+
+/// The answers' words come from the sentence ids, masked before they're drawn.
+final class SearchWordsTests: XCTestCase {
+    func testSpentAcrossMasksWhileHidden() {
+        let answer = SearchAnswer(intent: .spending, subject: SearchSubject(kind: "category", categoryId: "food"),
+                                  period: SearchPeriod(from: "2026-12-01", to: "2026-12-31", rule: "thisMonth"), asOf: "2026-12-17",
+                                  figures: [SearchFigure(role: "spent", amount: 6420), SearchFigure(role: "count", count: 3)], summary: "spentAcross")
+        let shown = SearchWords.answer(answer, currency: "SAR", budget: nil, masked: false)
+        XCTAssertTrue(shown.shown.contains(exactMoney(6420, "SAR")), shown.shown)
+        XCTAssertTrue(shown.shown.contains("3"))
+        let masked = SearchWords.answer(answer, currency: "SAR", budget: nil, masked: true)
+        XCTAssertFalse(masked.shown.contains(exactMoney(6420, "SAR")))
+        XCTAssertTrue(masked.shown.contains(AmountPrivacy.mask))
+        XCTAssertTrue(masked.spoken.contains(String(localized: "Amount hidden")))
+    }
+
+    func testPeriodShowsBothEndpoints() {
+        let words = SearchWords.period(SearchPeriod(from: "2026-11-01", to: "2026-11-30", rule: "lastMonth"))
+        XCTAssertTrue(words.contains(Dates.shortDay("2026-11-01")))
+        XCTAssertTrue(words.contains(Dates.shortDay("2026-11-30")))
+    }
+
+    func testUnknownSentenceIsNeverEnglishFromTheEngine() {
+        let answer = SearchAnswer(intent: .unknown, asOf: "2026-12-17", figures: [], summary: "Some engine prose")
+        XCTAssertFalse(SearchWords.answer(answer, currency: "SAR", budget: nil, masked: false).shown.contains("prose"))
+    }
+}
+
+/// The register's search view and the wire it reads.
+final class SearchRegisterTests: XCTestCase {
+    private let sample: JSON = {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../docs/plans/2026-12-17-search-review/search-sample.json")
+        return (try? JSON.parse(Data(contentsOf: url))) ?? [:]
+    }()
+
+    /// README: "On iOS an empty `only` set returned all five receipts. Carry an explicit empty scope."
+    func testEmptyScopeIsAnEmptyView() {
+        let index = RegisterIndex(budget: sample)
+        XCTAssertEqual(index.matching(RegisterIndex.Filter()).count, 5)
+        XCTAssertEqual(index.matching(RegisterIndex.Filter(only: [])).count, 5, "the assistant's `only` stays as it was")
+        XCTAssertEqual(index.matching(RegisterIndex.Filter(scope: [])).count, 0)
+    }
+
+    /// Ids are the membership; other filters only narrow within them.
+    func testScopeIsAuthoritative() {
+        let index = RegisterIndex(budget: sample)
+        let scoped = index.matching(RegisterIndex.Filter(scope: ["small", "mixed"]))
+        XCTAssertEqual(Set(scoped.map(\.id)), ["small", "mixed"])
+        let narrowed = index.matching(RegisterIndex.Filter(category: "home", scope: ["small", "mixed"]))
+        XCTAssertEqual(narrowed.map(\.id), ["mixed"])
+        let none = index.matching(RegisterIndex.Filter(search: "refund", scope: ["small", "mixed"]))
+        XCTAssertEqual(none.count, 0, "words never widen the scope")
+    }
+
+    /// README, last row: Savings shows one movement of 50 with both legs (the existing iOS logic).
+    func testSavingsShowsOneMovement() {
+        let index = RegisterIndex(budget: sample)
+        let rows = index.matching(RegisterIndex.Filter(account: "savings"))
+        XCTAssertEqual(rows.map(\.id), ["legs"])
+        XCTAssertEqual(rows.first?.amount(for: "savings"), 5000)
+    }
+
+    /// The matcher's bitset (LSB first) and lines become ids and `{id}:{ordinal}` keys: `72.40`'s
+    /// one receipt with its two contributing lines, as a contract-shaped reply says it.
+    func testMatchesResolveToIdsAndLineKeys() {
+        let ids = ["other", "small", "mixed", "credit", "legs"]
+        let prepared = RegisterPrepared(handle: "h1", revision: "r", count: 5, ids: ids, schedules: [])
+        let bits = RegisterMatches.base64([2], count: 5)
+        let reply: JSON = ["handle": "h1", "count": 1, "receivingRows": 0, "members": .string(bits),
+                           "lines": ["2": [0, 1]], "scheduleCount": 0, "scheduleMembers": "", "scheduleLines": [:]]
+        let matches = RegisterMatches(json: reply)
+        XCTAssertEqual(matches.members, [2])
+        let resolved = matches.resolved(prepared)
+        XCTAssertEqual(resolved.ids, ["mixed"])
+        XCTAssertEqual(resolved.lineKeys["mixed"], ["mixed:0", "mixed:1"])
+        // Bits past the eighth id land in the next byte.
+        XCTAssertEqual(RegisterMatches.bits(RegisterMatches.base64([0, 8, 9], count: 10)), [0, 8, 9])
+        XCTAssertEqual(RegisterMatches.bits(""), [])
+    }
+
+    /// The query's wire form: terms tagged by field, amounts in hundredths, unknown terms kept.
+    func testQueryRoundTrips() throws {
+        let text = #"{"dates":{"preset":"lastMonth"},"terms":[{"field":"payee","value":"Maple Market"},{"field":"amount","op":">","scope":"receipt","value":7240},{"field":"someday","x":1}],"text":"apples"}"#
+        let query = try XCTUnwrap(RegisterQuery(json: try JSON.parse(Data(text.utf8))))
+        XCTAssertEqual(query.terms.count, 3)
+        XCTAssertEqual(CanonicalJSON.string(query.json), text)
+    }
+}
