@@ -237,6 +237,13 @@ struct CategorySheet: View {
                 found[mode] = row.long("assigned")
             }
         }
+        // Underfunded kept to the money there is, beside "Needed", which isn't (F08).
+        let limited = try? await store.query("underfundedPreview", QuickAssignLimit.previewParams(month: month, categories: [categoryId], limit: true))
+        try Task.checkCancellation()
+        if let limited {
+            found["onlyAvailable"] = limited.long("assigned")
+            found["onlyAvailableNeed"] = limited.long("neededBefore")
+        }
         return found
     }
 
@@ -339,6 +346,11 @@ struct CategorySheet: View {
                         HStack(spacing: 8) {
                             if state.needed > 0 && !payment {
                                 chip(String(localized: "Needed \(plus(state.needed, currency))")) { pad.set(assigned + state.needed) }
+                                // Less than it needs is all Unassigned can spare: that, as a choice of its own.
+                                if let part = suggestions.value?["onlyAvailable"], part > 0, part < suggestions.value?["onlyAvailableNeed"] ?? 0 {
+                                    chip(String(localized: "Only available money \(plus(part, currency))")) { pad.set(assigned + part) }
+                                        .heldStill(suggestions.held)
+                                }
                             }
                             if available < 0 { chip(String(localized: "Overspent \(plus(-available, currency))")) { pad.set(assigned - available) } }
                             ForEach(["assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent"], id: \.self) { mode in
@@ -634,6 +646,12 @@ private struct TargetEditor: View {
     @State private var snoozed = false
     @State private var error: String?
     @State private var saving = false
+    /// How the Forecast counts the target: "automatic", "everyday" or "setAside" (F11).
+    @State private var treatment = "automatic"
+    /// The amount the Forecast treatment's effects are worked out for: the keypad's, once it closes.
+    @State private var forecastAmount: Int64 = 0
+    /// The engine's word on the treatment for the target as it would be saved.
+    @State private var forecast = Loaded<JSON>()
     /// What each field is for (the category's sheet draws it), and whether the keypad was up as it started.
     @Environment(GuideFormTour.self) private var tour: GuideFormTour?
     @State private var keypadAfterTour = false
@@ -750,6 +768,7 @@ private struct TargetEditor: View {
                     }
                 }
             }
+            forecastSection(forecast.value)
             if let error { FormErrorView(message: error) }
             if hasTarget {
                 Section {
@@ -778,6 +797,14 @@ private struct TargetEditor: View {
             if keypad { AmountKeypad(pad: pad) { keypad = false }.transition(.move(edge: .bottom)) }
         }
         .animation(.snappy(duration: 0.25), value: keypad)
+        // Read as the keypad goes, not at each key: a key would work the form out again.
+        .onChange(of: keypad) { _, open in if !open, let cents = pad.cents { forecastAmount = cents } }
+        .loadPage("target.forecastTreatment", scope: ForecastScope(category: categoryId, draft: forecastDraft?.serialized() ?? ""),
+                  version: store.version, into: $forecast) { [categoryId, draft = forecastDraft] in
+            var params: JSON = ["categoryId": .string(categoryId), "today": .string(Dates.today)]
+            if let draft { params["draft"] = draft }
+            return try await store.query("forecastTreatment", params)
+        }
         .onChange(of: tour?.active == true) { _, active in touring(active) }
         // The amount is the draft's own to read: read here, every key would work the form out again.
         .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "behaviour": .string(behaviour), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "start": .string(start), "snoozed": .bool(snoozed)],
@@ -787,6 +814,49 @@ private struct TargetEditor: View {
             load()
             if first && loaded && Guide.formTourStartsItself("target", guided: false, practice: GuidePractice.isPractice(store.budget)) {
                 startTour(auto: true)
+            }
+        }
+    }
+
+    private struct ForecastScope: Hashable {
+        var category: String
+        var draft: String
+    }
+
+    /// The target as it would be saved, for the engine's read of its Forecast treatment; nil while
+    /// there's no amount or it can't be saved yet (no due date chosen).
+    private var forecastDraft: JSON? {
+        guard let category, forecastAmount > 0, let goal = try? draftGoal(category, amount: forecastAmount) else { return nil }
+        return ["target": .int(forecastAmount), "goal": goal]
+    }
+
+    /// How the Forecast counts the target: the choice where the engine offers one, with what
+    /// Automatic does and why; a saved choice that can't count now, with a reset; one the target
+    /// can't keep, said (desktop TargetEditor.tsx).
+    @ViewBuilder private func forecastSection(_ read: JSON?) -> some View {
+        let currency = store.currency
+        if let read, read.flag("offer") {
+            Section {
+                Picker("Forecast treatment", selection: $treatment) {
+                    Text("Automatic: \(forecastTreatmentName(read.text("automatic")))").tag("automatic")
+                    Text("Everyday spending").tag("everyday")
+                    Text("Money set aside").tag("setAside")
+                }
+            } footer: {
+                Text(forecastTreatmentHelp(read, choice: treatment, currency: currency))
+            }
+        } else if let read, !read.text("saved").isEmpty, read.flag("stale") || !read.text("suppressed").isEmpty {
+            let stale = read.flag("stale")
+            Section {
+                LabeledContent("Forecast treatment",
+                               value: !stale && treatment == "automatic" ? String(localized: "Automatic") : forecastTreatmentName(read.text("saved")))
+                if !stale && treatment != "automatic" {
+                    Button("Reset to Automatic") { treatment = "automatic" }
+                }
+            } footer: {
+                Text(stale ? String(localized: "Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.")
+                     : treatment == "automatic" ? String(localized: "Saving resets it to Automatic.")
+                     : forecastTreatmentHelp(read, choice: treatment, currency: currency))
             }
         }
     }
@@ -819,6 +889,9 @@ private struct TargetEditor: View {
         let created = String(existing.text("goal_creation_month").prefix(7))
         start = Dates.isMonth(created) ? created : store.month
         snoozed = existing.text("goal_snoozed_at").hasPrefix(store.month)
+        let saved = category.text("forecastTreatment")
+        treatment = ["everyday", "setAside"].contains(saved) ? saved : "automatic"
+        forecastAmount = max(0, target)
     }
 
     private func save() {
@@ -826,41 +899,120 @@ private struct TargetEditor: View {
             guard let category else { throw AppError(String(localized: "This category was deleted.")) }
             guard let amount = pad.cents else { throw AppError(String(localized: "Finish the sum first.")) }
             guard amount > 0 else { throw AppError(String(localized: "Enter a target amount, or remove the target.")) }
-            let existing = category["goal"]
-            let need = behaviour == "set" || behaviour == "refill"
-            let type = need ? "NEED" : behaviour
-            let payment = !category.text("paymentAccountId").isEmpty
-            var goal: JSON = existing.text("goal_type") == type ? existing : ["goal_creation_month": .string("\(Dates.currentMonth)-01")]
-            goal["goal_type"] = .string(type)
-            let (scaled, overflow) = amount.multipliedReportingOverflow(by: 10)
-            guard !overflow else { throw AppError(String(localized: "The amount is too large.")) }
-            goal["goal_target"] = .int(scaled)
-            if type != "TB" { goal["goal_creation_month"] = .string("\(start)-01") }
-            if store.month == Dates.currentMonth && !payment {
-                goal["goal_snoozed_at"] = snoozed ? .string("\(store.month)-01") : .null
+            let goal = try draftGoal(category, amount: amount)
+            // What the treatment becomes is worked out for the target as saved: a choice it can't
+            // keep goes with the old one. Without a choice, saved or made, it's the plain save.
+            let saved = category.text("forecastTreatment")
+            var change: String?
+            if treatment != "automatic" || !saved.isEmpty {
+                let read = try await store.query("forecastTreatment", ["categoryId": .string(categoryId), "today": .string(Dates.today),
+                                                                         "draft": ["target": .int(amount), "goal": goal]])
+                change = forecastTreatmentToSave(read, choice: treatment)
             }
-            if type == "NEED" {
-                goal["goal_cadence"] = .int(Int64(cadence))
-                goal["goal_cadence_frequency"] = .int(Int64(interval))
-                goal["goal_needs_whole_amount"] = .bool(behaviour == "set")
-                if cadence == 2 {
-                    goal["goal_day"] = .int(Int64(weekday))
-                    goal.remove("goal_target_date"); goal.remove("goal_target_month")
-                } else if cadence != 1 || interval > 1 {
-                    guard Dates.day(due) != nil else { throw AppError(String(localized: "Choose a due date.")) }
-                    goal["goal_target_date"] = .string(due)
-                    goal.remove("goal_target_month"); goal.remove("goal_day")
-                } else {
-                    goal.remove("goal_target_date"); goal.remove("goal_target_month")
-                    if monthDay == 0 { goal.remove("goal_day") } else { goal["goal_day"] = .int(Int64(monthDay)) }
-                }
-            } else if type == "TBD" {
-                guard Dates.day(due) != nil else { throw AppError(String(localized: "Choose a date to reach it by.")) }
-                goal["goal_target_date"] = .string(due)
-            }
-            try await store.saveTarget(category: categoryId, goal: goal, amount: amount)
+            try await store.saveTarget(category: categoryId, goal: goal, amount: amount, treatment: change)
             store.showToast(String(localized: "Set the \(category.text("name")) target to \(money(amount, store.currency))."), undo: true)
             close()
+        }
+    }
+
+    /// The goal as the editor would save it for `amount`.
+    private func draftGoal(_ category: JSON, amount: Int64) throws -> JSON {
+        let existing = category["goal"]
+        let need = behaviour == "set" || behaviour == "refill"
+        let type = need ? "NEED" : behaviour
+        let payment = !category.text("paymentAccountId").isEmpty
+        var goal: JSON = existing.text("goal_type") == type ? existing : ["goal_creation_month": .string("\(Dates.currentMonth)-01")]
+        goal["goal_type"] = .string(type)
+        let (scaled, overflow) = amount.multipliedReportingOverflow(by: 10)
+        guard !overflow else { throw AppError(String(localized: "The amount is too large.")) }
+        goal["goal_target"] = .int(scaled)
+        if type != "TB" { goal["goal_creation_month"] = .string("\(start)-01") }
+        if store.month == Dates.currentMonth && !payment {
+            goal["goal_snoozed_at"] = snoozed ? .string("\(store.month)-01") : .null
+        }
+        if type == "NEED" {
+            goal["goal_cadence"] = .int(Int64(cadence))
+            goal["goal_cadence_frequency"] = .int(Int64(interval))
+            goal["goal_needs_whole_amount"] = .bool(behaviour == "set")
+            if cadence == 2 {
+                goal["goal_day"] = .int(Int64(weekday))
+                goal.remove("goal_target_date"); goal.remove("goal_target_month")
+            } else if cadence != 1 || interval > 1 {
+                guard Dates.day(due) != nil else { throw AppError(String(localized: "Choose a due date.")) }
+                goal["goal_target_date"] = .string(due)
+                goal.remove("goal_target_month"); goal.remove("goal_day")
+            } else {
+                goal.remove("goal_target_date"); goal.remove("goal_target_month")
+                if monthDay == 0 { goal.remove("goal_day") } else { goal["goal_day"] = .int(Int64(monthDay)) }
+            }
+        } else if type == "TBD" {
+            guard Dates.day(due) != nil else { throw AppError(String(localized: "Choose a date to reach it by.")) }
+            goal["goal_target_date"] = .string(due)
+        }
+        return goal
+    }
+}
+
+// MARK: Forecast treatment (F11)
+
+/// "Everyday spending" or "Money set aside": a saved or automatic treatment's name.
+func forecastTreatmentName(_ treatment: String) -> String {
+    treatment == "setAside" ? String(localized: "Money set aside") : String(localized: "Everyday spending")
+}
+
+/// What the saved choice becomes when the target is saved with `choice`, from the engine's
+/// `forecastTreatment` read of that target; nil for no change (desktop forecastTreatment.ts).
+func forecastTreatmentToSave(_ read: JSON?, choice: String) -> String? {
+    guard let read, read.isObject else { return nil }
+    // A choice the target can't keep goes with the old target.
+    if read.flag("stale") { return "automatic" }
+    let saved = read.text("saved")
+    // A dormant choice can only be reset.
+    if !read.flag("offer") { return !saved.isEmpty && choice == "automatic" ? "automatic" : nil }
+    return choice == (saved.isEmpty ? "automatic" : saved) ? nil : choice
+}
+
+/// Why Automatic counts the target as it does, then what `choice` does now; or why a saved
+/// choice doesn't count at the moment.
+func forecastTreatmentHelp(_ read: JSON, choice: String, currency: String) -> String {
+    let saved = read.text("saved")
+    if !saved.isEmpty, !read.text("suppressed").isEmpty {
+        let name = forecastTreatmentName(saved)
+        return read.text("suppressed") == "schedule"
+            ? String(localized: "Kept as \(name), but not used now: a repeating schedule in this category already counts in the Forecast.")
+            : String(localized: "Kept as \(name), but not used now: the Forecast leaves out hidden categories.")
+    }
+    let why: String
+    switch read.text("automaticReason") {
+    case "savingsGroup": why = String(localized: "Automatic counts it as money set aside, because its group is named for saving.")
+    case "spendingGroup": why = String(localized: "Automatic counts it as everyday spending, because its group isn't named for saving.")
+    default: why = String(localized: "Automatic counts it as everyday spending.")
+    }
+    switch read.text("supersededBy") {
+    case "history":
+        return why + " " + String(localized: "Your last three months of spending set the Forecast now, so this choice doesn't change it.")
+    case "typed":
+        let amount = money(read.long("everyday"), currency)
+        return why + " " + String(localized: "You typed everyday spending of \(amount) a month on the Forecast, which it uses instead.")
+    default:
+        guard let option = read.rows("options").first(where: { $0.text("treatment") == choice }), option.long("delta") != 0 else { return why }
+        let amount = money(option.long("suggested"), currency)
+        return why + " " + String(localized: "Suggested everyday spending becomes \(amount) a month.")
+    }
+}
+
+extension BudgetStore {
+    /// A target and how the Forecast counts it (`treatment`, when it changes), saved as one change,
+    /// so one Undo takes both back.
+    func saveTarget(category: String, goal: JSON, amount: Int64, treatment: String?) async throws {
+        guard let treatment else { return try await saveTarget(category: category, goal: goal, amount: amount) }
+        let action: JSON = ["type": "setForecastTreatment", "categoryId": .string(category), "treatment": .string(treatment)]
+        try await planningEdit(then: [("workflow", ["action": action])]) { budget in
+            var rows = budget["categories"].array
+            guard let index = rows.firstIndex(where: { $0.text("id") == category }) else { throw AppError(String(localized: "Category not found.")) }
+            rows[index]["goal"] = goal
+            rows[index]["target"] = .int(amount)
+            budget["categories"] = .array(rows)
         }
     }
 }

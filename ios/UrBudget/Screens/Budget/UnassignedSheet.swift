@@ -220,7 +220,9 @@ struct UnassignedSheet: View {
 /// worked out while a sheet is open.
 /// They're shown together once all are known: one row at a time, each changing its look, the list
 /// would ripple for as long as they took. Until then the last ones stay.
-@MainActor func quickAssignOutcomes(_ store: BudgetStore, categories: [String]? = nil) async throws -> [String: Int64] {
+/// `underfundedLimit`: whether Underfunded keeps to the money there is (a group's choice; every
+/// category's always does).
+@MainActor func quickAssignOutcomes(_ store: BudgetStore, categories: [String]? = nil, underfundedLimit: Bool = true) async throws -> [String: Int64] {
     guard let budget = store.budget, let summary = store.summary else { throw CancellationError() }
     let month = store.month
     let before = summary.long("assigned")
@@ -228,7 +230,8 @@ struct UnassignedSheet: View {
     for row in summary.rows("categories") { assigned[row.text("id")] = row.long("assigned") }
     var found: [String: Int64] = [:]
     for mode in quickAssignModes {
-        var params = quickAssignParams(budget, month: month, mode: mode.id, categories: categories)
+        var params = quickAssignParams(budget, month: month, mode: mode.id, categories: categories,
+                                       limit: mode.id == "underfunded" ? underfundedLimit : true)
         params["previewMonth"] = .string(month)
         let result = try? await store.query("workflow", params)
         try Task.checkCancellation()
@@ -244,6 +247,37 @@ struct UnassignedSheet: View {
 
 /// Where the outcomes keep how many categories an option would change, beside its total.
 func quickAssignChanges(_ mode: String) -> String { mode + ".changes" }
+
+/// A group's Underfunded "Only use available money", remembered for this budget on this device
+/// only when asked (F08). Without it a group keeps to the money there is, as it always has.
+enum QuickAssignLimit {
+    static func key(_ budgetKey: String) -> String { "quickAssign.onlyAvailable.\(budgetKey)" }
+
+    static func remembered(_ budgetKey: String?, in defaults: UserDefaults = .standard) -> Bool? {
+        guard let budgetKey else { return nil }
+        return defaults.object(forKey: key(budgetKey)) as? Bool
+    }
+
+    /// Keeps `value` for the budget's groups, or forgets it (nil).
+    static func remember(_ value: Bool?, for budgetKey: String?, in defaults: UserDefaults = .standard) {
+        guard let budgetKey else { return }
+        if let value { defaults.set(value, forKey: key(budgetKey)) } else { defaults.removeObject(forKey: key(budgetKey)) }
+    }
+
+    /// The selection's Underfunded figures (quick_assign.rs): what it assigns, what stays needed,
+    /// Unassigned after, and what later months hold back.
+    static func previewParams(month: String, categories: [String], limit: Bool) -> JSON {
+        ["month": .string(month), "categories": JSON(categories), "limitToAvailable": .bool(limit), "asOfMonth": .string(Dates.currentMonth)]
+    }
+
+    /// Underfunded's action with the changes its preview showed: the engine refuses it, rather
+    /// than doing something else, once the budget has changed.
+    static func expecting(_ params: JSON, changes: [JSON]) -> JSON {
+        var params = params
+        params["action"]["expectedChanges"] = .array(changes.map { ["id": .string($0.text("id")), "after": .int($0.long("after"))] })
+        return params
+    }
+}
 
 /// A Quick assign option with what it would change; it opens its preview unless it changes nothing.
 private struct QuickModeRow: View {
@@ -286,10 +320,13 @@ struct GroupQuickAssignSheet: View {
     @Environment(\.dismiss) private var dismiss
     var group: String
     @State private var outcomes = Loaded<[String: Int64]>()
+    /// Underfunded's "Only use available money", once chosen here; else what's remembered, else on.
+    @State private var chosenLimit: Bool?
 
     private struct GroupScope: Hashable {
         var group: String
         var month: String
+        var limit: Bool
     }
 
     private var ids: [String] {
@@ -298,6 +335,7 @@ struct GroupQuickAssignSheet: View {
 
     var body: some View {
         let ids = ids
+        let limit = chosenLimit ?? QuickAssignLimit.remembered(store.budgetKey) ?? true
         NavigationStack {
             AppList {
                 ForEach(quickAssignGroups, id: \.self) { section in
@@ -313,11 +351,13 @@ struct GroupQuickAssignSheet: View {
             .navigationTitle("Quick assign · \(group)")
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-            .navigationDestination(for: QuickMode.self) { QuickAssignPreview(mode: $0, categories: ids, scope: group) { dismiss() } }
+            .navigationDestination(for: QuickMode.self) {
+                QuickAssignPreview(mode: $0, categories: ids, scope: group, limit: Binding(get: { limit }, set: { chosenLimit = $0 })) { dismiss() }
+            }
         }
         .sheetDetents([.large])
-        .loadPage("group.outcomes", scope: GroupScope(group: group, month: store.month), version: store.version, into: $outcomes) {
-            try await quickAssignOutcomes(store, categories: ids)
+        .loadPage("group.outcomes", scope: GroupScope(group: group, month: store.month, limit: limit), version: store.version, into: $outcomes) {
+            try await quickAssignOutcomes(store, categories: ids, underfundedLimit: limit)
         }
     }
 }
@@ -340,10 +380,14 @@ private struct QuickAssignPreview: View {
     /// The categories it works on (one group's) and their name, or every visible category.
     var categories: [String]? = nil
     var scope: String? = nil
+    /// A group's Underfunded "Only use available money"; none for every category, always limited.
+    var limit: Binding<Bool>? = nil
     var done: () -> Void
     /// What the option would do, kept per option and month, so going back to one opens on it.
     @State private var previewed = Loaded<JSON>()
     @State private var saving = false
+    /// "Remember for this budget", once changed here; else on when a choice is remembered.
+    @State private var remember: Bool?
     /// Why applying it failed.
     @State private var applyError: String?
     private var preview: JSON? { previewed.value }
@@ -353,7 +397,13 @@ private struct QuickAssignPreview: View {
         var mode: String
         var categories: [String]?
         var month: String
+        var limit: Bool
     }
+
+    /// The selection's choice applies: a group's Underfunded.
+    private var choosing: Bool { mode.id == "underfunded" && limit != nil }
+    /// Whether the option keeps to the money there is.
+    private var limited: Bool { mode.id == "underfunded" ? limit?.wrappedValue ?? true : true }
 
     var body: some View {
         let currency = store.currency
@@ -370,9 +420,11 @@ private struct QuickAssignPreview: View {
             } footer: {
                 Text(scopeText(visible: visible, month: month))
             }
+            if choosing, let limit { limitSection(limit) }
             if let failed { FormErrorView(message: failed) }
             if let after {
                 figuresSection(after, summary: summary, assigns: assigns, returns: returns, changed: rows.count, visible: visible, currency: currency)
+                if let funding = preview?["funding"], funding.isObject { fundingSection(funding, currency: currency) }
                 if after.long("readyToAssign") < 0 {
                     Notice(text: String(localized: "This assigns more than you have: Unassigned would be \(money(after.long("readyToAssign"), currency))."),
                            tone: "negative", icon: "exclamationmark.triangle.fill")
@@ -407,12 +459,48 @@ private struct QuickAssignPreview: View {
         }
         .pageProgress(previewed)
         // A preview worked out again (the budget changed under it) moves to its new figures.
-        .loadPage("quickAssign.preview", scope: PreviewScope(mode: mode.id, categories: categories, month: month),
-                  version: store.version, into: $previewed) { [mode, categories] in
+        .loadPage("quickAssign.preview", scope: PreviewScope(mode: mode.id, categories: categories, month: month, limit: limited),
+                  version: store.version, into: $previewed) { [mode, categories, limited, choosing] in
             guard let budget = store.budget else { throw CancellationError() }
-            var params = quickAssignParams(budget, month: month, mode: mode.id, categories: categories)
+            var params = quickAssignParams(budget, month: month, mode: mode.id, categories: categories, limit: limited)
             params["previewMonth"] = .string(month)
-            return try await store.query("workflow", params)
+            var result = try await store.query("workflow", params)
+            if choosing, let categories {
+                result["funding"] = try await store.query("underfundedPreview", QuickAssignLimit.previewParams(month: month, categories: categories, limit: limited))
+            }
+            return result
+        }
+    }
+
+    /// "Only use available money", and whether to keep the choice for this budget's groups.
+    private func limitSection(_ limit: Binding<Bool>) -> some View {
+        let remembered = QuickAssignLimit.remembered(store.budgetKey)
+        return Section {
+            Toggle("Only use available money", isOn: limit)
+            Toggle("Remember for this budget", isOn: Binding(get: { remember ?? (remembered != nil) }, set: { remember = $0 }))
+            if remembered != nil {
+                Button("Reset") {
+                    QuickAssignLimit.remember(nil, for: store.budgetKey)
+                    remember = false
+                    limit.wrappedValue = true
+                }
+            }
+        } footer: {
+            Text(limit.wrappedValue ? "It assigns no more than Unassigned can spare; the rest stays needed."
+                                    : "It assigns everything still needed, even beyond what Unassigned holds.")
+        }
+    }
+
+    /// What stays needed once it's applied, and what of Unassigned later months hold back.
+    private func fundingSection(_ funding: JSON, currency: String) -> some View {
+        Section {
+            ValueRow(title: String(localized: "Still needed"), value: money(funding.long("remainingNeed"), currency),
+                     subtitle: String(localized: "Needed now \(money(funding.long("neededBefore"), currency))"))
+        } footer: {
+            if funding.long("protected") > 0 {
+                let held = money(funding.long("protected"), currency), safe = money(funding.long("capacity"), currency)
+                Text("\(held) of Unassigned is held for what later months already have assigned, so \(safe) can be assigned safely now.")
+            }
         }
     }
 
@@ -479,11 +567,19 @@ private struct QuickAssignPreview: View {
 
     private func apply() {
         guard let budget = store.budget else { return }
-        let params = quickAssignParams(budget, month: store.month, mode: mode.id, categories: categories)
+        var params = quickAssignParams(budget, month: store.month, mode: mode.id, categories: categories, limit: limited)
+        // A group's Underfunded applies only as its preview showed, and keeps the choice if asked.
+        let funding = choosing ? preview?["funding"] : nil
+        let figured = funding?.isObject == true
+        if let funding, figured { params = QuickAssignLimit.expecting(params, changes: funding.rows("changes")) }
         let rows = preview.map(changedRows) ?? []
         let change = rows.reduce(Int64(0)) { $0 + $1.after - $1.before }
+        let budgetKey = store.budgetKey
+        let keep = remember ?? (QuickAssignLimit.remembered(budgetKey) != nil)
+        let limited = limited
         attempt($applyError, saving: $saving) {
             try await store.committing("workflow", params)
+            if figured { QuickAssignLimit.remember(keep ? limited : nil, for: budgetKey) }
             let amount = money(Int64(change.magnitude), store.currency)
             store.showToast(change >= 0 ? String(localized: "\(mode.label): assigned \(amount).")
                                         : String(localized: "\(mode.label): returned \(amount)."), undo: true)
@@ -496,6 +592,8 @@ private struct QuickAssignPreview: View {
         let now = Dates.monthName(month)
         let last = Dates.monthName(Dates.addMonths(month, -1))
         switch mode {
+        case "underfunded" where !limited:
+            return String(localized: "Assigns what each category still needs for its \(now) target, and moves money to what's overspent. Overspent categories go first, then the targets due soonest.")
         case "underfunded":
             return String(localized: "Assigns what each category still needs for its \(now) target, and moves money to what's overspent. It never assigns more than Unassigned holds: overspent categories go first, then the targets due soonest, then the money set aside for cards.")
         case "assignedLastMonth":
