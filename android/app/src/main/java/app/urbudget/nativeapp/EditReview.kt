@@ -29,15 +29,22 @@ class ReviewDeclined(val answer: ReviewAnswer) : RuntimeException(Words[R.string
  */
 internal class DeclinedChanges {
     private var kept: (suspend () -> Unit)? = null
+    /** What had been saved, and on which budget, when the kept change was declined. */
+    private var keptMark: Any? = null
     /** The newest declined change's number. */
     var newest = 0L
         private set
 
-    /** Keeps [change], in place of any older one: the number its message's Try again gives back. */
-    fun decline(change: suspend () -> Unit): Long { kept = change; return ++newest }
+    /** Keeps [change], in place of any older one: the number its message's Try again gives back. [mark] is what's saved now. */
+    fun decline(change: suspend () -> Unit, mark: Any? = null): Long { kept = change; keptMark = mark; return ++newest }
 
-    /** The change to send again for the message numbered [number], once: none for an older message, or once tried or forgotten. */
-    fun take(number: Long): (suspend () -> Unit)? = if (number == newest) kept.also { kept = null } else null
+    /**
+     * The change to send again for the message numbered [number], once: none for an older message,
+     * once tried or forgotten, or once something else was saved since ([mark] differs), as on the
+     * desktop and the iPhone: an Undo made again then would take back another change.
+     */
+    fun take(number: Long, mark: Any? = null): (suspend () -> Unit)? =
+        if (number == newest && mark == keptMark) kept.also { kept = null } else null
 
     fun forget() { kept = null }
 }

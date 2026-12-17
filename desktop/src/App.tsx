@@ -24,7 +24,7 @@ import { InvestmentActionsContext, useDailyIbkrSync, type InvestmentActions } fr
 import { LoanPlanner } from "./LoanPlanner";
 import { LoanPaymentForm } from "./LoanPayment";
 import { LoanCompare } from "./LoanCompare";
-import { LoanReshape, LoanStatement } from "./LoanReshape";
+import { LoanEstimateRemove, LoanReshape, LoanStatement } from "./LoanReshape";
 import { ATTACH_LIMIT, categorizeText, fixImportText, importHelpText, type Uncategorized } from "./BankImport";
 import { ImportPage, type ImportState } from "./import/ImportPage";
 import { applyToLatest, fixesNote } from "./import/model";
@@ -46,7 +46,7 @@ import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
 import { SampleBanner, Welcome, FirstRunWelcome, isUntouched } from "./Welcome";
 import { SetupWalkthrough, type SetupSession } from "./SetupWalkthrough";
 import { accountChange, purchaseAccount, type AccountUpdateRequest } from "./accounts";
-import { EditReviewDialog, impactLines, protectsReconciled, ReviewDeclined } from "./EditReview";
+import { EditReviewDialog, impactLines, protectsReconciled, ReviewDeclined, useNotSavedMessage } from "./EditReview";
 import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
@@ -85,6 +85,7 @@ type Dialog =
   | { type: "loanCompare" }
   | { type: "loanReshape"; transactionId: string; loanAccountId: string }
   | { type: "loanStatement"; transactionId: string; loanAccountId: string }
+  | { type: "loanEstimate"; transactionId: string; loanAccountId: string }
   | { type: "category"; category?: Category }
   | { type: "transaction"; transaction?: Transaction; isNew?: boolean; repeat?: string; guided?: boolean }
   | { type: "reconcile"; account: Account }
@@ -349,8 +350,10 @@ export default function App() {
   const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
   const headerSlots = useMemo(() => ({ title: headerSlot, actions: headerActions }), [headerSlot, headerActions]);
   const [theme, setTheme] = useTheme();
-  // A change whose review was declined (EditReview.tsx) saved nothing, and isn't an error to show.
+  // A change whose review was declined (EditReview.tsx) saved nothing, and isn't an error to show:
+  // its own message says so and offers Try again.
   const fail = (e: unknown, prefix = "") => { if (!(e instanceof ReviewDeclined)) toast({ message: prefix + errorText(e), tone: "error" }); };
+  useNotSavedMessage(model.notSaved, model.tryAgain);
   const [assistantOpen, setAssistantOpen] = useState(() => {
     try {
       return localStorage.getItem("lb:assistant:open") === "1";
@@ -789,6 +792,15 @@ export default function App() {
     compare: () => setDialog({ type: "loanCompare" }),
     reshape: (transactionId, loanAccountId) => setDialog({ type: "loanReshape", transactionId, loanAccountId }),
     statement: (transactionId, loanAccountId) => setDialog({ type: "loanStatement", transactionId, loanAccountId }),
+    writes: async (writes, done) => {
+      await transformCalculated(async (b) => {
+        let next = b;
+        for (const w of writes) next = await api.loanChange(next, w.method, w.params);
+        return next;
+      });
+      toast({ message: done, action: { label: t("Undo"), onClick: model.undo } });
+    },
+    removeEstimate: (transactionId, loanAccountId) => setDialog({ type: "loanEstimate", transactionId, loanAccountId }),
     skipOccurrence: async (scheduleId, scheduledDate) => {
       await transformCalculated((b) => api.previewSchedules(b, scheduledDate, scheduleId, true));
       toast({ message: t("Skipped the scheduled transfer due {date}.", { date: formatDate(scheduledDate) }), action: { label: t("Undo"), onClick: model.undo } });
@@ -1633,6 +1645,9 @@ export default function App() {
       )}
       {currentSummary && dialog?.type === "loanStatement" && (
         <LoanStatement budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
+      )}
+      {currentSummary && dialog?.type === "loanEstimate" && (
+        <LoanEstimateRemove budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
       )}
       <PrivacyPrompt />
       {impactQuestion && (

@@ -21,6 +21,13 @@
 //!   payment's lines asks for (each cost line's charge type, the estimates it replaces) and,
 //!   with the answers, what `loanReshapePayment` would change, read with `edit_preview`'s own
 //!   `sections.loans` (`loan_writes::section`) and what the loan owes before and after.
+//! - `loanStatementSetup`: a lender's charge that says no month, split by the person into one
+//!   installment's statement (`loanRepairCharge`'s `useStatement`).
+//! - `loanRepairChoices`: the answers to what a loan's quote says needs a look, each as the typed
+//!   writes that make it (05's `loanWaive`, `loanRestoreWaiver`, `loanRepairCharge`,
+//!   `loanAllocate`, `loanKeepCoverage`): waive a missing charge's components, restore a waiver,
+//!   remove the estimate a confirmed charge replaces, choose the payment that covers a scheduled
+//!   transfer, settle a late scheduled extra, and remove one estimate from the register.
 use crate::calendar::{self, CalculationContext};
 use crate::domain::{Budget, Category};
 use crate::loan_charges::{self, ChargeIndex};
@@ -34,7 +41,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The reads this module answers, through `commands::read`.
-pub const METHODS: &[&str] = &["loanSchedule", "loanPlanSetup", "loanCompare", "loanUncharged", "loanReshapeSetup", "loanStatementSetup"];
+pub const METHODS: &[&str] = &["loanSchedule", "loanPlanSetup", "loanCompare", "loanUncharged", "loanReshapeSetup", "loanStatementSetup", "loanRepairChoices"];
 
 pub fn read(b: &Budget, method: &str, p: &Value) -> Result<Value, String> {
     let encode = |v: Result<Value, serde_json::Error>| v.map_err(|e| e.to_string());
@@ -45,6 +52,7 @@ pub fn read(b: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "loanUncharged" => Ok(json!({"transactionIds": uncharged(b, p)?})),
         "loanReshapeSetup" => encode(serde_json::to_value(reshape_setup(b, p)?)),
         "loanStatementSetup" => encode(serde_json::to_value(statement_setup(b, p)?)),
+        "loanRepairChoices" => encode(serde_json::to_value(repair_choices(b, p)?)),
         _ => Err(format!("Unknown engine method: {method}")),
     }
 }
@@ -929,6 +937,313 @@ pub fn statement_setup(b: &Budget, p: &Value) -> Result<StatementSetup, String> 
     };
     due_dates.sort();
     Ok(StatementSetup { transaction_id: id.to_owned(), loan_account_id: loan.to_owned(), date: t.date.clone(), amount, due_dates, due_date: due, estimates, preview })
+}
+
+// ---------- loanRepairChoices ----------
+
+/// One typed write an answer makes. `needsId` names the parameter that takes a fresh `adj-` ID
+/// the client makes once, before its preview, and reuses on retry (loan-records.md).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Write {
+    pub method: &'static str,
+    pub params: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_id: Option<&'static str>,
+}
+
+impl Write {
+    fn new(method: &'static str, params: Value) -> Self {
+        Self { method, params, needs_id: None }
+    }
+    fn with_id(method: &'static str, params: Value, key: &'static str) -> Self {
+        Self { method, params, needs_id: Some(key) }
+    }
+}
+
+/// A saved waiver, restorable from the installment it waives.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaiverRow {
+    pub id: String,
+    pub due_date: String,
+    pub component: loan_records::AdjustmentComponent,
+    pub amount: i64,
+    pub restore: Write,
+}
+
+/// One component of a missing charge and the writes that waive it (the rest is estimated in the
+/// same change, so waiving one part never drops another).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingPart {
+    pub component: loan_records::ChargeComponent,
+    pub amount: i64,
+    pub waive: Vec<Write>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingRow {
+    pub due_date: String,
+    pub components: Vec<MissingPart>,
+    /// Every component waived, when there is more than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waive_all: Option<Vec<Write>>,
+}
+
+/// One saved charge in an overlap: a generated estimate can go (the other charge replaces it); a
+/// lender's statement can be moved to the installment it belongs to (`loanStatementSetup`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlapCharge {
+    pub transaction_id: String,
+    pub date: String,
+    pub amount: i64,
+    pub source: loan_records::ChargeSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remove: Option<Write>,
+    pub reassign: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlapRow {
+    pub due_date: String,
+    pub component: loan_records::ChargeComponent,
+    pub charges: Vec<OverlapCharge>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoveragePayment {
+    pub transaction_id: String,
+    pub date: String,
+    pub amount: i64,
+    /// This payment covers the scheduled transfer; the others stay as plain payments.
+    pub keep: Write,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageRow {
+    pub schedule_id: String,
+    pub scheduled_date: String,
+    /// The scheduled transfer's amount.
+    pub amount: i64,
+    pub payments: Vec<CoveragePayment>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LateRow {
+    pub transaction_id: String,
+    pub due_date: String,
+    /// What went past the installment.
+    pub extra: i64,
+    /// Keep it as extra principal.
+    pub principal: Write,
+    /// Count it toward the next installment instead, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_due_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<Write>,
+}
+
+/// One generated estimate asked about by `transactionId` (removing it from the register).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EstimateChoice {
+    pub transaction_id: String,
+    pub due_date: String,
+    pub component: loan_records::ChargeComponent,
+    pub amount: i64,
+    /// Its installment is paid and nothing else covers the component: removing it waives it.
+    pub required: bool,
+    pub remove: Write,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairChoices {
+    pub loan_account_id: String,
+    pub as_of_date: String,
+    pub waivers: Vec<WaiverRow>,
+    pub missing: Vec<MissingRow>,
+    pub overlaps: Vec<OverlapRow>,
+    pub coverage: Vec<CoverageRow>,
+    pub late_extras: Vec<LateRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<EstimateChoice>,
+}
+
+fn adjustment_of(c: loan_records::ChargeComponent) -> loan_records::AdjustmentComponent {
+    use loan_records::{AdjustmentComponent as A, ChargeComponent as C};
+    match c {
+        C::Interest => A::Interest,
+        C::Fees => A::Fees,
+        C::Escrow => A::Escrow,
+        C::Unclassified => A::Unclassified,
+    }
+}
+
+/// The first component a generated estimate row carries, with its amount.
+fn estimate_part(t: &crate::domain::Transaction, loan: &str) -> Option<(String, loan_records::ChargeComponent, i64)> {
+    let ch = loan_records::header_charge(t).filter(|c| c.source == loan_records::ChargeSource::Generated && c.loan_account_id == loan)?;
+    let c = loan_records::ChargeComponent::ALL.into_iter().find(|c| ch.component(*c) > 0)?;
+    Some((ch.due_date.clone(), c, ch.component(c)))
+}
+
+/// `loanRepairChoices` `{loanAccountId, asOfDate, transactionId?}`: what a planned loan's repairs
+/// and reviews can be answered with, as typed writes. Reads only; the client runs the writes
+/// it's given (several as one change) with brief 01's review.
+pub fn repair_choices(b: &Budget, p: &Value) -> Result<RepairChoices, String> {
+    use crate::loan_timeline::{Repair, Review};
+    use loan_records::{AdjustmentKind, ChargeSource};
+    let loan = text(p, "loanAccountId")?;
+    let context = context(p)?;
+    let as_of = context.as_of_date.as_str();
+    let entry = loan_records::loan_for(b, loan).ok_or_else(invalid)?;
+    entry.plan().ok_or_else(|| t!("Missing plan"))?;
+    let record = entry.record.as_ref().ok_or_else(invalid)?;
+    let t = loan_timeline::for_loan(b, loan, as_of).map_err(|_| invalid())?;
+    let mut out = RepairChoices {
+        loan_account_id: loan.to_owned(), as_of_date: as_of.to_owned(),
+        waivers: vec![], missing: vec![], overlaps: vec![], coverage: vec![], late_extras: vec![], estimate: None,
+    };
+    for a in record.period_adjustments.iter().filter(|a| a.kind == AdjustmentKind::Waiver) {
+        out.waivers.push(WaiverRow {
+            id: a.id.clone(), due_date: a.due_date.clone(), component: a.component, amount: a.amount,
+            restore: Write::new("loanRestoreWaiver", json!({"loanAccountId": loan, "id": a.id})),
+        });
+    }
+    let add_estimate = |due: &str| Write::new("loanRepairCharge", json!({"loanAccountId": loan, "dueDate": due, "action": "addEstimate"}));
+    let waive = |due: &str, c: loan_records::ChargeComponent, amount: i64| Write::with_id("loanWaive",
+        json!({"loanAccountId": loan, "dueDate": due, "component": adjustment_of(c), "amount": amount}), "id");
+    let charges = ChargeIndex::new(b);
+    for r in &t.repairs {
+        match r {
+            Repair::MissingCharge { due_date, .. } => {
+                let parts: Vec<(loan_records::ChargeComponent, i64)> = crate::loan_writes::missing_components(b, &t, due_date, "1970-01-01T00:00:00.000Z")
+                    .iter().filter_map(|row| estimate_part(row, loan).map(|(_, c, v)| (c, v))).collect();
+                let components = parts.iter().map(|(c, v)| {
+                    let mut writes = vec![waive(due_date, *c, *v)];
+                    if parts.len() > 1 {
+                        writes.push(add_estimate(due_date));
+                    }
+                    MissingPart { component: *c, amount: *v, waive: writes }
+                }).collect();
+                let waive_all = (parts.len() > 1).then(|| parts.iter().map(|(c, v)| waive(due_date, *c, *v)).collect());
+                out.missing.push(MissingRow { due_date: due_date.clone(), components, waive_all });
+            }
+            Repair::ChargeOverlap { due_date, component, transaction_ids } => {
+                let rows = charges.for_loan(loan)
+                    .filter(|f| transaction_ids.contains(&f.transaction_id) && f.period == loan_charges::ChargePeriod::Due(due_date.clone()))
+                    .filter_map(|f| {
+                        let ch = f.charge.as_ref()?;
+                        let generated = ch.source == ChargeSource::Generated && f.split_index.is_none();
+                        Some(OverlapCharge {
+                            transaction_id: f.transaction_id.clone(), date: f.posted.clone(), amount: ch.component(*component), source: ch.source,
+                            remove: generated.then(|| Write::new("loanRepairCharge", json!({"loanAccountId": loan, "dueDate": due_date,
+                                "action": "delete", "transactionId": f.transaction_id}))),
+                            reassign: ch.source == ChargeSource::Statement && f.split_index.is_none(),
+                        })
+                    }).collect();
+                out.overlaps.push(OverlapRow { due_date: due_date.clone(), component: *component, charges: rows });
+            }
+            Repair::CompetingCoverage { schedule_id, scheduled_date, transaction_ids } => {
+                let amount = t.installments.iter().filter_map(|i| i.occurrence.as_ref())
+                    .find(|o| &o.schedule_id == schedule_id && &o.scheduled_date == scheduled_date).map_or(0, |o| o.amount);
+                let payments = transaction_ids.iter().filter_map(|id| {
+                    let applied: Vec<_> = t.applied.iter().filter(|a| &a.transaction_id == id).collect();
+                    let first = applied.first()?;
+                    Some(CoveragePayment {
+                        transaction_id: id.clone(), date: first.date.clone(), amount: applied.iter().map(|a| a.amount).sum(),
+                        keep: Write::new("loanKeepCoverage", json!({"loanAccountId": loan, "scheduleId": schedule_id,
+                            "scheduledDate": scheduled_date, "transactionId": id, "asOfDate": as_of})),
+                    })
+                }).collect();
+                out.coverage.push(CoverageRow { schedule_id: schedule_id.clone(), scheduled_date: scheduled_date.clone(), amount, payments });
+            }
+            Repair::UnneededCharge { .. } => {}
+        }
+    }
+    for r in &t.reviews {
+        let Review::LateScheduledExtra { transaction_id, due_date } = r else { continue };
+        if let Some(row) = late_extra(b, &t, loan, transaction_id, due_date) {
+            out.late_extras.push(row);
+        }
+    }
+    if let Some(id) = p.get("transactionId").and_then(Value::as_str) {
+        let index = b.transactions.iter().position(|x| x.id == id).ok_or_else(invalid)?;
+        let (due, c, amount) = estimate_part(&b.transactions[index], loan).ok_or_else(invalid)?;
+        let credited = t.installments.iter().find(|i| i.due_date == due).is_some_and(|i| i.credited() > 0);
+        let required = credited && !crate::loan_writes::covered_without(b, record, index, &due, c);
+        let mut params = json!({"loanAccountId": loan, "dueDate": due, "action": "delete", "transactionId": id});
+        let remove = if required {
+            params["waive"] = json!(true);
+            Write::with_id("loanRepairCharge", params, "waiverId")
+        } else {
+            Write::new("loanRepairCharge", params)
+        };
+        out.estimate = Some(EstimateChoice { transaction_id: id.to_owned(), due_date: due, component: c, amount, required, remove });
+    }
+    Ok(out)
+}
+
+/// A late scheduled extra's two answers (05's `LateScheduledExtra`): the payment's part that went
+/// past its installment is saved explicitly as extra principal, or toward the next installment.
+/// The installment keeps what it got and the occurrence stays consumed (the posting is the
+/// schedule's own, so nothing is offered to enter again).
+fn late_extra(b: &Budget, t: &loan_timeline::Timeline, loan: &str, id: &str, due: &str) -> Option<LateRow> {
+    use loan_records::{Allocation, AllocationKind};
+    let applied = t.applied.iter().find(|a| a.transaction_id == id && a.installments.contains_key(due))?;
+    let tx = b.transactions.iter().find(|x| x.id == id)?;
+    let (r, e) = applied.installments[due];
+    let credited = r + e;
+    // The owner's saved allocations for this loan, or the paired posting's implicit one.
+    let owner_list: Vec<Allocation> = match &applied.leg_id {
+        None => loan_records::header_allocations(tx),
+        Some(leg) => tx.splits.iter().find(|s| loan_records::leg_id(s) == Some(leg.as_str())).map(loan_records::split_allocations).unwrap_or_default(),
+    }.into_iter().filter(|a| a.loan_account_id == loan).collect();
+    let (others, scheduled, amount, costs): (Vec<Allocation>, (String, String, i64), i64, Vec<String>) = if owner_list.is_empty() {
+        let sid = tx.extra.get("scheduleId")?.as_str()?.to_owned();
+        let sdate = tx.extra.get("scheduledDate")?.as_str()?.to_owned();
+        (vec![], (sid, sdate, applied.amount), applied.amount, vec![])
+    } else {
+        let at = owner_list.iter().position(|a| a.due_date.as_deref() == Some(due) && a.occurrence().is_some())?;
+        let a = &owner_list[at];
+        let (sid, sdate, sa) = a.occurrence()?;
+        let scheduled = (sid.to_owned(), sdate.to_owned(), sa);
+        let mut others = owner_list.clone();
+        let removed = others.remove(at);
+        (others, scheduled, removed.amount, removed.cost_leg_ids)
+    };
+    let extra = amount - credited;
+    if extra <= 0 {
+        return None;
+    }
+    let build = |rest: Allocation| -> Value {
+        let mut list = others.clone();
+        if credited > 0 {
+            let mut kept = crate::loan_writes::allocation(loan, AllocationKind::Installment, credited, Some(due), costs.clone());
+            kept.schedule_id = Some(scheduled.0.clone());
+            kept.scheduled_date = Some(scheduled.1.clone());
+            kept.scheduled_amount = Some(scheduled.2.min(credited));
+            list.push(kept);
+        }
+        list.push(rest);
+        json!(list)
+    };
+    let write = |allocations: Value| Write::new("loanAllocate", json!({"transactionId": id, "loanAccountId": loan,
+        "legId": applied.leg_id, "allocations": allocations}));
+    if credited == 0 && !costs.is_empty() {
+        return None;
+    }
+    let principal = write(build(crate::loan_writes::allocation(loan, AllocationKind::PrincipalOnly, extra, None, vec![])));
+    let next_due = t.installments.iter().skip_while(|i| i.due_date.as_str() <= due).next().map(|i| i.due_date.clone());
+    let next = next_due.as_ref().map(|n| write(build(crate::loan_writes::allocation(loan, AllocationKind::Installment, extra, Some(n), vec![]))));
+    Some(LateRow { transaction_id: id.to_owned(), due_date: due.to_owned(), extra, principal, next_due_date: next_due, next })
 }
 
 #[cfg(test)]

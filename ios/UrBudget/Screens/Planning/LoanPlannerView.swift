@@ -314,6 +314,8 @@ struct LoanEditor: View {
     @State private var quote: JSON?
     @State private var uncharged: [String] = []
     @State private var reservations: [JSON] = []
+    /// The engine's answers to what needs a look, and the saved waivers (loanRepairChoices).
+    @State private var choices: JSON?
     @State private var confirmingPayoff = false
     /// The plan last worked out, with the chart's lines for it.
     @State private var plan: (key: LoanPlanKey, base: LoanOutcome?, scenario: LoanOutcome?, lines: LoanChartLines)?
@@ -498,6 +500,7 @@ struct LoanEditor: View {
         guard saved != nil else {
             uncharged = []
             reservations = []
+            choices = nil
             return
         }
         let day = today
@@ -507,9 +510,12 @@ struct LoanEditor: View {
            let reply = try? await store.query("fundingReservations", ["asOfDate": .string(day), "through": .string(LoanQuote.reservationsThrough(day))]) {
             held = LoanQuote.reservations(reply, accountId: accountId, plan: plan)
         }
+        let answers = savedPlan == nil ? nil
+            : try? await store.query("loanRepairChoices", ["loanAccountId": .string(accountId), "asOfDate": .string(day)])
         if Task.isCancelled { return }
         uncharged = ids
         reservations = held
+        choices = answers
     }
 
     // MARK: Form
@@ -528,7 +534,7 @@ struct LoanEditor: View {
         return CompactForm {
             facts(account, saved: saved, terms: termsValue, currency: currency)
             if let saved, !dirty { interestNotice(saved, currency: currency) }
-            if let quote { LoanIssuesSection(quote: quote) }
+            if let quote { LoanIssuesSection(quote: quote, choices: choices) }
             if saved != nil { planSection(currency) }
             if saved == nil, let imported {
                 Section {
@@ -611,7 +617,7 @@ struct LoanEditor: View {
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
             // The next installment: upcoming, part paid, paid, late or waived, with what's set aside.
-            if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject, !paidOff {
+            if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject {
                 let open = quote["firstOpen"]
                 VStack(alignment: .leading, spacing: 2) {
                     Text(LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
@@ -798,7 +804,7 @@ struct LoanEditor: View {
                 }
             }
         } header: {
-            Text("Payoff planner")
+            Text("What if")
         } footer: {
             Text("Only a sandbox: nothing here changes your budget or the loan's details.")
         }
@@ -1088,11 +1094,19 @@ struct LoanPaymentSheet: View {
     /// A payment dated ahead: the engine takes it for the next installment, with no choices (a
     /// matched or itemized payment is entered when it's paid, loan_writes.rs).
     private var ahead: Bool { date > Dates.today }
+    /// The first open installment's due date, when the person chooses what the payment counts toward.
+    private var nextDue: String? {
+        guard planned, !ahead, let open = quote?["firstOpen"], open.isObject else { return nil }
+        return open.text("dueDate")
+    }
+    /// What it counts toward (L03): once the month's installment is paid, extra principal unless
+    /// the person picks the next installment.
+    private var counts: String { LoanQuote.entryMatch(match, nextDue: nextDue, date: date) }
     /// What the payment preview is asked with: nothing while costs are split out or it can't be read.
     private var previewAsk: JSON? {
         guard planned, let amount = pad.cents, amount > 0, !from.isEmpty, Dates.day(date) != nil, ahead || (cost ?? 0) == 0 else { return nil }
         var ask = LoanQuote.ask(loanId, ["amount": .int(amount), "date": .string(date), "id": .string(paymentId), "from": .string(from)])
-        if !match.isEmpty && !ahead { ask["match"] = .string(match) }
+        if !counts.isEmpty && !ahead { ask["match"] = .string(counts) }
         return ask
     }
     private var sources: [JSON] {
@@ -1190,8 +1204,12 @@ struct LoanPaymentSheet: View {
                 Text("A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it's paid.")
                     .font(.footnote).foregroundStyle(Color.secondary)
             } else {
-                Picker("Counts toward", selection: $match) {
-                    Text("The next installment due").tag("")
+                Picker("Counts toward", selection: Binding(get: { counts }, set: { match = $0 })) {
+                    if let next = nextDue, LoanQuote.early(nextDue: next, date: date) {
+                        Text("The next installment, due \(Money.date(next))").tag(next)
+                    } else {
+                        Text("The next installment due").tag("")
+                    }
                     Text("Extra principal only").tag("principal")
                 }
                 LabeledContent("Of which interest and fees") {
@@ -1218,6 +1236,10 @@ struct LoanPaymentSheet: View {
                     Text("\(money(payment["applied"].long("principal"), currency)) extra principal").font(.footnote)
                 }
                 Text("Owed after: \(money(max(0, applied.long("owed")), currency))").font(.footnote)
+                // What the payment will ask about once saved (A5-06), as desktop and Android show.
+                ForEach(Array(payment.rows("reviews").enumerated()), id: \.offset) { _, review in
+                    Text(LoanQuote.review(review)).font(.footnote).foregroundStyle(Color.urWarning)
+                }
             }
         } header: {
             Text("Where this payment goes")
@@ -1296,7 +1318,7 @@ struct LoanPaymentSheet: View {
             guard let cost = chooses ? cost : 0 else { throw AppError(String(localized: "Enter amounts like 50 or 25.50.")) }
             guard cost < amount else { throw AppError(String(localized: "Enter interest and fees as less than the payment.")) }
             let params = LoanPayment.params(id: paymentId, loan: account.text("id"), from: from, amount: amount, date: date, today: Dates.today,
-                                            category: category, match: chooses ? match : "", cost: cost, component: component)
+                                            category: category, match: chooses ? counts : "", cost: cost, component: component)
             let name = account.text("name")
             let currency = store.currency
             let original = (collection: "loans", record: terms)

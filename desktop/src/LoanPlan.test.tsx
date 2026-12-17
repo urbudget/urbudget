@@ -120,7 +120,7 @@ it("splits a planned payment's interest out after previewing it with the review'
   await waitFor(() => expect(dialog.textContent).toContain("60.00 SAR estimated on"));
   expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(within(dialog).getByLabelText("Charge amount"), { target: { value: "60" } });
-  await waitFor(() => expect(dialog.textContent).toContain("1 estimated charges are removed."));
+  await waitFor(() => expect(dialog.textContent).toContain("1 estimated charge is removed."));
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanReshapePayment",
     { transactionId: "pay", loanAccountId: "loan", shape: "split", costs: [{ component: "interest", amount: 6000 }], replaces: ["est"] }, expect.any(String)));

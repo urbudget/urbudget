@@ -593,11 +593,38 @@ final class BudgetStore {
                 try await perform(showBusy: showBusy) { repository in ((), try await operation(repository)) }
                 then?()
             } catch is ReviewDeclined {
-                // The person chose Later or Cancel at its review: nothing was saved, nothing to say.
+                // Later or Cancel at its review: nothing was saved. Said so, with Try again, as on
+                // Android and the desktop (a sheet that sends through `perform` says so itself).
+                self.notSaved(Declined(operation: operation, then: then))
             } catch {
                 if !quiet { self.error = Self.readable(error) }
             }
         }
+    }
+
+    /// A change declined at its review, as `enqueue` was given it: what Try again makes again.
+    private struct Declined {
+        var operation: @Sendable (BudgetRepository) async throws -> BudgetSnapshot?
+        var then: (@MainActor () -> Void)?
+    }
+    /// Review 5: the change declined at its review, kept for its message's Try again.
+    @ObservationIgnored private var declined = DeclinedChanges<Declined>()
+    /// What a declined change's Try again holds to: nothing saved since, on the same budget.
+    private var declineMark: AnyHashable { AnyHashable([AnyHashable(edits), AnyHashable(pageOwner)]) }
+
+    /// Says a change declined at its review wasn't saved, with Try again, which makes it again.
+    private func notSaved(_ change: Declined) {
+        let number = declined.decline(change, mark: declineMark)
+        showToast(String(localized: "Not saved. Your change is still here to try again."),
+                  action: ToastAction(label: String(localized: "Try again")) { [weak self] in self?.tryAgain(number) })
+    }
+
+    /// The message's Try again: makes the declined change numbered `number` again, to be reviewed
+    /// again. Nothing for an older message, once tried, or once something else was saved since (an
+    /// Undo made again then would take back another change).
+    func tryAgain(_ number: Int) {
+        guard let change = declined.take(number, mark: declineMark) else { return }
+        enqueue(change.operation, then: change.then)
     }
 
     static let conflictMessage = String(localized: "Your budget changed while saving, from sync or another device. The latest version is shown; make the change again if it's still needed.")
@@ -738,6 +765,8 @@ final class BudgetStore {
         // Another budget has a history of its own: Undo on a message from this one would take
         // back a change there.
         if snapshot.identity != identity { retireUndo(all: true) }
+        // A change declined at its review was for this budget as it was.
+        if snapshot.identity != identity || snapshot.replaced { declined.forget() }
         identity = snapshot.identity
         // What pages kept of the last budget (or of this one before it was replaced) goes before
         // anything of this one is drawn.
