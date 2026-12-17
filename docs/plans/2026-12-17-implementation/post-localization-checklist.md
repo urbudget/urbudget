@@ -55,9 +55,9 @@ From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbud
 - [ ] Desktop: `catalog.test.ts` passes in all 13 languages. At `c59403ff` it failed 26 times, as expected (26 failed, 27 passed across `src/i18n`). In each language:
   - "translates every string the code uses and has nothing unused" fails: 432 keys missing, then 3 unused entries;
   - "has plural forms exactly where the code counts" fails: 2 keys.
-- [ ] Android: `StringResourcesTest.everyStringIsTranslated` passes. At `c59403ff` it failed, as expected: 460 names missing in `values-ar`, the first locale it checks. The other five tests passed.
-- [ ] iOS: `check-translations.mjs` reports 0 problems. At `c59403ff` it reported 5,915 (5,161 at `df2b237d`):
-  - 5,733 missing translations (441 keys);
+- [ ] Android: `StringResourcesTest.everyStringIsTranslated` passes. At `05376cf9` it failed, as expected: 457 names missing in `values-ar`, the first locale it checks. The other five tests passed.
+- [ ] iOS: `check-translations.mjs` reports 0 problems. At `05376cf9` it reported 5,889 (5,915 at `c59403ff`, 5,161 at `df2b237d`):
+  - 5,707 missing translations (439 keys);
   - 182 one-form translations of English that now varies by count (12 keys).
 
   The "Every string is translated" step in `ios-native.yml` (`df2b237d`) goes green.

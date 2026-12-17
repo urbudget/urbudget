@@ -34,7 +34,7 @@ Preserve program behavior and financial meaning. Product decisions, publishing a
 | Rust engine (also covers `desktop/src-tauri`) | `crates/urbudget-core/src/i18n/{arabic,spanish,german,french,portuguese_br,japanese,korean,italian,turkish,polish,russian,chinese_hant,chinese_hans}.rs` | 77 | 187 keys in all 13 (engine and help together) |
 | Help (the guide and lessons, in the engine) | The same Rust catalogs. Sources: `crates/urbudget-core/src/guide/content.rs` (91), `explain.rs` (11), `journey.rs` (8) | 110 | Included in the 187 |
 | Desktop | `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts` | 473 | 432 keys in all 13. Also 2 entries of the wrong kind and 3 unused entries |
-| Android and Glance | `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml` | 498 | 460 names in all 13 |
+| Android and Glance | `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml` | 498 | 457 names in all 13 (at `05376cf9`) |
 | iOS, WidgetKit, Live Activity and shortcuts | `ios/UrBudget/Localizable.xcstrings`, `InfoPlist.xcstrings` (one new key, `CFBundleName`), `AppShortcuts.xcstrings` (unchanged) | 501 | 453 keys: 441 missing in all 13, and 12 whose English now varies by count while their translations don't |
 
 Some rows arrived already translated: 41 on desktop, 38 on Android and 47 on iOS. These are mostly the reports work. The website's getting-started page (`web/public/getting-started/`) did not change in this range, so no guide asset needs rebuilding with `web/scripts/app-guide.mjs`.
@@ -210,8 +210,8 @@ Run from the repository root, except Gradle. All four must pass at the end, and 
 | --- | --- | --- |
 | Rust | `cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core i18n::tests` | 6 passed, 1 failed: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used`. Its message lists 250 lines for Arabic, one for each call site; they are 187 distinct keys. No unused entries |
 | Desktop | `npm --prefix desktop run test:ui -- src/i18n` | 3 files, 53 tests: 26 failed, 27 passed. All 26 are in `src/i18n/catalog.test.ts`, two for each language (details below the table) |
-| Android | From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbudget.nativeapp.StringResourcesTest` (Windows: `.\gradlew.bat …`) | 6 tests, 1 failed: `everyStringIsTranslated`, 460 names missing in `values-ar` (the test stops at the first locale; the inventory finds the same 460 in each). The other five pass: `noTranslationIsEmpty`, `arabicReadsRightToLeft`, `argumentsAreNumberedTextSoTranslationsCanReorderThem`, `argumentsAreKept`, `pluralsCoverEveryQuantity` |
-| iOS | `node ios/scripts/check-translations.mjs` | Exit 1: "3 catalogs, 3366 strings (126 with plural forms) across 13 languages: 5915 problems". That is 5,733 "missing" (441 keys × 13) and 182 "English varies by count … needs plural forms" (12 keys; one of them counts three arguments). It prints the first 60 problems and at most 20 for each key |
+| Android | From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbudget.nativeapp.StringResourcesTest` (Windows: `.\gradlew.bat …`) | 6 tests, 1 failed: `everyStringIsTranslated`, 457 names missing in `values-ar` at `05376cf9` (the test stops at the first locale; the inventory finds the same 457 in each). The other five pass: `noTranslationIsEmpty`, `arabicReadsRightToLeft`, `argumentsAreNumberedTextSoTranslationsCanReorderThem`, `argumentsAreKept`, `pluralsCoverEveryQuantity` |
+| iOS | `node ios/scripts/check-translations.mjs` | Exit 1: "3 catalogs, 3364 strings (126 with plural forms) across 13 languages: 5889 problems" at `05376cf9`. That is 5,707 "missing" (439 keys × 13) and 182 "English varies by count … needs plural forms" (12 keys; one of them counts three arguments). It prints the first 60 problems and at most 20 for each key |
 
 The 26 desktop failures are, for each of the 13 languages:
 
@@ -382,7 +382,7 @@ The lesson says it another way: "YNAB has no subcategories. Merging with YNAB ke
   - desktop: "{amount} planned this month: {funded} set aside · {remaining} still needed";
   - Android `payoff_funding_of`: "%1$s of %2$s set aside · %3$s still needed";
   - iPhone: still "%@ set aside · %@ still needed".
-- **The hide-amounts help.** The desktop's no longer promises an eye beside every hidden amount (A6-F27). The phones' still say "Use the eye beside a hidden amount to see it for a moment." (Android `settings_hide_amounts_detail`; the iPhone's "Shows ••• in place of amounts on this device…"). Review 6 didn't check that sentence on the phones. Confirm it with the lead before freezing the English.
+- **The hide-amounts help.** No platform promises an eye beside every hidden amount any more. The desktop's was reworded in A6-F27; the lead reworded the phones' to match at `05376cf9` (iPhone's "Shows ••• in place of amounts on this device… An amount you can edit shows once you tap it, and a review before a change, such as Quick assign's, has an eye that shows its amounts until it closes. …", Android `settings_hide_amounts_help`). That is what the apps do: ordinary masked amounts (budget rows, the register) have no eye; amount fields show on a tap; reviews and sheets (Quick assign, the edit review, the category sheet, the assistant, the YNAB import) have an eye whose reveal ends when they close. Keep that meaning; the old sentence is unused (§7.1).
 - **`{day}` in "Your plan: {amount} a month, due on the {day} from {date}." (A6-F42)** is an English ordinal ("5th") only in English. In every other language it is the bare number ("5"): write the day of the month around a plain number.
 
 ### 6.9 Arabic list and amount formatting
@@ -412,13 +412,9 @@ Before removing any key, check it with `git grep` at the candidate, and list eac
 - `inspect_details`, added translated in this range and never used;
 - `schedules_active_paused`, `guide_tasks_done`, `bank_requests_used` and `bank_downloaded_detail`, each replaced by its `_count` plurals.
 
-**Android, English only and unused.** These count among the 460 missing. Remove each from `values/strings.xml`:
+**Android, English only and unused:** none left. The lead removed `target_open_planner_for` (A6-F39), `category_delete_ready_to_assign` (A6-F11), `payoff_loan_details_payoff` (A6-F72) and `payoff_funding` at `05376cf9`; `PrivacySweepTest` reads `payoff_funding_of`, the string the app uses.
 
-- `target_open_planner_for` (A6-F39);
-- `category_delete_ready_to_assign` (A6-F11);
-- `payoff_loan_details_payoff` (A6-F72).
-
-**Android `payoff_funding`.** Its only consumer is a test (`PrivacySweepTest.kt:66`), so don't remove it. Translate it like the other rows so the check can pass. The lead decides separately whether the test should read `payoff_funding_of`.
+**Android, translated and unused since `05376cf9`:** `settings_hide_amounts_detail`, replaced by `settings_hide_amounts_help` (§6.8). Remove it from every `values*/strings.xml`.
 
 **iOS, translated and unused.** `check-translations.mjs` passes these. Remove each from `Localizable.xcstrings`:
 
@@ -434,12 +430,10 @@ Before removing any key, check it with `git grep` at the candidate, and list eac
 - "Enter what you owe, with or without a minus sign.";
 - "Nothing overspent, and this week's bills have what they need.";
 - "A scheduled bill due this week whose category doesn't have enough yet";
-- "Account balance", "Cost unavailable" and "View rows", added translated in this range and never used.
+- "Account balance", "Cost unavailable" and "View rows", added translated in this range and never used;
+- "Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. Use the eye beside a hidden amount to see it for a moment. …", replaced at `05376cf9` (§6.8).
 
-**iOS, English only and unused.** These cause 39 of the check's problems. Remove them:
-
-- "Add as the scheduled %@ due %@" and "Add as the scheduled transaction due %@" (A6-F26);
-- "The %@ transfer on the %@" (A6-F43).
+**iOS, English only and unused:** none left. The lead removed "Add as the scheduled %@ due %@", "Add as the scheduled transaction due %@" (A6-F26) and "The %@ transfer on the %@" (A6-F43) at `05376cf9`.
 
 **Rust:** none.
 
