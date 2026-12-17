@@ -11,29 +11,57 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./bridge";
-import { members, registerReads, type RegisterMatches, type RegisterPrepared, type RegisterQuery } from "./registerReads";
+import { registerReads, type RegisterMatches, type RegisterPrepared, type RegisterQuery } from "./registerReads";
 import type { Budget } from "./types";
 
+/**
+ * Matching receipts (or schedules) by id: undefined when it doesn't match, null when all of it
+ * does, or the ordinals of the lines that matched on their own. Read straight from the reply's
+ * bitset, so a keystroke that matches most of a large budget builds nothing that size.
+ */
+export type Members = {
+  get(id: string): number[] | null | undefined;
+  has(id: string): boolean;
+  /** The same by place in `places` (a register works its rows' places out once per prepare). */
+  at(place: number): number[] | null | undefined;
+};
 export type RegisterMatch = {
   state: "off" | "loading" | "ready" | "stale";
-  /** Matching receipts by id, with their matched lines' ordinals when only some matched. */
-  receipts: Map<string, number[] | null>;
-  /** Matching schedules by id, the same way. */
-  schedules: Map<string, number[] | null>;
+  /** Each receipt id's place, the same object for as long as one prepare answers. */
+  places: Map<string, number> | null;
+  receipts: Members;
+  schedules: Members;
   count: number;
   receivingRows: number;
 };
-const OFF: RegisterMatch = { state: "off", receipts: new Map(), schedules: new Map(), count: 0, receivingRows: 0 };
+const NONE: Members = { get: () => undefined, has: () => false, at: () => undefined };
+const OFF: RegisterMatch = { state: "off", places: null, receipts: NONE, schedules: NONE, count: 0, receivingRows: 0 };
 
 type Index = { budget: Budget; prepared: RegisterPrepared };
 type Answer = { index: Index; key: string; matches: RegisterMatches };
 
+/** Each id's place in a prepare's list, worked out once per prepare. */
+const places = new WeakMap<string[], Map<string, number>>();
+const placeOf = (ids: string[]) => {
+  let found = places.get(ids);
+  if (!found) places.set(ids, (found = new Map(ids.map((id, i) => [id, i]))));
+  return found;
+};
+function set(ids: string[], bits: string, lines: Record<string, number[]>): Members {
+  const raw = atob(bits);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  const at = placeOf(ids);
+  // Bit i of the set is `ids[i]`, least significant bit first (register-contract.md section 3).
+  const of = (i: number) => (i < 0 || !(bytes[i >> 3] & (1 << (i & 7))) ? undefined : (lines[i] ?? null));
+  const get = (id: string) => of(at.get(id) ?? -1);
+  return { get, has: (id) => get(id) !== undefined, at: of };
+}
 function read(index: Index, matches: RegisterMatches) {
-  const map = (ids: string[], bits: string, lines: Record<string, number[]>) =>
-    new Map(members(bits).map((i) => [ids[i], lines[String(i)] ?? null] as const));
   return {
-    receipts: map(index.prepared.ids, matches.members, matches.lines),
-    schedules: map(index.prepared.schedules, matches.scheduleMembers, matches.scheduleLines),
+    places: placeOf(index.prepared.ids),
+    receipts: set(index.prepared.ids, matches.members, matches.lines),
+    schedules: set(index.prepared.schedules, matches.scheduleMembers, matches.scheduleLines),
     count: matches.count,
     receivingRows: matches.receivingRows,
   };

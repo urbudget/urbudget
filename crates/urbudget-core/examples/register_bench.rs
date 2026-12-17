@@ -5,7 +5,9 @@
 //!     cargo run --release -p urbudget-core --example register_bench -- crates/target/search-workload/workload.json [label] [out.json] [account]
 //!
 //! One warm-up pass and three timed passes; p50 and p95 over all timed keystrokes, as the
-//! clients' benchmarks report them.
+//! clients' benchmarks report them. With `URBUDGET_REGISTER_REPLIES=<path>` it also writes the
+//! prepare's reply and each keystroke's query reply, for the desktop benchmark to answer with the
+//! engine's own matches (desktop/src/registerTyping.bench.test.tsx).
 use serde_json::{json, Value};
 use std::time::Instant;
 use urbudget_core::domain::Budget;
@@ -56,6 +58,13 @@ fn main() {
                 by_phrase.entry(phrase.last().unwrap().to_string()).or_default().push(ms);
             }
         }
+    }
+    if let Ok(out) = std::env::var("URBUDGET_REGISTER_REPLIES") {
+        let replies: serde_json::Map<String, Value> = keystrokes.iter().chain(std::iter::once(&String::new())).map(|k| {
+            let params = json!({"handle": handle, "query": {"text": k, "terms": []}, "account": account, "today": today});
+            (k.clone(), reads.query(&params).unwrap())
+        }).collect();
+        std::fs::write(out, serde_json::to_vec(&json!({"account": account, "today": today, "prepared": prepared, "replies": replies})).unwrap()).unwrap();
     }
     let percentile = |sorted: &[f64], p: f64| sorted[((p * sorted.len() as f64).ceil() as usize).max(1) - 1];
     let round = |v: f64| (v * 10.0).round() / 10.0;

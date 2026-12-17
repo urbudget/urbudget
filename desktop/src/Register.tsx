@@ -817,19 +817,22 @@ export function Register({
   const reportIds = useMemo(() => filters.reportQuery ? reportTransactionIds(budget, {
     ...filters.reportQuery, from: from || "0000-01-01", to: to || "9999-12-31",
   }) : null, [budget.transactions, budget.accounts, budget.categories, filters.reportQuery, from, to]);
+  // Each row's place in the matcher's answers, worked out once per prepare rather than looked up
+  // by id on every keystroke.
+  const places = useMemo(() => (match.places ? Int32Array.from(indexed, (r) => match.places!.get(r.t.id) ?? -1) : null), [indexed, match.places]);
   // A receiving leg's row shows when its own line matched; other rows when their receipt did.
   const rows = useMemo(
     () =>
-      indexed.filter((r) => {
+      indexed.filter((r, i) => {
         if (reportIds && !reportIds.has(r.t.id)) return false;
         if (scope && (!scope.ids.has(r.t.id) || (r.part !== undefined && scope.lines.has(r.t.id) && !scope.lines.get(r.t.id)!.includes(r.part))))
           return false;
         if ((from && r.t.date < from) || (to && r.t.date > to)) return false;
         if (match.state === "off") return true;
-        const lines = match.receipts.get(r.t.id);
+        const lines = places ? match.receipts.at(places[i]) : undefined;
         return lines !== undefined && (r.part === undefined || lines === null || lines.includes(r.part));
       }),
-    [indexed, from, to, match, reportIds, scope],
+    [indexed, from, to, match, places, reportIds, scope],
   );
   const sorted = useMemo(() => {
     if (sort.key === "date") return sort.desc ? rows : [...rows].reverse();
