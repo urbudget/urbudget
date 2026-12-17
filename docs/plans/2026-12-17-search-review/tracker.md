@@ -16,9 +16,10 @@
 | --- | --- | --- | --- | --- | --- |
 | Shared reads and attention | Checkpoint 1 regressions (split transfer in check-in and guide, split card payment), `calculate_in` in the guide, one Needs-a-category read on every client, attention read and `ClientAttentionState` (S04) | `1d27db5b` | running | — | Paired arrears in `occurrences.rs` waits for December loan fixes. |
 | Matcher, desktop register, saved views | Rust `ResolvedQuery` matcher, register read API, 50,000-transaction workload and register baselines, desktop register and strict bounds, saved views schema 2 on desktop (S01, S02, S03, S05) | `1d27db5b` | running | — | Phone registers and saved views go to a later agent on its API. |
-| Search engine and session | Types, destination registry, index, intent catalog (English plus structure), ranking, answers, session service, Tauri and mobile reads (S07–S10, S13, S14, S15 engine parts) | `1d27db5b` | running | — | Consumes the two contracts above. |
+| Search engine and session | Types, destination registry, index, intent catalog (English plus structure), ranking, answers, session service, Tauri and mobile reads (S07–S10, S13, S14, S15 engine parts) | `1d27db5b` | running; contract published at `4b4ab8d7` (`contract.md`, `search-destinations.json`) | — | Consumes the two contracts above. `every_locale_has_phrases_for_every_intent` fails by design until Gemini supplies 13 languages' phrases. |
 | Phone registers and saved views | iOS and Android registers on the shared matcher, phone saved views schema 2 (S01–S03, S05 phones) | — | queued for the matcher's API | — | |
-| Desktop, iPhone/iPad and Android interfaces | Launchers, dialogs and sheets, keyboard and screen readers, routing for every destination, local search changes, privacy cover, return paths (S06, S11, S12, S13, S14 clients) | — | queued for the engine contract | — | |
+| Desktop interface | Host and launchers, ⌘K/Ctrl+K, dialog and keyboard, routing for every desktop key with the route test, local fields, return paths, hide amounts and blur cover, captures for the visual reviewer (S06, S11–S14 desktop) | `2ba87f1d` + `4b4ab8d7` | running | — | Calls the matcher agent's register handoff entry point; doesn't edit the register. |
+| iPhone/iPad and Android interfaces | Launchers in the trailing slot, sheets and full-screen search, More root/sheet headers, tablets and folds, routing, return paths, cover on app switch (S06, S11–S14 phones) | — | queued for disk (each needs a Rust mobile build) | — | |
 
 ## Merge log
 
