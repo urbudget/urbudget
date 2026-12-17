@@ -145,7 +145,7 @@ From the three sweep reports (`reports/10-sweep-*.md`, the "Left for the final a
   - "Show colours without amounts": no figures anywhere;
   - in-app Hide amounts: no effect.
 
-  On iPhone that covers the Lock Screen, Dynamic Island and StandBy. On Android, the notification's public version and the Android 16 status-bar figure.
+  On a passcode-locked real iPhone: the Lock Screen, all three Dynamic Island sizes and StandBy. Watch the system redact the figures; the render test only shows that the views react to redaction. If it doesn't redact, treat "hide while locked" like colours only (one line, `ShoppingRuns.content`). On Android 15 and 16: the lock screen with the phone's "sensitive notifications" setting on and off, the public version, the status-bar figure on the system UI and on one maker's lock screen (e.g. Samsung), the always-on display, and switching the setting during a run.
 - [ ] **Widgets on devices** with "Show colours without amounts", for December's 14 widgets.
 - [ ] **Known, accepted limits.** Confirm each is still as described, and that translation didn't change it:
   - stale toasts keep a figure for a few seconds;
