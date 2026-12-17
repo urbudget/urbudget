@@ -1,0 +1,139 @@
+/**
+ * The Android scenes for visual-android.mjs: the reference captures again (`seed: 'reference'`,
+ * docs/plans/2026-12-17-implementation/ui-references.md) and the release's own surfaces on the
+ * release seed. A scene: `name`, `route` ({link: 'urbudget://open/<link>'} or {page: '<More page>'}),
+ * `steps` (tap, press, scrollTo, swipe, type, key, wait; `optional`, `after`), `conditions`
+ * (default: light, dark, ar, large, hidden for a stable surface; light for `stable: false`),
+ * `isolate` (fresh seed: the scene changes the budget).
+ */
+const link = (l) => ({ link: l });
+const page = (p) => ({ page: p });
+const coffee = link('category?id=cat-coffee');
+const roasters = link('transaction?id=tx-cof2-2026-12');
+const menu = { tap: 'Category actions' };
+
+const reference = [
+  { name: 'account-create', route: link('accounts'), steps: [{ tap: 'Add account', after: 1.5 }] },
+  { name: 'accounts-list', route: link('accounts'), conditions: ['light', 'dark', 'ar'] },
+  { name: 'budget-overflow-menu', steps: [{ tap: 'More actions', after: 1.2 }] },
+  { name: 'budget-page' },
+  { name: 'budget-views-menu', steps: [{ tap: 'Views', contains: true, after: 1.2 }] },
+  { name: 'budget-underfunded', steps: [{ tap: 'Views', contains: true, after: 1.2 }, { tap: 'Underfunded', after: 1.5 }] },
+  { name: 'card-payment', route: link('account?id=acc-card'), steps: [{ tap: 'Make a payment', after: 1.5 }] },
+  { name: 'card-register', route: link('account?id=acc-card') },
+  { name: 'category-assign', route: link('assign?id=cat-coffee&amount=4500') },
+  { name: 'category-delete', route: coffee, steps: [menu, { tap: 'Delete category', after: 1.5 }] },
+  { name: 'category-details', route: coffee, steps: [menu, { tap: 'Name, group & note', after: 1.5 }] },
+  { name: 'category-menu', route: coffee, steps: [menu] },
+  { name: 'category-picker', route: link('new'), steps: [{ tap: 'Choose category', after: 1.5 }] },
+  { name: 'category-sheet-loan', route: link('category?id=cat-car-loan') },
+  { name: 'category-sheet-needs', route: coffee, conditions: ['light', 'dark', 'ar'] },
+  { name: 'category-target-editor', route: coffee, steps: [{ tap: 'Edit target', after: 1.5 }] },
+  { name: 'confirm-delete-transaction', route: roasters, steps: [{ scrollTo: 'Delete transaction' }, { tap: 'Delete transaction', after: 1.2 }] },
+  { name: 'learn-reminder', route: page('Learn') },
+  { name: 'loan-details', route: link('account?id=acc-loan'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Loan details', optional: true }] },
+  { name: 'loan-payment', route: link('account?id=acc-loan'), steps: [{ tap: 'Record payment', after: 1.5 }] },
+  { name: 'loan-planner', route: link('account?id=acc-loan'), steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 1.5 }] },
+  { name: 'loan-register-header', route: link('account?id=acc-loan') },
+  { name: 'payee-editor', route: page('Payees & rules'), steps: [{ tap: 'Greenleaf Grocers', after: 1.5 }] },
+  { name: 'payee-rule-editor', route: page('Payees & rules'), steps: [{ scrollTo: 'Add import rule', max: 14 }, { swipe: 'up' }, { tap: 'Add import rule', after: 1.5 }, { tap: 'Bank payee contains', after: 1 }, { type: 'grocers', after: 1 }, { tap: 'Rename to', after: 1 }, { type: 'Greenleaf Grocers', after: 1 }] },
+  { name: 'payees-rules-section', route: page('Payees & rules'), steps: [{ scrollTo: 'Import rules' }, { swipe: 'up' }] },
+  { name: 'payees', route: page('Payees & rules') },
+  { name: 'quick-assign-unassigned', steps: [{ tap: 'Unassigned', after: 1.5 }] },
+  { name: 'quick-assign-modes', steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Quick assign' }, { swipe: 'up' }] },
+  { name: 'quick-assign-preview', steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Underfunded' }, { tap: 'Underfunded', after: 1.5 }] },
+  { name: 'reconcile', route: link('account?id=acc-card'), steps: [{ tap: 'Reconcile', after: 1.5 }] },
+  { name: 'register-dates', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Dates', contains: true, after: 1.2 }] },
+  { name: 'register-filters', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Filters', contains: true, after: 1.2 }] },
+  { name: 'register-search-pills', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }] },
+  { name: 'register-toolbar', route: link('category?id=local-uncategorized') },
+  { name: 'reimburse-sheet', route: roasters, steps: [{ scrollTo: 'Reimburse' }, { tap: 'Reimburse', after: 1.5 }] },
+  { name: 'report-balance-sheet', route: link('reports'), steps: [{ scrollTo: 'Balance sheet' }, { tap: 'Balance sheet', after: 2 }] },
+  { name: 'report-forecast', route: link('reports'), steps: [{ scrollTo: 'Forecast' }, { tap: 'Forecast', after: 2 }] },
+  { name: 'report-spending', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }], conditions: ['light', 'dark', 'ar'] },
+  { name: 'report-spending-drill', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }, { tap: 'See categories', optional: true, after: 1.5 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', index: -1, after: 1.5 }] },
+  { name: 'report-spending-group-selected', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }] },
+  { name: 'reports-index', route: link('reports') },
+  { name: 'schedule-editor', route: link('scheduled'), steps: [{ tap: 'Metro Fiber', after: 1.5 }] },
+  { name: 'schedules-list', route: link('scheduled') },
+  { name: 'settings', route: page('Settings & data') },
+  { name: 'sms-review', route: link('banktexts') },
+  { name: 'sms-review-rows', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }] },
+  { name: 'sms-review-editor', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }, { tap: 'Corner Coffee', after: 1.5 }] },
+  { name: 'sync', route: page('Account & sync') },
+  { name: 'transaction-editor', route: link('new'), conditions: ['light', 'dark', 'ar'] },
+  { name: 'transaction-editor-existing', route: roasters },
+  { name: 'transaction-split-lines', route: roasters, steps: [{ scrollTo: 'Split between categories' }, { tap: 'Split between categories', after: 1.5 }] },
+  { name: 'widget-settings', route: link('widgets') },
+].map((s) => ({ ...s, seed: 'reference', conditions: s.conditions ?? ['light'] }));
+
+const groceries = link('category?id=cat-groceries');
+const potluck = link('transaction?id=tx-rel-potluck');
+const loan = link('account?id=acc-loan');
+const WIDE = ['light', 'dark', 'ar', 'large', 'large2', 'hidden', 'wide'];
+
+const release = [
+  // Budget and categories
+  { name: 'budget-overview', conditions: WIDE },
+  { name: 'subcategory-manager', route: groceries, steps: [{ scrollTo: 'Subcategories' }, { tap: 'Subcategories', after: 1.5 }] },
+  { name: 'subcategory-archived', route: groceries, steps: [{ scrollTo: 'Subcategories' }, { tap: 'Subcategories', after: 1.5 }, { scrollTo: 'archived', contains: true }, { tap: 'archived', contains: true, after: 1.2 }], conditions: ['light', 'ar'] },
+  { name: 'activity-by-child', route: groceries, conditions: WIDE },
+  { name: 'register-child-filter', route: groceries, steps: [{ tap: 'Produce', after: 2 }] },
+  { name: 'loan-category-section', route: link('category?id=cat-car-loan'), stable: false },
+  { name: 'linked-target', route: link('category?id=cat-car-loan'), steps: [{ swipe: 'up' }], stable: false },
+  { name: 'shared-loan-category', route: link('category?id=cat-other-loans'), steps: [{ swipe: 'up' }], stable: false },
+  { name: 'target-forecast-treatment', route: link('category?id=cat-fun'), steps: [{ tap: 'Edit target', after: 1.5 }, { swipe: 'up', after: 1 }, { swipe: 'up', after: 1 }] },
+  { name: 'quick-assign-limit', route: link('assign?id=cat-coffee&amount=4500') },
+  { name: 'category-delete-replacement', route: link('category?id=cat-snacks'), steps: [menu, { tap: 'Delete category', after: 2 }] },
+  { name: 'budget-actions-menu', steps: [{ tap: 'More actions', after: 1.2 }] },
+
+  // Transactions
+  { name: 'register-paths', route: link('account?id=acc-card'), conditions: WIDE },
+  { name: 'category-picker-children', route: link('new'), steps: [{ tap: 'Choose category', after: 1.5 }, { scrollTo: 'Groceries' }, { tap: 'Show subcategories of Groceries', contains: true, after: 1.5 }] },
+  { name: 'editor-child', route: roasters },
+  { name: 'editor-split-children', route: potluck, conditions: WIDE },
+  { name: 'reimburse-by-child', route: potluck, steps: [{ scrollTo: 'Reimburse' }, { tap: 'Reimburse', after: 2 }] },
+  { name: 'saved-views', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Views', contains: true, after: 1.5 }] },
+  { name: 'sms-row-subcategory-chips', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }] },
+  { name: 'sms-editor-subcategory-picker', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }, { tap: 'Corner Coffee', after: 1.5 }, { scrollTo: 'Subcategory', contains: true, optional: true }] },
+
+  // Payees and rules
+  { name: 'payee-default-pair', route: page('Payees & rules'), steps: [{ tap: 'Neighborhood Market', after: 1.5 }] },
+  { name: 'payee-needs-updating', route: page('Payees & rules'), steps: [{ scrollTo: 'Warehouse Club' }, { tap: 'Warehouse Club', after: 1.5 }] },
+  { name: 'payee-rules-apply', route: page('Payees & rules'), steps: [{ scrollTo: 'Import rules' }, { swipe: 'up' }] },
+  { name: 'payee-rule-child', route: page('Payees & rules'), steps: [{ scrollTo: 'corner coffee', contains: true }, { tap: 'corner coffee', contains: true, after: 1.5 }] },
+
+  // Reports
+  { name: 'report-subcategory-rows', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }, { tap: 'See categories', optional: true, after: 1.5 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', index: -1, after: 2 }], conditions: WIDE },
+  { name: 'pinned-month-categories', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { tap: 'Over time', after: 1.5 }, { tap: 'Spending by month, stacked by category group', fx: 0.81, fy: 0.6, after: 1.5 }, { scrollTo: 'Spending by category', contains: true, optional: true }] },
+  { name: 'forecast-planned-loan-row', route: link('reports'), steps: [{ scrollTo: 'Forecast' }, { tap: 'Forecast', after: 2 }, { scrollTo: 'planned loan payment', contains: true, max: 14 }, { swipe: 'up' }], stable: false },
+  { name: 'forecast-due-now', route: link('reports'), steps: [{ scrollTo: 'Forecast' }, { tap: 'Forecast', after: 2 }, { scrollTo: 'Due now' }, { swipe: 'up' }], stable: false },
+  { name: 'balance-sheet-loans', route: link('reports'), steps: [{ scrollTo: 'Balance sheet' }, { tap: 'Balance sheet', after: 2 }, { scrollTo: 'Loans' }, { tap: 'Loans', after: 1.5 }, { scrollTo: 'Auto Loan' }], stable: false },
+  { name: 'balance-sheet-loan-row', route: link('reports'), steps: [{ scrollTo: 'Balance sheet' }, { tap: 'Balance sheet', after: 2 }, { scrollTo: 'Loans' }, { tap: 'Loans', after: 1.5 }, { scrollTo: 'Auto Loan' }, { tap: 'Auto Loan', after: 1.5 }], stable: false },
+
+  // Loans (06 wave 2 is changing them)
+  { name: 'loan-header', route: loan, stable: false, conditions: ['light', 'wide'] },
+  { name: 'loan-issues', route: loan, steps: [{ scrollTo: 'Needs a look' }, { swipe: 'up' }], stable: false },
+  { name: 'loan-planner-planned', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }], stable: false },
+  { name: 'loan-planner-plan', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { swipe: 'up' }], stable: false },
+  { name: 'loan-plan-form', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 2 }], stable: false },
+  { name: 'loan-compare', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Compare debts' }, { tap: 'Compare debts', after: 2 }], stable: false },
+  { name: 'loan-payment-planned', route: loan, steps: [{ tap: 'Record payment', after: 2 }], stable: false },
+  { name: 'loan-details-planned', route: loan, steps: [{ scrollTo: 'Loan details' }, { tap: 'Loan details', after: 2 }], stable: false },
+
+  // Accounts and reviews
+  { name: 'accounts-list-rules', route: link('accounts'), conditions: WIDE },
+  { name: 'account-menu', route: link('accounts'), steps: [{ press: 'Rewards Card', after: 1.5 }] },
+  { name: 'account-protection-switch', route: link('account?id=acc-checking'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Ask before reconciled entries change' }] },
+  { name: 'account-impact-confirm', route: link('accounts'), steps: [{ press: 'Everyday Checking', after: 1.5 }, { tap: 'Close account', after: 1.5 }] },
+  { name: 'card-payment-sources', route: link('account?id=acc-card'), steps: [{ tap: 'Make a payment', after: 1.5 }] },
+  { name: 'edit-review-upgrade', seed: 'reference', isolate: true, route: link('account?id=acc-checking'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Ask before reconciled entries change' }, { tap: 'Ask before reconciled entries change', after: 1 }, { tap: 'Save', after: 2.5 }], stable: false },
+
+  // Settings, Learn, widgets
+  { name: 'settings-privacy', route: page('Settings & data'), steps: [{ scrollTo: 'Hide amounts', contains: true }] },
+  { name: 'learn-checkin-reminder', route: page('Learn'), steps: [{ scrollTo: 'Weekly check-in', contains: true }, { swipe: 'up' }], stable: false },
+  { name: 'widget-settings-due-within', route: link('widgets'), steps: [{ scrollTo: 'Due within', contains: true }] },
+];
+
+// Re-captures keep the reference's file names; the release's own surfaces use the change list's ids.
+export const scenes = [...reference, ...release];
