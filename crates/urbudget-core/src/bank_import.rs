@@ -3040,6 +3040,46 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let beside = apply(lender.clone(), "cash", chosen(review(&lender, "cash", vec![payment()]).unwrap(), "new")).unwrap();
         assert_eq!(charges(&beside), 0);
     }
+    /// A transfer conversion the person chose in an import goes through the save's reconciled
+    /// review (F05) like any edit. Joined as the other side of a card payment, a reconciled entry
+    /// of a protected account keeps its amount, date and status (and the account its balance), so
+    /// there's nothing to ask; a change to any of them would ask, and refused, save nothing.
+    #[test]
+    fn a_transfer_conversion_chosen_in_an_import_is_reviewed_for_reconciled_changes_on_save() {
+        use crate::commands::Step;
+        use crate::edit_review::CONFIRM_RECONCILED;
+        let mut b = sample();
+        b.accounts[0].name = "Everyday".into();
+        crate::reconciled::set(&mut b.accounts[0], true);
+        let mut moved = bill("move", "2026-12-01", "TO AMEX", -50_000);
+        (moved.status, moved.splits[0].category_id) = (Cleared::Reconciled, None);
+        b.transactions.push(moved);
+        validate(&b).unwrap();
+        let row = review(&b, "card", vec![bank_row("in", "2026-12-01", "PAYMENT FROM EVERYDAY", 50_000)]).unwrap().remove(0);
+        assert_eq!(row.transfer_candidates, ["move"]);
+        let steps = |choices: Value| vec![Step::Command { method: "bankApply".into(), params: json!({"accountId": "card", "choices": choices}) }];
+        let matched = || json!([{"row": Row { suggested_action: String::new(), ..row.clone() }, "action": "match", "matchId": "move"}]);
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::store::Store::open_budget(&dir.path().join("budget.sqlite3"), "b").unwrap();
+        let token = store.status().unwrap().token;
+        let token = store.save(&b, &token).unwrap().token;
+        let reviewed = store.preview_steps(&token, steps(matched()), None).unwrap();
+        assert!(reviewed.approvals.is_empty() && reviewed.reconciled.is_none());
+        // The same save asks once the import would change the reconciled entry: here, a step
+        // that clears it, as a match to a reconciled side must never do on its own.
+        let mut cleared = b.transactions.iter().find(|t| t.id == "move").unwrap().clone();
+        cleared.status = Cleared::Cleared;
+        let mut changing = steps(matched());
+        changing.push(Step::Command { method: "saveTransaction".into(), params: json!({"transaction": cleared}) });
+        let refused = store.edit_steps(&token, changing, "2026-12", None).unwrap_err();
+        assert!(refused.starts_with(CONFIRM_RECONCILED), "{refused}");
+        assert!(store.saved().unwrap().0.transactions.iter().all(|t| t.transfer_account_id.is_none()));
+        // Saved as reviewed: the payment is a transfer, still reconciled on Everyday's side.
+        store.edit_steps(&token, steps(matched()), "2026-12", None).unwrap();
+        let saved = store.saved().unwrap().0;
+        let joined = saved.transactions.iter().find(|t| t.id == "move").unwrap();
+        assert_eq!((joined.transfer_account_id.as_deref(), joined.status, joined.amount), (Some("card"), Cleared::Reconciled, -50_000));
+    }
     /// Everyday and Amex accounts, with a 500 payment from one to the other entered on Dec 1.
     fn card_payment() -> Budget {
         let mut b = sample();
