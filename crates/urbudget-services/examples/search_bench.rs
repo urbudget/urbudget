@@ -62,6 +62,26 @@ fn ms(d: Duration) -> f64 {
     (d.as_secs_f64() * 10_000.0).round() / 10.0
 }
 
+// CPU time, which a loaded machine inflates far less than wall time: this thread's (a query runs
+// on the calling thread) and the process's (the index builds on a worker thread).
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn clock_gettime_nsec_np(clock: u32) -> u64;
+}
+#[cfg(target_os = "macos")]
+fn cpu_ms(clock: u32) -> f64 {
+    unsafe { clock_gettime_nsec_np(clock) as f64 / 1_000_000.0 }
+}
+#[cfg(not(target_os = "macos"))]
+fn cpu_ms(_: u32) -> f64 {
+    0.0
+}
+const PROCESS: u32 = 12;
+const THREAD: u32 = 16;
+fn round(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
 fn rss_mb() -> f64 {
     let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
     let kb: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0.0);
@@ -80,6 +100,8 @@ fn stats(mut v: Vec<f64>) -> Value {
 struct Bench {
     runtime: Runtime,
     next: u64,
+    /// The last query's CPU time on the calling thread.
+    cpu: f64,
 }
 
 impl Bench {
@@ -90,12 +112,14 @@ impl Bench {
     fn query(&mut self, ctx: &Value, session: &str, text: &str) -> (f64, Value) {
         self.next += 1;
         let started = Instant::now();
+        let cpu = cpu_ms(THREAD);
         let page = self.call("search_query", json!({"context": ctx, "request": {"session": session, "request": self.next, "text": text}})).unwrap();
         let _ = serde_json::to_string(&page).unwrap();
+        self.cpu = round(cpu_ms(THREAD) - cpu);
         (ms(started.elapsed()), page)
     }
-    fn typing(&mut self, ctx: &Value, session: &str, keystrokes: &[String]) -> (Vec<f64>, usize) {
-        let mut samples = vec![];
+    fn typing(&mut self, ctx: &Value, session: &str, keystrokes: &[String]) -> (Vec<f64>, Vec<f64>, usize) {
+        let (mut samples, mut cpu) = (vec![], vec![]);
         let mut largest = 0;
         for pass in 0..4 {
             for keys in keystrokes {
@@ -103,10 +127,11 @@ impl Bench {
                 largest = largest.max(page.to_string().len());
                 if pass > 0 {
                     samples.push(t);
+                    cpu.push(self.cpu);
                 }
             }
         }
-        (samples, largest)
+        (samples, cpu, largest)
     }
     fn wait(&self, session: &str) -> SourceState {
         self.runtime.search.wait(session, Duration::from_secs(60)).unwrap()
@@ -131,6 +156,7 @@ fn keys(phrases: &[&str]) -> Vec<String> {
 
 fn main() {
     let bench_started = Instant::now();
+    let load_at_start = String::from_utf8_lossy(&std::process::Command::new("uptime").output().unwrap().stdout).trim().to_owned();
     let args: Vec<String> = std::env::args().collect();
     let path = args.get(1).expect("the workload's path");
     let mut checkpoints = vec![("start", rss_mb())];
@@ -142,7 +168,7 @@ fn main() {
     drop(document);
 
     let folder = tempfile::tempdir().unwrap();
-    let mut b = Bench { runtime: Runtime::new(folder.path()).unwrap(), next: 0 };
+    let mut b = Bench { runtime: Runtime::new(folder.path()).unwrap(), next: 0, cpu: 0.0 };
     let started = Instant::now();
     b.call("save_budget", json!({"budget": budget, "expectedToken": "", "ackOnly": true})).unwrap();
     let save_ms = ms(started.elapsed());
@@ -158,6 +184,7 @@ fn main() {
     let mut cold = vec![];
     for run in 0..4 {
         let t0 = Instant::now();
+        let cpu0 = cpu_ms(PROCESS);
         let opened = b.call("search_open", json!({"contract": CONTRACT_VERSION, "context": ctx, "expectedToken": token})).unwrap();
         let open_ms = ms(t0.elapsed());
         let session = opened["session"].as_str().unwrap().to_owned();
@@ -166,12 +193,14 @@ fn main() {
         let budget_state = early["sources"].as_array().unwrap().iter().find(|s| s["source"] == "budget").map(|s| s["state"].clone());
         assert_eq!(b.wait(&session), SourceState::Complete);
         let ready_ms = ms(t0.elapsed());
+        let ready_cpu = round(cpu_ms(PROCESS) - cpu0);
         let (_, page) = b.query(&ctx, &session, "Market Maple");
         let first_budget_ms = ms(t0.elapsed());
+        let first_budget_cpu = round(cpu_ms(PROCESS) - cpu0);
         let budget_hits = page["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "transactions" || g["kind"] == "payees").map(|g| g["hits"].as_array().unwrap().len()).sum::<usize>();
         assert!(page["best"].is_object() || budget_hits > 0, "a budget result: {}", &page.to_string()[..page.to_string().len().min(3000)]);
         cold.push(json!({"run": run, "openMs": open_ms, "firstAppMs": first_app_ms, "budgetStateAtFirstApp": budget_state,
-            "indexReadyMs": ready_ms, "firstBudgetResultMs": first_budget_ms}));
+            "indexReadyMs": ready_ms, "firstBudgetResultMs": first_budget_ms, "processCpuToIndexReadyMs": ready_cpu, "processCpuToFirstBudgetResultMs": first_budget_cpu}));
         if run < 3 {
             b.call("search_close", json!({"session": session})).unwrap();
         }
@@ -182,24 +211,27 @@ fn main() {
 
     eprintln!("cold done at {:.1} s", bench_started.elapsed().as_secs_f64());
     // Warm typing on the budget: the workload's keystrokes.
-    let (budget_typing, largest) = b.typing(&ctx, &session, &keystrokes);
+    let (budget_typing, budget_typing_cpu, largest) = b.typing(&ctx, &session, &keystrokes);
 
     eprintln!("typing done at {:.1} s", bench_started.elapsed().as_secs_f64());
     // Answers: the recognized questions, read from the same Rust reads as their destinations.
     let questions = ["What needs attention?", "What bills are due this week?", "Which bills are short?", "What do I owe this month?",
         "How much did I spend last month?", "How much did I spend on groceries this month?", "How much is available in groceries?"];
-    let mut answers = vec![];
+    let (mut answers, mut answers_cpu) = (vec![], vec![]);
+    let mut per_question_cpu: std::collections::BTreeMap<&str, Vec<f64>> = Default::default();
     let mut answered = serde_json::Map::new();
     let mut per_question: std::collections::BTreeMap<&str, Vec<f64>> = Default::default();
     for pass in 0..4 {
         for q in questions {
             let (t, page) = b.query(&ctx, &session, q);
             per_question.entry(q).or_default().push(t);
+            per_question_cpu.entry(q).or_default().push(b.cpu);
             if pass == 0 {
                 eprintln!("  {t:>9.1} ms  {q}");
             }
             if pass > 0 {
                 answers.push(t);
+                answers_cpu.push(b.cpu);
             } else {
                 let best = &page["best"];
                 answered.insert(q.into(), json!({"kind": best["kind"], "summary": best["answer"]["summary"], "intent": page["interpretation"]["intent"]}));
@@ -208,6 +240,7 @@ fn main() {
         eprintln!("answers pass {pass} at {:.1} s", bench_started.elapsed().as_secs_f64());
     }
     let per_question: serde_json::Map<String, Value> = per_question.into_iter().map(|(q, v)| (q.to_owned(), json!(v))).collect();
+    let per_question_cpu: serde_json::Map<String, Value> = per_question_cpu.into_iter().map(|(q, v)| (q.to_owned(), json!(v))).collect();
     let _ = peak_mb();
 
     eprintln!("answers done at {:.1} s", bench_started.elapsed().as_secs_f64());
@@ -216,7 +249,7 @@ fn main() {
     let app = b.call("search_open", json!({"contract": CONTRACT_VERSION, "context": app_ctx})).unwrap();
     let app_session = app["session"].as_str().unwrap().to_owned();
     let app_keys = keys(&["reports", "settings", "how do targets work", "import a bank file", "sync", "credit card payment", "loan"]);
-    let (app_typing, _) = b.typing(&app_ctx, &app_session, &app_keys);
+    let (app_typing, app_typing_cpu, _) = b.typing(&app_ctx, &app_session, &app_keys);
     let (_, sample) = b.query(&app_ctx, &app_session, "reports");
     let app_rows = sample["groups"].as_array().unwrap().iter().map(|g| g["hits"].as_array().unwrap().len()).sum::<usize>() + usize::from(sample["best"].is_object());
     // The open session was the same scene: open it again for what follows.
@@ -336,17 +369,22 @@ fn main() {
     let cancel_newer: Vec<f64> = cancel.iter().map(|c| c.1).collect();
     let result = json!({
         "client": "services",
-        "environment": "host (macOS), release, Runtime::dispatch, reply JSON included",
+        "environment": "host (macOS), release, Runtime::dispatch, reply JSON included; wall and CPU times in ms",
+        "loadAtStart": load_at_start,
         "transactions": transactions,
         "keystrokes": keystrokes.len(),
         "saveWorkloadMs": save_ms,
         "cold": cold,
         "budgetTyping": stats(budget_typing),
+        "budgetTypingThreadCpuMs": stats(budget_typing_cpu),
         "largestReplyBytes": largest,
         "answers": stats(answers),
+        "answersThreadCpuMs": stats(answers_cpu),
         "answersByQuestionMs": per_question,
+        "answersByQuestionThreadCpuMs": per_question_cpu,
         "answered": answered,
         "appAndLearnTyping": stats(app_typing),
+        "appAndLearnTypingThreadCpuMs": stats(app_typing_cpu),
         "appAndLearnRowsForReports": app_rows,
         "cancellation": {"runs": cancel.len(), "olderSuperseded": superseded, "olderReturnedMs": stats(cancel_older), "newerMs": stats(cancel_newer)},
         "refresh": {"editSaveMs": edit_save_ms, "patchOnPreparedTokenMs": patch_refresh_ms, "editFound": found_edit, "newCopyDiffMs": copy_refresh_ms, "newCopyStateAtReturn": copy_state_at_return, "newCopyEditFound": found_copy_edit},
