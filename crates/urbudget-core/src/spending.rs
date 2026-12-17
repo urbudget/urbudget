@@ -202,5 +202,9 @@ pub fn visit(b: &Budget, f: &Filter, mut each: impl FnMut(&Line)) -> Result<(), 
     Ok(())
 }
 
+mod breakdown;
+pub use breakdown::{breakdown, csv, protect, Breakdown, BreakdownLine, Children, LineSelector, Request, Row, Selected};
+pub(crate) use breakdown::check_detail;
+
 #[cfg(test)]
 mod tests;

@@ -21,7 +21,7 @@ import { useLearnPayee } from "./useLearnPayee";
 import { useCategoryCreator } from "./NewCategory";
 import { textWidth, useColumns } from "./ui/columns";
 import { useAmountsHidden } from "./ui/privacy";
-import { compile, type Term } from "./search";
+import { compile, linePair, type Term } from "./search";
 import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
 import { frequencies } from "./Planning";
@@ -51,6 +51,7 @@ import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
 import { lineBudgetAmount, unassignedLine } from "./accounting";
 import { ReimburseForm } from "./Reimburse";
 import { paysBack, reimbursable, reimbursedOf } from "./reimbursements";
+import { subcategoryIndex } from "./categories";
 import { keyLabel } from "./platform";
 import {
   scheduledAhead,
@@ -676,6 +677,19 @@ export function Register({
   );
   // Display text and a lowercase search string, computed once per budget change.
   const sampleMoney = exactMoney(-123456789);
+  // Each line's category with the child it resolves to, for a chip naming both (search.ts linePair),
+  // and the child's name for typed search. A reference that doesn't hold here is plain.
+  const childOf = useMemo(() => {
+    const index = subcategoryIndex(budget);
+    return (owner: Pick<Transaction, "accountId" | "transferAccountId">, s: Split) => {
+      const r = index.resolve(owner, s);
+      return r.kind === "valid" ? r.subcategory : null;
+    };
+  }, [budget.subcategories, budget.categories, budget.accounts, budget.investments]);
+  const pairsOf = (owner: Pick<Transaction, "accountId" | "transferAccountId">, lines: Split[]) =>
+    new Set(lines.filter((s) => s.categoryId).map((s) => linePair(s.categoryId!, childOf(owner, s)?.id)));
+  const childNames = (owner: Pick<Transaction, "accountId" | "transferAccountId">, lines: Split[]) =>
+    lines.map((s) => childOf(owner, s)?.name ?? "").filter(Boolean).join(" ");
   const indexed = useMemo(
     () =>
       entries.map((r) => {
@@ -723,13 +737,14 @@ export function Register({
           searchMemo: `${searchMemo} ${splitMemos}`.toLowerCase(),
           // Unassigned is a line's only when the money says so: income, or money out taken from it on purpose.
           categoryIds: new Set<string | null>(lines.map((s) => s.categoryId ?? (unassignedLine(tx, s, onBudget) ? READY_TO_ASSIGN : null))),
-          categories: lines.map((s) => categoryNames.get(s.categoryId ?? "") ?? (unassignedLine(tx, s, onBudget) ? "unassigned" : "")).join(" ").toLowerCase(),
+          pairs: pairsOf(tx, lines),
+          categories: `${lines.map((s) => categoryNames.get(s.categoryId ?? "") ?? (unassignedLine(tx, s, onBudget) ? "unassigned" : "")).join(" ")} ${childNames(tx, lines)}`.toLowerCase(),
           accountIds: new Set<string | null>([tx.accountId, tx.transferAccountId, ...tx.splits.map((s) => s.transferAccountId ?? null)]),
           searchAccount: `${account} ${peer ? (accountNames.get(peer) ?? "") : ""}`.toLowerCase(),
-          text: `${tx.payee} ${searchMemo} ${categoryName} ${splitMemos} ${tx.date} ${exactMoney(Math.abs(r.amount))}${reimbursed ? ` ${t("Reimbursed")}` : ""}${pays.length ? ` ${t("Reimbursement")}` : ""}`.toLowerCase(),
+          text: `${tx.payee} ${searchMemo} ${categoryName} ${childNames(tx, lines)} ${splitMemos} ${tx.date} ${exactMoney(Math.abs(r.amount))}${reimbursed ? ` ${t("Reimbursed")}` : ""}${pays.length ? ` ${t("Reimbursement")}` : ""}`.toLowerCase(),
         };
       }),
-    [entries, categoryNames, accountNames, accountsById, accountId, onBudget, needsCategory, sampleMoney, language],
+    [entries, categoryNames, accountNames, accountsById, accountId, onBudget, needsCategory, sampleMoney, language, childOf],
   );
   type Row = (typeof indexed)[number];
   // Chips plus whatever is being typed (which searches everything as you type).
@@ -742,6 +757,7 @@ export function Register({
         payee: r.searchPayee,
         memo: r.searchMemo,
         categoryIds: r.categoryIds,
+        pairs: r.pairs,
         categories: r.categories,
         accountIds: r.accountIds,
         account: r.searchAccount,
@@ -879,7 +895,8 @@ export function Register({
           payee: u.payee.toLowerCase(),
           memo: u.memo.toLowerCase(),
           categoryIds: new Set(lines.map((s) => s.categoryId ?? (unassignedLine(t, s, onBudget) ? READY_TO_ASSIGN : null))),
-          categories: u.category.toLowerCase(),
+          pairs: pairsOf(t, lines),
+          categories: `${u.category} ${childNames(t, lines)}`.toLowerCase(),
           accountIds: new Set([t.accountId, t.transferAccountId]),
           account: u.account.toLowerCase(),
           amount: u.amount,
@@ -890,7 +907,7 @@ export function Register({
         })
       );
     });
-  }, [upcoming, sort, from, to, query, filters.terms, filters.reportQuery, needsCategory, onBudget, sampleMoney]);
+  }, [upcoming, sort, from, to, query, filters.terms, filters.reportQuery, needsCategory, onBudget, sampleMoney, childOf]);
   // They're listed under a heading that folds them away (Settings › Transactions sets whether they
   // start open).
   const visibleUpcoming = showUpcoming ? matchingUpcoming : [];

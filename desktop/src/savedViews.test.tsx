@@ -252,7 +252,11 @@ it("finds missing categories, children and filters it can't read, and an unknown
   expect(problemsOf(withTerms([{ field: "category", id: "gone", value: "Old" }]), b)).toEqual(["category"]);
   expect(problemsOf(withTerms([{ field: "category", id: "__rta", value: "Unassigned" }]), b)).toEqual([]);
   expect(problemsOf(withTerms([{ field: "category", id: "groceries", value: "Groceries", subcategory: { mode: "id", id: "sc-gone" } }]), b)).toEqual(["subcategory"]);
-  expect(problemsOf(withTerms([{ field: "category", id: "groceries", value: "Groceries", subcategory: { mode: "none" } }]), b)).toEqual(["unreadable"]);
+  // The register applies a child selector now: plain or a child of that category opens as saved.
+  expect(problemsOf(withTerms([{ field: "category", id: "groceries", value: "Groceries", subcategory: { mode: "none" } }]), b)).toEqual([]);
+  for (const odd of [{ mode: "all" }, { mode: "id" }, { mode: "id", id: " " }, { mode: "none", id: "x" }, { mode: "id", id: "x", extra: 1 }, null, "sc-x"])
+    expect(problemsOf(withTerms([{ field: "category", id: "groceries", value: "Groceries", subcategory: odd }]), b), JSON.stringify(odd)).toEqual(["unreadable"]);
+  expect(problemsOf(withTerms([{ field: "category", value: "Groceries", subcategory: { mode: "none" } }]), b)).toEqual(["unreadable"]);
   expect(problemsOf(withTerms([{ field: "mood", value: "happy" }]), b)).toEqual(["unreadable"]);
   expect(problemsOf(withTerms([{ field: "amount", op: "~", value: 1 }]), b)).toEqual(["unreadable"]);
   expect(problemsOf({ ...base, schema: 2 }, b)).toEqual(["unreadable"]);

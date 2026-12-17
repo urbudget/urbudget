@@ -1,7 +1,12 @@
 import { useMemo } from "react";
 import { ArrowRight } from "lucide-react";
 import { Modal } from "../forms";
-import { formatDate, money } from "../format";
+import { errorText, formatDate, money } from "../format";
+import { api, read } from "../bridge";
+import { usePageData, useToast } from "../ui";
+import { subcategoryIndex } from "../categories";
+import type { SubcategorySelector } from "../search";
+import { SubcategoryRows, type SubcategoryBreakdown, type SubcategoryRequest } from "./subcategoryBreakdown";
 import { onBudget } from "../ActivityPopover";
 import { TransactionLines, type ActivityLine } from "../TransactionLines";
 import { newestFirst } from "../order";
@@ -21,6 +26,11 @@ export type LineQuery = {
   income?: boolean;
   /** Only these budget accounts; empty means all. */
   accountIds?: Set<string>;
+  /**
+   * With exactly one category: only its plain lines (`none`) or one child's, matched on the line
+   * itself. Never applies to more than one category: such a query finds nothing.
+   */
+  subcategory?: SubcategorySelector;
 };
 
 /**
@@ -47,6 +57,9 @@ function reportEntries(b: Budget, q: LineQuery) {
   const accounts = new Map(b.accounts.map((a) => [a.id, a]));
   const invested = investedAccounts(b);
   const categories = new Map(b.categories.map((c) => [c.id, c]));
+  const index = subcategoryIndex(b);
+  // A child chosen without its one category can't be told from another's: nothing, never more.
+  if (q.subcategory && q.categoryIds?.size !== 1) return [];
   const name = (id: string | null | undefined) => accounts.get(id ?? "")?.name ?? "";
   const lines: { line: ActivityLine; t: Transaction }[] = [];
   for (const tx of b.transactions) {
@@ -78,6 +91,10 @@ function reportEntries(b: Budget, q: LineQuery) {
         const id = role === "uncategorized" ? UNCATEGORIZED_CATEGORY : category!.id;
         if (q.categoryIds && !q.categoryIds.has(id)) return;
       }
+      // The child the line counts under (archived too); a reference that doesn't hold is plain.
+      const resolved = index.resolve(tx, s);
+      const child = resolved.kind === "valid" ? resolved.subcategory : undefined;
+      if (q.subcategory && (q.subcategory.mode === "none" ? child : child?.id !== q.subcategory.id)) return;
       lines.push({
         t: tx,
         line: {
@@ -87,7 +104,7 @@ function reportEntries(b: Budget, q: LineQuery) {
           account: name(account),
           memo: s.memo || tx.memo,
           amount,
-          category: role === "uncategorized" ? t(NEEDS_CATEGORY) : category?.name ?? t("Unassigned"),
+          category: role === "uncategorized" ? t(NEEDS_CATEGORY) : category ? (child ? `${category.name} › ${child.name}` : category.name) : t("Unassigned"),
         },
       });
     });
@@ -103,21 +120,49 @@ export const reportLines = (b: Budget, q: LineQuery): ActivityLine[] =>
 export const reportTransactionIds = (b: Budget, q: LineQuery) =>
   new Set(reportEntries(b, q).map((entry) => entry.t.id));
 
-/** The transactions behind a report figure, with their total, and a way into the register. */
+/**
+ * The transactions behind a report figure, with their total, and a way into the register. A
+ * category's figure with subcategories (`breakdown`) lists its rows above the lines; choosing one
+ * narrows the lines, the tiles and the register it opens to that row.
+ */
 export function TransactionsDialog({
   budget,
   title,
   query,
   onClose,
   onOpenRegister,
+  breakdown,
+  onSubcategory,
 }: {
   budget: Budget;
   title: string;
   query: LineQuery;
   onClose: () => void;
   onOpenRegister: () => void;
+  /** The category's rows to read, or null when the figure has none to show. */
+  breakdown?: SubcategoryRequest | null;
+  onSubcategory?: (s: SubcategorySelector | undefined) => void;
 }) {
   const language = useLanguage();
+  const toast = useToast();
+  // Keyed by what they're of; the budget as it stands makes them out of date, and they're read again.
+  const { subcategory: _, ...whole } = breakdown ?? ({} as Partial<SubcategoryRequest>);
+  const rows = usePageData<SubcategoryBreakdown>(
+    "subcategories",
+    JSON.stringify(whole),
+    breakdown ? (signal) => read<SubcategoryBreakdown>(budget, "subcategory_breakdown", { request: whole }, signal) : null,
+    [budget],
+  );
+  const exportRows = async () => {
+    const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
+    try {
+      // The rows chosen: all of them, or the one selected.
+      const path = breakdown && (await api.exportSubcategories(budget, { ...whole, ...(query.subcategory ? { subcategory: query.subcategory } : {}) } as SubcategoryRequest));
+      if (path) toast({ message: t("Report exported."), action: { label: t("Show in folder"), onClick: () => void api.reveal(path).catch(fail) } });
+    } catch (e) {
+      fail(e);
+    }
+  };
   const { lines, count } = useMemo(() => {
     const entries = reportEntries(budget, query);
     return {
@@ -149,6 +194,17 @@ export function TransactionsDialog({
             <dd>{count ? money(Math.round(shown / count), { symbol: true }) : "—"}</dd>
           </div>
         </dl>
+        {breakdown && (
+          <SubcategoryRows
+            data={rows.data}
+            current={rows.current}
+            error={rows.error}
+            selected={query.subcategory}
+            onSelect={(s) => onSubcategory?.(s)}
+            onRetry={rows.reload}
+            onExport={() => void exportRows()}
+          />
+        )}
         {lines.length ? (
           <TransactionLines lines={lines} label={t("{title} transactions", { title })} showCategory maxHeight={440} />
         ) : (

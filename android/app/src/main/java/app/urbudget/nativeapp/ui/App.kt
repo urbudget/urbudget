@@ -197,6 +197,11 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     var budgetRequest by remember { mutableStateOf<BudgetRequest?>(null) }
     var accountFilter by rememberSaveable { mutableStateOf("") }
     var categoryFilter by rememberSaveable { mutableStateOf("") }
+    // The subcategory choice a report's drill opened the register on, with the category it's of: it holds
+    // only while the register shows that category. Back to Reports from there is counted, for the drill to open again.
+    var subcategoryFor by rememberSaveable { mutableStateOf("") }
+    val subcategoryFilter = subcategoryFor.substringAfter('\u0000', "").takeIf { categoryFilter.isNotEmpty() && subcategoryFor.substringBefore('\u0000') == categoryFilter }.orEmpty()
+    var reportsReturns by rememberSaveable { mutableIntStateOf(0) }
     // A date range the register opens with, when a budget figure leads to one month's transactions.
     var rangeFrom by rememberSaveable { mutableStateOf("") }
     var rangeThrough by rememberSaveable { mutableStateOf("") }
@@ -430,11 +435,14 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     fun openRegister(target: RegisterTarget, from: Int) {
         categoryFilter = target.category; accountFilter = target.account; rangeFrom = target.from; rangeThrough = target.through; rangeSearch = target.search
+        subcategoryFor = if (target.subcategory.isEmpty() || target.category.isEmpty()) "" else "${target.category}\u0000${target.subcategory}"
         returnTab = from; tab = 1
     }
     fun closeRegister() {
         val back = returnTab
-        categoryFilter = ""; accountFilter = ""; rangeFrom = ""; rangeThrough = ""; rangeSearch = ""; returnTab = -1; tab = back
+        categoryFilter = ""; accountFilter = ""; rangeFrom = ""; rangeThrough = ""; rangeSearch = ""; returnTab = -1; subcategoryFor = ""
+        if (back == 3) reportsReturns++
+        tab = back
     }
     // A widget's, the Quick Settings tile's or a shortcut's place in the app (widgets/WidgetLinks.kt), taken once
     // loading is over, as a notification's page is. Money-changing places open their sheet filled in, to confirm there.
@@ -808,13 +816,13 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 if (account != null) pageStates.SaveableStateProvider("holdings:$openId") {
                     HoldingsScreen(account, budget, vm, onBack = { holdingsFor = "" }, bar = common)
                 }
-            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$rangeFrom|$rangeThrough|$rangeSearch" else "tab:$tab") {
+            else pageStates.SaveableStateProvider(if (tab == 1) "register:$accountFilter|$categoryFilter|$subcategoryFilter|$rangeFrom|$rangeThrough|$rangeSearch" else "tab:$tab") {
                 when (tab) {
                 0 -> BudgetScreen(budget, state.summary, state.month, vm::selectMonth, vm, common,
                     onTransactions = { target -> openRegister(target, 0) },
                     onPayCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, addAccount = { openEditor("account") }, showing = showing,
                     request = budgetRequest)
-                1 -> TransactionsScreen(budget, state.summary, accountFilter, categoryFilter,
+                1 -> TransactionsScreen(budget, state.summary, accountFilter, categoryFilter, subcategoryFilter = subcategoryFilter,
                     onBack = when {
                         returnTab >= 0 -> ({ leaveForm { closeRegister() } })
                         accountFilter.isNotEmpty() -> ({ leaveForm { accountFilter = ""; tab = 2 } })
@@ -832,7 +840,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                     vm = vm, bar = common)
                 else -> ReportsScreen(budget, state.reports, state.summary, state.month, vm::selectMonth, vm, common,
                     openRegister = { target -> openRegister(target, 3) },
-                    setUpHoldings = { account -> if (account.isEmpty()) openPage("Investments") else holdingsSetup.choose(account) }) { openEditor("transaction", it) }
+                    setUpHoldings = { account -> if (account.isEmpty()) openPage("Investments") else holdingsSetup.choose(account) },
+                    editing = editor != null, returned = reportsReturns) { openEditor("transaction", it) }
             } }
             }
             }

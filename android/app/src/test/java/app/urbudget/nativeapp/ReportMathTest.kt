@@ -798,4 +798,53 @@ class ReportMathTest {
         assertEquals("5 of 9", view.tiles[0].value)
         assertEquals(5, view.chart?.series?.size)
     }
+
+    /** The shared A4 receipt: what `reportDetails` and `subcategoryBreakdown` give for Food (the Rust tests check them against the expected file). */
+    @Test fun a4FoodsLinesShowTheirPathsAndARowNarrowsThem() {
+        val fixture = JSONObject(javaClass.classLoader!!.getResourceAsStream("subcategories.json")!!.bufferedReader().use { it.readText() })
+        val budget = JSONObject(fixture.getJSONObject("budget").toString()).put("transactions", fixture.getJSONObject("cases").getJSONObject("A4").getJSONArray("transactions"))
+        val ctx = parseReportBudget(budget, today)
+        fun line(id: String, at: Int, account: String, payee: String, amount: Long, child: String?) = JSONObject().put("transactionId", id).put("date", "2026-10-0${at + 1}")
+            .put("accountId", account).put("categoryId", "food").put("payee", payee).put("memo", "").put("amount", amount).put("lineKey", "$id:$at")
+            .apply { child?.let { put("subcategoryId", it) } }
+        val items = listOf(line("a4-receipt", 0, "card", "Market", 4500, "sc-groceries"), line("a4-receipt", 1, "card", "Market", 500, "sc-coffee"),
+            line("a4-cash", 0, "cash", "Kiosk", 1000, null), line("a4-refund", 0, "card", "Market", -500, "sc-groceries"))
+        val all = drillFromDetails(items, budget, ctx, "2026-10-01", "2026-10-31", emptySet())
+        assertEquals("55.00", all.figure)
+        assertEquals("3", all.count)
+        assertTrue(all.lines.any { it.detail.endsWith("Food & Drinks › Coffee") })
+        assertTrue(all.lines.any { it.detail.endsWith("Food & Drinks") })
+        for ((choice, figure, keys) in listOf(Triple("sc-coffee", "5.00", setOf("a4-receipt:1")), Triple("sc-groceries", "40.00", setOf("a4-receipt:0", "a4-refund:0")),
+                Triple(SubcategoryChoice.PLAIN, "10.00", setOf("a4-cash:0")))) {
+            val chosen = drillFromDetails(items.filter { SubcategoryChoice.takes(choice, it.optString("subcategoryId").ifEmpty { null }) }, budget, ctx, "2026-10-01", "2026-10-31", emptySet())
+            assertEquals(choice, figure, chosen.figure)
+            assertEquals(choice, keys.map { it.substringBefore(':') }.sorted(), chosen.lines.map { it.transactionId }.sorted())
+        }
+        // The rows as the engine answers them: plain last, archived marked, a shared name numbered.
+        val answer = JSONObject("""{"rows":[{"subcategoryId":"sc-groceries","name":"Groceries","amount":4000,"transactionCount":2,"lineCount":2},
+            {"subcategoryId":"sc-old","name":"Old label","archived":true,"amount":0,"transactionCount":1,"lineCount":2},
+            {"subcategoryId":"sc-coffee","name":"Coffee","ordinal":2,"amount":-500,"transactionCount":1,"lineCount":1},
+            {"subcategoryId":null,"amount":1000,"transactionCount":1,"lineCount":1}]}""")
+        val rows = subcategoryRows(answer, ctx)
+        assertEquals(listOf("sc-groceries", "sc-old", "sc-coffee", null), rows.map { it.id })
+        assertEquals(listOf("Groceries", "Old label", "Coffee (2)", "No subcategory"), rows.map { it.name })
+        assertEquals(listOf(false, true, false, false), rows.map { it.archived })
+        assertEquals(listOf("40.00", "0.00", "-5.00", "10.00"), rows.map { it.amount })
+        assertEquals(listOf(false, false, true, false), rows.map { it.negative })
+        // The request is the report's own scope; a choice adds its selector.
+        val request = subcategoryRequest("2026-10", "2026-10", listOf("card"), emptyList(), "food", "sc-coffee")
+        assertEquals(listOf("2026-10", "2026-10", "[\"card\"]", "[]", "food", "id", "sc-coffee"), listOf(request.getString("from"), request.getString("to"),
+            request.getJSONArray("accountIds").toString(), request.getJSONArray("categoryIds").toString(), request.getString("parentCategoryId"),
+            request.getJSONObject("subcategory").getString("mode"), request.getJSONObject("subcategory").getString("id")))
+        assertEquals(setOf("from", "to", "accountIds", "categoryIds", "parentCategoryId", "subcategory"), request.keys().asSequence().toSet())
+        assertEquals("""{"mode":"none"}""", subcategoryRequest("2026-10", "2026-10", emptyList(), emptyList(), "food", SubcategoryChoice.PLAIN).getJSONObject("subcategory").toString())
+        assertTrue(!subcategoryRequest("2026-10", "2026-10", emptyList(), emptyList(), "food").has("subcategory"))
+        // A child gone or another category's falls back to the whole category; Dining's own child is Dining's.
+        assertEquals("sc-coffee", SubcategoryChoice.current(budget, "food", "sc-coffee"))
+        assertEquals(SubcategoryChoice.ALL, SubcategoryChoice.current(budget, "food", "sc-lunch"))
+        assertEquals(SubcategoryChoice.ALL, SubcategoryChoice.current(budget, "food", "sc-gone"))
+        assertEquals(SubcategoryChoice.PLAIN, SubcategoryChoice.current(budget, "food", SubcategoryChoice.PLAIN))
+        assertTrue(SubcategoryChoice.has(budget, "food"))
+        assertTrue(!SubcategoryChoice.has(budget, "card-payment"))
+    }
 }

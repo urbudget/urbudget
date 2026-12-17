@@ -93,16 +93,17 @@ pub struct Contribution {
     /// The contributing line within this revision: the saved record's id and the split's position
     /// in it (`spending::Line::line_key`). An edit can move lines, so it names nothing across revisions.
     pub line_key: String,
-    /// The line's subcategory as saved, left out when it has none.
+    /// The subcategory the line counts under in this revision (archived ones included), left out
+    /// for the parent's own spending: a plain line, or a reference that doesn't hold here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subcategory_id: Option<String>,
 }
 impl Contribution {
-    fn of(line: &spending::Line) -> Self {
+    fn of(line: &spending::Line, child: Option<&str>) -> Self {
         Contribution {
             transaction_id: line.saved_id.into(), date: line.entry.date.clone(), account_id: line.account_id.into(),
             category_id: line.category_id.into(), payee: line.payee().into(), memo: line.memo().into(), amount: line.amount,
-            line_key: line.line_key(), subcategory_id: line.subcategory_id().map(Into::into),
+            line_key: line.line_key(), subcategory_id: child.map(Into::into),
         }
     }
 }
@@ -110,14 +111,26 @@ impl Contribution {
 /// split transfers, refunds, payment exclusions and the original saved record identity, and only
 /// the entries in the filter's months.
 pub fn details(b: &Budget, f: &Filter, dimension: &str, key: &str) -> Result<Vec<Contribution>, String> {
+    details_of(b, f, dimension, key, None)
+}
+/// `details`, narrowed for a category to all, plain or one child's lines (`reportDetails` with
+/// `selector`). A selector on a payee or day, or one that isn't the category's, is refused.
+pub fn details_of(b: &Budget, f: &Filter, dimension: &str, key: &str, selector: Option<&spending::LineSelector>) -> Result<Vec<Contribution>, String> {
     if !matches!(dimension, "category" | "payee" | "day") {
         return Err(t!("Choose a category, payee or day for the report detail."));
     }
+    let children = match selector {
+        Some(selector) => spending::check_detail(b, dimension, key, selector)?,
+        None => spending::Children::new(b),
+    };
     let mut rows = vec![];
     spending::visit(b, f, |line| {
         let matches = match dimension { "category" => line.category_id == key, "payee" => line.payee() == key, _ => line.entry.date == key };
         if matches && line.amount != 0 {
-            rows.push(Contribution::of(line));
+            let child = children.of(line).map(|d| d.id.as_str());
+            if selector.is_none_or(|s| s.takes(child)) {
+                rows.push(Contribution::of(line, child));
+            }
         }
     })?;
     Ok(rows)
@@ -716,8 +729,6 @@ pub fn csv(budget: &Budget, report: &Report) -> Result<String, String> {
     }
     String::from_utf8(w.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
-#[cfg(test)]
-pub(crate) mod visitor_oracle;
 #[cfg(test)]
 mod tests {
     use super::*;

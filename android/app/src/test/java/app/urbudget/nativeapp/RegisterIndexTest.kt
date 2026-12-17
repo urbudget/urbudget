@@ -72,4 +72,31 @@ class RegisterIndexTest {
         assertTrue(index.matching(RegisterIndex.Filter(search = "null")).isEmpty())
         assertEquals(listOf("dated", "empty"), index.matching(RegisterIndex.Filter()).map { it.id })
     }
+
+    @Test fun a7ACategoryAndItsChildMatchOnOneLineOnly() = runTest {
+        val budget = JSONObject("""{"accounts":[{"id":"cash","name":"Cash"},{"id":"savings","name":"Savings"}],
+            "categories":[{"id":"food","name":"Food"},{"id":"dining","name":"Dining"}],
+            "subcategories":[{"id":"sc-groceries","categoryId":"food","name":"Groceries"},{"id":"sc-coffee","categoryId":"food","name":"Coffee"},
+              {"id":"sc-dining-coffee","categoryId":"dining","name":"Coffee"}],
+            "transactions":[
+            {"id":"receipt","date":"2026-10-05","accountId":"cash","amount":-1500,"payee":"Market","status":"cleared","splits":[
+              {"amount":-500,"categoryId":"food","subcategoryId":"sc-groceries"},{"amount":-500,"categoryId":"dining","subcategoryId":"sc-dining-coffee"},
+              {"amount":-500,"categoryId":null,"transferAccountId":"savings"}]},
+            {"id":"plain","date":"2026-10-06","accountId":"cash","amount":-1000,"payee":"Kiosk","status":"cleared","splits":[{"amount":-1000,"categoryId":"food"}]},
+            {"id":"stale","date":"2026-10-07","accountId":"cash","amount":-700,"payee":"Bakery","status":"cleared","splits":[{"amount":-700,"categoryId":"food","subcategoryId":"sc-dining-coffee"}]}]}""")
+        val index = RegisterIndex.build(budget)
+        suspend fun ids(category: String, child: String) = index.matching(RegisterIndex.Filter(category = category, subcategory = child)).map { it.id }
+        assertEquals(listOf("receipt"), ids("food", "sc-groceries"))
+        assertEquals(listOf("receipt"), ids("dining", "sc-dining-coffee"))
+        // Food's line has no Dining child, and Dining's line has no Groceries: each pair is one line's.
+        assertTrue(ids("food", "sc-dining-coffee").isEmpty())
+        assertTrue(ids("dining", "sc-groceries").isEmpty())
+        assertTrue(ids("food", "sc-coffee").isEmpty())
+        // Plain lines, and one whose child belongs to another category, which counts as the parent's own.
+        assertEquals(listOf("stale", "plain"), ids("food", SubcategoryChoice.PLAIN))
+        // A child with no category never widens to everything.
+        assertTrue(ids("", "sc-groceries").isEmpty())
+        // Search finds a line by its child's name.
+        assertEquals(listOf("receipt"), index.matching(RegisterIndex.Filter(search = "groceries")).map { it.id })
+    }
 }

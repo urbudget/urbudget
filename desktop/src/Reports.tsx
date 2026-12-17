@@ -25,6 +25,7 @@ import { reportGroupOf } from "./accounts";
 import type { RegisterFilter } from "./Register";
 import { OTHER, SERIES, firstDay, fmt, lastDay, type Figure, type ReportData, type Scope } from "./reports/shared";
 import { TransactionsDialog, type LineQuery } from "./reports/TransactionsDialog";
+import { currentSelector, hasDetail, type SubcategoryRequest } from "./reports/subcategoryBreakdown";
 import { ByCategory, ByPayee, OverTime, SpendingCalendar } from "./reports/Spending";
 import { CashFlow, IncomeBreakdown, IncomeExpense } from "./reports/Income";
 import { AgeOfMoney, BalanceSheet, Balances, NetWorth } from "./reports/Wealth";
@@ -696,11 +697,16 @@ export function Reports({
   };
   const inspect = (f: RegisterFilter, back?: string) =>
     leave(() => onInspect({ ...f, from: f.from ?? firstDay(filter.from), to: f.to ?? lastDay(filter.to) }, back ?? here));
-  // The figure whose transactions are listed in a dialog, and the query that finds them.
-  const [selection, setSelection] = useState<{ budget: Budget; key: string; figure: Figure } | null>(null);
-  const figure = data && view && !own && selection?.budget === budget && selection.key === key ? selection.figure : null;
-  const setFigure = (figure: Figure | null) => setSelection(figure ? { budget, key, figure } : null);
+  // The figure whose transactions are listed in a dialog, and the query that finds them. It's kept
+  // by what it is (the budget's id and the filters), not by one revision of the budget: Back from
+  // an edit made in the register finds it open, worked out again from the budget as it is now.
+  const [selection, setSelection] = useState<{ budget: string; key: string; figure: Figure } | null>(null);
+  const figure = data && view && !own && selection?.budget === budgetId && selection.key === key ? selection.figure : null;
+  const setFigure = (figure: Figure | null) => setSelection(figure ? { budget: budgetId, key, figure } : null);
   const chosenCategories = byCategory && categories.size ? new Set([...categories].filter(Boolean)) : undefined;
+  // A child chosen in a category's dialog, while it's still that category's; else the whole category.
+  const parent = figure?.categoryId && !figure.income && !figure.payee ? figure.categoryId : undefined;
+  const subcategory = parent ? currentSelector(budget, parent, figure?.subcategory) : undefined;
   const lineQuery: LineQuery | null = figure && {
     from: figure.from ?? firstDay(filter.from),
     to: figure.to ?? lastDay(filter.to),
@@ -708,7 +714,14 @@ export function Reports({
     income: figure.income,
     accountIds: accounts,
     categoryIds: figure.categoryId ? new Set([figure.categoryId]) : figure.income ? undefined : chosenCategories,
+    ...(subcategory ? { subcategory } : {}),
   };
+  // Its rows by subcategory, for the same months, accounts and categories as the figure (an empty
+  // choice is all of them, as for the figures). None chosen (filters.ts `chosen`) asks for nothing.
+  const none = accounts.has("") || (byCategory && categories.has(""));
+  const breakdown: SubcategoryRequest | null = parent && lineQuery && !none && hasDetail(budget, parent)
+    ? { from: lineQuery.from.slice(0, 7), to: lineQuery.to.slice(0, 7), accountIds: [...accounts], categoryIds: filter.categoryIds, parentCategoryId: parent }
+    : null;
 
   const exportCsv = async () => {
     const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
@@ -896,6 +909,8 @@ export function Reports({
             budget={budget}
             title={figure.title}
             query={lineQuery}
+            breakdown={breakdown}
+            onSubcategory={(s) => setFigure({ ...figure, subcategory: s })}
             onClose={() => setFigure(null)}
             // The dialog stays open under the register, for Back to return to.
             onOpenRegister={() => inspect({ reportQuery: lineQuery, from: lineQuery.from, to: lineQuery.to }, figure.title)}

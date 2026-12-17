@@ -12,6 +12,8 @@ use chrono::Datelike;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
+mod labels;
+
 /// Everything a tool call can see.
 pub struct Context<'a> {
     pub budget: &'a Budget,
@@ -56,6 +58,23 @@ fn object(properties: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false })
 }
 
+/// `payee_history` as bank-text analysis offers it: the original payees-only arguments, without
+/// the subcategory scope the assistant's own tool has.
+pub fn sms_payee_history_spec() -> Spec {
+    Spec {
+        name: "payee_history",
+        description: "How the user has categorized each payee before, how often, and any payee rule that matches it. A bank's spelling finds the user's payee it holds (userPayee: \"MASHAR E\" is their \"Mashar\"). Use before categorizing.",
+        parameters: object(json!({ "payees": { "type": "array", "items": { "type": "string" }, "description": "Payee names, up to 30." } }), &["payees"]),
+        proposes: false,
+    }
+}
+/// Runs bank-text analysis's `payee_history` with only the payees it was given: any other key a
+/// model sends (a category scope, anything) is dropped, never read.
+pub fn sms_payee_history(args: &Value, ctx: &Context) -> Value {
+    let payees = args.get("payees").cloned().unwrap_or(Value::Null);
+    call("payee_history", &json!({ "payees": payees }), ctx).output
+}
+
 /// The tools, in the order the model sees them.
 pub fn specs() -> Vec<Spec> {
     let mut specs = listed();
@@ -67,6 +86,19 @@ pub fn specs() -> Vec<Spec> {
         });
     }
     specs
+}
+/// The section 4 subcategory choice: `{"mode":"none"}` or `{"mode":"id","id":…}`.
+fn subcategory_choice(what: &str) -> Value {
+    json!({
+        "type": "object",
+        "description": what,
+        "properties": {
+            "mode": { "type": "string", "enum": ["none", "id"], "description": "none: the category's own spending, with no subcategory. id: one subcategory." },
+            "id": { "type": "string", "description": "The subcategory's id, from get_setup with parentCategoryId. Only with mode id." }
+        },
+        "required": ["mode"],
+        "additionalProperties": false
+    })
 }
 fn listed() -> Vec<Spec> {
     let id_list = |what: &str| json!({ "type": "array", "items": { "type": "string" }, "description": what });
@@ -93,20 +125,23 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "find_transactions",
-            description: "Search transactions. All filters are optional and combine. Returns the newest first.",
+            description: "Search transactions. All filters are optional and combine. Returns the newest first. With categoryId and includeSubcategories or subcategory, each transaction also lists its matching lines in that category (lineKey, subcategoryId and subcategory, null for the category's own spending, and the line's signed amount), with lineCount and lineTotal over every match, not just this page.",
             parameters: object(
                 json!({
                     "text": { "type": "string", "description": "Words to find in payee, memo, category or amount." },
                     "payee": { "type": "string", "description": "Exact payee name, any case." },
                     "accountId": { "type": "string" },
-                    "categoryId": { "type": "string" },
+                    "categoryId": { "type": "string", "description": "A category's id. Never a subcategory's: use subcategory for those." },
+                    "includeSubcategories": { "type": "boolean", "description": "Needs categoryId. List each transaction's lines in that category with their subcategories." },
+                    "subcategory": subcategory_choice("Needs categoryId. Only transactions with a line in that category with this subcategory, or with none."),
                     "from": { "type": "string", "description": DATE },
                     "to": { "type": "string", "description": DATE },
                     "uncategorized": { "type": "boolean", "description": "Only spending that has no category yet." },
                     "unapproved": { "type": "boolean", "description": "Only imported transactions waiting for approval." },
                     "minAmount": { "type": "number", "description": "Smallest absolute amount." },
                     "maxAmount": { "type": "number", "description": "Largest absolute amount." },
-                    "limit": { "type": "integer", "description": "At most this many, up to 200. Default 50." }
+                    "limit": { "type": "integer", "description": "At most this many, up to 200. Default 50." },
+                    "offset": { "type": "integer", "description": "Skip this many first, for the next page. Default 0." }
                 }),
                 &[],
             ),
@@ -114,8 +149,11 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "payee_history",
-            description: "How the user has categorized each payee before, how often, and any payee rule that matches it. A bank's spelling finds the user's payee it holds (userPayee: \"MASHAR E\" is their \"Mashar\"). Use before categorizing.",
-            parameters: object(json!({ "payees": id_list("Payee names, up to 30.") }), &["payees"]),
+            description: "How the user has categorized each payee before, how often, and any payee rule that matches it. A bank's spelling finds the user's payee it holds (userPayee: \"MASHAR E\" is their \"Mashar\"). Use before categorizing. With parentCategoryId, also how many of each payee's lines in that category had each subcategory (counted in lines, not transactions), and the payee's saved default or rule subcategory there. History is not a setting: never treat it as one.",
+            parameters: object(json!({
+                "payees": id_list("Payee names, up to 30."),
+                "parentCategoryId": { "type": "string", "description": "A category's id, for its subcategories' counts." }
+            }), &["payees"]),
             proposes: false,
         },
         Spec {
@@ -126,7 +164,9 @@ fn listed() -> Vec<Spec> {
                     "from": { "type": "string", "description": MONTH },
                     "to": { "type": "string", "description": MONTH },
                     "accountIds": id_list("Only these accounts. Empty for all."),
-                    "categoryIds": id_list("Only these categories. Empty for all.")
+                    "categoryIds": id_list("Only these categories. Empty for all. Categories only, never subcategories."),
+                    "parentCategoryId": { "type": "string", "description": "Spending by subcategory for this one category instead: its total and one row per subcategory, signed (refunds are negative), with subcategoryId null for its own spending. Nothing else is returned." },
+                    "subcategory": subcategory_choice("Needs parentCategoryId. Adds that row's figures as selected.")
                 }),
                 &["from", "to"],
             ),
@@ -140,8 +180,10 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "get_setup",
-            description: "Accounts (with a card's credit limit and the credit left on it), category groups with targets, payee rules, scheduled transactions and loans. Use to find ids.",
-            parameters: object(json!({}), &[]),
+            description: "Accounts (with a card's credit limit and the credit left on it), category groups with targets, payee rules, scheduled transactions and loans. Use to find ids. With parentCategoryId, only that category and its subcategories (ids, names, archived ones too) instead.",
+            parameters: object(json!({
+                "parentCategoryId": { "type": "string", "description": "A category's id from get_setup, for its subcategories." }
+            }), &[]),
             proposes: false,
         },
         Spec {
@@ -261,12 +303,14 @@ fn listed() -> Vec<Spec> {
         },
         Spec {
             name: "project_loan",
-            description: "Payoff date and interest for a loan account, with and without an extra monthly payment. The loan's terms must be saved in the account's loan details (Edit account) or imported.",
+            description: "A loan account's payoff as the app works it out: its saved payoff plan when it has one (basis plan), else its saved terms from next month (basis terms). Gives the balance owed today, the next payment due, and the payoff date, payments left and interest as things stand (asIs) and with a what-if (withExtra): more each month, a one-off payment now, or a payoff date to work the monthly amount out for. Nothing is saved. The loan's terms must be saved in the account's loan details (Edit account) or imported.",
             parameters: object(
                 json!({
                     "accountId": { "type": "string" },
                     "extraMonthly": { "type": "number", "description": AMOUNT },
-                    "firstPayment": { "type": "string", "description": "First payment date, YYYY-MM-DD. Defaults to the 1st of next month." }
+                    "lump": { "type": "number", "description": "A one-off payment now, in the budget's currency." },
+                    "payoffBy": { "type": "string", "description": "Pay it off by this date, YYYY-MM-DD: works out the monthly amount." },
+                    "firstPayment": { "type": "string", "description": "For a loan without a payoff plan: first payment date, YYYY-MM-DD. Defaults to the 1st of next month." }
                 }),
                 &["accountId"],
             ),
@@ -954,7 +998,7 @@ pub fn call(name: &str, args: &Value, ctx: &Context) -> Outcome {
         "payee_history" => payee_history(args, ctx),
         "get_report" => get_report(args, ctx),
         "get_forecast" => get_forecast(args, ctx),
-        "get_setup" => get_setup(ctx),
+        "get_setup" => get_setup(args, ctx),
         "get_bank_sync" => get_bank_sync(ctx),
         "get_holdings" => get_holdings(args, ctx),
         "get_investments_report" => get_investments_report(args, ctx),
@@ -1147,16 +1191,17 @@ fn find_transactions(args: &Value, ctx: &Context) -> Result<Outcome, String> {
     let min = args.get("minAmount").filter(|v| !v.is_null()).map(parse_money).transpose()?;
     let max = args.get("maxAmount").filter(|v| !v.is_null()).map(parse_money).transpose()?;
     let limit = args["limit"].as_u64().unwrap_or(50).clamp(1, 200) as usize;
+    let offset = args["offset"].as_u64().unwrap_or(0) as usize;
     if let Some(id) = account {
         if !names.accounts.contains_key(id) {
             return Err(format!("No account has the id {id}. Use get_setup to find ids."));
         }
     }
-    if let Some(id) = category {
-        if !names.categories.contains_key(id) {
-            return Err(format!("No category has the id {id}. Use get_setup to find ids."));
-        }
+    if category.is_some() {
+        labels::parent_arg(&names, args, "categoryId")?;
     }
+    // Lines of one category by subcategory, only when asked for with the category named.
+    let scope = labels::Scope::of(&names, args)?;
     let mut found: Vec<&Transaction> = b
         .transactions
         .iter()
@@ -1166,6 +1211,8 @@ fn find_transactions(args: &Value, ctx: &Context) -> Result<Outcome, String> {
                     || t.transfer_account_id.as_deref() == Some(a)
                     || t.splits.iter().any(|s| ledger::transfer(s) == Some(a))
             }) && category.is_none_or(|c| t.splits.iter().any(|s| s.category_id.as_deref() == Some(c)))
+                // The category, the subcategory and the account's side on one and the same line.
+                && scope.as_ref().is_none_or(|scope| !scope.matched(&names, t).is_empty())
                 && from.as_deref().is_none_or(|f| t.date.as_str() >= f)
                 && to.as_deref().is_none_or(|x| t.date.as_str() <= x)
                 && payee.as_deref().is_none_or(|p| t.payee.to_lowercase() == p)
@@ -1184,7 +1231,11 @@ fn find_transactions(args: &Value, ctx: &Context) -> Result<Outcome, String> {
     // Newest first, as the register lists them.
     sort_newest_first(&mut found);
     let total = found.len();
-    let rows: Vec<Value> = found.iter().take(limit).map(|t| names.row(t, ctx.share_memos)).collect();
+    let page = found.iter().skip(offset).take(limit);
+    let rows: Vec<Value> = match &scope {
+        Some(scope) => page.map(|t| scope.row(&names, t, ctx.share_memos)).collect(),
+        None => page.map(|t| names.row(t, ctx.share_memos)).collect(),
+    };
     let mut what = vec![];
     if let Some(q) = arg(args, "text").or(arg(args, "payee")) {
         what.push(t!("\"{text}\"", text = truncate(q, 30)));
@@ -1198,15 +1249,26 @@ fn find_transactions(args: &Value, ctx: &Context) -> Result<Outcome, String> {
     if let Some(a) = account {
         what.push(names.account(a));
     }
-    if let Some(c) = category {
-        what.push(names.category_shown(Some(c)));
+    match (&scope, category) {
+        (Some(scope), _) => what.push(scope.label(&names)),
+        (None, Some(c)) => what.push(names.category_shown(Some(c))),
+        (None, None) => {}
     }
     let step = if what.is_empty() {
         t!("Searched transactions: {count} found", count = total)
     } else {
         t!("Searched transactions ({filters}): {count} found", filters = what.join(comma()), count = total)
     };
-    read(json!({ "total": total, "shown": rows.len(), "transactions": rows }), step)
+    let mut output = json!({ "total": total, "shown": rows.len(), "transactions": rows });
+    if offset > 0 {
+        output["offset"] = json!(offset);
+    }
+    if let Some(scope) = &scope {
+        let (lines, sum) = scope.totals(&names, &found);
+        output["lineCount"] = json!(lines);
+        output["lineTotal"] = json!(money(sum));
+    }
+    read(output, step)
 }
 
 fn payee_history(args: &Value, ctx: &Context) -> Result<Outcome, String> {
@@ -1216,6 +1278,7 @@ fn payee_history(args: &Value, ctx: &Context) -> Result<Outcome, String> {
     if wanted.is_empty() || wanted.len() > 30 {
         return Err("Give between 1 and 30 payee names.".into());
     }
+    let scope = labels::PayeeScope::of(&names, args)?;
     let known = crate::workflows::KnownPayees::new(b);
     let mut out = vec![];
     for name in &wanted {
@@ -1273,6 +1336,10 @@ fn payee_history(args: &Value, ctx: &Context) -> Result<Outcome, String> {
                 "category": rule["categoryId"].as_str().map(|id| names.category(Some(id))),
             });
         }
+        if let Some(scope) = &scope {
+            let payee = row["userPayee"].as_str().unwrap_or(name).to_owned();
+            row["subcategories"] = scope.history(b, &payee, &list, rule);
+        }
         out.push(row);
     }
     let step = t!("Looked up how you categorized {n|# payee|# payees} before", n = wanted.len());
@@ -1280,8 +1347,17 @@ fn payee_history(args: &Value, ctx: &Context) -> Result<Outcome, String> {
 }
 
 fn get_report(args: &Value, ctx: &Context) -> Result<Outcome, String> {
+    // Spending by subcategory, for one category asked for by its id.
+    if args.get("parentCategoryId").is_some() || args.get("subcategory").is_some() {
+        return labels::report(args, ctx);
+    }
     let b = ctx.budget;
     let names = Names::new(b);
+    if let Some(id) = strings(args, "categoryIds").iter().find(|id| !names.categories.contains_key(id.as_str())
+        && urbudget_core::subcategories::Index::new(b).used(id))
+    {
+        return Err(format!("{id} is a subcategory's id. categoryIds takes categories; for a subcategory give parentCategoryId and subcategory."));
+    }
     let from = month_arg(args, "from", ctx.month)?;
     let to = month_arg(args, "to", ctx.month)?;
     let filter = reports::Filter {
@@ -1782,7 +1858,11 @@ fn get_bank_sync(ctx: &Context) -> Result<Outcome, String> {
     };
     read(output, step)
 }
-fn get_setup(ctx: &Context) -> Result<Outcome, String> {
+fn get_setup(args: &Value, ctx: &Context) -> Result<Outcome, String> {
+    // One category's subcategories, only when that category is named. Ordinary setup lists none.
+    if args.get("parentCategoryId").is_some() {
+        return labels::setup(args, ctx);
+    }
     let b = ctx.budget;
     let names = Names::new(b);
     let mut groups: Vec<(String, Vec<Value>)> = vec![];
@@ -1858,31 +1938,113 @@ fn get_setup(ctx: &Context) -> Result<Outcome, String> {
     read(output, t!("Looked at your accounts and categories"))
 }
 
+/// The loan reads every app uses (`loan_reads::summary`): the saved payoff plan when there is
+/// one, else the saved terms from the first of next month, as things stand and with the what-if.
+/// A loan the reads don't know (terms only in an import's data) keeps the projection from those.
 fn project_loan(args: &Value, ctx: &Context) -> Result<Outcome, String> {
+    use urbudget_core::loan_reads::{self, Basis};
     let b = ctx.budget;
     let names = Names::new(b);
     let account = arg(args, "accountId").ok_or("Give the loan's accountId.")?;
     if !names.accounts.contains_key(account) {
         return Err(format!("No account has the id {account}."));
     }
-    let saved: Option<loans::Terms> = b
-        .extra
-        .get("loans")
-        .and_then(Value::as_array)
-        .and_then(|l| l.iter().find(|t| t["accountId"] == json!(account)))
-        .and_then(|t| serde_json::from_value(t.clone()).ok());
-    let terms = match saved {
-        Some(t) => t,
-        None => loans::source_terms(b, account)
-            .map_err(|_| "This loan has no saved terms. Ask the user to add them in the account's loan details: Edit account, or Add loan details over its register.".to_string())?,
+    let amount = |key: &str| -> Result<i64, String> {
+        let v = args.get(key).filter(|v| !v.is_null()).map(parse_money).transpose()?.unwrap_or(0);
+        if v < 0 { Err(format!("{key} can't be negative.")) } else { Ok(v) }
     };
+    let (extra, lump) = (amount("extraMonthly")?, amount("lump")?);
+    let payoff_by = date_arg(args, "payoffBy")?;
+    let first = date_arg(args, "firstPayment")?;
+    if payoff_by.as_deref().is_some_and(|d| d <= ctx.today) {
+        return Err("payoffBy must be a date after today.".into());
+    }
+    let summary = |scenario: Value| loan_reads::summary(b, &json!({ "accountId": account, "asOfDate": ctx.today, "scenario": scenario }));
+    let mut scenario = json!({});
+    if let Some(first) = &first {
+        scenario["firstDueDate"] = json!(first);
+    }
+    let now = summary(scenario.clone())?;
+    if now.unavailable == Some(urbudget_core::loan_timeline::Unavailable::NoLoan) {
+        return project_loan_from_source(account, extra, first, &names, ctx);
+    }
+    let current = now.estimate.as_ref().ok_or_else(|| labels::unavailable(now.unavailable))?;
+    if extra > 0 {
+        scenario["acceptedMonthly"] = json!(current.regular_monthly + extra);
+    }
+    if lump > 0 {
+        scenario["lump"] = json!(lump);
+    }
+    if let Some(by) = &payoff_by {
+        scenario["payoffBy"] = json!(by);
+    }
+    let then = summary(scenario)?;
+    let terms = urbudget_core::loan_records::loan_for(b, account).and_then(|l| l.record).map(|r| r.terms());
+    let payoff = |e: &urbudget_core::loan_timeline::Estimate| json!({
+        "months": e.payments_left,
+        "payoffDate": e.payoff_date,
+        "monthlyPayment": money(e.regular_monthly),
+        "lastPayment": money(e.last_amount),
+        "totalInterest": money(e.remaining_interest),
+        "totalFees": money(e.remaining_fees),
+    });
+    let mut with_extra = match &then.estimate {
+        Some(e) => {
+            let mut v = payoff(e);
+            if let Some(m) = e.solved_monthly {
+                v["monthlyNeeded"] = json!(money(m));
+            }
+            v
+        }
+        None => json!({ "unavailable": labels::unavailable(then.unavailable) }),
+    };
+    with_extra["extraMonthly"] = json!(money(extra));
+    if lump > 0 {
+        with_extra["lump"] = json!(money(lump));
+    }
+    if let Some(by) = &payoff_by {
+        with_extra["payoffBy"] = json!(by);
+    }
+    let mut output = json!({
+        "loan": names.account(account),
+        "accountId": account,
+        "asOf": ctx.today,
+        "basis": if now.basis == Basis::Plan { "plan" } else { "terms" },
+        "balance": money(now.owed),
+        "monthlyPayment": money(current.regular_monthly),
+        "annualRatePercent": terms.as_ref().map(|t| t.annual_rate_basis_points as f64 / 100.0),
+        "asIs": payoff(current),
+        "withExtra": with_extra,
+        "interestSaved": then.estimate.as_ref().map(|e| money(current.remaining_interest - e.remaining_interest)),
+    });
+    if let Some(due) = &now.first_open {
+        output["nextDue"] = json!({
+            "date": due.due_date,
+            "required": money((due.required - due.credited_required).max(0)),
+            "planned": money((due.required + due.planned_extra - due.credited_required - due.credited_extra).max(0)),
+        });
+    }
+    let step = if extra > 0 {
+        t!("Ran the payoff planner for {account} with {amount} extra a month", account = names.account(account), amount = money(extra))
+    } else {
+        t!("Ran the payoff planner for {account}", account = names.account(account))
+    };
+    read(output, step)
+}
+
+/// `project_loan` for a loan with no saved record, from the terms its import left
+/// (`loans::source_terms`), as before.
+fn project_loan_from_source(account: &str, extra: i64, first: Option<String>, names: &Names, ctx: &Context) -> Result<Outcome, String> {
+    let b = ctx.budget;
+    let terms = loans::source_terms(b, account)
+        .map_err(|_| "This loan has no saved terms. Ask the user to add them in the account's loan details: Edit account, or Add loan details over its register.".to_string())?;
     let month = &ctx.today[..7];
     let s = engine::calculate(b, month)?;
     let balance = (-s.accounts.iter().find(|a| a.id == account).map_or(0, |a| a.balance)).max(0);
     if balance == 0 {
         return Err("This loan has no balance left.".into());
     }
-    let start = match date_arg(args, "firstPayment")? {
+    let start = match first {
         Some(d) => d,
         None => {
             let today = chrono::NaiveDate::parse_from_str(ctx.today, "%Y-%m-%d").map_err(|e| e.to_string())?;
@@ -1893,11 +2055,13 @@ fn project_loan(args: &Value, ctx: &Context) -> Result<Outcome, String> {
                 .to_string()
         }
     };
-    let extra = args.get("extraMonthly").filter(|v| !v.is_null()).map(parse_money).transpose()?.unwrap_or(0);
     let base = loans::project(balance, &terms, &start, 0)?;
     let faster = loans::project(balance, &terms, &start, extra)?;
     let output = json!({
         "loan": names.account(account),
+        "accountId": account,
+        "asOf": ctx.today,
+        "basis": "imported terms",
         "balance": money(balance),
         "monthlyPayment": money(terms.monthly_payment),
         "annualRatePercent": terms.annual_rate_basis_points as f64 / 100.0,

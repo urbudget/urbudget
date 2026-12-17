@@ -2,6 +2,7 @@ import { READY_TO_ASSIGN } from "./ui";
 import { evaluateAmount, money } from "./format";
 import { FLAGS, flagName } from "./TransactionRow";
 import type { Budget, Status } from "./types";
+import { subcategoryIndex } from "./categories";
 import { msg, t } from "./i18n";
 
 /**
@@ -9,9 +10,17 @@ import { msg, t } from "./i18n";
  * widen the search (Payee: A or Payee: B); different fields narrow it. Text chips each have
  * to match somewhere.
  */
+/** Which of a category's lines: its own spending with no subcategory (`none`) or one child's. Left out for all of them. */
+export type SubcategorySelector = { mode: "none" } | { mode: "id"; id: string };
 export type Term =
   | { field: "text" | "payee" | "memo"; value: string }
-  | { field: "category" | "account"; value: string; id?: string }
+  /**
+   * A category, by id. With `subcategory`, only its lines with that detail: the category and
+   * the child have to be on the same line (`Searchable.pairs`). `detail` names the child for the
+   * chip, as `value` names the category; neither is matched on.
+   */
+  | { field: "category"; value: string; id?: string; subcategory?: SubcategorySelector; detail?: string }
+  | { field: "account"; value: string; id?: string }
   | { field: "amount"; op: "=" | ">=" | "<="; value: number }
   | { field: "flag"; value: string }
   | { field: "status"; value: Status | "unreconciled" }
@@ -36,6 +45,10 @@ export function termLabel(term: Term, b?: Pick<Budget, "flagNames">) {
     case "memo":
       return t("Memo: {value}", { value: term.value });
     case "category":
+      if (term.subcategory)
+        return t("Category: {value}", {
+          value: `${term.value} › ${term.subcategory.mode === "none" ? t("No subcategory") : term.detail ?? term.subcategory.id}`,
+        });
       return t("Category: {value}", { value: term.id === READY_TO_ASSIGN ? t("Unassigned") : term.value });
     case "account":
       return t("Account: {value}", { value: term.value });
@@ -77,7 +90,11 @@ export type Searchable = {
   approved: boolean;
   /** Spending that needs a category (uncategorized.ts), entered or scheduled. */
   uncategorized?: boolean;
+  /** Each visible line's category and the child it resolves to (`linePair`), plain lines with none. */
+  pairs?: Set<string>;
 };
+/** A line's category and child as one key, for a chip that names both to match on one line. */
+export const linePair = (categoryId: string, subcategoryId: string | null | undefined) => `${categoryId}\u0000${subcategoryId ?? ""}`;
 const matches = (t: Term, r: Searchable): boolean => {
   switch (t.field) {
     case "text":
@@ -89,6 +106,8 @@ const matches = (t: Term, r: Searchable): boolean => {
     case "category":
       // Unassigned's lines carry its id (accounting.ts unassignedLine); a line with no category
       // that needs one, or a move between budget accounts, carries none.
+      // A child chip never matches without its category's id, and never another line's child.
+      if (t.subcategory) return !!t.id && !!r.pairs?.has(linePair(t.id, t.subcategory.mode === "id" ? t.subcategory.id : null));
       return t.id ? r.categoryIds.has(t.id) : r.categories.includes(t.value.toLowerCase());
     case "account":
       return t.id ? r.accountIds.has(t.id) : r.account.includes(t.value.toLowerCase());
@@ -160,7 +179,7 @@ const states = (b?: Pick<Budget, "flagNames">): { words: string; term: Term }[] 
 /** What to offer for the text typed into the search bar. */
 export function suggest(
   input: string,
-  b: Pick<Budget, "categories" | "accounts" | "flagNames">,
+  b: Pick<Budget, "categories" | "accounts" | "flagNames"> & Partial<Pick<Budget, "subcategories">>,
   payees: string[],
 ): Suggestion[] {
   const raw = input.trim();
@@ -192,6 +211,15 @@ export function suggest(
       .filter((c) => has(c.name))
       .slice(0, field ? 12 : 4)
       .forEach((c) => add({ field: "category", value: c.name, id: c.id }));
+    // A child by its name or its path, offered with its category ("Food › Coffee").
+    if (q) {
+      const names = new Map(b.categories.map((c) => [c.id, c.name]));
+      const index = subcategoryIndex({ categories: b.categories, accounts: b.accounts, subcategories: b.subcategories });
+      index.list
+        .filter((s) => index.get(s.id) === s && names.has(s.categoryId) && (has(s.name) || has(`${names.get(s.categoryId)} ${s.name}`)))
+        .slice(0, field ? 12 : 4)
+        .forEach((s) => add({ field: "category", value: names.get(s.categoryId)!, id: s.categoryId, subcategory: { mode: "id", id: s.id }, detail: s.name }));
+    }
   }
   if (!field || field === "account")
     b.accounts

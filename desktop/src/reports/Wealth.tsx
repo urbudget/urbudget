@@ -7,7 +7,7 @@ import { PointControls, usePoint, positionIn, HoldingDetails } from "./Inspectio
 import { BarList, ColumnChart, Legend, LineChart, LinesChart } from "../charts/Charts";
 import { errorText, formatDate, money, monthName } from "../format";
 import { cashByCurrency, holdingLine as aboutHolding } from "../holdings";
-import { inNetWorth } from "../accounts";
+import { accountType, inNetWorth, isLoanType } from "../accounts";
 import { today, type Account, type Portfolio } from "../types";
 import { formatCount, list, ltr, t, tn } from "../i18n";
 import { textWidth } from "../ui/columns";
@@ -544,7 +544,10 @@ export function BalanceStatement({ scope, portfolio, refreshing = false }: { sco
               .map((l) => (
                 <tr key={l.key} className="child-line sheet-child">
                   <td title={rowName(l) + about(l)}>
-                    {accountId && l.part === "kind" ? t(sheet.assets.find(x => x.key === l.key)!.section) : rowName(l)}
+                    {/* A loan's own row opens its register; group headings, totals, margin and parts of an account don't. */}
+                    {ls === sheet.debts && l.part === "whole" && scope.onOpenAccount && isLoanType(accountType(l.a, -1)) ? (
+                      <button className="link-button cell-link" title={t("Open in register")} onClick={() => scope.onOpenAccount!(l.a.id)}>{rowName(l)}</button>
+                    ) : accountId && l.part === "kind" ? t(sheet.assets.find(x => x.key === l.key)!.section) : rowName(l)}
                     {about(l) && <span className="muted">{about(l)}</span>}
                     {subLine(l) && <small className="sub-line">{subLine(l)}</small>}
                   </td>

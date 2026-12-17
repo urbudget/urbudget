@@ -3718,4 +3718,11 @@
     <string name="conflict_paid_from">Paid from %1$s</string>
     <!-- A loan payment's due date in a sync conflict; %1$s is the date. -->
     <string name="conflict_due_date">Due date: %1$s</string>
+    <string name="reports_subcategories">Subcategories</string>
+    <string name="reports_subcategory_all">All transactions</string>
+    <string name="reports_no_subcategory">No subcategory</string>
+    <string name="reports_subcategory_archived">Archived</string>
+    <string name="reports_subcategories_failed">Couldn\'t work out the subcategories.</string>
+    <!-- A category and one of its subcategories, as a line or a filter names them: "Food › Coffee". -->
+    <string name="reports_subcategory_path">%1$s › %2$s</string>
 </resources>

@@ -1,6 +1,7 @@
 package app.urbudget.nativeapp
 
 import androidx.compose.runtime.Immutable
+import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -2922,8 +2923,12 @@ private fun drillModel(entries: List<DrillEntry>, ctx: ReportBudget, income: Boo
         }, records)
 }
 
-/** Lines from the engine's report details: spending is positive there, so lines show it as the register does (negative). */
+/**
+ * Lines from the engine's report details: spending is positive there, so lines show it as the register does (negative).
+ * A line with a subcategory (the details' `subcategoryId`, on every dimension) shows its path, "Food › Coffee".
+ */
 fun drillFromDetails(items: List<JSONObject>, budget: JSONObject, ctx: ReportBudget, from: String, to: String, accounts: Set<String>): DrillModel {
+    val children = SubcategoryIndex.of(budget)
     val wanted = items.map { it.str("transactionId") }.toSet()
     val records = HashMap<String, JSONObject>()
     budget.optJSONArray("transactions")?.let { a ->
@@ -2934,8 +2939,10 @@ fun drillFromDetails(items: List<JSONObject>, budget: JSONObject, ctx: ReportBud
         val account = part.str("accountId")
         val transferPeer = t.str("transferAccountId").takeIf { it.isNotEmpty() }?.let { peer -> if (account == t.str("accountId")) peer else t.str("accountId") }
         val categoryId = part.str("categoryId")
+        val category = if (categoryId == UNCATEGORIZED_BUCKET) ctx.needsCategory else ctx.nameOf[categoryId] ?: Words[R.string.category_unassigned]
+        val child = part.str("subcategoryId").takeIf { it.isNotEmpty() }?.let(children::get)?.takeIf { it.categoryId == categoryId }
         DrillEntry(t, i, part.str("date"), if (transferPeer != null) Words[R.string.transfer_to_account, ctx.accountName(transferPeer)] else part.str("payee").ifEmpty { Words[R.string.payee_none] },
-            ctx.accountName(account), if (categoryId == UNCATEGORIZED_BUCKET) ctx.needsCategory else ctx.nameOf[categoryId] ?: Words[R.string.category_unassigned], -part.optLong("amount"))
+            ctx.accountName(account), child?.let { Words[R.string.reports_subcategory_path, category, it.name] } ?: category, -part.optLong("amount"))
     }
     return drillModel(entries, ctx, false, from, to, accounts, items.sumOf { it.optLong("amount") })
 }
@@ -3005,3 +3012,47 @@ fun incomeDrill(budget: JSONObject, ctx: ReportBudget, payee: String, fromMonth:
     }
     return drillModel(entries, ctx, true, from, to, accounts, entries.sumOf { it.amount })
 }
+
+// ---------- A category's spending by subcategory (spending::breakdown) ----------
+
+/**
+ * Which of a category's lines a drill shows: all of them, the ones with no subcategory ([PLAIN]), or
+ * one child's, by its id. The register and saved views say it the same way (RegisterIndex.Filter).
+ */
+object SubcategoryChoice {
+    const val ALL = ""
+    const val PLAIN = "__plain"
+    /** The engine's selector for [choice] (none for all). */
+    fun selector(choice: String): JSONObject? = when (choice) {
+        ALL -> null
+        PLAIN -> JSONObject().put("mode", "none")
+        else -> JSONObject().put("mode", "id").put("id", choice)
+    }
+    /** Whether a line with this child (none for a plain one) is among [choice]'s. */
+    fun takes(choice: String, child: String?): Boolean = when (choice) {
+        ALL -> true
+        PLAIN -> child == null
+        else -> child == choice
+    }
+    /** [choice] while it still holds for [parent]: a child gone or moved to another category falls back to all of it. */
+    fun current(budget: JSONObject, parent: String, choice: String): String =
+        if (choice == ALL || choice == PLAIN || SubcategoryIndex.of(budget).children(parent).any { it.id == choice }) choice else ALL
+    /** Whether [parent]'s drill has rows by subcategory: it can have them and has some (archived ones count). */
+    fun has(budget: JSONObject, parent: String): Boolean = SubcategoryIndex.of(budget).let { it.canHaveChildren(parent) && it.children(parent).isNotEmpty() }
+}
+
+/** A row of a category's breakdown: a child, or its spending with none ([id] null). */
+@Immutable data class SubcategoryRow(val id: String?, val name: String, val archived: Boolean, val amount: String, val count: Int, val negative: Boolean)
+
+/** The rows of a `subcategoryBreakdown` answer, as the engine orders them (plain last). */
+fun subcategoryRows(json: JSONObject, ctx: ReportBudget): List<SubcategoryRow> = json.list("rows").map { row ->
+    val id = row.str("subcategoryId").takeIf { it.isNotEmpty() && !row.isNull("subcategoryId") }
+    val ordinal = row.optInt("ordinal", 0)
+    val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) "$it ($ordinal)" else it }
+    SubcategoryRow(id, name, row.optBoolean("archived"), ctx.money(row.optLong("amount")), row.optInt("transactionCount"), row.optLong("amount") < 0)
+}
+
+/** The request a category drill's breakdown and its export are made from: the report's months, accounts and categories. */
+fun subcategoryRequest(from: String, to: String, accounts: List<String>, categories: List<String>, parent: String, choice: String = SubcategoryChoice.ALL): JSONObject =
+    JSONObject().put("from", from).put("to", to).put("accountIds", JSONArray(accounts)).put("categoryIds", JSONArray(categories)).put("parentCategoryId", parent)
+        .apply { SubcategoryChoice.selector(choice)?.let { put("subcategory", it) } }

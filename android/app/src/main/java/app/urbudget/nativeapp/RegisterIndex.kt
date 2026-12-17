@@ -21,6 +21,8 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
         val back: Reimbursements.Back? = null,
         /** Money in that pays something back. */
         val reimbursement: Boolean = false,
+        /** Each categorized line's category with the subcategory it counts under there ([pair]; none for a plain line). */
+        val pairs: Set<String> = emptySet(),
     ) {
         fun side(account: String) = receiving[account] ?: primary
         fun amountFor(account: String) = if (account.isBlank()) amount else accountAmounts[account] ?: 0L
@@ -30,6 +32,8 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
         val account: String = "", val status: String = "", val category: String = "", val flag: String = "",
         val from: String = "", val through: String = "", val minimum: Long? = null, val maximum: Long? = null,
         val invalidAmount: Boolean = false, val search: String = "", val order: String = "newest",
+        /** With [category], which of its lines (SubcategoryChoice): all of them, the plain ones, or one child's, on a single line. */
+        val subcategory: String = "",
     )
 
     /** How many transactions wait for approval in an account (or all of them). */
@@ -52,6 +56,9 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                 else -> if (filter.status !in statuses) return@forEachIndexed
             }
             if (filter.category.isNotEmpty() && filter.category !in row.categories) return@forEachIndexed
+            // A child narrows its own category's lines, never widens: without a category it finds nothing.
+            if (filter.subcategory.isNotEmpty() &&
+                pair(filter.category, filter.subcategory.takeUnless { it == SubcategoryChoice.PLAIN }) !in row.pairs) return@forEachIndexed
             val side = row.side(filter.account)
             when (filter.flag) {
                 "" -> Unit
@@ -86,6 +93,9 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
     }
 
     companion object {
+        /** A line's category and subcategory as [Entry.pairs] keeps them. */
+        fun pair(category: String, child: String?) = "$category\u0000${child.orEmpty()}"
+
         /** [reimbursements]: what has come back for each expense in [budget], when it's been worked out already. */
         suspend fun build(budget: JSONObject, reimbursements: Reimbursements = Reimbursements.of(budget)): RegisterIndex {
             val context = currentCoroutineContext()
@@ -94,6 +104,7 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
             // What a line is doesn't wait for its date: spending dated later needs a category too (the
             // counts wait until it has happened), as the engine and the desktop register say.
             val uncategorized = Uncategorized(budget, "9999-12-31")
+            val children = SubcategoryIndex.of(budget)
             val transactions = budget.optJSONArray("transactions")
             val entries = ArrayList<Entry>(transactions?.length() ?: 0)
             for (index in 0 until (transactions?.length() ?: 0)) {
@@ -116,6 +127,11 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                         if (uncategorized.needs(transaction, part)) { add("__none"); needs.add(i) }
                     }
                 }
+                // The child each line counts under, where it holds (a stale or another category's counts as plain).
+                val lineChildren = splits.map { part -> (children.resolve(transaction, part) as? SubcategoryResolution.Valid)?.subcategory }
+                val pairs = splits.mapIndexedNotNullTo(HashSet()) { i, part ->
+                    part.indexText("categoryId").takeUnless { part.isNull("categoryId") || it.isBlank() }?.let { pair(it, lineChildren[i]?.id) }
+                }
                 val amount = transaction.optLong("amount")
                 val amounts = accountIds.associateWith { registerAmount(transaction, it) }
                 val memo = transaction.indexText("memo")
@@ -137,9 +153,9 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                     accountIds.associateWith { registerStatuses(transaction, it) }, transaction.optBoolean("approved", true), tags,
                     listOf(transaction.indexText("payee"), transaction.indexText("date"),
                         accounts[transaction.indexText("accountId")].orEmpty(), accounts[transaction.indexText("transferAccountId")].orEmpty(),
-                        splits.joinToString(" ") { "${categories[it.indexText("categoryId")].orEmpty()} ${it.indexText("memo")} ${it.indexText("payee")}" }),
+                        splits.withIndex().joinToString(" ") { (i, it) -> "${categories[it.indexText("categoryId")].orEmpty()} ${lineChildren[i]?.name.orEmpty()} ${it.indexText("memo")} ${it.indexText("payee")}" }),
                     side(memo, transaction.indexText("flag"), amount), receiving,
-                    needs, reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }, reimbursements.isReimbursement(transaction)))
+                    needs, reimbursements.of(transaction)?.takeIf { it.reimbursed > 0 }, reimbursements.isReimbursement(transaction), pairs))
             }
             context.ensureActive()
             return RegisterIndex(entries)
