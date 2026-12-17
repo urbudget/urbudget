@@ -654,7 +654,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 // The register's own search and filters, under one sliders button; Search UrBudget is the bar's magnifier.
                 RoundIconButton(Icons.Outlined.Tune, stringResource(R.string.search_filter_transactions), { searching = !searching; if (!searching) search = "" },
                     Modifier.tourTarget(pageTarget(PageHelp.TRANSACTIONS, "search")), tint = if (searching) ur.accent else ur.text, dot = (activeFilters > 0 || carried.isNotEmpty()) && !searching)
-                bar()
+                // Beside its hint pane the register's bar is a list's width: the assistant goes into ⋯ so the title keeps its room.
+                androidx.compose.runtime.CompositionLocalProvider(LocalCompactBar provides (LocalSplitList.current != null || LocalCompactBar.current)) { bar() }
             })
             }
             AnimatedVisibility(searching && !selecting) {
