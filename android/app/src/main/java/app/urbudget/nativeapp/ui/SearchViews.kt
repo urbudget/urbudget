@@ -88,7 +88,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -783,7 +782,8 @@ private fun HitCard(search: SearchController, hit: SearchHit, currency: String, 
         if (hit.related.isNotEmpty()) {
             val expanded = search.related == hit.key
             val label = stringResource(if (expanded) R.string.search_related_hide else R.string.search_related)
-            TextButton({ search.related = if (expanded) null else hit.key }, Modifier.padding(start = 52.dp).semantics { stateDescription = if (expanded) "expanded" else "collapsed" }) {
+            // Its words say which way it goes (Related, Hide related), read the same by TalkBack.
+            TextButton({ search.related = if (expanded) null else hit.key }, Modifier.padding(start = 52.dp)) {
                 Text(label, color = ur.accent)
             }
             if (expanded) Column(Modifier.padding(start = 60.dp, end = 14.dp, bottom = 8.dp)) {

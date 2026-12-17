@@ -4363,7 +4363,6 @@
     <string name="search_confirm_undo">Undo the last change?</string>
     <string name="search_confirm_redo">Redo the change you undid?</string>
     <!-- The register opened from search: its states, and why it can't be saved as a view. -->
-    <string name="search_register_view">Search results</string>
     <string name="search_register_not_savable">Search results are a list of transactions, not filters, so they can\'t be saved as a view.</string>
     <string name="search_register_missing">This transaction isn\'t in this register anymore.</string>
     <string name="search_register_loading">Finding matches…</string>
