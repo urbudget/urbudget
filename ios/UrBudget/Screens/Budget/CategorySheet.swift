@@ -206,10 +206,11 @@ struct CategorySheet: View {
             ValueRow(title: String(localized: "Still owed"), value: money(owed, currency))
             ValueRow(title: String(localized: "Monthly payment"), value: money(payment, currency))
             Button { loanFor = id } label: { Label("Loan details & payoff", systemImage: "percent") }
-            if category["goal"].text("goal_type") == "LOAN" {
-                // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
+            if category["goal"].text("goal_type") == "LOAN" || plan != nil {
+                // A linked goal's target is the plan, and a plan saved without category funding is
+                // still the plan (A5-07; LoanHeader.tsx): edit the plan, never replace it with a payment target.
                 if owed > 0 { Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: "target") } }
-            } else if plan == nil && owed > 0 {
+            } else if owed > 0 {
                 Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: "target") }
             }
             if category["goal"].text("goal_type") != "LOAN" && !targeted && payment > 0 && plan == nil {
