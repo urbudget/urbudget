@@ -507,6 +507,9 @@
     <string name="target_more_needed_by_day">more needed by the %1$s</string>
     <string name="target_needed_by_date">needed by %1$s</string>
     <string name="target_more_needed_by_date">more needed by %1$s</string>
+    <!-- After an amount, for a loan's linked target whose earliest unpaid installment's date has gone by; %1$s is that date ("November 28th"). -->
+    <string name="target_needed_past_due">needed, past due since %1$s</string>
+    <string name="target_more_needed_past_due">more needed, past due since %1$s</string>
     <string name="target_needed_eventually">needed eventually</string>
     <string name="target_more_needed_eventually">more needed eventually</string>
     <string name="target_funded">Funded</string>
