@@ -3,6 +3,7 @@ package app.urbudget.nativeapp.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.annotation.StringRes
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -102,14 +103,76 @@ internal object LoanQuote {
         else -> Words[R.string.payoff_review_late_extra, Money.date(r.text("dueDate"))]
     }
 
-    /** A charge part's name, as a noun inside a sentence ("Waive the interest"). */
-    fun part(component: String): String = Words[when (component) {
-        "interest" -> R.string.payoff_part_interest
-        "fees" -> R.string.payoff_part_fees
-        "escrow" -> R.string.payoff_part_escrow
-        "installment" -> R.string.payoff_part_installment
-        else -> R.string.payoff_part_other
-    }]
+    /*
+     * The answers' words, one whole sentence for each charge part (Requests 35, 36): a part's name
+     * placed into a sentence can't agree with it in languages with case and gender. Each picks the
+     * sentence for a waiver's or a charge's `component`; "unclassified" is the other charges.
+     */
+    /** A saved waiver: its amount and the installment's due date. */
+    @StringRes fun waivedLine(component: String): Int = when (component) {
+        "interest" -> R.string.payoff_waived_line_interest
+        "fees" -> R.string.payoff_waived_line_fees
+        "escrow" -> R.string.payoff_waived_line_escrow
+        "installment" -> R.string.payoff_waived_line_installment
+        else -> R.string.payoff_waived_line_other
+    }
+
+    /** After a waiver is restored: the installment's due date. */
+    @StringRes fun restored(component: String): Int = when (component) {
+        "interest" -> R.string.payoff_restored_interest
+        "fees" -> R.string.payoff_restored_fees
+        "escrow" -> R.string.payoff_restored_escrow
+        "installment" -> R.string.payoff_restored_installment
+        else -> R.string.payoff_restored_other
+    }
+
+    /** The button that waives one part of a missing charge: its amount. */
+    @StringRes fun waivePart(component: String): Int = when (component) {
+        "interest" -> R.string.payoff_waive_part_interest
+        "fees" -> R.string.payoff_waive_part_fees
+        "escrow" -> R.string.payoff_waive_part_escrow
+        else -> R.string.payoff_waive_part_other
+    }
+
+    /** After one part of a missing charge is waived: the installment's due date. */
+    @StringRes fun waivedPart(component: String): Int = when (component) {
+        "interest" -> R.string.payoff_waived_part_interest
+        "fees" -> R.string.payoff_waived_part_fees
+        "escrow" -> R.string.payoff_waived_part_escrow
+        else -> R.string.payoff_waived_part_other
+    }
+
+    /** One of the charges recorded twice for an installment, the estimate or the lender's: its amount and date. */
+    @StringRes fun overlap(component: String, generated: Boolean): Int = when (component) {
+        "interest" -> if (generated) R.string.payoff_overlap_estimated_interest else R.string.payoff_overlap_lender_interest
+        "fees" -> if (generated) R.string.payoff_overlap_estimated_fees else R.string.payoff_overlap_lender_fees
+        "escrow" -> if (generated) R.string.payoff_overlap_estimated_escrow else R.string.payoff_overlap_lender_escrow
+        else -> if (generated) R.string.payoff_overlap_estimated_other else R.string.payoff_overlap_lender_other
+    }
+
+    /** The estimate being removed: its amount and the installment's due date. */
+    @StringRes fun estimate(component: String): Int = when (component) {
+        "interest" -> R.string.payoff_estimate_of_interest
+        "fees" -> R.string.payoff_estimate_of_fees
+        "escrow" -> R.string.payoff_estimate_of_escrow
+        else -> R.string.payoff_estimate_of_other
+    }
+
+    /** Why removing a paid installment's estimate waives its part. */
+    @StringRes fun estimateWaives(component: String): Int = when (component) {
+        "interest" -> R.string.payoff_estimate_required_interest
+        "fees" -> R.string.payoff_estimate_required_fees
+        "escrow" -> R.string.payoff_estimate_required_escrow
+        else -> R.string.payoff_estimate_required_other
+    }
+
+    /** After an estimate is removed and its part waived: the installment's due date. */
+    @StringRes fun removedWaived(component: String): Int = when (component) {
+        "interest" -> R.string.payoff_removed_waived_interest
+        "fees" -> R.string.payoff_removed_waived_fees
+        "escrow" -> R.string.payoff_removed_waived_escrow
+        else -> R.string.payoff_removed_waived_other
+    }
 
     /**
      * An answer's typed writes (loanRepairChoices' `Write`s) as the commands of one change; each
@@ -320,12 +383,12 @@ internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewMod
         if (waivers.isNotEmpty()) {
             Text(stringResource(R.string.payoff_waived_heading), style = MaterialTheme.typography.labelLarge, color = ur.text2)
             waivers.forEach { w ->
-                val part = LoanQuote.part(w.text("component"))
+                val component = w.text("component")
                 val date = Money.date(w.text("dueDate"))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val line = stringResource(R.string.payoff_waived_line, money(w.optLong("amount"), currency), part, date)
+                    val line = stringResource(LoanQuote.waivedLine(component), money(w.optLong("amount"), currency), date)
                     Text(line, Modifier.weight(1f).spokenAmounts(line), style = MaterialTheme.typography.bodySmall, color = ur.text)
-                    action(stringResource(R.string.payoff_restore)) { answer(listOfNotNull(w.optJSONObject("restore")), Words[R.string.payoff_restored, part, date]) }
+                    action(stringResource(R.string.payoff_restore)) { answer(listOfNotNull(w.optJSONObject("restore")), Words[LoanQuote.restored(component), date]) }
                 }
             }
         }
@@ -343,9 +406,9 @@ internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewMod
                     choices?.rows("missing")?.firstOrNull { it.text("dueDate") == due }?.let { m ->
                         val date = Money.date(due)
                         m.rows("components").forEach { c ->
-                            val part = LoanQuote.part(c.text("component"))
-                            action(stringResource(R.string.payoff_waive_part, part, money(c.optLong("amount"), currency))) {
-                                answer(c.rows("waive"), Words[R.string.payoff_waived_part, part, date])
+                            val component = c.text("component")
+                            action(stringResource(LoanQuote.waivePart(component), money(c.optLong("amount"), currency))) {
+                                answer(c.rows("waive"), Words[LoanQuote.waivedPart(component), date])
                             }
                         }
                         val all = m.rows("waiveAll")
@@ -357,11 +420,11 @@ internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewMod
                         .put("transactionId", r.text("transactionId")), Words[R.string.payoff_removed_estimate])
                 }
                 "chargeOverlap" -> choices?.rows("overlaps")?.firstOrNull { it.text("dueDate") == due && it.text("component") == r.text("component") }?.let { o ->
-                    val part = LoanQuote.part(o.text("component"))
+                    val component = o.text("component")
                     o.rows("charges").forEach { c ->
                         val amount = money(c.optLong("amount"), currency)
                         val date = Money.date(c.text("date"))
-                        note(stringResource(if (c.text("source") == "generated") R.string.payoff_overlap_estimated else R.string.payoff_overlap_lender, part, amount, date))
+                        note(stringResource(LoanQuote.overlap(component, generated = c.text("source") == "generated"), amount, date))
                         c.optJSONObject("remove")?.let { w -> action(stringResource(R.string.payoff_remove_estimate)) { answer(listOf(w), Words[R.string.payoff_removed_estimate]) } }
                         if (c.optBoolean("reassign")) action(stringResource(R.string.payoff_move_installment)) { splitting = c.text("transactionId") }
                     }
@@ -442,7 +505,7 @@ internal fun LoanEstimateSheet(transactionId: String, loanAccountId: String, bud
         val write = estimate.optJSONObject("remove") ?: return
         if (busy) return
         busy = true
-        val done = if (estimate.optBoolean("required")) Words[R.string.payoff_removed_waived, LoanQuote.part(estimate.text("component")), Money.date(estimate.text("dueDate"))]
+        val done = if (estimate.optBoolean("required")) Words[LoanQuote.removedWaived(estimate.text("component")), Money.date(estimate.text("dueDate"))]
             else Words[R.string.payoff_removed_estimate]
         vm.runCommands(LoanQuote.commands(listOf(write)), onFailure = { busy = false }) { busy = false; toast(done, true); close(); removed() }
     }
@@ -450,10 +513,10 @@ internal fun LoanEstimateSheet(transactionId: String, loanAccountId: String, bud
         confirm = stringResource(if (e?.optBoolean("required") == true) R.string.payoff_waive_remove else R.string.payoff_remove_estimate),
         onConfirm = ::remove, enabled = e != null && !busy) {
         if (e != null) {
-            val part = LoanQuote.part(e.text("component"))
-            val estimate = stringResource(R.string.payoff_estimate_of, part, money(e.optLong("amount"), currency), Money.date(e.text("dueDate")))
+            val component = e.text("component")
+            val estimate = stringResource(LoanQuote.estimate(component), money(e.optLong("amount"), currency), Money.date(e.text("dueDate")))
             Text(estimate, Modifier.spokenAmounts(estimate), style = MaterialTheme.typography.bodyMedium, color = ur.text)
-            Text(if (e.optBoolean("required")) stringResource(R.string.payoff_estimate_required, part) else stringResource(R.string.payoff_estimate_covered),
+            Text(stringResource(if (e.optBoolean("required")) LoanQuote.estimateWaives(component) else R.string.payoff_estimate_covered),
                 style = MaterialTheme.typography.bodySmall, color = ur.text2)
         }
         FormError(page.error)

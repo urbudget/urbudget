@@ -55,6 +55,7 @@ const BRIEFS = {
   "01": "Storage, sync and protection", "02": "Accounts", "03": "Transaction entry and subcategories", "03a": "Subcategories (03a)", "03b": "Rules and reimbursements (03b)",
   "04": "Imports", "05": "Occurrences and posting", "06": "Payoff experience", "07": "Funding and Forecast", "08": "Reports and views", "09": "Widgets and reminders",
   "10": "Amount privacy", help: "Help", lead: "Lead integration", visual: "Visual-observation fixes", review: "Review fixes",
+  l10n: "Localization fixes",
 };
 
 // ---------------------------------------------------------------- arguments and git
@@ -715,6 +716,34 @@ function iosProblems(catalogName, key, entry) {
       problems[lang] = ["missing"];
       continue;
     }
+    // As the check's checkCounts: a translation varies by count wherever its English does, and a
+    // plural substitution's forms are translated and keep %arg.
+    const counted = (l) => {
+      const set = new Set();
+      for (const s of Object.values(l?.substitutions ?? {})) if (s.variations?.plural) set.add(s.argNum);
+      if (l?.variations?.plural) for (const [position, kind] of expected) if (kind === "integer") set.add(position);
+      return set;
+    };
+    const englishCounts = counted(english);
+    if (englishCounts.size) {
+      const givenCounts = counted(loc);
+      for (const position of englishCounts) if (!givenCounts.has(position)) list.push(`English varies by count (argument ${position}), so this needs plural forms (${forms.join(", ")})`);
+      const dropsCount = (form) => (lang === "ar" ? ["zero", "one", "two"].includes(form) : !["fr", "pt-BR", "ru"].includes(lang) && form === "one");
+      for (const [name, s] of Object.entries(loc.substitutions ?? {})) {
+        const plural = s.variations?.plural;
+        if (!plural) continue;
+        if (!new RegExp(`%(\\d+\\$)?#@${name}@`).test(loc.stringUnit?.value ?? "")) list.push(`substitution "${name}" isn't used in the text`);
+        for (const [form, unit] of Object.entries(plural)) {
+          if (!unit.stringUnit || unit.stringUnit.state !== "translated") {
+            list.push(`(${name}, ${form}) not marked translated`);
+            continue;
+          }
+          const value = unit.stringUnit.value ?? "";
+          if (!value.trim()) list.push(`(${name}, ${form}) empty translation`);
+          else if (!value.includes("%arg") && !dropsCount(form)) list.push(`(${name}, ${form}) %arg is missing`);
+        }
+      }
+    }
     const texts = [];
     if (loc.variations?.plural) {
       for (const form of forms) if (!loc.variations.plural[form]) list.push(`missing plural form "${form}"`);
@@ -1240,6 +1269,7 @@ function briefOf(row) {
   if (f === "help") return "help";
   if (f === "lead") return "lead";
   if (f === "visual-fixes") return "visual";
+  if (f === "l10n-fixes") return "l10n";
   if (f === "review2-fixes") return "01";
   if (f.startsWith("privacy")) return "10";
   return null;
@@ -1824,7 +1854,7 @@ function featureOf(e) {
   if (note?.brief && BRIEFS[note.brief]) return { sort: `0 ${note.brief}`, label: `${note.brief} · ${BRIEFS[note.brief]}` };
   // A phrase borrowed from another platform names that row's feature, which may not be this one's.
   const r = e.best && e.best.type === "inventory" ? e.best : note ? e.best : e.borrowed ?? e.best;
-  if (r?.brief && BRIEFS[r.brief]) return { sort: `0 ${r.brief}`, label: `${r.brief === "help" || r.brief === "lead" || r.brief === "visual" || r.brief === "review" ? "" : r.brief + " · "}${BRIEFS[r.brief]}` };
+  if (r?.brief && BRIEFS[r.brief]) return { sort: `0 ${r.brief}`, label: `${r.brief === "help" || r.brief === "lead" || r.brief === "visual" || r.brief === "review" || r.brief === "l10n" ? "" : r.brief + " · "}${BRIEFS[r.brief]}` };
   const sites = e.action === "remove" || e.action === "unused" ? e.oldSites : e.sites;
   const s = e.platform === "android" ? sites.find((x) => !x.file.includes("/res/")) ?? sites[0] : sites[0];
   const brief = e.platform === "android" && /^Brief (\d{2}[ab]?)/.exec(e.block ?? "")?.[1];

@@ -114,6 +114,7 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
             if (plans.isNotEmpty()) {
                 Choice(stringResource(R.string.ynab_plan), plan, planChoices, { plan = it })
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(replace, { replace = it }); Text(stringResource(R.string.ynab_replace)) }
+                if (replace) Text(stringResource(R.string.ynab_replace_subcategories), style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(R.string.ynab_backup_note), style = MaterialTheme.typography.bodySmall)
                 Button({ call("sync_ynab", authentication().put("planId", plan).put("replace", replace).put("rememberToken", rememberToken).put("tokenLabel", plans.firstOrNull { it.text("id") == plan }?.text("name"))) }, enabled = !loading && plan.isNotBlank()) { Text(stringResource(if (replace) R.string.ynab_import_replace else R.string.ynab_import_changes)) }
             }
@@ -165,6 +166,7 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
                 items(fileDifferences) { DifferenceRow(it, candidate.text("currency")) }
                 item { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(stringResource(R.string.ynab_replace_note))
+                    Text(stringResource(R.string.ynab_replace_subcategories), style = MaterialTheme.typography.bodySmall)
                     Button({
                         loading = true; error = null
                         fileRequests.track(scope.launch {

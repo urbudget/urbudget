@@ -155,9 +155,11 @@ struct GuideLearnView: View {
             if on {
                 // Its words and its choice side by side, like Settings' Open on.
                 HStack(spacing: 8) {
-                    Text("Day")
+                    // Its own key: the older "Day" is a chart's calendar day, not a day of the week.
+                    let day = String(localized: "reminder.day", defaultValue: "Day", comment: "The weekly check-in reminder's day of the week, beside the picker that chooses it.")
+                    Text(day)
                     Spacer(minLength: 4)
-                    Picker("Day", selection: Binding(get: { time.weekday }, set: { changeReminder(GuideReminder.Time(weekday: $0, hour: time.hour, minute: time.minute)) })) {
+                    Picker(day, selection: Binding(get: { time.weekday }, set: { changeReminder(GuideReminder.Time(weekday: $0, hour: time.hour, minute: time.minute)) })) {
                         ForEach(GuideReminder.weekdays(firstWeekday: calendar.firstWeekday), id: \.self) { iso in
                             Text(calendar.standaloneWeekdaySymbols[GuideReminder.Time.apple(iso: iso) - 1]).tag(iso)
                         }
@@ -165,7 +167,8 @@ struct GuideLearnView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                DatePicker("Time", selection: Binding(get: { time.date(calendar) }, set: { changeReminder(time.with(time: $0, calendar)) }),
+                DatePicker(String(localized: "Time", comment: "The weekly check-in reminder's time of day, beside the picker that chooses it."),
+                           selection: Binding(get: { time.date(calendar) }, set: { changeReminder(time.with(time: $0, calendar)) }),
                            displayedComponents: .hourAndMinute)
                     .environment(\.locale, .app)
             }
