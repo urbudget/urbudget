@@ -36,6 +36,9 @@ const reference = [
   { name: 'category-sheet-loan', launch: ['-open', 'category'], ipad: true },
   { name: 'category-sheet-needs', launch: ['-open', 'needs'], conditions: ['light', 'dark', 'ar'] },
   { name: 'category-target-editor', launch: ['-open', 'target'], ipad: true },
+  // A6-F52 (iPad): the budget's toolbar with the inspector opened by a tap on a row, and by a launch route.
+  { name: 'budget-inspector-tapped', conditions: ['light', 'dark', 'ar'], steps: [...groceries], ipadOnly: true },
+  { name: 'budget-inspector-route', conditions: ['light', 'dark', 'ar'], launch: ['-open', 'category'], ipadOnly: true },
   { name: 'confirm-delete-transaction', launch: ['-open', 'edit'], steps: [{ tap: 'Split between categories' }, { scrollTo: 'Delete transaction' }, { tap: 'Delete transaction' }] },
   { name: 'learn-reminder', launch: ['-open', 'learn'] },
   { name: 'loan-details', launch: ['-tab', 'accounts', '-open', 'loanDetails'] },
@@ -88,7 +91,8 @@ const release = [
   { name: 'budget-actions-menu', steps: [{ tap: 'More actions', after: 1.2 }] },
 
   // Transactions
-  { name: 'register-paths', launch: ['-tab', 'transactions'], ipad: true },
+  // On iPad the potluck row sits under the add button at large text: brought up to the middle.
+  { name: 'register-paths', launch: ['-tab', 'transactions'], ipadSteps: [{ scrollTo: 'Potluck share', contains: true, center: true }], ipad: true },
   { name: 'category-picker-children', launch: ['-open', 'categoryPicker'], steps: [{ scrollTo: 'Groceries' }, { tap: 'Show subcategories of Groceries', contains: true, after: 1.2 }], ipad: true },
   { name: 'editor-child', launch: ['-tab', 'transactions'], steps: [{ scrollTo: 'Morning Roasters, -$11.80', contains: true, scrollToAr: 'Morning Roasters', optional: true }, { tap: 'Morning Roasters, -$11.80', contains: true, tapAr: 'Morning Roasters', after: 1.5 }] },
   { name: 'editor-split-children', launch: ['-tab', 'transactions'], steps: [{ scrollTo: 'Potluck share', contains: true, optional: true }, { tap: 'Potluck share', contains: true, after: 1.5 }], ipad: true },
@@ -121,6 +125,11 @@ const release = [
   { name: 'loan-plan-form', conditions: ['light', 'hidden'], launch: ['-tab', 'accounts', '-open', 'loanDetails'], steps: [{ scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 1.5 }], stable: false, ipad: true },
   { name: 'loan-list-planner', launch: ['-open', 'loans'], stable: false, ipad: true },
   { name: 'loan-compare', conditions: ['light', 'hidden'], launch: ['-open', 'loans'], steps: [{ tap: 'Compare debts', after: 1.5 }], stable: false, ipad: true },
+  // Compare debts with a monthly amount: the field's prompt is the minimums' total ("655.00"; "0.00" when hidden).
+  { name: 'loan-compare-amount', conditions: ['light', 'hidden'], launch: ['-open', 'loans'], steps: [{ tap: 'Compare debts', after: 1.5 }, { tap: '.00', kind: 'field', contains: true, after: 1 }, { type: '750' }, { tap: 'Hide keyboard', optional: true, timeout: 2, after: 1.5 }],
+    // On iPad the field holds only its placeholder (the minimums, or 0.00 with amounts hidden), so
+    // there's no figure to find: tap it where the iPad sheet draws it.
+    ipadSteps: [{ tap: 'Compare debts', after: 1.5 }, { tapAt: [917, 176], after: 1 }, { type: '750' }, { tap: 'Hide keyboard', optional: true, timeout: 2, after: 1.5 }], stable: false, ipad: true },
   { name: 'loan-payment-planned', launch: ['-open', 'loanRegister'], steps: [{ tap: 'Record payment', after: 1.5 }], stable: false },
   { name: 'loan-payment-lines', launch: ['-open', 'loanRegister'], steps: [{ tap: 'Record payment', after: 1.5 }, up], stable: false },
   { name: 'loan-reshape', launch: ['-open', 'loanRegister'], steps: [{ scrollTo: 'Everyday Checking', contains: true }, { press: 'Everyday Checking', contains: true, after: 1.2 }, { tap: 'Review payment lines', contains: true, after: 1.5 }], stable: false },
@@ -128,6 +137,8 @@ const release = [
   // Accounts and reviews
   { name: 'accounts-list-rules', launch: ['-tab', 'accounts'], ipad: true },
   { name: 'account-menu', launch: ['-tab', 'accounts'], steps: [{ scrollTo: 'Rewards Card', contains: true, optional: true }, { press: 'Rewards Card', contains: true, after: 1.2 }] },
+  // A cash account's menu beside the card's (the review asked for both on iPad).
+  { name: 'account-menu-cash', launch: ['-tab', 'accounts'], steps: [{ press: 'Everyday Checking', contains: true, after: 1.2 }], ipadOnly: true },
   { name: 'account-balance-mode', launch: ['-tab', 'accounts', '-open', 'addAccount'], steps: [{ tap: 'Account type', contains: true, after: 1 }, { tap: 'Credit card', after: 1.2 }], ipad: true },
   { name: 'account-protection-switch', launch: ['-tab', 'accounts', '-open', 'editAccount'], steps: [{ scrollTo: 'Ask before reconciled entries change' }] },
   { name: 'account-impact-confirm', launch: ['-tab', 'accounts'], steps: [{ press: 'Everyday Checking', contains: true, after: 1.2 }, { tap: 'Close account', contains: true, after: 1.2 }], ipad: true },
@@ -137,7 +148,8 @@ const release = [
   { name: 'edit-review-reconciled', conditions: ['light', 'hidden'], isolate: true, launch: ['-open', 'register'], steps: [{ scrollTo: 'Shield Auto Insurance, -$135.00, Reconciled', contains: true, max: 14 }, { tap: 'Shield Auto Insurance, -$135.00, Reconciled', contains: true, after: 1.5 }, { scrollTo: 'Delete transaction' }, { tap: 'Delete transaction', after: 1.2 }, { tap: 'Delete', after: 2.5 }], stable: false },
 
   // Settings, Learn, widgets, privacy
-  { name: 'settings-privacy', launch: ['-open', 'settings'], steps: [{ scrollTo: 'Hide amounts', contains: true, max: 16 }], ipad: true },
+  // iPad: on to the row below, so the Hide amounts switch isn't left under the fold.
+  { name: 'settings-privacy', launch: ['-open', 'settings'], steps: [{ scrollTo: 'Hide amounts', contains: true, max: 16 }], ipadSteps: [{ scrollTo: 'Hide amounts', contains: true, max: 16 }, { scrollTo: 'Count this copy as in use', scrollToAr: 'إحصاء استخدام هذه النسخة', contains: true, max: 3 }], ipad: true },
   { name: 'learn-checkin-reminder', launch: ['-open', 'learn'], steps: [{ scrollTo: 'Weekly check-in reminder', contains: true }], stable: false },
   { name: 'widget-settings-due-within', launch: ['-open', 'widgets'], steps: [{ scrollTo: 'Due within', contains: true }] },
   { name: 'real-amounts-prompt', launch: ['-open', 'settings', '-hideAmounts', 'YES'], steps: [{ scrollTo: 'Export', contains: true }, { tap: 'Export', contains: true, after: 1.5 }], conditions: ['light'] },

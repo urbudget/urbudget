@@ -139,9 +139,17 @@ function step(s) {
   } else if (s.swipe) {
     swipe(s.swipe);
   } else if (s.scrollTo !== undefined) {
+    // `above`: found isn't enough until the node's centre is above that fraction of the screen
+    // (a row under the bottom bar is in the tree but hidden); short scrolls bring it up.
+    const { w, h } = size();
+    let last;
     for (let i = 0; i < (s.max ?? 8); i++) {
-      if (find(s.scrollTo, opts)) return;
-      swipe(s.direction === 'down' ? 'down' : 'up');
+      const n = find(s.scrollTo, opts);
+      // Found and high enough, or found where the list can't scroll it any higher.
+      if (n && (s.above === undefined || n.y <= s.above * h || (last !== undefined && Math.abs(n.y - last) < 8))) return;
+      last = n?.y;
+      if (n) shell(`input swipe ${Math.round(w / 2)} ${Math.round(h * 0.6)} ${Math.round(h * 0.45)} 800`);
+      else swipe(s.direction === 'down' ? 'down' : 'up');
       sleep(0.6);
     }
     throw new Error(`'${s.scrollTo}' never came on screen`);

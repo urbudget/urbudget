@@ -9,7 +9,9 @@
  *
  *   node scripts/screenshots/visual-ios.mjs --device <udid> --seeds <dir> --out <dir>
  *       [--scenes visual-scenes-ios.mjs] [--only a,b] [--conditions light,dark,ar,large,hidden]
- *       [--set reference|release] [--ipad] [--xctestrun <path>]
+ *       [--set reference|release] [--ipad] [--xctestrun <path>] [--every-condition]
+ *   --every-condition takes each listed condition for every chosen scene, past the scene's own list
+ *   (a whole set with amounts hidden). On iPad a scene's `ipadSteps` replace its `steps`.
  *
  * Needs the app installed on the device (app.urbudget.native, Debug) and the driver built:
  *   xcodegen generate --spec scripts/screenshots/ios-driver/project.yml --project build/ios-driver
@@ -31,6 +33,7 @@ const out = path.resolve(arg('--out', '.'));
 const only = arg('--only') ? new Set(arg('--only').split(',')) : null;
 const set = arg('--set');
 const ipad = args.includes('--ipad');
+const everyCondition = args.includes('--every-condition');
 const conditions = (arg('--conditions', 'light') || 'light').split(',');
 const scenesFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), arg('--scenes', 'visual-scenes-ios.mjs'));
 const xctestrun = arg('--xctestrun') ?? (() => {
@@ -107,7 +110,7 @@ const groups = new Map();
 for (const condition of conditions) {
   const c = CONDITION[condition];
   for (const s of chosen) {
-    const wanted = s.conditions ?? (s.stable === false ? ['light'] : ['light', 'dark', 'ar', 'large', 'hidden']);
+    const wanted = everyCondition ? conditions : s.conditions ?? (s.stable === false ? ['light'] : ['light', 'dark', 'ar', 'large', 'hidden']);
     if (!wanted.includes(condition)) continue;
     // reimburse-sheet-*.png belong to the Reimburse sheet work: never written from here.
     if (`${s.file ?? s.name}${c.suffix}`.startsWith('reimburse-sheet-')) continue;
@@ -119,7 +122,7 @@ for (const condition of conditions) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({
       name: `${s.name}${c.suffix}`, launch, settle: s.settle ?? (c.lang === 'ar' ? 8 : 4),
-      steps: (s.steps ?? []).map((step) => masked(localize(step, c.lang, seed), c)),
+      steps: ((ipad && s.ipadSteps) || s.steps || []).map((step) => masked(localize(step, c.lang, seed), c)),
       shot: path.join(out, `${s.file ?? s.name}${c.suffix}.png`),
       dumpOnFail: path.join(out, `.fail-${s.name}${c.suffix}.txt`),
     });
