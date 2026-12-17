@@ -11,6 +11,8 @@ struct AssistantReportView: View {
     @State private var slow = false
     @State private var share: AssistantSheetItem<URL>?
     @State private var error: String?
+    /// Asks before the report leaves the app while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
 
     /// The budget, the period and the day it was written, in the budget's date format.
     private var meta: String {
@@ -41,16 +43,29 @@ struct AssistantReportView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 ToolbarItemGroup(placement: .bottomBarItems) {
-                    ShareLink(item: report.text("body"), subject: Text(report.text("title"))) {
-                        Label("Share", systemImage: "square.and.arrow.up")
+                    if AmountPrivacy.shared.hidden {
+                        // Shared from here only once that's asked: its text has the real figures.
+                        Button("Share", systemImage: "square.and.arrow.up") {
+                            RealValuesRequest.ask(.share, into: $realValues) {
+                                let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(report.text("title")).txt")
+                                if (try? Data(report.text("body").utf8).write(to: file)) != nil { share = AssistantSheetItem(value: file) }
+                            }
+                        }
+                    } else {
+                        ShareLink(item: report.text("body"), subject: Text(report.text("title"))) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
                     }
                     Spacer()
-                    Button("Print / PDF", systemImage: "printer") { AssistantReportPrinter.print(report, meta: meta) }
+                    Button("Print / PDF", systemImage: "printer") {
+                        RealValuesRequest.ask(.export, into: $realValues) { AssistantReportPrinter.print(report, meta: meta) }
+                    }
                     Spacer()
-                    Button("Save text", systemImage: "square.and.arrow.down") { saveText() }
+                    Button("Save text", systemImage: "square.and.arrow.down") { RealValuesRequest.ask(.export, into: $realValues) { saveText() } }
                 }
             }
             .sheet(item: $share) { AssistantShareSheet(items: [$0.value]) { share = nil }.sheetDetents([.medium, .large]) }
+            .realValuesConfirmation($realValues)
             .alert("Couldn’t complete that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {

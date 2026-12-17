@@ -843,9 +843,12 @@ private struct SyncConflictSheet: View {
     var resolve: (String, JSON) async throws -> Void
     @State private var choices: [String: String] = [:]
     @State private var whole = ""
+    /// Hidden amounts (AmountPrivacy): the versions' values, figures and all, show with this review's eye.
+    @State private var reveal = AmountReveal()
 
     var body: some View {
         let conflicts = entry.rows("conflicts")
+        let masked = AmountPrivacy.shared.hidden && !reveal.revealed
         let ready = conflicts.isEmpty ? !whole.isEmpty : conflicts.allSatisfy { choices[$0.text("key")] != nil }
         FormSheet(title: String(localized: "Resolve \(entry.text("name"))"), confirm: String(localized: "Apply"), enabled: ready) {
             var picked: JSON = [:]
@@ -854,6 +857,13 @@ private struct SyncConflictSheet: View {
         } content: {
             Section {
                 Text("Review both versions. Nothing changes until you apply your choices.").foregroundStyle(Color.secondary)
+                if AmountPrivacy.shared.hidden {
+                    HStack {
+                        Text("Amounts are hidden. Show them to compare the versions.").font(.footnote).foregroundStyle(Color.secondary)
+                        Spacer()
+                        AmountRevealButton(reveal: reveal)
+                    }
+                }
             }
             if conflicts.isEmpty {
                 Picker("Keep", selection: $whole) {
@@ -867,8 +877,8 @@ private struct SyncConflictSheet: View {
                     if difference["about"].flag("wholeBudget") {
                         Text("This choice replaces all budget changes with the selected version.").foregroundStyle(.secondary)
                     }
-                    LabeledContent("This device", value: describe(difference["local"]))
-                    LabeledContent("Cloud", value: describe(difference["remote"]))
+                    LabeledContent("This device", value: masked ? AmountPrivacy.mask : describe(difference["local"]))
+                    LabeledContent("Cloud", value: masked ? AmountPrivacy.mask : describe(difference["remote"]))
                     Picker("Keep", selection: Binding(get: { choices[difference.text("key")] ?? "" },
                                                       set: { choices[difference.text("key")] = $0 })) {
                         Text("This device").tag("local")
@@ -882,18 +892,19 @@ private struct SyncConflictSheet: View {
         }
     }
 
+    /// A version's value in words, figures exact: shown only while amounts show or this review's eye holds.
     private func describe(_ value: JSON) -> String {
         if value.has("amount") && (value.has("lines") || value.has("transfer")) {
             func state(_ value: String) -> String {
                 switch value { case "cleared": return String(localized: "Cleared"); case "reconciled": return String(localized: "Reconciled"); case "uncleared": return String(localized: "Uncleared"); default: return value }
             }
-            var parts = [value.text("account"), Money.format(value.long("amount"), currency: currency)]
+            var parts = [value.text("account"), Money.exact(value.long("amount"), currency: currency)]
             if !value.text("transfer").isEmpty { let account = value.text("transfer"); parts.append(String(localized: "Transfer: \(account)")) }
             for line in value.rows("lines") {
                 let destination: String
                 if !line.text("transfer").isEmpty { let account = line.text("transfer"); destination = String(localized: "Transfer: \(account)") }
                 else { destination = line.text("category", String(localized: "Ready to Assign")) }
-                parts.append(destination + ": " + Money.format(line.long("amount"), currency: currency))
+                parts.append(destination + ": " + Money.exact(line.long("amount"), currency: currency))
             }
             if !value.text("status").isEmpty { parts.append(state(value.text("status"))) }
             if !value.text("transferStatus").isEmpty { let status = state(value.text("transferStatus")); parts.append(String(localized: "Transfer status: \(status)")) }
@@ -905,16 +916,16 @@ private struct SyncConflictSheet: View {
         }
         if value.text("type") == "monthPlan" {
             let currency = value.text("currency", "SAR")
-            let before = Money.format(value.long("baseTotal"), currency: currency)
-            let after = Money.format(value.long("total"), currency: currency)
-            let change = Money.format(value.long("readyToAssignChange"), currency: currency)
+            let before = Money.exact(value.long("baseTotal"), currency: currency)
+            let after = Money.exact(value.long("total"), currency: currency)
+            let change = Money.exact(value.long("readyToAssignChange"), currency: currency)
             let moves = String(value.long("moveCount"))
             let summary = [String(localized: "Month total: \(before) → \(after)"),
                            String(localized: "Ready to Assign change: \(change)"), String(localized: "Moves: \(moves)")]
             let rows = value.rows("categories").map { row in
-                let delta = Money.format(row.long("delta"), currency: currency)
+                let delta = Money.exact(row.long("delta"), currency: currency)
                 let detail = String(localized: "Change: \(delta)")
-                return "\(row.text("name")): \(Money.format(row.long("base"), currency: currency)) → \(Money.format(row.long("amount"), currency: currency)) (\(detail))"
+                return "\(row.text("name")): \(Money.exact(row.long("base"), currency: currency)) → \(Money.exact(row.long("amount"), currency: currency)) (\(detail))"
             }
             return (summary + rows).joined(separator: "\n")
         }

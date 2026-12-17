@@ -36,6 +36,10 @@ struct UrBudgetApp: App {
                 .onAppear { AppTypeScale.apply() }
                 .onReceive(NotificationCenter.default.publisher(for: UIContentSizeCategory.didChangeNotification)) { _ in AppTypeScale.apply() }
                 .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in AppTypeScale.apply() }
+                // While amounts are hidden, a plain cover over every window as the app stops being the
+                // one in front: the app switcher's picture and Control Center show nothing of the budget.
+                .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in AmountPrivacyCover.show() }
+                .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in AmountPrivacyCover.hide() }
                 .environment(store)
                 .environment(sync)
                 .environment(appStore)
@@ -108,6 +112,8 @@ struct RootView: View {
             } else {
                 // Every form, picker and report belongs to one library entry.
                 MainTabs().id(store.identity ?? "")
+                    // Another budget ends every reveal (AmountPrivacy).
+                    .onChange(of: store.identity) { _, _ in AmountPrivacy.shared.remask() }
                     // Its Interactive Brokers accounts sync by themselves once a day, where this device has the token.
                     .task(id: Investments.filled(store.budget)) { await Investments.dailySync(store) }
             }
@@ -124,6 +130,8 @@ struct RootView: View {
         .onChange(of: History(revision: store.revision, undo: store.undoAvailable)) { _, _ in offerUndo() }
         .onChange(of: AppRating.shared.due) { _, due in if due { askForRating() } }
         .onChange(of: phase) { _, phase in
+            // Hidden amounts (AmountPrivacy): every reveal ends as the app leaves the screen.
+            if phase != .active { AmountPrivacy.shared.remask() }
             switch phase {
             case .active:
                 store.foreground()
@@ -866,6 +874,11 @@ struct BudgetActionsMenu: View {
                 Button { page = .help } label: { Label("Help with this page", systemImage: "questionmark.circle") }
                 Divider()
             }
+            // Hide amounts in the app (AmountPrivacy), from every page with this menu.
+            Button { AmountPrivacy.shared.setHidden(!AmountPrivacy.shared.hidden) } label: {
+                AmountPrivacy.shared.hidden ? Label("Show amounts", systemImage: "eye") : Label("Hide amounts", systemImage: "eye.slash")
+            }
+            Divider()
             Button { page = .library } label: { Label("Budgets", systemImage: "books.vertical") }
             // Also a button on the bar; here too, for a bar too crowded to show it (an iPad's, with its tabs).
             Button {

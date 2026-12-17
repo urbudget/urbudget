@@ -40,12 +40,19 @@ struct PadAmount: View {
     var currency: String
     var color: Color = .primary
     var sign = ""
+    /// Hidden amounts (AmountPrivacy): the figure it opened with shows once it's tapped (to change
+    /// it) or typed over. What's typed always shows.
+    @State private var reveal = AmountReveal()
 
     var body: some View {
-        let text = pad.text.isEmpty ? Money.plain(0, currency: currency) : pad.isSum ? pad.display : Money.plain(pad.cents ?? 0, currency: currency)
+        let masked = AmountPrivacy.shared.hidden && pad.fresh && !reveal.revealed && (pad.cents ?? 0) != 0
+        let text = masked ? AmountPrivacy.mask
+            : pad.text.isEmpty ? Money.plainExact(0, currency: currency) : pad.isSum ? pad.display : Money.plainExact(pad.cents ?? 0, currency: currency)
         // The sign and the sum stay left to right with the amount in Arabic.
-        let signed = AppLanguage.leftToRight(!sign.isEmpty && !pad.isSum && (pad.cents ?? 0) != 0 ? sign + text : text)
+        let signed = AppLanguage.leftToRight(!masked && !sign.isEmpty && !pad.isSum && (pad.cents ?? 0) != 0 ? sign + text : text)
         Text(signed)
+            .accessibilityLabel(masked ? Text("Amount hidden") : Text(signed))
+            .simultaneousGesture(TapGesture().onEnded { if masked { reveal.reveal() } })
             .font(.system(size: pad.isSum ? 30 : 42, weight: .heavy))
             .monospacedDigit()
             .foregroundStyle(color)

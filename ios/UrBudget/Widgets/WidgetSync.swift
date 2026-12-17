@@ -313,7 +313,8 @@ enum ShoppingRuns {
         let available = figures.available
         let spent = max(0, -figures.activity)
         let had = spent + max(0, available)
-        return .init(left: money(available, store.currency), assigned: money(figures.assigned, store.currency),
+        // The Live Activity's figures, as the widgets' own setting has them: hidden amounts in the app don't change it.
+        return .init(left: exactMoney(available, store.currency), assigned: exactMoney(figures.assigned, store.currency),
                      spent: available < 0 ? 1 : had > 0 ? Double(spent) / Double(had) : 0, over: available < 0)
     }
 

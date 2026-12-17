@@ -193,7 +193,10 @@ private struct PageLoader<Value>: ViewModifier {
 
     /// What it asks for on screen, on its `visits`th visit.
     private func live(visits: Int) -> PageAsk {
-        PageAsk(owner: store.pageOwner, scope: scope, version: PageLoad.version(version, refresh: refresh, instance: instance, visits: visits))
+        // Hidden amounts are part of the scope (AmountPrivacy.scope): what was worked out with the
+        // other setting is never shown, not even held while the page works it out again.
+        PageAsk(owner: store.pageOwner, scope: AmountPrivacy.scope(scope),
+                version: PageLoad.version(version, refresh: refresh, instance: instance, visits: visits))
     }
 
     private var ask: PageAsk { PageLoad.asked(live(visits: visits), away: away) }
@@ -325,12 +328,15 @@ extension BudgetStore {
     static func run(_ pages: [Page], owner: String?, keep: PageKeep? = nil, after delay: Duration = .milliseconds(1500)) async {
         let keep = keep ?? .shared
         guard (try? await Task.sleep(for: delay)) != nil else { return }
-        for page in pages {
+        for var page in pages {
             guard !Task.isCancelled else { return }
+            // Kept under the scope the page asks for, hidden amounts and all (AmountPrivacy.scope).
+            let hidden = AmountPrivacy.shared.hidden
+            page.scope = AmountPrivacy.scope(page.scope, hidden: hidden)
             let first = keep.wantsWarming(page.name, scope: page.scope, owner: owner)
             guard first || page.catchesUp && keep.isBehind(page.name, scope: page.scope, version: page.version, owner: owner) else { continue }
             if first { keep.warmedUp(page.name, scope: page.scope, owner: owner) }
-            guard let value = try? await page.load(), !Task.isCancelled else { continue }
+            guard let value = try? await page.load(), !Task.isCancelled, hidden == AmountPrivacy.shared.hidden else { continue }
             // The page may have opened meanwhile and worked out its own.
             guard first ? !keep.holds(page.name, scope: page.scope, owner: owner) : !keep.isOpen(page.name) else { continue }
             keep.keep(page.name, scope: page.scope, version: page.version, owner: owner, value)

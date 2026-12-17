@@ -187,7 +187,9 @@ struct UnassignedSheet: View {
     private func changesSection(_ changes: [JSON]) -> some View {
         Section("Recent changes") {
             ForEach(Array((allChanges ? changes : Array(changes.prefix(4))).enumerated()), id: \.offset) { _, change in
-                ValueRow(title: change.text("description").isEmpty ? String(localized: "Change") : change.text("description"), value: "",
+                // The description has the change's figures in its words: while amounts are hidden, it's named alone.
+                ValueRow(title: change.text("description").isEmpty ? String(localized: "Change")
+                            : AmountPrivacy.shared.hidden ? String(localized: "Change hidden while amounts are hidden") : change.text("description"), value: "",
                          subtitle: Dates.dayAndMonth(change.text("at")))
             }
             if changes.count > 4 && !allChanges { Button("Show all \(changes.count)") { allChanges = true } }

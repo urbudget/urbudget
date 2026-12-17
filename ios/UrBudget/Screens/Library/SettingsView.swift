@@ -29,6 +29,8 @@ struct SettingsView: View {
     @State private var editingFlags = false
     @State private var export: LibraryExport?
     @State private var exporting = false
+    /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    @State private var realValues: RealValuesRequest?
     @State private var importing = false
     @State private var pendingImport: Data?
     @State private var reportFrom = Dates.addMonths(Dates.currentMonth, -11)
@@ -100,6 +102,7 @@ struct SettingsView: View {
             case .ynab: YnabImportView()
             }
         }
+        .realValuesConfirmation($realValues)
         .fileExporter(isPresented: $exporting, document: export?.file, contentType: export?.type ?? .json, defaultFilename: export?.name) { result in
             switch result {
             case .success: store.showToast(export?.done ?? String(localized: "Exported"))
@@ -325,6 +328,14 @@ struct SettingsView: View {
                 rowLabel(String(localized: "Privacy & your data"),
                          String(localized: "What stays on this phone and what sync, bank links and the assistant share"), "hand.raised")
             }
+            // On this device alone (AmountPrivacy): never in the budget, a backup or sync.
+            Toggle(isOn: Binding(get: { AmountPrivacy.shared.hidden }, set: { AmountPrivacy.shared.setHidden($0) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Hide amounts in the app")
+                    Text("Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. Use the eye beside a hidden amount to see it for a moment. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.")
+                        .font(.footnote).foregroundStyle(Color.secondary)
+                }
+            }
             Toggle(isOn: $usageCounts) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Count this copy as in use")
@@ -454,7 +465,7 @@ struct SettingsView: View {
             do {
                 let data = try await store.exportData()
                 export = LibraryExport(file: TextFile(data: data), type: .json, name: "UrBudget-\(Dates.today).json", done: String(localized: "Backup exported"))
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
                 // A backup that can't be made says why, as the other exports do.
                 self.error = BudgetStore.readable(error)
@@ -470,7 +481,7 @@ struct SettingsView: View {
                 let csv = try await make()
                 let (name, done) = file()
                 export = LibraryExport(file: TextFile(data: Data(csv.string.utf8)), type: .commaSeparatedText, name: name, done: done)
-                exporting = true
+                RealValuesRequest.ask(.export, into: $realValues) { exporting = true }
             } catch {
                 self.error = BudgetStore.readable(error)
             }
