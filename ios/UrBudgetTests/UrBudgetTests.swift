@@ -76,10 +76,11 @@ final class MoneyTests: XCTestCase {
         defer { Money.configure(budget: ["currency": "SAR"]) }
         Money.configure(budget: ["currency": "VND", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]])
         let dong = Money.currencySymbol("VND")
-        XCTAssertEqual(money(-2_500_000, "VND"), "-25.000 \(dong)")
-        XCTAssertEqual(money(0, "VND"), "0 \(dong)")
-        XCTAssertEqual(money(2_500_050, "VND"), "25.000,50 \(dong)")
-        XCTAssertEqual(money(2_500_000, "USD"), "25.000,00 $")
+        // A6-F15: a no-break space keeps the symbol with its amount.
+        XCTAssertEqual(money(-2_500_000, "VND"), "-25.000\u{00A0}\(dong)")
+        XCTAssertEqual(money(0, "VND"), "0\u{00A0}\(dong)")
+        XCTAssertEqual(money(2_500_050, "VND"), "25.000,50\u{00A0}\(dong)")
+        XCTAssertEqual(money(2_500_000, "USD"), "25.000,00\u{00A0}$")
         XCTAssertEqual(Money.editable(-2_500_000), "-25000")
         XCTAssertEqual(Money.editable(500, isRate: true), "5,00")
         for amount: Int64 in [0, 1, -5, -2_500_000, 2_500_050, 1_000_000_000_000] {
@@ -100,9 +101,10 @@ final class MoneyTests: XCTestCase {
     func testFormatsAndParsesInTheBudgetsFormat() throws {
         Money.configure(budget: ["currency": "USD"])
         XCTAssertEqual(money(123_456, "USD"), "$1,234.56")
-        XCTAssertEqual(money(-5, "USD"), "-$0.05")
+        // A6-F59: a word joiner keeps the minus with the symbol after it.
+        XCTAssertEqual(money(-5, "USD"), "-\u{2060}$0.05")
         Money.configure(budget: ["currency": "SAR"])
-        XCTAssertEqual(money(123_456, "SAR"), "1,234.56 SAR")
+        XCTAssertEqual(money(123_456, "SAR"), "1,234.56\u{00A0}SAR")
         XCTAssertEqual(try Money.parse("1,234.5"), 123_450)
         XCTAssertEqual(try Money.parse("-12"), -1200)
         XCTAssertThrowsError(try Money.parse("12.345"))
@@ -112,7 +114,7 @@ final class MoneyTests: XCTestCase {
 
     func testDecimalCommaBudgets() throws {
         Money.configure(budget: ["currency": "EUR", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]])
-        XCTAssertEqual(money(123_456, "EUR"), "1.234,56 €")
+        XCTAssertEqual(money(123_456, "EUR"), "1.234,56\u{00A0}€")
         XCTAssertEqual(try Money.parse("1.234,56"), 123_456)
         Money.configure(budget: ["currency": "SAR"])
     }

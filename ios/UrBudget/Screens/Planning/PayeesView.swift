@@ -408,7 +408,7 @@ private struct PayeeEditor: View {
         let account = store.budget?.row("accounts", id: line.accountId)?.text("name")
         let category: String? = line.splits > 1 ? String(localized: "Split (\(line.splits))", locale: .app)
             : line.unassigned ? String(localized: "Unassigned")
-            : line.categoryId.isEmpty ? String(localized: "No category") : planningCategoryName(store.budget, line.categoryId)
+            : line.categoryId.isEmpty ? String(localized: "No category") : line.categoryPath ?? planningCategoryName(store.budget, line.categoryId)
         return HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(Money.date(line.date)).foregroundStyle(Color.primary)
@@ -913,5 +913,5 @@ func planningPairName(_ budget: JSON?, _ record: JSON) -> String? {
     guard let parent = planningCategoryName(budget, record.text("categoryId")) else { return nil }
     let child = record.text("subcategoryId")
     guard !child.isEmpty, let budget, let name = SubcategoryIndex(budget: budget).get(child)?.name else { return parent }
-    return "\(parent) › \(name)"
+    return subcategoryPath(parent, name)
 }

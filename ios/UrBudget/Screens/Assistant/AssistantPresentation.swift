@@ -618,6 +618,8 @@ enum AssistantNotice {
 enum AssistantExport {
     /// The conversation as Markdown, proposals written out with their rows (Android's conversationMarkdown).
     static func conversationMarkdown(_ thread: JSON, currency: String) -> String {
+        // A file's amounts with ordinary spaces, as typed: the screen's no-break joins are for wrapping.
+        let amount = { (cents: Int64) in CurrencyText.plain(exactMoney(cents, currency)) }
         var out = "# \(thread.text("title"))\n\n"
         for entry in thread.rows("entries") {
             if entry.text("kind") == "proposal" {
@@ -627,14 +629,14 @@ enum AssistantExport {
                 let card = proposal["card"]
                 if card.isObject {
                     for stat in card.rows("stats") {
-                        let value = stat["amount"].isNull ? stat.text("text") : exactMoney(stat.long("amount"), currency)
+                        let value = stat["amount"].isNull ? stat.text("text") : amount(stat.long("amount"))
                         out += "- \(stat.text("label")): \(value)\n"
                     }
                     for row in card.rows("rows") + (card["total"].isObject ? [card["total"]] : []) {
                         out += "- \(row.text("label")): \(row.text("detail"))"
-                        if row.has("amount") { out += " \(exactMoney(row.long("amount"), currency))" }
+                        if row.has("amount") { out += " \(amount(row.long("amount")))" }
                         if row.has("before") && row.has("after") {
-                            out += " (\(exactMoney(row.long("before"), currency)) → \(exactMoney(row.long("after"), currency)))"
+                            out += " (\(amount(row.long("before"))) → \(amount(row.long("after"))))"
                         }
                         if !row.text("badge").trimmingCharacters(in: .whitespaces).isEmpty { out += " · \(row.text("badge"))" }
                         out += "\n"

@@ -348,6 +348,8 @@ struct PayeeRecent: Identifiable {
     var categoryId: String
     var unassigned: Bool
     var amount: Int64
+    /// Its one line's category with any subcategory ("Groceries › Produce"), as the register names it.
+    var categoryPath: String? = nil
 }
 
 /// A payee's page: how many transactions, their total, and the latest six (PayeeIndex.kt's payeeDetail).
@@ -362,11 +364,13 @@ struct PayeeDetail {
         total = matching.reduce(0) { $0 + $1.long("amount") }
         let newest = matching.sorted { ($0.text("date"), $0.text("createdAt")) > ($1.text("date"), $1.text("createdAt")) }
         let uncategorized = Uncategorized(budget: budget)
+        let subcategories = SubcategoryIndex(budget: budget)
         recent = newest.prefix(limit).enumerated().map { index, t in
             let splits = t.rows("splits")
             return PayeeRecent(id: t.text("id").isEmpty ? "\(index):\(t.text("date"))" : t.text("id"), transaction: t, date: t.text("date"),
                                accountId: t.text("accountId"), splits: splits.count, categoryId: splits.first?.text("categoryId") ?? "",
-                               unassigned: splits.first.map { uncategorized.unassigned(t, $0) } ?? false, amount: t.long("amount"))
+                               unassigned: splits.first.map { uncategorized.unassigned(t, $0) } ?? false, amount: t.long("amount"),
+                               categoryPath: splits.count == 1 ? subcategories.lineName(transaction: t, line: splits[0]) : nil)
         }
     }
 }

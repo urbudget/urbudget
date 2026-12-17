@@ -200,7 +200,7 @@ enum BankStatementText {
         let date = Money.date(refund.text("date"))
         guard var name = categories[category] else { return String(localized: "Refund of \(payee) · \(amount) on \(date)") }
         // The subcategory its purchases all have, under the same parent.
-        if let child = subcategories[refund.text("subcategoryId")], child.category == category { name += " › \(child.name)" }
+        if let child = subcategories[refund.text("subcategoryId")], child.category == category { name = subcategoryPath(name, child.name) }
         return String(localized: "Refund of \(payee) · \(amount) on \(date) · \(name)")
     }
 
