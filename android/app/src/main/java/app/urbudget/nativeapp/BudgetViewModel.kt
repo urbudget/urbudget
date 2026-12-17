@@ -138,6 +138,7 @@ class BudgetViewModel internal constructor(application: Application, private val
                         is SavedNotShown -> error.snapshot?.let { publish(it) }
                     }
                     // Saved is saved: nothing to retry, and no failure for an editor to keep its draft over.
+                    // The code is read from the raw message; the error says only the sentence after it.
                     operationFailureCode = EngineCodes.of(error.message)
                     // A coded refusal wrote nothing and asks for a fresh look: Retry would only send it again.
                     if (error is SavedNotShown || operationFailureCode != null) retryOperation = null
@@ -253,7 +254,8 @@ class BudgetViewModel internal constructor(application: Application, private val
         }
     }
 
-    fun notifyError(message: String) { mutableState.update { it.copy(error = message) } }
+    /** Says [message] in the model's error. A refusal's engine code is the code-reading logic's, never the person's ([EngineCodes]). */
+    fun notifyError(message: String) { mutableState.update { it.copy(error = EngineCodes.readable(message)) } }
     /** A service called outside this model (Account & sync's own calls) has replaced the budget's content whole: what's published next is new. */
     fun replacedElsewhere() { replacing.set(true); refresh() }
     /** A service called outside this model (an assistant's card applied or taken back) has changed the budget, as a change made here does. */
@@ -337,7 +339,7 @@ class BudgetViewModel internal constructor(application: Application, private val
         val read = runCatching { repository.exportBudget() ?: error(Words[R.string.backup_save_failed]) }
         viewModelScope.launch(Dispatchers.IO) {
             val failure = read.mapCatching(write).exceptionOrNull()
-            mutableState.update { it.copy(exported = failure == null, exportFailure = failure?.let { failed -> failed.message ?: Words[R.string.backup_save_failed] }) }
+            mutableState.update { it.copy(exported = failure == null, exportFailure = failure?.let { failed -> failed.message?.let(EngineCodes::readable) ?: Words[R.string.backup_save_failed] }) }
         }
     }
     fun exportSaid() { mutableState.update { it.copy(exported = false) } }

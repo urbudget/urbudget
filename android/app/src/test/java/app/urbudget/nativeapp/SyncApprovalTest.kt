@@ -198,6 +198,9 @@ class SyncApprovalTest {
         // A sync that stopped says why in the engine's words, and plainly when it gave none.
         assertEquals("The server is busy.", syncLineText(synced("""{"state":"error","message":"The server is busy.","budgets":[]}"""), now))
         assertEquals("The last sync didn’t finish.", syncLineText(synced("""{"state":"error","message":null,"budgets":[]}"""), now))
+        // A2-F5: a failure kept as it was refused says only its sentence, never the code before it.
+        assertEquals("This device syncs under a new identity now.",
+            syncLineText(synced("""{"state":"error","message":"INSTALLATION_REPLACED: This device syncs under a new identity now.","budgets":[]}"""), now))
         assertNull("a sync that failed isn't when it last synced", lastSyncedAt(synced("""{"at":"2026-11-24T11:58:00+00:00","state":"error","budgets":[]}""")))
     }
 
@@ -225,6 +228,7 @@ class SyncApprovalTest {
         assertEquals("Kept only on this phone.", sentence("local_only"))
         assertEquals("It couldn’t sync.", sentence("error"))
         assertEquals("The file is damaged.", sentence("error", "The file is damaged."))
+        assertEquals("the engine's sentence, without its code", "The budget changed since it was read.", sentence("error", "CONFLICT: The budget changed since it was read."))
         assertEquals("In your account, but not on this phone.", sentence("cloud_only"))
         // A kept copy is worded here: the engine's sentence for it says how sync works.
         assertEquals("A copy kept on this phone. Recover it from the Budget library if you need what’s in it.",
