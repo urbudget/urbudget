@@ -15,6 +15,7 @@ Every implementation agent follows these rules. The lead (the coordinating sessi
 ## Your checkout
 
 - You work in your own git worktree on your own branch, created from `claude/release-2026-12-integration`. Commit there. **Never push, never merge other branches, never touch the main checkout at `/Users/ahmedhoranieh/Documents/projects/urbudget` except to copy caches from it.**
+- **Wave 2 and later:** your prompt names the integration commit you must start from. If `git merge-base --is-ancestor <commit> HEAD` fails, run `git merge --ff-only <commit>` first (your fresh worktree has nothing to lose). Merge `claude/release-2026-12-integration` into your branch again only when the lead tells you to.
 - Seed build caches before the first build with APFS clones (seconds instead of minutes):
 
   ```sh
@@ -22,12 +23,16 @@ Every implementation agent follows these rules. The lead (the coordinating sessi
   mkdir -p crates/target && cp -c -R $MAIN/crates/target/debug crates/target/ 2>/dev/null
   cp -c -R $MAIN/desktop/node_modules desktop/ 2>/dev/null
   cp -c -R $MAIN/node_modules . 2>/dev/null; cp -c -R $MAIN/web/node_modules web/ 2>/dev/null
+  # Tauri adapter check only:
+  mkdir -p desktop/src-tauri && cp -c -R $MAIN/desktop/src-tauri/target desktop/src-tauri/ 2>/dev/null
   # iOS or Android builds only:
   cp -c -R $MAIN/crates/target/aarch64-apple-ios-sim crates/target/ 2>/dev/null
   mkdir -p android/app/build && cp -c -R $MAIN/android/app/build/rust-target android/app/build/ 2>/dev/null
   ```
 
 - Disk is shared by many agents. Use `CARGO_INCREMENTAL=0` and `CARGO_BUILD_JOBS=4`. Keep iOS derived data inside your worktree (`-derivedDataPath build/dd`). Delete nothing outside your worktree.
+- **Disk is tight** (about 20 GB free for every agent together). Always seed caches by cloning (above), never by building from scratch. Build only the platforms you changed. Run `df -h ~` before an iOS, Android or Tauri build: under 6 GB free, don't start it; finish what you can, commit, and say in your report which suites you could not run and why.
+- **When you have finished** (final commit and report written), delete your build outputs and your simulator: `rm -rf crates/target desktop/src-tauri/target android/app/build android/.gradle build desktop/node_modules node_modules web/node_modules` and `xcrun simctl delete <your sim id>`. The lead rebuilds after merging. If the lead later asks you for fixes, seed the caches again.
 - Commit in logical steps. Name the Request in the message (see the tracker's Requests table) and end every message with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Do not spawn further agents except read-only `Explore` searches.
 
