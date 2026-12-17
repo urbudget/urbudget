@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { EditReviewDialog, genericLine, impactLines, needsReview, protectsReconciled, useNotSavedMessage, type Review } from "./EditReview";
+import { EditReviewDialog, genericLine, impactLines, needsReview, protectsReconciled, ReviewDeclined, useNotSavedMessage, type Review } from "./EditReview";
+import { errorText } from "./format";
+import { setPref } from "./prefs";
 import { ToastProvider } from "./ui";
 import type { Budget } from "./types";
 
@@ -92,6 +94,39 @@ it("says what an account change touches, with lines it doesn't know yet shown pl
   expect(impactLines({ paymentCategoryAdded: false, loanCapableBefore: false, loanCapableAfter: false, loanTerms: false, schedules: [] }, budget)).toEqual([]);
   expect(genericLine("loanPlanChanged", true)).toBe("Loan plan changed");
   expect(genericLine("nothing", false)).toBeNull();
+});
+
+it("counts the loan payoff plans an account change touches in a sentence, and lists names the language's way (A6-F13, A6-F14)", () => {
+  const budget = { schedules: [{ id: "s1", transaction: { payee: "Rent" } }, { id: "s2", transaction: { payee: "Gym" } }] } as unknown as Budget;
+  const effect = (id: string) => ({ loanAccountId: id, role: "source", schedule: "pause", needsSource: true });
+  const impact = { paymentCategoryAdded: false, loanCapableBefore: false, loanCapableAfter: false, loanTerms: false, schedules: ["s1", "s2"] };
+  expect(impactLines({ ...impact, loans: [effect("a"), effect("b"), effect("c")] }, budget)).toEqual([
+    "Scheduled transactions that use this account stay as they are: Rent, Gym.",
+    "3 loan payoff plans use this account.",
+  ]);
+  expect(impactLines({ ...impact, schedules: [], loans: [effect("a")] }, budget)).toEqual(["1 loan payoff plan uses this account."]);
+  expect(impactLines({ ...impact, schedules: [], loans: [] }, budget)).toEqual([]);
+  setPref("language", "ar");
+  try {
+    // Arabic joins names with its own comma.
+    expect(impactLines(impact, budget)[0]).toContain("Rent، Gym");
+  } finally {
+    setPref("language", "system");
+  }
+});
+
+it("shows nothing as an error for a change declined at its review: its own message says so (A6-F29)", async () => {
+  expect(errorText(new ReviewDeclined("later"))).toBe("");
+  const { AccountForm } = await import("./forms");
+  const cash = { id: "cash", name: "Cash", kind: "cash" as const, accountType: "cash", openingBalance: 30000, archived: false };
+  const budget = { schemaVersion: 2, accounts: [cash], categories: [], transactions: [], assignments: [], name: "B", currency: "SAR" } as unknown as Budget;
+  const save = vi.fn(() => Promise.reject(new ReviewDeclined("later")));
+  render(<ToastProvider><AccountForm initial={cash} budget={budget} close={() => {}} save={save} /></ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Update account" }));
+  await act(async () => {});
+  expect(save).toHaveBeenCalled();
+  expect(screen.queryByText("Not saved.")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 it("turns on asking before reconciled entries change in the account's settings (F05)", async () => {

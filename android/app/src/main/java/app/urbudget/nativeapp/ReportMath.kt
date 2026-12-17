@@ -331,6 +331,8 @@ class ReportBudget(
     val earliestMonth: String,
     /** The accounts something fills with holdings. */
     val holdings: Set<String> = emptySet(),
+    /** Each transfer schedule's two accounts (its own, the other), by schedule id: a scheduled transfer's name. */
+    val scheduleTransfers: Map<String, Pair<String, String>> = emptyMap(),
 ) {
     val accountsById: Map<String, ReportAccount> = accounts.associateBy { it.id }
     /** The spending-without-a-category group's name, in the language these reports were built in. */
@@ -376,7 +378,11 @@ fun parseReportBudget(budget: JSONObject, today: LocalDate): ReportBudget {
     budget.optJSONArray("transactions")?.let { a ->
         for (i in 0 until a.length()) { val date = a.optJSONObject(i)?.str("date").orEmpty(); if (date.isNotEmpty() && date < earliest) earliest = date }
     }
-    return ReportBudget(budget.str("currency"), accounts, categories, groupOf, nameOf, spending.toList(), earliest.take(7), holdingAccountIds(budget))
+    val transfers = budget.list("schedules").mapNotNull { s ->
+        val t = s.optJSONObject("transaction") ?: return@mapNotNull null
+        t.str("transferAccountId").takeIf { it.isNotBlank() }?.let { s.str("id") to (t.str("accountId") to it) }
+    }.toMap()
+    return ReportBudget(budget.str("currency"), accounts, categories, groupOf, nameOf, spending.toList(), earliest.take(7), holdingAccountIds(budget), transfers)
 }
 
 
@@ -2909,11 +2915,16 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
         LineSeries("known", knownOnly, 1, plan.knownLine.map { it.toDouble() }, dashed = true),
     ), fmt, { compactMoney(it) }, ctx.axisUnit,
         xTick = { d, i -> if (i == 0) plainTick(Words[R.string.report_today]) else if (d.endsWith("-01")) plainTick(monthAbbrev(d)) else null }, title = { Money.date(it) })
+    // A scheduled transfer with no payee is named as the register names it, "Transfer: Auto Loan", in
+    // Coming up and Due now alike: the engine names the other side only when it's in the budget (A6-F51).
+    fun transferName(scheduleId: String?, accountId: String): String? = scheduleId?.let { ctx.scheduleTransfers[it] }?.let { (own, other) ->
+        Words[R.string.transfer_to_account, ctx.accountName(if (other == accountId) own else other)]
+    }
     val rows = plan.items.mapIndexed { i, item ->
         val e = item.event
         val p = item.planned
         val (title, other) = if (e != null) {
-            val payee = e.payee.ifEmpty { Words[R.string.payee_none] }
+            val payee = e.payee.ifEmpty { transferName(e.scheduleId, e.accountId) ?: Words[R.string.payee_none] }
             (if (e.scheduleId == null) Words[R.string.report_entered_suffix, payee] else payee) to
                 listOf(ctx.accountName(e.accountId), if (e.peerId != null) Words[R.string.transfer_to_account, ctx.accountName(e.peerId)]
                     else if (e.categoryId != null) categoryName[e.categoryId].orEmpty() else if (e.needsCategory) ctx.needsCategory else Words[R.string.category_unassigned])
@@ -2931,7 +2942,8 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, accounts: Set<String>, m
     }
     // Due now, as the engine scoped it to the accounts asked for (either side of a transfer).
     val dueNow = data.dueNow.map { d ->
-        ForecastDueRow("${d.kind}:${d.scheduleId ?: d.loanAccountId}:${d.dueDate}", d.payee.ifEmpty { if (d.kind == "loan") ctx.accountName(d.loanAccountId) else categoryName[d.categoryId].orEmpty() }
+        ForecastDueRow("${d.kind}:${d.scheduleId ?: d.loanAccountId}:${d.dueDate}", d.payee.ifEmpty {
+                if (d.kind == "loan") ctx.accountName(d.loanAccountId) else transferName(d.scheduleId, d.accountId) ?: categoryName[d.categoryId].orEmpty() }
             .ifEmpty { Words[R.string.payee_none] }, dueLabel(d.dueDate, d.count), ctx.money(d.amount), d.amount >= 0,
             when { d.date != null -> Words[R.string.forecast_counted_on, Money.date(d.date)]; d.amount > 0 -> Words[R.string.forecast_not_counted_income]; else -> Words[R.string.forecast_not_counted_today] })
     }

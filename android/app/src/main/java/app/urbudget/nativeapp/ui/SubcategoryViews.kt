@@ -84,15 +84,18 @@ internal fun CategoryAndChildrenSheet(budget: JSONObject, summary: JSONObject?, 
         }
     }
     val q = search.trim().lowercase()
+    // While any row can list its subcategories, every row keeps the room of that button, so the
+    // pills and ticks stay in one column (A6-F18).
+    val slot = q.isEmpty() && groups.any { g -> g.entries.any { it.children.isNotEmpty() } }
     UrSheet(onDismiss) {
         SheetHeader(title, onDismiss, null, null)
         SearchField(search, { search = it }, stringResource(R.string.category_search), Modifier.padding(horizontal = Gutter))
         LazyColumn(Modifier.fillMaxWidth().height(screenHeight() * .66f).testTag("category-picker"), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
             if (top != null && q.isEmpty()) item(key = "top") { top() }
             if (includeUnassigned && q.isEmpty()) item(key = "unassigned") {
-                ChoiceRow(stringResource(R.string.category_unassigned), stringResource(R.string.unassigned_available_to_assign), summary?.optLong("readyToAssign"), null, currency, selected == Unassigned) { onPick(Unassigned) }
+                ChoiceRow(stringResource(R.string.category_unassigned), stringResource(R.string.unassigned_available_to_assign), summary?.optLong("readyToAssign"), null, currency, selected == Unassigned, slot = slot) { onPick(Unassigned) }
             }
-            if (includeUncategorized && q.isEmpty()) item(key = "uncategorized") { ChoiceRow(stringResource(R.string.category_uncategorized), null, null, null, currency, selected == "") { onPick("") } }
+            if (includeUncategorized && q.isEmpty()) item(key = "uncategorized") { ChoiceRow(stringResource(R.string.category_uncategorized), null, null, null, currency, selected == "", slot = slot) { onPick("") } }
             var any = false
             groups.forEach { group ->
                 val shown = if (q.isEmpty()) group.entries else group.entries.filter { q in it.search || it.children.any { c -> q in c.search } }
@@ -107,7 +110,7 @@ internal fun CategoryAndChildrenSheet(budget: JSONObject, summary: JSONObject?, 
                     if (!searching || q in entry.search) item(key = "c:${entry.id}", contentType = "category") {
                         val open = entry.id in opened
                         ChoiceRow(entry.name, null, entry.available, entry.status, currency, selected == entry.id && !holds,
-                            count = if (searching) 0 else entry.children.size, open = open, toggle = { opened = if (open) opened - entry.id else opened + entry.id }) { onPick(entry.id) }
+                            count = if (searching) 0 else entry.children.size, open = open, toggle = { opened = if (open) opened - entry.id else opened + entry.id }, slot = slot) { onPick(entry.id) }
                     }
                     val listed = when {
                         searching -> entry.children.filter { q in it.search }
@@ -119,7 +122,7 @@ internal fun CategoryAndChildrenSheet(budget: JSONObject, summary: JSONObject?, 
                         // its category's Available as the category's.
                         ChoiceRow(if (searching) child.path else child.name, if (child.sub.archived) stringResource(R.string.subcategory_archived) else null,
                             if (searching) entry.available else null, entry.status, currency, holds && child.sub.id == own?.id,
-                            nested = !searching, spoken = child.path, amountOwner = entry.name) { children.pick(entry.id, child.sub.id) }
+                            nested = !searching, spoken = child.path, amountOwner = entry.name, slot = slot) { children.pick(entry.id, child.sub.id) }
                     }
                 }
             }
@@ -131,13 +134,14 @@ internal fun CategoryAndChildrenSheet(budget: JSONObject, summary: JSONObject?, 
 /** One choice in the list: a category (with the button that lists its subcategories when it has any) or a subcategory. */
 @Composable
 private fun ChoiceRow(name: String, detail: String?, available: Long?, status: String?, currency: String, chosen: Boolean, count: Int = 0, open: Boolean = false,
-                      toggle: (() -> Unit)? = null, nested: Boolean = false, spoken: String? = null, amountOwner: String? = null, pick: () -> Unit) {
+                      toggle: (() -> Unit)? = null, nested: Boolean = false, spoken: String? = null, amountOwner: String? = null, slot: Boolean = false, pick: () -> Unit) {
+    val expands = toggle != null && count > 0
     val countText = if (count > 0) Words.count(R.plurals.subcategory_count, count.toLong()) else null
     // A subcategory says all of itself in one description (its pill's figure is its category's).
     val description = spoken?.let { childSpoken(it, detail, amountOwner, available, currency) }
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clickable(onClick = pick).heightIn(min = 54.dp)
-            .padding(start = if (nested) 40.dp else 20.dp, end = if (toggle != null && count > 0) 0.dp else 20.dp, top = 8.dp, bottom = 8.dp)
+            .padding(start = if (nested) 40.dp else 20.dp, end = if (expands || slot) 0.dp else 20.dp, top = 8.dp, bottom = 8.dp)
             .semantics(mergeDescendants = true) {
                 description?.let { contentDescription = it }
                 if (countText != null) stateDescription = countText
@@ -155,12 +159,12 @@ private fun ChoiceRow(name: String, detail: String?, available: Long?, status: S
                 AvailablePill(available, currency, status ?: if (available < 0) "negative" else if (available > 0) "positive" else "zero", pill)
             }
         }
-        if (toggle != null && count > 0) {
+        if (expands) {
             val label = stringResource(if (open) R.string.subcategory_hide else R.string.subcategory_show, name)
-            IconButton(toggle, Modifier.padding(end = 4.dp).size(48.dp).testTag("subcategories-toggle")) {
+            IconButton(toggle!!, Modifier.padding(end = 4.dp).size(48.dp).testTag("subcategories-toggle")) {
                 Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, label, tint = ur.muted)
             }
-        }
+        } else if (slot) Spacer(Modifier.width(52.dp))
     }
 }
 
@@ -284,7 +288,8 @@ private fun newSubcategoryId() = "sc-${UUID.randomUUID()}"
 private fun SubcategoryLine(name: String, s: Subcategory, divider: Boolean, rename: (() -> Unit)?, archive: () -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(Money.own(name), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Every word of a long name, as the person wrote it.
+            Text(Money.own(name), Modifier.weight(1f).padding(vertical = 10.dp), style = MaterialTheme.typography.bodyLarge, color = ur.text)
             if (rename != null) IconButton(rename, Modifier.size(48.dp)) { Icon(Icons.Outlined.Edit, stringResource(R.string.subcategory_rename, name), tint = ur.text2) }
             IconButton(archive, Modifier.size(48.dp)) {
                 if (s.archived) Icon(Icons.Outlined.Unarchive, stringResource(R.string.subcategory_restore, name), tint = ur.text2)

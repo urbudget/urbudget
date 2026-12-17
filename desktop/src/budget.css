@@ -1001,11 +1001,12 @@ button.available:hover {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-/* Inspector: summary, quick assign, recent changes */
+/* Inspector: summary, quick assign, recent changes, subcategories (A6-F80) */
 .quick-assign h3,
 .month-cost h3,
 .recent-moves h3,
-.target-editor h3 {
+.target-editor h3,
+.subcategory-manager h3 {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1329,11 +1330,19 @@ button.available:hover {
 }
 .qa-tr {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px 84px 116px;
+  grid-template-columns: minmax(0, 1fr) 170px 84px 116px;
   align-items: center;
   gap: 10px;
   padding: 6px 12px;
   font-size: 12.5px;
+}
+/* An amount never splits from its currency code or sign across lines (A6-F15). */
+.qa-change span,
+.qa-tr > .num {
+  white-space: nowrap;
+}
+.qa-tr > .qa-change {
+  white-space: normal;
 }
 .qa-th {
   border-bottom: 1px solid var(--border);
@@ -1636,12 +1645,26 @@ button.available:hover {
   vertical-align: -3px;
 }
 
-/* The Activity popover's Spending by subcategory (Request 35): rows chosen like tabs. */
+/* The Activity popover's Spending by subcategory (Request 35): rows chosen like tabs. It keeps
+   its height above the transactions, which take what's left of the popover and scroll (A6-F2);
+   a long list of subcategories scrolls on its own. */
 .activity-spending {
   display: flex;
+  flex: none;
   flex-direction: column;
   min-height: 36px;
+  max-height: 216px;
+  overflow-y: auto;
   border-bottom: 1px solid var(--border);
+}
+.activity-popover > .activity-head,
+.activity-popover > .activity-foot,
+.activity-popover > .activity-empty {
+  flex: none;
+}
+.activity-popover > .activity-list {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .activity-spending p {
   margin: 0;
@@ -1679,4 +1702,54 @@ button.available:hover {
 }
 .activity-spending-note {
   font-size: 12px;
+}
+
+/* ---------- Delete category (CategoryReplacement.tsx) ---------- */
+/* Keep as a subcategory, and a loan plan's funding: boxed as the account form's Loan details are,
+   clear of the figures under them (A6-F33). */
+.replace-category :is(.replace-keep, .replace-loans) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.replace-category :is(.replace-keep, .replace-loans) > legend {
+  padding: 0 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.replace-category :is(.replace-keep, .replace-loans) :is(.help, label) {
+  margin: 0;
+}
+/* The figures in a rounded box, as Quick assign's are; the row names read as the first column,
+   not as headings, and wrap when a language needs more room (A6-F32). */
+.replace-figures {
+  margin: 0 0 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.replace-figures table {
+  margin: 0;
+}
+.replace-figures tbody th {
+  padding: 6px 10px;
+  background: none;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+}
+.replace-figures tbody tr:last-child th {
+  border-bottom: none;
+}
+.replace-figures tbody tr:hover th {
+  background: var(--hover);
 }

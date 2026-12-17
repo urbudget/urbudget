@@ -34,7 +34,7 @@ class MoneyTest {
     @Test fun desktopNumberPreferencesRoundTripWithoutAmbiguousSeparators() {
         Money.configure(JSONObject().put("currency", "EUR").put("dateFormat", "dmy").put("numberFormat", JSONObject().put("decimal", ",").put("group", ".").put("symbol", "after")))
         assertEquals(-123456L, Money.parse("-1.234,56"))
-        assertEquals("-1.234,56 €", Money.format(-123456, "EUR"))
+        assertEquals("-1.234,56\u00A0€", Money.format(-123456, "EUR"))
         assertEquals("-1234,56", Money.editable(-123456))
         assertEquals("15/10/2026", Money.date("2026-10-15"))
         assertThrows(IllegalArgumentException::class.java) { Money.parse("1,234.56") }
@@ -48,21 +48,21 @@ class MoneyTest {
             assertEquals("\u2066-12.00\u2069", Money.own("\u2066-12.00\u2069"))
             assertEquals("", Money.own(""))
             assertEquals("\u2068Checking\u2069 · البقالة · \u20681,234.56\u2069", Money.joined(listOf("Checking", "البقالة", "1,234.56")))
-            assertEquals("\u2066-12.00 SAR\u2069", Money.format(-1200, "SAR"))
-            assertEquals("\u2066+12.00 SAR\u2069", Money.signed(1200, "SAR"))
-            assertEquals(-1200L, Money.parse(Money.format(-1200, "SAR").removeSuffix(" SAR\u2069") + "\u2069"))
+            assertEquals("\u2066-12.00\u00A0SAR\u2069", Money.format(-1200, "SAR"))
+            assertEquals("\u2066+12.00\u00A0SAR\u2069", Money.signed(1200, "SAR"))
+            assertEquals(-1200L, Money.parse(Money.format(-1200, "SAR").removeSuffix("\u00A0SAR\u2069") + "\u2069"))
             assertEquals("15 أكتوبر 2026", java.time.LocalDate.of(2026, 10, 15).format(Money.pattern("d MMMM yyyy")))
         } finally {
             Money.useInterface(java.util.Locale.ENGLISH, false)
         }
         assertEquals("Car (2024)", Money.own("Car (2024)"))
-        assertEquals("-12.00 SAR", Money.format(-1200, "SAR"))
+        assertEquals("-12.00\u00A0SAR", Money.format(-1200, "SAR"))
     }
     @Test fun beforeThereIsABudgetAmountsAreWrittenAsTheNewOneWillWriteThem() {
         // The first screen's lesson: no budget is open, so the default would say "800.00 $".
         assertEquals("$800.00", Money.format(80000, "USD", Money.starting("USD", java.util.Locale.US)))
         assertEquals("€1.000,00", Money.format(100000, "EUR", Money.starting("EUR", java.util.Locale.GERMANY)))
-        assertEquals("800.00 SAR", Money.format(80000, "SAR", Money.starting("SAR", java.util.Locale.US)))
+        assertEquals("800.00\u00A0SAR", Money.format(80000, "SAR", Money.starting("SAR", java.util.Locale.US)))
         Money.configure(JSONObject().put("currency", "USD").put("numberFormat", JSONObject().put("decimal", ".").put("group", ",")))
         assertEquals(Money.format(80000, "USD"), Money.format(80000, "USD", Money.starting("USD", java.util.Locale.US)))
     }
@@ -101,9 +101,32 @@ class MoneyTest {
         assertEquals("-0.01", Money.format(-1, "USD"))
         assertEquals("-92,233,720,368,547,758.08", Money.format(Long.MIN_VALUE, "USD"))
         Money.configure(JSONObject().put("currency", "EUR").put("dateFormat", "dmmmy").put("numberFormat", JSONObject().put("decimal", ",").put("group", " ").put("symbol", "after")))
-        assertEquals("1 234,56 €", Money.format(123456, "EUR"))
+        assertEquals("1 234,56\u00A0€", Money.format(123456, "EUR"))
         assertEquals(123456L, Money.parse("1 234,56"))
         assertEquals("15 Oct 2026", Money.date("2026-10-15"))
         assertEquals("not-a-date", Money.date("not-a-date"))
+    }
+
+    /** Review 6 (A6-F15): an amount and its code or symbol never part at a line's end. */
+    @Test fun anAmountKeepsItsCodeOnItsLine() {
+        assertEquals("12.00\u00A0SAR", Money.format(1200, "SAR"))
+        assertEquals("+12.00\u00A0SAR", Money.signed(1200, "SAR"))
+        Money.configure(JSONObject().put("currency", "SAR").put("numberFormat", JSONObject().put("decimal", ".").put("group", ",").put("symbol", "before")))
+        assertEquals("SAR\u00A012.00", Money.format(1200, "SAR"))
+        assertEquals("$12.00", Money.format(1200, "USD"))
+    }
+
+    /** Review 6 (A6-F21): a date with an Arabic month keeps its own order; a date of figures stays one left-to-right run. */
+    @Test fun aDateWithAnArabicMonthReadsInItsOwnDirection() {
+        try {
+            Money.useInterface(java.util.Locale.forLanguageTag("ar"), true)
+            assertEquals("\u20681 ديسمبر 2026\u2069", Money.dated("1 ديسمبر 2026"))
+            assertEquals("\u206612/05/2026\u2069", Money.dated("12/05/2026"))
+            Money.configure(JSONObject().put("currency", "SAR").put("dateFormat", "dmmmy"))
+            assertTrue(Money.date("2026-12-01").startsWith("\u2068"))
+        } finally {
+            Money.useInterface(java.util.Locale.ENGLISH, false)
+        }
+        assertEquals("1 Dec 2026", Money.dated("1 Dec 2026"))
     }
 }

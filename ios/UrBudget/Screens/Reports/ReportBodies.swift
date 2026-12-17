@@ -1655,7 +1655,7 @@ struct ReportForecastBody: View {
                 ForEach(model.dueNow) { row in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title).lineLimit(1)
+                            Text(row.title).lineLimit(2)
                             Text(row.due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1)
                             Text(row.counted).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
                         }
@@ -1686,7 +1686,7 @@ struct ReportForecastBody: View {
                 ReportFold(rows: events) { row in
                     if let loan = row.loanAccountId {
                         // A planned loan payment opens its loan's payoff plan.
-                        Button { openingPlan = LoanEditor.planOf(loan) } label: { comingUp(row).contentShape(Rectangle()) }
+                        Button { openingPlan = LoanEditor.planOf(loan) } label: { comingUp(row, opens: true).contentShape(Rectangle()) }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens the loan's payoff plan")
                     } else {
@@ -1708,11 +1708,13 @@ struct ReportForecastBody: View {
         }
     }
 
-    /// A line of Coming up: what it is, when, the amount and the balance after it.
-    private func comingUp(_ row: ReportForecastRow) -> some View {
+    /// A line of Coming up: what it is, when, the amount and the balance after it. Its title takes
+    /// two lines ("Personal Loan · planned loan payment"); one that opens something has a chevron,
+    /// as the reports' other rows that open something do.
+    private func comingUp(_ row: ReportForecastRow, opens: Bool = false) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).lineLimit(1)
+                Text(row.title).lineLimit(2)
                 Text(amounts: row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)
                 // Money already due keeps its original date; the row is dated the day it's counted on.
                 if let due = row.due { Text(due).font(.footnote).foregroundStyle(Color.urWarning).lineLimit(1) }
@@ -1723,6 +1725,10 @@ struct ReportForecastBody: View {
                 Text(row.balance).font(.footnote).monospacedDigit().foregroundStyle(row.balanceNegative ? Color.urNegative : Color.secondary)
             }
             .lineLimit(1)
+            if opens {
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .accessibilityElement(children: .combine)
     }

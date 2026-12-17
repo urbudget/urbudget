@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,7 +123,7 @@ internal fun SectionTitle(title: String, subtitle: String? = null, action: (@Com
  * of the figures under it, which is [month] unless the page is still on the month it's leaving (Budget).
  */
 @Composable
-internal fun MonthSelector(month: String, onChange: (String) -> Unit, shown: String = month) {
+internal fun MonthSelector(month: String, onChange: (String) -> Unit, shown: String = month, style: TextStyle = MaterialTheme.typography.titleLarge) {
     var picking by remember { mutableStateOf(false) }
     // Abbreviated on screen ("Dec 2026"); read out in full.
     val full = monthLabel(shown)
@@ -130,7 +131,7 @@ internal fun MonthSelector(month: String, onChange: (String) -> Unit, shown: Str
         verticalAlignment = Alignment.CenterVertically) {
         // The next month slides in from the side its arrow is on (mirrored in Arabic); its name is the one
         // drawn from the first frame, in the same frame as its figures.
-        SlidingLabel(shortMonthLabel(shown), shown)
+        SlidingLabel(shortMonthLabel(shown), shown, style = style)
         Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.month_choose), Modifier.padding(start = 2.dp), tint = ur.text)
     }
     if (picking) MonthPickerSheet(month, { onChange(it); picking = false }) { picking = false }

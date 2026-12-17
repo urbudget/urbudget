@@ -136,6 +136,22 @@ internal fun Modifier.spokenAmounts(text: CharSequence?): Modifier =
     if (text != null && AmountPrivacy.hidden && text.contains(AmountPrivacy.MASK)) clearAndSetSemantics { contentDescription = app.urbudget.nativeapp.ui.spokenAmounts(text.toString()) }
     else this
 
+/**
+ * A before-and-after line ("••• → •••") with its arrows lifted to the masks' middle: a mask's bullets
+ * sit higher than digits do, so the arrow that lines up with figures sits low beside them. Text with
+ * no mask is left as it is.
+ */
+internal fun maskArrows(text: String): androidx.compose.ui.text.AnnotatedString =
+    if (AmountPrivacy.MASK !in text) androidx.compose.ui.text.AnnotatedString(text) else androidx.compose.ui.text.buildAnnotatedString {
+        append(text)
+        text.forEachIndexed { i, c ->
+            if (c == '→' || c == '←') addStyle(androidx.compose.ui.text.SpanStyle(baselineShift = androidx.compose.ui.text.style.BaselineShift(MaskArrowLift)), i, i + 1)
+        }
+    }
+
+/** How far an arrow beside masks is lifted, as a share of the font's ascent: about 3 dp at 16 sp. */
+internal const val MaskArrowLift = 0.2f
+
 /** Whether an amount field's text is a figure other than nothing or zero. */
 internal fun hasFigure(text: String): Boolean = text.isNotBlank() && runCatching { Money.parse(text) != 0L }.getOrDefault(true)
 

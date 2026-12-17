@@ -70,8 +70,12 @@ export type LoanRead = {
   asOfDate: string;
   basis: "plan" | "terms" | "preview";
   state: "ready" | "repair" | "unsupported";
+  /** The register's balance: what the saved rows leave owed. */
   balance: number;
+  /** What every screen calls "Owed": `balance` plus `estimatedCharges` (A6-F8). */
   owed: number;
+  /** Of `owed`: interest and fees of paid installments with no saved charge yet (what Needs a look asks about). */
+  estimatedCharges: number;
   estimate?: Estimate;
   unavailable?: Unavailable;
   firstOpen?: Installment;
@@ -90,6 +94,8 @@ export type LoanRead = {
     date: string;
     amount: number;
     applied: { installments: Record<string, [number, number]>; principal: number };
+    /** The interest and fees that come with it, saved with it: `owed` is the quote's, less `amount`, plus these. */
+    charges: number;
     reviews: Review[];
   };
   incomplete: boolean;
@@ -193,20 +199,53 @@ export type Reservation = {
   shortfall?: number;
   overdue: boolean;
 };
+/** Installments (or their transfer's occurrences) due before today and still open, funded as one
+ * (funding.rs `ArrearsReservation`): `total` is what's left of them. */
+export type ArrearsReservation = {
+  loanAccountId?: string;
+  scheduleId?: string;
+  earliest: string;
+  total: number;
+  reserved: number;
+  status: Reservation["status"];
+  shortfall?: number;
+};
+type Reservations = { items: Reservation[]; arrears?: ArrearsReservation[] };
 export function useLoanReservations(budget: Budget, accountId: string, plan: PayoffPlan | undefined) {
   const asOfDate = today();
   const [y, m] = asOfDate.split("-").map(Number);
   const through = new Date(Date.UTC(y, m + 2, 0)).toISOString().slice(0, 10);
   const on = !!plan?.fundFromCategory;
-  const page = usePageData<{ items: Reservation[] }>(
+  const page = usePageData<Reservations>(
     "fundingReservations",
     [accountId, through],
-    on ? (signal) => api.loanRead<{ items: Reservation[] }>(budget, "fundingReservations", { asOfDate, through }, signal) : null,
+    on ? (signal) => api.loanRead<Reservations>(budget, "fundingReservations", { asOfDate, through }, signal) : null,
     [budget, asOfDate],
   );
-  const mine = (r: Reservation) =>
-    r.key.kind === "loan" ? r.key.loanAccountId === accountId : !!plan?.linkedScheduleId && r.key.scheduleId === plan.linkedScheduleId;
-  return on && page.current && !page.error ? (page.data?.items ?? []).filter(mine) : [];
+  const linked = (scheduleId: string | undefined) => !!plan?.linkedScheduleId && scheduleId === plan.linkedScheduleId;
+  const mine = (r: Reservation) => (r.key.kind === "loan" ? r.key.loanAccountId === accountId : linked(r.key.scheduleId));
+  if (!on || !page.current || page.error) return { items: [], late: null };
+  // What's late, the loan's part and its transfer's together, as one line from the earliest (A6-F44).
+  const arrears = (page.data?.arrears ?? []).filter((a) => a.loanAccountId === accountId || linked(a.scheduleId));
+  const late: ArrearsReservation | null = arrears.length
+    ? {
+        earliest: arrears.map((a) => a.earliest).sort()[0],
+        total: arrears.reduce((n, a) => n + Math.abs(a.total), 0),
+        reserved: arrears.reduce((n, a) => n + a.reserved, 0),
+        status: arrears.some((a) => a.status === "short") ? "short" : arrears.some((a) => a.status === "unknown") ? "unknown" : "funded",
+        shortfall: arrears.reduce((n, a) => n + (a.shortfall ?? 0), 0),
+      }
+    : null;
+  return { items: (page.data?.items ?? []).filter(mine), late };
+}
+/** The late installments' line, in the set-aside list's words. */
+export function arrearsText(a: ArrearsReservation) {
+  const since = formatDate(a.earliest);
+  const amount = money(a.total);
+  if (a.status === "funded") return t("Late since {date}: {amount} set aside", { date: since, amount });
+  if (a.status === "short")
+    return t("Late since {date}: {short} short of {amount}", { date: since, short: money(a.shortfall || a.total - a.reserved), amount });
+  return t("Late since {date}: {amount}, not known yet", { date: since, amount });
 }
 export function reservationText(r: Reservation) {
   const due = formatDate(r.dueDate);
@@ -228,6 +267,14 @@ const UNAVAILABLE: Record<Unavailable, string> = {
   incomplete: msg("Some of this loan's history couldn't be read, so these figures may be off."),
 };
 export const unavailableText = (code: Unavailable) => t(UNAVAILABLE[code]);
+
+/**
+ * Why "Owed" is more than the register's balance (A6-F8): the estimated interest and fees of
+ * paid installments that have no saved charge yet. Empty when there are none.
+ */
+export function owedIncludesText(q: LoanRead | undefined) {
+  return q && q.estimatedCharges > 0 ? t("Includes {amount} of estimated interest and fees.", { amount: money(q.estimatedCharges) }) : "";
+}
 
 /** A charge or match that needs a look, in words. */
 export function repairText(r: Repair) {

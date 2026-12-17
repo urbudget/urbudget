@@ -74,14 +74,19 @@ object CategoryStatuses {
      * "120.00 needed by the 31st", "20.00 more needed by 1 October", "45.00 more needed this month",
      * "2,000.00 more needed eventually", or "Funded" / "Fully spent" once the month's target is met.
      */
-    fun targetWords(category: JSONObject, summary: JSONObject?, state: CategoryStatus, monthFirst: Boolean): TargetWords? {
+    fun targetWords(category: JSONObject, summary: JSONObject?, state: CategoryStatus, monthFirst: Boolean,
+                    today: String = LocalDate.now().toString()): TargetWords? {
         val s = summary ?: JSONObject()
         val available = s.long("available")
         if (state.status == "underfunded") {
             val due = if (state.indicator == "scheduled") null else s.optJSONObject("targetDue")
             val more = available > 0 || (if (s.has("targetFundingFunded")) s.long("targetFundingFunded") else s.long("assigned")) > 0
+            // A linked loan target is due at its earliest unpaid installment, a missed one too: once that
+            // date has gone by it's past due, not a deadline ahead (A6-F12).
+            val pastDue = due != null && EffectiveTargets.of(s)?.optBoolean("overdue") == true && due.optString("date") < today
             val words = when {
                 due == null -> Words[if (more) R.string.target_more_needed_this_month else R.string.target_needed_this_month]
+                pastDue -> Words[if (more) R.string.target_more_needed_past_due else R.string.target_needed_past_due, deadline(due.optString("date"), monthFirst)]
                 due.optBoolean("monthly") -> Words[if (more) R.string.target_more_needed_by_day else R.string.target_needed_by_day,
                     ordinal(due.optString("date").drop(8).take(2).toIntOrNull() ?: 1)]
                 else -> Words[if (more) R.string.target_more_needed_by_date else R.string.target_needed_by_date, deadline(due.optString("date"), monthFirst)]
@@ -141,6 +146,16 @@ object EffectiveTargets {
     /** Reduce Overfunding has something to take: a linked goal's removable surplus, else Available beyond the target. */
     fun overfunded(category: JSONObject, summary: JSONObject): Boolean =
         of(summary)?.let { it.long("removableSurplus") > 0 } ?: (category.long("target") > 0 && summary.long("available") > category.long("target"))
+
+    /**
+     * A6-F74: what this month's plan is made of, in order (paid, minimums, scheduled extra, extra):
+     * with `amount` over them, they add up to it, less what an earlier month's transfer holds.
+     */
+    fun planParts(e: JSONObject): List<Pair<String, Long>> =
+        listOf("paid", "required", "scheduledExtra", "unscheduledExtra").map { it to e.long(it) }.filter { it.second > 0 }
+
+    /** Earlier months' unpaid installments (minimums and still-open scheduled transfers), asked for on top of the plan. */
+    fun earlier(e: JSONObject): Long = e.long("arrears") + e.long("earlierScheduledExtra")
 
     /** The linked loans' account IDs. */
     fun loanIds(category: JSONObject): List<String> =

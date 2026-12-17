@@ -419,6 +419,7 @@ private struct ScheduleForm: View {
                             HStack {
                                 Text(splitTitle(part))
                                     .fontWeight(.semibold)
+                                    .multilineTextAlignment(.leading)
                                     .foregroundStyle(part.category.isEmpty && part.transfer.isEmpty ? Color.urWarning : .primary)
                                 Image(systemName: "chevron.forward").font(.caption.weight(.bold)).foregroundStyle(Color.urTertiary)
                             }

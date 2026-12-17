@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorNode
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
@@ -361,6 +362,75 @@ internal fun TitleWithHelp(side: Dp, modifier: Modifier = Modifier, title: @Comp
     }
 }
 
+/**
+ * [start] and [end] on one line while [start] fits beside [end] without a word broken, in at most
+ * [startLines] lines (null: any); otherwise [start] takes the width and [end] goes under it, at the
+ * start edge or with [underAtEnd] the end. [end] keeps its own width while it fits the line, so a
+ * figure stays whole at the largest text: a label over its figure, as the budget rows' large layout.
+ */
+@Composable
+internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, startLines: Int? = 2, underAtEnd: Boolean = false,
+                           start: @Composable () -> Unit, end: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(contents = listOf(start, end), modifier = modifier) { (starts, ends), constraints ->
+        val first = starts.firstOrNull()
+        val second = ends.firstOrNull()
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else
+            (first?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + (second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + gap.roundToPx()
+        val endWidth = minOf(second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0, width)
+        val room = width - endWidth - (if (second != null) gap.roundToPx() else 0)
+        val beside = first == null || second == null || (room > 0 && first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
+            val oneLine = first.minIntrinsicHeight(first.maxIntrinsicWidth(Int.MAX_VALUE).coerceAtLeast(1))
+            first.minIntrinsicHeight(room) <= oneLine * startLines + oneLine / 2
+        }))
+        val loose = androidx.compose.ui.unit.Constraints(maxWidth = width)
+        if (beside) {
+            val e = second?.measure(loose)
+            val s = first?.measure(androidx.compose.ui.unit.Constraints(maxWidth = if (e == null) width else (width - e.width - gap.roundToPx()).coerceAtLeast(0)))
+            val height = maxOf(s?.height ?: 0, e?.height ?: 0, constraints.minHeight)
+            layout(width, height) {
+                s?.placeRelative(0, (height - s.height) / 2)
+                e?.placeRelative(width - e.width, (height - e.height) / 2)
+            }
+        } else {
+            val s = first!!.measure(loose)
+            val e = second!!.measure(loose)
+            val between = 2.dp.roundToPx()
+            val height = maxOf(s.height + between + e.height, constraints.minHeight)
+            val top = (height - s.height - between - e.height) / 2
+            layout(width, height) {
+                s.placeRelative(0, top)
+                e.placeRelative(if (underAtEnd) width - e.width else 0, top + s.height + between)
+            }
+        }
+    }
+}
+
+/**
+ * Buttons side by side at equal widths while each fits its share on one line; otherwise each on a line
+ * of its own, the full width, so "Reconcile" never reads "Reconcil / e" at the largest text. Without
+ * [fill], stacked ones keep their own width, at the start (figures rather than buttons).
+ */
+@Composable
+internal fun EvenOrStacked(modifier: Modifier = Modifier, gap: Dp = 10.dp, fill: Boolean = true, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { buttons, constraints ->
+        val width = constraints.maxWidth
+        val space = gap.roundToPx()
+        if (buttons.isEmpty()) return@Layout layout(width, 0) {}
+        val share = ((width - space * (buttons.size - 1)) / buttons.size).coerceAtLeast(0)
+        if (buttons.all { it.maxIntrinsicWidth(Int.MAX_VALUE) <= share }) {
+            val placed = buttons.map { it.measure(androidx.compose.ui.unit.Constraints.fixedWidth(share)) }
+            val height = placed.maxOf { it.height }
+            layout(width, height) { placed.forEachIndexed { i, b -> b.placeRelative(i * (share + space), (height - b.height) / 2) } }
+        } else {
+            val placed = buttons.map { it.measure(if (fill) androidx.compose.ui.unit.Constraints.fixedWidth(width) else androidx.compose.ui.unit.Constraints(maxWidth = width)) }
+            layout(width, placed.sumOf { it.height } + space * (placed.size - 1)) {
+                var y = 0
+                placed.forEach { b -> b.placeRelative(0, y); y += b.height + space }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                            color: Color = ur.accent, icon: ImageVector? = null) {
@@ -501,14 +571,17 @@ internal fun Hairline(modifier: Modifier = Modifier, start: Dp = 0.dp) {
 /**
  * A row of a card: an optional round icon, the title over a detail line, a value, and a chevron.
  * The detail stops at `subtitleLines` lines; one that must be read whole, such as what a privacy
- * switch sends, can take more.
+ * switch sends, can take more. A [total] row (the sum of the rows under it) is in bold.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: String? = null, value: String? = null, valueColor: Color = ur.text,
                      icon: ImageVector? = null, iconTint: Color = ur.accent, iconFill: Color = ur.accentSoft, titleColor: Color = ur.text,
                      onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, chevron: Boolean = onClick != null,
-                     divider: Boolean = false, subtitleLines: Int = 3, trailing: (@Composable () -> Unit)? = null) {
+                     divider: Boolean = false, subtitleLines: Int = 3, stackable: Boolean = false, total: Boolean = false,
+                     trailing: (@Composable () -> Unit)? = null) {
+    val titleWeight = if (total) FontWeight.Bold else FontWeight.Medium
+    val valueWeight = if (total) FontWeight.Bold else FontWeight.SemiBold
     Column(modifier) {
         Row(Modifier.fillMaxWidth()
             .then(if (onClick != null || onLongClick != null) Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick) else Modifier)
@@ -519,13 +592,27 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
                 }
                 Spacer(Modifier.width(14.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // [stackable]: the value and trailing go under the words when they'd leave them too little
+            // room for a word (the largest text), rather than breaking names and dates inside a word.
+            if (stackable && (value != null || trailing != null)) BesideOrUnder(Modifier.weight(1f), start = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = titleWeight, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                }
+            }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (value != null) Text(value, Modifier.spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = valueWeight, color = valueColor, maxLines = 1)
+                    trailing?.let { Box(Modifier.padding(start = if (value != null) 10.dp else 0.dp)) { it() } }
+                }
+            } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // A name the person gave (an account, a payee) keeps its own direction in Arabic.
-                Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = titleWeight, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
             }
-            if (value != null) Text(value, Modifier.padding(start = 10.dp).spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
-            trailing?.let { Box(Modifier.padding(start = 10.dp)) { it() } }
+            if (!stackable || (value == null && trailing == null)) {
+                if (value != null) Text(value, Modifier.padding(start = 10.dp).spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = valueWeight, color = valueColor, maxLines = 1)
+                trailing?.let { Box(Modifier.padding(start = 10.dp)) { it() } }
+            }
             if (chevron) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.muted)
         }
         if (divider) Hairline(start = if (icon != null) 68.dp else 16.dp)
@@ -535,8 +622,8 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
 /** A row with a switch, for settings in a card. */
 @Composable
 internal fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, subtitle: String? = null, enabled: Boolean = true, divider: Boolean = false,
-                       subtitleLines: Int = 3) {
-    ListRow(title, subtitle = subtitle, onClick = if (enabled) ({ onChange(!checked) }) else null, chevron = false, divider = divider, subtitleLines = subtitleLines) {
+                       subtitleLines: Int = 3, icon: ImageVector? = null) {
+    ListRow(title, subtitle = subtitle, icon = icon, onClick = if (enabled) ({ onChange(!checked) }) else null, chevron = false, divider = divider, subtitleLines = subtitleLines) {
         Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = ur.positive, checkedThumbColor = Color.White,
             uncheckedTrackColor = ur.zeroSoft, uncheckedBorderColor = ur.zeroSoft, uncheckedThumbColor = Color.White))
     }
@@ -691,7 +778,7 @@ internal fun FlagDot(color: String, modifier: Modifier = Modifier, size: Dp = 12
 internal fun Figure(label: String, value: String, modifier: Modifier = Modifier, color: Color = ur.text, alignEnd: Boolean = false, lines: Int = 1) {
     Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
         Text(Money.own(label), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1)
-        Text(value, Modifier.spokenAmounts(value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = color, maxLines = lines)
+        Text(maskArrows(value), Modifier.spokenAmounts(value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = color, maxLines = lines)
     }
 }
 
@@ -705,7 +792,8 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, tone: String = 
     val fill = when (tone) { "negative" -> ur.negativeSoft; "positive" -> ur.positiveSoft; "info" -> ur.accentSoft; else -> ur.warningSoft }
     val ink = when (tone) { "negative" -> ur.negative; "positive" -> ur.positive; "info" -> ur.accent; else -> ur.warning }
     val shown = action?.takeIf { onAction != null }
-    val below = shown != null && shown.length > NoticeActionBeside
+    // At the largest text sizes any action goes under, so the sentence keeps the card's width (A6-F57).
+    val below = shown != null && (shown.length > NoticeActionBeside || LocalDensity.current.fontScale >= NoticeActionUnderScale)
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(fill).padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = if (below) 4.dp else 10.dp),
         verticalAlignment = if (below) Alignment.Top else Alignment.CenterVertically) {
         Icon(icon, null, Modifier.padding(top = if (below) 4.dp else 0.dp).size(20.dp), tint = ink)
@@ -722,6 +810,9 @@ internal fun Notice(text: String, modifier: Modifier = Modifier, tone: String = 
 
 /** The longest action, in characters, that sits beside a notice's text ("Review", "Set up"). */
 private const val NoticeActionBeside = 16
+
+/** From this font scale on, a notice's action is under its text whatever its length. */
+private const val NoticeActionUnderScale = 1.5f
 
 /**
  * A screen of its own over the app (adding or editing a transaction takes the whole screen). It is a

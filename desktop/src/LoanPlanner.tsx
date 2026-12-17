@@ -4,12 +4,12 @@ import { DateInput } from "./ui";
 import { Legend, LinesChart } from "./charts/Charts";
 import { accountType } from "./accounts";
 import { monthTick } from "./charts/scale";
-import { editableAmount, evaluateAmount, formatDate, money, monthName } from "./format";
+import { editableAmount, evaluateAmount, formatDate, money, monthName, ordinal } from "./format";
 import { owedOn, percent, rateIn, useLoanActions } from "./Planning";
-import { planOf, reservationText, unavailableText, useLoanReservations, useLoanSchedule, type Scenario } from "./loanQuote";
+import { arrearsText, owedIncludesText, planOf, reservationText, unavailableText, useLoanReservations, useLoanSchedule, type Scenario } from "./loanQuote";
 import { LoanPlanForm, type PlanSeed } from "./LoanPlanForm";
 import { today, type Account, type Budget, type LoanProjection, type LoanTerms } from "./types";
-import { t, tc, tn } from "./i18n";
+import { getLanguage, t, tc, tn } from "./i18n";
 import "./reports.css";
 import "./loans.css";
 import { PrivateAmountInput } from "./ui/privacy";
@@ -207,11 +207,14 @@ export function LoanPlanner({
           </div>
         )}
       </dl>
+      {/* A6-F8: "Owed" (and the total cost from it) includes what's estimated but not saved. */}
+      {owedIncludesText(quote) && <p className="help">{owedIncludesText(quote)}</p>}
       <p className="help">
         {saved
           ? t("Your plan: {amount} a month, due on the {day} from {date}.", {
               amount: money(saved.acceptedMonthly),
-              day: String(saved.dueDay),
+              // "the 5th" in English, as the Forecast and targets say a day (A6-F42).
+              day: getLanguage() === "en" ? ordinal(saved.dueDay) : String(saved.dueDay),
               date: formatDate(saved.firstDueDate),
             })
           : t("No payoff plan yet: these figures use the loan's details from next month.")}{" "}
@@ -221,10 +224,13 @@ export function LoanPlanner({
           </button>
         )}
       </p>
-      {reservations.length > 0 && (
+      {(reservations.items.length > 0 || reservations.late) && (
         <ul className="loan-applied" aria-label={t("Set aside for the next payments")}>
-          {reservations.map((r) => (
-            <li key={`${r.key.kind}:${r.dueDate}`} className={r.status === "short" || r.overdue ? "warning-text" : undefined}>
+          {/* The late installments first, as the header calls them late; a later line is in the
+              warning colour only when it says it's short (A6-F44). */}
+          {reservations.late && <li className="warning-text">{arrearsText(reservations.late)}</li>}
+          {reservations.items.map((r) => (
+            <li key={`${r.key.kind}:${r.dueDate}`} className={r.status === "short" ? "warning-text" : undefined}>
               {reservationText(r)}
             </li>
           ))}

@@ -249,14 +249,26 @@ const dueLabel = (date: string, count: number) =>
  * original due date, and whether the line counts it on the first future day. Today's balance is
  * the actual one; nothing here is backdated.
  */
-function DueNowList({ items, name, category }: { items: DueNow[]; name: (id: string) => string; category: (id?: string | null) => string }) {
+function DueNowList({
+  items,
+  name,
+  category,
+  transferName,
+}: {
+  items: DueNow[];
+  name: (id: string) => string;
+  category: (id?: string | null) => string;
+  transferName: (scheduleId: string | undefined, amount: number) => string | undefined;
+}) {
   if (!items.length) return null;
   return (
     <ul className="due-now-list">
       {items.map((d) => (
         <li key={`${d.kind}-${d.scheduleId ?? d.loanAccountId}-${d.dueDate}`}>
           <span>
-            <strong>{d.kind === "loan" ? (d.payee || name(d.loanAccountId ?? "")) : d.payee || category(d.categoryId) || t("No payee")}</strong>
+            <strong>
+              {d.kind === "loan" ? (d.payee || name(d.loanAccountId ?? "")) : d.payee || transferName(d.scheduleId, d.amount) || category(d.categoryId) || t("No payee")}
+            </strong>
             <span className="muted">{` · ${dueLabel(d.dueDate, d.count)}`}</span>
           </span>
           <span className={`num${d.amount < 0 ? "" : " positive"}`}>{money(d.amount)}</span>
@@ -330,7 +342,9 @@ export function Forecast({
     box.scrollTo({ top: Math.max(0, top - ROW), behavior: still ? "auto" : "smooth" });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new pin moves the list; new figures for the same day leave it.
   }, [point.selected]);
-  const table = useReportColumns("forecast", 5, 130);
+  // The payee takes the spare width: its rows also say what a row is, offer Open plan and warn
+  // when a payment is due (A6-F4).
+  const table = useReportColumns("forecast", 5, 130, 112, 0);
   const rangeControl = <Tabs<"3" | "6" | "12">
     label={t("How far ahead")} value={ahead} onChange={setAhead}
     tabs={[
@@ -362,6 +376,13 @@ export function Forecast({
     if (a && loanActions?.setup) loanActions.setup(a);
   };
   const category = (id: string | null | undefined) => (id ? (budget.categories.find((c) => c.id === id)?.name ?? "") : "");
+  // A scheduled transfer with no payee is named as the register names it, "To: Auto Loan", in
+  // Due now and Coming up alike (A6-F51); the engine names only a peer inside the budget.
+  const transferName = (scheduleId: string | null | undefined, amount: number) => {
+    const peer = scheduleId ? budget.schedules?.find((s) => s.id === scheduleId)?.transaction.transferAccountId : undefined;
+    if (!peer) return undefined;
+    return amount < 0 ? t("To: {account}", { account: name(peer) }) : t("From: {account}", { account: name(peer) });
+  };
   const knownIn = sum(view.events.filter((e) => e.amount > 0).map((e) => e.amount));
   const knownOut = sum(view.events.filter((e) => e.amount < 0).map((e) => -e.amount));
   const saveEveryday = (amount: number | null) => {
@@ -487,7 +508,7 @@ export function Forecast({
       {(view.dueNow.length > 0 || view.incomplete) && (
         <Panel title={t("Due now")} aside={<span className="muted">{t("Not entered yet")}</span>}>
           <Held when={held}>
-            <DueNowList items={view.dueNow} name={name} category={category} />
+            <DueNowList items={view.dueNow} name={name} category={category} transferName={transferName} />
             {view.incomplete && <p className="notice warning" role="status">{t("A planned loan couldn't be projected, so its payments are missing here.")}</p>}
           </Held>
         </Panel>
@@ -504,35 +525,40 @@ export function Forecast({
               <thead>
                 <tr>
                   <th>{t("Date")}{table.grip("label", "Date")}</th>
-                  <th>{t("Payee")}{table.grip("value", "Payee")}</th>
+                  <th>{t("Payee")}</th>
                   <th>{t("Account")}{table.grip("value", "Account")}</th>
                   <th>{t("Category")}{table.grip("value", "Category")}</th>
                   <th className="num">{t("Amount")}{table.grip("value", "amount")}</th>
                   <th className="num">{t("Balance")}{table.grip("value", "amount")}</th>
-                  <th aria-hidden />
                 </tr>
               </thead>
               <tbody>
                 {rows.before > 0 && (
                   <tr aria-hidden className="spacer-row" style={{ height: rows.before }}>
-                    <td colSpan={7} />
+                    <td colSpan={6} />
                   </tr>
                 )}
                 {view.rows.slice(rows.start, rows.end).map((r, i) => {
                   const index = rows.start + i;
                   const e = r.event;
                   const p = r.planned;
+                  const payee = e
+                    ? e.payee || transferName(e.scheduleId, e.amount) || t("No payee")
+                    : p?.kind === "loan" ? name(p.loanAccountId ?? "") : p?.categoryId ? category(p.categoryId) : t("Income");
+                  const kind = e ? (!e.scheduleId ? t("entered") : undefined)
+                    : p?.kind === "loan" ? t("planned loan payment") : p?.categoryId ? t("target") : t("expected");
+                  const due = (e?.dueDate ?? p?.dueDate) ? dueLabel(e?.dueDate ?? p!.dueDate!, e?.count ?? p?.count ?? 1) : undefined;
                   return (
                     <tr data-picked={point.selected === r.date} key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
                       <td><button className="link-button" onClick={() => point.onSelect(r.date)}>{formatDate(r.date)}</button></td>
-                      <td>
-                        {e ? (e.payee || t("No payee")) : p?.kind === "loan" ? name(p.loanAccountId ?? "") : p?.categoryId ? category(p.categoryId) : t("Income")}
-                        {e ? (!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>)
-                          : <span className="muted">{` · ${p?.kind === "loan" ? t("planned loan payment") : p?.categoryId ? t("target") : t("expected")}`}</span>}
+                      {/* The whole line in the tooltip too, for a window too narrow to show it. */}
+                      <td title={[payee, kind, due].filter(Boolean).join(" · ")}>
+                        {payee}
+                        {kind && <span className="muted">{` · ${kind}`}</span>}
                         {p?.kind === "loan" && loanActions?.setup && (
                           <>{" · "}<button className="link-button" onClick={() => openPlan(p.loanAccountId)}>{t("Open plan")}</button></>
                         )}
-                        {(e?.dueDate ?? p?.dueDate) && <span className="warning-text">{` · ${dueLabel(e?.dueDate ?? p!.dueDate!, e?.count ?? p?.count ?? 1)}`}</span>}
+                        {due && <span className="warning-text">{` · ${due}`}</span>}
                       </td>
                       <td>{e ? name(e.accountId) : ""}</td>
                       <td>{e ? (e.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : e.categoryId ? category(e.categoryId)
@@ -541,13 +567,12 @@ export function Forecast({
                       <td className={`num${view.balances[index] < 0 ? " negative" : ""}`}>
                         {money(view.balances[index])}
                       </td>
-                      <td aria-hidden />
                     </tr>
                   );
                 })}
                 {rows.after > 0 && (
                   <tr aria-hidden className="spacer-row" style={{ height: rows.after }}>
-                    <td colSpan={7} />
+                    <td colSpan={6} />
                   </tr>
                 )}
               </tbody>

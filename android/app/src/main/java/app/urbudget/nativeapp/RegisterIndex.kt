@@ -174,7 +174,8 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
                 val memo = transaction.indexText("memo")
                 fun side(text: String, flag: String, value: Long): Side {
                     val size = kotlin.math.abs(value)
-                    return Side(text, flag, listOf(text, Money.editable(size), Money.exact(size, budget.optString("currency"))))
+                    // The figure as typed: an ordinary space where the display keeps the code on its line.
+                    return Side(text, flag, listOf(text, Money.editable(size), Money.exact(size, budget.optString("currency")).replace(Money.CodeSpace, " ")))
                 }
                 val receiving = if (accountIds.size == 1) emptyMap() else
                     (accountIds - transaction.indexText("accountId")).associateWith { id ->

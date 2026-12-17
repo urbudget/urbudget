@@ -91,6 +91,8 @@ object Money {
      * when neighbours are both Latin ("Checking · Groceries") or a name runs into a date.
      */
     fun joined(pieces: Iterable<String>): String = pieces.joinToString(" · ") { own(it) }
+    /** Between an amount and its currency code or symbol: a no-break space. */
+    const val CodeSpace = "\u00A0"
     private const val FSI = "\u2068"
     private const val PDI = "\u2069"
 
@@ -161,10 +163,11 @@ object Money {
         val number = unsigned(amount, currency, format.decimal, format.group)
         val sign = if (amount < 0) "-" else if (plus && amount > 0) "+" else ""
         val symbol = currencySymbol(currency)
+        // A no-break space between the figure and its code, so a line never breaks between them ("107.06 / SAR").
         return when (format.symbol) {
-            "before" -> "$sign$symbol${if (symbol == currency) " " else ""}$number"
+            "before" -> "$sign$symbol${if (symbol == currency) CodeSpace else ""}$number"
             "none" -> "$sign$number"
-            else -> "$sign$number $symbol"
+            else -> "$sign$number$CodeSpace$symbol"
         }
     }
 
@@ -182,6 +185,15 @@ object Money {
     /** The budget's decimal mark, for the keypad's display. */
     fun decimalMark(): String = settings.decimal
     fun date(iso: String): String = runCatching {
-        ltr(java.time.LocalDate.parse(iso).format(pattern(dates[dateFormat] ?: dates.getValue("iso"))))
+        dated(java.time.LocalDate.parse(iso).format(pattern(dates[dateFormat] ?: dates.getValue("iso"))))
     }.getOrDefault(iso)
+
+    /**
+     * A written date as one run: left to right when it's figures ("12/05/2026"), but in its own
+     * direction when it holds an Arabic month ("1 ديسمبر 2026"), which a left-to-right run would read
+     * year first.
+     */
+    fun dated(text: String): String =
+        if (rightToLeft && text.any { Character.getDirectionality(it).let { d -> d == Character.DIRECTIONALITY_RIGHT_TO_LEFT || d == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC } })
+            "$FSI$text$PDI" else ltr(text)
 }

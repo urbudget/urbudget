@@ -135,6 +135,7 @@ struct Notice: View {
     /// A second, quieter action before the main one.
     var secondary: Secondary?
     var onAction: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     struct Secondary {
         var label: String
@@ -156,9 +157,9 @@ struct Notice: View {
     private static let besideLength = 16
 
     var body: some View {
-        // What it says and its main action on one line; a long action, and a second action, have
-        // lines under them, so the words keep their room on a narrow screen.
-        let below = (action?.count ?? 0) > Self.besideLength
+        // What it says and its main action on one line; a long action, any action at accessibility
+        // sizes, and a second action, have lines under them, so the words keep their room.
+        let below = (action?.count ?? 0) > Self.besideLength || typeSize.isAccessibilitySize
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: below ? .top : .center, spacing: 10) {
                 Image(systemName: icon).foregroundStyle(ink).font(.body.weight(.semibold))
@@ -261,6 +262,8 @@ struct AmountField: View {
     var title: String
     @Binding var text: String
     var labeled = true
+    /// What the empty field shows: "0.00" in the budget's format unless given.
+    var prompt: String? = nil
 
     var body: some View {
         if labeled {
@@ -274,16 +277,17 @@ struct AmountField: View {
                 Spacer(minLength: 0)
                 // Room for the amount, at least a few digits' worth; the label keeps the rest of the row.
                 // Hidden amounts (AmountPrivacy): a figure it opens with shows as the mask until tapped.
-                TextField(title, text: $text, prompt: Text(Money.editable(0)))
+                TextField(title, text: $text, prompt: Text(prompt ?? Money.editable(0)))
                     .decimalKeyboard().monospacedDigit().multilineTextAlignment(Self.endAlignment)
                     .privateAmount(text, title: title, alignment: Self.edge(Self.endAlignment))
                     .amountDirection()
                     .frame(minWidth: 96, maxWidth: 150)
             }
         } else {
+            // Split lines draw it with a border (`.roundedBorder`), which it keeps while masked.
             TextField(title, text: $text).decimalKeyboard().monospacedDigit()
                 .multilineTextAlignment(Self.startAlignment)
-                .privateAmount(text, title: title, alignment: Self.edge(Self.startAlignment))
+                .privateAmount(text, title: title, alignment: Self.edge(Self.startAlignment), bordered: true)
                 .amountDirection()
         }
     }

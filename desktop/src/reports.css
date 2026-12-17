@@ -1244,7 +1244,9 @@ td.positive {
 .subcategory-row:disabled {
   opacity: 0.6;
 }
-.subcategory-name {
+/* Scoped to the report's rows: CSS is global, and the inspector's subcategory list wraps its names
+   in full (subcategories.css, A6-F35). */
+.subcategory-row .subcategory-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

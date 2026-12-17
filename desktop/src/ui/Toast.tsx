@@ -79,6 +79,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setItems((list) => list.filter((t) => t.id !== id)), 160);
   }, []);
   const push = useCallback((toast: ToastInput) => {
+    // Nothing to say (errorText of a declined review): no toast.
+    if (!toast.message && !toast.action) return;
     const id = ++next.current;
     // Newest last; keep at most three on screen (any on their way out make room at once).
     setItems((list) => [...list.filter((t) => !t.leaving).slice(-2), { ...toast, id }]);

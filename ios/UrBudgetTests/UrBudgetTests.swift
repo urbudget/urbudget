@@ -1,3 +1,4 @@
+import CoreText
 import XCTest
 @testable import UrBudget
 
@@ -76,10 +77,11 @@ final class MoneyTests: XCTestCase {
         defer { Money.configure(budget: ["currency": "SAR"]) }
         Money.configure(budget: ["currency": "VND", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]])
         let dong = Money.currencySymbol("VND")
-        XCTAssertEqual(money(-2_500_000, "VND"), "-25.000 \(dong)")
-        XCTAssertEqual(money(0, "VND"), "0 \(dong)")
-        XCTAssertEqual(money(2_500_050, "VND"), "25.000,50 \(dong)")
-        XCTAssertEqual(money(2_500_000, "USD"), "25.000,00 $")
+        // A6-F15: a no-break space keeps the symbol with its amount.
+        XCTAssertEqual(money(-2_500_000, "VND"), "-25.000\u{00A0}\(dong)")
+        XCTAssertEqual(money(0, "VND"), "0\u{00A0}\(dong)")
+        XCTAssertEqual(money(2_500_050, "VND"), "25.000,50\u{00A0}\(dong)")
+        XCTAssertEqual(money(2_500_000, "USD"), "25.000,00\u{00A0}$")
         XCTAssertEqual(Money.editable(-2_500_000), "-25000")
         XCTAssertEqual(Money.editable(500, isRate: true), "5,00")
         for amount: Int64 in [0, 1, -5, -2_500_000, 2_500_050, 1_000_000_000_000] {
@@ -100,9 +102,10 @@ final class MoneyTests: XCTestCase {
     func testFormatsAndParsesInTheBudgetsFormat() throws {
         Money.configure(budget: ["currency": "USD"])
         XCTAssertEqual(money(123_456, "USD"), "$1,234.56")
-        XCTAssertEqual(money(-5, "USD"), "-$0.05")
+        // A6-F59: a word joiner keeps the minus with the symbol after it.
+        XCTAssertEqual(money(-5, "USD"), "-\u{2060}$0.05")
         Money.configure(budget: ["currency": "SAR"])
-        XCTAssertEqual(money(123_456, "SAR"), "1,234.56 SAR")
+        XCTAssertEqual(money(123_456, "SAR"), "1,234.56\u{00A0}SAR")
         XCTAssertEqual(try Money.parse("1,234.5"), 123_450)
         XCTAssertEqual(try Money.parse("-12"), -1200)
         XCTAssertThrowsError(try Money.parse("12.345"))
@@ -112,7 +115,7 @@ final class MoneyTests: XCTestCase {
 
     func testDecimalCommaBudgets() throws {
         Money.configure(budget: ["currency": "EUR", "numberFormat": ["decimal": ",", "group": ".", "symbol": "after"]])
-        XCTAssertEqual(money(123_456, "EUR"), "1.234,56 €")
+        XCTAssertEqual(money(123_456, "EUR"), "1.234,56\u{00A0}€")
         XCTAssertEqual(try Money.parse("1.234,56"), 123_456)
         Money.configure(budget: ["currency": "SAR"])
     }
@@ -941,5 +944,117 @@ final class NeedsCategorySetTests: XCTestCase {
         let b = budget([opening])
         XCTAssertEqual(try read(b).total, 0)
         XCTAssertFalse(Uncategorized(budget: b, today: today).needs(opening))
+    }
+}
+
+/// Review area 6's iPhone and iPad fixes (Requests 35, 36): what can be checked without a screen.
+final class VisualReviewFixesTests: XCTestCase {
+    override func tearDown() {
+        AmountPrivacy.shared.setHidden(false)
+        super.tearDown()
+    }
+
+    /// A6-F1: in Arabic a path starts with a right-to-left mark, so the parent is drawn on the
+    /// right and the path reads parent first, Latin names too; elsewhere it has none.
+    func testAnArabicPathIsDrawnParentFirstFromTheRight() {
+        XCTAssertFalse(subcategoryPath("Groceries", "Produce", rightToLeft: false).hasPrefix("\u{200F}"))
+        XCTAssertFalse(subcategoryPath("Groceries", "Produce").hasPrefix("\u{200F}"), "The tests run in English")
+        for (parent, child) in [("بقالة", "خضار"), ("Groceries", "Produce")] {
+            let path = subcategoryPath(parent, child, rightToLeft: true)
+            XCTAssertTrue(path.hasPrefix("\u{200F}"))
+            let text = path as NSString
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: path))
+            let parentAt = CTLineGetOffsetForStringIndex(line, text.range(of: parent).location, nil)
+            let childAt = CTLineGetOffsetForStringIndex(line, text.range(of: child).location, nil)
+            XCTAssertGreaterThan(parentAt, childAt, "\(parent) is drawn right of \(child)")
+        }
+        XCTAssertTrue(pathIsRightToLeft(bundle: .main, locale: Locale(identifier: "ar")))
+        XCTAssertFalse(pathIsRightToLeft(bundle: .main, locale: Locale(identifier: "en")))
+    }
+
+    /// A6-F15, A6-F59: an amount never breaks from its code or symbol, inside its digits, or after its sign.
+    func testAnAmountKeepsItsPartsTogether() throws {
+        XCTAssertEqual(CurrencyText.format(10_706, currency: "SAR", decimal: ".", group: ",", placement: "after", symbol: "SAR"), "107.06\u{00A0}SAR")
+        XCTAssertEqual(CurrencyText.format(-188_300, currency: "USD", decimal: ".", group: ",", placement: "before", symbol: "$"), "-\u{2060}$1,883.00")
+        XCTAssertEqual(CurrencyText.format(188_300, currency: "USD", decimal: ".", group: ",", placement: "before", symbol: "$"), "$1,883.00")
+        XCTAssertEqual(CurrencyText.format(-5, currency: "CHF", decimal: ".", group: "'", placement: "before", symbol: "CHF"), "-\u{2060}CHF\u{00A0}0.05")
+        XCTAssertEqual(CurrencyText.format(123_456, currency: "EUR", decimal: ",", group: " ", placement: "after", symbol: "€"), "1\u{00A0}234,56\u{00A0}€")
+        XCTAssertEqual(CurrencyText.format(-123_456, currency: "", decimal: ".", group: ","), "-1,234.56")
+        // A figure copied from the app reads back.
+        Money.configure(budget: ["currency": "USD"])
+        XCTAssertEqual(try Money.parse("-\u{2060}1,883.00"), -188_300)
+    }
+
+    /// A6-F14, A6-F95: names are listed as a sentence lists them; a change reads before, then after.
+    func testListsAndChangesReadInTheAppsLanguage() {
+        XCTAssertEqual(AppLanguage.list(["Rent"]), "Rent")
+        XCTAssertEqual(AppLanguage.list(["Rent", "Salary"]), "Rent and Salary")
+        XCTAssertTrue(AppLanguage.list(["Rent", "Salary", "Insurance"]).hasSuffix("Salary, and Insurance"))
+        XCTAssertEqual(AppLanguage.change("$10.00", "$25.00"), "$10.00 → $25.00")
+    }
+
+    /// A6-F6, A6-F13, A6-F14: the close-account question names three schedules and counts the
+    /// rest, and says how many loan plans use the account in a sentence, not "Loans: 2".
+    func testAnAccountsImpactNamesAFewSchedulesAndCountsItsLoanPlans() {
+        let names = ["Rent", "Salary", "Insurance", "Phone", "Gym"]
+        XCTAssertEqual(EditReview.firstNames(names), ["Rent", "Salary", "Insurance", "2 more"])
+        XCTAssertEqual(EditReview.firstNames(Array(names.prefix(4))), Array(names.prefix(4)), "One more is named, not counted")
+        let budget: JSON = ["schedules": .array(names.enumerated().map { i, name in ["id": .string("s\(i)"), "transaction": ["payee": .string(name)]] })]
+        let impact: JSON = ["schedules": .array((0..<5).map { .string("s\($0)") }),
+                            "loans": [["loanAccountId": "car", "role": "source"], ["loanAccountId": "home", "role": "source"]]]
+        let lines = EditReview.impactLines(impact, budget: budget)
+        XCTAssertEqual(lines, [
+            "Scheduled transactions that use this account stay as they are: \(AppLanguage.list(["Rent", "Salary", "Insurance", "2 more"])).",
+            "2 loan payoff plans use this account.",
+        ])
+        XCTAssertFalse(lines.contains { $0.hasPrefix("Loans") })
+        XCTAssertEqual(EditReview.impactLines(["loans": [["loanAccountId": "car", "role": "loan"]]], budget: budget),
+                       ["1 loan payoff plan uses this account."])
+    }
+
+    /// A6-F12: a linked loan target whose date has passed says it's overdue, not "needed by".
+    func testAPassedLoanDateIsWordedAsOverdue() {
+        let due: JSON = ["date": "2026-11-28"]
+        let words = CategoryStatus.neededWords(due: due, more: true, overdue: true, monthFirst: false)
+        XCTAssertTrue(words.hasPrefix("more needed, overdue since "), words)
+        XCTAssertFalse(words.contains(" by "))
+        XCTAssertTrue(CategoryStatus.neededWords(due: due, more: false, overdue: true, monthFirst: false).hasPrefix("needed, overdue since "))
+        XCTAssertTrue(CategoryStatus.neededWords(due: due, more: true, monthFirst: false).hasPrefix("more needed by "))
+    }
+
+    /// A6-F50, A6-F51: a transfer with no payee is named after the account at its other end from
+    /// where it's seen, in Forecast as in the register.
+    func testATransferIsNamedAfterItsOtherEnd() {
+        let budget: JSON = ["accounts": [["id": "checking", "name": "Everyday Checking"], ["id": "car", "name": "Auto Loan", "kind": "tracking"]],
+                            "schedules": [["id": "plan", "transaction": ["accountId": "checking", "transferAccountId": "car", "amount": -32_000]],
+                                          ["id": "rent", "transaction": ["accountId": "checking", "payee": "Rent", "amount": -100_000]]]]
+        let ctx = ReportMath.parseBudget(budget, today: "2026-12-17")
+        XCTAssertEqual(ctx.transferTitle(schedule: "plan", from: "checking", amount: -32_000), transferLabel(amount: -32_000, "Auto Loan"))
+        XCTAssertEqual(ctx.transferTitle(schedule: "plan", from: "car", amount: 32_000), transferLabel(amount: 32_000, "Everyday Checking"))
+        XCTAssertEqual(ctx.transferTitle(schedule: "plan", from: "checking", amount: -32_000), "To: Auto Loan")
+        XCTAssertNil(ctx.transferTitle(schedule: "rent", from: "checking", amount: -100_000))
+        XCTAssertEqual(ctx.transferTitle(schedule: nil, peer: "car", from: "checking", amount: -500), "To: Auto Loan")
+    }
+
+    /// A6-F77: the Scheduled band says which masked figure comes in and which goes out.
+    @MainActor
+    func testTheScheduledBandLabelsItsMaskedFigures() {
+        AmountPrivacy.shared.setHidden(false)
+        XCTAssertEqual(TransactionsList.bandFigures(incoming: 540_000, outgoing: -38_700, currency: "USD"),
+                       [Money.plus(540_000, currency: "USD"), AppLanguage.leftToRight(money(-38_700, "USD"))])
+        AmountPrivacy.shared.setHidden(true)
+        let hidden = TransactionsList.bandFigures(incoming: 540_000, outgoing: -38_700, currency: "USD")
+        XCTAssertEqual(hidden, ["\(AmountPrivacy.mask) in", "\(AmountPrivacy.mask) out"])
+        XCTAssertFalse(hidden.joined().contains { $0.isNumber }, "No figure shows while hidden")
+        XCTAssertEqual(TransactionsList.bandFigures(incoming: 0, outgoing: -38_700, currency: "USD"), ["\(AmountPrivacy.mask) out"])
+    }
+
+    /// A6-F36: Compare debts left empty compares at the minimums together.
+    @MainActor
+    func testAnEmptyCompareAmountMeansTheMinimums() {
+        XCTAssertTrue(LoanCompareView.atMinimums(""))
+        XCTAssertTrue(LoanCompareView.atMinimums("  "))
+        XCTAssertFalse(LoanCompareView.atMinimums("500"))
+        XCTAssertEqual(LoanMath.plannerAmount(""), 0)
     }
 }

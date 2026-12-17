@@ -34,6 +34,19 @@ object Words {
     /** A counted phrase: the count fills `%1$s` and picks the plural form; `more` fills the arguments after it. */
     fun count(@PluralsRes id: Int, count: Long, vararg more: Any): String = countAs(id, count, Money.count(count), *more)
 
+    /**
+     * Names as the interface's language lists them: "Rent, Salary, and Gym" in English, joined with
+     * "و" in Arabic (ICU's list formatter, Android 13 and later). Earlier versions, and unit tests, join
+     * them with the language's own separator (`list_separator`: "، " in Arabic).
+     */
+    fun list(items: List<String>): String = when {
+        items.size < 2 -> items.firstOrNull().orEmpty()
+        android.os.Build.VERSION.SDK_INT >= 33 -> runCatching {
+            android.icu.text.ListFormatter.getInstance(Money.interfaceLocale, android.icu.text.ListFormatter.Type.AND, android.icu.text.ListFormatter.Width.WIDE).format(items)
+        }.getOrNull() ?: items.joinToString(get(R.string.list_separator))
+        else -> items.joinToString(get(R.string.list_separator))
+    }
+
     /** As [count], with the count written as [countText] (grouped, say: "1,234"). */
     fun countAs(@PluralsRes id: Int, count: Long, countText: String, vararg more: Any): String =
         words().plural(id, count.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt(), arrayOf(countText, *more))

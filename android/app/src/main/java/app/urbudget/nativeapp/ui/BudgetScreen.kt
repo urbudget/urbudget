@@ -727,12 +727,21 @@ internal data class BudgetRequest(val key: Int, val kind: String, val id: String
 @Composable
 private fun MonthSwitcher(shown: String, month: String, onMonth: (String) -> Unit) {
     val ym = remember(month) { runCatching { YearMonth.parse(month) }.getOrDefault(YearMonth.now()) }
+    // The bar's buttons keep their size at any text size, so the month grows only as far as it has room
+    // between them and its arrows: past that its arrows ran under them (A6-F66).
+    val scale = LocalDensity.current.fontScale
+    val style = MaterialTheme.typography.titleLarge.let { s ->
+        if (scale <= MonthTextScale) s else s.copy(fontSize = s.fontSize * (MonthTextScale / scale), lineHeight = s.lineHeight * (MonthTextScale / scale))
+    }
     Row(Modifier.tourTarget(TourStops.MONTH), verticalAlignment = Alignment.CenterVertically) {
         IconButton({ onMonth(ym.minusMonths(1).toString()) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.month_previous), tint = ur.muted) }
-        MonthSelector(month, onMonth, shown)
+        MonthSelector(month, onMonth, shown, style)
         IconButton({ onMonth(ym.plusMonths(1).toString()) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.month_next), tint = ur.muted) }
     }
 }
+
+/** The largest the top bar's month grows with the text size: it fits between the bar's buttons up to here. */
+private const val MonthTextScale = 1.3f
 
 /** Unassigned as a solid banner: green with money to give jobs to, red when more is assigned than there is. */
 @Composable
@@ -743,10 +752,12 @@ private fun UnassignedBanner(amount: Long, month: String, currency: String, modi
     // in from the last month's.
     val fill by animateColorAsState(when { amount > 0 -> ur.positive; amount < 0 -> ur.negative; else -> ur.zeroSoft }, tween(260), label = "unassigned")
     val ink by animateColorAsState(if (amount == 0L) ur.text else if (ur.dark) ur.bg else Color.White, tween(260), label = "unassigned text")
-    Row(modifier.fillMaxWidth().heightIn(min = 68.dp).clip(RoundedCornerShape(18.dp)).background(fill)
+    // The figure is never cut: when "Unassigned ›" leaves it too little room (the largest text), the
+    // name goes under it.
+    BesideOrUnder(modifier.fillMaxWidth().heightIn(min = 68.dp).clip(RoundedCornerShape(18.dp)).background(fill)
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.unassigned_assign), onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        startLines = null, start = {
+        Column {
             // While amounts are hidden the figure stays put: which way it rolls would say what changed.
             key(month) { AnimatedContent(amount.takeUnless { AmountPrivacy.hidden }, transitionSpec = {
                 val up = (targetState ?: 0L) > (initialState ?: 0L)
@@ -759,8 +770,11 @@ private fun UnassignedBanner(amount: Long, month: String, currency: String, modi
             Text(when { amount > 0 -> stringResource(R.string.unassigned_tap_to_assign); amount < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) },
                 color = ink.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
         }
-        Text(stringResource(R.string.category_unassigned), color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
+    }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.category_unassigned), color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
+        }
     }
 }
 

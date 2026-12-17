@@ -129,6 +129,15 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     // it stays open, and a tap on its row's Assigned, or a tip's button, asks for the one already there.
     var page by remember(ask) { mutableStateOf(startPage) }
     var editingAssigned by remember(ask) { mutableStateOf(startAssigning) }
+    // A linked loan target is its loan's plan: with one loan, Edit plan opens that plan, as the loan's own
+    // Edit plan row does; with several, the target page lists them.
+    val loanActions = LocalLoanActions.current
+    val editPlan: () -> Unit = run {
+        val loans = EffectiveTargets.loanIds(category).mapNotNull { budget.row("accounts", it) }
+        val open = loanActions?.let { it.setup ?: it.plan }
+        val single = loans.singleOrNull()
+        if (open != null && single != null && EffectiveTargets.linked(category, total)) ({ close(); open(single) }) else ({ page = "target" })
+    }
     var noting by remember { mutableStateOf(false) }
     // Move to group: the groups to pick from, then a new group's name when that's the pick.
     var regrouping by remember { mutableStateOf(false) }
@@ -250,7 +259,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     divider = (total?.optLong("upcoming") ?: 0) > 0 || EffectiveTargets.has(category, total))
                 if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = EffectiveTargets.has(category, total))
                 val linked = EffectiveTargets.of(total)
-                if (linked != null) LinkedTargetRows(linked, currency) { page = "target" }
+                if (linked != null) LinkedTargetRows(linked, currency, editPlan)
                 else if (category.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = listOfNotNull(targetLabel(category), cadenceLabel(category.optJSONObject("goal"))).joinToString(" "),
                     value = money(category.optLong("target"), currency), onClick = { page = "target" })
             }
@@ -277,7 +286,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                         EffectiveTargets.linked(category, total) -> stringResource(R.string.target_edit_plan)
                         category.optLong("target") > 0 || category.optJSONObject("goal") != null -> stringResource(R.string.target_edit)
                         else -> stringResource(R.string.target_create)
-                    }, { page = "target" },
+                    }, editPlan,
                         Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }
                 ListCard(Modifier.padding(horizontal = Gutter)) {
@@ -1074,6 +1083,11 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
     val list = quick.value?.second
     val assigns = list?.filter { it.after > it.before }?.sumOf { it.after - it.before } ?: 0
     val returns = list?.filter { it.after < it.before }?.sumOf { it.before - it.after } ?: 0
+    // Hidden amounts: the preview is a review of money, so it has its own eye, as the reconciled
+    // review does; its figures show, exactly, until the sheet closes (A6-F76).
+    val reveal = rememberAmountReveal()
+    val amount: (Long) -> String = if (reveal.revealed) { cents -> Money.exact(cents, currency) } else { cents -> money(cents, currency) }
+    val signed: (Long) -> String = if (reveal.revealed) { cents -> Money.exactSigned(cents, currency) } else { cents -> Money.signed(cents, currency) }
     val apply = {
         withCurrentBudget(budget, vm) {
             vm.runCommand("workflow", params)
@@ -1097,16 +1111,17 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
             if (list == null && failed == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
             if (list != null && after != null) {
                 item(key = "figures") {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).padding(14.dp)) {
-                        Figure(if (returns > assigns) stringResource(R.string.quick_returns) else stringResource(R.string.quick_assigns), money(if (returns > assigns) returns - assigns else assigns - returns, currency), Modifier.weight(1f),
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Figure(if (returns > assigns) stringResource(R.string.quick_returns) else stringResource(R.string.quick_assigns), amount(if (returns > assigns) returns - assigns else assigns - returns), Modifier.weight(1f),
                             color = if (returns > assigns) ur.negative else ur.positive)
-                        Figure(stringResource(R.string.category_unassigned), stringResource(R.string.change_from_to, money(summary.optLong("readyToAssign"), currency), money(after.optLong("readyToAssign"), currency)), Modifier.weight(1.6f),
+                        Figure(stringResource(R.string.category_unassigned), stringResource(R.string.change_from_to, amount(summary.optLong("readyToAssign")), amount(after.optLong("readyToAssign"))), Modifier.weight(1.6f),
                             color = if (after.optLong("readyToAssign") < 0) ur.negative else ur.text)
+                        AmountRevealButton(reveal)
                     }
                     Text(stringResource(R.string.quick_categories_change, "${list.size}", "$visible"), Modifier.padding(top = 6.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                 }
                 if (after.optLong("readyToAssign") < 0) item(key = "over") {
-                    Notice(stringResource(R.string.quick_over_assigns, money(after.optLong("readyToAssign"), currency)), tone = "negative", icon = Icons.Outlined.WarningAmber)
+                    Notice(stringResource(R.string.quick_over_assigns, amount(after.optLong("readyToAssign"))), tone = "negative", icon = Icons.Outlined.WarningAmber)
                 }
                 val overspentAfter = after.rows("categories").count { it.optLong("available") < 0 }
                 if (overspentAfter > 0) item(key = "overspent") {
@@ -1117,8 +1132,8 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                     ListCard {
                         list.forEachIndexed { index, row ->
                             val change = row.after - row.before
-                            ListRow(row.name, subtitle = stringResource(R.string.quick_row_detail, money(row.before, currency), money(row.after, currency), money(row.availableAfter, currency)),
-                                value = Money.signed(change, currency), valueColor = if (change > 0) ur.positive else ur.negative,
+                            ListRow(row.name, subtitle = stringResource(R.string.quick_row_detail, amount(row.before), amount(row.after), amount(row.availableAfter)),
+                                value = signed(change), valueColor = if (change > 0) ur.positive else ur.negative,
                                 divider = index < list.lastIndex)
                         }
                     }
@@ -1241,8 +1256,9 @@ internal fun BudgetPlanningDialog(budget: JSONObject, month: String, vm: BudgetV
 
 /**
  * A linked loan goal's target in the category sheet (funding.rs EffectiveTarget): the plan's
- * amount, earlier months' unpaid minimums, this month's minimum and extras, and what a later
- * month's money holds for an earlier due date. CategoryRow.tsx / BudgetInspector.tsx on desktop.
+ * amount and, under it, its parts (paid, minimum, extras), which add up to it; then earlier
+ * months' unpaid installments, asked for on top (A6-F74); and what a later month's money holds
+ * for an earlier due date. CategoryRow.tsx / BudgetInspector.tsx on desktop.
  */
 @Composable
 private fun LinkedTargetRows(e: JSONObject, currency: String, open: () -> Unit) {
@@ -1251,20 +1267,24 @@ private fun LinkedTargetRows(e: JSONObject, currency: String, open: () -> Unit) 
         ListRow(stringResource(R.string.target_loan_plan), subtitle = stringResource(R.string.target_loan_membership), onClick = open)
         return
     }
-    val parts = listOfNotNull(
-        (long("arrears") to R.string.target_loan_unpaid_earlier).takeIf { it.first > 0 },
-        (long("required") to R.string.target_loan_minimum).takeIf { it.first > 0 },
-        (long("scheduledExtra") to R.string.target_loan_scheduled_extra).takeIf { it.first > 0 },
-        (long("unscheduledExtra") to if (e.optBoolean("snoozed")) R.string.target_loan_extra_snoozed else R.string.target_loan_extra).takeIf { it.first > 0 },
-    )
+    val parts = EffectiveTargets.planParts(e).map { (key, amount) ->
+        amount to when (key) {
+            "paid" -> R.string.target_loan_paid
+            "required" -> R.string.target_loan_minimum
+            "scheduledExtra" -> R.string.target_loan_scheduled_extra
+            else -> if (e.optBoolean("snoozed")) R.string.target_loan_extra_snoozed else R.string.target_loan_extra
+        }
+    }
+    val earlier = EffectiveTargets.earlier(e)
     val held = long("heldForEarlier").takeIf { it > 0 && e.optString("heldUntil").isNotEmpty() }
     ListRow(stringResource(R.string.target_loan_plan), subtitle = held?.let {
         stringResource(R.string.target_loan_held, money(it, currency), Money.date(e.optString("heldUntil")), money(maxOf(0L, long("free")), currency))
-    }, value = money(long("amount"), currency), onClick = open, divider = parts.isNotEmpty())
+    }, value = money(long("amount"), currency), onClick = open, divider = parts.isNotEmpty() || earlier > 0)
     parts.forEachIndexed { i, (amount, label) ->
-        ListRow(stringResource(label), value = money(amount, currency), divider = i < parts.lastIndex,
-            titleColor = if (label == R.string.target_loan_unpaid_earlier) ur.warning else ur.text)
+        ListRow(stringResource(label), value = money(amount, currency), divider = i < parts.lastIndex || earlier > 0)
     }
+    if (earlier > 0) ListRow(stringResource(R.string.target_loan_unpaid_earlier), subtitle = stringResource(R.string.target_loan_unpaid_earlier_detail),
+        value = money(earlier, currency), titleColor = ur.warning)
     if (e.optBoolean("overdue") && long("unmetRequired") > 0)
         Text(stringResource(R.string.target_loan_past_due), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = ur.warning, style = MaterialTheme.typography.bodySmall)
 }
@@ -1278,9 +1298,12 @@ private fun LinkedTargetPage(category: JSONObject, budget: JSONObject, back: () 
         SheetHeader(stringResource(R.string.target_edit_plan), close, null, null, onBack = back)
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.target_loan_plan_detail), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-            if (actions != null) loans.forEach { account ->
-                PrimaryButton(if (loans.size > 1) stringResource(R.string.target_open_planner_for, account.text("name")) else stringResource(R.string.loan_open_planner),
-                    { close(); actions.plan(account) }, Modifier.fillMaxWidth())
+            // Each loan's plan, as its Edit plan row opens it.
+            val edit = actions?.let { it.setup ?: it.plan }
+            if (edit != null && loans.isNotEmpty()) ListCard {
+                loans.forEachIndexed { i, account ->
+                    ListRow(account.text("name"), icon = Icons.Outlined.EventRepeat, onClick = { close(); edit(account) }, divider = i < loans.lastIndex)
+                }
             }
         }
     }
@@ -1306,7 +1329,7 @@ private fun ActivityByChild(vm: BudgetViewModel, budget: JSONObject, total: JSON
         when {
             spending == null -> page.error?.let { PageError(it, page.retry) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(48.dp))
             else -> ListCard(Modifier.heldBack(page)) {
-                ListRow(stringResource(R.string.report_spending), value = money(spending.total, currency), onClick = { open(SubcategoryChoice.ALL) }, divider = spending.rows.isNotEmpty())
+                ListRow(stringResource(R.string.report_spending), value = money(spending.total, currency), onClick = { open(SubcategoryChoice.ALL) }, divider = spending.rows.isNotEmpty(), total = true)
                 spending.rows.forEachIndexed { i, row ->
                     ListRow(row.name, subtitle = if (row.archived) stringResource(R.string.subcategory_archived) else null, value = money(row.amount, currency),
                         onClick = { open(row.choice) }, divider = i < spending.rows.lastIndex)

@@ -1290,10 +1290,12 @@ private fun DrillSheet(request: DrillRequest, choice: String, choose: (String) -
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = height * .8f), contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 28.dp)) {
             item(key = "range", contentType = "range") { Text(model?.range.orEmpty(), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
             item(key = "figures", contentType = "figures") {
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                    Figure(model?.figureLabel ?: stringResource(if (income) R.string.report_received else R.string.report_spent), model?.figure ?: "—", Modifier.weight(1f))
-                    Figure(stringResource(R.string.tab_transactions), model?.count ?: "—", Modifier.weight(1f))
-                    Figure(stringResource(R.string.report_average), model?.average ?: "—", Modifier.weight(1f), alignEnd = true)
+                // Three in a row while each fits its third; at the largest text one under another, so no
+                // label is cut ("Transactio", A6-F68).
+                EvenOrStacked(Modifier.fillMaxWidth().padding(vertical = 12.dp), gap = 8.dp, fill = false) {
+                    Figure(model?.figureLabel ?: stringResource(if (income) R.string.report_received else R.string.report_spent), model?.figure ?: "—")
+                    Figure(stringResource(R.string.tab_transactions), model?.count ?: "—")
+                    Figure(stringResource(R.string.report_average), model?.average ?: "—", alignEnd = true)
                 }
                 if (register != null) SecondaryButton(stringResource(R.string.reports_open_in_register), register, Modifier.fillMaxWidth().padding(bottom = 12.dp), icon = Icons.AutoMirrored.Outlined.ReceiptLong)
                 Hairline()

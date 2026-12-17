@@ -336,8 +336,11 @@ struct SettingsView: View {
                     do { _ = try await store.service("account_open", ["next": "/privacy/app/"]) } catch { self.error = BudgetStore.readable(error) }
                 }
             } label: {
+                // An iPad isn't a phone (A6-F56); the phone keeps its words.
                 rowLabel(String(localized: "Privacy & your data"),
-                         String(localized: "What stays on this phone and what sync, bank links and the assistant share"), "hand.raised")
+                         UIDevice.current.userInterfaceIdiom == .pad
+                             ? String(localized: "What stays on this device and what sync, bank links and the assistant share")
+                             : String(localized: "What stays on this phone and what sync, bank links and the assistant share"), "hand.raised")
             }
             // On this device alone (AmountPrivacy): never in the budget, a backup or sync.
             Toggle(isOn: Binding(get: { AmountPrivacy.shared.hidden }, set: { AmountPrivacy.shared.setHidden($0) })) {

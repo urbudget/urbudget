@@ -58,7 +58,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -1184,11 +1183,12 @@ private fun LazyListScope.investIncomeBody(v: InvestIncomeView, a: ReportActions
 }
 
 @Composable
-private fun ForecastRowView(row: ForecastRow, divider: Boolean) {
+private fun ForecastRowView(row: ForecastRow, divider: Boolean, opens: Boolean = false) {
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Two lines, as the detail under it: a planned loan payment's title says so after the loan's name.
+                Text(Money.own(row.title), color = ur.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(row.detail, Modifier.spokenAmounts(row.detail), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // Money already due keeps its original date; the row is dated the day it's counted on.
                 row.due?.let { Text(it, color = ur.warning, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
@@ -1197,6 +1197,8 @@ private fun ForecastRowView(row: ForecastRow, divider: Boolean) {
                 Text(row.amount, Modifier.spokenAmounts(row.amount), color = if (row.amountPositive) ur.positive else ur.text, style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Text(row.balance, Modifier.spokenAmounts(row.balance), color = if (row.balanceNegative) ur.negative else ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1)
             }
+            // A row that opens something else (a loan's plan) says so, as other report rows that open do.
+            if (opens) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.muted)
         }
         if (divider) Hairline(start = 16.dp)
     }
@@ -1273,7 +1275,7 @@ internal fun LazyListScope.forecastBody(
             else -> R.string.common_show
         })) {
             if (opens != null) opens() else pick.month = date.takeUnless { pinned }
-        }.semantics { selected = pinned }) { ForecastRowView(row, divider) }
+        }.semantics { selected = pinned }) { ForecastRowView(row, divider, opens = opens != null) }
     }
 }
 
@@ -1410,8 +1412,9 @@ private fun LoanRowActions(accountId: String, openRegister: ((String) -> Unit)?,
             if (openRegister != null) ListRow(stringResource(R.string.payoff_open_register), icon = Icons.AutoMirrored.Outlined.ReceiptLong, divider = account != null,
                 onClick = { close(); openRegister(accountId) })
             if (loans != null && account != null) {
-                // Without details, each opens the account form at them (App's LoanActions).
-                ListRow(stringResource(R.string.payoff_loan_details_payoff), icon = Icons.Outlined.AccountBalance, divider = open,
+                // Without details, each opens the account form at them (App's LoanActions). Named as the
+                // register header's button that opens the same planner.
+                ListRow(stringResource(R.string.loan_planner), icon = RisingChart, divider = open,
                     onClick = { close(); loans.plan(account) })
                 if (open) ListRow(stringResource(R.string.loan_record_payment), icon = Icons.Outlined.Payments, onClick = { close(); loans.record(account) })
             }

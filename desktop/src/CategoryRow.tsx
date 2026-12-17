@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { CalendarDays, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CreditCard, GripVertical, History, MoonStar, MoreHorizontal, Plus } from "lucide-react";
 import { deadline, editableAmount, evaluateAmount, money, ordinal } from "./format";
-import type { Category, Summary } from "./types";
+import { today, type Category, type Summary } from "./types";
 import { NEEDS_CATEGORY } from "./uncategorized";
 import { HIDDEN_GROUP } from "./categories";
 import { getLanguage, msg, t, tn, useLanguage } from "./i18n";
@@ -118,6 +118,14 @@ export function targetText(
     const more = s.available > 0 || (s.targetFundingFunded ?? s.assigned) > 0;
     const amount = state.needed;
     if (!due) return { amount, text: more ? msg("{amount} more needed this month") : msg("{amount} needed this month"), values: {} };
+    // A loan's linked target is due at its earliest unpaid installment, a missed one too: once
+    // that date has gone by, it's past due, not a deadline ahead (A6-F12).
+    if (s.effectiveTarget?.overdue && due.date < today())
+      return {
+        amount,
+        text: more ? msg("{amount} more needed, past due since {date}") : msg("{amount} needed, past due since {date}"),
+        values: { date: deadline(due.date) },
+      };
     if (due.monthly) {
       // English says "the 31st"; Arabic just the day's number.
       const day = Number(due.date.slice(8, 10));

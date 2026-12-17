@@ -56,12 +56,16 @@ it("keeps a deleted category as a subcategory of its replacement, with the previ
   vi.mocked(api.action).mockImplementation(async (b) => b);
   const { done } = open(demoBudget());
   expect(await screen.findByText(/It has 1 transaction, 1 schedule, 1 rule, its assigned money/)).toBeTruthy();
+  // The picker takes focus once the preview is in, not the close button (A6-F34).
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Move history to" })));
   fireEvent.change(screen.getByRole("combobox", { name: "Move history to" }), { target: { value: "Groc" } });
   fireEvent.click(screen.getByRole("option", { name: /^Groceries/ }));
   fireEvent.click(await screen.findByRole("checkbox", { name: "Keep Dining out as a subcategory of Groceries" }));
   expect(await screen.findByText("1 line gets the subcategory.")).toBeTruthy();
   // The engine's summary month, not the rollover after it (V-ios-month).
   const figures = screen.getByRole("table", { name: "Before and after, October 2026" });
+  // The app's word for money not yet assigned, as the picker and the budget say (A6-F11).
+  expect(within(figures).getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["Unassigned", "Groceries", "Overspending", "Set aside for card payments"]);
   expect(within(figures).getByRole("row", { name: /Set aside for card payments/ }).textContent).toContain("40.00");
   expect(within(figures).getByRole("row", { name: /Set aside for card payments/ }).textContent).not.toContain("99.00");
   fireEvent.click(screen.getByRole("button", { name: "Delete category" }));

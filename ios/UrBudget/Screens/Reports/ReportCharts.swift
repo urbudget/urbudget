@@ -205,10 +205,12 @@ struct ReportReadoutView: View {
             ReportFlowLayout(spacing: 14, lineSpacing: 2) {
                 if rows.isEmpty { Text("Nothing").font(.subheadline).foregroundStyle(Color.secondary) }
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: 5) {
+                    // Wider than the readout (large text, a long name), the name wraps under itself
+                    // rather than being cut; the figure keeps its line.
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
                         if let color = row.color { ReportLegendKey(color: ReportPalette.color(color), line: row.line, dashed: row.dashed) }
-                        Text(amounts: row.value).font(.subheadline.weight(.semibold)).monospacedDigit()
-                        Text(row.label).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+                        Text(amounts: row.value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                        Text(row.label).font(.caption).foregroundStyle(Color.secondary).lineLimit(3)
                     }
                 }
             }

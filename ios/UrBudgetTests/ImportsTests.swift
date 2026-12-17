@@ -157,7 +157,7 @@ final class BankReviewTests: XCTestCase {
         XCTAssertEqual(row.payee, "Shop")
         XCTAssertEqual(row.bankText, "SHOP 123")
         XCTAssertEqual(row.detail, "2026-10-02 · Card")
-        XCTAssertEqual(row.amountText, "-5.00 SAR")
+        XCTAssertEqual(row.amountText, "-5.00\u{00A0}SAR")  // A6-F15: the code stays with its amount
         XCTAssertTrue(row.options.contains(BankReviewOption(id: "match:t1", label: "Match: 2026-10-01 · Shop · Weekly")))
         XCTAssertEqual(row.options.first?.id, "review")
         let choice = BankReview.choices(prepared, [:], allowIdlessDuplicate: true)[0]
@@ -282,11 +282,11 @@ final class ImportYnabTests: XCTestCase {
 
     func testDifferencesReadAsTheDesktopWritesThem() {
         XCTAssertEqual(ImportYnabText.difference(["kind": "account", "account": "Car Loan", "field": "balance", "actual": -1_060_000, "expected": -1_083_127], currency: "SAR"),
-                       "Car Loan balance: -10,600.00 SAR here, -10,831.27 SAR in YNAB")
+                       "Car Loan balance: -10,600.00\u{00A0}SAR here, -10,831.27\u{00A0}SAR in YNAB")
         XCTAssertEqual(ImportYnabText.difference(["category": "Groceries", "month": "2026-10-01", "field": "balance", "actual": 500, "expected": 700], currency: "SAR"),
-                       "Groceries, October 2026, available: 5.00 SAR here, 7.00 SAR in YNAB")
+                       "Groceries, October 2026, available: 5.00\u{00A0}SAR here, 7.00\u{00A0}SAR in YNAB")
         XCTAssertEqual(ImportYnabText.difference(["kind": "readyToAssign", "month": "2026-10", "actual": 0, "expected": 100], currency: "SAR"),
-                       "Ready to Assign, October 2026: 0.00 SAR here, 1.00 SAR in YNAB")
+                       "Ready to Assign, October 2026: 0.00\u{00A0}SAR here, 1.00\u{00A0}SAR in YNAB")
         let audit: JSON = ["importAudit": ["accountDifferences": [["account": "A"]], "categoryDifferences": [["category": "C"]]]]
         XCTAssertEqual(ImportYnabText.differences(audit).map { $0.text("kind") }, ["account", "category"])
     }
@@ -294,7 +294,7 @@ final class ImportYnabTests: XCTestCase {
     func testConflictValuesInWords() {
         XCTAssertEqual(ImportYnabText.conflictValue(.null, field: "memo", text: "", currency: "SAR"), "Deleted")
         XCTAssertEqual(ImportYnabText.conflictValue("x", field: "payee", text: "Shop, 2026-10-01", currency: "SAR"), "Shop, 2026-10-01")
-        XCTAssertEqual(ImportYnabText.conflictValue(-2000, field: "amount", text: "", currency: "SAR"), "-20.00 SAR")
+        XCTAssertEqual(ImportYnabText.conflictValue(-2000, field: "amount", text: "", currency: "SAR"), "-20.00\u{00A0}SAR")
         XCTAssertEqual(ImportYnabText.conflictValue(true, field: "approved", text: "", currency: "SAR"), "Yes")
         XCTAssertEqual(ImportYnabText.conflictValue("", field: "memo", text: "", currency: "SAR"), "(empty)")
         XCTAssertEqual(ImportYnabText.conflictField("transferStatus"), "transfer's cleared")
@@ -447,7 +447,7 @@ final class BankStatementTests: XCTestCase {
         // The subcategory its purchases all have, when it's under the same category.
         let child = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"categoryId":"shopping","subcategoryId":"sc-books","purchases":2}"#)
         XCTAssertTrue(BankStatementText.refund(child, categories: ["shopping": "Shopping"], currency: "EUR",
-                                               subcategories: ["sc-books": ("shopping", "Books")]).hasSuffix(" · Shopping › Books"))
+                                               subcategories: ["sc-books": ("shopping", "Books")]).hasSuffix(" · " + subcategoryPath("Shopping", "Books")))
         XCTAssertTrue(BankStatementText.refund(child, categories: ["shopping": "Shopping"], currency: "EUR",
                                                subcategories: ["sc-books": ("other", "Books")]).hasSuffix(" · Shopping"))
         let many = try JSON.parse(#"{"id":"t1","date":"2026-10-07","payee":"Amazon EU","amount":-2399,"purchases":2}"#)
@@ -489,12 +489,14 @@ final class BankStatementTests: XCTestCase {
         let row = try XCTUnwrap(rows.first)
         let at = try XCTUnwrap(row.options.firstIndex { $0.id == "new" })
         XCTAssertEqual(row.options[at + 1].id, "schedule")
-        XCTAssertTrue(row.options[at + 1].label.hasPrefix("Add as the scheduled Rent due "), row.options[at + 1].label)
+        // The choice, and under it which occurrence, so the date is never cut away (A6-F26).
+        XCTAssertEqual(row.options[at + 1].label, "Add as the scheduled transaction")
+        XCTAssertEqual(row.options[at + 1].detail, "Rent · due \(Money.date("2027-01-05"))")
         XCTAssertEqual(row.decision(nil), "new")
         let sent = BankReview.choices(rows, [0: "schedule"], allowIdlessDuplicate: false)
         XCTAssertEqual(sent[0]["action"].string, "schedule")
         XCTAssertEqual(sent[0]["row"]["scheduleLink"]["scheduleId"].string, "rent")
-        XCTAssertTrue(BankStatementText.scheduleLink(["scheduledDate": "2027-01-05"]).hasPrefix("Add as the scheduled transaction due "))
+        XCTAssertEqual(BankStatementText.scheduleLink(["scheduledDate": "2027-01-05"]).detail, "due \(Money.date("2027-01-05"))")
     }
 
     func testTheAssistantsFixesSayWhichAppliedAndWhyOthersDidnt() throws {
@@ -772,9 +774,9 @@ final class InvestmentsTests: XCTestCase {
         let held = try XCTUnwrap(Investments.holdings(try sample(), account: "broker"))
         XCTAssertEqual(HoldingsPage.line(held.rows("positions")[0]), "VWRA · 120.5 × 141.9087 USD")
         XCTAssertEqual(Investments.cashLine(held.rows("cash")[0]), "820 USD")
-        XCTAssertEqual(Investments.signed(120_000, "SAR"), "+1,200.00 SAR")
-        XCTAssertEqual(Investments.signed(-8_000, "SAR"), "-80.00 SAR")
-        XCTAssertEqual(Investments.signed(0, "SAR"), "0.00 SAR")
+        XCTAssertEqual(Investments.signed(120_000, "SAR"), "+1,200.00\u{00A0}SAR")
+        XCTAssertEqual(Investments.signed(-8_000, "SAR"), "-80.00\u{00A0}SAR")
+        XCTAssertEqual(Investments.signed(0, "SAR"), "0.00\u{00A0}SAR")
         // A budget that writes numbers the European way reads them that way here too.
         Money.configure(budget: ["currency": "EUR", "numberFormat": ["decimal": ",", "group": "."]])
         XCTAssertEqual(Investments.plain("1234.5"), "1.234,5")

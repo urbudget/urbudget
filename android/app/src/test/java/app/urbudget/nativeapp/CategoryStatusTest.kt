@@ -44,6 +44,17 @@ class CategoryStatusTest {
         assertEquals("Fully spent", CategoryStatuses.targetWords(c, spent, CategoryStatuses.of(c, spent, month), false)!!.words)
     }
 
+    /** Review 6 (A6-F12): a linked loan target whose earliest installment's date has gone by is past due, not a deadline ahead. */
+    @Test fun anOverdueLinkedTargetIsPastDue() {
+        val c = category(8000)
+        val late = summary(0, needed = 23000, required = 23000).put("targetDue", JSONObject().put("date", "2026-11-28").put("monthly", false))
+            .put("effectiveTarget", JSONObject().put("amount", 23000).put("overdue", true))
+        fun words(s: JSONObject, today: String = "2026-12-17") = CategoryStatuses.targetWords(c, s, CategoryStatuses.of(c, s, month), true, today)!!.words
+        assertEquals("needed, past due since November 28th", words(late))
+        assertEquals("needed by November 28th", words(late, today = "2026-11-20"))
+        assertEquals("needed by November 28th", words(JSONObject(late.toString()).put("effectiveTarget", JSONObject().put("amount", 23000).put("overdue", false))))
+    }
+
     @Test fun snoozedTargetsAskOnlyForCommitments() {
         val c = category(8000, JSONObject().put("goal_type", "NEED").put("goal_snoozed_at", "2026-10-01"))
         val state = CategoryStatuses.of(c, summary(0, needed = 8000, required = 8000), month)

@@ -1037,23 +1037,37 @@ struct UnassignedBanner: View {
     /// No accounts yet: there's no money in the budget to have assigned.
     var empty = false
     var action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let fill: Color = amount > 0 ? .urPositive : amount < 0 ? .urNegative : .urZero
         let ink: Color = amount == 0 ? .primary : .urOnSolid
         Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(amounts: money(amount, currency)).font(.system(.title, weight: .heavy)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        // Another month's figure, or an edit's, rolls in.
-                        .contentTransition(.numericText(value: Double(amount)))
-                    Text(amount > 0 ? "Tap to assign" : amount < 0 ? "More is assigned than you have" : empty ? "No money in yet" : "All of it is assigned")
-                        .font(.footnote).opacity(0.85)
+            Group {
+                // At accessibility sizes the label goes under the figure, as the budget rows stack,
+                // so neither the figure nor "Unassigned" is squeezed into breaking.
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        figure
+                        HStack {
+                            Text("Unassigned").font(.headline)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.forward").font(.subheadline.weight(.bold))
+                        }
+                        note
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            figure
+                            note
+                        }
+                        Spacer()
+                        Text("Unassigned").font(.headline)
+                        Image(systemName: "chevron.forward").font(.subheadline.weight(.bold))
+                    }
                 }
-                Spacer()
-                Text("Unassigned").font(.headline)
-                Image(systemName: "chevron.forward").font(.subheadline.weight(.bold))
             }
             .foregroundStyle(ink)
             .padding(.horizontal, 18)
@@ -1062,6 +1076,18 @@ struct UnassignedBanner: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Unassigned \(spokenMoney(amount, currency)). Assign money")
+    }
+
+    private var figure: some View {
+        Text(amounts: money(amount, currency)).font(.system(.title, weight: .heavy)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.6)
+            // Another month's figure, or an edit's, rolls in.
+            .contentTransition(.numericText(value: Double(amount)))
+    }
+
+    private var note: some View {
+        Text(amount > 0 ? "Tap to assign" : amount < 0 ? "More is assigned than you have" : empty ? "No money in yet" : "All of it is assigned")
+            .font(.footnote).opacity(0.85)
     }
 }
 
@@ -1319,30 +1345,58 @@ private struct UncategorizedLine: View {
     var assignedWidth: CGFloat
     var availableWidth: CGFloat
     var review: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let name = VStack(alignment: .leading, spacing: 2) {
             Text("Uncategorized").font(.body.weight(.medium)).foregroundStyle(Color.primary)
             Text("Needs a category").font(.footnote.weight(.semibold)).foregroundStyle(Color.urNegative)
         }
-        let amounts = HStack(spacing: 6) {
-            Text(amounts: money(0, currency)).font(.sized(14)).monospacedDigit().foregroundStyle(Color.secondary).frame(maxWidth: assignedWidth, alignment: .trailing)
-            AvailablePill(text: money(activity, currency), status: credit ? "credit" : "negative", size: 14).frame(maxWidth: availableWidth, alignment: .trailing)
-        }
+        // Laid out as `CategoryLine` is, so its figures sit in the same columns (fixed widths: two
+        // flexible frames would share the room evenly and move off the grid), and at large text
+        // the same stacked layout, with Assigned named.
         Button(action: review) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    name.frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
-                    amounts.frame(width: assignedWidth + availableWidth + 6)
+                if !typeSize.isAccessibilitySize {
+                    HStack(spacing: 6) {
+                        name.frame(minWidth: 108, idealWidth: 108, maxWidth: .infinity, alignment: .leading)
+                        assigned(width: assignedWidth)
+                        pill.frame(width: availableWidth, alignment: .trailing)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     name
-                    amounts.frame(maxWidth: .infinity, alignment: .trailing)
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            assigned(width: nil)
+                            Spacer(minLength: 8)
+                            pill
+                        }
+                        VStack(alignment: .trailing, spacing: 2) {
+                            assigned(width: nil)
+                            pill
+                        }.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                 }
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Uncategorized spending, \(spokenMoney(activity, currency)). Show transactions")
+    }
+
+    /// Nothing is assigned to it: the zero in Assigned's column, named when it isn't in one.
+    private func assigned(width: CGFloat?) -> some View {
+        HStack(spacing: 4) {
+            if width == nil { Text("Assigned").font(.footnote).foregroundStyle(Color.secondary) }
+            Text(amounts: money(0, currency)).font(.sized(14)).monospacedDigit().foregroundStyle(Color.secondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(width: width, alignment: .trailing)
+        .padding(.vertical, 8)
+    }
+
+    private var pill: some View {
+        AvailablePill(text: money(activity, currency), status: credit ? "credit" : "negative", size: 14)
     }
 }
 

@@ -98,6 +98,10 @@ enum Money {
     static func parse(_ text: String) throws -> Int64 {
         let style = format
         var normalized = text.trimmingCharacters(in: .whitespaces)
+            // A figure copied from the app groups thousands with a no-break space (CurrencyText.space).
+            .replacingOccurrences(of: CurrencyText.space, with: " ")
+            // and keeps a sign with a symbol after it by a word joiner.
+            .replacingOccurrences(of: "\u{2060}", with: "")
             .replacingOccurrences(of: "\u{066B}", with: style.decimal)
             .replacingOccurrences(of: "\u{066C}", with: style.group)
         // Digits from other scripts (Arabic-Indic and others) count as their values.

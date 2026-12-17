@@ -99,6 +99,13 @@ enum EditReview {
         }
     }
 
+    /// The first few of a list of names, and how many more: the close question stays short enough
+    /// for its action to show, even in a popover at the largest text (iPad).
+    static func firstNames(_ names: [String], shown: Int = 3) -> [String] {
+        guard names.count > shown + 1 else { return names }
+        return Array(names.prefix(shown)) + [String(localized: "\(names.count - shown) more", locale: .app)]
+    }
+
     /// What an account's close, reopen or type change touches beyond the account
     /// (`accountUpdatePreview`), as lines to show before it's saved; fields this build doesn't
     /// know are shown plainly. Empty when it touches nothing else.
@@ -111,10 +118,13 @@ enum EditReview {
             if names.isEmpty {
                 lines.append(String(localized: "Scheduled transactions that use this account stay as they are."))
             } else {
-                let list = names.joined(separator: ", ")
+                let list = AppLanguage.list(firstNames(names))
                 lines.append(String(localized: "Scheduled transactions that use this account stay as they are: \(list)."))
             }
         }
+        // The loan plans the account is the loan or the payment source of (`Impact.loans`).
+        let loans = impact["loans"].array.count
+        if loans > 0 { lines.append(String(localized: "\(loans) loan payoff plans use this account.", locale: .app)) }
         if impact.flag("loanTerms") { lines.append(String(localized: "Its loan details are kept.")) }
         if impact.flag("loanCapableBefore") && !impact.flag("loanCapableAfter") {
             lines.append(String(localized: "Loan details won't be offered for this account type."))
@@ -127,7 +137,7 @@ enum EditReview {
             lines.append(String(localized: "Its payment category is renamed \(name)."))
         }
         if impact.flag("paymentCategoryAdded") { lines.append(String(localized: "A payment category is added for it.")) }
-        let known: Set<String> = ["paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules"]
+        let known: Set<String> = ["paymentCategory", "paymentCategoryAdded", "loanCapableBefore", "loanCapableAfter", "loanTerms", "schedules", "loans"]
         for (key, value) in impact.object.sorted(by: { $0.key < $1.key }) where !known.contains(key) {
             if let line = genericLine(key, value) { lines.append(line) }
         }
@@ -226,8 +236,8 @@ struct EditReviewSheet: View {
                     Text(change.text("payee").isEmpty ? String(localized: "No payee") : change.text("payee")).font(.body.weight(.semibold))
                     let place = [names[posting.text("accountId")] ?? "", side].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !place.isEmpty { Text(place).font(.footnote).foregroundStyle(.secondary) }
-                    reviewRow(String(localized: "Before"), describe(change["before"]))
-                    reviewRow(String(localized: "After"), change["after"].isObject ? describe(change["after"]) : String(localized: "Deleted"))
+                    reviewRows([(String(localized: "Before"), describe(change["before"])),
+                                (String(localized: "After"), change["after"].isObject ? describe(change["after"]) : String(localized: "Deleted"))])
                 }
             }
         }
@@ -235,16 +245,38 @@ struct EditReviewSheet: View {
             ForEach(impact.rows("accounts"), id: \.reviewAccount) { account in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(account.text("name")).font(.body.weight(.semibold))
-                    reviewRow(String(localized: "Balance"), change(account.long("balanceBefore"), account.long("balanceAfter")))
-                    reviewRow(String(localized: "Cleared balance"), change(account.long("clearedBefore"), account.long("clearedAfter")))
+                    reviewRows([(String(localized: "Balance"), change(account.long("balanceBefore"), account.long("balanceAfter"))),
+                                (String(localized: "Cleared balance"), change(account.long("clearedBefore"), account.long("clearedAfter")))])
                 }
             }
         }
     }
 
-    /// A row of the review: its figures read "Amount hidden" while they're hidden.
-    private func reviewRow(_ title: String, _ value: String) -> some View {
-        LabeledContent { Text(amounts: value) } label: { Text(title) }
+    /// Rows of the review, laid out alike: each value at its label's end while every one fits on
+    /// its line, else each under its label, so Before and After never differ (A6-F93). Their
+    /// figures read "Amount hidden" while they're hidden.
+    private func reviewRows(_ rows: [(String, String)]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(rows.indices, id: \.self) { i in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(rows[i].0)
+                        Spacer(minLength: 0)
+                        Text(amounts: rows[i].1).foregroundStyle(.secondary).fixedSize()
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(rows.indices, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(rows[i].0)
+                        Text(amounts: rows[i].1).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 
     /// A figure as the review shows it: exact while its eye holds, else as the app writes it.
@@ -296,6 +328,8 @@ enum EditReviewPresenter {
                                         oldSync: oldSync, answer: finish)
                 .environment(\.locale, .app)
                 .environment(\.calendar, .app)
+                // Hosted on its own, outside the app's root: its buttons take the app's accent there too.
+                .tint(.urAccent)
             let host = UIHostingController(rootView: sheet)
             // Swiping it away is Later, as its button is: nothing is saved.
             host.isModalInPresentation = true

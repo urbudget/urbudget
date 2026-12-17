@@ -133,55 +133,37 @@ struct AccountsView: View {
     private enum AccountsLaunch: Hashable { case register(String), netWorth }
 
     var body: some View {
-        let currency = store.currency
-        let sections = model.value?.sections ?? []
         NavigationStack {
-            AppList {
-                if let netWorth = model.value?.netWorth {
-                    Section {
-                        // Opens the Net worth report, month by month.
-                        NavigationLink(value: AccountsPage.netWorth) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Net worth").font(.subheadline).foregroundStyle(Color.secondary)
-                                    Text(amounts: money(netWorth, currency))
-                                        .font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                                        .foregroundStyle(netWorth < 0 ? Color.urNegative : .primary)
-                                        // A change from an edit or sync rolls in, as Unassigned does on Budget.
-                                        .contentTransition(.numericText(value: Double(netWorth)))
-                                }
-                                Spacer()
-                                Image(systemName: "chart.line.uptrend.xyaxis").font(.title2).foregroundStyle(Color.urAccent)
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        .accessibilityHint("Shows net worth month by month")
-                    }
-                }
-                if sections.isEmpty && model.value != nil {
-                    EmptyState(title: String(localized: "Add your first account"),
-                               detail: String(localized: "Start with your checking or spending account and its current balance."),
-                               symbol: "building.columns", action: String(localized: "Add account")) { form = AccountFormRequest() }
-                }
-                let first = sections.first { !folded.contains($0.id) && !$0.lines.isEmpty }?.lines.first?.id
-                ForEach(sections) { section in
-                    let open = !folded.contains(section.id)
-                    Section {
-                        if open {
-                            ForEach(section.lines) { line in
-                                NavigationLink(value: RegisterTarget(account: line.id)) { row(line) }
-                                    .contextMenu { menu(line, section) }
-                                    .guideTarget(line.id == first ? GuideStop(page: "accounts", id: "list") : nil)
-                            }
-                            .compactRows()
-                        }
-                    } header: {
-                        sectionHeader(section, open: open, currency: currency)
-                    }
-                    .heldStill(model.held)
-                }
-                Color.clear.frame(height: 56).listRowBackground(Color.clear)
+            withSheets
+                // Folds kept per budget while the app runs: the page made again (a wider window, a budget
+                // opened and back) shows them as they were left.
+                .onChange(of: store.budgetKey, initial: true) { _, key in folded = AccountSectionMemory.get(key) }
+                .onChange(of: folded) { _, folds in if let key = store.budgetKey { AccountSectionMemory.folded[key] = folds } }
+        }
+    }
+
+    /// The page with the sheets and the question it opens. `body`, `withSheets`, `decorated` and
+    /// `list` are kept apart so the compiler checks shorter chains (a long one times out on older Xcodes).
+    private var withSheets: some View {
+        decorated
+            .overlay(alignment: .bottomTrailing) { AddTransactionButton(shrink: addShrink) }
+            .startPaneContent()
+            .sheet(item: $form) { AccountForm(request: $0) }
+            .confirmationDialog(closingTitle, isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
+                                titleVisibility: .visible, presenting: closing) { asked in
+                Button(asked.archived ? String(localized: "Close account") : String(localized: "Reopen account")) { setClosed(asked.line, asked.archived) }
+                Button("Cancel", role: .cancel) {}
+            } message: { asked in
+                Text(asked.lines.joined(separator: "\n"))
             }
+            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
+            .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
+    }
+
+    /// The list with its bar and the pages it opens.
+    private var decorated: some View {
+        list
             .groupedList()
             .tightTop()
             .readableWidth()
@@ -235,24 +217,70 @@ struct AccountsView: View {
                 }
                 LaunchRoute.open = nil
             }
-            .overlay(alignment: .bottomTrailing) { AddTransactionButton(shrink: addShrink) }
-            .startPaneContent()
-            .sheet(item: $form) { AccountForm(request: $0) }
-            .confirmationDialog(closingTitle, isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
-                                titleVisibility: .visible, presenting: closing) { asked in
-                Button(asked.archived ? String(localized: "Close account") : String(localized: "Reopen account")) { setClosed(asked.line, asked.archived) }
-                Button("Cancel", role: .cancel) {}
-            } message: { asked in
-                Text(asked.lines.joined(separator: "\n"))
+    }
+
+    /// Net worth, then a section for each kind of account.
+    @ViewBuilder private var list: some View {
+        let currency = store.currency
+        let sections = model.value?.sections ?? []
+        AppList {
+            if let netWorth = model.value?.netWorth {
+                Section {
+                    // Opens the Net worth report, month by month.
+                    NavigationLink(value: AccountsPage.netWorth) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Net worth").font(.subheadline).foregroundStyle(Color.secondary)
+                                Text(amounts: money(netWorth, currency))
+                                    .font(.system(.title, weight: .heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                                    .foregroundStyle(netWorth < 0 ? Color.urNegative : .primary)
+                                    // A change from an edit or sync rolls in, as Unassigned does on Budget.
+                                    .contentTransition(.numericText(value: Double(netWorth)))
+                            }
+                            Spacer()
+                            Image(systemName: "chart.line.uptrend.xyaxis").font(.title2).foregroundStyle(Color.urAccent)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .accessibilityHint("Shows net worth month by month")
+                }
             }
-            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
-            .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
-            // Folds kept per budget while the app runs: the page made again (a wider window, a budget
-            // opened and back) shows them as they were left.
-            .onChange(of: store.budgetKey, initial: true) { _, key in folded = AccountSectionMemory.get(key) }
-            .onChange(of: folded) { _, folds in if let key = store.budgetKey { AccountSectionMemory.folded[key] = folds } }
+            if sections.isEmpty && model.value != nil {
+                EmptyState(title: String(localized: "Add your first account"),
+                           detail: String(localized: "Start with your checking or spending account and its current balance."),
+                           symbol: "building.columns", action: String(localized: "Add account")) { form = AccountFormRequest() }
+            }
+            let first = sections.first { !folded.contains($0.id) && !$0.lines.isEmpty }?.lines.first?.id
+            ForEach(sections) { section in
+                accountSection(section, first: first, currency: currency)
+            }
+            Color.clear.frame(height: 56).listRowBackground(Color.clear)
         }
+    }
+
+    /// A kind's section: its header, and its accounts while it's open. `first` is the account the
+    /// tour points at.
+    private func accountSection(_ section: AccountSection, first: String?, currency: String) -> some View {
+        let open = !folded.contains(section.id)
+        return Section {
+            if open {
+                ForEach(section.lines) { line in
+                    accountLink(line, section, tour: line.id == first)
+                }
+                .compactRows()
+            }
+        } header: {
+            sectionHeader(section, open: open, currency: currency)
+        }
+        .heldStill(model.held)
+    }
+
+    /// An account's row: a tap opens its transactions, a long press its actions.
+    private func accountLink(_ line: AccountLine, _ section: AccountSection, tour: Bool) -> some View {
+        let stop: GuideStop? = tour ? GuideStop(page: "accounts", id: "list") : nil
+        return NavigationLink(value: RegisterTarget(account: line.id)) { row(line) }
+            .contextMenu { menu(line, section) }
+            .guideTarget(stop)
     }
 
     /// A kind's header: its name and total, folding its accounts away on a tap.
@@ -513,7 +541,9 @@ struct AccountForm: View {
                     }
                 }
             } footer: {
-                Text(balanceFooter(new: original == nil))
+                // No footer at all when there's nothing to say: an empty one leaves a gap.
+                let footer = balanceFooter(new: original == nil)
+                if !footer.isEmpty { Text(footer) }
             }
             if kind == "credit" {
                 Section {

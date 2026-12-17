@@ -81,7 +81,33 @@ class LoanPayoffTest {
         assertEquals("The installment due 2027-01-20 is paid.", LoanQuote.installment(late.copyJson().put("status", "covered"), "USD"))
         // Funding only once brief 07 has read it.
         assertNull(LoanQuote.funding(JSONObject().put("funded", JSONObject.NULL).put("remaining", JSONObject.NULL), "USD"))
-        assertEquals("100.00 set aside · 250.00 still needed", LoanQuote.funding(JSONObject().put("funded", 10_000).put("remaining", 25_000), "USD"))
+        // Review 6 (A6-F41): with the whole they're part of, the month's transfer, which can be more than the installment.
+        assertEquals("100.00 of 350.00 set aside · 250.00 still needed", LoanQuote.funding(JSONObject().put("funded", 10_000).put("remaining", 25_000), "USD"))
+    }
+
+    /**
+     * A6-F8: the visual review's Auto Loan on December 17, as the engine reads it (loan_reads.rs
+     * `review_auto_loan`): every screen's "Owed" is the quote's 8,083.45, not the register's
+     * 8,043.92, and says what's in it; Pay's preview says what the payment brings with it.
+     */
+    @Test fun owedIsTheQuotesWithTheEstimateItIncludesNamed() {
+        val quote = JSONObject().put("basis", "plan").put("balance", 804_392L).put("owed", 808_345L).put("estimatedCharges", 3953L)
+        // The header, the category card, the planner and Pay all take it from here.
+        assertEquals(808_345L, LoanQuote.owed(quote, -804_392L))
+        assertEquals("Includes 39.53 of estimated interest and fees.", LoanQuote.owedIncludes(quote, "USD"))
+        // The register's balance only until the quote is in, and nothing to say without an estimate.
+        assertEquals(804_392L, LoanQuote.owed(null, -804_392L))
+        assertNull(LoanQuote.owedIncludes(quote.copyJson().put("estimatedCharges", 0), "USD"))
+        assertNull(LoanQuote.owedIncludes(null, "USD"))
+        // The planner's total cost: what's owed and the interest still to pay, as on every client.
+        assertEquals(860_970L, LoanQuote.owed(quote, -804_392L) + 52_625L)
+
+        val preview = JSONObject().put("owed", 780_043L).put("payment", JSONObject().put("amount", 32_000L).put("charges", 3698L))
+        val payment = preview.getJSONObject("payment")
+        assertEquals("Interest and fees added: 36.98", LoanQuote.chargesAdded(payment, "USD"))
+        // Owed after = owed − the payment + what it brings with it.
+        assertEquals(preview.getLong("owed"), LoanQuote.owed(quote, 0) - payment.getLong("amount") + payment.getLong("charges"))
+        assertNull(LoanQuote.chargesAdded(payment.copyJson().put("charges", 0), "USD"))
     }
 
     /** A loan's reservations are its installments' and its linked transfer's, never another loan's. */
@@ -97,6 +123,18 @@ class LoanPayoffTest {
         assertEquals(listOf("2027-01-20"), LoanQuote.reservations(reply, "car", null).map { it.getString("dueDate") })
         assertEquals("2027-01-20: 150.00 short of 350.00", LoanQuote.reservation(LoanQuote.reservations(reply, "car", plan)[0], "USD"))
         assertEquals("2027-02-28", LoanQuote.reservationsThrough("2026-12-17"))
+    }
+
+    /** Review 6 (A6-F44): the loan's late installments are listed, once per due date, never another loan's. */
+    @Test fun aLoansLateInstallmentsAreListed() {
+        val reply = JSONObject().put("arrears", JSONArray()
+            .put(JSONObject().put("source", "loan").put("loanAccountId", "car").put("count", 1).put("earliest", "2026-12-05").put("latest", "2026-12-05").put("total", 32_000))
+            .put(JSONObject().put("source", "schedule").put("scheduleId", "car-transfer").put("count", 1).put("earliest", "2026-12-05").put("latest", "2026-12-05").put("total", 32_000))
+            .put(JSONObject().put("source", "loan").put("loanAccountId", "bike").put("count", 1).put("earliest", "2026-11-05").put("latest", "2026-11-05").put("total", 9_000)))
+        val late = LoanQuote.arrears(reply, "car", JSONObject().put("linkedScheduleId", "car-transfer"))
+        assertEquals(listOf("2026-12-05"), late.map { it.getString("earliest") })
+        assertEquals("Late: 320.00 was due 2026-12-05.", LoanQuote.late(late.single(), "USD"))
+        assertTrue(LoanQuote.arrears(JSONObject(), "car", null).isEmpty())
     }
 
     /**

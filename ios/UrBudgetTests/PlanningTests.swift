@@ -237,6 +237,14 @@ final class PayeePlanningTests: XCTestCase {
         XCTAssertEqual(detail.total, -1_500)
         XCTAssertEqual(detail.recent.map(\.id), ["b", "a"])
         XCTAssertEqual(detail.recent.first?.splits, 2)
+        // A line with a subcategory is named by its path, as the register names it (A6-F71).
+        var withChild = budget
+        withChild["accounts"] = [["id": "checking", "name": "Checking", "kind": "checking", "onBudget": true]]
+        withChild["categories"] = [["id": "food", "name": "Groceries"]]
+        withChild["subcategories"] = [["id": "produce", "categoryId": "food", "name": "Produce"]]
+        withChild["transactions"] = [["id": "a", "date": "2026-10-01", "payee": "Grocer", "accountId": "checking", "amount": -1_000,
+                                      "splits": [["categoryId": "food", "subcategoryId": "produce", "amount": -1_000]]]]
+        XCTAssertEqual(PayeeDetail(budget: withChild, name: "Grocer").recent.first?.categoryPath, subcategoryPath("Groceries", "Produce"))
         let usage = PayeeUsage(budget: budget, name: "Grocer")
         XCTAssertEqual([usage.transactions, usage.schedules, usage.rules], [3, 1, 1])
         XCTAssertEqual(usage.description, "3 transactions, 1 schedule, 1 rule")

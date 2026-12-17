@@ -449,6 +449,19 @@ class ReportMathTest {
         assertEquals(listOf(false, true, true), rows.map { it.detail.endsWith(Words[R.string.category_unassigned]) })
     }
 
+    /** Review 6 (A6-F51): a scheduled transfer with no payee is named as the register names it, in Coming up and Due now alike. */
+    @Test fun aScheduledTransferIsNamedAsTheRegisterNamesIt() {
+        val accounts = listOf(JSONObject().put("id", "b1").put("name", "Checking").put("kind", "cash"),
+            JSONObject().put("id", "loan").put("name", "Auto Loan").put("kind", "tracking").put("onBudget", false))
+        val b = budget(listOf(Triple("c1", "Car Payment", "Bills")), accounts).put("schedules", JSONArray().put(JSONObject().put("id", "s1")
+            .put("transaction", JSONObject().put("accountId", "b1").put("transferAccountId", "loan").put("payee", ""))))
+        val data = ForecastData(mapOf("b1" to 100000L), listOf(ForecastEvent("2026-10-22", -32000, "", "b1", null, "c1", "s1")), 0,
+            dueNow = listOf(ForecastDue("schedule", "s1", null, "", "b1", "c1", -32000, "2026-10-05", "2026-10-05", 1, null)))
+        val view = forecastView(data, parseReportBudget(b, today), emptySet(), 3, today)
+        assertEquals("Transfer: Auto Loan", view.rows.first().title)
+        assertEquals("Transfer: Auto Loan", view.dueNow.single().title)
+    }
+
     @Test fun forecastDropsTransfersInsideTheChosenAccounts() {
         val data = ForecastData(mapOf("b1" to 100000L, "b2" to 50000L, "b3" to 20000L), listOf(
             ForecastEvent("2026-10-22", -3000, "Rent", "b1", null, "c1", "s1", spending = 3000),

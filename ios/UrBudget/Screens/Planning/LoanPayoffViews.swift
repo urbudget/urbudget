@@ -26,6 +26,27 @@ enum LoanQuote {
         return .object(params)
     }
 
+    /// What every screen calls "Owed" (A6-F8): the quote's, which adds the estimated interest and
+    /// fees of paid installments with no saved charge to the register's balance; that balance until
+    /// the quote is in.
+    static func owed(_ quote: JSON?, balance: Int64) -> Int64 {
+        quote.map { $0.long("owed") } ?? max(0, -balance)
+    }
+
+    /// Why "Owed" is more than the register's balance: the estimate it includes, nil when there's none.
+    static func owedIncludes(_ quote: JSON?, _ currency: String) -> String? {
+        guard let estimated = quote?.long("estimatedCharges"), estimated > 0 else { return nil }
+        let amount = money(estimated, currency)
+        return String(localized: "Includes \(amount) of estimated interest and fees.")
+    }
+
+    /// What a previewed payment brings with it (its installments' interest and fees), nil when nothing.
+    static func chargesAdded(_ payment: JSON, _ currency: String) -> String? {
+        guard payment.long("charges") > 0 else { return nil }
+        let amount = money(payment.long("charges"), currency)
+        return String(localized: "Interest and fees added: \(amount)")
+    }
+
     /// Why a loan has no estimate, as a sentence.
     static func unavailable(_ code: String) -> String {
         switch code {
@@ -466,18 +487,18 @@ struct LoanIssuesSection: View {
                 splitting = LoanReshapeRequest(transactionId: r.text("transactionId"), loanAccountId: loan)
             }
         case "openOccurrence":
-            // A payment stood in for the plan's scheduled transfer, or the transfer went too.
-            HStack(spacing: 16) {
-                Button("Enter the transfer") {
-                    run("loanPostResidual", ["scheduleId": r["scheduleId"], "scheduledDate": r["scheduledDate"],
-                                             "date": .string(Dates.today), "asOfDate": .string(Dates.today)],
-                        String(localized: "Entered the scheduled transfer."))
-                }
-                Button("Skip it: a payment stood in for it") {
-                    run("applySchedules", ["through": r["scheduledDate"], "selected": r["scheduleId"], "skip": true],
-                        String(localized: "Skipped the scheduled transfer due \(Money.date(r.text("scheduledDate")))."))
-                }
+            // A payment stood in for the plan's scheduled transfer, or the transfer went too. One
+            // answer a line, as the other answers here (A6-F49).
+            Button("Enter the transfer") {
+                run("loanPostResidual", ["scheduleId": r["scheduleId"], "scheduledDate": r["scheduledDate"],
+                                         "date": .string(Dates.today), "asOfDate": .string(Dates.today)],
+                    String(localized: "Entered the scheduled transfer."))
             }
+            Button("Skip it: a payment stood in for it") {
+                run("applySchedules", ["through": r["scheduledDate"], "selected": r["scheduleId"], "skip": true],
+                    String(localized: "Skipped the scheduled transfer due \(Money.date(r.text("scheduledDate")))."))
+            }
+            .multilineTextAlignment(.leading)
         default:
             EmptyView()
         }
@@ -675,7 +696,8 @@ struct LoanPlanForm: View {
                     DayField(iso: $by) { Text("Pay off by") }
                 }
             } header: {
-                saved == nil ? Text("Set up payoff plan") : Text("Edit plan")
+                // The page's title says set up or edit; the section is what's paid (A6-F90).
+                Text("Payments")
             }
             Section {
                 Toggle(isOn: $fund) {
@@ -702,13 +724,20 @@ struct LoanPlanForm: View {
                         Text(s.text("name")).tag(s.text("accountId"))
                     }
                 }
-                Picker("Monthly transfer", selection: $transfer) {
-                    Text("None: I'll record each payment").tag("none")
-                    if !source.isEmpty { Text("Add a monthly transfer").tag("new") }
-                    ForEach((setup?.rows("schedules") ?? []).filter { !$0.flag("linkedElsewhere") }, id: \.idText) { s in
-                        let date = Money.date(s.text("nextDate").isEmpty ? s.text("anchorDate") : s.text("nextDate"))
-                        Text(amounts: String(localized: "The \(money(s.long("amount"), currency)) transfer on the \(date)")).tag(s.text("id"))
+                // The label above its choice, as on the desktop: a choice this long ("The $320.00
+                // transfer on 12/05/2026") would otherwise drop under the label, indented.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Monthly transfer")
+                    Picker("Monthly transfer", selection: $transfer) {
+                        Text("None: I'll record each payment").tag("none")
+                        if !source.isEmpty { Text("Add a monthly transfer").tag("new") }
+                        ForEach((setup?.rows("schedules") ?? []).filter { !$0.flag("linkedElsewhere") }, id: \.idText) { s in
+                            let date = Money.date(s.text("nextDate").isEmpty ? s.text("anchorDate") : s.text("nextDate"))
+                            Text(amounts: String(localized: "The \(money(s.long("amount"), currency)) transfer on \(date)")).tag(s.text("id"))
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
                 }
                 if transfer == "new" {
                     DayField(iso: $transferDate) { Text("First transfer") }
@@ -920,10 +949,9 @@ struct LoanCompareView: View {
         let ordered = (c?["order"].array ?? []).compactMap { byId[$0.string] }
         CompactForm {
             Section {
-                LabeledContent("Each month for all of them") {
-                    TextField(c.map { PrivateAmount.prompt($0.long("required")) } ?? "", text: $limitText)
-                        .decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
-                }
+                // Its own row, whose label wraps rather than being cut ("Each month for all of…").
+                AmountField(title: String(localized: "Each month for all of them"), text: $limitText,
+                            prompt: c.map { PrivateAmount.prompt($0.long("required")) } ?? "")
                 if limit == nil { FormErrorView(message: String(localized: "Enter amounts like 50 or 25.50.")) }
                 Picker("Pay extra to", selection: $strategy) {
                     Text("Highest rate first").tag("highestRate")
@@ -993,8 +1021,12 @@ struct LoanCompareView: View {
         try? await Task.sleep(for: .milliseconds(150))
         if Task.isCancelled { return }
         do {
-            // Without an amount, the minimums together: the comparison starts from what's needed.
-            let read = try await store.query("loanCompare", ["asOfDate": .string(Dates.today), "limit": .int(limit), "strategy": .string(strategy)])
+            var read = try await store.query("loanCompare", ["asOfDate": .string(Dates.today), "limit": .int(limit), "strategy": .string(strategy)])
+            // Without an amount, the minimums together, as the field's prompt shows: it opens with
+            // a comparison, not "Enter at least that".
+            if Self.atMinimums(limitText), read.text("unavailable") == "short", read.long("required") > 0 {
+                read = try await store.query("loanCompare", ["asOfDate": .string(Dates.today), "limit": .int(read.long("required")), "strategy": .string(strategy)])
+            }
             if Task.isCancelled { return }
             reply = read
             error = nil
@@ -1003,7 +1035,13 @@ struct LoanCompareView: View {
         }
     }
 
+    /// The field left empty: compared at the minimums together.
+    static func atMinimums(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
+
     private func summary(_ c: JSON, _ currency: String) -> String {
+        if Self.atMinimums(limitText) && c.text("unavailable").isEmpty && c.long("extra") == 0 {
+            return String(localized: "Compared at the minimums together, \(money(c.long("required"), currency)) a month. Enter more to see what paying extra does.")
+        }
         switch c.text("unavailable") {
         case "short": return String(localized: "The minimums together are \(money(c.long("required"), currency)) a month. Enter at least that.")
         case "never": return String(localized: "At this amount a debt never goes down: its interest is more than it's paid.")

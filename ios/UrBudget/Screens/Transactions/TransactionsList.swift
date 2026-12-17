@@ -303,7 +303,8 @@ extension PageWarm {
 }
 
 /// A transfer's payee line: "To: Savings" for money going out, "From: Savings" for money coming in.
-private func transferLabel(amount: Int64, _ account: String?) -> String {
+/// A schedule's transfer and Forecast's rows with no payee are named the same way.
+func transferLabel(amount: Int64, _ account: String?) -> String {
     let name = account ?? String(localized: "Account")
     return amount < 0 ? String(localized: "To: \(name)") : String(localized: "From: \(name)")
 }
@@ -364,6 +365,7 @@ struct TextFile: FileDocument {
 struct TransactionsList: View {
     @Environment(BudgetStore.self) private var store
     @Environment(SyncCoordinator.self) private var sync
+    @Environment(\.dynamicTypeSize) private var typeSize
     var target: RegisterTarget
 
     @State private var search = ""
@@ -692,16 +694,10 @@ struct TransactionsList: View {
             }
     }
 
-    /// The register with the sheets that record or change one thing. Kept apart from `body` so
-    /// the compiler checks two shorter chains (a long one times out on older Xcodes).
+    /// The register with the sheets that record or change one thing. Kept apart from `body`, and
+    /// `withEditors` from it, so the compiler checks shorter chains (a long one times out on older Xcodes).
     private var withSheets: some View {
-        decorated
-            .cover(item: $editing) { TransactionEditor(request: $0) }
-            .navigationDestination(item: $jump) { TransactionsList(target: $0) }
-            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
-            .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
+        withEditors
             .sheet(item: $reshaping) { LoanReshapeSheet(request: $0) }
             .sheet(item: $removingEstimate) { LoanEstimateSheet(request: $0) }
             .sheet(item: $editingSchedule) { ScheduleEditor(schedule: $0.value) }
@@ -709,6 +705,17 @@ struct TransactionsList: View {
             .assistant($asking)
             .sheet(item: $accountForm) { AccountForm(request: $0) }
             .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
+    }
+
+    /// The register with its transaction editor and the payment, reimbursement and loan sheets.
+    private var withEditors: some View {
+        decorated
+            .cover(item: $editing) { TransactionEditor(request: $0) }
+            .navigationDestination(item: $jump) { TransactionsList(target: $0) }
+            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
+            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
+            .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
     }
 
     var body: some View {
@@ -839,17 +846,29 @@ struct TransactionsList: View {
             return !target.account.isEmpty && t.text("transferAccountId") == target.account ? -t.long("amount") : t.long("amount")
         }
         let incoming = soon.filter { $0 > 0 }.reduce(0, +), outgoing = soon.filter { $0 < 0 }.reduce(0, +)
-        let figures = [incoming != 0 ? Money.plus(incoming, currency: currency) : nil,
-                       outgoing != 0 ? AppLanguage.leftToRight(money(outgoing, currency)) : nil].compactMap { $0 }
+        let figures = Self.bandFigures(incoming: incoming, outgoing: outgoing, currency: currency)
+        let title = HStack(spacing: 6) {
+            Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
+                .rotationEffect(.degrees(scheduledOpen ? 90 : 0)).flipsForRightToLeftLayoutDirection(true)
+            Text("Scheduled · \(schedules.count)").font(.body.weight(.bold)).foregroundStyle(Color.primary)
+        }
+        let soonText = Text(amounts: String(localized: "30 days: \(figures.joined(separator: "  "))")).font(.subheadline.weight(.semibold)).monospacedDigit()
+            .foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
         return Button { withAnimation { scheduledOpen.toggle() } } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
-                    .rotationEffect(.degrees(scheduledOpen ? 90 : 0)).flipsForRightToLeftLayoutDirection(true)
-                Text("Scheduled · \(schedules.count)").font(.body.weight(.bold)).foregroundStyle(Color.primary)
-                Spacer(minLength: 8)
-                if !figures.isEmpty {
-                    Text(amounts: String(localized: "30 days: \(figures.joined(separator: "  "))")).font(.subheadline.weight(.semibold)).monospacedDigit()
-                        .foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            Group {
+                // At accessibility sizes the figures go under the title, which keeps its words whole.
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        title
+                        if !figures.isEmpty { soonText }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(spacing: 6) {
+                        title
+                        Spacer(minLength: 8)
+                        if !figures.isEmpty { soonText }
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -857,6 +876,19 @@ struct TransactionsList: View {
         .buttonStyle(.plain)
         .accessibilityHint(scheduledOpen ? "Folds the scheduled transactions away" : "Shows the scheduled transactions")
         .listBand(minHeight: 44)
+    }
+
+    /// The Scheduled band's figures: "+1,200.00" in and "-480.00" out, their signs saying which.
+    /// While amounts are hidden the masks have no sign, so each says it in words: "••• in", "••• out".
+    static func bandFigures(incoming: Int64, outgoing: Int64, currency: String) -> [String] {
+        let hidden = AmountPrivacy.shared.hidden, mask = AmountPrivacy.mask
+        let into = incoming == 0 ? nil : hidden
+            ? String(localized: "\(mask) in", comment: "The Scheduled band while amounts are hidden: the money scheduled to come in over the next 30 days, its figure masked (•••).")
+            : Money.plus(incoming, currency: currency)
+        let out = outgoing == 0 ? nil : hidden
+            ? String(localized: "\(mask) out", comment: "The Scheduled band while amounts are hidden: the money scheduled to go out over the next 30 days, its figure masked (•••).")
+            : AppLanguage.leftToRight(money(outgoing, currency))
+        return [into, out].compactMap { $0 }
     }
 
     private var activeFilters: Int {
@@ -1578,6 +1610,22 @@ private struct TransactionRow: View, Equatable {
     private func toggleCleared() { TransactionsList.toggleCleared(line, account: account, in: store) }
     private func approve() { TransactionsList.bulk([line.id], "approve", account: account, in: store) }
 
+    /// The chips line's end: Approve, then the cleared mark's column.
+    @ViewBuilder private var trailing: some View {
+        // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
+        if !line.approved && !selecting {
+            Button(action: approve) {
+                Label("Approve", systemImage: "checkmark").font(.footnote.weight(.semibold)).labelStyle(.titleAndIcon)
+                    .foregroundStyle(Color.urAccent)
+                    .padding(.horizontal, 9).frame(minHeight: 26)
+                    .background(Color.urAccent.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+        }
+        Color.clear.frame(width: Self.clearedColumn - 6, height: 1)
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             if selecting {
@@ -1608,26 +1656,32 @@ private struct TransactionRow: View, Equatable {
                             .accessibilityHint("Changes whether it has cleared")
                     }
                 }
-                HStack(spacing: 6) {
-                    ForEach(line.chips, id: \.self) { chip in
-                        // Money back is said in full; the account's name gives way to it first.
-                        TagChip(text: chip.text, attention: chip.attention, positive: chip.positive).layoutPriority(chip.positive ? 1 : 0)
-                    }
-                    Spacer(minLength: 4)
-                    if !line.accountName.isEmpty {
-                        Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                    }
-                    // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
-                    if !line.approved && !selecting {
-                        Button(action: approve) {
-                            Label("Approve", systemImage: "checkmark").font(.footnote.weight(.semibold)).labelStyle(.titleAndIcon)
-                                .foregroundStyle(Color.urAccent)
-                                .padding(.horizontal, 9).frame(minHeight: 26)
-                                .background(Color.urAccent.opacity(0.12), in: Capsule())
+                // The chips in full on one line, the account's name giving way first; when they
+                // don't fit (a split's paths, large text), one chip a line, so each path reads.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(line.chips, id: \.self) { chip in
+                            TagChip(text: chip.text, attention: chip.attention, positive: chip.positive)
                         }
-                        .buttonStyle(.plain)
+                        Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                            .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                            .padding(.leading, 4)
+                        trailing
                     }
-                    Color.clear.frame(width: Self.clearedColumn - 6, height: 1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(line.chips, id: \.self) { chip in
+                            TagChip(text: chip.text, attention: chip.attention, positive: chip.positive)
+                        }
+                        if !line.accountName.isEmpty || (!line.approved && !selecting) {
+                            HStack(spacing: 6) {
+                                Spacer(minLength: 4)
+                                if !line.accountName.isEmpty {
+                                    Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                                }
+                                trailing
+                            }
+                        }
+                    }
                 }
                 if !line.memo.isEmpty {
                     Text(line.memo).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1).padding(.trailing, Self.clearedColumn)
@@ -1682,6 +1736,7 @@ private struct ScheduleLine: View {
     var currency: String
     var edit: () -> Void
     @State private var confirmDelete = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let t = schedule["transaction"]
@@ -1694,30 +1749,28 @@ private struct ScheduleLine: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Image(systemName: "repeat").foregroundStyle(Color.secondary)
-                Text(title(t))
+                Text(title(t, amount: amount))
                     .font(.body.weight(.semibold)).foregroundStyle(Color.secondary).lineLimit(1)
                 Spacer()
                 Text(amounts: Money.plus(amount, currency: currency)).figure(17, weight: .semibold)
                     .foregroundStyle(amount > 0 ? Color.urPositive : .secondary)
             }
-            HStack(spacing: 8) {
-                if let categoryName { TagChip(text: categoryName) }
-                Text(paused ? String(localized: "Paused") : when(next, today: today, due: due))
-                    .font(.subheadline).foregroundStyle(due ? Color.urWarning : .secondary)
-                Spacer()
-                if !paused {
-                    Button("Enter") {
-                        store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id"))]) {
-                            store.showToast(String(localized: "Entered \(name)."), undo: true)
-                        }
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.urAccent)
-                    Button("Skip") {
-                        store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id")), "skip": true]) {
-                            store.showToast(String(localized: "Skipped \(name) on \(Money.date(next))."), undo: true)
-                        }
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.secondary)
+            let whenText = Text(paused ? String(localized: "Paused") : when(next, today: today, due: due))
+                .font(.subheadline).foregroundStyle(due ? Color.urWarning : .secondary)
+            // At accessibility sizes the date and the buttons go under the category, each whole,
+            // as the budget rows stack, rather than breaking inside a date or a word.
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let categoryName { TagChip(text: categoryName) }
+                    whenText
+                    if !paused { HStack(spacing: 8) { actions(next: next, today: today) } }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    if let categoryName { TagChip(text: categoryName) }
+                    whenText
+                    Spacer()
+                    if !paused { actions(next: next, today: today) }
                 }
             }
         }
@@ -1740,11 +1793,31 @@ private struct ScheduleLine: View {
         }
     }
 
-    /// The payee, else the account a transfer goes to, else "Scheduled".
-    private func title(_ t: JSON) -> String {
+    /// Enter and Skip.
+    @ViewBuilder private func actions(next: String, today: String) -> some View {
+        Button("Enter") {
+            store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id"))]) {
+                store.showToast(String(localized: "Entered \(name)."), undo: true)
+            }
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.urAccent)
+        Button("Skip") {
+            store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id")), "skip": true]) {
+                store.showToast(String(localized: "Skipped \(name) on \(Money.date(next))."), undo: true)
+            }
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.secondary)
+    }
+
+    /// The payee, else a transfer named after the account at its other end from this register's
+    /// side, as an entered transfer's row is ("From: Everyday Checking" in the loan's register,
+    /// "To: Auto Loan" elsewhere), else "Scheduled".
+    private func title(_ t: JSON, amount: Int64) -> String {
         if !t.text("payee").isEmpty { return t.text("payee") }
-        guard let transferName = store.budget?.row("accounts", id: t.text("transferAccountId"))?.text("name") else { return String(localized: "Scheduled") }
-        return String(localized: "Transfer: \(transferName)")
+        let transfer = t.text("transferAccountId")
+        let other = !account.isEmpty && transfer == account ? t.text("accountId") : transfer
+        guard !transfer.isEmpty, let name = store.budget?.row("accounts", id: other)?.text("name") else { return String(localized: "Scheduled") }
+        return transferLabel(amount: amount, name)
     }
 
     /// "Split", "To Unassigned" or the category's name, for the chip.
@@ -1902,6 +1975,10 @@ private struct RegisterLoanCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentTransition(.numericText())
             .accessibilityElement(children: .combine)
+            // A6-F8: "Owed" is more than the register while an estimate isn't saved; say by what.
+            if let includes = LoanQuote.owedIncludes(quote, currency) {
+                Text(amounts: includes).font(.footnote).foregroundStyle(Color.secondary)
+            }
             if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject {
                 let open = quote["firstOpen"]
                 VStack(alignment: .leading, spacing: 2) {
