@@ -1,0 +1,173 @@
+package app.urbudget.nativeapp.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.test.espresso.Espresso
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.urbudget.nativeapp.AmountPrivacy
+import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.search.SearchService
+import app.urbudget.nativeapp.search.SearchWire
+import kotlinx.coroutines.Dispatchers
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Search UrBudget on screen (Request 57): the magnifier last on a bar (first in Arabic) as a 48 dp
+ * button, the window opening and Close ending it, amounts masked from the first frame with a reveal
+ * of one figure, and Back collapsing Related before it closes. The engine is a typed stand-in in the
+ * contract's shapes; no budget or engine is opened.
+ */
+@RunWith(AndroidJUnit4::class)
+class SearchUiTest {
+    @get:Rule val compose = createComposeRule()
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private class Engine : SearchService {
+        val calls = ArrayList<String>()
+        override fun call(method: String, params: JSONObject): Any? {
+            synchronized(calls) { calls += method }
+            return when (method) {
+                "search_open", "search_refresh" -> JSONObject().put("session", "s1").put("contextKey", "k1").put("languageEpoch", 1).put("budget", "complete")
+                "search_query" -> {
+                    val request = params.getJSONObject("request")
+                    val hit = JSONObject().put("key", "transaction:mixed").put("kind", "transaction").put("reason", "words").put("title", "Maple Market")
+                        .put("fields", JSONObject().put("date", "2026-12-12").put("accountId", "checking").put("amount", -7240).put("matched", "memo"))
+                        .put("destination", JSONObject().put("key", "transactions.focus").put("args", JSONObject().put("transactionId", "mixed")))
+                        .put("related", JSONArray().put(JSONObject().put("role", "payeeHistory")
+                            .put("destination", JSONObject().put("key", "payees.history").put("args", JSONObject().put("payee", "Maple Market")))))
+                    JSONObject().put("contract", SearchWire.CONTRACT).put("session", "s1").put("request", request.getLong("request")).put("contextKey", "k1")
+                        .put("languageEpoch", 1).put("interpretation", JSONObject().put("catalogVersion", 1))
+                        .apply { if (request.optString("text").isNotEmpty()) put("best", hit) }
+                        .put("groups", JSONArray()).put("sources", JSONArray().put(JSONObject().put("source", "budget").put("state", "complete")))
+                }
+                "search_resolve" -> JSONObject().put("valid", true).put("destination", params.getJSONObject("destination"))
+                else -> JSONObject.NULL
+            }
+        }
+        fun count(method: String) = synchronized(calls) { calls.count { it == method } }
+    }
+
+    @After fun showAmounts() { AmountPrivacy.load(false) }
+
+    private fun show(engine: Engine, direction: LayoutDirection = LayoutDirection.Ltr): () -> SearchController {
+        var made: SearchController? = null
+        compose.setContent {
+            UrBudgetTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    val scope = rememberCoroutineScope()
+                    val search = remember { SearchController(scope, { engine }, io = Dispatchers.IO).also { made = it } }
+                    search.placeChanged(SearchPlace(budgetId = "budget-a", revision = "t1", month = "2026-12", page = "budget", currency = "USD", access = "open",
+                        names = mapOf("checking" to "Checking")), "local")
+                    CompositionLocalProvider(LocalSearch provides search) {
+                        Box {
+                            PhoneTopBar("Budget") { RoundIconButton(Icons.Outlined.MoreHoriz, "More options", {}) }
+                            SearchHost(search, "budget-a", "local")
+                        }
+                    }
+                }
+            }
+        }
+        return { made!! }
+    }
+
+    private val label get() = context.getString(R.string.search_open)
+    private val launcher get() = compose.onNode(hasContentDescription(label) and hasClickAction())
+
+    @Test fun theMagnifierIsTheBarsLastButtonAndA48dpTarget() {
+        show(Engine())
+        launcher.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        val more = compose.onNodeWithContentDescription("More options").getBoundsInRoot()
+        assertTrue("after ⋯", launcher.getBoundsInRoot().left >= more.right)
+    }
+
+    @Test fun inArabicItIsAtTheTopLeft() {
+        show(Engine(), LayoutDirection.Rtl)
+        val more = compose.onNodeWithContentDescription("More options").getBoundsInRoot()
+        assertTrue("mirrored: left of ⋯", launcher.getBoundsInRoot().right <= more.left)
+    }
+
+    @Test fun itOpensAndCloseEndsTheSession() {
+        val engine = Engine()
+        val search = show(engine)
+        launcher.performClick()
+        compose.waitUntil(5_000) { search().shown }
+        compose.onNodeWithContentDescription(context.getString(R.string.search_close)).assertIsDisplayed()
+        compose.onNode(hasContentDescription(context.getString(R.string.search_close)) and hasClickAction()).performClick()
+        compose.waitUntil(5_000) { engine.count("search_close") == 1 }
+        assertFalse(search().shown)
+        assertEquals("", search().text)
+    }
+
+    @Test fun hiddenAmountsAreMaskedFromTheFirstFrameAndOneRevealsAlone() {
+        AmountPrivacy.load(true)
+        val engine = Engine()
+        val search = show(engine)
+        compose.runOnIdle { search().show("maple") }
+        compose.waitUntil(5_000) { search().page?.best != null }
+        val hidden = context.getString(R.string.privacy_amount_hidden)
+        compose.onNodeWithContentDescription(hidden).assertIsDisplayed()
+        assertEquals("no figure on screen", 0, compose.onAllNodesWithText("72.40", substring = true).fetchSemanticsNodes().size)
+        // A memo match while hidden says only that it matched.
+        compose.onNodeWithText(context.getString(R.string.search_matched_memo), substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription(hidden).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("72.40", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // Leaving the app masks it again.
+        compose.runOnIdle { search().leave() }
+        compose.runOnIdle { assertFalse(search().revealedAt("transaction:mixed:amount")) }
+    }
+
+    @Test fun backCollapsesRelatedBeforeItCloses() {
+        val engine = Engine()
+        val search = show(engine)
+        compose.runOnIdle { search().show("maple") }
+        compose.waitUntil(5_000) { search().page?.best != null }
+        compose.onNodeWithText(context.getString(R.string.search_related)).performClick()
+        compose.onNodeWithText(context.getString(R.string.search_related_payee_history)).assertIsDisplayed()
+        // The keyboard may be up first; the system takes that Back. Then Related, then search.
+        Espresso.closeSoftKeyboard()
+        Espresso.pressBack()
+        compose.waitUntil(5_000) { search().related == null }
+        assertTrue(search().shown)
+        Espresso.pressBack()
+        compose.waitUntil(5_000) { !search().shown }
+        compose.waitUntil(5_000) { engine.count("search_close") == 1 }
+    }
+
+    @Test fun theRelatedControlSaysWhetherItsOpenAndIsNotTheRowsOwnTap() {
+        val search = show(Engine())
+        compose.runOnIdle { search().show("maple") }
+        compose.waitUntil(5_000) { search().page?.best != null }
+        compose.onNodeWithText(context.getString(R.string.search_related)).assert(hasClickAction()).performClick()
+        compose.onNodeWithText(context.getString(R.string.search_related_hide)).assertIsDisplayed()
+        // Opening Related opened nothing else.
+        compose.runOnIdle { assertTrue(search().shown); assertEquals(null, search().route) }
+    }
+}

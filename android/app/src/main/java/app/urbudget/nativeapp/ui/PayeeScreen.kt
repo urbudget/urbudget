@@ -111,6 +111,8 @@ internal fun PayeesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String, 
             SectionTitle(stringResource(R.string.payees_title), stringResource(R.string.payees_detail)) { IconButton({ edit("payee", null) }) { Icon(Icons.Outlined.Add, stringResource(R.string.payee_add), tint = ur.accent) } }
         }
         item(key = "payees:search") { SearchField(search, { search = it }, stringResource(R.string.payees_search), Modifier.padding(top = 4.dp, bottom = 10.dp)) }
+        // The field filters this page; its words, and only them, can search all of UrBudget (Request 57).
+        if (search.isNotBlank()) item(key = "payees:everywhere") { SearchEverywhereButton(search) }
         if (shown != null) page.error?.let { message -> item(key = "payees:error") { PageError(message, page.retry, Modifier.padding(bottom = 10.dp)) } }
         when {
             shown == null -> item(key = "payees:loading") { page.error?.let { PageError(it, page.retry) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }

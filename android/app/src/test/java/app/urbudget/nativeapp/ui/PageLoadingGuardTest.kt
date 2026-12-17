@@ -65,11 +65,16 @@ class PageLoadingGuardTest {
         "LoanHeader.kt: delay(150)" to "A planned loan payment's preview waits for typing to pause before asking the engine where it goes.",
         "LoanPayoff.kt: delay(150)" to "The plan form, the comparison and the payment-lines and statement sheets wait for typing to pause before asking for a preview.",
         "LoanPlanner.kt: delay(200)" to "The planner's what-if waits for typing to pause before asking for the scenario's schedule.",
+        "SearchViews.kt: delay(120)" to "Search UrBudget waits for typing to pause before asking the engine (Request 57).",
+        "SearchViews.kt: delay(SearchBackground.LIMIT_MS + 1)" to "Search behind another app is kept a minute at most, then ends (Request 57).",
+        "SearchViews.kt: delay(4000)" to "Search's \"no longer there\" notice folds away after a moment (Request 57).",
+        "SearchViews.kt: delay(BUILD_WAIT_MS)" to "Search asks again while the engine is still building the budget's index; the page says it's loading meanwhile (Request 57).",
         "SmsImportScreen.kt: delay(1000)" to "A reading's elapsed time, counted each second.",
         "Toasts.kt: delay(6_000)" to "A fanned-out stack of toasts folds back once it's been left alone a while.",
         "Toasts.kt: delay(left)" to "A toast goes once its time on screen is up.",
         "TransactionsScreen.kt: delay(150)" to "A search settles for a moment before the register is filtered again.",
         "TransactionsScreen.kt: delay(1600)" to "\"All approved\" stays a moment before the notice folds away.",
+        "TransactionsScreen.kt: delay(1800)" to "A receipt search focused stays highlighted a moment (Request 57).",
     )
 
     private val indicator = Regex("""\b((Circular|Linear)(Wavy)?ProgressIndicator|(Contained)?LoadingIndicator|PullToRefresh(Box|Container)?)\s*\(""")

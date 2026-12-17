@@ -71,9 +71,21 @@ class MainActivity : AppCompatActivity() {
         // before that, the cover drawn as it pauses is what it keeps. No FLAG_SECURE: screenshots stay the person's.
         lifecycleScope.launch {
             snapshotFlow { AmountPrivacy.hidden }.collect { hidden ->
-                if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!hidden)
                 if (!hidden) covered = false
             }
+        }
+        // Search UrBudget (Request 57) keeps out of the recents picture whether or not amounts are hidden:
+        // Android 13 on, by the platform's setRecentsScreenshotEnabled; before that, search's own cover,
+        // drawn as the app pauses (SearchHost), is what the picture keeps.
+        lifecycleScope.launch {
+            snapshotFlow { AmountPrivacy.hidden || app.urbudget.nativeapp.ui.SearchPresence.open }.collect { private ->
+                if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!private)
+            }
+        }
+        // Debug builds only: `--ez searchDouble true` answers search and the register's reads from the
+        // contract's stand-in (src/debug), until the engine's search and matcher are merged.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("searchDouble", false) == true) runCatching {
+            Class.forName("app.urbudget.nativeapp.search.SearchDouble").getMethod("install").invoke(null)
         }
         if (savedInstanceState == null) intent?.getStringExtra(SmsWorker.PAGE)?.let { PageRequests.page.value = it }
         if (savedInstanceState == null) takeSyncLink(intent)
@@ -146,6 +158,15 @@ class MainActivity : AppCompatActivity() {
             runCatching { NativeServices.initialize(applicationContext); app.urbudget.nativeapp.widgets.WeeklyNote.maybeAsk(applicationContext) }
             runCatching { app.urbudget.nativeapp.widgets.UrWidgets.publishPreviews(applicationContext) }
         }
+    }
+
+    /** Ctrl+K from a hardware keyboard opens Search UrBudget, wherever focus is. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.keyCode == android.view.KeyEvent.KEYCODE_K && event.isCtrlPressed && event.repeatCount == 0) {
+            app.urbudget.nativeapp.ui.SearchKeys.requests.value++
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onPause() {

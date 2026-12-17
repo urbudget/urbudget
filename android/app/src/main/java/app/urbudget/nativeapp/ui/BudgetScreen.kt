@@ -189,16 +189,23 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     var requestDone by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(request?.key, month, summary != null) {
         val asked = request?.takeIf { it.key != requestDone } ?: return@LaunchedEffect
-        val thisMonth = YearMonth.now().toString()
+        val thisMonth = asked.month ?: YearMonth.now().toString()
         if (month != thisMonth) { onMonth(thisMonth); return@LaunchedEffect }
         if (summary == null) return@LaunchedEffect
         requestDone = asked.key
         val known = asked.id?.takeIf { budget.row("categories", it) != null }
         when (asked.kind) {
-            "category" -> if (known != null) showCategory(known) else openCategory = null
+            "category" -> if (known != null) showCategory(known, start = asked.page?.takeIf { it in setOf("target", "subcategories", "history") } ?: "main") else openCategory = null
             "cover" -> known?.let { moving = MoveRequest(it, "from") }
             "assign" -> known?.let { moving = MoveRequest(it, "from", from = Unassigned, amount = asked.amount) }
-            "unassigned" -> assigning = true
+            "unassigned", "quickAssign", "reduceOverfunding", "onlyAvailable" -> assigning = true
+            // Search's results (Request 57): each opens its form or view for review; nothing is done from the result.
+            "moveMoney" -> if (known != null) moving = MoveRequest(known, "from") else assigning = true
+            "newCategory" -> adding = asked.id.orEmpty()
+            "newGroup" -> addingGroup = true
+            "moves", "forecastTreatment" -> planning = true
+            "group" -> { filter = "all"; collapsed = collapsed - asked.id.orEmpty() }
+            "overspent", "underfunded" -> filter = asked.kind
         }
     }
     // The marks are for finding the rows: once a category is opened they've done that.
@@ -400,8 +407,10 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // to its side all along. The budget stays at one place in the layout, so it keeps its scroll.
     val split = LocalSplitList.current
     val docked = split != null && (openCategory != null || split.hinge)
-    // Four round buttons and the month with its arrows need a phone 400dp wide (the pane, beside a rail or hinge).
-    val helpInBar = (if (docked) split!!.list else windowWidth()) >= 400.dp
+    // One bar however narrow (Request 57): under 480dp (the pane, beside a rail or hinge) it's Views, the
+    // month and its arrows, ⋯ and Search UrBudget; the assistant goes into ⋯ and Help into Views.
+    val compactBar = (if (docked) split!!.list else windowWidth()) < 480.dp
+    val helpInBar = !compactBar
     @Composable
     fun categorySheet(id: String) = key(id) {
         val category = remember(budget, id) { budget.row("categories", id) }
@@ -416,6 +425,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     Box(if (docked) Modifier.width(split!!.list).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
     // The bar floats over the list, glass once categories have scrolled under it.
     GlassTop(Modifier.widthIn(max = if (docked) Dp.Infinity else ReadableWidth).fillMaxSize(), top = {
+        // A phone's width moves the assistant into ⋯ and Help into Views, so Search is never the one to go.
+        CompositionLocalProvider(LocalCompactBar provides compactBar) {
         PhoneTopBar(leading = {
             Box {
                 RoundIconButton(Icons.Outlined.FilterList, stringResource(R.string.budget_views), { viewsOpen = true }, tint = if (filter != "all") ur.accent else ur.text, dot = filter != "all")
@@ -429,10 +440,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                     addCategory = { adding = "" }, addGroup = { addingGroup = true }, arrange = { arranging = ArrangeStart() }, planMonth = { planning = true },
                     checkin = guide?.let { { it.checkin = true } }, help = if (helpInBar) null else guide?.let { { it.help = PageHelp.BUDGET } })
             }
-            // Its help, balancing the two buttons at the bar's other end, either side of the month. A narrow
-            // phone hasn't the room for it beside the month's arrows: it's in the Views menu there.
+            // Its help, balancing the buttons at the bar's other end, either side of the month. A compact
+            // bar hasn't the room for it beside the month's arrows and Search: it's in the Views menu there.
             if (helpInBar) PageHelpButton(PageHelp.BUDGET)
         }, center = { MonthSwitcher(shownMonth, month, onMonth) }, actions = bar)
+        }
         PageProgress(page)
     }) { val room = glassRoom(budgetList); PageContent(page, drawn) { Column(Modifier.fillMaxSize()) {
         val shown = model
@@ -700,7 +712,11 @@ internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: 
 internal data class MoveRequest(val category: String, val direction: String, val from: String? = null, val amount: Long? = null)
 
 /** Something a widget asked Budget to open (App.kt takes the link): a category, Cover or Assign filled in, or the Unassigned sheet. Each is taken once. */
-internal data class BudgetRequest(val key: Int, val kind: String, val id: String? = null, val amount: Long? = null)
+internal data class BudgetRequest(val key: Int, val kind: String, val id: String? = null, val amount: Long? = null,
+                                   /** The month it's for (search's results); a widget's is this month. */
+                                   val month: String? = null,
+                                   /** Which page of a category's sheet to open on (search: target, subcategories, history). */
+                                   val page: String? = null)
 
 /**
  * The month in the middle of the top bar, with the months either side a tap away. It names [shown], the

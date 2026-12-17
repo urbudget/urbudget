@@ -77,9 +77,32 @@ internal class RegisterIndex private constructor(private val entries: List<Entry
             }) return@forEachIndexed
             found.add(row)
         }
-        val comparison = when (filter.order) {
+        return sorted(found, filter.order, filter.account)
+    }
+
+    /**
+     * The shared matcher's members (Request 57, `register_query`): the receipts in [members] that
+     * this register's account shows, in [order]. Membership is the matcher's; the account scope, the
+     * order and the drawing stay here.
+     */
+    suspend fun select(members: Set<String>, account: String, order: String): List<Entry> {
+        val context = currentCoroutineContext()
+        val found = ArrayList<Entry>(minOf(members.size, entries.size))
+        entries.forEachIndexed { index, row ->
+            if (index % 1024 == 0) context.ensureActive()
+            if (row.id in members && (account.isEmpty() || account in row.accountAmounts)) found.add(row)
+        }
+        return sorted(found, order, account)
+    }
+
+    /** The entry with [id], for a focused receipt; null when it's gone. */
+    fun entry(id: String): Entry? = entries.firstOrNull { it.id == id }
+
+    private suspend fun sorted(found: ArrayList<Entry>, order: String, account: String): List<Entry> {
+        val context = currentCoroutineContext()
+        val comparison = when (order) {
             "oldest" -> compareBy<Entry> { it.date }
-            "amount" -> compareBy { it.amountFor(filter.account) }
+            "amount" -> compareBy { it.amountFor(account) }
             "payee" -> compareBy { it.payeeOrder }
             else -> compareByDescending<Entry> { it.date }.thenByDescending { it.created }
         }

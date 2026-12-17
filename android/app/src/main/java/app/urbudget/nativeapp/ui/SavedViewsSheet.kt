@@ -39,7 +39,7 @@ internal fun SavedViewsPill(ui: SavedViewsUi, current: String?, open: () -> Unit
 
 @Composable
 internal fun SavedViewsSheet(ui: SavedViewsUi, budget: JSONObject, state: SavedViews.State, current: String?, setCurrent: (String?) -> Unit,
-                             savable: Boolean, apply: (String, SavedViews.State) -> Unit, close: () -> Unit) {
+                             savable: Boolean, apply: (String, SavedViews.State) -> Unit, refusal: String? = null, names: Map<String, String> = emptyMap(), close: () -> Unit) {
     val scope = ui.scope ?: return
     val views = remember(ui.revision) { ui.views() }
     val open = views.firstOrNull { it.id == current }
@@ -58,7 +58,8 @@ internal fun SavedViewsSheet(ui: SavedViewsUi, budget: JSONObject, state: SavedV
             if (views.isEmpty()) Text(stringResource(R.string.views_none), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
             else ListCard {
                 views.forEachIndexed { i, view ->
-                    ListRow(view.name, onClick = {
+                    // A view a newer UrBudget saved is listed, with a line saying so; opening it offers no repair.
+                    ListRow(view.name, subtitle = if (SavedViews.newer(view)) stringResource(R.string.views_problem_newer) else null, onClick = {
                         val problems = SavedViews.problems(view, budget)
                         if (problems.isEmpty()) show(view) else repairing = view to problems
                     }, chevron = false, divider = i < views.lastIndex,
@@ -68,10 +69,11 @@ internal fun SavedViewsSheet(ui: SavedViewsUi, budget: JSONObject, state: SavedV
             ListCard {
                 ListRow(stringResource(R.string.views_save), titleColor = if (writable && savable) ur.accent else ur.muted, onClick = if (writable && savable) ({ naming = "save" }) else null,
                     chevron = false, divider = open != null)
+                refusal?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall) }
                 if (open != null) {
                     val changed = !SavedViews.shows(open, state)
                     ListRow(stringResource(R.string.views_update, open.name), titleColor = if (changed && writable && savable) ur.accent else ur.muted,
-                        onClick = if (changed && writable && savable) ({ SavedViews.update(ui.store, scope, open.id, state); ui.changed() }) else null, chevron = false, divider = true)
+                        onClick = if (changed && writable && savable && !SavedViews.newer(open)) ({ SavedViews.update(ui.store, scope, open.id, state, names); ui.changed() }) else null, chevron = false, divider = true)
                     ListRow(stringResource(R.string.views_rename, open.name), titleColor = if (writable) ur.accent else ur.muted,
                         onClick = if (writable) ({ naming = "rename" }) else null, chevron = false, divider = true)
                     ListRow(stringResource(R.string.views_delete, open.name), titleColor = if (writable) ur.negative else ur.muted,
@@ -84,8 +86,8 @@ internal fun SavedViewsSheet(ui: SavedViewsUi, budget: JSONObject, state: SavedV
         var name by remember(mode) { mutableStateOf(if (mode == "rename") open?.name.orEmpty() else "") }
         FormDialog(stringResource(if (mode == "rename") R.string.views_rename_title else R.string.views_save_title), { naming = null },
             confirm = stringResource(if (mode == "rename") R.string.views_rename_confirm else R.string.common_save), enabled = name.isNotBlank(), onConfirm = {
-                if (mode == "rename" && open != null) SavedViews.rename(ui.store, scope, open.id, name)
-                else setCurrent(SavedViews.save(ui.store, scope, name.take(80), state).id)
+                if (mode == "rename" && open != null) SavedViews.rename(ui.store, scope, open.id, name, names)
+                else setCurrent(SavedViews.save(ui.store, scope, name.take(80), state, names).id)
                 ui.changed()
                 naming = null
             }) {
@@ -113,13 +115,15 @@ internal fun SavedViewsSheet(ui: SavedViewsUi, budget: JSONObject, state: SavedV
                             SavedViews.Problem.CATEGORY -> R.string.views_problem_category
                             SavedViews.Problem.SUBCATEGORY -> R.string.views_problem_subcategory
                             SavedViews.Problem.UNREADABLE -> R.string.views_problem_unreadable
+                            SavedViews.Problem.NEWER -> R.string.views_problem_newer
                         }))
                     }
                     Text(stringResource(R.string.views_repair_message), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                 }
             }, containerColor = ur.surface,
             confirmButton = {
-                val newer = view.json.optInt("schema") > SavedViews.SCHEMA
+                // Repair only what this version understands: never a newer UrBudget's view.
+                val newer = SavedViews.newer(view)
                 TextButton({
                     val repaired = SavedViews.withoutProblems(view, budget)
                     SavedViews.replace(ui.store, scope, repaired)

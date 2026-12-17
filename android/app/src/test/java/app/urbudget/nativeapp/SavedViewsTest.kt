@@ -45,8 +45,8 @@ class SavedViewsTest {
         assertEquals(listOf("dec-market"), index.matching(shown.filter()).map { it.id })
         val saved = SavedViews.save(store, local, " Unreconciled on my card this month ", shown)
         assertEquals("Unreconciled on my card this month", saved.name)
-        // The rule, never December's dates or what they matched.
-        assertEquals("thisMonth", saved.json.getJSONObject("dates").getString("preset"))
+        // The rule, never December's dates or what they matched (schema 2 keeps it in the query, Request 57).
+        assertEquals("thisMonth", saved.json.getJSONObject("query").getJSONObject("dates").getString("preset"))
         assertFalse(saved.json.toString().contains("2026-12"))
         assertFalse(saved.json.toString().contains("dec-market"))
 
@@ -65,7 +65,7 @@ class SavedViewsTest {
     @Test fun aFixedDecemberRangeStaysFixedAndNoPresetIsGuessedFromDates() {
         val store = MemoryStore()
         val view = SavedViews.save(store, local, "December", SavedViews.State(account = "card", preset = "custom", from = "2026-12-01", through = "2026-12-31"))
-        assertEquals("custom", view.json.getJSONObject("dates").getString("preset"))
+        assertEquals("custom", view.json.getJSONObject("query").getJSONObject("dates").getString("preset"))
         val opened = SavedViews.stateOf(SavedViews.load(store, local).single(), LocalDate.of(2027, 6, 1))
         assertEquals(Triple("custom", "2026-12-01", "2026-12-31"), Triple(opened.preset, opened.from, opened.through))
         val open = SavedViews.stateOf(SavedViews.viewOf(local, "From", SavedViews.State(preset = "custom", from = "2026-12-01")), january)
@@ -89,8 +89,10 @@ class SavedViewsTest {
         val store = MemoryStore()
         val state = SavedViews.State(category = "food", flag = "__any", minimum = 2500, maximum = null, search = "market", order = "amount")
         val view = SavedViews.save(store, local, "Big groceries", state)
-        assertEquals(2500L, view.json.getJSONObject("predicates").getLong("minimum"))
-        assertFalse(view.json.getJSONObject("predicates").has("maximum"))
+        // Schema 2 (Request 57): the typed minimum is an inclusive amount chip, and no maximum is written.
+        val terms = CanonicalJson.write(view.json.getJSONObject("query").getJSONArray("terms"))
+        assertTrue(terms, terms.contains("""{"field":"amount","op":">=","value":2500}"""))
+        assertFalse(terms, terms.contains(""""op":"<=""""))
         val opened = SavedViews.stateOf(SavedViews.load(store, local).single(), january)
         assertEquals(state.copy(from = "", through = ""), opened)
         SavedViews.rename(store, local, view.id, "Large shops")
@@ -104,7 +106,7 @@ class SavedViewsTest {
         // Sorted another way, it no longer shows the view; Update keeps the new order.
         assertFalse(SavedViews.shows(SavedViews.load(store, local).single(), opened.copy(order = "payee")))
         SavedViews.update(store, local, view.id, opened.copy(order = "payee"))
-        assertEquals("payee", SavedViews.load(store, local).single().json.getString("order"))
+        assertEquals("payee", SavedViews.load(store, local).single().json.getJSONObject("order").getString("key"))
         assertEquals("Large shops", SavedViews.load(store, local).single().name)
     }
 
@@ -126,7 +128,9 @@ class SavedViewsTest {
     }
 
     @Test fun findsMissingCategoriesChildrenAndFiltersItCantRead() {
-        val base = SavedViews.viewOf(local, "Base", SavedViews.State(category = "food"))
+        // Schema 1 views as the build before schema 2 wrote them (BaseSavedViews, Request 57): this build still reads
+        // them, and finds the same problems in them.
+        val base = BaseSavedViews.viewOf(BaseSavedViews.Scope(local.profile, local.budget), "Base", BaseSavedViews.State(category = "food")).let { SavedViews.View(it.id, it.name, it.json) }
         fun with(change: (JSONObject) -> Unit) = SavedViews.View(base.id, base.name, JSONObject(base.json.toString()).also(change))
         assertEquals(listOf(SavedViews.Problem.CATEGORY), SavedViews.problems(with { it.getJSONObject("category").put("id", "gone") }, budget()))
         assertTrue(SavedViews.problems(with { it.getJSONObject("category").put("id", "__rta") }, budget()).isEmpty())
@@ -252,7 +256,7 @@ class SavedViewsTest {
             assertTrue(SavedViews.shows(view, state))
         }
         // The register's own choices keep no child.
-        assertFalse(SavedViews.viewOf(local, "None", SavedViews.State(category = "__none", subcategory = "sc-market")).json.getJSONObject("category").has("subcategory"))
+        assertFalse(CanonicalJson.write(SavedViews.viewOf(local, "None", SavedViews.State(category = "__none", subcategory = "sc-market")).json.getJSONObject("query")).contains("subcategory"))
         // Market moved to another category: repair, and Remove takes the category with it rather than list all of Food.
         val moved = JSONObject(b.toString())
         moved.getJSONArray("categories").put(JSONObject("""{"id":"dining","name":"Dining"}"""))
