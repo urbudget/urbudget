@@ -531,9 +531,11 @@ struct AccountForm: View {
                     Toggle("Ask before reconciled entries change", isOn: $protect)
                 } footer: {
                     let upgrade = protect && !original.flag("confirmReconciledChanges") && (store.budget?.long("schemaVersion") ?? 2) < 3
-                    Text(upgrade
-                         ? "Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after. Turning this on needs a newer budget format. You'll be asked before the budget is upgraded."
-                         : "Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after.")
+                    // Older apps keep the setting but don't ask (plan 8.2).
+                    let help: [String?] = [String(localized: "Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after."),
+                                String(localized: "Older UrBudget apps don't ask first."),
+                                upgrade ? String(localized: "Turning this on needs a newer budget format. You'll be asked before the budget is upgraded.") : nil]
+                    Text(help.compactMap { $0 }.joined(separator: " "))
                 }
             }
         } help: {
