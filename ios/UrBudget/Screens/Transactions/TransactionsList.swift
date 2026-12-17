@@ -719,8 +719,14 @@ struct TransactionsList: View {
             return !target.account.isEmpty && t.text("transferAccountId") == target.account ? -t.long("amount") : t.long("amount")
         }
         let incoming = soon.filter { $0 > 0 }.reduce(0, +), outgoing = soon.filter { $0 < 0 }.reduce(0, +)
-        let figures = [incoming != 0 ? Money.plus(incoming, currency: currency) : nil,
-                       outgoing != 0 ? AppLanguage.leftToRight(money(outgoing, currency)) : nil].compactMap { $0 }
+        let figures = Self.bandFigures(incoming: incoming, outgoing: outgoing, currency: currency)
+        let title = HStack(spacing: 6) {
+            Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
+                .rotationEffect(.degrees(scheduledOpen ? 90 : 0)).flipsForRightToLeftLayoutDirection(true)
+            Text("Scheduled · \(schedules.count)").font(.body.weight(.bold)).foregroundStyle(Color.primary)
+        }
+        let soonText = Text(amounts: String(localized: "30 days: \(figures.joined(separator: "  "))")).font(.subheadline.weight(.semibold)).monospacedDigit()
+            .foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
         return Button { withAnimation { scheduledOpen.toggle() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
@@ -737,6 +743,19 @@ struct TransactionsList: View {
         .buttonStyle(.plain)
         .accessibilityHint(scheduledOpen ? "Folds the scheduled transactions away" : "Shows the scheduled transactions")
         .listBand(minHeight: 44)
+    }
+
+    /// The Scheduled band's figures: "+1,200.00" in and "-480.00" out, their signs saying which.
+    /// While amounts are hidden the masks have no sign, so each says it in words: "••• in", "••• out".
+    static func bandFigures(incoming: Int64, outgoing: Int64, currency: String) -> [String] {
+        let hidden = AmountPrivacy.shared.hidden, mask = AmountPrivacy.mask
+        let into = incoming == 0 ? nil : hidden
+            ? String(localized: "\(mask) in", comment: "The Scheduled band while amounts are hidden: the money scheduled to come in over the next 30 days, its figure masked (•••).")
+            : Money.plus(incoming, currency: currency)
+        let out = outgoing == 0 ? nil : hidden
+            ? String(localized: "\(mask) out", comment: "The Scheduled band while amounts are hidden: the money scheduled to go out over the next 30 days, its figure masked (•••).")
+            : AppLanguage.leftToRight(money(outgoing, currency))
+        return [into, out].compactMap { $0 }
     }
 
     private var activeFilters: Int {

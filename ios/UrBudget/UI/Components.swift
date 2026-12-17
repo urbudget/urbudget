@@ -281,9 +281,10 @@ struct AmountField: View {
                     .frame(minWidth: 96, maxWidth: 150)
             }
         } else {
+            // Split lines draw it with a border (`.roundedBorder`), which it keeps while masked.
             TextField(title, text: $text).decimalKeyboard().monospacedDigit()
                 .multilineTextAlignment(Self.startAlignment)
-                .privateAmount(text, title: title, alignment: Self.edge(Self.startAlignment))
+                .privateAmount(text, title: title, alignment: Self.edge(Self.startAlignment), bordered: true)
                 .amountDirection()
         }
     }
