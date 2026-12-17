@@ -111,6 +111,9 @@ struct AccountsView: View {
     @State private var reconciling: JSON?
     @State private var paying: String?
     @State private var loanFor: String?
+    /// Brief 01: a close or reopen that touches more than the account, said first.
+    @State private var closing: Closing?
+    private struct Closing { var line: AccountLine; var archived: Bool; var lines: [String] }
     @State private var addShrink = AddButtonShrink()
     @State private var launchPage: AccountsLaunch?
 
@@ -224,6 +227,13 @@ struct AccountsView: View {
             .overlay(alignment: .bottomTrailing) { AddTransactionButton(shrink: addShrink) }
             .startPaneContent()
             .sheet(item: $form) { AccountForm(request: $0) }
+            .confirmationDialog(closingTitle, isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
+                                titleVisibility: .visible, presenting: closing) { asked in
+                Button(asked.archived ? String(localized: "Close account") : String(localized: "Reopen account")) { setClosed(asked.line, asked.archived) }
+                Button("Cancel", role: .cancel) {}
+            } message: { asked in
+                Text(asked.lines.joined(separator: "\n"))
+            }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
             .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
             .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
@@ -308,13 +318,27 @@ struct AccountsView: View {
         Divider()
         Button {
             let archived = !line.archived
-            // One engine edit (accounts.rs update); Undo takes it back.
-            store.runCommand("accountUpdate", ["id": .string(line.id), "archived": .bool(archived)]) {
-                store.showToast(closingMessage(line, archived: archived), undo: true)
+            // What else it touches (schedules, loan details) is said first (brief 01); else it's at once.
+            Task {
+                let lines = await store.accountImpact(["id": .string(line.id), "archived": .bool(archived)])
+                if lines.isEmpty { setClosed(line, archived) } else { closing = Closing(line: line, archived: archived, lines: lines) }
             }
         } label: {
             Label(line.archived ? "Reopen account" : "Close account", systemImage: line.archived ? "tray.and.arrow.up" : "archivebox")
         }
+    }
+
+    /// One engine edit (accounts.rs update); Undo takes it back.
+    private func setClosed(_ line: AccountLine, _ archived: Bool) {
+        store.runCommand("accountUpdate", ["id": .string(line.id), "archived": .bool(archived)]) {
+            store.showToast(closingMessage(line, archived: archived), undo: true)
+        }
+    }
+
+    private var closingTitle: String {
+        guard let closing else { return "" }
+        let name = closing.line.name
+        return closing.archived ? String(localized: "Close \(name)?") : String(localized: "Reopen \(name)?")
     }
 
     /// "Closed Visa." (with the balance it still has, if any) or "Reopened Visa."
@@ -354,6 +378,17 @@ struct AccountForm: View {
     @State private var note: String
     @State private var archived: Bool
     @State private var netWorth: Bool
+    /// F05 (brief 01): changes to its reconciled entries are reviewed first.
+    @State private var protect: Bool
+    /// A close, reopen or type change that touches more than the account, said before it's saved.
+    @State private var impact: ImpactQuestion?
+    private struct ImpactQuestion { var title: String; var lines: [String]; var answer: Once }
+    /// Answers the question once, however the dialog goes away.
+    @MainActor private final class Once {
+        private var continuation: CheckedContinuation<Bool, Never>?
+        init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+        func resume(_ go: Bool) { continuation?.resume(returning: go); continuation = nil }
+    }
     @State private var loaded = false
     /// What each field is for, from the ? or by itself the first time the guide opens the form.
     @State private var tour = GuideFormTour("account")
@@ -373,6 +408,7 @@ struct AccountForm: View {
         _note = State(initialValue: original?.text("note") ?? "")
         _archived = State(initialValue: original?.flag("archived") ?? false)
         _netWorth = State(initialValue: original.map { AccountTypes.inNetWorth($0) } ?? true)
+        _protect = State(initialValue: original?.flag("confirmReconciledChanges") ?? false)
     }
 
     /// Starts the form's tour; by itself, once the sheet is up and settled.
@@ -408,7 +444,22 @@ struct AccountForm: View {
                 if archived != original.flag("archived") { change["archived"] = .bool(archived) }
                 if counted != AccountTypes.inNetWorth(original) { change["netWorth"] = .bool(counted) }
                 if credit && limit != AccountTypes.creditLimit(original) { change["creditLimit"] = limit.map { .int($0) } ?? .null }
-                try await store.committing("accountUpdate", change, original: ("accounts", original))
+                // What a close, reopen or type change touches beyond the account is said first.
+                let lines = await store.accountImpact(change)
+                if !lines.isEmpty {
+                    let title = archived != original.flag("archived")
+                        ? (archived ? String(localized: "Close \(original.text("name"))?") : String(localized: "Reopen \(original.text("name"))?"))
+                        : String(localized: "Change the type of \(original.text("name"))?")
+                    let go = await withCheckedContinuation { impact = ImpactQuestion(title: title, lines: lines, answer: Once($0)) }
+                    if !go { throw ReviewDeclined(answer: .later) }
+                }
+                // F05: asking before its reconciled entries change, in the same change. Turned on in a
+                // budget of the older format, saving it asks to upgrade the budget first.
+                var steps: [(String, JSON)] = change.object.count > 1 ? [("accountUpdate", change)] : []
+                if protect != original.flag("confirmReconciledChanges") {
+                    steps.append(("workflow", ["action": ["type": "setReconciledProtection", "accountId": .string(original.text("id")), "enabled": .bool(protect)]]))
+                }
+                try await store.committing(steps, original: ("accounts", original))
             } else {
                 // The balance as typed, with what it means: the engine signs it, once.
                 var account: JSON = ["id": .string(UUID().uuidString.lowercased()), "name": .string(trimmed), "accountType": .string(type),
@@ -475,8 +526,25 @@ struct AccountForm: View {
                     Text(original != nil ? "A closed account keeps its history and balance in the budget." : "")
                 }
             }
+            if let original {
+                Section {
+                    Toggle("Ask before reconciled entries change", isOn: $protect)
+                } footer: {
+                    let upgrade = protect && !original.flag("confirmReconciledChanges") && (store.budget?.long("schemaVersion") ?? 2) < 3
+                    Text(upgrade
+                         ? "Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after. Turning this on needs a newer budget format. You'll be asked before the budget is upgraded."
+                         : "Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after.")
+                }
+            }
         } help: {
             startTour()
+        }
+        .confirmationDialog(impact?.title ?? "", isPresented: Binding(get: { impact != nil }, set: { if !$0, let asked = impact { impact = nil; asked.answer.resume(false) } }),
+                            titleVisibility: .visible, presenting: impact) { asked in
+            Button(String(localized: "Save")) { impact = nil; asked.answer.resume(true) }
+            Button("Cancel", role: .cancel) { impact = nil; asked.answer.resume(false) }
+        } message: { asked in
+            Text(asked.lines.joined(separator: "\n"))
         }
         // The tour is the form's, drawn over it and its bar inside the sheet.
         .environment(tour)

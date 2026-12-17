@@ -548,3 +548,103 @@ private extension JSON {
         return copy
     }
 }
+
+/// Brief 01 (Request 50, F05; Requests 35 and 36, first adoption): an edit, Undo or Redo that needs
+/// the person's approval is reviewed first (EditReview.swift); declined, nothing is saved or moved
+/// (checks X18, X23). F05's example: a reconciled 90 outflow edited to 112.
+@MainActor
+final class EditReviewStoreTests: XCTestCase {
+    private func settled(_ store: BudgetStore) async { await withCheckedContinuation { done in store.afterPending { done.resume() } } }
+
+    func testProtectedChangesAreReviewedFirstAndDeclinedOnesSaveNothing() async throws {
+        let repository = try await TestLibrary.repository()
+        let store = BudgetStore(repository: repository)
+        store.createBudget(name: "Reviewed", currency: "SAR", sample: true)
+        await settled(store)
+        var asked: [JSON] = []
+        var answer = EditReviewAnswer.later
+        store.answerReview = { review in asked.append(review); return answer }
+        let groceries = try XCTUnwrap(store.budget?.rows("categories").first { $0.text("name") == "Groceries" }).text("id")
+        let entry: JSON = ["id": "rec-1", "date": .string(Dates.today), "accountId": "sample-checking", "payee": "Market", "memo": "",
+                           "amount": -9_000, "status": "reconciled", "transferAccountId": .null, "transferStatus": .null,
+                           "splits": [["categoryId": .string(groceries), "amount": -9_000]]]
+        try await store.saveTransaction(entry)
+        XCTAssertTrue(asked.isEmpty, "Nothing is protected yet")
+
+        // Protection needs the newer format: Later saves nothing and keeps the old format.
+        let protect: [(String, JSON)] = [("workflow", ["action": ["type": "setReconciledProtection", "accountId": "sample-checking", "enabled": true]])]
+        let before = store.revision
+        do { try await store.committing(protect); XCTFail("Declined") } catch is ReviewDeclined {}
+        XCTAssertEqual(asked.last?["approvals"], ["upgrade"])
+        XCTAssertEqual(store.revision, before)
+        XCTAssertNotEqual(store.budget?.long("schemaVersion"), 3)
+        answer = .approve
+        try await store.committing(protect)
+        XCTAssertEqual(store.budget?.long("schemaVersion"), 3)
+        XCTAssertTrue(store.budget?.row("accounts", id: "sample-checking")?.flag("confirmReconciledChanges") ?? false)
+
+        // 90 becomes 112: reviewed with the account's balance and cleared balance before and after.
+        var edited = entry
+        edited["amount"] = -11_200
+        edited["splits"] = [["categoryId": .string(groceries), "amount": -11_200]]
+        answer = .later
+        let protected = store.revision
+        do { try await store.saveTransaction(edited); XCTFail("Declined") } catch is ReviewDeclined {}
+        let review = try XCTUnwrap(asked.last)
+        XCTAssertEqual(review["approvals"], ["reconciled"])
+        let account = try XCTUnwrap(review["reconciled"].rows("accounts").first)
+        XCTAssertEqual(account.long("balanceBefore") - account.long("balanceAfter"), 2_200)
+        XCTAssertEqual(account.long("clearedBefore") - account.long("clearedAfter"), 2_200)
+        XCTAssertEqual(store.revision, protected)
+        XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -9_000)
+        answer = .approve
+        try await store.saveTransaction(edited)
+        XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -11_200)
+
+        // Undo is reviewed first: Later moves nothing and says nothing; approved, it moves once.
+        answer = .later
+        let changed = store.revision
+        let reviews = asked.count
+        store.undo()
+        await settled(store)
+        XCTAssertEqual(asked.count, reviews + 1)
+        XCTAssertEqual(store.revision, changed)
+        XCTAssertNil(store.error)
+        XCTAssertTrue(store.undoAvailable)
+        XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -11_200)
+        answer = .approve
+        store.undo()
+        await settled(store)
+        XCTAssertEqual(store.budget?.row("transactions", id: "rec-1")?.long("amount"), -9_000)
+        XCTAssertTrue(store.redoAvailable)
+        // An ordinary change stays immediate: no review.
+        let quiet = asked.count
+        try await store.committing("workflow", ["action": ["type": "assignAmount", "month": .string(store.month), "categoryId": .string(groceries), "amount": 1_000]])
+        XCTAssertEqual(asked.count, quiet)
+    }
+
+    func testTheOldSyncAndAnAccountChangesImpactReadAsSaid() {
+        let status: JSON = ["email": "someone@example.test", "sync": ["protocol": 1, "last": ["budgets": [
+            ["id": "home", "state": "synced"], ["id": "local", "state": "local_only"]]]]]
+        XCTAssertTrue(EditReview.oldSync(status, budget: "home"))
+        XCTAssertFalse(EditReview.oldSync(status, budget: "local"))
+        XCTAssertFalse(EditReview.oldSync(status, budget: "other"))
+        var moved = status
+        moved["sync"]["protocol"] = 2
+        XCTAssertFalse(EditReview.oldSync(moved, budget: "home"))
+
+        let budget: JSON = ["schedules": [["id": "s1", "transaction": ["payee": "Rent"]]]]
+        let impact: JSON = ["paymentCategoryAdded": false, "loanCapableBefore": true, "loanCapableAfter": false, "loanTerms": true,
+                            "schedules": ["s1"], "pausedPlans": ["p1", "p2"]]
+        XCTAssertEqual(EditReview.impactLines(impact, budget: budget), [
+            "Scheduled transactions that use this account stay as they are: Rent.",
+            "Its loan details are kept.",
+            "Loan details won't be offered for this account type.",
+            "Paused plans: 2",
+        ])
+        XCTAssertTrue(EditReview.impactLines(["paymentCategoryAdded": false, "loanCapableBefore": false, "loanCapableAfter": false,
+                                              "loanTerms": false, "schedules": []], budget: budget).isEmpty)
+        XCTAssertTrue(EditReview.needsReview(AppError("CONFIRM_RECONCILED: Review it first.")))
+        XCTAssertFalse(EditReview.needsReview(AppError("CONFLICT: The budget changed.")))
+    }
+}

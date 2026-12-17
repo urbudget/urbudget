@@ -261,7 +261,9 @@ struct LibraryView: View {
                 LibraryBudgetLabel(entry: entry)
                 // A copy kept after sync was reset or its account copy went away: a tap doesn't open
                 // it, so the row says how it comes back.
-                Text(deletionConflict ? String(localized: "Newer changes need review before deletion")
+                // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.
+                Text(entry.flag("updateRequired") && !trashed ? String(localized: "Update UrBudget on this device to open this budget. Your other budgets stay available.")
+                     : deletionConflict ? String(localized: "Newer changes need review before deletion")
                      : recovery ? String(localized: "Kept copy. Hold to recover it as a new budget.")
                      : practice ? String(localized: "Practice budget") + " · " + String(localized: "The practice budget isn't synced.")
                      : libraryStatus(entry.text("status")))
@@ -275,7 +277,9 @@ struct LibraryView: View {
                 }
             }
             if !trashed && !recovery {
-                Button { open(entry) } label: { Label("Open", systemImage: "folder") }
+                if !entry.flag("updateRequired") {
+                    Button { open(entry) } label: { Label("Open", systemImage: "folder") }
+                }
                 if account && !remote && !entry.flag("pending") {
                     Button { libraryAction("evict", entry) } label: { Label("Remove download", systemImage: "icloud") }
                 }
@@ -416,7 +420,7 @@ struct LibraryView: View {
     }
 
     private func open(_ entry: JSON) {
-        guard !store.busy, !entry.flag("missing") || ["remote", "evicted"].contains(entry.text("availability")) else { return }
+        guard !store.busy, !entry.flag("updateRequired"), !entry.flag("missing") || ["remote", "evicted"].contains(entry.text("availability")) else { return }
         let id = entry.text("id"), name = entry.text("name")
         run(String(localized: "Opened \(name)")) {
             try await store.perform { repository in ((), try await repository.open(id: id)) }
