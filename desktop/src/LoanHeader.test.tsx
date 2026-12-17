@@ -207,7 +207,7 @@ it("explains a planned loan's next installment, its funding and what needs a loo
   expect(header.textContent).toContain("400.00 SAR set aside · 600.00 SAR still needed");
   fireEvent.click(within(header).getByRole("button", { name: "Add estimate" }));
   await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanRepairCharge", { loanAccountId: "loan", dueDate: "2026-12-20", action: "addEstimate" }, expect.any(String)));
-  fireEvent.click(within(header).getByRole("button", { name: "Keep as extra principal" }));
+  fireEvent.click(within(header).getByRole("button", { name: "Count as extra principal" }));
   await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanRematch", { transactionId: "t1", loanAccountId: "loan", match: "principal" }, expect.any(String)));
 });
 

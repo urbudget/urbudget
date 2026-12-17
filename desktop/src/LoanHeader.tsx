@@ -155,7 +155,7 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
               </button>
               <button className="link-button" disabled={busy}
                 onClick={run("loanRematch", { transactionId: r.transactionId, loanAccountId: loan, match: "principal" }, t("Counted it as extra principal."))}>
-                {t("Keep as extra principal")}
+                {t("Count as extra principal")}
               </button>
             </>
           )}
