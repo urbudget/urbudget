@@ -115,4 +115,18 @@ class MoneyTest {
         assertEquals("SAR\u00A012.00", Money.format(1200, "SAR"))
         assertEquals("$12.00", Money.format(1200, "USD"))
     }
+
+    /** Review 6 (A6-F21): a date with an Arabic month keeps its own order; a date of figures stays one left-to-right run. */
+    @Test fun aDateWithAnArabicMonthReadsInItsOwnDirection() {
+        try {
+            Money.useInterface(java.util.Locale.forLanguageTag("ar"), true)
+            assertEquals("\u20681 ديسمبر 2026\u2069", Money.dated("1 ديسمبر 2026"))
+            assertEquals("\u206612/05/2026\u2069", Money.dated("12/05/2026"))
+            Money.configure(JSONObject().put("currency", "SAR").put("dateFormat", "dmmmy"))
+            assertTrue(Money.date("2026-12-01").startsWith("\u2068"))
+        } finally {
+            Money.useInterface(java.util.Locale.ENGLISH, false)
+        }
+        assertEquals("1 Dec 2026", Money.dated("1 Dec 2026"))
+    }
 }

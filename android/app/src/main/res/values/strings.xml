@@ -407,6 +407,9 @@
     </plurals>
     <string name="scheduled_band">Scheduled · %1$s</string>
     <string name="scheduled_band_30_days">30 days: %1$s</string>
+    <!-- While amounts are hidden, the band's money coming in and going out over the next 30 days: %1$s is the hidden amount, "•••". -->
+    <string name="scheduled_band_in">%1$s in</string>
+    <string name="scheduled_band_out">%1$s out</string>
     <string name="show_fewer">Show fewer</string>
     <plurals name="show_more">
         <item quantity="one">Show %1$s more</item>

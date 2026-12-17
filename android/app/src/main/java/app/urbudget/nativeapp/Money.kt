@@ -185,6 +185,15 @@ object Money {
     /** The budget's decimal mark, for the keypad's display. */
     fun decimalMark(): String = settings.decimal
     fun date(iso: String): String = runCatching {
-        ltr(java.time.LocalDate.parse(iso).format(pattern(dates[dateFormat] ?: dates.getValue("iso"))))
+        dated(java.time.LocalDate.parse(iso).format(pattern(dates[dateFormat] ?: dates.getValue("iso"))))
     }.getOrDefault(iso)
+
+    /**
+     * A written date as one run: left to right when it's figures ("12/05/2026"), but in its own
+     * direction when it holds an Arabic month ("1 ديسمبر 2026"), which a left-to-right run would read
+     * year first.
+     */
+    fun dated(text: String): String =
+        if (rightToLeft && text.any { Character.getDirectionality(it).let { d -> d == Character.DIRECTIONALITY_RIGHT_TO_LEFT || d == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC } })
+            "$FSI$text$PDI" else ltr(text)
 }
