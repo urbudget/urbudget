@@ -129,20 +129,24 @@ fn closeness(folded: &str, words: &[String]) -> Option<u8> {
     }
 }
 
-/// The loan accounts: those with a loan record, and accounts typed as a debt.
+/// The loan accounts: those with a loan record, and accounts typed as a debt. Read once per index
+/// revision: `loan_records::read_loans` inspects every transaction, and ranking asks on each keystroke.
 pub fn loan_accounts(ask: &Ask) -> Vec<String> {
-    let b = &ask.index.budget;
-    let mut ids: Vec<String> = crate::loan_records::read_loans(b).into_iter().filter_map(|l| l.account_id).collect();
-    if let Ok(view) = ask.caches.accounts(b) {
-        for a in &view.accounts {
-            let debt = matches!(a.account_type, "mortgage" | "autoLoan" | "studentLoan" | "personalLoan" | "medicalDebt" | "otherDebt");
-            if debt && !ids.contains(&a.id) {
-                ids.push(a.id.clone());
+    let read = ask.caches.cached("loanAccounts".into(), || {
+        let b = &ask.index.budget;
+        let mut ids: Vec<String> = crate::loan_records::read_loans(b).into_iter().filter_map(|l| l.account_id).collect();
+        if let Ok(view) = ask.caches.accounts(b) {
+            for a in &view.accounts {
+                let debt = matches!(a.account_type, "mortgage" | "autoLoan" | "studentLoan" | "personalLoan" | "medicalDebt" | "otherDebt");
+                if debt && !ids.contains(&a.id) {
+                    ids.push(a.id.clone());
+                }
             }
         }
-    }
-    ids.retain(|id| ask.index.account(id).is_some());
-    ids
+        ids.retain(|id| ask.index.account(id).is_some());
+        Ok(ids)
+    });
+    read.map(|ids| ids.as_ref().clone()).unwrap_or_default()
 }
 
 fn push(found: &mut Vec<(u8, SubjectRef)>, c: Option<u8>, s: SubjectRef) {
