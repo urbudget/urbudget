@@ -82,6 +82,8 @@ type Dialog =
   | { type: "account"; account?: Account; focusLoan?: boolean; guided?: boolean }
   | { type: "loanPayment"; account: Account }
   | { type: "planner"; account: Account; initial?: "plan" }
+  // A loan's planner asked for while the month's totals are worked out, opened once they're in.
+  | { type: "loanWaiting"; account: Account; action: "plan" | "setup" }
   | { type: "loanCompare" }
   | { type: "loanReshape"; transactionId: string; loanAccountId: string }
   | { type: "loanStatement"; transactionId: string; loanAccountId: string }
@@ -162,6 +164,17 @@ function CalculationRecovery({ month, currentMonth, changeMonth, model, exportDr
   );
 }
 
+/** Runs `run` once, as it's shown: for a request kept until what it decides from is in. */
+function RunOnce({ run }: { run: () => void }) {
+  const ran = useRef(false);
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+    run();
+  });
+  return null;
+}
+
 /** A dialog the user cannot dismiss: it waits for an operation or a decision. */
 function Blocking({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -231,7 +244,7 @@ export default function App() {
   const model = useBudget(
     month,
     !!importing?.session || planningEditor ||
-      (!!dialog && !["confirm", "newBudget", "manageBudgets", "planner"].includes(dialog.type)),
+      (!!dialog && !["confirm", "newBudget", "manageBudgets", "planner", "loanWaiting"].includes(dialog.type)),
   );
   const { budget, summary: currentSummary, edit, sync, metadata, budgetId } = model;
   // What pages keep of what they showed is of the budget open: opening another forgets it, here,
@@ -613,7 +626,8 @@ export default function App() {
     },
     reconcile: (id) => {
       const account = budget?.accounts.find((a) => a.id === id);
-      if (account && currentSummary) setDialog({ type: "reconcile", account });
+      // Kept while the month's totals are worked out: the form shows once they're in (below).
+      if (account) setDialog({ type: "reconcile", account });
     },
     add: () => setDialog({ type: "transaction", isNew: true, guided: true }),
     import: () => {
@@ -766,10 +780,12 @@ export default function App() {
     ? model.transform(work) : Promise.reject(new Error(t("Wait for the budget calculation to finish before changing these amounts.")));
   // A loan's actions, from its register, its payment category and its account menus. Without
   // details saved, each opens the account form at them.
+  // A press while the month's totals are worked out is never lost (V-record-wait): the payment
+  // form opens at once, busy until they're in (below); the planner, which decides from them, waits.
   const loanActions: LoanActions = {
-    record: (a) => { if (currentSummary) setDialog(loanTerms(budget, a.id) ? { type: "loanPayment", account: a } : { type: "account", account: a, focusLoan: true }); },
+    record: (a) => setDialog(loanTerms(budget, a.id) ? { type: "loanPayment", account: a } : { type: "account", account: a, focusLoan: true }),
     plan: (a) => {
-      if (!currentSummary) return;
+      if (!currentSummary) return setDialog({ type: "loanWaiting", account: a, action: "plan" });
       // Nothing to plan without details, or once it's paid off.
       const owed = -(balances.get(a.id)?.balance ?? a.openingBalance);
       if (!loanTerms(budget, a.id) || owed <= 0) return setDialog({ type: "account", account: a, focusLoan: true });
@@ -780,7 +796,7 @@ export default function App() {
     // Brief 06: the plan, typed loan writes with brief 01's review, the comparison and the
     // payment-lines review.
     setup: (a) => {
-      if (!currentSummary) return;
+      if (!currentSummary) return setDialog({ type: "loanWaiting", account: a, action: "setup" });
       const owed = -(balances.get(a.id)?.balance ?? a.openingBalance);
       if (!loanTerms(budget, a.id) || owed <= 0) return setDialog({ type: "account", account: a, focusLoan: true });
       setDialog({ type: "planner", account: a, initial: "plan" });
@@ -1085,7 +1101,8 @@ export default function App() {
         onAccount={navigateAccount}
         onAddAccount={() => setDialog({ type: "account" })}
         onEditAccount={(account) => setDialog({ type: "account", account })}
-        onReconcile={(account) => { if (currentSummary) setDialog({ type: "reconcile", account }); }}
+        // Kept while the month's totals are worked out, as the register's: the form shows once they're in.
+        onReconcile={(account) => setDialog({ type: "reconcile", account })}
         onExportAccount={exportAccount}
         onSync={(account) => setDialog({ type: "bankSync", account })}
         onSyncDetails={(account) => setDialog({ type: "bankSyncDetails", account })}
@@ -1628,6 +1645,14 @@ export default function App() {
           }}
         />
         </div>
+      )}
+      {/* The planner asked for before the totals were in: decided now, from them (loanActions). */}
+      {currentSummary && dialog?.type === "loanWaiting" && (
+        <RunOnce run={() => {
+          const account = budget.accounts.find((a) => a.id === dialog.account.id);
+          if (account) loanActions[dialog.action]?.(account);
+          else close();
+        }} />
       )}
       {currentSummary && dialog?.type === "planner" && dialogLoan && (
         <LoanPlanner
