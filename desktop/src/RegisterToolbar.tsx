@@ -1,7 +1,7 @@
 import { PageHelpButton } from "./Guide";
 import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { CalendarClock, Check, CheckCheck, Copy, Download, Flag, HandCoins, ListFilter, MessageSquareText, MoreHorizontal, Plus, RefreshCw, Tag, Trash2, Upload, X } from "lucide-react";
-import { CategoryPicker, DateRangePicker, HeaderSlot, Menu, Popover, type DateRange } from "./ui";
+import { BusyLabel, CategoryPicker, DateRangePicker, HeaderSlot, Menu, Popover, type DateRange } from "./ui";
 import { FlagIcon, flagsOf } from "./TransactionRow";
 import { SearchBox } from "./SearchBox";
 import { parseAmountTerm, type Term } from "./search";
@@ -83,6 +83,11 @@ export function RegisterToolbar({
   onChange,
   earliest,
   count,
+  receivingRows = 0,
+  pending = false,
+  scope,
+  exportable = true,
+  notice,
   canAdd,
   onAdd,
   onImport,
@@ -99,6 +104,16 @@ export function RegisterToolbar({
   onChange: (patch: Partial<Filters>) => void;
   earliest: string;
   count: number;
+  /** A transfer's legs listed as rows of their own on this account, when there are any. */
+  receivingRows?: number;
+  /** The matches are being read again: the count waits for them. */
+  pending?: boolean;
+  /** Search's list of transactions is showing: a pill takes it away (registerHandoff.ts). */
+  scope?: { onClear: () => void };
+  /** False while the listed transactions are being read again. */
+  exportable?: boolean;
+  /** A line about what's listed: matches being read again, or search's transactions that are gone. */
+  notice?: string | null;
   canAdd: boolean;
   onAdd: () => void;
   onImport?: () => void;
@@ -158,7 +173,7 @@ export function RegisterToolbar({
             <span className="header-label">{t("Import")}</span>
           </button>
         )}
-        <button className="header-button" onClick={onExport} title={t("Save these transactions as a CSV file")}>
+        <button className="header-button" onClick={onExport} disabled={!exportable} title={t("Save these transactions as a CSV file")}>
           <Download size={15} aria-hidden />
           <span className="header-label">{t("Export")}</span>
         </button>
@@ -186,9 +201,9 @@ export function RegisterToolbar({
         {chips ? chips : null}
       </button>
       {views}
-      {anyFilter(filters) && (
+      {(anyFilter(filters) || scope) && (
         // Fades in (.fresh) rather than popping in beside the filter it clears.
-        <button className="link-button fresh" onClick={() => onChange({ ...emptyFilters() })}>
+        <button className="link-button fresh" onClick={() => (scope?.onClear(), onChange({ ...emptyFilters() }))}>
           {t("Clear filters")}
         </button>
       )}
@@ -197,10 +212,32 @@ export function RegisterToolbar({
           {t("Report transactions")} <X size={13} aria-hidden />
         </button>
       )}
+      {scope && (
+        <button className="secondary active" onClick={scope.onClear} aria-label={t("Remove search results")}>
+          {t("Search results")} <X size={13} aria-hidden />
+        </button>
+      )}
       <PageHelpButton page="transactions" />
-      <span className="count" aria-live="polite">
-        {tn(count, "{count} transaction", "{count} transactions", { count: formatCount(count) })}
+      <span className="count" aria-live="polite" aria-busy={pending || undefined}>
+        {/* While the matches are read again, the count of the rows still shown; once that's slow, its words. */}
+        <BusyLabel
+          busy={pending}
+          idle={
+            receivingRows
+              ? t("{transactions} · {rows}", {
+                  transactions: tn(count, "{count} transaction", "{count} transactions", { count: formatCount(count) }),
+                  rows: tn(receivingRows, "{count} receiving row", "{count} receiving rows", { count: formatCount(receivingRows) }),
+                })
+              : tn(count, "{count} transaction", "{count} transactions", { count: formatCount(count) })
+          }
+          working={t("Counting matches…")}
+        />
       </span>
+      {notice && (
+        <span className="register-notice" role="status">
+          {notice}
+        </span>
+      )}
       <Popover open={open} onClose={() => setOpen(false)} anchor={button} label={t("Filters")} className="filter-popover">
         <p className="help">{t("Filters you set here also show as chips in the search bar.")}</p>
         <label>

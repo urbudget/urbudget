@@ -23,7 +23,7 @@ final class RegisterTypingBenchTests: XCTestCase {
         let path = env["URBUDGET_SEARCH_WORKLOAD"] ?? root.appendingPathComponent("crates/target/search-workload/workload.json").path
         let document = try JSON.parse(Data(contentsOf: URL(fileURLWithPath: path)))
         XCTAssertEqual(document.text("format"), "urbudget-search-workload")
-        let keystrokes = document["keystrokes"].array.map { $0.text }
+        let keystrokes = document["keystrokes"].array.map(\.string)
         let budget = document["budget"]
 
         let clock = ContinuousClock()

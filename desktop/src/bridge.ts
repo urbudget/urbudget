@@ -31,6 +31,7 @@ import type { Approval, Review } from "./EditReview";
 import type { UnderfundedPreview } from "./quickAssignLimit";
 import type { ForecastTreatment } from "./forecastTreatment";
 import type { PayeeChoices } from "./payeeChoice";
+import type { RegisterMatches, RegisterPrepared, RegisterQuery } from "./registerReads";
 import type { SubcategoryRequest } from "./reports/subcategoryBreakdown";
 import type { Attention, ClientAttentionState, NeedsCategory } from "./needsCategory";
 export const desktop = isTauri();
@@ -392,6 +393,12 @@ export const api = {
     change(budget, "budget_action", { action }),
   /** Which category each editor fills in for a payee, for this revision (payeeChoice.ts). */
   payeeChoices: (budget: Budget, signal?: AbortSignal) => read<PayeeChoices>(budget, "payee_choices", {}, signal),
+  /** The register's matcher index for this revision of the draft (registerReads.ts): in the queue. */
+  registerPrepare: (budget: Budget, signal?: AbortSignal) => read<RegisterPrepared>(budget, "register_prepare", {}, signal),
+  /** A query on a prepared index, outside the queue: typing never waits for a save. */
+  registerQuery: (handle: string, query: RegisterQuery, account: string, today: string) =>
+    invoke<RegisterMatches>("register_query", { handle, query, account, today }),
+  registerRelease: (handle: string) => invoke<null>("register_release", { handle }),
   /** An expense's reimbursements, what's left to come back, and money in that could be it. */
   reimbursement: (budget: Budget, expenseId: string, signal?: AbortSignal) =>
     read<ReimbursementDetails>(budget, "reimbursement_details", { expenseId }, signal),

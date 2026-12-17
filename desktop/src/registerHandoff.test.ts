@@ -25,6 +25,14 @@ describe("search's handoff to the register", () => {
       expect(registerHandoff({ kind: "query", args }).filter.transient?.ids).toEqual([]);
   });
 
+  it("lets ids win over chips, so an answer never widens into a filter query", () => {
+    const narrowed = registerHandoff({ kind: "query", args: { transactionIds: ["small"], filters: [{ kind: "outflow" }] } }).filter.transient;
+    expect(narrowed?.ids).toEqual(["small"]);
+    expect(narrowed?.chips).toEqual([{ kind: "outflow" }]);
+    // No contributions, sent explicitly, stay none even with chips.
+    expect(registerHandoff({ kind: "query", args: { transactionIds: [], filters: [{ kind: "outflow" }] } }).filter.transient?.ids).toEqual([]);
+  });
+
   it("carries See all's text and chips for the register's own matching", () => {
     const open = vi.fn();
     openRegisterHandoff(

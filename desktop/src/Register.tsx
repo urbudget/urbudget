@@ -16,12 +16,13 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronD
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
 import { errorText, exactMoney, formatDate, money, tone } from "./format";
-import { Menu, READY_TO_ASSIGN, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
+import { Menu, SlowSpinner, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
 import { useLearnPayee } from "./useLearnPayee";
 import { useCategoryCreator } from "./NewCategory";
 import { textWidth, useColumns } from "./ui/columns";
 import { useAmountsHidden } from "./ui/privacy";
-import { compile, linePair, type Term } from "./search";
+import { useRegisterMatch } from "./useRegisterMatch";
+import type { RegisterQuery } from "./registerReads";
 import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
 import { frequencies, useLoanActions } from "./Planning";
@@ -34,7 +35,7 @@ import { reportTransactionIds, type LineQuery } from "./reports/TransactionsDial
 import { BulkBar, RegisterToolbar, anyFilter, emptyFilters, type Filters } from "./RegisterToolbar";
 import { SavedViewsButton, useToday } from "./SavedViewsButton";
 import { relativePreset, type ViewScope, type ViewState } from "./savedViews";
-import type { HandoffChip } from "./registerHandoff";
+import { handoffFilters, type HandoffChip } from "./registerHandoff";
 import { rangeFor } from "./ui/DatePickers";
 import {
   ClearedMark,
@@ -52,7 +53,7 @@ import { SchedulesModal } from "./SchedulesModal";
 import { scheduleId as resolveScheduleId } from "./scheduleId";
 import { withoutHint } from "./payeeChoice";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
-import { lineBudgetAmount, unassignedLine } from "./accounting";
+import { lineBudgetAmount } from "./accounting";
 import { ReimburseForm } from "./Reimburse";
 import { paysBack, reimbursable, reimbursedOf } from "./reimbursements";
 import { keyLabel } from "./platform";
@@ -98,8 +99,8 @@ export type RegisterFilter = {
    */
   inspect?: { id: string; lines: string[]; revision?: string };
   /**
-   * Search's temporary view (registerHandoff.ts), never restored or saved: exactly `ids` when
-   * given (none: an empty view), else what `text` and `chips` match.
+   * Search's temporary view (registerHandoff.ts), never restored or saved. With `ids` (`[]`: an
+   * empty view), those of them `text` and `chips` match; without, what `text` and `chips` match.
    */
   transient?: { text: string; chips: HandoffChip[]; ids?: string[]; lines: string[]; revision?: string };
 };
@@ -342,7 +343,7 @@ const childName = (b: Budget, id: string) => {
 };
 const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters => initial?.view ? {
   ...emptyFilters(), text: initial.view.state.text, terms: initial.view.state.terms, range: initial.view.state.range,
-} : ({
+} : initial?.transient ? fromSearch(initial.transient, b) : ({
   ...emptyFilters(),
   reportQuery: initial?.reportQuery,
   terms: [
@@ -371,6 +372,27 @@ const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters =>
         : emptyFilters().range,
   ...(initial?.needsCategoryOn ? { entered: true } : {}),
 });
+
+/** Search's temporary view (registerHandoff.ts) as the register's own text, chips and days. */
+const fromSearch = (view: NonNullable<RegisterFilter["transient"]>, b: Budget): Filters => {
+  const { terms, from, to } = handoffFilters(view.chips, b);
+  return {
+    ...emptyFilters(),
+    text: view.text,
+    terms,
+    range: from || to ? { preset: "custom", from: from ?? "", to: to ?? "" } : emptyFilters().range,
+  };
+};
+/** Line keys (`{id}:{ordinal}`) by transaction. */
+const linesById = (keys: string[]) => {
+  const out = new Map<string, number[]>();
+  for (const key of keys) {
+    const at = key.lastIndexOf(":");
+    const ordinal = Number(key.slice(at + 1));
+    if (at > 0 && Number.isInteger(ordinal)) out.set(key.slice(0, at), [...(out.get(key.slice(0, at)) ?? []), ordinal]);
+  }
+  return out;
+};
 
 export function TransactionsPage({
   budget,
@@ -634,12 +656,30 @@ export function Register({
   // once they apply: see the focus effect below.
   const reset = useRef<Filters | null>(null);
   const focus = useRef<string[] | null>(null);
+  // Search's handoffs (registerHandoff.ts): a receipt to show without selecting it, and the ids a
+  // temporary view is limited to. Neither is saved or restored.
+  const inspect = useRef<{ id: string; lines: number[] } | null>(null);
+  const [inspected, setInspected] = useState<{ key: string; lines: Set<number> } | null>(null);
+  const [scope, setScope] = useState<{ ids: Set<string>; lines: Map<string, number[]> } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   // These and the scroll below are put back before the frame is drawn: another account showed a
   // frame of the last one's filters and scroll (often an empty register) first.
   useLayoutEffect(() => {
     reset.current = fromInitial(initialFilter, budget);
     if (initialFilter?.view) setSort(initialFilter.view.state.order as Sort);
     focus.current = initialFilter?.select?.length ? initialFilter.select : initialFilter?.focus ? [initialFilter.focus] : null;
+    inspect.current = initialFilter?.inspect
+      ? { id: initialFilter.inspect.id, lines: linesById(initialFilter.inspect.lines).get(initialFilter.inspect.id) ?? [] }
+      : null;
+    const view = initialFilter?.transient;
+    setScope(view?.ids ? { ids: new Set(view.ids), lines: linesById(view.lines) } : null);
+    const gone = view?.ids ? view.ids.filter((id) => !budget.transactions.some((t) => t.id === id)).length : 0;
+    setNotice(
+      gone
+        ? tn(gone, "{count} of these transactions is no longer in the budget.", "{count} of these transactions are no longer in the budget.", { count: formatCount(gone) })
+        : null,
+    );
+    setInspected(null);
     setFilters(reset.current);
     setSelected(new Set());
     setEditing(null);
@@ -658,7 +698,20 @@ export function Register({
     });
   }, [day]);
   const query = useDeferredValue(filters.text.trim().toLowerCase());
+  const typed = useDeferredValue(filters.text);
   const { from, to } = filterRange(filters);
+  // Which receipts and lines the text, chips and days match: the shared matcher's answer
+  // (useRegisterMatch.ts), the same as the phones' and global search's.
+  const matcherQuery = useMemo(
+    (): RegisterQuery | null =>
+      !typed.trim() && !filters.terms.length && !from && !to
+        ? null
+        : { text: typed, terms: filters.terms, ...(from || to ? { dates: { preset: "custom", ...(from ? { from } : {}), ...(to ? { to } : {}) } } : {}) },
+    [typed, filters.terms, from, to],
+  );
+  // Today as of this render, so spending posted after midnight needs a category straight away.
+  const match = useRegisterMatch(budget, accountId, matcherQuery, today());
+  const stale = match.state === "stale";
   useLayoutEffect(() => {
     setSelected(new Set());
     scroller.current?.scrollTo?.({ top: 0 });
@@ -719,19 +772,6 @@ export function Register({
   );
   // Display text and a lowercase search string, computed once per budget change.
   const sampleMoney = exactMoney(-123456789);
-  // Each line's category with the child it resolves to, for a chip naming both (search.ts linePair),
-  // and the child's name for typed search. A reference that doesn't hold here is plain.
-  const childOf = useMemo(() => {
-    const index = subcategoryIndex(budget);
-    return (owner: Pick<Transaction, "accountId" | "transferAccountId">, s: Split) => {
-      const r = index.resolve(owner, s);
-      return r.kind === "valid" ? r.subcategory : null;
-    };
-  }, [budget.subcategories, budget.categories, budget.accounts, budget.investments]);
-  const pairsOf = (owner: Pick<Transaction, "accountId" | "transferAccountId">, lines: Split[]) =>
-    new Set(lines.filter((s) => s.categoryId).map((s) => linePair(s.categoryId!, childOf(owner, s)?.id)));
-  const childNames = (owner: Pick<Transaction, "accountId" | "transferAccountId">, lines: Split[]) =>
-    lines.map((s) => childOf(owner, s)?.name ?? "").filter(Boolean).join(" ");
   const indexed = useMemo(
     () =>
       entries.map((r) => {
@@ -739,9 +779,6 @@ export function Register({
         const part = r.part === undefined ? undefined : tx.splits[r.part];
         const source = r.reverse ? (part?.transferSource ?? tx.transferSource) : undefined;
         const memo = String(source?.memo ?? tx.memo ?? "");
-        const searchMemo = r.reverse
-          ? String((part ? part.transferSource : tx.transferSource)?.memo ?? tx.memo)
-          : tx.memo;
         const peer = r.reverse ? tx.accountId : tx.transferAccountId;
         const self = r.reverse ? (part?.transferAccountId ?? tx.transferAccountId) : tx.accountId;
         const budgetAmount = onBudget(self) ? r.amount : onBudget(peer) ? -r.amount : null;
@@ -752,8 +789,6 @@ export function Register({
         const flag = r.reverse ? source?.flag_color : tx.flag;
         const payee = peer ? t("Transfer: {account}", { account: accountNames.get(peer) ?? "" }) : tx.payee || t("No payee");
         const account = accountNames.get(r.reverse ? accountId : tx.accountId) ?? "";
-        const lines = tx.splits.filter((s) => !s.transferAccountId);
-        const splitMemos = tx.splits.map((s) => s.memo ?? "").join(" ");
         // A transfer names the other account from this row's side ("To: Savings"); one between
         // budget accounts needs no category and says so quietly.
         const transfer = transferView(accountsById, self, peer, r.amount);
@@ -773,49 +808,31 @@ export function Register({
           transfer,
           payee,
           account,
-          // Lower-case fields for search chips (see search.ts).
           approved: tx.approved !== false,
-          searchPayee: payee.toLowerCase(),
-          searchMemo: `${searchMemo} ${splitMemos}`.toLowerCase(),
-          // Unassigned is a line's only when the money says so: income, or money out taken from it on purpose.
-          categoryIds: new Set<string | null>(lines.map((s) => s.categoryId ?? (unassignedLine(tx, s, onBudget) ? READY_TO_ASSIGN : null))),
-          pairs: pairsOf(tx, lines),
-          categories: `${lines.map((s) => categoryNames.get(s.categoryId ?? "") ?? (unassignedLine(tx, s, onBudget) ? "unassigned" : "")).join(" ")} ${childNames(tx, lines)}`.toLowerCase(),
-          accountIds: new Set<string | null>([tx.accountId, tx.transferAccountId, ...tx.splits.map((s) => s.transferAccountId ?? null)]),
-          searchAccount: `${account} ${peer ? (accountNames.get(peer) ?? "") : ""}`.toLowerCase(),
-          text: `${tx.payee} ${searchMemo} ${categoryName} ${childNames(tx, lines)} ${splitMemos} ${tx.date} ${exactMoney(Math.abs(r.amount))}${reimbursed ? ` ${t("Reimbursed")}` : ""}${pays.length ? ` ${t("Reimbursement")}` : ""}`.toLowerCase(),
         };
       }),
-    [entries, categoryNames, lineName, accountNames, accountsById, accountId, onBudget, needsCategory, sampleMoney, language, childOf],
+    [entries, categoryNames, lineName, accountNames, accountsById, accountId, onBudget, needsCategory, language],
   );
   type Row = (typeof indexed)[number];
-  // Chips plus whatever is being typed (which searches everything as you type).
-  const test = useMemo(() => {
-    const terms: Term[] = query ? [...filters.terms, { field: "text", value: query }] : filters.terms;
-    const match = compile(terms);
-    return (r: Row) =>
-      match({
-        text: r.text,
-        payee: r.searchPayee,
-        memo: r.searchMemo,
-        categoryIds: r.categoryIds,
-        pairs: r.pairs,
-        categories: r.categories,
-        accountIds: r.accountIds,
-        account: r.searchAccount,
-        amount: r.amount,
-        flag: r.flag,
-        status: r.status,
-        approved: r.approved,
-        uncategorized: r.uncategorized,
-      });
-  }, [filters.terms, query]);
   const reportIds = useMemo(() => filters.reportQuery ? reportTransactionIds(budget, {
     ...filters.reportQuery, from: from || "0000-01-01", to: to || "9999-12-31",
   }) : null, [budget.transactions, budget.accounts, budget.categories, filters.reportQuery, from, to]);
+  // Each row's place in the matcher's answers, worked out once per prepare rather than looked up
+  // by id on every keystroke.
+  const places = useMemo(() => (match.places ? Int32Array.from(indexed, (r) => match.places!.get(r.t.id) ?? -1) : null), [indexed, match.places]);
+  // A receiving leg's row shows when its own line matched; other rows when their receipt did.
   const rows = useMemo(
-    () => indexed.filter((r) => (!reportIds || reportIds.has(r.t.id)) && (!from || r.t.date >= from) && (!to || r.t.date <= to) && test(r)),
-    [indexed, from, to, test, reportIds],
+    () =>
+      indexed.filter((r, i) => {
+        if (reportIds && !reportIds.has(r.t.id)) return false;
+        if (scope && (!scope.ids.has(r.t.id) || (r.part !== undefined && scope.lines.has(r.t.id) && !scope.lines.get(r.t.id)!.includes(r.part))))
+          return false;
+        if ((from && r.t.date < from) || (to && r.t.date > to)) return false;
+        if (match.state === "off") return true;
+        const lines = places ? match.receipts.at(places[i]) : undefined;
+        return lines !== undefined && (r.part === undefined || lines === null || lines.includes(r.part));
+      }),
+    [indexed, from, to, match, places, reportIds, scope],
   );
   const sorted = useMemo(() => {
     if (sort.key === "date") return sort.desc ? rows : [...rows].reverse();
@@ -923,33 +940,12 @@ export function Register({
   // Upcoming entries follow the same search chips as the rows below them, and sit above them
   // while the list is newest first.
   const matchingUpcoming = useMemo(() => {
-    if (filters.reportQuery || filters.entered) return [];
+    if (filters.reportQuery || filters.entered || scope) return [];
     if (sort.key !== "date" || !sort.desc) return [];
-    const match = compile(query ? [...filters.terms, { field: "text", value: query }] : filters.terms);
-    return upcoming.filter((u) => {
-      const t = u.s.transaction;
-      const lines = t.splits.filter((s) => !s.transferAccountId);
-      return (
-        (!to || u.date <= to) &&
-        (!from || u.date >= from) &&
-        match({
-          text: `${u.payee} ${u.memo} ${u.category} ${u.date} ${exactMoney(Math.abs(u.amount))}`.toLowerCase(),
-          payee: u.payee.toLowerCase(),
-          memo: u.memo.toLowerCase(),
-          categoryIds: new Set(lines.map((s) => s.categoryId ?? (unassignedLine(t, s, onBudget) ? READY_TO_ASSIGN : null))),
-          pairs: pairsOf(t, lines),
-          categories: `${u.category} ${childNames(t, lines)}`.toLowerCase(),
-          accountIds: new Set([t.accountId, t.transferAccountId]),
-          account: u.account.toLowerCase(),
-          amount: u.amount,
-          flag: typeof t.flag === "string" ? t.flag : "",
-          status: "uncleared",
-          approved: false,
-          uncategorized: needsCategory(t),
-        })
-      );
-    });
-  }, [upcoming, sort, from, to, query, filters.terms, filters.reportQuery, filters.entered, needsCategory, onBudget, sampleMoney, childOf]);
+    return upcoming.filter(
+      (u) => (!to || u.date <= to) && (!from || u.date >= from) && (match.state === "off" || match.schedules.has(u.s.id)),
+    );
+  }, [upcoming, sort, from, to, match, filters.reportQuery, filters.entered, scope]);
   // They're listed under a heading that folds them away (Settings › Transactions sets whether they
   // start open).
   const visibleUpcoming = showUpcoming ? matchingUpcoming : [];
@@ -967,8 +963,8 @@ export function Register({
   // An account's register starts from its opening balance, so that's listed too (as YNAB's
   // "Starting Balance"), oldest, when the list is in date order and nothing is filtered out.
   const opening = useMemo(
-    () => (all || sort.key !== "date" || anyFilter(filters) ? 0 : (budget.accounts.find((a) => a.id === accountId)?.openingBalance ?? 0)),
-    [all, sort.key, filters, budget.accounts, accountId],
+    () => (all || sort.key !== "date" || anyFilter(filters) || scope ? 0 : (budget.accounts.find((a) => a.id === accountId)?.openingBalance ?? 0)),
+    [all, sort.key, filters, budget.accounts, accountId, scope],
   );
   const items = useMemo(() => {
     const list: Item<Row>[] = [];
@@ -988,6 +984,11 @@ export function Register({
   }, [visibleUpcoming, matchingUpcoming, sorted, expanded, opening, sort.desc]);
 
   const ids = useMemo(() => [...new Set(sorted.map((r) => r.t.id))], [sorted]);
+  // A split's line search matched on its own, or the one search's row pointed at.
+  const litLine = (key: string, id: string, part: number) =>
+    (inspected?.key === key && inspected.lines.has(part)) || !!match.receipts.get(id)?.includes(part);
+  // A transfer's legs into this account, listed as rows of their own (registerEntries).
+  const receivingRows = useMemo(() => sorted.filter((r) => r.part !== undefined).length, [sorted]);
   const existing = useMemo(
     () => new Map(budget.transactions.map((t) => [t.id, t])),
     [budget.transactions],
@@ -1040,7 +1041,8 @@ export function Register({
   };
   const exportListed = async () => {
     try {
-      const filtered = anyFilter(filters);
+      // Filtered, or search's list of transactions: just what's listed.
+      const filtered = anyFilter(filters) || !!scope;
       const listed = filtered ? [...new Set(rows.map((r) => r.t.id))] : null;
       const path = await api.exportTransactions(budget, all ? null : accountId, listed);
       if (!path) return;
@@ -1215,6 +1217,33 @@ export function Register({
     el.scrollTop = Math.max(0, rowsTop + topOf(index) - viewport / 2);
     if (settled) focus.current = null;
   }, [items, settled]);
+  // Search's Transaction row: shown mid-screen with its lines open and lit for a moment, and
+  // nothing selected or opened (registerHandoff.ts). One that isn't here any more says so.
+  useEffect(() => {
+    const want = inspect.current;
+    const el = scroller.current;
+    if (!want || !el) return;
+    const index = items.findIndex(
+      (i) => i.kind === "row" && i.r.t.id === want.id && (i.r.part === undefined || !want.lines.length || want.lines.includes(i.r.part)),
+    );
+    if (index < 0) {
+      if (settled) {
+        inspect.current = null;
+        setNotice(t("This transaction is no longer in this register."));
+      }
+      return;
+    }
+    const item = items[index] as Extract<(typeof items)[number], { kind: "row" }>;
+    if (!item.r.reverse && item.r.t.splits.length > 1 && !expanded.has(item.key)) setExpanded((x) => new Set(x).add(item.key));
+    el.scrollTop = Math.max(0, rowsTop + topOf(index) - viewport / 2);
+    setInspected({ key: item.key, lines: new Set(want.lines) });
+    if (settled) inspect.current = null;
+  }, [items, settled]);
+  useEffect(() => {
+    if (!inspected) return;
+    const timer = setTimeout(() => setInspected(null), 2400);
+    return () => clearTimeout(timer);
+  }, [inspected]);
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     // A focused action owns Enter/Space; grid shortcuts must not swallow its native click.
@@ -1572,9 +1601,10 @@ export function Register({
     seen.current = { transactions: budget.transactions, schedules: budget.schedules, filters, sort, accountId };
   });
   // When the selection ends, the bar as it last was drops away rather than vanishing.
-  const barShown = useExit(chosen.length > 0);
+  // Bulk actions wait while the matches are read again after an edit.
+  const barShown = useExit(chosen.length > 0 && !stale);
   const lastBar = useRef<typeof bulkBar | null>(null);
-  if (chosen.length) lastBar.current = bulkBar;
+  if (chosen.length && !stale) lastBar.current = bulkBar;
   return (
     <section
       className={`register${all ? " all" : ""}${chosen.length ? " has-selection" : ""}${showMemo ? "" : " no-memo"}${showFlag ? "" : " no-flag"}${compact ? " compact" : ""}${!all && !shownColumns.includes("balance") ? " no-balance" : ""}`}
@@ -1587,7 +1617,11 @@ export function Register({
           filters={filters}
           onChange={change}
           earliest={earliest}
-          count={rows.length}
+          count={ids.length}
+          receivingRows={receivingRows}
+          pending={stale || match.state === "loading"}
+          scope={scope ? { onClear: () => setScope(null) } : undefined}
+          exportable={!stale && match.state !== "loading"}
           canAdd={canAdd}
           onAdd={add}
           onImport={onImport}
@@ -1597,12 +1631,14 @@ export function Register({
           onSchedules={() => setSchedulesOpen(true)}
           showUpcoming={showUpcoming}
           onShowUpcoming={setShowUpcoming}
+          notice={notice}
           views={views !== undefined && (
             <SavedViewsButton
               scope={views}
               budget={budget}
               state={{ account: accountId, text: filters.text, terms: filters.terms, range: filters.range, order: sort }}
               savable={!filters.reportQuery}
+              refusal={scope ? t("A view keeps filters, not a list of transactions from search.") : undefined}
               opened={initialFilter?.view?.id}
               elsewhere={!!onOpenView}
               onApply={(id, state) => {
@@ -1833,7 +1869,7 @@ export function Register({
                   ? t(NEEDS_CATEGORY)
                   : (lineName(item.r.t, s) ?? noCategory(lineBudgetAmount(item.r.t, s, onBudget)));
               return (
-                <div key={item.key} data-flip={item.key} role="row" className="reg-row split-line">
+                <div key={item.key} data-flip={item.key} role="row" className={`reg-row split-line${litLine(item.r.key, item.r.t.id, item.part) ? " matched" : ""}`}>
                   <span role="cell" />
                   <span role="cell" className="flag-cell" />
                   <span role="cell" />
@@ -1872,7 +1908,7 @@ export function Register({
                 data-flip={r.key}
                 role="row"
                 aria-selected={picked}
-                className={`reg-row${picked ? " selected" : ""}${cursor === r.key ? " cursor" : ""}${tx.approved === false ? " unapproved" : ""}${future ? " future" : ""}`}
+                className={`reg-row${picked ? " selected" : ""}${inspected?.key === r.key ? " inspected" : ""}${cursor === r.key ? " cursor" : ""}${tx.approved === false ? " unapproved" : ""}${future ? " future" : ""}`}
                 onClick={rowClick(r)}
                 onDoubleClick={(e) => {
                   const target = e.target as HTMLElement;
@@ -2012,9 +2048,13 @@ export function Register({
           ) : (
             !items.length && (
               <div className="register-empty">
-                <h3>{t("No transactions match these filters.")}</h3>
-                {anyFilter(filters) && (
-                  <button className="secondary" onClick={() => setFilters(emptyFilters())}>
+                {match.state === "loading" ? (
+                  <SlowSpinner>{t("Finding matching transactions…")}</SlowSpinner>
+                ) : (
+                  <h3>{t("No transactions match these filters.")}</h3>
+                )}
+                {(anyFilter(filters) || scope) && (
+                  <button className="secondary" onClick={() => (setScope(null), setFilters(emptyFilters()))}>
                     {t("Clear filters")}
                   </button>
                 )}
@@ -2168,7 +2208,7 @@ export function Register({
           save={(names) => edit((b) => setFlagNames(b, names))}
         />
       )}
-      {barShown && (chosen.length > 0 ? bulkBar : lastBar.current && cloneElement(lastBar.current, { leaving: true }))}
+      {barShown && (chosen.length > 0 && !stale ? bulkBar : lastBar.current && cloneElement(lastBar.current, { leaving: true }))}
       {categories.dialog}
     </section>
   );

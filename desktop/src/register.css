@@ -1721,3 +1721,18 @@ body:has(.bulk-dock) .toasts {
 .reimburse-pill:disabled {
   cursor: default;
 }
+
+/* Search's Transaction row, lit for a moment without being selected (registerHandoff.ts). */
+.reg-row.inspected {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--accent-soft);
+  transition: background 0.6s ease-out;
+}
+/* A split's line the search matched on its own. */
+.reg-row.split-line.matched > span {
+  font-weight: 600;
+}
+.register-toolbar .register-notice {
+  color: var(--muted);
+  font-size: 12px;
+}
