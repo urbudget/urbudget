@@ -331,14 +331,20 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
     if (picking) AccountPickerSheet(budget, summary, account, { account = it; picking = false }, offered = openBudgetAccount) { picking = false }
 }
 
-/** A heading over a part of the sheet. */
+/**
+ * Why the detail is reduced: a deposit takes at most [Reimbursements.MAX_LINES] lines, as iPhone and
+ * the desktop say. Not the preview's `lineCount`, which is the lines the deposit has after this.
+ */
+internal fun reducedDetailNotice(): String =
+    Words[R.string.reimburse_reduced_detail, "%,d".format(java.util.Locale.ROOT, Reimbursements.MAX_LINES)]
+
 /** The shares the engine would write with less detail, one line per category, for the person to confirm. */
 @Composable
 private fun ReducedDetail(preview: JSONObject, budget: JSONObject, currency: String) {
     val names = remember(budget) { budget.rows("categories").associate { it.text("id") to it.text("name") } }
     val shares = preview.rows("allocations")
     Column(Modifier.testTag("reimburse-reduced"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Notice(stringResource(R.string.reimburse_reduced_detail, "%,d".format(java.util.Locale.ROOT, preview.optInt("lineCount"))), tone = "attention")
+        Notice(reducedDetailNotice(), tone = "attention")
         ListCard {
             shares.forEachIndexed { index, share ->
                 ListRow(names[share.text("categoryId")] ?: stringResource(R.string.category_unassigned), value = money(share.optLong("amount"), currency),
@@ -348,6 +354,7 @@ private fun ReducedDetail(preview: JSONObject, budget: JSONObject, currency: Str
     }
 }
 
+/** A heading over a part of the sheet. */
 @Composable
 private fun SheetSection(text: String) {
     Text(text, Modifier.padding(start = 4.dp, top = 6.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)

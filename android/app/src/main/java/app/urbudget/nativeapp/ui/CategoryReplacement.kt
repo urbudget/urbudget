@@ -189,10 +189,18 @@ private fun Figures(month: JSONObject, destination: String?, currency: String) {
     Text(stringResource(R.string.category_delete_figures, monthLabel(month.text("month"))), style = MaterialTheme.typography.titleSmall, color = ur.text)
     ListCard {
         rows.forEachIndexed { index, (label, key) ->
-            ListRow(label, value = "${money(before.optLong(key), currency)} → ${money(after.optLong(key), currency)}", chevron = false, divider = index < rows.lastIndex)
+            ListRow(label, value = beforeAndAfter(before.optLong(key), after.optLong(key), currency), chevron = false, divider = index < rows.lastIndex)
         }
     }
 }
+
+/**
+ * One figure before and after, through the catalog's `change_from_to` as the other before-and-after
+ * lines say it: its direction and arrow are the language's ("before ← after" in Arabic), never a
+ * literal → in code.
+ */
+internal fun beforeAndAfter(before: Long, after: Long, currency: String): String =
+    Words[R.string.change_from_to, money(before, currency), money(after, currency)]
 
 private fun grouped(n: Int) = "%,d".format(Locale.ROOT, n)
 
