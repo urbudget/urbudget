@@ -123,6 +123,10 @@ export const read = <T>(budget: Budget, command: string, args: Record<string, un
     signal?.throwIfAborted();
     return result;
   });
+/** `read`, with the draft's patch under another argument name (search_refresh's `draftPatch`, whose
+ * own `patch` is something else). Ordered with draft writes in the same queue. Request 57. */
+export const readAs = <T>(budget: Budget, command: string, args: Record<string, unknown>, draftKey: string) =>
+  queue(async () => invoke<T>(command, { ...args, [draftKey]: await relative(budget) }));
 /** Runs a command that returns a patch, and applies it to `budget`. For feature modules. */
 export const change = (budget: Budget, command: string, args: Record<string, unknown>) =>
   queue(async () => {

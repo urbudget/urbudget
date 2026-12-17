@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -239,19 +238,6 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                 }
                 if (remaining == 0L) Notice(stringResource(R.string.reimburse_in_full), tone = "positive", icon = Icons.Outlined.CheckCircle)
                 else {
-                    if (candidates.isNotEmpty()) {
-                        SheetSection(stringResource(R.string.reimburse_money_in))
-                        Segmented(listOf("new" to stringResource(R.string.reimburse_new_deposit), "existing" to stringResource(R.string.reimburse_already_recorded)),
-                            using, { source = it; keypad = false })
-                    }
-                    if (using == "new") {
-                        val chosenAccount = budget.row("accounts", account)?.takeIf(openBudgetAccount)
-                        ListCard(Modifier.border(1.dp, ur.accent.copy(alpha = .45f), RoundedCornerShape(18.dp)), fill = ur.accentSoft) {
-                            FormRow(chosenAccount?.let(::accountIcon) ?: Icons.Outlined.AccountBalance, stringResource(R.string.bank_into_account),
-                                chosenAccount?.text("name"), stringResource(R.string.account_choose), Modifier.testTag("reimburse-account"),
-                                attention = chosenAccount == null) { keypad = false; picking = true }
-                        }
-                    }
                     SheetSection(stringResource(R.string.reimburse_how_much))
                     Segmented(listOf("full" to stringResource(R.string.reimburse_full), "partial" to stringResource(R.string.reimburse_partial)), howMuch, {
                         howMuch = it; keypad = it == "partial"; pad.fresh = true
@@ -272,6 +258,11 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                         typed in 1 until remaining -> Text(stringResource(R.string.reimburse_left_after, money(remaining - typed, currency)), Modifier.padding(horizontal = 4.dp),
                             color = ur.muted, style = MaterialTheme.typography.bodySmall)
                     }
+                    if (candidates.isNotEmpty()) {
+                        SheetSection(stringResource(R.string.reimburse_money_in))
+                        Segmented(listOf("new" to stringResource(R.string.reimburse_new_deposit), "existing" to stringResource(R.string.reimburse_already_recorded)),
+                            using, { source = it; keypad = false })
+                    }
                     if (using == "new") {
                         // Money in recorded already that's exactly what's left: offered, rather than a second deposit for it.
                         candidates.firstOrNull()?.takeIf { it.optBoolean("exact") }?.let { match ->
@@ -281,7 +272,12 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                                 else stringResource(R.string.reimburse_match_hint, figure, match.text("payee"), day), tone = "info",
                                 action = stringResource(R.string.reimburse_use_it), onAction = { source = "existing"; candidate = match.text("transactionId"); keypad = false })
                         }
+                        // The account it goes into is a row like the others, as on the transaction form and Pay card.
+                        val chosenAccount = budget.row("accounts", account)?.takeIf(openBudgetAccount)
                         ListCard {
+                            FormRow(chosenAccount?.let(::accountIcon) ?: Icons.Outlined.AccountBalance, stringResource(R.string.bank_into_account),
+                                chosenAccount?.text("name"), stringResource(R.string.account_choose), Modifier.testTag("reimburse-account"),
+                                divider = true, attention = chosenAccount == null) { keypad = false; picking = true }
                             FormRow(Icons.Outlined.CalendarToday, stringResource(R.string.common_date),
                                 if (date == today) stringResource(R.string.date_today_suffix, Money.date(date)) else Money.date(date), "", divider = true) { keypad = false; dating = true }
                             // Who paid it back is a payee, picked or added as on the transaction form.

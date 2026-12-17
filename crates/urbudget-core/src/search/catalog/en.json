@@ -110,7 +110,17 @@
     "learn.checkin": ["weekly check in", "check in", "checkin", "weekly review"],
     "learn.checkinReminder": ["check in reminder", "checkin reminder"],
     "help.contextual": ["help", "help on this page"],
-    "attention.overview": ["what needs attention", "needs attention"]
+    "attention.overview": ["what needs attention", "needs attention"],
+    "budget.overspent": ["overspent", "overspent categories", "overspending"],
+    "budget.underfunded": ["underfunded", "underfunded categories"],
+    "schedules.missed": ["missed payments", "overdue bills", "missed bills", "overdue"],
+    "loans.repairs": ["loans to review", "loan repairs", "fix loan"],
+    "bills.funding": ["bills to fund", "unfunded bills"],
+    "reports.forecast": ["forecast gaps", "incomplete forecast"],
+    "sync.review": ["sync to review", "sync problems"],
+    "imports.review": ["imports to review", "import problems"],
+    "savedViews.repair": ["saved views to repair", "broken saved views"],
+    "bankMessages.pending": ["bank messages to review", "pending bank messages"]
   },
   "intents": {
     "spending": {

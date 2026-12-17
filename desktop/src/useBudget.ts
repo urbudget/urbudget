@@ -127,6 +127,8 @@ export function useBudget(month: string, editorOpen = false) {
   const running = useRef<Promise<boolean> | null>(null);
   // Future-dated transactions already offered to the scheduler this session (see `post`).
   const askedAhead = useRef(new Set<string>());
+  // The budget and day posting last entered nothing for (see `post`).
+  const enteredNothing = useRef<{ budget: Budget; day: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const dirty = () => !!current.current && current.current !== saved.current;
 
@@ -794,13 +796,17 @@ export function useBudget(month: string, editorOpen = false) {
       // (schedule_future), except imported or cleared ones, which this asks about only once.
       const ahead =
         current.current?.transactions.filter((t) => scheduledAhead(t) && !askedAhead.current.has(t.id)) ?? [];
+      const day = today();
       if (
         !current.current ||
         !recoveryReady ||
         (!ahead.length &&
-          !current.current.schedules?.some(
-            (s) => !s.paused && s.nextDate && s.nextDate <= today(),
-          )) ||
+          (!current.current.schedules?.some(
+            (s) => !s.paused && s.nextDate && s.nextDate <= day,
+          ) ||
+            // What was due entered nothing for this budget today (held, below): asked again once
+            // either changes, not at every focus, whose wait holds the window's clicks.
+            (enteredNothing.current?.budget === current.current && enteredNothing.current.day === day))) ||
         dirty() ||
         editing.current ||
         pendingRecovery.current ||
@@ -810,10 +816,17 @@ export function useBudget(month: string, editorOpen = false) {
         return;
       operationRef.current = true;
       setOperation(msg("Posting scheduled transactions…"));
+      const asked = current.current;
+      const sent = token.current;
       try {
-        const data = await api.runSchedules(token.current, today());
+        const data = await api.runSchedules(sent, day);
         for (const t of ahead) askedAhead.current.add(t.id);
-        accept(data.budget, data);
+        // Only when something was entered (a new token). A due transfer the engine holds (a loan
+        // installment with a question open, schedules.rs) enters nothing: taking the same budget
+        // back as a new one asked again at once, without end, and the month's totals, started
+        // over each time, never came in (V-record-wait).
+        if (data.token !== sent) accept(data.budget, data);
+        else enteredNothing.current = { budget: asked, day };
       } catch (e) {
         setError(String(e));
       } finally {

@@ -1,5 +1,5 @@
 {
-  "contract": 1,
+  "contract": 2,
   "catalogVersion": 1,
   "capabilities": [
     "assistant",
@@ -2669,7 +2669,139 @@
       ]
     },
     {
-      "id": "attention.group",
+      "id": "budget.overspent",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Overspent categories",
+      "aliases": [
+        "overspent",
+        "overspent categories",
+        "overspending"
+      ]
+    },
+    {
+      "id": "budget.underfunded",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Underfunded categories",
+      "aliases": [
+        "underfunded",
+        "underfunded categories"
+      ]
+    },
+    {
+      "id": "schedules.missed",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "scheduleId",
+        "accountId"
+      ],
+      "title": "Missed payments",
+      "aliases": [
+        "missed payments",
+        "overdue bills",
+        "missed bills",
+        "overdue"
+      ]
+    },
+    {
+      "id": "loans.repairs",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Loans to review",
+      "aliases": [
+        "loans to review",
+        "loan repairs",
+        "fix loan"
+      ]
+    },
+    {
+      "id": "bills.funding",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to"
+      ],
+      "title": "Bills to fund",
+      "aliases": [
+        "bills to fund",
+        "unfunded bills"
+      ]
+    },
+    {
+      "id": "reports.forecast",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Forecast gaps",
+      "aliases": [
+        "forecast gaps",
+        "incomplete forecast"
+      ]
+    },
+    {
+      "id": "sync.review",
       "group": "attention",
       "area": "attention",
       "kind": "record",
@@ -2680,14 +2812,79 @@
       ],
       "capabilities": [],
       "required": [
-        "attentionKind"
+        "handle"
+      ],
+      "optional": [],
+      "title": "Sync to review",
+      "aliases": [
+        "sync to review",
+        "sync problems"
+      ]
+    },
+    {
+      "id": "imports.review",
+      "group": "attention",
+      "area": "attention",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "handle"
+      ],
+      "optional": [],
+      "title": "Imports to review",
+      "aliases": [
+        "imports to review",
+        "import problems"
+      ]
+    },
+    {
+      "id": "savedViews.repair",
+      "group": "attention",
+      "area": "attention",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "handle"
       ],
       "optional": [
-        "handle",
-        "month"
+        "savedViewId"
       ],
-      "title": "Needs attention",
-      "aliases": []
+      "title": "Saved views to repair",
+      "aliases": [
+        "saved views to repair",
+        "broken saved views"
+      ]
+    },
+    {
+      "id": "bankMessages.pending",
+      "group": "attention",
+      "area": "attention",
+      "kind": "record",
+      "platforms": [
+        "android"
+      ],
+      "capabilities": [
+        "bankMessages"
+      ],
+      "required": [
+        "handle"
+      ],
+      "optional": [],
+      "title": "Bank messages to review",
+      "aliases": [
+        "bank messages to review",
+        "pending bank messages"
+      ]
     }
   ]
 }
