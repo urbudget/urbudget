@@ -18,6 +18,7 @@ import { ScheduleDialog, TransactionForm } from "./forms";
 import { BulkBar } from "./RegisterToolbar";
 import { SubcategoryManager } from "./SubcategoryManager";
 import { api } from "./bridge";
+import { onGuideOpen, type GuideOpen } from "./guideState";
 import type { Budget, Schedule, Transaction } from "./types";
 
 // Request 35 (A2, A8, A16, A20, A26) in the desktop's editors, on the shared subcategory budget
@@ -410,6 +411,15 @@ describe("managing a category's subcategories", () => {
     expect(actions[3]).toEqual({ type: "setSubcategoryArchived", id: "sc-groceries", archived: true });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Restore Old label", hidden: true })));
     expect(actions[4]).toEqual({ type: "setSubcategoryArchived", id: "sc-old", archived: false });
+  });
+
+  it("opens Learn's subcategories lesson from Learn more", () => {
+    manager();
+    const opened: GuideOpen[] = [];
+    const stop = onGuideOpen((detail) => opened.push(detail));
+    fireEvent.click(screen.getByRole("button", { name: "Learn more" }));
+    stop();
+    expect(opened).toEqual([{ open: "learn", lesson: "subcategories", glossary: false }]);
   });
 
   it("shows nothing for a category that can't have any", () => {
