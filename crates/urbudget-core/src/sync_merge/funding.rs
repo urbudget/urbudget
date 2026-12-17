@@ -247,12 +247,14 @@ fn claims(t: &crate::domain::Transaction) -> BTreeMap<(String, String), Option<i
 }
 
 /// Two sides' new entries claiming one scheduled occurrence beyond its amount: one choice.
-pub(super) fn coverage(cx: &mut Cx, base: Option<&Budget>, local: &Budget, remote: &Budget, merged: &mut Budget) {
-    let ids = |b: &Budget| b.transactions.iter().map(|t| t.id.clone()).collect::<HashSet<_>>();
-    let (old, left, right) = (base.map(ids).unwrap_or_default(), ids(local), ids(remote));
+pub(super) fn coverage(cx: &mut Cx, merged: &mut Budget) {
+    // Only entries new on one side can claim an occurrence twice, so both sides must have added one.
+    if !cx.added.values().any(|s| *s == Side::Local) || !cx.added.values().any(|s| *s == Side::Remote) {
+        return;
+    }
     let mut by_occurrence: BTreeMap<(String, String), Vec<(usize, Option<i64>)>> = BTreeMap::new();
     for (i, t) in merged.transactions.iter().enumerate() {
-        if old.contains(&t.id) || left.contains(&t.id) == right.contains(&t.id) {
+        if !cx.added.contains_key(t.id.as_str()) {
             continue;
         }
         for (occurrence, amount) in claims(t) {
@@ -262,7 +264,7 @@ pub(super) fn coverage(cx: &mut Cx, base: Option<&Budget>, local: &Budget, remot
     let schedules = crate::schedules::read(merged).unwrap_or_default();
     let mut discard: HashSet<String> = HashSet::new();
     for ((schedule, date), claimants) in by_occurrence {
-        let (here, there): (Vec<&(usize, Option<i64>)>, Vec<&(usize, Option<i64>)>) = claimants.iter().partition(|(i, _)| left.contains(&merged.transactions[*i].id));
+        let (here, there): (Vec<&(usize, Option<i64>)>, Vec<&(usize, Option<i64>)>) = claimants.iter().partition(|(i, _)| cx.added.get(merged.transactions[*i].id.as_str()) == Some(&Side::Local));
         if here.is_empty() || there.is_empty() {
             continue;
         }
@@ -305,6 +307,7 @@ pub(super) fn coverage(cx: &mut Cx, base: Option<&Budget>, local: &Budget, remot
         discard.extend(rejected.iter().map(|(i, _)| merged.transactions[*i].id.clone()));
     }
     merged.transactions.retain(|t| !discard.contains(&t.id));
+    cx.added.retain(|id, _| !discard.contains(id));
 }
 
 /// Whether `id`'s money unit, added on both sides, is one generated period charge that differs

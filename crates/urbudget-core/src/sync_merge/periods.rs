@@ -121,12 +121,14 @@ pub(super) fn coverage(cx: &mut Cx, base: Option<&Budget>, local: &Budget, remot
     if planned.is_empty() {
         return;
     }
-    fn ids(b: &Budget) -> HashSet<&str> {
-        b.transactions.iter().map(|t| t.id.as_str()).collect()
-    }
-    let (old, left, right, kept) = (base.map(ids).unwrap_or_default(), ids(local), ids(remote), ids(merged));
-    // A transaction only one side has, and the merge kept.
-    let new_on = |side: &HashSet<&str>, id: &str| kept.contains(id) && !old.contains(id) && side.contains(id) && left.contains(id) != right.contains(id);
+    // The merge's new transactions on each side, as kept (Cx::added), with the loans they touch.
+    let added: Vec<(&Transaction, Side)> = if cx.added.is_empty() {
+        vec![]
+    } else {
+        merged.transactions.iter().filter_map(|t| cx.added.get(t.id.as_str()).map(|s| (t, *s))).collect()
+    };
+    // Every ID, read only for a loan both sides added to: a race, rarely there.
+    let mut sets: Option<[HashSet<&str>; 2]> = None;
     let mut discard: HashSet<String> = HashSet::new();
     let mut dropped: Vec<(String, HashSet<String>)> = vec![];
     for (loan, minimum) in planned {
@@ -134,22 +136,28 @@ pub(super) fn coverage(cx: &mut Cx, base: Option<&Budget>, local: &Budget, remot
             (base.map(|b| adjustment_ids(b, &loan)).unwrap_or_default(), adjustment_ids(local, &loan), adjustment_ids(remote, &loan), adjustment_ids(merged, &loan));
         let new_adjustment = |id: &str| kept_adj.contains(id) && !old_adj.contains(id) && left_adj.contains(id) != right_adj.contains(id);
         // Both sides must have added something for this loan before any timeline is read.
-        let added = |b: &Budget, side: &HashSet<&str>, adj: &HashSet<String>| {
-            b.transactions.iter().any(|t| new_on(side, &t.id) && touches(t, &loan)) || adj.iter().any(|id| new_adjustment(id))
+        let added_on = |side: Side, adj: &HashSet<String>| {
+            added.iter().any(|(t, s)| *s == side && touches(t, &loan)) || adj.iter().any(|id| new_adjustment(id))
         };
-        if !added(local, &left, &left_adj) || !added(remote, &right, &right_adj) {
+        if !added_on(Side::Local, &left_adj) || !added_on(Side::Remote, &right_adj) {
             continue;
         }
+        fn ids(b: &Budget) -> HashSet<&str> {
+            b.transactions.iter().map(|t| t.id.as_str()).collect()
+        }
+        let [old, kept] = sets.get_or_insert_with(|| [base.map(ids).unwrap_or_default(), ids(merged)]);
+        // A transaction only `side` has, and the merge kept.
+        let new_on = |side: Side, id: &str| cx.added.get(id) == Some(&side) && kept.contains(id);
         // Due date → (this side's new claims, the other's, what the common base already claims).
         let mut periods: BTreeMap<String, (Claims, Claims, i64)> = BTreeMap::new();
-        for (side_budget, side_ids, is_local) in [(local, &left, true), (remote, &right, false)] {
+        for (side_budget, side, is_local) in [(local, Side::Local, true), (remote, Side::Remote, false)] {
             let Some((record, _)) = record(side_budget, &loan) else { continue };
             let found = credits(side_budget, &loan);
             let by_id: BTreeMap<&str, &Transaction> = side_budget.transactions.iter().map(|t| (t.id.as_str(), t)).collect();
             for (id, dues) in &found {
                 for (due, required) in dues {
                     let entry = periods.entry(due.clone()).or_default();
-                    if new_on(side_ids, id) {
+                    if new_on(side, id) {
                         let schedule = by_id.get(id.as_str()).and_then(|t| schedule_of(t, &loan, due));
                         let claims = if is_local { &mut entry.0 } else { &mut entry.1 };
                         claims.payments.push((id.clone(), *required, schedule));
