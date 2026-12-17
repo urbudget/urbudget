@@ -162,7 +162,7 @@ const releaseNames = (lang) => RELEASE_NAMES[lang] ?? RELEASE_NAMES.en;
  * The release records on a reference budget, and the engine methods that write the rest. Returns
  * `{ budget, steps }`: `steps` go to seed_apply.rs.
  */
-export function releaseJson(b, lang, cal) {
+export function releaseJson(b, lang, cal, variant = 'release') {
   const spec = SHOWCASE[lang] ?? SHOWCASE.en;
   const A = (usd) => amt(spec, usd);
   const n = releaseNames(lang);
@@ -259,6 +259,9 @@ export function releaseJson(b, lang, cal) {
   b.assignments.push({ month: cur, categoryId: 'cat-other-loans', amount: A(320) });
   // The lender's interest row for November's installment, made a statement charge below.
   b.transactions.push(tx('tx-rel-lender-stmt', `${m4}-05`, 'acc-loan', ref.lender, -4392, [{ categoryId: null, amount: -4392 }], { status: 'reconciled' }));
+  // `statement` (Android's Split into a statement… sheet): a lender's charge on the Auto Loan that says
+  // no month, which Needs a look offers to split. Only that variant has it.
+  if (variant === 'statement') b.transactions.push(tx('tx-rel-lender-fee', cal.day(-3), 'acc-loan', ref.lender, -1500, [{ categoryId: null, amount: -1500 }]));
 
   const steps = [
     // Auto Loan: a plan from October on the reference terms, funded by Car Payment, with its
@@ -386,7 +389,7 @@ export function prepareAndroidDb(dbPath, lang, variant, cal) {
   try {
     const ref = path.join(dir, 'reference.json');
     seedApply(['--in', dbPath, '--out', ref]);
-    const { budget, steps, after } = releaseJson(JSON.parse(fs.readFileSync(ref, 'utf8')), lang, cal);
+    const { budget, steps, after } = releaseJson(JSON.parse(fs.readFileSync(ref, 'utf8')), lang, cal, variant);
     const rel = path.join(dir, 'release.json');
     const stepsFile = path.join(dir, 'steps.json');
     const afterFile = path.join(dir, 'after.json');

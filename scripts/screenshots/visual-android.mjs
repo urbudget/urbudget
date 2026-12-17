@@ -184,7 +184,9 @@ function seed(variant, lang, today) {
   shell(`date ${m}${d}${two(now.getHours())}${two(now.getMinutes())}${y}.00`);
   shell(`pm clear ${pkg}`);
   seedEmulator({ adbBin, serial, lang, pkg, prepare: ({ budgetPath }) => prepareAndroidDb(budgetPath, lang, variant, cal) });
-  writePrefs({ release: variant === 'release' });
+  // `pm clear` takes SMS access back: without it Bank messages shows its onboarding, not the seeded review.
+  for (const p of ['READ_SMS', 'RECEIVE_SMS']) shell(`pm grant ${pkg} android.permission.${p}`);
+  writePrefs({ release: variant !== 'reference' });
   shell(`am start -W -n ${ACTIVITY}`);
   sleep(6);
   shell(`am force-stop ${pkg}`);
@@ -291,7 +293,7 @@ try {
       try {
         shell(`am force-stop ${pkg}`);
         setCondition(c);
-        writePrefs({ release: seedName === 'release', hidden: !!c.hidden });
+        writePrefs({ release: seedName !== 'reference', hidden: !!c.hidden });
         open(s.route);
         sleep(s.settle ?? 8);
         waitOutAnr();

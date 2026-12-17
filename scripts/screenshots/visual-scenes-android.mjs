@@ -41,12 +41,13 @@ const reference = [
   { name: 'payees', route: page('Payees & rules') },
   { name: 'quick-assign-unassigned', steps: [{ tap: 'Unassigned', after: 1.5 }] },
   { name: 'quick-assign-modes', steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Quick assign' }, { swipe: 'up' }] },
-  { name: 'quick-assign-preview', steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Underfunded' }, { tap: 'Underfunded', after: 1.5 }] },
+  { name: 'quick-assign-preview', conditions: ['light', 'hidden'], steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Underfunded' }, { tap: 'Underfunded', after: 1.5 }] },
   { name: 'reconcile', conditions: ['light', 'hidden'], route: link('account?id=acc-card'), steps: [{ tap: 'Reconcile', after: 1.5 }] },
   { name: 'register-dates', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Dates', contains: true, after: 1.2 }] },
-  { name: 'register-filters', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Filters', contains: true, after: 1.2 }] },
+  { name: 'register-filters', conditions: ['light', 'hidden'], route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Filters', contains: true, after: 1.2 }] },
   { name: 'register-search-pills', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }] },
-  { name: 'register-toolbar', route: link('category?id=local-uncategorized') },
+  // The category link opens that category's sheet on Budget now; the Uncategorized register has its own link.
+  { name: 'register-toolbar', route: link('uncategorized') },
   { name: 'reimburse-sheet', route: roasters, steps: [{ scrollTo: 'Reimburse' }, { tap: 'Reimburse', after: 1.5 }] },
   { name: 'report-balance-sheet', route: link('reports'), steps: [{ scrollTo: 'Balance sheet' }, { tap: 'Balance sheet', after: 2 }] },
   { name: 'report-forecast', route: link('reports'), steps: [{ scrollTo: 'Forecast' }, { tap: 'Forecast', after: 2 }] },
@@ -55,7 +56,7 @@ const reference = [
   { name: 'report-spending-group-selected', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }] },
   { name: 'reports-index', route: link('reports') },
   { name: 'schedule-editor', route: link('scheduled'), steps: [{ tap: 'Metro Fiber', after: 1.5 }] },
-  { name: 'schedules-list', route: link('scheduled') },
+  { name: 'schedules-list', conditions: ['light', 'hidden'], route: link('scheduled') },
   { name: 'settings', route: page('Settings & data') },
   { name: 'sms-review', route: link('banktexts') },
   { name: 'sms-review-rows', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }] },
@@ -97,7 +98,7 @@ const release = [
   { name: 'reimburse-by-child', route: potluck, steps: [{ scrollTo: 'Reimburse' }, { tap: 'Reimburse', after: 2 }] },
   { name: 'saved-views', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Views', tapAr: 'Views', contains: true, after: 1.5 }] },
   { name: 'sms-row-subcategory-chips', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }] },
-  { name: 'sms-editor-subcategory-picker', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }, { tap: 'Corner Coffee', after: 1.5 }, { scrollTo: 'Subcategory', contains: true, optional: true }] },
+  { name: 'sms-editor-subcategory-picker', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }, { scrollTo: 'Corner Coffee' }, { tap: 'Corner Coffee', after: 1.5 }, { scrollTo: 'Subcategory', contains: true, optional: true }] },
 
   // Payees and rules
   { name: 'payee-default-pair', route: page('Payees & rules'), steps: [{ tap: 'Neighborhood Market', after: 1.5 }] },
@@ -106,6 +107,8 @@ const release = [
   { name: 'payee-rule-child', route: page('Payees & rules'), steps: [{ scrollTo: 'corner coffee', scrollToAr: 'مقهى الصباح\u2069»', contains: true, max: 16 }, { tap: 'corner coffee', tapAr: 'مقهى الصباح\u2069»', contains: true, after: 1.5 }] },
 
   // Reports
+  // Groceries selected in the ring, its legend in view: the ring's centre and the legend's amounts at large text.
+  { name: 'report-spending-legend', conditions: ['large', 'large2'], route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }, { tap: 'See categories', optional: true, after: 1.5 }, { scrollTo: 'Groceries' }, { scrollTo: 'Dining Out', optional: true, max: 4 }, { tap: 'Groceries', index: -1, after: 2 }] },
   // A category row selects it in the ring; See transactions opens its drill. The first Groceries is the Biggest
   // category tile: at font scale 2.0 the ring's rows are further down, so it scrolls on to Dining Out, the row below.
   { name: 'report-subcategory-rows', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }, { tap: 'See categories', optional: true, after: 1.5 }, { scrollTo: 'Groceries' }, { scrollTo: 'Dining Out', optional: true, max: 4 }, { tap: 'Groceries', index: -1, after: 2 }, { tap: 'See transactions', optional: true, after: 2 }], conditions: WIDE },
@@ -125,7 +128,14 @@ const release = [
   { name: 'loan-plan-form', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 2 }], stable: false },
   { name: 'loan-compare', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Compare debts' }, { tap: 'Compare debts', after: 2 }], stable: false },
   { name: 'loan-payment-planned', route: loan, steps: [{ tap: 'Record payment', after: 2 }], stable: false },
-  { name: 'loan-details-planned', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Loan details' }, { tap: 'Loan details', after: 2 }], stable: false },
+  { name: 'loan-details-planned', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Loan details' }, { tap: 'Loan details', after: 2 }, { hideKeyboard: true, after: 1 }], stable: false },
+  // Compare debts with a monthly amount; the planner's what-if with Use as my plan.
+  { name: 'loan-compare-amount', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Compare debts' }, { tap: 'Compare debts', after: 2 }, { tap: 'Monthly amount for debts', contains: true, after: 1 }, { type: '750' }, { hideKeyboard: true, after: 2 }], stable: false },
+  { name: 'loan-planner-whatif', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Extra each month', contains: true }, { tap: 'Extra each month', contains: true, after: 1 }, { type: '80' }, { hideKeyboard: true, after: 2 }, { scrollTo: 'Use as my plan', optional: true }], stable: false },
+  // Review payment lines: the latest payment (November's, newest first) held, then More in the selection dock.
+  { name: 'loan-reshape', route: loan, steps: [{ scrollTo: 'From: Everyday Checking' }, { press: 'From: Everyday Checking', after: 1.5 }, { tap: 'More', after: 1.5 }, { tap: 'Review payment lines…', after: 2.5 }], stable: false },
+  // A lender's charge that says no month (the `statement` seed): Needs a look → Split into a statement….
+  { name: 'loan-statement', seed: 'statement', route: loan, steps: [{ scrollTo: 'Split into a statement', contains: true, max: 10 }, { tap: 'Split into a statement', contains: true, after: 2 }], stable: false },
 
   // Accounts and reviews
   { name: 'accounts-list-rules', route: link('accounts'), conditions: WIDE },

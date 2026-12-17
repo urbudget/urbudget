@@ -21,14 +21,22 @@ couldn't be rendered, its row says **not rendered** and why, and it is also list
 | iPad | `07624262` | the same build | `UrBudget-visual-iPad` (iPad Pro 13-inch, iOS 27) |
 | Android | `6c7e21a6` (no Android changes since `07624262`; it carries the review 2 engine fixes) | debug APK, `-PdebugSuffix=.visual` (`app.urbudget.visual`) | `urbudget_phone` emulator (1080×2400, 420 dpi); wide = `wm size 2208x1840` |
 | All four sets, re-takes | `ebdc3d75` (lead/merge with the privacy sweeps of desktop, iPhone and Android, and the category delete month) | desktop debug binary, iOS Debug simulator build, Android APK and the seed tool, each rebuilt at that commit | the same devices. The Android emulator's system server stopped once during the re-takes; it was restarted and the test copy reinstalled, and the scenes it cut off were run again. |
+| Android, the visual review's re-takes | `e81b3c38` (lead/merge with review 6; since `ebdc3d75` Android gained the localization fixes, the widget snapshot's month and the shopping run's privacy) | APK and the seed tool rebuilt at that commit | the same emulator, its clock set to 17 December as for the other sets. SMS access is granted to the test copy after each seeding (the reference's Bank messages page needs it). |
 
 **Re-taken at `ebdc3d75`** (lead/merge with the privacy sweeps of all three platforms, and fc4dcb79, which gives a category delete this month's figures). Each capture's commit is in the tables' Commit column, and the Counts table totals them. What was re-taken there:
 - every Amounts hidden capture on desktop, iPhone and Android (the iPad set has none);
 - the category delete surfaces in all their conditions;
-- the surfaces that the sweeps (`reports/10-sweep-{desktop,ios,android}.md`) list as fixed, leak-fixed or given an eye, in all their conditions. Where a set had no Amounts hidden capture of one, one was added: the loan compare, plan form, planner and details scenes, the reconciled-entries review, and on the phones Reconcile, Schedules, the register filters, the assign keypad and the split lines;
+- the surfaces that the sweeps (`reports/10-sweep-{desktop,ios,android}.md`) list as fixed, leak-fixed or given an eye, in all their conditions. Where a set had no Amounts hidden capture of one, one was added: the loan compare, plan form, planner and details scenes, the reconciled-entries review, and on the phones Reconcile, the assign keypad and the split lines, plus Schedules and the register filters on iPhone (Android's came at `e81b3c38`, below);
 - on Android, the Arabic group, which hadn't run before the move.
 
 The other captures stay at their set's commit. Since those commits, their surfaces changed only while amounts are hidden or only for screen readers, and a screen-reader fix doesn't show in a capture. A few things changed in every condition but sit on surfaces that were re-taken anyway: the category delete month, and the iPhone's "1 loan". The 396 iPhone catalog keys added at 07f682ed are English only, so neither the English nor the Arabic captures change.
+
+**Re-taken on Android at `e81b3c38`**, the visual review's (`reviews/area6-visual.md`) Android re-takes that don't wait for a fix:
+- `register-toolbar`, which showed Budget: the scene now opens the Uncategorized register by its own link, as the reference did;
+- Bank messages (`sms-review`, its rows, the editor, the subcategory chips and picker), which showed the SMS-access onboarding: the runner now grants the test copy SMS access after seeding;
+- Schedules, the register filters and Quick assign's review with amounts hidden;
+- the loan planner (scrolled to its plan; a what-if with Use as my plan), Compare debts with an amount, the loan details without the keyboard, Review payment lines, and Split into a statement from a `statement` seed (the release seed plus one Auto Lender charge that says no month; its other pages differ from the release seed's only there);
+- the Spending ring and legend at large text (A6-F10).
 
 An earlier pass of the phones on `92ea8336`, from before those merges, was replaced in full. Desktop release captures taken before `6c7e21a6` were replaced too: every release-seed budget has the Auto Loan's held transfer, which kept the old desktop re-posting (V-record-wait).
 
@@ -44,6 +52,7 @@ An earlier pass of the phones on `92ea8336`, from before those merges, was repla
     - a phone bill due yesterday;
     - three loans with plans: the Auto Loan missed its October charge and has an open transfer; Student Loan is monthly with a schedule; the Personal Loan missed last month and is funded with Student Loan from one shared category;
     - forecast treatments, and reconciled-entry protection on Everyday Checking.
+  - **`statement`** (Android's `loan-statement` only) is `release` plus one Auto Lender charge on the Auto Loan that says no month, which Needs a look offers to split into a statement.
 - Each has an English and an Arabic version.
 - Bank statements are `statement-*.csv` and `loan-statement-*.csv`.
 - **Dates:**
@@ -85,7 +94,7 @@ The iPhone driver is the UI-test bundle in `scripts/screenshots/ios-driver/`. It
 | desktop | 91 | 216 | `6c7e21a6` 112, `ebdc3d75` 56, `86e575a4` 48 | 0 | none |
 | ios | 102 | 245 | `07624262` 131, `ebdc3d75` 114 | 0 | widgets-arabic-large, widgets-arabic-more-large, widgets-dark-large, widgets-dark-more-large, widgets-light-large, widgets-light-more, widgets-light-more-large, widgets-light-small-medium, widgets-no-amounts-large, widgets-no-amounts-more-large |
 | ipad | 45 | 93 | `07624262` 83, `ebdc3d75` 10 | 2 | none |
-| android | 95 | 245 | `6c7e21a6` 131, `ebdc3d75` 114 | 17 | sms-review-editor, sms-review-rows |
+| android | 104 | 270 | `6c7e21a6` 128, `ebdc3d75` 109, `e81b3c38` 33 | 3 | none |
 
 ## What the captures show that may need fixing
 
@@ -122,7 +131,7 @@ None of these is captured. Each says why, and what would capture it.
 | Library "update required" (a budget from a newer app) | all | Needs a budget written by a newer app version or a cloud copy in a newer format. The desktop scene was dropped; its earlier capture was the library list. | A fixture budget with a newer schema in the scratch library. |
 | Old-sync budget variant | all | Needs a budget from the pre-v2 sync. | As above. |
 | YNAB import, SimpleFIN and Interactive Brokers connections | all | Need outside accounts or files from those services. | Their sandbox accounts. |
-| Assistant surfaces, Android bank texts review (`sms-review`, `sms-review-rows`, `sms-review-editor`, `sms-row-subcategory-chips`, `sms-editor-subcategory-picker`) | Android (assistant: all) | Need a connected assistant and, on Android, SMS access. The test copy has neither, and the reference was taken on a configured device. | A test assistant account; real self-sent texts (adb-inserted ones aren't seen). |
+| Assistant surfaces | all | Need a connected assistant: the capture setup has no account and no outside services. Android's Bank messages review is captured from the seeded review, without one. | A test assistant account. |
 | Android bank file picker | Android | The system document picker belongs to another app; the scenes open the review from a pushed file instead. | — |
 | Privacy cover (app switcher) and the reveal-amount control | iPhone, Android | Not scripted in this pass: the cover shows only while the app sits in the app switcher, and the reveal control needs a press-and-hold mid-capture. The hidden-amounts condition is captured. | A scene for each. |
 | Loan installment waivers and allocation records | all | No UI of their own: they show through the loan review and payment lines, which are captured. | — |
@@ -135,13 +144,14 @@ Each is a **not rendered** row in the capture tables, with its reason.
 
 | Scene and condition | Platform | Why |
 |---|---|---|
-| `sms-review-rows`, `sms-review-editor`, `sms-row-subcategory-chips`, `sms-editor-subcategory-picker`, every condition | Android | The bank texts review needs SMS access and a reviewed message (above). |
 | `subcategory-manager`, `reimburse-by-child` with large text | iPad | At Accessibility XL the driver couldn't scroll the inspector to Subcategories, or the register to the −$96.00 Greenleaf Grocers row. Tried at `07624262` and `ebdc3d75`. iPhone has both with large text. |
 | `settings-privacy`, `widget-settings-due-within` at font scale 2.0 | Android | The list didn't scroll the row on screen for the runner (`6c7e21a6`). Font scale 1.3 is captured. |
 | `pinned-month-categories` with amounts hidden | iPhone, Android | Left out by design: the chart is concealed while amounts are hidden, so there's no month to pin. |
 | `reimburse-by-child` with amounts hidden | iPhone | Left out by design: with amounts hidden the scene can't tell the reimbursed row from the others, which differ only by amount. |
 
 **Rendered, but not the state the row needs**
+
+The visual review (`reviews/area6-visual.md`, Re-takes needed) lists them per platform. Android's that don't wait for a fix were taken again at `e81b3c38` (above). The rest wait for the fixers' merges, among them every desktop `-large` capture, whose page zoom misplaces popovers, so it isn't representative of a real text size.
 
 ## Captures
 
@@ -828,9 +838,11 @@ One row per surface and condition. Reference paths are given where the reference
 | loan-category-section | light | — | `after/android/loan-category-section.png` | `6c7e21a6` | Rendered: Car Payment's sheet with Upcoming, Loan plan $320.00, Minimum payment, and Pays Auto Loan (Still owed $8,083.45, Paid off Feb 2029). **Re-capture after 06 wave 2.** |
 | loan-compare | light | — | `after/android/loan-compare.png` | `ebdc3d75` | Rendered. Compare debts from the Auto Loan's planner: the three loans in rate order, minimums together $655.00. **Re-capture after 06 wave 2.** |
 | loan-compare | amounts hidden | — | `after/android/loan-compare-hidden.png` | `ebdc3d75` | Rendered. Compare debts: the monthly field is empty, owed and minimums are masked, rates stay. **Re-capture after 06 wave 2.** |
+| loan-compare-amount | light | — | `after/android/loan-compare-amount.png` | `e81b3c38` | Rendered. Compare debts at $750 a month, highest rate first: each debt's payoff month, all paid off December 2029, interest $1,871.52, interest saved $893.59. |
+| loan-compare-amount | amounts hidden | — | `after/android/loan-compare-amount-hidden.png` | `e81b3c38` | Rendered. Compare debts with amounts hidden: owed, minimums, interest and the monthly figure in the notes are masked; the 750 typed into the field shows as typed. |
 | loan-details | light | `reference/android/loan-details.png` | `after/android/loan-details.png` | `ebdc3d75` | Rendered. The reference had the keypad up on Interest rate; this one shows Loan details with Interest rate, Monthly payment, Monthly fees, Payment category (Car Payment) and Rate changes (0), no keypad. |
-| loan-details-planned | light | — | `after/android/loan-details-planned.png` | `ebdc3d75` | Rendered. Edit account for the Auto Loan, a tracking loan account; the keypad opened on the opening balance. **Re-capture after 06 wave 2.** |
-| loan-details-planned | amounts hidden | — | `after/android/loan-details-planned-hidden.png` | `ebdc3d75` | Rendered. The opening balance is masked behind its own eye (a PrivateAmountField, new at ebdc3d75). **Re-capture after 06 wave 2.** |
+| loan-details-planned | light | — | `after/android/loan-details-planned.png` | `e81b3c38` | Rendered. Edit account for the Auto Loan with the keyboard closed: opening balance, Loan details (5.49%, $320.00), payment category and Rate changes. **Re-capture after 06 wave 2.** |
+| loan-details-planned | amounts hidden | — | `after/android/loan-details-planned-hidden.png` | `e81b3c38` | Rendered. Edit account for the Auto Loan with amounts hidden and the keyboard closed: the opening balance, payment and fees fields are masked. **Re-capture after 06 wave 2.** |
 | loan-header | light | — | `after/android/loan-header.png` | `6c7e21a6` | Rendered: Auto Loan: Owed $8,083.45, Paid off Feb 2029, "Late: $320.00 was due 12/05/2026…", Needs a look, Record payment, Payoff planner, Loan details. **Re-capture after 06 wave 2.** |
 | loan-issues | light | — | `after/android/loan-issues.png` | `6c7e21a6` | Rendered: the Needs a look list: the 10/05/2026 interest (Add estimate, Waive the interest ($39.53)) and the transfers due 12/05/2026 and **01/05/2027** "hasn't been recorded yet". **Re-capture after 06 wave 2.** |
 | loan-payment | light | `reference/android/loan-payment.png` | `after/android/loan-payment.png` | `6c7e21a6` | Rendered on 6c7e21a6; matches the reference. |
@@ -838,10 +850,14 @@ One row per surface and condition. Reference paths are given where the reference
 | loan-plan-form | light | — | `after/android/loan-plan-form.png` | `ebdc3d75` | Rendered. Edit plan: the required payment ($320.00), Car Payment set-aside, the $320.00 transfer on 12/05/2026 and the payoff line. **Re-capture after 06 wave 2.** |
 | loan-plan-form | amounts hidden | — | `after/android/loan-plan-form-hidden.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered. Edit plan: the required payment ($320.00), Car Payment set-aside, the $320.00 transfer on 12/05/2026 and the payoff line. **Re-capture after 06 wave 2.** |
 | loan-planner | light | `reference/android/loan-planner.png` | `after/android/loan-planner.png` | `ebdc3d75` | Rendered. Changed: "No payoff plan yet: these figures use the loan's details from next month." with Set up payoff plan, What if, and the current plan paid off **March 2029** (reference: February 2029). |
-| loan-planner-plan | light | — | `after/android/loan-planner-plan.png` | `ebdc3d75` | Captured; not reviewed one by one. **Re-capture after 06 wave 2.** |
+| loan-planner-plan | light | — | `after/android/loan-planner-plan.png` | `e81b3c38` | Rendered. The Auto Loan's planner scrolled to the current plan (paid off February 2029, $526.25 interest), the balance chart and the payment schedule. **Re-capture after 06 wave 2.** |
 | loan-planner-planned | light | — | `after/android/loan-planner-planned.png` | `ebdc3d75` | Rendered. Payoff planner for the Auto Loan: its plan ($320.00 a month from 10/05/2026), the 01/05/2027 and 02/05/2027 installments "not known yet", What if and the current plan's totals. **Re-capture after 06 wave 2.** |
 | loan-planner-planned | amounts hidden | — | `after/android/loan-planner-planned-hidden.png` | `ebdc3d75` | Rendered. The planner's figures are masked; rate and dates stay. **Re-capture after 06 wave 2.** |
+| loan-planner-whatif | light | — | `after/android/loan-planner-whatif.png` | `e81b3c38` | Rendered. The planner with $80 extra a month: the what-if schedule at $400.00 a month, Use as my plan and Compare debts. |
+| loan-planner-whatif | amounts hidden | — | `after/android/loan-planner-whatif-hidden.png` | `e81b3c38` | Rendered. The what-if schedule with every installment's figures masked; Use as my plan and Compare debts. |
 | loan-register-header | light | `reference/android/loan-register-header.png` | `after/android/loan-register-header.png` | `6c7e21a6` | Rendered; matches the reference except Paid off **Mar 2029** (reference Feb 2029). |
+| loan-reshape | light | — | `after/android/loan-reshape.png` | `e81b3c38` | Rendered. Review payment lines for November's $320.00 payment: "It stays that amount and counts for that installment", one Interest line (charge type, amount, the payment's category) and Add a line. **Re-capture after 06 wave 2.** |
+| loan-statement | light | — | `after/android/loan-statement.png` | `e81b3c38` | Rendered (`statement` seed). Split the lender's charge: "A $15.00 charge on 12/14/2026", the installment (Due 12/05/2026), Interest, Fees, Escrow and Other charges, and "The parts add up to $0.00 of the $15.00 charge." |
 | payee-default-pair | light | — | `after/android/payee-default-pair.png` | `6c7e21a6` | Rendered: Neighborhood Market with Default category Groceries and Default subcategory Produce. |
 | payee-default-pair | dark | — | `after/android/payee-default-pair-dark.png` | `6c7e21a6` | Captured in this condition; the note on the light capture: Rendered: Neighborhood Market with Default category Groceries and Default subcategory Produce. |
 | payee-default-pair | Arabic | — | `after/android/payee-default-pair-ar.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: Neighborhood Market with Default category Groceries and Default subcategory Produce. |
@@ -882,7 +898,8 @@ One row per surface and condition. Reference paths are given where the reference
 | quick-assign-limit | large text | — | `after/android/quick-assign-limit-large.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: Move money $45.00 from Unassigned to Coffee & Cafés. |
 | quick-assign-limit | amounts hidden | — | `after/android/quick-assign-limit-hidden.png` | `ebdc3d75` | Rendered. Move money from Unassigned to Coffee & Cafés: the seeded $45.00 opens masked, as do both pills. |
 | quick-assign-modes | light | `reference/android/quick-assign-modes.png` | `after/android/quick-assign-modes.png` | `ebdc3d75` | Rendered. The same scroll now stops with the month summary still on screen (Income this month, Assigned, Activity, Available, Targets & income) and Quick assign below it; in the reference Quick assign was at the top. The summary above Quick assign is the same as in quick-assign-unassigned, so this is the scroll position, not a change to the sheet. |
-| quick-assign-preview | light | `reference/android/quick-assign-preview.png` | `after/android/quick-assign-preview.png` | `ebdc3d75` | Rendered on 6c7e21a6; matches the reference. |
+| quick-assign-preview | light | `reference/android/quick-assign-preview.png` | `after/android/quick-assign-preview.png` | `e81b3c38` | Rendered on 6c7e21a6; matches the reference. |
+| quick-assign-preview | amounts hidden | `reference/android/quick-assign-preview.png` | `after/android/quick-assign-preview-hidden.png` | `e81b3c38` | Rendered. Underfunded review with Assigns, Unassigned and the Coffee & Cafés line masked. |
 | quick-assign-unassigned | light | `reference/android/quick-assign-unassigned.png` | `after/android/quick-assign-unassigned.png` | `ebdc3d75` | Rendered on 6c7e21a6; matches the reference. |
 | reconcile | light | `reference/android/reconcile.png` | `after/android/reconcile.png` | `ebdc3d75` | Rendered on 6c7e21a6; matches the reference. |
 | reconcile | amounts hidden | `reference/android/reconcile.png` | `after/android/reconcile-hidden.png` | `ebdc3d75` | Rendered. Reconcile Rewards Card asks "Is your cleared balance •••": the field's starting figure is masked. |
@@ -893,7 +910,8 @@ One row per surface and condition. Reference paths are given where the reference
 | register-child-filter | large text | — | `after/android/register-child-filter-large.png` | `6c7e21a6` | Captured in this condition; the note on the light capture: Rendered: the register filtered to Groceries › Produce for December: Potluck share, Greenleaf Grocers ("$48.00 reimbursed") and Neighborhood Market. The split chips read "…" "…" "+1". |
 | register-child-filter | amounts hidden | — | `after/android/register-child-filter-hidden.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: the register filtered to Groceries › Produce for December: Potluck share, Greenleaf Grocers ("$48.00 reimbursed") and Neighborhood Market. The split chips read "…" "…" "+1". |
 | register-dates | light | `reference/android/register-dates.png` | `after/android/register-dates.png` | `6c7e21a6` | Rendered; matches the reference except the register's chips, which now include Views (saved views) after Dates. |
-| register-filters | light | `reference/android/register-filters.png` | `after/android/register-filters.png` | `ebdc3d75` | Rendered; matches the reference except the register's chips, which now include Views (saved views) after Dates. |
+| register-filters | light | `reference/android/register-filters.png` | `after/android/register-filters.png` | `e81b3c38` | Rendered; matches the reference except the register's chips, which now include Views (saved views) after Dates. |
+| register-filters | amounts hidden | `reference/android/register-filters.png` | `after/android/register-filters-hidden.png` | `e81b3c38` | Rendered. The register's Filters sheet over Everyday Checking with the working, cleared and uncleared balances masked. |
 | register-paths | light | — | `after/android/register-paths.png` | `6c7e21a6` | Rendered: Rewards Card register with category chips; Greenleaf Grocers' split chips read "Grocerie… Grocerie… +1". |
 | register-paths | dark | — | `after/android/register-paths-dark.png` | `6c7e21a6` | Captured in this condition; the note on the light capture: Rendered: Rewards Card register with category chips; Greenleaf Grocers' split chips read "Grocerie… Grocerie… +1". |
 | register-paths | Arabic | — | `after/android/register-paths-ar.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: Rewards Card register with category chips; Greenleaf Grocers' split chips read "Grocerie… Grocerie… +1". |
@@ -901,7 +919,7 @@ One row per surface and condition. Reference paths are given where the reference
 | register-paths | large text | — | `after/android/register-paths-large.png` | `6c7e21a6` | Captured in this condition; the note on the light capture: Rendered: Rewards Card register with category chips; Greenleaf Grocers' split chips read "Grocerie… Grocerie… +1". |
 | register-paths | amounts hidden | — | `after/android/register-paths-hidden.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: Rewards Card register with category chips; Greenleaf Grocers' split chips read "Grocerie… Grocerie… +1". |
 | register-search-pills | light | `reference/android/register-search-pills.png` | `after/android/register-search-pills.png` | `6c7e21a6` | Rendered; matches the reference except the register's chips, which now include Views (saved views) after Dates. |
-| register-toolbar | light | `reference/android/register-toolbar.png` | `after/android/register-toolbar.png` | `6c7e21a6` | Captured; not reviewed one by one. |
+| register-toolbar | light | `reference/android/register-toolbar.png` | `after/android/register-toolbar.png` | `e81b3c38` | Rendered. The Uncategorized register, as the reference: "1 transaction to approve" with Review, and the empty state (opened by its own link since the category link opens Budget now). |
 | reimburse-by-child | light | — | `after/android/reimburse-by-child.png` | `6c7e21a6` | Rendered: Reimburse for Greenleaf Grocers -$96.00: $48.00 of $96.00 reimbursed by Potluck share, Full / Partial, +$48.00, New deposit / Already recorded. |
 | reimburse-by-child | dark | — | `after/android/reimburse-by-child-dark.png` | `6c7e21a6` | Captured in this condition; the note on the light capture: Rendered: Reimburse for Greenleaf Grocers -$96.00: $48.00 of $96.00 reimbursed by Potluck share, Full / Partial, +$48.00, New deposit / Already recorded. |
 | reimburse-by-child | Arabic | — | `after/android/reimburse-by-child-ar.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: Reimburse for Greenleaf Grocers -$96.00: $48.00 of $96.00 reimbursed by Potluck share, Full / Partial, +$48.00, New deposit / Already recorded. |
@@ -916,6 +934,8 @@ One row per surface and condition. Reference paths are given where the reference
 | report-spending | Arabic | `reference/android/report-spending-ar.png` | `after/android/report-spending-ar.png` | `6c7e21a6` | Captured; not reviewed one by one. |
 | report-spending-drill | light | `reference/android/report-spending-drill.png` | `after/android/report-spending-drill.png` | `ebdc3d75` | Rendered. Spending → Everyday Spending → Groceries → See transactions: the Groceries drill sheet, as the reference. In this build a category row selects it in the ring and See transactions opens the drill; the reference's row opened it at once. |
 | report-spending-group-selected | light | `reference/android/report-spending-group-selected.png` | `after/android/report-spending-group-selected.png` | `6c7e21a6` | Captured; not reviewed one by one. |
+| report-spending-legend | large text 2.0 | — | `after/android/report-spending-legend-large2.png` | `e81b3c38` | Rendered. At font scale 2.0 the ring's centre reads "$358." and "See", and each legend row runs amount into share ("$358.0070.7%") (A6-F10). |
+| report-spending-legend | large text | — | `after/android/report-spending-legend-large.png` | `e81b3c38` | Rendered. Everyday Spending's ring with Groceries selected and the legend at font scale 1.3: the ring's "See transactions" reads "See" (A6-F10). |
 | report-subcategory-rows | light | — | `after/android/report-subcategory-rows.png` | `ebdc3d75` | Rendered. Spending → Everyday Spending → Groceries → See transactions: the drill sheet with Subcategories (All transactions, Produce, Pantry staples, Household supplies), Export CSV and the lines. |
 | report-subcategory-rows | dark | — | `after/android/report-subcategory-rows-dark.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered. Spending → Everyday Spending → Groceries → See transactions: the drill sheet with Subcategories (All transactions, Produce, Pantry staples, Household supplies), Export CSV and the lines. |
 | report-subcategory-rows | Arabic | — | `after/android/report-subcategory-rows-ar.png` | `ebdc3d75` | Rendered. The Groceries drill in Arabic with the three subcategories; the Subcategories heading is still English (finding 1). |
@@ -931,7 +951,8 @@ One row per surface and condition. Reference paths are given where the reference
 | saved-views | large text | — | `after/android/saved-views-large.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: Saved views sheet: "No saved views yet…" and Save view. |
 | saved-views | amounts hidden | — | `after/android/saved-views-hidden.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: Saved views sheet: "No saved views yet…" and Save view. |
 | schedule-editor | light | `reference/android/schedule-editor.png` | `after/android/schedule-editor.png` | `6c7e21a6` | Captured; not reviewed one by one. |
-| schedules-list | light | `reference/android/schedules-list.png` | `after/android/schedules-list.png` | `6c7e21a6` | Captured; not reviewed one by one. |
+| schedules-list | light | `reference/android/schedules-list.png` | `after/android/schedules-list.png` | `e81b3c38` | Captured; not reviewed one by one. |
+| schedules-list | amounts hidden | `reference/android/schedules-list.png` | `after/android/schedules-list-hidden.png` | `e81b3c38` | Rendered. Scheduled with Going out, Coming in and every schedule's amount masked. |
 | settings | light | `reference/android/settings.png` | `after/android/settings.png` | `6c7e21a6` | Captured; not reviewed one by one. |
 | settings-privacy | light | — | `after/android/settings-privacy.png` | `6c7e21a6` | Captured; not reviewed one by one. |
 | settings-privacy | dark | — | `after/android/settings-privacy-dark.png` | `6c7e21a6` | Captured; not reviewed one by one. |
@@ -939,7 +960,21 @@ One row per surface and condition. Reference paths are given where the reference
 | settings-privacy | large text | — | `after/android/settings-privacy-large.png` | `6c7e21a6` | Captured; not reviewed one by one. |
 | settings-privacy | amounts hidden | — | `after/android/settings-privacy-hidden.png` | `ebdc3d75` | Captured; not reviewed one by one. |
 | shared-loan-category | light | — | `after/android/shared-loan-category.png` | `6c7e21a6` | Rendered: Student & Personal Loans: Loan plan $400.00, Unpaid from earlier months $150.00, Minimum payment $335.00, Scheduled extra $65.00, "A minimum payment is past due.", Pays Student Loan (Next: $185.00 due 12/20/2026…) and Edit plan. **Re-capture after 06 wave 2.** |
-| sms-review | light | `reference/android/sms-review.png` | `after/android/sms-review.png` | `6c7e21a6` | Captured; not reviewed one by one. |
+| sms-editor-subcategory-picker | light | — | `after/android/sms-editor-subcategory-picker.png` | `e81b3c38` | Rendered. Check transaction for Corner Coffee scrolled to the Subcategory field (Espresso bar, from the payee rule); the picker itself isn't opened. |
+| sms-editor-subcategory-picker | dark | — | `after/android/sms-editor-subcategory-picker-dark.png` | `e81b3c38` | Captured in this condition; the note on the light capture: Rendered. Check transaction for Corner Coffee scrolled to the Subcategory field (Espresso bar, from the payee rule); the picker itself isn't opened. |
+| sms-editor-subcategory-picker | Arabic | — | `after/android/sms-editor-subcategory-picker-ar.png` | `e81b3c38` | Captured in this condition; the note on the light capture: Rendered. Check transaction for Corner Coffee scrolled to the Subcategory field (Espresso bar, from the payee rule); the picker itself isn't opened. |
+| sms-editor-subcategory-picker | large text 2.0 | — | `after/android/sms-editor-subcategory-picker-large2.png` | `e81b3c38` | Rendered. Check transaction at font scale 2.0 scrolled to Subcategory (Espresso bar); the sheet's title is cut to "Check transac…". |
+| sms-editor-subcategory-picker | large text | — | `after/android/sms-editor-subcategory-picker-large.png` | `e81b3c38` | Captured in this condition; the note on the light capture: Rendered. Check transaction for Corner Coffee scrolled to the Subcategory field (Espresso bar, from the payee rule); the picker itself isn't opened. |
+| sms-editor-subcategory-picker | amounts hidden | — | `after/android/sms-editor-subcategory-picker-hidden.png` | `e81b3c38` | Rendered. Check transaction with amounts hidden: the amount opens masked. |
+| sms-review | light | `reference/android/sms-review.png` | `after/android/sms-review.png` | `e81b3c38` | Rendered. Bank messages as the reference: the connect-an-assistant notice, "6 to review" with Review, Senders (CITYBANK), Collecting and Learned formats. |
+| sms-review-editor | light | `reference/android/sms-review-editor.png` | `after/android/sms-review-editor.png` | `e81b3c38` | Rendered. Check transaction for Corner Coffee −$6.40 with the bank's message and the new Subcategory field (No subcategory). |
+| sms-review-rows | light | `reference/android/sms-review-rows.png` | `after/android/sms-review-rows.png` | `e81b3c38` | Rendered. Review, Ready to add: the six seeded texts by day with their categories and Show message, Balances after adding, and Add 6 transactions. |
+| sms-row-subcategory-chips | light | — | `after/android/sms-row-subcategory-chips.png` | `e81b3c38` | Rendered. Review rows with their paths as chips (Coffee & Cafés › Bakery, Groceries › Produce), From rule, and No subcategory with Change. |
+| sms-row-subcategory-chips | dark | — | `after/android/sms-row-subcategory-chips-dark.png` | `e81b3c38` | Captured in this condition; the note on the light capture: Rendered. Review rows with their paths as chips (Coffee & Cafés › Bakery, Groceries › Produce), From rule, and No subcategory with Change. |
+| sms-row-subcategory-chips | Arabic | — | `after/android/sms-row-subcategory-chips-ar.png` | `e81b3c38` | Captured in this condition; the note on the light capture: Rendered. Review rows with their paths as chips (Coffee & Cafés › Bakery, Groceries › Produce), From rule, and No subcategory with Change. |
+| sms-row-subcategory-chips | large text 2.0 | — | `after/android/sms-row-subcategory-chips-large2.png` | `e81b3c38` | Captured in this condition; the note on the light capture: Rendered. Review rows with their paths as chips (Coffee & Cafés › Bakery, Groceries › Produce), From rule, and No subcategory with Change. |
+| sms-row-subcategory-chips | large text | — | `after/android/sms-row-subcategory-chips-large.png` | `e81b3c38` | Captured in this condition; the note on the light capture: Rendered. Review rows with their paths as chips (Coffee & Cafés › Bakery, Groceries › Produce), From rule, and No subcategory with Change. |
+| sms-row-subcategory-chips | amounts hidden | — | `after/android/sms-row-subcategory-chips-hidden.png` | `e81b3c38` | Rendered. Review rows with amounts hidden: each row's amount and the balances after adding are masked. |
 | subcategory-archived | light | — | `after/android/subcategory-archived.png` | `6c7e21a6` | Rendered: the same with "1 archived" opened: Warehouse club with its restore control. |
 | subcategory-archived | Arabic | — | `after/android/subcategory-archived-ar.png` | `ebdc3d75` | Captured in this condition; the note on the light capture: Rendered: the same with "1 archived" opened: Warehouse club with its restore control. |
 | subcategory-manager | light | — | `after/android/subcategory-manager.png` | `6c7e21a6` | Rendered: Groceries' Subcategories sheet: four children with rename and archive, New subcategory, "1 archived". |
@@ -969,18 +1004,4 @@ One row per surface and condition. Reference paths are given where the reference
 | widget-settings-due-within | amounts hidden | — | `after/android/widget-settings-due-within-hidden.png` | `ebdc3d75` | Captured; not reviewed one by one. |
 | pinned-month-categories | amounts hidden | — | **not rendered** | — | Not taken with amounts hidden, by design: the chart is concealed while amounts are hidden, so there is no month to pin. The scene leaves this condition out now, as on iPhone. |
 | settings-privacy | large text 2.0 | — | **not rendered** | — | Not rendered at font scale 2.0 (6c7e21a6): the Settings list didn't scroll Hide amounts on screen for the runner. Light, dark, large and hidden are captured; Arabic is in this set at ebdc3d75. |
-| sms-editor-subcategory-picker | light | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-editor-subcategory-picker | Arabic | — | **not rendered** | — | Run failed: no 'مراجعة' |
-| sms-editor-subcategory-picker | dark | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-editor-subcategory-picker | amounts hidden | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-editor-subcategory-picker | large text | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-editor-subcategory-picker | large text 2.0 | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-review-editor | light | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-review-rows | light | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-row-subcategory-chips | light | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-row-subcategory-chips | Arabic | — | **not rendered** | — | Run failed: no 'مراجعة' |
-| sms-row-subcategory-chips | dark | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-row-subcategory-chips | amounts hidden | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-row-subcategory-chips | large text | — | **not rendered** | — | Run failed: no 'Review' |
-| sms-row-subcategory-chips | large text 2.0 | — | **not rendered** | — | Run failed: no 'Review' |
 | widget-settings-due-within | large text 2.0 | — | **not rendered** | — | Not rendered at font scale 2.0 (6c7e21a6): the widget settings list didn't scroll Due within on screen for the runner. The other conditions are captured. |
